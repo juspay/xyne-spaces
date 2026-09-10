@@ -950,6 +950,15 @@ if (error) {
   throw new Error(`Config validation error: ${error.message}`);
 }
 
+// Defense-in-depth: the mock Desk provider stores captured mail in process
+// memory and short-circuits real outbound send. It must never be reachable in
+// production, where enabling it would silently swallow real customer mail.
+if (envVars.DESK_MOCK_ENABLED && envVars.NODE_ENV === 'production') {
+  throw new Error(
+    'DESK_MOCK_ENABLED must not be true when NODE_ENV=production: the in-memory mock Desk provider would silently capture real outbound mail instead of sending it.'
+  );
+}
+
 /** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
 function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
   if (!raw.trim()) return {};
