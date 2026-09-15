@@ -41,7 +41,10 @@
     "test:enum": "bash scripts/validate-no-new-enums.sh",
     "test:raw-sql": "bash scripts/validate-no-raw-sql.sh",
     "test:exact-versions": "node scripts/validate-exact-dependency-versions.mjs --ci",
-    "check:tailwind-v4": "node scripts/check-tailwind-v4-classes.mjs"
+    "check:tailwind-v4": "node scripts/check-tailwind-v4-classes.mjs",
+    "perf:validate": "node --test performance/tests/*.test.mjs",
+    "perf:run": "node performance/scripts/run.mjs",
+    "perf:smoke": "node performance/scripts/run.mjs --profile smoke --scenario smoke"
   },
   "devDependencies": {
     "@clack/prompts": "1.7.0",
