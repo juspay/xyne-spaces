@@ -146,7 +146,9 @@ export function loadOrCreateTestUserInWorkspaceData(
           picture: testUserData.picture,
           authProvider: AuthProvider.GOOGLE,
           workspace: { connect: { id: workspaceId } },
-          role: WorkspaceRole.MEMBER,
+          // Admin test users must be real workspace admins so suites can
+          // exercise OWNER/ADMIN-gated routes (e.g. workspace Desk mailbox).
+          role: testUserData.role === 'admin' ? WorkspaceRole.ADMIN : WorkspaceRole.MEMBER,
           orgMember: { connect: { memberId: orgMember.memberId } },
         },
       });
