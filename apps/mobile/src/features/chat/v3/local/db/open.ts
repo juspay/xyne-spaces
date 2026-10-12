@@ -29,40 +29,87 @@ export type ChatDb = {
   close(): void;
   opened: 'fresh' | 'existing' | 'reset';
   openMs: number;
+  /** Where the open time went. */
+  phases: { keyMs: number; openMs: number; schemaMs: number };
 };
 
 export const ownerKeyOf = (owner: ChatOwner): string => ownerIdOf(owner.userId, owner.workspaceId);
+
+export type OpenFailure = 'key' | 'cipher' | 'open' | 'schema';
+
+export class ChatDbOpenError extends Error {
+  constructor(
+    readonly reason: OpenFailure,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
+const step = <T>(reason: OpenFailure, fn: () => T): T => {
+  try {
+    return fn();
+  } catch (error) {
+    throw new ChatDbOpenError(reason, error);
+  }
+};
+
+// Everything after the key lookup is synchronous so a busy JS thread cannot stall it.
+const openWriter = (driver: ChatDriver, fileName: string, key: string): Connection => {
+  const writer = step('open', () => driver.open(fileName, key));
+  try {
+    // The first statement reads the file, so a wrong key fails here.
+    step('cipher', () => writer.execSync('PRAGMA journal_mode=WAL'));
+    writer.execSync('PRAGMA busy_timeout=1500');
+  } catch (error) {
+    writer.close();
+    throw error;
+  }
+  return writer;
+};
 
 export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<ChatDb> {
   const started = Date.now();
   const ownerId = ownerKeyOf(owner);
   const fileName = `chat-local-${ownerId}.db`;
-  const key = await driver.key(ownerId, fileName);
+  let key: string;
+  try {
+    key = await driver.key(ownerId, fileName);
+  } catch (error) {
+    throw new ChatDbOpenError('key', error);
+  }
+  const keyDone = Date.now();
   let opened: ChatDb['opened'] = driver.exists(fileName) ? 'existing' : 'fresh';
 
-  let writer = driver.open(fileName, key);
+  let writer = openWriter(driver, fileName, key);
+  const writerDone = Date.now();
   let reader: Connection;
+  let schemaDone: number;
   try {
-    await writer.exec('PRAGMA journal_mode=WAL');
-    await writer.exec('PRAGMA busy_timeout=1500');
     const version = Number((writer.execSync('PRAGMA user_version')[0] ?? {})['user_version'] ?? 0);
     if (version !== 0 && version !== SCHEMA_VERSION) {
       // The database is a cache; rebuild from the server.
       writer.close();
       driver.remove(fileName);
       opened = 'reset';
-      writer = driver.open(fileName, key);
-      await writer.exec('PRAGMA journal_mode=WAL');
-      await writer.exec('PRAGMA busy_timeout=1500');
+      writer = openWriter(driver, fileName, key);
     }
     if (version !== SCHEMA_VERSION) {
-      await writer.exec('BEGIN IMMEDIATE');
-      for (const sql of SCHEMA_SQL) await writer.exec(sql);
-      await writer.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
-      await writer.exec('COMMIT');
+      step('schema', () => {
+        writer.execSync('BEGIN IMMEDIATE');
+        try {
+          for (const sql of SCHEMA_SQL) writer.execSync(sql);
+          writer.execSync(`PRAGMA user_version=${SCHEMA_VERSION}`);
+          writer.execSync('COMMIT');
+        } catch (error) {
+          writer.execSync('ROLLBACK');
+          throw error;
+        }
+      });
     }
+    schemaDone = Date.now();
 
-    reader = driver.open(fileName, key);
+    reader = step('open', () => driver.open(fileName, key));
     reader.execSync('PRAGMA query_only=ON');
   } catch (error) {
     try {
@@ -72,6 +119,7 @@ export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<
     }
     throw error;
   }
+  const done = Date.now();
 
   let queue: Promise<unknown> = Promise.resolve();
   const write = <T>(fn: (exec: Exec) => Promise<T>): Promise<T> => {
@@ -99,6 +147,11 @@ export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<
       writer.close();
     },
     opened,
-    openMs: Date.now() - started,
+    openMs: done - started,
+    phases: {
+      keyMs: keyDone - started,
+      openMs: writerDone - keyDone + (done - schemaDone),
+      schemaMs: schemaDone - writerDone,
+    },
   };
 }

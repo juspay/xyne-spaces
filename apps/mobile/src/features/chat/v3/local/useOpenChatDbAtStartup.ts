@@ -4,13 +4,13 @@ import { closeChatDb, ensureChatDb } from './chatDb';
 import { isChatLocalEnabled } from './flag';
 
 /** Opens the local chat database from the cached session; closes on logout or owner change. */
-export function useOpenChatDbAtStartup(): void {
+export function useOpenChatDbAtStartup(chatV3On: boolean): void {
   const { user } = useAuth();
   const userId = user?.user_id;
   const workspaceId = user?.workspaceId;
   useEffect(() => {
-    if (!userId || !workspaceId || !isChatLocalEnabled()) return;
+    if (!chatV3On || !userId || !workspaceId || !isChatLocalEnabled()) return;
     void ensureChatDb({ userId, workspaceId }).catch(() => undefined);
     return closeChatDb;
-  }, [userId, workspaceId]);
+  }, [chatV3On, userId, workspaceId]);
 }

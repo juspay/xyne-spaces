@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import { openChatDb, ownerKeyOf, type ChatDb, type ChatDriver, type ChatOwner } from './db/open';
+import {
+  ChatDbOpenError,
+  openChatDb,
+  ownerKeyOf,
+  type ChatDb,
+  type ChatDriver,
+  type ChatOwner,
+} from './db/open';
 import { recordEvent } from './perf/timeline';
 
 export type ChatDbState =
@@ -29,13 +36,16 @@ export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<Cha
         db.close(); // owner changed while opening
         throw new Error('Chat database owner changed');
       }
-      recordEvent('db-open', db.openMs, { kind: db.opened });
+      recordEvent('db-open', db.openMs, { kind: db.opened, ...db.phases });
       setState({ status: 'ready', db });
       return db;
     },
     (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       console.warn('[chat-local] open failed:', message);
+      recordEvent('db-open-failed', 0, {
+        reason: error instanceof ChatDbOpenError ? error.reason : 'open',
+      });
       if (current?.promise === promise) setState({ status: 'error', message });
       throw error;
     },

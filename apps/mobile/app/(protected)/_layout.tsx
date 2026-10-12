@@ -33,7 +33,8 @@ import { BetaFeaturesBanner } from '@/src/features/beta-flags';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
-import { useOpenChatDbAtStartup } from '@/src/features/chat/local/useOpenChatDbAtStartup';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { useOpenChatDbAtStartup } from '@/src/features/chat/v3/local/useOpenChatDbAtStartup';
 import { isFlagOn, useFlagGeneration } from '@/src/flags';
 // Direct paths rather than the conversation barrel, so the shell imports only
 // what it uses.
@@ -79,7 +80,7 @@ function NativeShell(): ReactElement {
   // render. InitialStateLoader still owns the asynchronous hydration pass.
   ensureQueryCacheStorageReady();
 
-  useOpenChatDbAtStartup();
+  useOpenChatDbAtStartup(isChatV3Enabled());
   useCallNotificationSession();
   useNotificationSession({ enabled: canRunPostStartupServices });
   usePresenceSetup({ enabled: canRunPostStartupServices });
