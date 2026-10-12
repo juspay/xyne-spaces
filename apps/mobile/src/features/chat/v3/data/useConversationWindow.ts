@@ -9,6 +9,7 @@ import {
 
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { LandingTarget } from '../machine/openState';
+import { usePersistWindow } from '../local/sync/usePersistWindow';
 import { conversationRefFor } from './conversationRef';
 import { createdAtFromSnapshotRows, messagesOptionsFor } from './messagesOptions';
 import {
@@ -82,5 +83,6 @@ export const useConversationWindow = (
   if (!isSameConversationWindow(prevRef.current, next)) {
     prevRef.current = next;
   }
+  usePersistWindow(ref, prevRef.current);
   return prevRef.current;
 };
