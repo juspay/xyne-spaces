@@ -20,8 +20,9 @@ export const nativeDriver: ChatDriver = {
     if (!isSQLCipher()) throw new Error('Chat database needs a SQLCipher native build');
     const options = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
     return chatDbKey(ownerId, {
-      get: name => SecureStore.getItemAsync(name, options),
-      set: (name, value) => SecureStore.setItemAsync(name, value, options),
+      // Sync keychain access: the async API waits behind the busy JS thread at startup (~5 s).
+      get: name => Promise.resolve(SecureStore.getItem(name, options)),
+      set: (name, value) => Promise.resolve(SecureStore.setItem(name, value, options)),
       random: () => crypto.getRandomValues(new Uint8Array(32)),
       fileExists: () => file(fileName).exists,
     });
