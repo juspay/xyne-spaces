@@ -13,6 +13,8 @@ import { AccessType } from '@xyne/shared';
 import { AppState, InteractionManager } from 'react-native';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { useRetryUnsentAfterRestart } from '@/src/features/chat/v3/composer/useRetryUnsentAfterRestart';
 import { useZero } from '@/src/hooks/useZero';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { useDeferredLiveData } from '@/src/hooks/useDeferredLiveData';
@@ -156,6 +158,7 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     Boolean(activeWorkspaceId) && zero.context.workspaceId === activeWorkspaceId;
   useStartupZeroConnection({ activeWorkspaceId, applyRefreshedToken, signOut });
   usePendingQueue();
+  useRetryUnsentAfterRestart(isChatV3Enabled());
   const {
     hasFirstFramePainted,
     hasSplashHidden,
