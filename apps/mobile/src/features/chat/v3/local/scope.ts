@@ -20,3 +20,14 @@ export const notifyScope = (scope: string): void => {
   versions.set(scope, scopeVersion(scope) + 1);
   listeners.get(scope)?.forEach(l => l());
 };
+
+// When the server last answered for a scope: live sync on each emission, a one-shot fetch at its start.
+const answered = new Map<string, number>();
+
+export const markAnswered = (scope: string, at: number): void => {
+  answered.set(scope, Math.max(answered.get(scope) ?? 0, at));
+};
+
+/** True when a server answer newer than `at` was already taken for the scope. */
+export const answeredAfter = (scope: string, at: number): boolean =>
+  (answered.get(scope) ?? 0) > at;

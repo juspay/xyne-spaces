@@ -1,5 +1,6 @@
 import type { ChatDb } from '../db/open';
 import { recordEvent } from '../perf/timeline';
+import { markAnswered } from '../scope';
 import { persistWindow } from './persistWindow';
 import type { Span } from './spans';
 
@@ -38,7 +39,9 @@ export const submitWrite = (
   rows: readonly unknown[],
   span: Span | null,
   onWritten: () => void,
-): void =>
+): void => {
+  // Taken now, not when the write runs: a one-shot fetch that started earlier must not overwrite it.
+  markAnswered(scope, Date.now());
   write(kind, async () => {
     const started = Date.now();
     try {
@@ -55,3 +58,4 @@ export const submitWrite = (
     }
     onWritten();
   });
+};
