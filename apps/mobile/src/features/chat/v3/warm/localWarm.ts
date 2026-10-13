@@ -1,3 +1,4 @@
+import { conversationRefFor } from '../data/conversationRef';
 import type { OpenIntent } from '../intent/openIntent.types';
 import { currentChatDb } from '../local/chatDb';
 import { markOpen } from '../local/perf/timeline';
@@ -22,17 +23,19 @@ const createdAtOf = (row: unknown): number => {
 };
 
 /**
- * Channel opens at the tail or the unread boundary paint from the local store.
- * Null (store closed, no rows, message target) falls back to the MMKV warm read.
+ * Channel and thread opens at the tail (or a channel's unread boundary) paint
+ * from the local store. Null (store closed, no rows, message target) falls
+ * back to the MMKV warm read.
  */
 export const readLocalWarmWindow = (intent: OpenIntent): WarmWindow | null => {
   const db = currentChatDb();
-  if (!db || intent.surface.kind !== 'channel' || intent.hint.messageId) {
+  if (!db || intent.hint.messageId) {
     return null;
   }
   const started = Date.now();
-  const scope = scopeKey({ kind: 'channel', channelId: intent.surface.channelId, isMember: true });
-  const boundary = intent.hint.unreadBoundaryAt;
+  const ref = conversationRefFor(intent);
+  const scope = scopeKey(ref);
+  const boundary = ref.kind === 'channel' ? intent.hint.unreadBoundaryAt : undefined;
   let page;
   try {
     page = boundary
@@ -47,6 +50,7 @@ export const readLocalWarmWindow = (intent: OpenIntent): WarmWindow | null => {
   markOpen(intent.intentKey, 'local-read', {
     rows: rows.length,
     ms: Date.now() - started,
+    scope: ref.kind,
     target: boundary ? 'unread' : 'tail',
     lands: containsTarget ? 1 : 0,
   });
@@ -54,7 +58,8 @@ export const readLocalWarmWindow = (intent: OpenIntent): WarmWindow | null => {
     return null;
   }
   const warm = readWarmWindow(intent, {
-    readEntity: () => rows,
+    // Threads are stored as the `messages` of the thread entity.
+    readEntity: () => (ref.kind === 'thread' ? { messages: rows } : rows),
     containsTarget: () => containsTarget,
     schema: LOCAL_SCHEMA,
     now: Date.now,
