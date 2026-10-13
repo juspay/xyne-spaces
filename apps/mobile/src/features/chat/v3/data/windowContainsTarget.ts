@@ -4,6 +4,7 @@ export type TargetableRow = {
   conversationId?: string;
   initialMessageId?: string | null;
   messageId?: string | null;
+  createdAt?: number;
 };
 
 export const windowContainsTarget = (

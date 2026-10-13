@@ -501,3 +501,26 @@ describe('v3/data ownership rules (C4, B6)', (): void => {
     }
   });
 });
+
+describe('deriveDataFacts anchor reach', (): void => {
+  const parentOnly = {
+    conversations: [{ messageId: 'parent', createdAt: 10 }],
+    isInitialLoadComplete: true,
+    hasReachedStart: true,
+  };
+  const anchor = (createdAt: number) =>
+    ({ kind: 'anchor', conversationId: 't', messageId: 'reply', createdAt }) as const;
+
+  it('does not rule out a reply whose position is unknown or newer than the window', (): void => {
+    assert.equal(deriveDataFacts(parentOnly, anchor(0)).expansionExhausted, false);
+    assert.equal(deriveDataFacts(parentOnly, anchor(20)).expansionExhausted, false);
+  });
+
+  it('rules out a target the window already reaches past', (): void => {
+    const window = {
+      ...parentOnly,
+      conversations: [...parentOnly.conversations, { messageId: 'x', createdAt: 30 }],
+    };
+    assert.equal(deriveDataFacts(window, anchor(20)).expansionExhausted, true);
+  });
+});

@@ -11,6 +11,15 @@ export type WindowFactsInput = {
   initialLoadError?: string | null;
 };
 
+/**
+ * An anchor can only be ruled out once its position is known and the window
+ * reaches it. A thread window reports complete as soon as it has any row, so
+ * a reply newer than every row only means the subscription has not caught up.
+ */
+const reachesAnchor = (rows: readonly TargetableRow[], target: LandingTarget): boolean =>
+  target.kind !== 'anchor' ||
+  (target.createdAt > 0 && rows.some(row => (row.createdAt ?? 0) >= target.createdAt));
+
 export const deriveDataFacts = (
   window: WindowFactsInput,
   target: LandingTarget,
@@ -29,7 +38,7 @@ export const deriveDataFacts = (
       warm,
       target,
     ),
-    expansionExhausted: window.hasReachedStart,
+    expansionExhausted: window.hasReachedStart && reachesAnchor(liveRows, target),
     isInitialLoadComplete: window.isInitialLoadComplete,
     liveLoadFailed: Boolean(window.initialLoadError),
   };
