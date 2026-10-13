@@ -6,8 +6,6 @@ import { v4 as uuidv4 } from 'uuid';
 
 import type { ChatInputSendHandler } from '@/src/components/input-composer';
 import { CallTranscriptCard } from '@/src/components/chat/call-transcript-card';
-import { useJoinableChannel } from '@/src/hooks/useJoinableChannel';
-import { useSelf } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { dismissRegisteredComposerFocus } from '@/src/utils/composerFocusDismissRegistry';
 import { buildComposerContentForSend } from '@/src/utils/prepareComposerContentForSend';
@@ -16,6 +14,7 @@ import { mutators } from '@/src/zero/mutators';
 import { haptics } from '@/src/utils/haptics';
 
 import { awaitKeyboardHidden } from '../composer/awaitKeyboardHidden';
+import { useLocalJoinableChannel, useLocalSelf } from '../local/directory/useDirectory';
 import { onSend } from '../composer/onSend';
 import { ConversationList, type ListEvent, type RowEventKind } from '../list/ConversationList';
 import type { OpenIntent } from '../intent/openIntent.types';
@@ -55,11 +54,11 @@ export function ChatConversationView({
 }): ReactElement {
   const router = useRouter();
   const zero = useZero();
-  const self = useSelf();
+  const self = useLocalSelf();
   const { state, dispatch, ref } = session;
   const rows = useChatRows(intent, window, parentTicketMd, parentTicketId);
   const { overlays, dispatchOverlays } = useChatOverlays();
-  const { shouldShowJoinChannel, channel } = useJoinableChannel(intent.surface.channelId);
+  const { shouldShowJoinChannel, channel } = useLocalJoinableChannel(intent.surface.channelId);
   const isThread = intent.surface.kind !== 'channel';
   const channelId = intent.surface.channelId;
   const threadId = intent.surface.kind === 'channel' ? undefined : intent.surface.threadId;

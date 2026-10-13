@@ -3,8 +3,8 @@ import { type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
 import Avatar from '@/src/components/ui/avatar';
-import { useUser } from '@/src/hooks/useUsers';
 
+import { useLocalUser } from '../../local/directory/useDirectory';
 import type { TicketPreview } from '../../model/chatRow.types';
 import { useChatRenderTokens } from '../../theme/ChatRenderProvider';
 
@@ -62,7 +62,7 @@ export function TicketCard({
   mine: boolean;
 }): ReactElement {
   const tokens = useChatRenderTokens();
-  const assignee = useUser(ticket.assigneeId ?? '');
+  const assignee = useLocalUser(ticket.assigneeId ?? '');
   const ownText = tokens.embeddedMutedUser;
   const priority = ticket.priority?.toUpperCase();
   const priorityColor =

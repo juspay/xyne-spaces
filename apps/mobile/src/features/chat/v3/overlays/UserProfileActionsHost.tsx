@@ -11,9 +11,9 @@ import { CopyableValue } from '@/src/components/ui/copyable-value';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useCallActions, useIsInCall } from '@/src/hooks/useRoomMachine';
-import { useUser } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { ChannelService } from '@/src/services/ChannelService';
+import { useLocalUser } from '../local/directory/useDirectory';
 import { profileActionEnabled, profileCallBlockedReason } from './profileActions';
 
 export type ProfileActionsTarget = {
@@ -48,7 +48,7 @@ function MountedUserProfileActionsHost({
 }: UserProfileActionsHostProps & { target: ProfileActionsTarget }): ReactElement {
   const router = useRouter();
   const { user: authUser, token } = useAuth();
-  const user = useUser(target.userId);
+  const user = useLocalUser(target.userId);
   const channelService = useMemo(() => new ChannelService(token), [token]);
   const { initiateCall } = useCallActions();
   const isInCall = useIsInCall();

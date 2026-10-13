@@ -4,12 +4,25 @@
  *   `conversations` rows (id = conversationId), a thread scope `messages` rows (id = messageId).
  * - ranges: sync bookkeeping, the server-confirmed spans of a scope (Telegram's message holes).
  * - outbox: my unsent messages (Signal's outbox). Not a cache: a rebuild carries it over.
- * Anything else (read state, lists, drafts) stays on Zero; no table here duplicates one.
+ * - users, channels, channel_user_status, channel_participants: the backend tables of the same
+ *   name (primary key `id`), each row as Zero sends it, for what a chat shows around its
+ *   messages: names, avatars, the channel, membership, members.
+ * Every table names its backend source; anything else stays on Zero.
  *
  * Versions: 3 dropped spans wrongly recorded from a short live update; 4 added the outbox;
- * 5 dropped the unused channel_state.
+ * 5 dropped the unused channel_state; 6 added the directory tables.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
+
+// Also migration step 5, so frozen: a later change to these tables is a new step.
+const DIRECTORY_SQL = [
+  `CREATE TABLE users (id TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+  `CREATE TABLE channels (id TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+  `CREATE TABLE channel_user_status (id TEXT PRIMARY KEY, channelId TEXT NOT NULL, json TEXT NOT NULL)`,
+  `CREATE INDEX channel_user_status_by_channel ON channel_user_status (channelId)`,
+  `CREATE TABLE channel_participants (id TEXT PRIMARY KEY, channelId TEXT NOT NULL, json TEXT NOT NULL)`,
+  `CREATE INDEX channel_participants_by_channel ON channel_participants (channelId)`,
+];
 
 // rowId: the id the message's stored row will have (channel: conversationId, thread: messageId).
 export const OUTBOX_COLUMNS = 'messageId, scope, rowId, createdAt, json';
@@ -28,6 +41,7 @@ export const SCHEMA_SQL = [
     messageId TEXT PRIMARY KEY, scope TEXT NOT NULL, rowId TEXT NOT NULL,
     createdAt INTEGER NOT NULL, json TEXT NOT NULL)`,
   `CREATE INDEX outbox_by_row ON outbox (scope, rowId)`,
+  ...DIRECTORY_SQL,
 ];
 
 /**
@@ -37,6 +51,7 @@ export const SCHEMA_SQL = [
  */
 export const MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [4, ['DROP TABLE channel_state']],
+  [5, DIRECTORY_SQL],
 ]);
 
 /** Every step from `from` to the current version, or null when a file must be rebuilt instead. */

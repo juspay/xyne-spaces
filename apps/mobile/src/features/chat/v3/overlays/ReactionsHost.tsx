@@ -7,12 +7,12 @@ import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/re
 import { groupReactionsForPill } from '@/src/components/chat/message/reactions/reaction-pill.utils';
 import Avatar from '@/src/components/ui/avatar';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
-import { useUsers } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import { reactionsMdToRawReactions } from '@/src/utils/conversationMessageHelpers';
 import { cn } from '@/src/utils/cn';
 import { mutators } from '@/src/zero/mutators';
+import { useLocalUsers } from '../local/directory/useDirectory';
 import { reactionRowsFor } from './reactionRows';
 
 export type ReactionsTarget = {
@@ -33,7 +33,6 @@ export function ReactionsHost({
   onOpenChange,
   currentUserId,
 }: ReactionsHostProps): ReactElement | null {
-  const users = useUsers();
   const zero = useZero();
   const mutedForeground = useCSSVariable('--color-muted-foreground') as string;
   const { accentSoft, accentText } = useBubbleAccent();
@@ -44,12 +43,14 @@ export function ReactionsHost({
     [target],
   );
   const groups = useMemo(() => groupReactionsForPill(raw), [raw]);
+  const reactors = useMemo(() => [...new Set(raw.map(item => item.userId))], [raw]);
+  const users = useLocalUsers(reactors);
   const rows = useMemo(
     () =>
       reactionRowsFor(
         raw,
         (userId: string) => {
-          const user = users.find(item => item.id === userId);
+          const user = users.get(userId);
           return user ? { name: user.name, picture: user.picture ?? '' } : undefined;
         },
         currentUserId,

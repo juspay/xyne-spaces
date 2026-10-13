@@ -2,8 +2,8 @@ import { memo, type ReactElement } from 'react';
 import { Pressable, View, type GestureResponderEvent } from 'react-native';
 
 import Avatar from '@/src/components/ui/avatar';
-import { useUser } from '@/src/hooks/useUsers';
 
+import { useLocalUser } from '../local/directory/useDirectory';
 import type { MessageRowModel } from '../model/chatRow.types';
 import { REACTION_ROW_HEIGHT } from '../model/measureRowHeight';
 
@@ -17,7 +17,7 @@ const MessageAvatar = memo(function MessageAvatar({
   model: MessageRowModel;
   onPress: (event: GestureResponderEvent) => void;
 }): ReactElement {
-  const user = useUser(model.sender.senderId);
+  const user = useLocalUser(model.sender.senderId);
   const displayName = user?.name ?? model.sender.displayName;
 
   return (

@@ -12,6 +12,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
+import { useLocalChannelUserStatus } from '../local/directory/useDirectory';
 import { advanceReadCursor, flushDecision, type ReadCursor, type VisibleRow } from './readCursor';
 
 const deferredByChannel = new Map<string, { timestamp: number; conversationId: string }>();
@@ -40,9 +41,8 @@ export const useReadCursor = (
 } => {
   const zero = useZero();
   const [zeroDrafts] = useQuery(queries.userDrafts());
-  const [status] = useQuery(queries.getChannelUserStatus({ channelId: channelId || '' }), {
-    enabled: Boolean(channelId),
-  });
+  // Kept in SQLite by the open chat (`useLocalJoinableChannel`).
+  const status = useLocalChannelUserStatus(channelId);
   const [{ cursor }, dispatch] = useReducer(reduceCursor, { cursor: null });
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;

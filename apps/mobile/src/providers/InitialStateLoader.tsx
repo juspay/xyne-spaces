@@ -14,6 +14,7 @@ import { AppState, InteractionManager } from 'react-native';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { useMirrorDirectory } from '@/src/features/chat/v3/local/directory/useDirectory';
 import { useOutboxSender } from '@/src/features/chat/v3/local/outbox/useOutboxSender';
 import { useZero } from '@/src/hooks/useZero';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
@@ -516,6 +517,16 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
       visibleChannelsDetails.type === 'complete' || visibleChannelsDetails.type === 'error',
     );
   }, [setVisibleChannelsReady, visibleChannelsDetails.type]);
+
+  // Chat V3 reads names, channels and membership from its SQLite store; this keeps it filled.
+  useMirrorDirectory({
+    enabled: isChatV3Enabled(),
+    owner: userID && activeWorkspaceId ? { userId: userID, workspaceId: activeWorkspaceId } : null,
+    users: usersForActiveWorkspace,
+    usersLive: hasCompleteUserDirectory,
+    statuses: visibleChannelsForActiveWorkspace,
+    statusesLive: visibleChannelsDetails.type === 'complete',
+  });
 
   useEffect(() => {
     setUserDirectoryReady(directoryReadyForShell);

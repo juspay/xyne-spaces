@@ -12,6 +12,8 @@ import {
 } from '@xyne/shared';
 
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { useLocalHeaderSources } from '@/src/features/chat/v3/local/directory/useDirectory';
 import { resolveChannelMemberCount } from '@/src/features/chat/channel-members/channel-member-actions';
 import { canPromoteConversationToChannel } from '@/src/features/chat/promoteToChannelPolicy';
 import { useChannelDisplayName, useVisibleChannel } from '@/src/hooks/useChannels';
@@ -74,10 +76,17 @@ export const useConversationHeaderData = (
   const currentConversationId = useRoomSelector(currentCallConversation);
 
   const { isVisibleChannelsReady, isUserDirectoryReady } = useStartupPhase();
-  const channel = useVisibleChannel(channelId);
-  const displayName = useChannelDisplayName(channel, currentUserId);
+  // Chat V3 reads what its header shows from its SQLite store; otherwise from the app store.
+  const v3 = isChatV3Enabled();
+  const local = useLocalHeaderSources(channelId, currentUserId, v3 && enabled);
+  const storeChannel = useVisibleChannel(channelId);
+  const storeDisplayName = useChannelDisplayName(storeChannel, currentUserId);
   const users = useSelector(stateMachineActor, state => state.context.users);
-  const usersById = getChannelNameUsersMap(users);
+  const channel = v3 ? local.channel : storeChannel;
+  const displayName = v3 ? local.displayName : storeDisplayName;
+  const usersById = v3 ? local.usersById : getChannelNameUsersMap(users);
+  const visibleChannelsReady = v3 ? local.channelsLive : isVisibleChannelsReady;
+  const usersReady = v3 ? local.usersLive : isUserDirectoryReady;
   const notificationHeaderChannelId = useSyncExternalStore(
     subscribeNotificationHeaderResolveSnapshot,
     getNotificationHeaderResolveChannelId,
@@ -87,8 +96,8 @@ export const useConversationHeaderData = (
     channel,
     currentUserId,
     usersById,
-    visibleChannelsReady: isVisibleChannelsReady,
-    usersReady: isUserDirectoryReady,
+    visibleChannelsReady,
+    usersReady,
     holdAbsentChannel: notificationHeaderChannelId === channelId && channel == null,
   });
   const isTitlePending = titleStatus === 'pending';
@@ -106,24 +115,29 @@ export const useConversationHeaderData = (
       channelId,
       headerStatus: titleStatus,
       channelPresentInVisibleChannels,
-      visibleChannelListPublished: isVisibleChannelsReady,
-      userDirectoryPublished: isUserDirectoryReady,
+      visibleChannelListPublished: visibleChannelsReady,
+      userDirectoryPublished: usersReady,
       scopeType: headerScopeType,
     });
   }, [
     channelId,
     channelPresentInVisibleChannels,
     headerScopeType,
-    isUserDirectoryReady,
-    isVisibleChannelsReady,
     notificationOpenJourneyId,
     titleStatus,
+    usersReady,
+    visibleChannelsReady,
   ]);
 
   const otherUserId = getOtherUserIdFromDM(channel, currentUserId);
-  const otherUser = useUser(otherUserId ?? '');
-  const selfUser = useSelf();
-  const [participants] = useQuery(queries.channelParticipants({ channelId }), { enabled });
+  const storeOtherUser = useUser(otherUserId ?? '');
+  const storeSelfUser = useSelf();
+  const [storeParticipants] = useQuery(queries.channelParticipants({ channelId }), {
+    enabled: enabled && !v3,
+  });
+  const otherUser = v3 ? local.usersById.get(otherUserId ?? '') : storeOtherUser;
+  const selfUser = v3 ? local.usersById.get(currentUserId) : storeSelfUser;
+  const participants = v3 ? local.participants : storeParticipants;
 
   const isSelfDm =
     channel?.scopeType === ChannelScopeType.DM &&
@@ -149,7 +163,9 @@ export const useConversationHeaderData = (
     stateMachineActor,
     state => state.context.userChannelStatuses,
   );
-  const channelStatus = userChannelStatuses.find(s => s.channelId === channelId);
+  const channelStatus = v3
+    ? local.status
+    : userChannelStatuses.find(s => s.channelId === channelId);
   const isStarred = channelStatus?.isStarred ?? false;
 
   const memberCount = resolveChannelMemberCount({

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
 import { closeChatDb, ensureChatDb } from './chatDb';
 
 /** Opens the local chat database from the cached session; closes on logout or owner change. */
@@ -9,7 +10,10 @@ export function useOpenChatDbAtStartup(chatV3On: boolean): void {
   const workspaceId = user?.workspaceId;
   useEffect(() => {
     if (!chatV3On || !userId || !workspaceId) return;
-    void ensureChatDb({ userId, workspaceId }).catch(() => undefined);
+    void ensureChatDb({ userId, workspaceId })
+      // Messages live in SQLite now; drop the chat windows earlier builds kept in MMKV.
+      .then(() => mmkvStorageAdapter.clearChatEntities())
+      .catch(() => undefined);
     return closeChatDb;
   }, [chatV3On, userId, workspaceId]);
 }

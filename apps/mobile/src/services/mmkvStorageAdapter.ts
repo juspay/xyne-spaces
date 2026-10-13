@@ -879,6 +879,20 @@ class MmkvStorageService implements StorageAdapter {
     this.updateChatCacheIndex(kind, id, fingerprint, serialized.length);
   }
 
+  /**
+   * Deletes every stored chat window of the current workspace (and the legacy blobs). Chat V3
+   * keeps messages in its SQLite store only, so these are dead weight once it is on.
+   */
+  clearChatEntities(): void {
+    if (!this.initialized) return;
+    for (const entry of this.readChatCacheIndex()) {
+      this.removeQueryCacheValue(this.chatEntityKey(entry.kind, entry.id));
+    }
+    this.removeQueryCacheValue(this.scopedKey(CHAT_CACHE_INDEX_KEY));
+    lotusStorage.remove(this.scopedKey(CHANNEL_CONVERSATIONS_KEY));
+    lotusStorage.remove(this.scopedKey(THREAD_CONVERSATIONS_KEY));
+  }
+
   removeChatEntity(kind: ChatCacheEntityKind, id: string): void {
     this.removeQueryCacheValue(this.chatEntityKey(kind, id));
     this.writeChatCacheIndex(
