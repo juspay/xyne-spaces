@@ -240,7 +240,6 @@ describe('v3 list landing props (P4 render)', () => {
       status: 'placing',
       intent: baseIntent,
       target: { kind: 'tail' },
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);
@@ -255,7 +254,6 @@ describe('v3 list landing props (P4 render)', () => {
       status: 'placing',
       intent: baseIntent,
       target: { kind: 'tail' },
-      source: 'warm',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} onListEvent={onListEvent} />);
@@ -288,7 +286,6 @@ describe('v3 list landing props (P4 render)', () => {
       status: 'ready',
       intent: baseIntent,
       target: { kind: 'tail' },
-      source: 'warm',
     };
     render(<ConversationList {...listProps} state={state} />);
     expect(screen.getByLabelText('Loading messages')).toBeTruthy();
@@ -328,7 +325,6 @@ describe('v3 list landing props (P4 render)', () => {
         },
       },
       target: { kind: 'tail' },
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);
@@ -358,7 +354,6 @@ describe('v3 list landing props (P4 render)', () => {
         },
       },
       target,
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);
@@ -388,7 +383,6 @@ describe('v3 list landing props (P4 render)', () => {
         },
       },
       target,
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);

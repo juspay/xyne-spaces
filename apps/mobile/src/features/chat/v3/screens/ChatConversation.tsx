@@ -1,8 +1,8 @@
-import { type ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 
 import type { OpenIntent } from '../intent/openIntent.types';
-import { aroundCursorFor } from '../data/useConversationWindow';
-import { EMPTY_WINDOW } from '../data/normalizeConversationWindow';
+import { EMPTY_WINDOW } from '../data/conversationWindow';
+import { localMessageCreatedAt } from '../local/lookup';
 import { ChatConversationView } from './ChatConversationView';
 import { useChatOpen, useChatOpenWindow, type ChatOpenSession } from './useChatOpen';
 import { useOpenDebug } from '../observability/openDebug';
@@ -38,7 +38,7 @@ type HostProps = {
 /**
  * Two opens, one subscribe rule:
  *
- *   tail   — tap / unread / share / restore. Subscribe now (latest page).
+ *   tail   — tap / unread / share / restore. Read stored rows, sync the latest page.
  *            Unread is a divider in the list, not a landing.
  *   anchor — notification, activity, deeplink, search, forward.
  *            Channel waits for the around-cursor. Thread subscribes now.
@@ -55,7 +55,13 @@ export function ChatConversation({
   onVisible,
 }: ChatConversationProps): ReactElement {
   const session = useChatOpen(intent, location);
-  const aroundCursor = aroundCursorFor(intent, session.target);
+  // Where a named message sits: from its landing target, else from the stored row.
+  const anchored = session.target.kind === 'anchor';
+  const anchorAt = session.target.kind === 'anchor' ? session.target.createdAt : 0;
+  const aroundCursor = useMemo(
+    () => (anchorAt > 0 ? anchorAt : anchored ? localMessageCreatedAt(intent) : 0),
+    [anchorAt, anchored, intent],
+  );
   const host: HostProps = {
     intent,
     session,
@@ -86,12 +92,6 @@ export function ChatConversation({
 
 function ChatConversationSubscribed(props: HostProps): ReactElement {
   const { intent, session } = props;
-  const window = useChatOpenWindow(
-    intent,
-    session.target,
-    session.state,
-    session.dispatch,
-    session.warmWindow,
-  );
+  const window = useChatOpenWindow(intent, session.target, session.state, session.dispatch);
   return <ChatConversationView {...props} window={window} />;
 }

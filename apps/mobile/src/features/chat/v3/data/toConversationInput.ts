@@ -20,7 +20,7 @@ import {
   hasSoftDeletedAttachmentsOnly,
 } from '@/src/utils/activeAttachments';
 
-import type { Conversation } from './normalizeConversationWindow';
+import type { Conversation } from './conversationWindow';
 import { toThreadConversation } from './toThreadConversation';
 import { stripHtmlTags } from '@/src/utils/htmlText';
 

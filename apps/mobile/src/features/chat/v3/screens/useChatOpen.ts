@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef } from 'react';
 
-import { markOpenTransition } from '../observability/openDebug';
+import { markOpenTransition, useOpenDebug } from '../observability/openDebug';
 import { conversationRefFor } from '../data/conversationRef';
-import type { ConversationWindow } from '../data/normalizeConversationWindow';
-import { useConversationWindow } from '../data/useConversationWindow';
+import type { ConversationWindow } from '../data/conversationWindow';
 import { useDataFacts } from '../data/useDataFacts';
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
@@ -24,42 +23,26 @@ import {
   createOpenTrace,
   recordOutcome,
   recordTransition,
-  recordWarmDecision,
   shouldSampleOpenTrace,
   type OpenTrace,
 } from '../observability/openTrace';
 import { CHAT_OPEN_DEFERRAL_MS, acquireDeferral } from '../scheduling/deferral';
-import { hydratePersistedWindow } from '../warm/hydratePersistedWindow';
-import { productionWarmDeps } from '../warm/productionWarm';
-import { markOpen, startOpen } from '../local/perf/timeline';
-import { readLocalWarmWindow } from '../warm/localWarm';
-import { readWarmWindow, warmWindowAction } from '../warm/readWarmWindow';
-import type { WarmWindow } from '../warm/warmWindow.types';
+import { startOpen } from '../local/perf/timeline';
+import { useLocalChat } from '../local/useLocalChat';
 import type { Result } from '../intent/openIntent.types';
 import type { OpenFailure } from '../types/openFailure';
 
-const startTrace = (intent: OpenIntent, warmWindow: WarmWindow | null): OpenTrace => {
-  const at = Date.now();
-  let trace = createOpenTrace({
+const startTrace = (intent: OpenIntent): OpenTrace =>
+  createOpenTrace({
     intentKey: intent.intentKey,
     entry: intent.entry,
     isColdStart: intent.isColdStart,
     raw: intent.raw,
     sampled: shouldSampleOpenTrace({ isDev: __DEV__, isBetaUser: false }),
   });
-  if (warmWindow) {
-    trace = recordWarmDecision(trace, {
-      containsTarget: warmWindow.containsTarget,
-      fingerprint: warmWindow.fingerprint,
-      ageMs: Math.max(0, at - warmWindow.readAt),
-      at,
-    });
-  }
-  return trace;
-};
 
 /**
- * One open: resolve location, then warm snapshot, reducer.
+ * One open: resolve location, then the reducer.
  * Effects only for the machine, one stage timeout, and a teardown token (C4).
  * List subscribe is `useChatOpenWindow`, mounted after `aroundCursorFor` is known.
  */
@@ -70,23 +53,13 @@ export const useChatOpen = (
   state: OpenState;
   dispatch: (action: OpenAction) => void;
   ref: ReturnType<typeof conversationRefFor>;
-  warmWindow: WarmWindow | null;
   target: ReturnType<typeof classifyOpen>;
 } => {
-  const [warmWindow] = useState<WarmWindow | null>(() => {
+  const started = useRef(false);
+  if (!started.current) {
+    started.current = true;
     if (__DEV__) startOpen(intent.intentKey, { entry: intent.entry });
-    hydratePersistedWindow(intent);
-    const local = readLocalWarmWindow(intent);
-    const warm = local ?? readWarmWindow(intent, productionWarmDeps());
-    if (__DEV__) {
-      markOpen(intent.intentKey, 'warm-read', {
-        source: local ? 'sqlite' : warm ? 'mmkv' : 'none',
-        rows: warm?.records.length ?? 0,
-        lands: warm?.containsTarget ? 1 : 0,
-      });
-    }
-    return warm;
-  });
+  }
   const [state, rawDispatch] = useReducer(openReducer, intent, (initialIntent): OpenState =>
     initFromIntent(initialIntent, Date.now()),
   );
@@ -95,7 +68,7 @@ export const useChatOpen = (
   stateRef.current = state;
   const traceRef = useRef<OpenTrace | null>(null);
   if (traceRef.current === null) {
-    traceRef.current = startTrace(intent, warmWindow);
+    traceRef.current = startTrace(intent);
   }
 
   const dispatch = useCallback((action: OpenAction): void => {
@@ -144,9 +117,6 @@ export const useChatOpen = (
         now: Date.now(),
         intentKey: intent.intentKey,
       });
-      if (warmWindow) {
-        dispatch(warmWindowAction(intent, warmWindow, Date.now()));
-      }
       return;
     }
     if (location?.ok === true) {
@@ -165,7 +135,7 @@ export const useChatOpen = (
         }
       }
     }
-  }, [dispatch, intent, location, state.status, warmWindow]);
+  }, [dispatch, intent, location, state.status]);
 
   const status = state.status;
   const startedAt =
@@ -199,23 +169,27 @@ export const useChatOpen = (
     state,
     dispatch,
     ref: conversationRefFor(intent),
-    warmWindow,
     target,
   };
 };
 
 export type ChatOpenSession = ReturnType<typeof useChatOpen>;
 
-/** List query + facts. Mounted only when `aroundCursorFor` is known for anchors. */
+/** SQLite window + facts. Mounted only when the anchor's position is known for channels. */
 export const useChatOpenWindow = (
   intent: OpenIntent,
   target: ReturnType<typeof classifyOpen>,
   state: OpenState,
   dispatch: (action: OpenAction) => void,
-  warmWindow: WarmWindow | null,
 ): ConversationWindow => {
-  const window = useConversationWindow(intent, target);
-  const facts = useDataFacts(window, target, warmWindow);
+  const window = useLocalChat(intent, target);
+  useOpenDebug(intent.intentKey, 'window', {
+    rows: window.conversations.length,
+    complete: window.isInitialLoadComplete ? 1 : 0,
+    reachedStart: window.hasReachedStart ? 1 : 0,
+    error: window.initialLoadError ? 1 : 0,
+  });
+  const facts = useDataFacts(window, target);
   const factsSeen = useRef<ReturnType<typeof useDataFacts> | null>(null);
 
   useExpandTowardTarget({

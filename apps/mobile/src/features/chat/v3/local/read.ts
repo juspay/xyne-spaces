@@ -1,9 +1,15 @@
-import type { ChatDb } from './db/open';
+import type { ChatDb, Row } from './db/open';
 
 export type Page = { rows: unknown[]; gapBefore: boolean; gapAfter: boolean };
-type Cursor = { createdAt: number; id: string };
+export type Cursor = { createdAt: number; id: string };
 
-const pick = (db: ChatDb, where: string, params: unknown[], desc: boolean, limit: number) => {
+const pick = (
+  db: ChatDb,
+  where: string,
+  params: unknown[],
+  desc: boolean,
+  limit: number,
+): Row[] => {
   const order = desc ? 'DESC' : 'ASC';
   const found = db.read(
     `SELECT id, createdAt, json FROM items WHERE scope=? ${where} ORDER BY createdAt ${order}, id ${order} LIMIT ?`,
@@ -12,20 +18,25 @@ const pick = (db: ChatDb, where: string, params: unknown[], desc: boolean, limit
   return desc ? found.reverse() : found;
 };
 
+const spanAt = (db: ChatDb, scope: string, at: number): Row | undefined =>
+  db.read('SELECT fromAt, toAt FROM ranges WHERE scope=? AND fromAt<=? AND toAt>=?', [
+    scope,
+    at,
+    at,
+  ])[0];
+
+// A span leaves its boundary ms out, so the row just past each end still belongs to the stretch.
+const lowOf = (span: Row): number => Math.max(0, Number(span['fromAt']) - 1);
+const highOf = (span: Row): number => Number(span['toAt']) + 1;
+
 // A side has a gap unless the edge row lies in a confirmed span that reaches past it (or to the start).
-function toPage(db: ChatDb, scope: string, found: ReturnType<typeof pick>): Page {
+function toPage(db: ChatDb, scope: string, found: Row[]): Page {
   const rows = found.map(r => JSON.parse(String(r['json'])) as unknown);
   if (found.length === 0) return { rows, gapBefore: true, gapAfter: true };
   const first = Number(found[0]?.['createdAt']);
   const last = Number(found[found.length - 1]?.['createdAt']);
-  const span = (at: number) =>
-    db.read('SELECT fromAt, toAt FROM ranges WHERE scope=? AND fromAt<=? AND toAt>=?', [
-      scope,
-      at,
-      at,
-    ])[0];
-  const a = span(first);
-  const b = span(last);
+  const a = spanAt(db, scope, first);
+  const b = spanAt(db, scope, last);
   return {
     rows,
     gapBefore: !a || (Number(a['fromAt']) > 0 && first <= Number(a['fromAt'])),
@@ -33,38 +44,98 @@ function toPage(db: ChatDb, scope: string, found: ReturnType<typeof pick>): Page
   };
 }
 
-export const readLatest = (db: ChatDb, scope: string, limit: number): Page =>
-  toPage(db, scope, pick(db, '', [scope], true, limit));
+// Reads never cross a gap: they stay inside the span of the row they start from.
+export function readLatest(db: ChatDb, scope: string, limit: number): Page {
+  const newest = pick(db, '', [scope], true, 1)[0];
+  const span = newest && spanAt(db, scope, Number(newest['createdAt']));
+  return toPage(
+    db,
+    scope,
+    span
+      ? pick(db, 'AND createdAt>=?', [scope, lowOf(span)], true, limit)
+      : pick(db, '', [scope], true, limit),
+  );
+}
 
-export const readOlder = (db: ChatDb, scope: string, before: Cursor, limit: number): Page =>
-  toPage(
+export function readOlder(db: ChatDb, scope: string, before: Cursor, limit: number): Page {
+  const span = spanAt(db, scope, before.createdAt);
+  if (!span) return toPage(db, scope, []);
+  return toPage(
     db,
     scope,
     pick(
       db,
-      'AND (createdAt<? OR (createdAt=? AND id<?))',
-      [scope, before.createdAt, before.createdAt, before.id],
+      'AND (createdAt<? OR (createdAt=? AND id<?)) AND createdAt>=?',
+      [scope, before.createdAt, before.createdAt, before.id, lowOf(span)],
       true,
       limit,
     ),
   );
+}
 
-export const readNewer = (db: ChatDb, scope: string, after: Cursor, limit: number): Page =>
-  toPage(
+export function readNewer(db: ChatDb, scope: string, after: Cursor, limit: number): Page {
+  const span = spanAt(db, scope, after.createdAt);
+  if (!span) return toPage(db, scope, []);
+  return toPage(
     db,
     scope,
     pick(
       db,
-      'AND (createdAt>? OR (createdAt=? AND id>?))',
-      [scope, after.createdAt, after.createdAt, after.id],
+      'AND (createdAt>? OR (createdAt=? AND id>?)) AND createdAt<=?',
+      [scope, after.createdAt, after.createdAt, after.id, highOf(span)],
       false,
       limit,
     ),
   );
+}
 
-/** Half the limit at or before createdAt, the rest after it. */
+/** Half the limit at or before createdAt, the rest after it; empty unless createdAt is in a span. */
 export function readAround(db: ChatDb, scope: string, createdAt: number, limit: number): Page {
-  const older = pick(db, 'AND createdAt<=?', [scope, createdAt], true, Math.ceil(limit / 2));
-  const newer = pick(db, 'AND createdAt>?', [scope, createdAt], false, Math.floor(limit / 2));
+  const span = spanAt(db, scope, createdAt);
+  if (!span) return toPage(db, scope, []);
+  const bounds = [lowOf(span), highOf(span)];
+  const older = pick(
+    db,
+    'AND createdAt<=? AND createdAt>=?',
+    [scope, createdAt, bounds[0]],
+    true,
+    Math.ceil(limit / 2),
+  );
+  const newer = pick(
+    db,
+    'AND createdAt>? AND createdAt<=?',
+    [scope, createdAt, bounds[1]],
+    false,
+    Math.floor(limit / 2),
+  );
   return toPage(db, scope, [...older, ...newer]);
+}
+
+/** Rows from `low` through `high` (the newest stored when high is null), newest kept past `limit`. */
+export function readRange(
+  db: ChatDb,
+  scope: string,
+  low: Cursor,
+  high: Cursor | null,
+  limit: number,
+): Page {
+  const from = '(createdAt>? OR (createdAt=? AND id>=?))';
+  const to = ' AND (createdAt<? OR (createdAt=? AND id<=?))';
+  const params: unknown[] = [scope, low.createdAt, low.createdAt, low.id];
+  if (high) params.push(high.createdAt, high.createdAt, high.id);
+  return toPage(db, scope, pick(db, `AND ${from}${high ? to : ''}`, params, true, limit));
+}
+
+/** True when the rows before `first` (all rows when null) are known to be none. */
+export function readReachedStart(db: ChatDb, scope: string, first: Cursor | null): boolean {
+  const zero = db.read('SELECT toAt FROM ranges WHERE scope=? AND fromAt=0', [scope])[0];
+  if (!zero) return false;
+  if (!first) return true;
+  if (first.createdAt > Number(zero['toAt'])) return false;
+  return (
+    db.read(
+      'SELECT 1 FROM items WHERE scope=? AND (createdAt<? OR (createdAt=? AND id<?)) LIMIT 1',
+      [scope, first.createdAt, first.createdAt, first.id],
+    ).length === 0
+  );
 }

@@ -9,8 +9,6 @@ export type LandingTarget =
   | { kind: 'tail' }
   | { kind: 'anchor'; conversationId: string; messageId: string; createdAt: number };
 
-export type OpenSource = 'live' | 'warm' | 'warm+live';
-
 export type OpenState =
   | { status: 'idle' }
   | { status: 'resolving'; intent: OpenIntent; startedAt: number }
@@ -19,22 +17,18 @@ export type OpenState =
       status: 'placing';
       intent: OpenIntent;
       target: LandingTarget;
-      source: OpenSource;
       startedAt: number;
     }
   | {
       status: 'ready';
       intent: OpenIntent;
       target: LandingTarget;
-      source: OpenSource;
     }
   | { status: 'error'; intent: OpenIntent | null; failure: OpenFailure };
 
 export type DataFacts = {
   hasPaintableRows: boolean;
   containsTarget: boolean;
-  hasWarmWindow: boolean;
-  warmContainsTarget: boolean;
   liveIsAuthoritative: boolean;
   expansionExhausted: boolean;
   /** Live query finished. An empty finished window is a real chat, not a miss. */
@@ -53,8 +47,6 @@ export const IDLE_STATE: OpenState = { status: 'idle' };
 export const EMPTY_FACTS: DataFacts = {
   hasPaintableRows: false,
   containsTarget: false,
-  hasWarmWindow: false,
-  warmContainsTarget: false,
   liveIsAuthoritative: false,
   expansionExhausted: false,
   isInitialLoadComplete: false,

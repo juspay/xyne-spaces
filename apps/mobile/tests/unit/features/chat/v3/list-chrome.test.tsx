@@ -204,7 +204,6 @@ describe('v3 list chrome', () => {
       status: 'ready',
       intent,
       target: { kind: 'tail' },
-      source: 'live',
     };
     const { unmount: unmountEmpty } = render(
       <ConversationList {...listProps} state={readyEmpty} />,
@@ -218,7 +217,6 @@ describe('v3 list chrome', () => {
       status: 'placing',
       intent,
       target: { kind: 'tail' },
-      source: 'warm',
       startedAt: 1,
     };
     const rows: ChatRow[] = [{ type: 'date', id: 'd1', date: 1 }];

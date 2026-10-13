@@ -1,4 +1,4 @@
-import type { Conversation } from './normalizeConversationWindow';
+import type { Conversation } from './conversationWindow';
 
 export const injectParentTicket = (
   conversations: readonly Conversation[],

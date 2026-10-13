@@ -103,7 +103,6 @@ describe('open-path landing wiring (P4)', (): void => {
       status: 'placing',
       intent,
       target: classifyOpen(intent),
-      source: 'live',
       startedAt: 1,
     });
 

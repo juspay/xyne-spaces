@@ -1,0 +1,56 @@
+import type { ChatDb } from '../db/open';
+import { recordEvent } from '../perf/timeline';
+import { persistWindow } from './persistWindow';
+import type { Span } from './spans';
+
+type Job = () => Promise<void>;
+
+/** Runs jobs one at a time; a newer job of the same kind replaces one still waiting. */
+export function createSyncWriter(): (kind: string, job: Job) => void {
+  const waiting = new Map<string, Job>();
+  let running = false;
+  const drain = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      for (let next = waiting.entries().next(); !next.done; next = waiting.entries().next()) {
+        waiting.delete(next.value[0]);
+        await next.value[1]();
+      }
+    } finally {
+      running = false;
+    }
+  };
+  return (kind, job) => {
+    waiting.set(kind, job);
+    void drain();
+  };
+}
+
+export type SyncWriter = ReturnType<typeof createSyncWriter>;
+
+/** Queues one Zero result for SQLite; `onWritten` runs after the write settles. */
+export const submitWrite = (
+  write: SyncWriter,
+  db: ChatDb,
+  scope: string,
+  kind: 'latest' | 'older' | 'newer' | 'thread',
+  rows: readonly unknown[],
+  span: Span | null,
+  onWritten: () => void,
+): void =>
+  write(kind, async () => {
+    const started = Date.now();
+    try {
+      const r = await persistWindow(db, scope, rows, span);
+      recordEvent('sync-write', Date.now() - started, {
+        kind,
+        rows: r.written,
+        deleted: r.deleted,
+      });
+    } catch (error) {
+      recordEvent('sync-write-failed', 0, { kind });
+      console.warn('[chat-local] sync write failed:', error);
+    }
+    onWritten();
+  });

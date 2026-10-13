@@ -21,7 +21,7 @@ import { ConversationList, type ListEvent, type RowEventKind } from '../list/Con
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ChatMessageRow } from '../model/chatRow.types';
 import { callContentFor } from '../model/callPreview';
-import type { ConversationWindow } from '../data/normalizeConversationWindow';
+import type { ConversationWindow } from '../data/conversationWindow';
 import { actionsTargetFor } from '../overlays/actionTarget';
 import { ChatOverlays, useChatOverlays } from './ChatOverlays';
 import { channelThreadOpen } from './channelThreadOpen';
@@ -56,15 +56,8 @@ export function ChatConversationView({
   const router = useRouter();
   const zero = useZero();
   const self = useSelf();
-  const { state, dispatch, ref, warmWindow, target: landingTarget } = session;
-  const rows = useChatRows(
-    intent,
-    window,
-    warmWindow,
-    parentTicketMd,
-    parentTicketId,
-    landingTarget,
-  );
+  const { state, dispatch, ref } = session;
+  const rows = useChatRows(intent, window, parentTicketMd, parentTicketId);
   const { overlays, dispatchOverlays } = useChatOverlays();
   const { shouldShowJoinChannel, channel } = useJoinableChannel(intent.surface.channelId);
   const isThread = intent.surface.kind !== 'channel';

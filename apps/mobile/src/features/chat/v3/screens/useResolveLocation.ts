@@ -7,7 +7,7 @@ import { queries } from '@/src/zero/queries';
 
 import type { OpenIntent, Result } from '../intent/openIntent.types';
 import { resolveLocation } from '../intent/resolveLocation';
-import { localMessageCreatedAt } from '../warm/localWarm';
+import { localMessageCreatedAt } from '../local/lookup';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
 

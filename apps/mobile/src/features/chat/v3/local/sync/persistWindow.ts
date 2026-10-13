@@ -2,6 +2,7 @@ import { isEncryptedField } from '@xyne/shared';
 
 import type { ChatDb, Exec } from '../db/open';
 import { notifyScope } from '../scope';
+import type { Span } from './spans';
 
 type Raw = Record<string, unknown>;
 export type PersistResult = { written: number; deleted: number; skipped: number };
@@ -25,33 +26,33 @@ const hasEncrypted = (v: unknown): boolean =>
 
 const CHUNK = 200;
 
-async function mergeRange(exec: Exec, scope: string, fromAt: number, toAt: number): Promise<void> {
-  const hit = await exec(
-    'SELECT fromAt, toAt FROM ranges WHERE scope=? AND fromAt<=? AND toAt>=?',
-    [scope, toAt, fromAt],
-  );
+// Spans merge when they overlap or touch (lo <= hi + 1).
+async function mergeRange(exec: Exec, scope: string, { fromAt, toAt }: Span): Promise<void> {
+  const near = 'WHERE scope=? AND fromAt<=? AND toAt>=?';
+  const hit = await exec(`SELECT fromAt, toAt FROM ranges ${near}`, [scope, toAt + 1, fromAt - 1]);
   const lo = Math.min(fromAt, ...hit.map(r => Number(r['fromAt'])));
   const hi = Math.max(toAt, ...hit.map(r => Number(r['toAt'])));
-  await exec('DELETE FROM ranges WHERE scope=? AND fromAt<=? AND toAt>=?', [scope, toAt, fromAt]);
+  await exec(`DELETE FROM ranges ${near}`, [scope, toAt + 1, fromAt - 1]);
   await exec('INSERT INTO ranges (scope, fromAt, toAt) VALUES (?,?,?)', [scope, lo, hi]);
 }
 
-/** Writes the window; a complete one also deletes missing rows inside its span and records it. */
+/** Upserts the rows; with a span, also deletes stored rows inside it that are missing and records it. */
 export async function persistWindow(
   db: ChatDb,
   scope: string,
   rows: readonly unknown[],
-  opts: { complete: boolean; reachedStart: boolean },
+  span: Span | null,
 ): Promise<PersistResult> {
-  const sent = (rows as Raw[]).filter(r => !isPending(scope, r));
-  const keep: { id: string; createdAt: number; row: Raw }[] = [];
-  for (const row of sent) {
+  const present = new Set<string>(); // rows skipped as pending or encrypted still count as present
+  const storable: { id: string; createdAt: number; row: Raw }[] = [];
+  for (const row of rows as Raw[]) {
     const id = idOf(scope, row);
+    if (id) present.add(id);
     const createdAt = row['createdAt'];
-    if (id && typeof createdAt === 'number') keep.push({ id, createdAt, row });
+    if (id && typeof createdAt === 'number' && !isPending(scope, row) && !hasEncrypted(row)) {
+      storable.push({ id, createdAt, row });
+    }
   }
-  const storable = keep.filter(k => !hasEncrypted(k.row));
-  const skipped = rows.length - storable.length;
   let deleted = 0;
 
   await db.write(async exec => {
@@ -63,23 +64,19 @@ export async function persistWindow(
         part.flatMap(k => [scope, k.id, k.createdAt, JSON.stringify(k.row)]),
       );
     }
-    if (!opts.complete || keep.length === 0) return;
-    const times = keep.map(k => k.createdAt);
-    const fromAt = opts.reachedStart ? 0 : Math.min(...times);
-    const toAt = Math.max(...times);
-    const present = new Set(keep.map(k => k.id)); // includes rows skipped as still encrypted
+    if (!span) return;
     const local = await exec('SELECT id FROM items WHERE scope=? AND createdAt BETWEEN ? AND ?', [
       scope,
-      fromAt,
-      toAt,
+      span.fromAt,
+      span.toAt,
     ]);
     for (const { id } of local) {
       if (present.has(String(id))) continue;
       await exec('DELETE FROM items WHERE scope=? AND id=?', [scope, id]);
       deleted += 1;
     }
-    await mergeRange(exec, scope, fromAt, toAt);
+    await mergeRange(exec, scope, span);
   });
   notifyScope(scope);
-  return { written: storable.length, deleted, skipped };
+  return { written: storable.length, deleted, skipped: rows.length - storable.length };
 }

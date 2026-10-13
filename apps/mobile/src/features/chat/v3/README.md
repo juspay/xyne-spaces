@@ -14,7 +14,7 @@ consumed, not rewritten.
 L0  Route edge     app/(protected)/chat/**   flag switch only
 L1  intent/        untrusted params → OpenIntent          pure
 L2  machine/       OpenIntent + data facts → OpenState    pure
-L3  data/ + warm/  subscribe-only adapters + MMKV read    hooks
+L3  data/ + local/ read-only SQLite window + Zero sync   hooks
 L4  model/         Conversation[] → ChatRow[]             pure
 L5  list/ + rows/  one LegendList engine, one row/kind    view
 L6  composer/ + overlays/
@@ -35,7 +35,8 @@ something React does not own:
    timed out.
 3. **Teardown** — scoped deferral token + `teardown` action
 
-Warm MMKV is a lazy `useState` initializer (sync read, not an effect). Open-path
+Rows come from SQLite only (`local/useLocalChat.ts`, a synchronous read during
+render); `local/sync/` hooks are the only writer. Open-path
 tracing is recorded in `useChatOpen` (`observability/openTrace.ts`).
 Pagination-until-land lives in `list/useExpandTowardTarget.ts`. `data/` must not
 use `useState` or `useEffect`.

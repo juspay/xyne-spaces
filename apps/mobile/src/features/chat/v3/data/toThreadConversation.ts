@@ -1,6 +1,6 @@
 import { MessageType, isForwardedMessageXml, serializeInitialMessageMd } from '@xyne/shared';
 
-import type { Conversation } from './normalizeConversationWindow';
+import type { Conversation } from './conversationWindow';
 
 const isKnownMessageType = (value: unknown): value is MessageType =>
   value === MessageType.USER ||
