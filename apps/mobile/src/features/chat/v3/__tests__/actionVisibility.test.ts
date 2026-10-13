@@ -317,15 +317,13 @@ describe('rowPressIntent', (): void => {
     assert.equal(rowPressIntent(true, null), 'open');
   });
 
-  it('is wired on MessageRow via the pending store, not extraData', (): void => {
+  it('is wired on MessageRow via the outbox, not extraData', (): void => {
     const source = readFileSync(
       fileURLToPath(new URL('../rows/MessageRow.tsx', import.meta.url)),
       'utf8',
     );
     assert.equal(/rowPressIntent/.test(source), true);
-    assert.equal(/firePendingMutator/.test(source), true);
-    assert.equal(/usePendingByMessageId/.test(source), true);
-    assert.equal(/usePendingStatusByMessageId/.test(source), true);
+    assert.equal(/useUnsentMessage/.test(source), true);
     assert.equal(/extraData=/.test(source), false);
   });
 });

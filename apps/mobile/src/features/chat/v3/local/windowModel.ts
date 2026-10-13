@@ -136,7 +136,11 @@ export const isSameRange = (a: Range | null, b: Range | null): boolean =>
 type Pending = { messageId: string; timestamp: number };
 type PendingKey = 'initialMessageId' | 'messageId';
 
-/** Unsent rows go after the stored ones, replacing a stored copy of the same message. */
+/**
+ * Unsent rows join the stored ones in time order. A stored copy wins (the server's row is the
+ * truth); the first of two unsent copies of a message wins; an unsent row older than the
+ * window's first row is left out, as it belongs to history the window does not show.
+ */
 export function withPending<Row extends Record<string, unknown>, P extends Pending>(
   rows: readonly Row[],
   pending: readonly P[],
@@ -144,35 +148,16 @@ export function withPending<Row extends Record<string, unknown>, P extends Pendi
   build: (p: P) => Row,
 ): readonly Row[] {
   if (pending.length === 0) return rows;
-  const ids = new Set(pending.map(p => p.messageId));
-  const kept = rows.filter(r => !ids.has(String(r[key] ?? '')));
-  return [...kept, ...[...pending].sort((a, b) => a.timestamp - b.timestamp).map(build)];
-}
-
-export const CONFIRM_MS = 15_000;
-type Sent = Pending & { mutatorFired: boolean; mutatorAppError: boolean };
-/** Sent messages that left the pending list, kept (with `since`) until their stored row exists. */
-export type Held<P> = Map<string, { item: P; since: number | null }>;
-
-/**
- * A message that was sent without an app error stays shown after it leaves the pending list,
- * until its stored row exists or CONFIRM_MS pass. Deleted failed sends are dropped.
- */
-export function holdSent<P extends Sent>(
-  prev: Held<P>,
-  current: readonly P[],
-  isStored: (p: P) => boolean,
-  now: number,
-): { held: Held<P>; confirming: P[] } {
-  const held: Held<P> = new Map(current.map(p => [p.messageId, { item: p, since: null }]));
-  const confirming: P[] = [];
-  for (const [id, { item, since }] of prev) {
-    if (held.has(id)) continue;
-    const sentOk = item.mutatorFired && !item.mutatorAppError;
-    const start = since ?? now;
-    if (!sentOk || now - start >= CONFIRM_MS || isStored(item)) continue;
-    held.set(id, { item, since: start });
-    confirming.push(item);
+  const stored = new Set(rows.map(r => String(r[key] ?? '')));
+  const from = Number(rows[0]?.['createdAt'] ?? 0);
+  const unsent = new Map<string, P>();
+  for (const p of pending) {
+    if (!stored.has(p.messageId) && p.timestamp >= from && !unsent.has(p.messageId)) {
+      unsent.set(p.messageId, p);
+    }
   }
-  return { held, confirming };
+  if (unsent.size === 0) return rows;
+  return [...rows, ...[...unsent.values()].map(build)].sort(
+    (a, b) => Number(a['createdAt'] ?? 0) - Number(b['createdAt'] ?? 0),
+  );
 }

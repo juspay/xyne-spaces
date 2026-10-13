@@ -1,6 +1,7 @@
 import { isEncryptedField } from '@xyne/shared';
 
 import type { ChatDb, Exec } from '../db/open';
+import { deleteSentInTx, forgetSent } from '../outbox/store';
 import { notifyScope } from '../scope';
 import type { Span } from './spans';
 
@@ -54,6 +55,8 @@ export async function persistWindow(
     }
   }
   let deleted = 0;
+  // A stored row is the server's copy of a message, so a matching outbox row is sent.
+  const sent = storable.map(k => k.id);
 
   await db.write(async exec => {
     for (let i = 0; i < storable.length; i += CHUNK) {
@@ -64,6 +67,7 @@ export async function persistWindow(
         part.flatMap(k => [scope, k.id, k.createdAt, JSON.stringify(k.row)]),
       );
     }
+    await deleteSentInTx(exec, scope, sent);
     if (!span) return;
     const local = await exec('SELECT id FROM items WHERE scope=? AND createdAt BETWEEN ? AND ?', [
       scope,
@@ -77,6 +81,7 @@ export async function persistWindow(
     }
     await mergeRange(exec, scope, span);
   });
+  forgetSent(db, scope, sent);
   notifyScope(scope);
   return { written: storable.length, deleted, skipped: rows.length - storable.length };
 }

@@ -1,4 +1,4 @@
-import { SCHEMA_SQL, SCHEMA_VERSION } from './schema';
+import { OUTBOX_COLUMNS, SCHEMA_SQL, SCHEMA_VERSION } from './schema';
 import { clearChatDbKeyCache, LostKeyError, ownerIdOf } from './key';
 
 export type Row = Record<string, unknown>;
@@ -75,6 +75,15 @@ const openWriter = (driver: ChatDriver, fileName: string, key: string): Connecti
   return writer;
 };
 
+// A database from before the outbox existed has none.
+const readOutbox = (writer: Connection): Row[] => {
+  try {
+    return writer.execSync(`SELECT ${OUTBOX_COLUMNS} FROM outbox`);
+  } catch {
+    return [];
+  }
+};
+
 export const chatDbFileName = (ownerId: string): string => `chat-local-${ownerId}.db`;
 
 export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<ChatDb> {
@@ -118,8 +127,10 @@ async function openOnce(
   try {
     const [row] = step('cipher', () => writer.execSync('PRAGMA user_version'));
     const version = Number(row?.['user_version'] ?? 0);
+    let outbox: Row[] = [];
     if (version !== 0 && version !== SCHEMA_VERSION) {
-      // The database is a cache; rebuild from the server.
+      // The database is a cache; rebuild from the server. Unsent messages are not: keep them.
+      outbox = readOutbox(writer);
       writer.close();
       driver.remove(fileName);
       opened = 'reset';
@@ -130,6 +141,15 @@ async function openOnce(
         writer.execSync('BEGIN IMMEDIATE');
         try {
           for (const sql of SCHEMA_SQL) writer.execSync(sql);
+          for (const r of outbox) {
+            writer.execSync(`INSERT INTO outbox (${OUTBOX_COLUMNS}) VALUES (?,?,?,?,?)`, [
+              r['messageId'],
+              r['scope'],
+              r['rowId'],
+              r['createdAt'],
+              r['json'],
+            ]);
+          }
           writer.execSync(`PRAGMA user_version=${SCHEMA_VERSION}`);
           writer.execSync('COMMIT');
         } catch (error) {

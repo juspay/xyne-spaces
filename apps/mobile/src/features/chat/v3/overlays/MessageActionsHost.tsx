@@ -1,9 +1,3 @@
-import {
-  firePendingMutator,
-  getStatus,
-  removePending,
-  usePendingByMessageId,
-} from '@xyne/shared/messages';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { useMemo, type ReactElement } from 'react';
@@ -25,6 +19,7 @@ import { normalizeWorkspaceIdForLink } from '@/src/utils/deepLinkWorkspace';
 import { haptics } from '@/src/utils/haptics';
 import { setRichMessageClipboard } from '@/src/utils/richMessageClipboard';
 import { startAudioCall } from '@/src/utils/startAudioCall';
+import { useUnsentMessage } from '../local/outbox/useUnsent';
 import type { ChatMessageRow } from '../model/chatRow.types';
 import type { AttachmentInput } from '../model/conversationInput';
 import { ActionRow } from './ActionRow';
@@ -91,22 +86,14 @@ export function MessageActionsHost({
   const accent = useCSSVariable('--color-accent') as string;
   const sheetBg = useCSSVariable('--color-bottomsheet-bg') as string;
   const border = useCSSVariable('--color-border') as string;
-  const pending = usePendingByMessageId(model?.messageId ?? '');
+  const unsent = useUnsentMessage(model?.messageId ?? '');
   const deps = useMemo<OnActionDeps>(
     () => ({
       zero,
       createId: uuidv4,
       now: Date.now,
-      retryPending: (): void => {
-        if (pending) {
-          firePendingMutator(zero, pending);
-        }
-      },
-      deletePending: (): void => {
-        if (pending) {
-          removePending(pending.messageId);
-        }
-      },
+      retryPending: (): void => unsent?.retry(),
+      deletePending: (): void => unsent?.discard(),
       pushThread: (channelId: string, conversationId: string): void => {
         router.push({
           pathname: '/chat/[channelId]/[threadId]',
@@ -187,7 +174,7 @@ export function MessageActionsHost({
       onMarkUnreadFailure,
       onOpenChange,
       onRemind,
-      pending,
+      unsent,
       router,
       target,
       zero,
@@ -198,7 +185,7 @@ export function MessageActionsHost({
     return null;
   }
 
-  const isPending = pending !== undefined && pending !== null;
+  const isPending = unsent !== null;
   const visible = actionVisibility(
     actionFlagsFor(model, {
       isThread,
@@ -209,10 +196,8 @@ export function MessageActionsHost({
       hasEditHandler: onEditInChat !== undefined,
       hasReminderHandler: onRemind !== undefined,
       isPending,
-      isFailed: isPending && getStatus(pending) === 'failed',
-      canDeletePending: isPending
-        ? !pending.mutatorFired || Boolean(pending.mutatorAppError)
-        : false,
+      isFailed: unsent?.status === 'failed',
+      canDeletePending: unsent?.canDelete ?? false,
     }),
   );
   const renderableActions = new Set(

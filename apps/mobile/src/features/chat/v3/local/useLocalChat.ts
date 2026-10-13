@@ -16,17 +16,16 @@ import { useChatDb } from './chatDb';
 import { useEnsureChatDb } from './useOpenChatDbAtStartup';
 import { localMessageCreatedAt } from './lookup';
 import { markOpen } from './perf/timeline';
-import { readHasItem, readReachedStart, type Page } from './read';
+import { useOutboxForScope } from './outbox/useUnsent';
+import { readReachedStart, type Page } from './read';
 import { scopeKey, scopeVersion, subscribeScope } from './scope';
 import { useChannelSync } from './sync/useChannelSync';
 import { useThreadSync } from './sync/useThreadSync';
 import { requestKey, type SyncRequest } from './sync/requests';
 import {
-  CONFIRM_MS,
   TAIL,
   cursorOf,
   followsNewest,
-  holdSent,
   initialRefresh,
   isSameRange,
   newerStep,
@@ -34,7 +33,6 @@ import {
   planFor,
   readWindow,
   withPending,
-  type Held,
   type Range,
 } from './windowModel';
 
@@ -83,7 +81,6 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const view =
     stored.planKey === planKey ? stored : { planKey, range: null, request: null, refresh: null };
 
-  const [expiry, setExpiry] = useState(0);
   const readMs = useRef(-1);
   const page = useMemo((): Page => {
     if (!db) return NO_PAGE;
@@ -166,32 +163,13 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const pendingThread = usePendingForThread(
     intent.surface.kind === 'channel' ? '' : intent.surface.threadId,
   );
-  // Sent messages stay shown until their stored row exists (see holdSent).
-  const heldRef = useRef<Held<PendingMessage>>(new Map());
-  const pendingNow: readonly PendingMessage[] = isThread ? pendingThread : pendingChannel;
-  const confirming = useMemo(() => {
-    const idOfStored = (p: PendingMessage): string => (isThread ? p.messageId : p.conversationId);
-    const r = holdSent(
-      heldRef.current,
-      pendingNow,
-      p => !!db && readHasItem(db, scope, idOfStored(p)),
-      Date.now(),
-    );
-    heldRef.current = r.held;
-    return r.confirming;
-    // The scope version is the signal that a stored row may have arrived.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db, isThread, pendingNow, scope, version, expiry]);
-  const held = confirming.length > 0;
-  useEffect(() => {
-    if (!held) return;
-    const timer = setTimeout(() => setExpiry(n => n + 1), CONFIRM_MS);
-    return (): void => clearTimeout(timer);
-  }, [held, version]);
-
+  // The outbox, plus shared's store for a message sent while the outbox could not store it.
+  const outbox = useOutboxForScope(scope);
   const follows = followsNewest(plan, view.range);
   const conversations = useMemo(() => {
-    const unsent = follows ? [...pendingNow, ...confirming] : [];
+    const unsent: readonly PendingMessage[] = follows
+      ? [...outbox, ...(isThread ? pendingThread : pendingChannel)]
+      : [];
     return isThread
       ? withPending(
           page.rows as Conversation[],
@@ -205,7 +183,7 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
           'initialMessageId',
           buildPendingChannelConversation as never,
         );
-  }, [isThread, page.rows, pendingNow, confirming, follows]);
+  }, [isThread, page.rows, outbox, pendingChannel, pendingThread, follows]);
 
   const initialLoadError =
     sync.error ?? (state.status === 'error' ? 'Local chat storage is unavailable' : null);

@@ -1,13 +1,8 @@
-import {
-  firePendingMutator,
-  usePendingByMessageId,
-  usePendingStatusByMessageId,
-} from '@xyne/shared/messages';
 import { memo, useCallback, type ReactElement } from 'react';
 import { Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 
-import { useZero } from '@/src/hooks/useZero';
 import type { ChatMessageRow } from '../model/chatRow.types';
+import { useUnsentMessage } from '../local/outbox/useUnsent';
 import { rowPressIntent } from '../overlays/actionVisibility';
 import { showMessageBody } from '../model/bodyPaint';
 import { hasBlockMarkdown } from '../model/text/parseInlineRich';
@@ -63,9 +58,8 @@ export const MessageRow = memo(function MessageRow({
 }: MessageRowProps): ReactElement {
   const model = row.model;
   const tokens = useChatRenderTokens();
-  const zero = useZero();
-  const pending = usePendingByMessageId(model.messageId ?? '');
-  const pendingStatus = usePendingStatusByMessageId(model.messageId ?? '');
+  const unsent = useUnsentMessage(model.messageId ?? '');
+  const pendingStatus = unsent?.status ?? null;
 
   const mine = model.rowKind === 'CURRENT_USER';
   const isDm = model.isDm;
@@ -102,11 +96,9 @@ export const MessageRow = memo(function MessageRow({
   );
 
   const handlePress = (): void => {
-    const intent = rowPressIntent(pending !== undefined && pending !== null, pendingStatus ?? null);
+    const intent = rowPressIntent(unsent !== null, pendingStatus);
     if (intent === 'retry') {
-      if (pending) {
-        firePendingMutator(zero, pending);
-      }
+      unsent?.retry();
       return;
     }
     if (intent === 'actions') {
@@ -186,7 +178,7 @@ export const MessageRow = memo(function MessageRow({
 
               <MessageRowMeta
                 model={model}
-                pendingStatus={pendingStatus ?? null}
+                pendingStatus={pendingStatus}
                 replyCount={replyCount}
                 showReplyBorder={replyCount > 0 && !isTicketRow && !model.mediaPreview}
               />
