@@ -56,6 +56,10 @@ export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<Cha
   return promise;
 }
 
+/** Opens the owner's database unless another owner's is open (a notification never switches it). */
+export const chatDbFor = (owner: ChatOwner, driver?: ChatDriver): Promise<ChatDb> | null =>
+  !current || current.ownerKey === ownerKeyOf(owner) ? ensureChatDb(owner, driver) : null;
+
 export const currentChatDb = (): ChatDb | null => (state.status === 'ready' ? state.db : null);
 
 export function closeChatDb(): void {

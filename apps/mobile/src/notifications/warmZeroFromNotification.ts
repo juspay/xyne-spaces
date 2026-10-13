@@ -10,6 +10,9 @@ import { lotusStorage } from '@/src/services/localStorage';
 import { containsNotificationTarget, mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
 import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
 import { ZERO_CONNECTED_AT_KEY } from '@/src/utils/zeroConnectedHeartbeat';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { storedMessageAt } from '@/src/features/chat/v3/local/lookup';
+import { persistFetched } from '@/src/features/chat/v3/local/sync/persistFetched';
 
 const ZERO_CONNECTED_FRESHNESS_MS = 15_000;
 const DEFAULT_WARM_BUDGET_MS = 22_000;
@@ -74,6 +77,10 @@ const hasCachedNotificationTarget = (target: WarmTarget): boolean => {
   const kind = target.isThread ? 'thread' : 'channel';
   const id = target.isThread ? (target.threadId ?? target.conversationId) : target.channelId;
   if (!id) return false;
+  if (isChatV3Enabled()) {
+    const scope = target.isThread ? `t:${target.channelId}:${id}` : `c:${target.channelId}`;
+    return storedMessageAt(scope, messageId) > 0;
+  }
 
   return containsNotificationTarget(
     kind,
@@ -159,7 +166,11 @@ async function persistJobResult(
   workspaceId: string,
   job: WarmJob,
   rows: unknown,
+  fetchedAt: number,
 ): Promise<PreloadOutcome> {
+  if (job.persistTarget && job.persistTarget !== 'shadow' && isChatV3Enabled()) {
+    return persistChatJobLocal({ userId: userID, workspaceId }, job, rows, fetchedAt);
+  }
   if (job.persistTarget === 'threadConversationEntity') {
     return persistThreadConversationEntityJob(userID, workspaceId, job, rows);
   }
@@ -190,6 +201,33 @@ async function persistJobResult(
       lastUpdatedAt: finalWatermark,
     });
     return { name: job.name, ok: true, ms: Date.now() - t0, rowCount };
+  } catch (error) {
+    const err = error instanceof Error ? error.message : String(error);
+    return { name: job.name, ok: false, ms: Date.now() - t0, error: err };
+  }
+}
+
+/** Chat V3 reads only SQLite: the notified chat is written there instead of MMKV. */
+async function persistChatJobLocal(
+  owner: { userId: string; workspaceId: string },
+  job: WarmJob,
+  rows: unknown,
+  fetchedAt: number,
+): Promise<PreloadOutcome> {
+  const t0 = Date.now();
+  const chat =
+    job.persistTarget === 'threadConversationEntity'
+      ? {
+          kind: 'thread' as const,
+          channelId: job.channelId ?? '',
+          threadId: job.threadConversationId ?? '',
+        }
+      : { kind: 'channel' as const, channelId: job.channelId ?? '', limit: CHANNEL_LATEST_LIMIT };
+  try {
+    const stored = await persistFetched(owner, chat, rows, fetchedAt);
+    return stored === null
+      ? { name: job.name, ok: false, ms: Date.now() - t0, error: 'chat database unavailable' }
+      : { name: job.name, ok: true, ms: Date.now() - t0, rowCount: stored };
   } catch (error) {
     const err = error instanceof Error ? error.message : String(error);
     return { name: job.name, ok: false, ms: Date.now() - t0, error: err };
@@ -467,6 +505,7 @@ export async function warmZeroFromNotification(
       fallbackArgs: request.args,
       persistTarget: 'threadConversationEntity',
       threadConversationId: threadKey,
+      channelId: target.channelId,
     });
   }
 
@@ -520,7 +559,7 @@ export async function warmZeroFromNotification(
       });
       continue;
     }
-    const outcome = await persistJobResult(ctx.userID, ctx.workspaceId, job, rows);
+    const outcome = await persistJobResult(ctx.userID, ctx.workspaceId, job, rows, fetchStart);
     outcome.ms += fetchMs;
     outcomes.push(outcome);
   }
