@@ -32,7 +32,13 @@ function push(entry: Entry): void {
   console.log(`[${tag}] ${entry.name} ${entry.ms ?? ''}ms ${JSON.stringify(entry.meta ?? {})}`);
 }
 
-/** Milestone of one chat open; ms is measured from the first milestone of that openId. */
+/** Starts a new open for openId; later milestones measure from here. */
+export function startOpen(openId: string, meta?: Meta): void {
+  startTimes.delete(openId);
+  markOpen(openId, 'start', meta);
+}
+
+/** Milestone of one chat open; ms is measured from `startOpen` (or the first milestone). */
 export function markOpen(openId: string, milestone: string, meta?: Meta): void {
   const now = Date.now();
   const start = startTimes.get(openId) ?? now;
