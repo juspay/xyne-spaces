@@ -5,6 +5,7 @@ import { aroundCursorFor } from '../data/useConversationWindow';
 import { EMPTY_WINDOW } from '../data/normalizeConversationWindow';
 import { ChatConversationView } from './ChatConversationView';
 import { useChatOpen, useChatOpenWindow, type ChatOpenSession } from './useChatOpen';
+import { useOpenDebug } from '../observability/openDebug';
 
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { Result } from '../intent/openIntent.types';
@@ -66,7 +67,18 @@ export function ChatConversation({
     ...(onMarkUnreadFailure !== undefined ? { onMarkUnreadFailure } : {}),
     ...(onVisible !== undefined ? { onVisible } : {}),
   };
-  if (intent.surface.kind === 'channel' && session.target.kind === 'anchor' && aroundCursor <= 0) {
+  const waitingForCursor =
+    intent.surface.kind === 'channel' && session.target.kind === 'anchor' && aroundCursor <= 0;
+  useOpenDebug(intent.intentKey, 'conversation', {
+    entry: intent.entry,
+    surface: intent.surface.kind,
+    location: location === null ? 'pending' : location.ok ? 'ok' : location.error.reason,
+    status: session.state.status,
+    target: session.target.kind,
+    cursor: aroundCursor > 0 ? 1 : 0,
+    branch: waitingForCursor ? 'wait-cursor' : 'subscribed',
+  });
+  if (waitingForCursor) {
     return <ChatConversationView {...host} window={EMPTY_WINDOW} />;
   }
   return <ChatConversationSubscribed {...host} />;

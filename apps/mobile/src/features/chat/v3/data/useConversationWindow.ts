@@ -10,6 +10,7 @@ import {
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { LandingTarget } from '../machine/openState';
 import { usePersistWindow } from '../local/sync/usePersistWindow';
+import { useOpenDebug } from '../observability/openDebug';
 import { conversationRefFor } from './conversationRef';
 import { createdAtFromSnapshotRows, messagesOptionsFor } from './messagesOptions';
 import {
@@ -84,5 +85,11 @@ export const useConversationWindow = (
     prevRef.current = next;
   }
   usePersistWindow(ref, prevRef.current);
+  useOpenDebug(intent.intentKey, 'window', {
+    rows: prevRef.current.conversations.length,
+    complete: prevRef.current.isInitialLoadComplete ? 1 : 0,
+    reachedStart: prevRef.current.hasReachedStart ? 1 : 0,
+    error: prevRef.current.initialLoadError ? 1 : 0,
+  });
   return prevRef.current;
 };

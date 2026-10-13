@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 
+import { markOpenTransition } from '../observability/openDebug';
 import { conversationRefFor } from '../data/conversationRef';
 import type { ConversationWindow } from '../data/normalizeConversationWindow';
 import { useConversationWindow } from '../data/useConversationWindow';
@@ -103,6 +104,8 @@ export const useChatOpen = (
       }
       traceRef.current = trace;
     }
+    const openId = 'intentKey' in action ? action.intentKey : 'unknown';
+    markOpenTransition(openId, previous.status, next.status, action.type);
     rawDispatch(action);
   }, []);
 
