@@ -38,7 +38,11 @@ const snapshotRowsFor = (intent: OpenIntent): unknown[] => {
 export const useResolveLocation = (
   intent: OpenIntent | null,
 ): Result<ResolvedLocation, OpenFailure> | null => {
+  // `useZero()` returns a new proxy every render; as an effect dependency it
+  // re-ran the resolve on every render and the open never left `pending`.
   const zero = useZero();
+  const zeroRef = useRef(zero);
+  zeroRef.current = zero;
   const intentRef = useRef(intent);
   intentRef.current = intent;
   const [resolved, setResolved] = useState<Result<ResolvedLocation, OpenFailure> | null>(null);
@@ -51,6 +55,7 @@ export const useResolveLocation = (
       return;
     }
     let cancelled = false;
+    const zero = zeroRef.current;
     setResolved(null);
     void resolveLocation(current, {
       snapshotRows: snapshotRowsFor(current),
@@ -72,7 +77,7 @@ export const useResolveLocation = (
     return (): void => {
       cancelled = true;
     };
-  }, [intentKey, zero]);
+  }, [intentKey]);
 
   return resolved;
 };
