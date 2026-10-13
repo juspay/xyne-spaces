@@ -34,7 +34,7 @@ export const submitWrite = (
   write: SyncWriter,
   db: ChatDb,
   scope: string,
-  kind: 'latest' | 'older' | 'newer' | 'thread',
+  kind: 'latest' | 'older' | 'newer' | 'refresh' | 'thread',
   rows: readonly unknown[],
   span: Span | null,
   onWritten: () => void,

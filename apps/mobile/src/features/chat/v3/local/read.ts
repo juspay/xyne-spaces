@@ -139,3 +139,7 @@ export function readReachedStart(db: ChatDb, scope: string, first: Cursor | null
     ).length === 0
   );
 }
+
+/** True when the item is stored in the scope. */
+export const readHasItem = (db: ChatDb, scope: string, id: string): boolean =>
+  db.read('SELECT 1 FROM items WHERE scope=? AND id=? LIMIT 1', [scope, id]).length > 0;

@@ -4,6 +4,7 @@ import {
   buildPendingThreadMessage,
   usePendingForChannel,
   usePendingForThread,
+  type PendingMessage,
 } from '@xyne/shared/messages';
 
 import { conversationRefFor } from '../data/conversationRef';
@@ -15,24 +16,34 @@ import { useChatDb } from './chatDb';
 import { useEnsureChatDb } from './useOpenChatDbAtStartup';
 import { localMessageCreatedAt } from './lookup';
 import { markOpen } from './perf/timeline';
-import { readReachedStart, type Page } from './read';
+import { readHasItem, readReachedStart, type Page } from './read';
 import { scopeKey, scopeVersion, subscribeScope } from './scope';
 import { useChannelSync } from './sync/useChannelSync';
 import { useThreadSync } from './sync/useThreadSync';
 import { requestKey, type SyncRequest } from './sync/requests';
 import {
+  CONFIRM_MS,
   TAIL,
   cursorOf,
+  followsNewest,
+  holdSent,
+  initialRefresh,
   isSameRange,
   newerStep,
   olderStep,
   planFor,
   readWindow,
   withPending,
+  type Held,
   type Range,
 } from './windowModel';
 
-type View = { planKey: string; range: Range | null; request: SyncRequest | null };
+type View = {
+  planKey: string;
+  range: Range | null;
+  request: SyncRequest | null;
+  refresh: number | null;
+};
 
 const NO_PAGE: Page = { rows: [], gapBefore: true, gapAfter: true };
 
@@ -68,9 +79,11 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     [db, scope, target.kind, anchorAt, boundaryAt],
   );
   const planKey = plan.kind === 'around' ? `around:${plan.at}` : 'tail';
-  const [stored, setView] = useState<View>({ planKey, range: null, request: null });
-  const view = stored.planKey === planKey ? stored : { planKey, range: null, request: null };
+  const [stored, setView] = useState<View>({ planKey, range: null, request: null, refresh: null });
+  const view =
+    stored.planKey === planKey ? stored : { planKey, range: null, request: null, refresh: null };
 
+  const [expiry, setExpiry] = useState(0);
   const readMs = useRef(-1);
   const page = useMemo((): Page => {
     if (!db) return NO_PAGE;
@@ -102,7 +115,14 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const aroundAt = missingAnchor && plan.kind === 'around' ? plan.at : 0;
   const request: SyncRequest | null =
     view.request ?? (aroundAt > 0 ? { kind: 'around', at: aroundAt } : null);
-  const channelSync = useChannelSync(isThread ? null : intent.surface.channelId, request);
+  const refreshFrom = isThread
+    ? null
+    : (view.refresh ?? initialRefresh(scope, plan, view.range, page));
+  const channelSync = useChannelSync(
+    isThread ? null : intent.surface.channelId,
+    request,
+    refreshFrom,
+  );
   const threadSync = useThreadSync(
     intent.surface.kind === 'channel'
       ? null
@@ -135,7 +155,7 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
       if (!next) return;
       const request = next.request ?? v.request;
       if (isSameRange(next.range, v.range) && requestKey(request) === requestKey(v.request)) return;
-      setView({ planKey: key, range: next.range, request });
+      setView({ planKey: key, range: next.range, request, refresh: next.refresh ?? v.refresh });
     },
     [scope],
   );
@@ -146,23 +166,46 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const pendingThread = usePendingForThread(
     intent.surface.kind === 'channel' ? '' : intent.surface.threadId,
   );
-  const conversations = useMemo(
-    () =>
-      isThread
-        ? withPending(
-            page.rows as Conversation[],
-            pendingThread,
-            'messageId',
-            buildPendingThreadMessage as never,
-          )
-        : withPending(
-            page.rows as Conversation[],
-            pendingChannel,
-            'initialMessageId',
-            buildPendingChannelConversation as never,
-          ),
-    [isThread, page.rows, pendingChannel, pendingThread],
-  );
+  // Sent messages stay shown until their stored row exists (see holdSent).
+  const heldRef = useRef<Held<PendingMessage>>(new Map());
+  const pendingNow: readonly PendingMessage[] = isThread ? pendingThread : pendingChannel;
+  const confirming = useMemo(() => {
+    const idOfStored = (p: PendingMessage): string => (isThread ? p.messageId : p.conversationId);
+    const r = holdSent(
+      heldRef.current,
+      pendingNow,
+      p => !!db && readHasItem(db, scope, idOfStored(p)),
+      Date.now(),
+    );
+    heldRef.current = r.held;
+    return r.confirming;
+    // The scope version is the signal that a stored row may have arrived.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db, isThread, pendingNow, scope, version, expiry]);
+  const held = confirming.length > 0;
+  useEffect(() => {
+    if (!held) return;
+    const timer = setTimeout(() => setExpiry(n => n + 1), CONFIRM_MS);
+    return (): void => clearTimeout(timer);
+  }, [held, version]);
+
+  const follows = followsNewest(plan, view.range);
+  const conversations = useMemo(() => {
+    const unsent = follows ? [...pendingNow, ...confirming] : [];
+    return isThread
+      ? withPending(
+          page.rows as Conversation[],
+          unsent,
+          'messageId',
+          buildPendingThreadMessage as never,
+        )
+      : withPending(
+          page.rows as Conversation[],
+          unsent,
+          'initialMessageId',
+          buildPendingChannelConversation as never,
+        );
+  }, [isThread, page.rows, pendingNow, confirming, follows]);
 
   const initialLoadError =
     sync.error ?? (state.status === 'error' ? 'Local chat storage is unavailable' : null);

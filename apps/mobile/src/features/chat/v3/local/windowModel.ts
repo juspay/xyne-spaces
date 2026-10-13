@@ -21,7 +21,8 @@ const RANGE_CAP = 1000;
 export type Plan = { kind: 'tail' } | { kind: 'around'; at: number };
 /** Rows loaded so far, after the user scrolled: from `low` to `high` (null follows the newest). */
 export type Range = { low: Cursor; high: Cursor | null };
-export type Step = { range: Range | null; request: SyncRequest | null };
+/** `refresh` is the cursor whose stored page should be re-fetched, as the rows just read are shown. */
+export type Step = { range: Range | null; request: SyncRequest | null; refresh: number | null };
 
 export const TAIL: Plan = { kind: 'tail' };
 
@@ -75,6 +76,7 @@ export function olderStep(
       ? { low: oldest, high: range ? range.high : plan.kind === 'tail' ? null : last }
       : range,
     request: gap ? { kind: 'older', from: edge.createdAt } : null,
+    refresh: oldest ? first.createdAt : null,
   };
 }
 
@@ -94,7 +96,7 @@ export function newerStep(
   const newest = cursorOf(scope, newer.rows[newer.rows.length - 1]);
   const low = range ? range.low : first;
   if (newer.rows.length >= EXTEND_LIMIT && newest) {
-    return { range: { low, high: newest }, request: null };
+    return { range: { low, high: newest }, request: null, refresh: newest.createdAt };
   }
   const gap = newest ? newer.gapAfter : page.gapAfter;
   const edge = newest ?? last;
@@ -102,9 +104,25 @@ export function newerStep(
     ? {
         range: newest ? { low, high: newest } : range,
         request: { kind: 'newer', from: edge.createdAt },
+        refresh: newest ? newest.createdAt : null,
       }
-    : { range: { low, high: null }, request: null };
+    : { range: { low, high: null }, request: null, refresh: newest ? newest.createdAt : null };
 }
+
+/** An around open shows stored rows right away; their page is re-fetched from the newest of them. */
+export function initialRefresh(
+  scope: string,
+  plan: Plan,
+  range: Range | null,
+  page: Page,
+): number | null {
+  if (plan.kind !== 'around' || range) return null;
+  return cursorOf(scope, page.rows[page.rows.length - 1])?.createdAt ?? null;
+}
+
+/** True when the window shows the newest rows, so unsent messages belong at its end. */
+export const followsNewest = (plan: Plan, range: Range | null): boolean =>
+  range ? range.high === null : plan.kind === 'tail';
 
 export const isSameRange = (a: Range | null, b: Range | null): boolean =>
   a === b ||
@@ -129,4 +147,32 @@ export function withPending<Row extends Record<string, unknown>, P extends Pendi
   const ids = new Set(pending.map(p => p.messageId));
   const kept = rows.filter(r => !ids.has(String(r[key] ?? '')));
   return [...kept, ...[...pending].sort((a, b) => a.timestamp - b.timestamp).map(build)];
+}
+
+export const CONFIRM_MS = 15_000;
+type Sent = Pending & { mutatorFired: boolean; mutatorAppError: boolean };
+/** Sent messages that left the pending list, kept (with `since`) until their stored row exists. */
+export type Held<P> = Map<string, { item: P; since: number | null }>;
+
+/**
+ * A message that was sent without an app error stays shown after it leaves the pending list,
+ * until its stored row exists or CONFIRM_MS pass. Deleted failed sends are dropped.
+ */
+export function holdSent<P extends Sent>(
+  prev: Held<P>,
+  current: readonly P[],
+  isStored: (p: P) => boolean,
+  now: number,
+): { held: Held<P>; confirming: P[] } {
+  const held: Held<P> = new Map(current.map(p => [p.messageId, { item: p, since: null }]));
+  const confirming: P[] = [];
+  for (const [id, { item, since }] of prev) {
+    if (held.has(id)) continue;
+    const sentOk = item.mutatorFired && !item.mutatorAppError;
+    const start = since ?? now;
+    if (!sentOk || now - start >= CONFIRM_MS || isStored(item)) continue;
+    held.set(id, { item, since: start });
+    confirming.push(item);
+  }
+  return { held, confirming };
 }
