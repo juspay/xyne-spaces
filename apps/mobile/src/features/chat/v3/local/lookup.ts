@@ -1,3 +1,5 @@
+import { parseInitialMessageMd } from '@xyne/shared';
+
 import { conversationRefFor } from '../data/conversationRef';
 import type { OpenIntent } from '../intent/openIntent.types';
 import { currentChatDb } from './chatDb';
@@ -38,4 +40,61 @@ export const localNewestCreatedAt = (intent: OpenIntent): number => {
   } catch {
     return 0;
   }
+};
+
+const readRow = (sql: string, params: unknown[]): Record<string, unknown> | null => {
+  const db = currentChatDb();
+  if (!db) {
+    return null;
+  }
+  try {
+    const json = db.read(sql, params)[0]?.['json'];
+    return typeof json === 'string' ? (JSON.parse(json) as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** A stored conversation of the channel, shaped like the server's `getConversationById`. */
+export const storedConversation = (
+  channelId: string,
+  conversationId: string,
+): Record<string, unknown> | null =>
+  readRow('SELECT json FROM items WHERE scope=? AND id=? LIMIT 1', [
+    `c:${channelId}`,
+    conversationId,
+  ]);
+
+/**
+ * A stored message shaped like the server's `getMessageForActivityV2` (the message with its
+ * conversation), or null. A thread reply counts only when its conversation is stored too:
+ * the conversation decides the surface (channel, thread or ticket thread).
+ */
+export const storedMessage = (
+  channelId: string,
+  messageId: string,
+): Record<string, unknown> | null => {
+  const opener = readRow(
+    "SELECT json FROM items WHERE scope=? AND json_extract(json, '$.initialMessageId')=? LIMIT 1",
+    [`c:${channelId}`, messageId],
+  );
+  if (opener) {
+    const md = opener['initial_message_md'];
+    return {
+      messageId,
+      createdAt: opener['createdAt'],
+      isDeleted: parseInitialMessageMd(typeof md === 'string' ? md : undefined)?.isDeleted === true,
+      conversation: opener,
+    };
+  }
+  // Thread scopes of the channel are `t:<channelId>:<threadId>`; ';' sorts right after ':'.
+  const reply = readRow('SELECT json FROM items WHERE scope>? AND scope<? AND id=? LIMIT 1', [
+    `t:${channelId}:`,
+    `t:${channelId};`,
+    messageId,
+  ]);
+  const conversationId = reply?.['conversationId'];
+  const conversation =
+    typeof conversationId === 'string' ? storedConversation(channelId, conversationId) : null;
+  return reply && conversation ? { ...reply, conversation } : null;
 };

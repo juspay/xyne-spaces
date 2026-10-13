@@ -6,7 +6,12 @@ import { queries } from '@/src/zero/queries';
 
 import type { OpenIntent, Result } from '../intent/openIntent.types';
 import { resolveLocation } from '../intent/resolveLocation';
-import { localMessageCreatedAt, localNewestCreatedAt } from '../local/lookup';
+import {
+  localMessageCreatedAt,
+  localNewestCreatedAt,
+  storedConversation,
+  storedMessage,
+} from '../local/lookup';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
 
@@ -50,9 +55,12 @@ export const useResolveLocation = (
     void resolveLocation(current, {
       snapshotRows: snapshotRowsFor(current),
       readCachedTicketId: getCachedThreadTicketId,
-      runMessage: (messageId: string) =>
+      // Stored rows answer first (also offline); the server only for what is not stored.
+      runMessage: async (messageId: string) =>
+        storedMessage(current.hint.channelId, messageId) ??
         zero.run(queries.getMessageForActivityV2({ messageId }), { type: 'complete' }),
-      runConversation: (conversationId: string) =>
+      runConversation: async (conversationId: string) =>
+        storedConversation(current.hint.channelId, conversationId) ??
         zero.run(queries.getConversationById({ conversationId }), { type: 'complete' }),
       readChannelStatus: () => null,
     }).then(result => {
