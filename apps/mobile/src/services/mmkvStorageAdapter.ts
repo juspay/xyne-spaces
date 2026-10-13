@@ -10,6 +10,7 @@ import {
 import { lotusStorage } from './localStorage';
 import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 import { registerPersistedChatWindowReader } from '@/src/features/chat/navigation/restorePersistedChatWindow';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { containsChatWindowTarget } from '@/src/features/chat/navigation/chatWindowContainment';
 
 const DB_PREFIX = 'xyne-state-machine';
@@ -944,6 +945,9 @@ class MmkvStorageService implements StorageAdapter {
 
 export const mmkvStorageAdapter = new MmkvStorageService();
 
+// Chat V3 reads only its SQLite store; restoring an MMKV window for it is wasted work.
 registerPersistedChatWindowReader((kind, id, targetMessageId) =>
-  mmkvStorageAdapter.readNotificationChatEntitySync(kind, id, targetMessageId),
+  isChatV3Enabled()
+    ? null
+    : mmkvStorageAdapter.readNotificationChatEntitySync(kind, id, targetMessageId),
 );

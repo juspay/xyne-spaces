@@ -26,3 +26,19 @@ export const localMessageCreatedAt = (intent: OpenIntent): number => {
     return 0;
   }
 };
+
+/** `createdAt` of the newest stored row for the surface, or 0. */
+export const localNewestCreatedAt = (intent: OpenIntent): number => {
+  const db = currentChatDb();
+  if (!db) {
+    return 0;
+  }
+  try {
+    const row = db.read('SELECT MAX(createdAt) AS at FROM items WHERE scope=?', [
+      scopeKey(conversationRefFor(intent)),
+    ])[0];
+    return Number(row?.['at'] ?? 0);
+  } catch {
+    return 0;
+  }
+};

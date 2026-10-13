@@ -126,6 +126,11 @@ describe('open-path wiring after review', (): void => {
     assert.equal(/listReadyToMount/.test(list), true);
     assert.equal(/target\?\.kind === 'tail' && surface\.kind === 'channel'/.test(list), true);
     assert.equal(/localMessageCreatedAt/.test(host), true);
+    // The location resolves from SQLite, never from the in-memory message cache.
+    assert.equal(
+      /getChannelSnapshot|getThreadSnapshot/.test(read('../screens/useResolveLocation.ts')),
+      false,
+    );
     assert.equal(
       /surface\.kind === 'channel' &&\s*session\.target\.kind === 'anchor' &&\s*aroundCursor <= 0/.test(
         host,

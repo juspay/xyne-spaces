@@ -1,4 +1,3 @@
-import { getChannelSnapshot, getThreadSnapshot } from '@xyne/shared/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { getCachedThreadTicketId } from '@/src/features/chat/navigation/threadTicketSurface';
@@ -7,36 +6,19 @@ import { queries } from '@/src/zero/queries';
 
 import type { OpenIntent, Result } from '../intent/openIntent.types';
 import { resolveLocation } from '../intent/resolveLocation';
-import { localMessageCreatedAt } from '../local/lookup';
+import { localMessageCreatedAt, localNewestCreatedAt } from '../local/lookup';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
 
+// Stored rows only: the opened message if it is stored, and the newest stored row (for the
+// unread boundary's staleness check).
 const snapshotRowsFor = (intent: OpenIntent): unknown[] => {
-  // A message stored locally resolves without the server.
   const storedAt = localMessageCreatedAt(intent);
-  const stored = storedAt > 0 ? [{ messageId: intent.hint.messageId, createdAt: storedAt }] : [];
-  return [...stored, ...cachedRowsFor(intent)];
-};
-
-const cachedRowsFor = (intent: OpenIntent): unknown[] => {
-  if (intent.surface.kind === 'channel') {
-    return getChannelSnapshot({
-      kind: 'channel',
-      channelId: intent.surface.channelId,
-      isMember: true,
-    });
-  }
-  const snapshot = getThreadSnapshot({
-    kind: 'thread',
-    channelId: intent.surface.channelId,
-    conversationId: intent.surface.threadId,
-    isMember: true,
-  });
-  if (!snapshot || typeof snapshot !== 'object') {
-    return [];
-  }
-  const messages = (snapshot as { messages?: unknown }).messages;
-  return Array.isArray(messages) ? messages : [];
+  const newestAt = localNewestCreatedAt(intent);
+  return [
+    ...(storedAt > 0 ? [{ messageId: intent.hint.messageId, createdAt: storedAt }] : []),
+    ...(newestAt > 0 ? [{ createdAt: newestAt }] : []),
+  ];
 };
 
 /**
