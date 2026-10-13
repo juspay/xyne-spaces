@@ -1,5 +1,5 @@
 import { SCHEMA_SQL, SCHEMA_VERSION } from './schema';
-import { ownerIdOf } from './key';
+import { clearChatDbKeyCache, LostKeyError, ownerIdOf } from './key';
 
 export type Row = Record<string, unknown>;
 export type Exec = (sql: string, params?: unknown[]) => Promise<Row[]>;
@@ -17,6 +17,10 @@ export type ChatDriver = {
   exists(fileName: string): boolean;
   /** Deletes the database file and its -wal and -shm files. */
   remove(fileName: string): void;
+  /** Database file names (chat-local-*.db) currently on disk. */
+  list(): string[];
+  /** Deletes the stored key so the next open generates a fresh one. */
+  removeKey(ownerId: string): Promise<void>;
 };
 
 export type ChatOwner = { userId: string; workspaceId: string };
@@ -35,7 +39,10 @@ export type ChatDb = {
 
 export const ownerKeyOf = (owner: ChatOwner): string => ownerIdOf(owner.userId, owner.workspaceId);
 
-export type OpenFailure = 'key' | 'cipher' | 'open' | 'schema';
+export type OpenFailure = 'key' | 'lost-key' | 'cipher' | 'open' | 'schema';
+// Failures that mean the file itself is unreadable. A keychain that is not available yet
+// (before first unlock) is 'key' and must not cost the cache.
+const UNREADABLE: readonly OpenFailure[] = ['lost-key', 'cipher', 'schema'];
 
 export class ChatDbOpenError extends Error {
   constructor(
@@ -68,15 +75,38 @@ const openWriter = (driver: ChatDriver, fileName: string, key: string): Connecti
   return writer;
 };
 
+export const chatDbFileName = (ownerId: string): string => `chat-local-${ownerId}.db`;
+
 export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<ChatDb> {
   const started = Date.now();
   const ownerId = ownerKeyOf(owner);
-  const fileName = `chat-local-${ownerId}.db`;
+  const fileName = chatDbFileName(ownerId);
+  const existed = driver.exists(fileName);
+  try {
+    return await openOnce(ownerId, fileName, driver, started);
+  } catch (error) {
+    // A wrong or lost key, or a corrupt file, leaves a cache that is only worth rebuilding.
+    if (!existed || !(error instanceof ChatDbOpenError) || !UNREADABLE.includes(error.reason)) {
+      throw error;
+    }
+    driver.remove(fileName);
+    await driver.removeKey(ownerId);
+    clearChatDbKeyCache();
+    return { ...(await openOnce(ownerId, fileName, driver, started)), opened: 'reset' };
+  }
+}
+
+async function openOnce(
+  ownerId: string,
+  fileName: string,
+  driver: ChatDriver,
+  started: number,
+): Promise<ChatDb> {
   let key: string;
   try {
     key = await driver.key(ownerId, fileName);
   } catch (error) {
-    throw new ChatDbOpenError('key', error);
+    throw new ChatDbOpenError(error instanceof LostKeyError ? 'lost-key' : 'key', error);
   }
   const keyDone = Date.now();
   let opened: ChatDb['opened'] = driver.exists(fileName) ? 'existing' : 'fresh';
@@ -86,7 +116,8 @@ export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<
   let reader: Connection;
   let schemaDone: number;
   try {
-    const version = Number((writer.execSync('PRAGMA user_version')[0] ?? {})['user_version'] ?? 0);
+    const [row] = step('cipher', () => writer.execSync('PRAGMA user_version'));
+    const version = Number(row?.['user_version'] ?? 0);
     if (version !== 0 && version !== SCHEMA_VERSION) {
       // The database is a cache; rebuild from the server.
       writer.close();

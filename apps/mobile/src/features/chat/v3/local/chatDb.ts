@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { clearChatDbKeyCache } from './db/key';
 import {
   ChatDbOpenError,
   openChatDb,
@@ -69,3 +70,13 @@ export function subscribeChatDb(listener: () => void): () => void {
 }
 
 export const useChatDb = (): ChatDbState => useSyncExternalStore(subscribeChatDb, () => state);
+
+/** Sign-out: closes the open database and deletes every chat database file and key. */
+export async function dropAllChatDbs(driver: ChatDriver = nativeDriver()): Promise<void> {
+  closeChatDb();
+  clearChatDbKeyCache();
+  for (const fileName of driver.list()) {
+    driver.remove(fileName);
+    await driver.removeKey(fileName.slice('chat-local-'.length, -'.db'.length));
+  }
+}

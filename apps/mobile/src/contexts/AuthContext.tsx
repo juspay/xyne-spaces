@@ -54,6 +54,7 @@ import {
   persistAuthToken,
 } from '../services/authToken';
 import { useSessionTokenKeepAlive } from '../hooks/useSessionTokenKeepAlive';
+import { dropAllChatDbs } from '../features/chat/v3/local/chatDb';
 import { mmkvStorageAdapter } from '../services/mmkvStorageAdapter';
 import { clearCustomEmojiCache } from '../services/customEmojiCache';
 import { clearDismissedTwinDrafts } from '../features/drafts-sent/twin-draft-dismissed';
@@ -499,6 +500,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               // sign-out must remove every workspace-scoped database, not only the
               // last active workspace identity stored in local auth.
               await mmkvStorageAdapter.dropAllUserDatabases();
+              // Chat V3's local cache is per workspace too; a workspace switch keeps it.
+              await dropAllChatDbs().catch(error => {
+                console.warn('[chat-local] could not drop chat databases:', error);
+              });
             }
           },
         },
