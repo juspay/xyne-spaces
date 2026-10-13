@@ -23,35 +23,66 @@ const createdAtOf = (row: unknown): number => {
 };
 
 /**
- * Channel and thread opens at the tail (or a channel's unread boundary) paint
- * from the local store. Null (store closed, no rows, message target) falls
- * back to the MMKV warm read.
+ * `createdAt` of the opened message when it is stored for this surface: a
+ * thread row by message id, a channel row by conversation or initial message id.
+ */
+export const localMessageCreatedAt = (intent: OpenIntent): number => {
+  const db = currentChatDb();
+  const messageId = intent.hint.messageId;
+  if (!db || !messageId) {
+    return 0;
+  }
+  const ref = conversationRefFor(intent);
+  const sql =
+    ref.kind === 'thread'
+      ? 'SELECT createdAt FROM items WHERE scope=? AND id=? LIMIT 1'
+      : "SELECT createdAt FROM items WHERE scope=? AND (id=? OR json_extract(json, '$.initialMessageId')=?) LIMIT 1";
+  const params =
+    ref.kind === 'thread' ? [scopeKey(ref), messageId] : [scopeKey(ref), messageId, messageId];
+  try {
+    return Number(db.read(sql, params)[0]?.['createdAt'] ?? 0);
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * Opens at the tail, a channel's unread boundary, or a stored message paint
+ * from the local store. Null (store closed, no rows, message not stored)
+ * falls back to the MMKV warm read.
  */
 export const readLocalWarmWindow = (intent: OpenIntent): WarmWindow | null => {
   const db = currentChatDb();
-  if (!db || intent.hint.messageId) {
+  if (!db) {
     return null;
   }
   const started = Date.now();
   const ref = conversationRefFor(intent);
   const scope = scopeKey(ref);
+  const messageAt = localMessageCreatedAt(intent);
+  if (intent.hint.messageId && messageAt <= 0) {
+    markOpen(intent.intentKey, 'local-read', { rows: 0, scope: ref.kind, target: 'message' });
+    return null;
+  }
   const boundary = ref.kind === 'channel' ? intent.hint.unreadBoundaryAt : undefined;
+  const around = messageAt > 0 ? messageAt : boundary;
   let page;
   try {
-    page = boundary
-      ? readAround(db, scope, boundary, LOCAL_WINDOW)
+    page = around
+      ? readAround(db, scope, around, LOCAL_WINDOW)
       : readLatest(db, scope, LOCAL_WINDOW);
   } catch {
     return null;
   }
   const rows = page.rows;
-  // The unread boundary lands only if a stored row sits at or before it.
-  const containsTarget = !boundary || rows.some(row => createdAtOf(row) <= boundary);
+  // A stored message lands; the unread boundary lands only if a stored row reaches it.
+  const containsTarget =
+    messageAt > 0 || !boundary || rows.some(row => createdAtOf(row) <= boundary);
   markOpen(intent.intentKey, 'local-read', {
     rows: rows.length,
     ms: Date.now() - started,
     scope: ref.kind,
-    target: boundary ? 'unread' : 'tail',
+    target: messageAt > 0 ? 'message' : boundary ? 'unread' : 'tail',
     lands: containsTarget ? 1 : 0,
   });
   if (rows.length === 0) {
@@ -64,6 +95,6 @@ export const readLocalWarmWindow = (intent: OpenIntent): WarmWindow | null => {
     schema: LOCAL_SCHEMA,
     now: Date.now,
   });
-  // readWarmWindow only checks containment for a message target.
+  // Containment is decided here, not by readWarmWindow's MMKV matcher.
   return warm && { ...warm, containsTarget };
 };

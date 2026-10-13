@@ -199,6 +199,13 @@ const resolveJumpByMessage = async (
   remainMs: number,
 ): Promise<Result<ResolvedLocation, OpenFailure>> => {
   const snapshotAt = snapshotCreatedAt(deps.snapshotRows, messageId);
+  const threadId = intent.surface.kind === 'channel' ? null : intent.surface.threadId;
+  if (snapshotAt > 0 && threadId && intent.hint.threadId === threadId) {
+    // A reply already known in this thread lands without the server.
+    const anchor = { conversationId: threadId, messageId, createdAt: snapshotAt };
+    const local = resolveLocal(intent, deps);
+    return local.ok ? ok({ ...local.value, anchor }) : local;
+  }
   if (snapshotAt > 0 && intent.surface.kind === 'channel' && !intent.hint.threadId) {
     return ok(
       locationOf(

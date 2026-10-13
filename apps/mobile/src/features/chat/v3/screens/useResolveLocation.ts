@@ -7,10 +7,18 @@ import { queries } from '@/src/zero/queries';
 
 import type { OpenIntent, Result } from '../intent/openIntent.types';
 import { resolveLocation } from '../intent/resolveLocation';
+import { localMessageCreatedAt } from '../warm/localWarm';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
 
 const snapshotRowsFor = (intent: OpenIntent): unknown[] => {
+  // A message stored locally resolves without the server.
+  const storedAt = localMessageCreatedAt(intent);
+  const stored = storedAt > 0 ? [{ messageId: intent.hint.messageId, createdAt: storedAt }] : [];
+  return [...stored, ...cachedRowsFor(intent)];
+};
+
+const cachedRowsFor = (intent: OpenIntent): unknown[] => {
   if (intent.surface.kind === 'channel') {
     return getChannelSnapshot({
       kind: 'channel',

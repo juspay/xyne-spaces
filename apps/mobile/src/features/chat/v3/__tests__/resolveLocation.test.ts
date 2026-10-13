@@ -89,6 +89,37 @@ describe('resolveLocation', (): void => {
     }
   });
 
+  it('lands a reply known in its thread without the query', async (): Promise<void> => {
+    let queried = false;
+    const intent = mustParse({
+      channelId: 'channel-1',
+      threadId: 'thread-1',
+      messageId: 'reply-1',
+      source: 'notification',
+    });
+    const result = await resolveLocation(
+      intent,
+      deps({
+        snapshotRows: [{ messageId: 'reply-1', createdAt: 70 }],
+        readCachedTicketId: () => 'ticket-1',
+        runMessage: async () => {
+          queried = true;
+          return undefined;
+        },
+      }),
+    );
+    assert.equal(queried, false);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.deepEqual(result.value.anchor, {
+        conversationId: 'thread-1',
+        messageId: 'reply-1',
+        createdAt: 70,
+      });
+      assert.equal(result.value.surface.kind, 'ticket-thread');
+    }
+  });
+
   it('resolves a conversation-only deeplink via getConversationById', async (): Promise<void> => {
     const intent = mustParse({
       channelId: 'channel-1',
