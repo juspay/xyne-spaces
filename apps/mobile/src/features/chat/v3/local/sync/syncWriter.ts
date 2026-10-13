@@ -45,6 +45,7 @@ export const submitWrite = (
       const r = await persistWindow(db, scope, rows, span);
       recordEvent('sync-write', Date.now() - started, {
         kind,
+        got: rows.length,
         rows: r.written,
         deleted: r.deleted,
       });

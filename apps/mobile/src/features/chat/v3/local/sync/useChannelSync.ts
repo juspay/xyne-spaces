@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
@@ -22,6 +22,7 @@ export function useChannelSync(channelId: string | null, request: SyncRequest | 
   const { off, retry } = useRetryPause();
   const [write] = useState(createSyncWriter);
   const [latestDone, setLatestDone] = useState(false);
+  const answered = useRef(new Set<string>()); // pages that already had their first complete answer
   const [done, setDone] = useState<{ older: number | null; newer: number | null }>({
     older: null,
     newer: null,
@@ -70,7 +71,9 @@ export function useChannelSync(channelId: string | null, request: SyncRequest | 
     const at = rows.map(r => r.createdAt);
     if (!fitsPage(kind, from ?? 0, at)) return;
     const limit = kind === 'latest' ? LATEST_LIMIT : PAGE_LIMIT;
-    const span = confirmedSpan(kind, at, limit, from ?? 0, Date.now());
+    const key = `${kind}:${from ?? ''}`;
+    const span = confirmedSpan(kind, at, limit, from ?? 0, Date.now(), !answered.current.has(key));
+    answered.current.add(key);
     submitWrite(write, db, `c:${channelId}`, kind, rows, span, mark);
   };
 

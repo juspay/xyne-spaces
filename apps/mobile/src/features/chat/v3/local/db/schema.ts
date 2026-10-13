@@ -1,4 +1,5 @@
-export const SCHEMA_VERSION = 2;
+// 3: drops spans wrongly recorded from a short live update (see design doc change log).
+export const SCHEMA_VERSION = 3;
 
 // scope: `c:<channelId>` or `t:<channelId>:<threadId>`; json is the row exactly as the UI consumes it.
 export const SCHEMA_SQL = [

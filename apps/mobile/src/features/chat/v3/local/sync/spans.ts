@@ -9,6 +9,8 @@ export const PAGE_LIMIT = 25;
  * The span a complete Zero page confirms (see the table in the design doc), or null.
  * A full page leaves its boundary ms out: a row sharing that ms may not have been returned.
  * `from` is the page's start cursor (older and newer pages only).
+ * Only the first complete answer may prove the start or end of history by being short:
+ * a later live update can be short only until Zero refills the limit, so it counts as full.
  */
 export function confirmedSpan(
   kind: PageKind,
@@ -16,8 +18,9 @@ export function confirmedSpan(
   limit: number,
   from: number,
   now: number,
+  firstAnswer: boolean,
 ): Span | null {
-  const full = createdAts.length >= limit;
+  const full = createdAts.length >= limit || !firstAnswer;
   const oldest = Math.min(...createdAts);
   const newest = Math.max(...createdAts);
   let span: Span;
