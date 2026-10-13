@@ -31,7 +31,7 @@ import {
 import { CHAT_OPEN_DEFERRAL_MS, acquireDeferral } from '../scheduling/deferral';
 import { hydratePersistedWindow } from '../warm/hydratePersistedWindow';
 import { productionWarmDeps } from '../warm/productionWarm';
-import { startOpen } from '../local/perf/timeline';
+import { markOpen, startOpen } from '../local/perf/timeline';
 import { readLocalWarmWindow } from '../warm/localWarm';
 import { readWarmWindow, warmWindowAction } from '../warm/readWarmWindow';
 import type { WarmWindow } from '../warm/warmWindow.types';
@@ -76,7 +76,16 @@ export const useChatOpen = (
   const [warmWindow] = useState<WarmWindow | null>(() => {
     if (__DEV__) startOpen(intent.intentKey, { entry: intent.entry });
     hydratePersistedWindow(intent);
-    return readLocalWarmWindow(intent) ?? readWarmWindow(intent, productionWarmDeps());
+    const local = readLocalWarmWindow(intent);
+    const warm = local ?? readWarmWindow(intent, productionWarmDeps());
+    if (__DEV__) {
+      markOpen(intent.intentKey, 'warm-read', {
+        source: local ? 'sqlite' : warm ? 'mmkv' : 'none',
+        rows: warm?.records.length ?? 0,
+        lands: warm?.containsTarget ? 1 : 0,
+      });
+    }
+    return warm;
   });
   const [state, rawDispatch] = useReducer(openReducer, intent, (initialIntent): OpenState =>
     initFromIntent(initialIntent, Date.now()),
