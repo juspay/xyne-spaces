@@ -30,6 +30,8 @@ export type ChatDb = {
   read(sql: string, params?: unknown[]): Row[];
   /** Runs fn inside BEGIN IMMEDIATE..COMMIT; writes are serialized. */
   write<T>(fn: (exec: Exec) => Promise<T>): Promise<T>;
+  /** Gives freed pages back to the file system; queued after earlier writes. */
+  vacuum(): Promise<void>;
   close(): void;
   opened: 'fresh' | 'existing' | 'migrated' | 'reset';
   openMs: number;
@@ -65,8 +67,13 @@ const step = <T>(reason: OpenFailure, fn: () => T): T => {
 const openWriter = (driver: ChatDriver, fileName: string, key: string): Connection => {
   const writer = step('open', () => driver.open(fileName, key));
   try {
-    // The first statement reads the file, so a wrong key fails here.
-    step('cipher', () => writer.execSync('PRAGMA journal_mode=WAL'));
+    step('cipher', () => {
+      // Only takes effect on a new file, and only before WAL writes its header; `vacuum`
+      // converts an older file.
+      writer.execSync('PRAGMA auto_vacuum=INCREMENTAL');
+      // Reads the file, so a wrong key fails here.
+      writer.execSync('PRAGMA journal_mode=WAL');
+    });
     writer.execSync('PRAGMA busy_timeout=1500');
   } catch (error) {
     writer.close();
@@ -201,8 +208,13 @@ async function openOnce(
   const done = Date.now();
 
   let queue: Promise<unknown> = Promise.resolve();
-  const write = <T>(fn: (exec: Exec) => Promise<T>): Promise<T> => {
-    const run = async (): Promise<T> => {
+  const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = queue.then(run, run);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+  const write = <T>(fn: (exec: Exec) => Promise<T>): Promise<T> =>
+    enqueue(async () => {
       await writer.exec('BEGIN IMMEDIATE');
       try {
         const result = await fn(writer.exec);
@@ -212,15 +224,26 @@ async function openOnce(
         await writer.exec('ROLLBACK').catch(() => undefined);
         throw error;
       }
-    };
-    const next = queue.then(run, run);
-    queue = next.catch(() => undefined);
-    return next;
-  };
+    });
+  // Outside a transaction, as SQLite requires. A file from before incremental vacuum is
+  // rebuilt once by a full VACUUM, which also switches it over.
+  const vacuum = (): Promise<void> =>
+    enqueue(async () => {
+      const [mode] = await writer.exec('PRAGMA auto_vacuum');
+      if (Number(mode?.['auto_vacuum']) === 2) {
+        await writer.exec('PRAGMA incremental_vacuum');
+      } else {
+        await writer.exec('PRAGMA auto_vacuum=INCREMENTAL');
+        await writer.exec('VACUUM');
+      }
+      // A VACUUM goes through the WAL; shrink it back.
+      await writer.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    });
 
   return {
     read: (sql, params) => reader.execSync(sql, params),
     write,
+    vacuum,
     close: () => {
       reader.close();
       writer.close();

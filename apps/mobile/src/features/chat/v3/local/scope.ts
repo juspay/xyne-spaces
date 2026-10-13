@@ -13,6 +13,9 @@ export function subscribeScope(scope: string, listener: () => void): () => void 
   return () => set.delete(listener);
 }
 
+/** True while a chat or thread of the scope is on screen (it subscribes to the scope). */
+export const isScopeOpen = (scope: string): boolean => (listeners.get(scope)?.size ?? 0) > 0;
+
 /** Changes on every notify; a store snapshot for useSyncExternalStore. */
 export const scopeVersion = (scope: string): number => versions.get(scope) ?? 0;
 

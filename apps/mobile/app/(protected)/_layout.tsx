@@ -36,6 +36,7 @@ import { GuideReturnBar } from '@/src/features/user-guide/components/guide-retur
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { useOpenChatDbAtStartup } from '@/src/features/chat/v3/local/useOpenChatDbAtStartup';
 import { useRefreshRecentChats } from '@/src/features/chat/v3/local/useRefreshRecentChats';
+import { useTrimChatDb } from '@/src/features/chat/v3/local/useTrimChatDb';
 import { isFlagOn, useFlagGeneration } from '@/src/flags';
 // Direct paths rather than the conversation barrel, so the shell imports only
 // what it uses.
@@ -83,6 +84,7 @@ function NativeShell(): ReactElement {
 
   useOpenChatDbAtStartup(isChatV3Enabled());
   useRefreshRecentChats(isChatV3Enabled() && canRunPostStartupServices);
+  useTrimChatDb(isChatV3Enabled() && canRunPostStartupServices);
   useCallNotificationSession();
   useNotificationSession({ enabled: canRunPostStartupServices });
   usePresenceSetup({ enabled: canRunPostStartupServices });

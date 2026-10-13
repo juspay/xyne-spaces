@@ -9,6 +9,7 @@ import {
   type ChatOwner,
 } from './db/open';
 import { recordEvent } from './perf/timeline';
+import { fileBytes } from './trim';
 
 export type ChatDbState =
   { status: 'closed' } | { status: 'ready'; db: ChatDb } | { status: 'error'; message: string };
@@ -37,7 +38,7 @@ export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<Cha
         db.close(); // owner changed while opening
         throw new Error('Chat database owner changed');
       }
-      recordEvent('db-open', db.openMs, { kind: db.opened, ...db.phases });
+      recordEvent('db-open', db.openMs, { kind: db.opened, ...db.phases, bytes: fileBytes(db) });
       setState({ status: 'ready', db });
       return db;
     },
