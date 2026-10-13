@@ -36,16 +36,20 @@ export function cursorOf(scope: string, row: unknown): Cursor | null {
     : null;
 }
 
-/** A named message or the unread boundary opens around it, if stored rows reach it; else the tail. */
+/**
+ * A named message opens around it. The unread boundary opens around it when stored rows reach
+ * it, or when online (its rows are then fetched, as for a jump); offline it opens at the tail,
+ * so a stored chat still paints at once.
+ */
 export function planFor(
   db: ChatDb,
   scope: string,
-  input: { anchorAt: number; boundaryAt?: number | undefined },
+  input: { anchorAt: number; boundaryAt?: number | undefined; online?: boolean },
 ): Plan {
   if (isThread(scope)) return TAIL;
   if (input.anchorAt > 0) return { kind: 'around', at: input.anchorAt };
   const at = input.boundaryAt;
-  return at && readAround(db, scope, at, INITIAL_LIMIT).rows.length > 0
+  return at && (input.online || readAround(db, scope, at, INITIAL_LIMIT).rows.length > 0)
     ? { kind: 'around', at }
     : TAIL;
 }

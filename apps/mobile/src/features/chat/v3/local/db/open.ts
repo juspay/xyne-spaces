@@ -1,4 +1,4 @@
-import { OUTBOX_COLUMNS, SCHEMA_SQL, SCHEMA_VERSION } from './schema';
+import { migrationSteps, OUTBOX_COLUMNS, SCHEMA_SQL, SCHEMA_VERSION } from './schema';
 import { clearChatDbKeyCache, LostKeyError, ownerIdOf } from './key';
 
 export type Row = Record<string, unknown>;
@@ -31,7 +31,7 @@ export type ChatDb = {
   /** Runs fn inside BEGIN IMMEDIATE..COMMIT; writes are serialized. */
   write<T>(fn: (exec: Exec) => Promise<T>): Promise<T>;
   close(): void;
-  opened: 'fresh' | 'existing' | 'reset';
+  opened: 'fresh' | 'existing' | 'migrated' | 'reset';
   openMs: number;
   /** Where the open time went. */
   phases: { keyMs: number; openMs: number; schemaMs: number };
@@ -73,6 +73,34 @@ const openWriter = (driver: ChatDriver, fileName: string, key: string): Connecti
     throw error;
   }
   return writer;
+};
+
+// Runs `run` as one transaction: on failure the file is left as it was.
+const inTransaction = (writer: Connection, run: () => void): void => {
+  writer.execSync('BEGIN IMMEDIATE');
+  try {
+    run();
+    writer.execSync('COMMIT');
+  } catch (error) {
+    writer.execSync('ROLLBACK');
+    throw error;
+  }
+};
+
+// Brings an older file up to date in place; false when it cannot (the file is then rebuilt).
+const migrate = (writer: Connection, version: number): boolean => {
+  const steps = migrationSteps(version);
+  if (!steps) return false;
+  try {
+    inTransaction(writer, () => {
+      for (const sql of steps) writer.execSync(sql);
+      writer.execSync(`PRAGMA user_version=${SCHEMA_VERSION}`);
+    });
+    return true;
+  } catch (error) {
+    console.warn(`[chat-local] migration from ${version} failed, rebuilding:`, error);
+    return false;
+  }
 };
 
 // A database from before the outbox existed has none.
@@ -129,17 +157,21 @@ async function openOnce(
     const version = Number(row?.['user_version'] ?? 0);
     let outbox: Row[] = [];
     if (version !== 0 && version !== SCHEMA_VERSION) {
-      // The database is a cache; rebuild from the server. Unsent messages are not: keep them.
-      outbox = readOutbox(writer);
-      writer.close();
-      driver.remove(fileName);
-      opened = 'reset';
-      writer = openWriter(driver, fileName, key);
+      if (step('schema', () => migrate(writer, version))) {
+        opened = 'migrated';
+      } else {
+        // No way up (too old, or from a newer build): the database is a cache, so rebuild it
+        // from the server. Unsent messages are not: keep them.
+        outbox = readOutbox(writer);
+        writer.close();
+        driver.remove(fileName);
+        opened = 'reset';
+        writer = openWriter(driver, fileName, key);
+      }
     }
-    if (version !== SCHEMA_VERSION) {
-      step('schema', () => {
-        writer.execSync('BEGIN IMMEDIATE');
-        try {
+    if (version === 0 || opened === 'reset') {
+      step('schema', () =>
+        inTransaction(writer, () => {
           for (const sql of SCHEMA_SQL) writer.execSync(sql);
           for (const r of outbox) {
             writer.execSync(`INSERT INTO outbox (${OUTBOX_COLUMNS}) VALUES (?,?,?,?,?)`, [
@@ -151,12 +183,8 @@ async function openOnce(
             ]);
           }
           writer.execSync(`PRAGMA user_version=${SCHEMA_VERSION}`);
-          writer.execSync('COMMIT');
-        } catch (error) {
-          writer.execSync('ROLLBACK');
-          throw error;
-        }
-      });
+        }),
+      );
     }
     schemaDone = Date.now();
 

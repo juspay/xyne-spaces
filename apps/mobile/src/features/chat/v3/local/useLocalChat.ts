@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useConnectionState } from '@rocicorp/zero/react';
 import {
   buildPendingChannelConversation,
   buildPendingThreadMessage,
@@ -64,13 +65,15 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
 
   const anchorAt = target.kind === 'anchor' ? target.createdAt : 0;
   const boundaryAt = target.kind === 'tail' ? intent.hint.unreadBoundaryAt : undefined;
-  // Frozen per open and target: rows that sync adds later must not move the landing.
+  const online = useConnectionState().name === 'connected';
+  // Frozen per open and target: rows that sync adds later, or a reconnect, must not move the landing.
   const plan = useMemo(
     () =>
       db
         ? planFor(db, scope, {
             anchorAt: target.kind === 'anchor' ? anchorAt || localMessageCreatedAt(intent) : 0,
             boundaryAt,
+            online,
           })
         : TAIL,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -104,12 +107,13 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     });
   }, [db, intent.intentKey, page.rows.length, plan.kind, ref.kind, target.kind]);
 
-  // A named message that is not stored yet: fetch the stretch around it.
-  const missingAnchor =
+  // A named message, or the unread boundary, that is not stored yet: fetch the stretch around it.
+  const missing =
     !isThread &&
-    target.kind === 'anchor' &&
-    !windowContainsTarget(page.rows as TargetableRow[], target);
-  const aroundAt = missingAnchor && plan.kind === 'around' ? plan.at : 0;
+    (target.kind === 'anchor'
+      ? !windowContainsTarget(page.rows as TargetableRow[], target)
+      : page.rows.length === 0);
+  const aroundAt = missing && plan.kind === 'around' ? plan.at : 0;
   const request: SyncRequest | null =
     view.request ?? (aroundAt > 0 ? { kind: 'around', at: aroundAt } : null);
   const refreshFrom = isThread
