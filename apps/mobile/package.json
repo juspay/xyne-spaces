@@ -165,6 +165,7 @@
     "uniwind": "1.10.1",
     "uuid": "14.0.2",
     "xstate": "5.32.5",
+    "yjs": "13.6.27",
     "zod": "4.6.6"
   },
   "devDependencies": {
