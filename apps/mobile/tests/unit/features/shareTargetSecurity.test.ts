@@ -163,7 +163,16 @@ describe('share-target security boundary', () => {
     assert.match(androidSource, /fun isCopyGenerationStale\(generation: Int\): Boolean/);
     assert.match(
       androidSource,
-      /fun publishPayload\(generation: Int, payload: CachedSharePayload\): Boolean/,
+      /fun resolvePayload\(intent: Intent\?, generation: Int\): CachedSharePayload\?/,
+    );
+    // Reusing an Intent's payload and publishing a new one both refuse a stale generation.
+    assert.match(
+      androidSource,
+      /intent === pendingSourceIntent && !isCopyGenerationStale\(generation\)/,
+    );
+    assert.match(
+      androidSource,
+      /if \(isCopyGenerationStale\(generation\)\) return@synchronized false/,
     );
     assert.match(androidSource, /fun shutdownShareCopyWork\(\)/);
     assert.match(androidSource, /copyExecutor\.shutdownNow\(\)/);
