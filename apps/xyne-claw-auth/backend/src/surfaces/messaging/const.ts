@@ -105,5 +105,5 @@ export const APPROVE_IN_BROWSER_TEXT =
   "I can only continue from an answer with your browser's approval, which this chat can't give. Ask me again in Xyne Spaces, from a browser you use with Claw.";
 
 export const NOT_LINKED_TEXT =
-  "Your number isn't linked to a Xyne Claw user yet. Sign in to Xyne Claw and add this number, and I'll know who you are next time.";
+  "Your number isn't linked to a Xyne Claw user yet, or hasn't been verified. Sign in to Xyne Claw and add this number — we'll send a code here to confirm it's yours — and I'll know who you are next time.";
 

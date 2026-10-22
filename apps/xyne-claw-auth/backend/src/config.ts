@@ -13,6 +13,7 @@ interface EncryptionKeys {
   actionSigning: Buffer;
   sessionSigning: Buffer;
   oauthStateSigning: Buffer;
+  numberVerification: Buffer;
   legacySessionSigning: Buffer;
 }
 
@@ -39,6 +40,7 @@ export function encryptionKeys(): EncryptionKeys {
     actionSigning: derivePurposeKey(root, "action-approval/hmac-sha256/v1"),
     sessionSigning: derivePurposeKey(root, "session-token/hmac-sha256/v1"),
     oauthStateSigning: derivePurposeKey(root, "oauth-state/hmac-sha256/v1"),
+    numberVerification: derivePurposeKey(root, "number-verification/hmac-sha256/v1"),
     legacySessionSigning: createHmac("sha256", root).update("xyne-claw-auth/session-token/v1").digest(),
   };
   return derived;
@@ -89,6 +91,10 @@ export const CONFIG = {
   },
   get oauthStateSigningKey(): Buffer {
     return encryptionKeys().oauthStateSigning;
+  },
+  /** Hashes one-time number-verification codes before they go to Redis. */
+  get numberVerificationKey(): Buffer {
+    return encryptionKeys().numberVerification;
   },
   get legacyActionSigningKey(): Buffer {
     return encryptionKeys().root;
