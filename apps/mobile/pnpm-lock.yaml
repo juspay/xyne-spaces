@@ -88,6 +88,9 @@ patchedDependencies:
   expo-modules-core@57.0.25:
     hash: f547c37aa962a14f08fb48a5ec18886b71f325bbf6753f164369c31c59531308
     path: patches/expo-modules-core+57.0.25.patch
+  expo-video@57.0.2:
+    hash: 621ce68e00897450549ee10c5715a9106648b886e8b4ed1975cb390d22d4e819
+    path: patches/expo-video+57.0.2.patch
   react-native-callkeep@4.3.16:
     hash: 76fe8d8b855a4584dda13e194720845db75d9afa849137dc3b5890aaf6d18832
     path: patches/react-native-callkeep+4.3.16.patch
@@ -305,7 +308,7 @@ importers:
         version: 57.0.8(expo@57.0.32)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))
       expo-video:
         specifier: 57.0.2
-        version: 57.0.2(expo@57.0.32)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
+        version: 57.0.2(patch_hash=621ce68e00897450549ee10c5715a9106648b886e8b4ed1975cb390d22d4e819)(expo@57.0.32)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
       expo-video-thumbnails:
         specifier: 57.0.1
         version: 57.0.1(expo@57.0.32)
@@ -15661,7 +15664,7 @@ snapshots:
     dependencies:
       expo: 57.0.32(b3e57005aa4e9d69cf35d77e84e96378)
 
-  expo-video@57.0.2(expo@57.0.32)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
+  expo-video@57.0.2(patch_hash=621ce68e00897450549ee10c5715a9106648b886e8b4ed1975cb390d22d4e819)(expo@57.0.32)(react-native@0.86.0(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/jest-preset@0.86.0(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
     dependencies:
       expo: 57.0.32(b3e57005aa4e9d69cf35d77e84e96378)
       react: 19.2.3
