@@ -172,7 +172,7 @@ describe('share-target security boundary', () => {
     );
     assert.match(
       androidSource,
-      /if \(isCopyGenerationStale\(generation\)\) return@synchronized false/,
+      /if \(isCopyGenerationStale\(generation\)\) return@synchronized false[\s\S]*clearShareFiles\(payload\.id\)/,
     );
     assert.match(androidSource, /fun shutdownShareCopyWork\(\)/);
     assert.match(androidSource, /copyExecutor\.shutdownNow\(\)/);
