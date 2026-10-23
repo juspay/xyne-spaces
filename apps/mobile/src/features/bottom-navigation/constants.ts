@@ -55,12 +55,10 @@ export const PILL_WIDTH = TOTAL_WIDTH - TAB_BAR_GAP - ACTION_BUTTON_SIZE;
 export const TAB_BAR_BOTTOM_PADDING = 8;
 /** Extra space between the pill and the bottom edge, above the safe-area padding. */
 export const TAB_BAR_LIFT = 12;
-/** Clear band above the pill where the bottom progressive blur fades out. */
-export const TAB_BAR_BLUR_FADE = 44;
-/** Peak opacity of the blur under the mask. The blur itself runs at full strength. */
-export const TAB_BAR_BLUR_ALPHA = 0.55;
-/** Peak opacity of the colour scrim at the very bottom edge. */
-export const TAB_BAR_SCRIM_ALPHA = { light: 0.72, dark: 0.78 } as const;
+/** How far above the pill the blur behind the bar begins. */
+export const TAB_BAR_FADE_INSET = 14;
+/** How far down from where it begins the blur fades in to full strength. */
+export const TAB_BAR_FADE_HEIGHT = 40;
 
 export const MENU_WIDTH = TOTAL_WIDTH;
 export const MENU_BORDER_RADIUS = 38;
@@ -128,7 +126,7 @@ export const TAB_BAR_SHADOW =
 
 export const ACTIVE_TAB_INDICATOR = '#0000000D';
 
-/** Width of the edge strokes on the bar's glass, in dp. */
+/** Width of the edge strokes on the bar's glass. */
 export const SURFACE_EDGE_WIDTH = 0.4;
 
 export type TabBarPalette = {
@@ -137,8 +135,8 @@ export type TabBarPalette = {
   iconActive: string;
   activeIndicator: string;
   /**
-   * The edge of the bar's glass: a stroke along the top and a
-   * darker one along the bottom, each fading out down the rounded ends.
+   * The edge of the bar's glass: a stroke along the top and a darker one along
+   * the bottom, each fading out down the rounded ends.
    */
   edgeTop: string;
   edgeBottom: string;
