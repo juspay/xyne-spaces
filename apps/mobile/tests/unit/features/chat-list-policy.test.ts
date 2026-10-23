@@ -51,6 +51,7 @@ describe('chat list policy', () => {
         hasTarget: true,
         targetIsAtTail: true,
         shouldAnchorToUnreadBoundary: false,
+        unreadPlacement: 'none',
       }),
       'tail',
     );
@@ -61,6 +62,7 @@ describe('chat list policy', () => {
         hasTarget: true,
         targetIsAtTail: false,
         shouldAnchorToUnreadBoundary: false,
+        unreadPlacement: 'none',
       }),
       'target',
     );
@@ -71,8 +73,31 @@ describe('chat list policy', () => {
         hasTarget: false,
         targetIsAtTail: false,
         shouldAnchorToUnreadBoundary: true,
+        unreadPlacement: 'divider',
       }),
       'unread',
+    );
+    assert.equal(
+      resolveChatInitialScrollMode({
+        hasRows: true,
+        hasRouteAnchor: false,
+        hasTarget: false,
+        targetIsAtTail: false,
+        shouldAnchorToUnreadBoundary: true,
+        unreadPlacement: 'none',
+      }),
+      'tail',
+    );
+    assert.equal(
+      resolveChatInitialScrollMode({
+        hasRows: true,
+        hasRouteAnchor: false,
+        hasTarget: false,
+        targetIsAtTail: false,
+        shouldAnchorToUnreadBoundary: true,
+        unreadPlacement: 'pending',
+      }),
+      null,
     );
   });
 
