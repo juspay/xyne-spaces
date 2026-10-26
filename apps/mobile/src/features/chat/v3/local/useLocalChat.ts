@@ -14,6 +14,7 @@ import { windowContainsTarget, type TargetableRow } from '../data/windowContains
 import type { OpenIntent } from '../intent/openIntent.types';
 import { hasUnreadBoundary } from '../intent/resolvedLocation';
 import type { LandingTarget } from '../machine/openState';
+import { hasBoundaryCoverage } from '../model/unreadLanding';
 import { useChatDb } from './chatDb';
 import { useEnsureChatDb } from './useOpenChatDbAtStartup';
 import { localMessageCreatedAt } from './lookup';
@@ -30,6 +31,7 @@ import {
   followsNewest,
   initialRefresh,
   isSameRange,
+  isWindowLive,
   needsRowsPastBoundary,
   newerStep,
   olderStep,
@@ -71,6 +73,13 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const boundaryAt =
     isAnchor || !hasUnreadBoundary(intent.hint) ? undefined : intent.hint.unreadBoundaryAt;
   const online = useConnectionState().name === 'connected';
+  // An unread landing that is still undecided when Zero connects is planned again, online (its
+  // boundary rows are then fetched); once decided, the plan is frozen.
+  const replan = useRef<string | null>(null);
+  const awaitsPlacement = target.kind === 'unread' && target.placement === 'pending';
+  const replanKey = `${scope}:${boundaryAt ?? 0}`;
+  if (online && awaitsPlacement) replan.current = replanKey;
+  const isReplanned = replan.current === replanKey;
   // Frozen per open and target: rows that sync adds later, or a reconnect, must not move the landing.
   const plan = useMemo(
     () =>
@@ -78,11 +87,11 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
         ? planFor(db, scope, {
             anchorAt: isAnchor ? anchorAt || localMessageCreatedAt(intent) : 0,
             boundaryAt,
-            online,
+            online: online || isReplanned,
           })
         : TAIL,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [db, scope, isAnchor, anchorAt, boundaryAt],
+    [db, scope, isAnchor, anchorAt, boundaryAt, isReplanned],
   );
   const planKey = plan.kind === 'around' ? `around:${plan.at}` : 'tail';
   const [stored, setView] = useState<View>({ planKey, range: null, request: null, refresh: null });
@@ -209,7 +218,12 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const initialLoadError =
     sync.error ?? (state.status === 'error' ? 'Local chat storage is unavailable' : null);
   const isInitialLoadComplete = conversations.length > 0 || hasReachedStart || sync.latestDone;
-  const isLive = sync.latestDone && sync.pageDone;
+  const isLive = isWindowLive(
+    sync.latestDone && sync.pageDone,
+    plan,
+    boundaryAt,
+    hasBoundaryCoverage(page.rows as { createdAt?: number }[], boundaryAt ?? 0, hasReachedStart),
+  );
   const { retry: retrySync } = sync;
   return useMemo(
     () => ({

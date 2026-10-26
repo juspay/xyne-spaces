@@ -21,8 +21,9 @@ export const getUnreadOpenParams = ({
     typeof unreadLastActivityAt === 'number' &&
     unreadLastActivityAt > unreadLastViewedAt;
   if (!hasValidLastViewedAt || (!hasUnreadCount && !hasNewerActivity)) {
-    // The singular chat route reuses its mounted screen. Explicitly clear the
-    // mode so a previous unread-open route cannot leak into a normal open.
+    // The singular chat route reuses its mounted screen with the params of the new open only
+    // (`setParams` merges, though). State the mode outright so an earlier unread open's
+    // params are never taken for this one.
     return { unreadOpen: '0' };
   }
 

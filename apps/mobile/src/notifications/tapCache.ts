@@ -50,6 +50,7 @@ export function toRouteTargetFromMessage(message: ParsedMessage): ChatRouteTarge
     ...(threadId ? { threadId } : {}),
     ...(!threadId && message.conversationId ? { conversationId: message.conversationId } : {}),
     ...(message.conversationCreatedAt ? { createdAt: String(message.conversationCreatedAt) } : {}),
+    ...(message.sentAt ? { sentAt: String(message.sentAt) } : {}),
     ...(message.messageId ? { messageId: message.messageId } : {}),
     ...(message.scopeType ? { scopeType: message.scopeType } : {}),
     ...fcmLogFieldsFromMessage(message),

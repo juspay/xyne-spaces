@@ -28,6 +28,23 @@ export const advanceReadCursor = (
   return cursor;
 };
 
+/** The cursor with the channel it was read in: a screen reused for another channel must not carry it over. */
+export type HeldCursor = { channelId: string; cursor: ReadCursor };
+
+export const cursorOfChannel = (held: HeldCursor, channelId: string): ReadCursor =>
+  held.channelId === channelId ? held.cursor : null;
+
+export const advanceHeldCursor = (
+  held: HeldCursor,
+  channelId: string,
+  newestVisible: VisibleRow | null,
+  atEnd: boolean,
+): HeldCursor => {
+  const cursor = cursorOfChannel(held, channelId);
+  const next = advanceReadCursor(cursor, newestVisible, atEnd);
+  return next === cursor && held.channelId === channelId ? held : { channelId, cursor: next };
+};
+
 export const flushDecision = (
   reason: 'leave' | 'background' | 'viewing',
   cursor: ReadCursor,

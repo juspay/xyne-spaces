@@ -326,7 +326,7 @@ export function performChatNavigation(
         scope: 'chat',
         ...(settleMessageLookup ? { onMessage: settleMessageLookup } : {}),
       });
-      if (summary.outcomes.some(o => o.ok)) {
+      if (summary.outcomes.some(o => o.ok && !o.isLookup)) {
         restorePersistedChatWindow({
           channelId,
           ...(target.threadId

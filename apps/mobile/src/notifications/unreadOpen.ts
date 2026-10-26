@@ -14,13 +14,14 @@ type StoredStatus = {
  * open on the message itself. Ticket and desk taps never get here.
  */
 export const notificationUnreadOpen = (
-  target: Pick<ChatRouteTarget, 'threadId' | 'createdAt'>,
+  target: Pick<ChatRouteTarget, 'threadId' | 'createdAt' | 'sentAt'>,
   status: StoredStatus | null,
 ): NonNullable<ChatDirectOpenIntent['unread']> | null => {
   if (target.threadId || !status) {
     return null;
   }
-  const notifiedAt = Number(target.createdAt);
+  // The conversation's time when the push carries it, else the time it says it was sent.
+  const notifiedAt = Number(target.createdAt ?? target.sentAt);
   if (
     !Number.isFinite(notifiedAt) ||
     status.lastViewedAt <= 0 ||

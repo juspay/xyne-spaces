@@ -1,8 +1,9 @@
 /**
  * A notification tap fetches the notified message over HTTP while the chat opens. The open
  * resolves where that message sits; on a cold start Zero may not be connected yet, so the HTTP
- * answer is handed over here. Each entry is taken once and expires, so it never answers a later
- * open.
+ * answer is handed over here. An entry stays until it expires, so an answer that comes after the
+ * open's own wait, or a second read of it (StrictMode runs effects twice), is not lost; where
+ * the message sits does not change meanwhile.
  */
 export const PENDING_LOOKUP_TTL_MS = 30_000;
 
@@ -49,15 +50,9 @@ export function registerPendingMessageLookup(
   return settle;
 }
 
-/** The pending answer for the message, once; null when none was registered or it was taken. */
+/** The pending answer for the message until it expires; null when none was registered. */
 export function takePendingMessageLookup(messageId: string): Promise<unknown> | null {
-  const entry = entries.get(messageId);
-  if (!entry) {
-    return null;
-  }
-  entries.delete(messageId);
-  clearTimeout(entry.expire);
-  return entry.promise;
+  return entries.get(messageId)?.promise ?? null;
 }
 
 /** The first answer that is not null; null when every source has none. A failing source has none. */

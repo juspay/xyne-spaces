@@ -5,6 +5,10 @@ import {
 
 import type { ChatRow } from './chatRow.types';
 
+// How long after the hold a divider that arrives late may still move the open. A reconnect
+// minutes later must not jump a chat the user is reading.
+export const UNREAD_LATE_DIVIDER_WINDOW_MS = 5_000;
+
 /**
  * Rows of one window have no gap between them (a read never crosses one), so stored rows on
  * both sides of the boundary fix where the divider goes. Nothing older than the window also
@@ -27,10 +31,11 @@ export const hasBoundaryCoverage = (
   return after && (before || hasReachedStart);
 };
 
-const newestMessageAt = (rows: readonly ChatRow[]): number => {
+// Own rows (unsent ones too, stamped with the clock) do not show what others sent since.
+export const newestMessageAt = (rows: readonly ChatRow[]): number => {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index];
-    if (row?.type === 'message') {
+    if (row?.type === 'message' && row.model.rowKind !== 'CURRENT_USER') {
       return row.model.createdAt;
     }
   }
@@ -52,18 +57,23 @@ export type UnreadPlacementInput = {
 /**
  * Whether an unread open still waits for a late divider: null until its placement is decided;
  * then true only if the decision was just the hold running out (the rows could still bring a
- * divider), and false for good once the open settles without one.
+ * divider), and false for good once the open settles without one or the late window closes.
  */
 export const nextLateWait = (
   wait: boolean | null,
-  step: { isPending: boolean; placement: ChatUnreadPlacement; withoutHold: ChatUnreadPlacement },
+  step: {
+    isPending: boolean;
+    placement: ChatUnreadPlacement;
+    withoutHold: ChatUnreadPlacement;
+    isLateClosed: boolean;
+  },
 ): boolean | null => {
   if (wait === null) {
     return step.isPending && step.placement !== 'pending'
       ? step.placement === 'none' && step.withoutHold === 'pending'
       : null;
   }
-  return wait && step.withoutHold !== 'none';
+  return wait && !step.isLateClosed && step.withoutHold !== 'none';
 };
 
 /** Divider or newest for an unread open, from what SQLite holds and sync has answered. */

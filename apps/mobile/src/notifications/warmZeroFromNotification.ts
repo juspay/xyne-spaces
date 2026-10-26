@@ -115,6 +115,8 @@ type PreloadOutcome = {
   ms: number;
   rowCount?: number;
   error?: string;
+  /** The message lookup: its result went to the caller, nothing was stored. */
+  isLookup?: boolean;
 };
 
 // MUST match features/activity/hooks/useActivityScreenModel.ts's PAGE_SIZE
@@ -585,7 +587,7 @@ export async function warmZeroFromNotification(
       continue;
     }
     if (job.isMessageLookup) {
-      outcomes.push({ name: job.name, ok: true, ms: fetchMs });
+      outcomes.push({ name: job.name, ok: true, ms: fetchMs, isLookup: true });
       continue;
     }
     const outcome = await persistJobResult(ctx.userID, ctx.workspaceId, job, rows, fetchStart);

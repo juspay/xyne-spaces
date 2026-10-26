@@ -179,6 +179,18 @@ function readNumber(value: unknown): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+/** The time the payload itself says the message was sent; no clock fallback. */
+function resolveSentAt(
+  data: Record<string, string>,
+  metadata: Record<string, unknown>,
+): number | undefined {
+  return (
+    readNumber(metadata['timestamp']) ??
+    readNumber(data['timestamp']) ??
+    readNumber(metadata['createdAt'])
+  );
+}
+
 function resolveTimestamp(data: Record<string, string>, metadata: Record<string, unknown>): number {
   const conversation = metadata['conversation'];
   const convTs =
@@ -187,13 +199,7 @@ function resolveTimestamp(data: Record<string, string>, metadata: Record<string,
         readNumber((conversation as Record<string, unknown>)['createdAt']))
       : undefined;
 
-  return (
-    readNumber(metadata['timestamp']) ??
-    readNumber(data['timestamp']) ??
-    readNumber(metadata['createdAt']) ??
-    convTs ??
-    Date.now()
-  );
+  return resolveSentAt(data, metadata) ?? convTs ?? Date.now();
 }
 
 function resolveConversationCreatedAt(metadata: Record<string, unknown>): number | undefined {
@@ -363,6 +369,7 @@ export function extractMessageContext(data: Record<string, string>): ParsedMessa
   const body = formatBodyWithSender(rawBody, scopeType, senderName);
   if (!title && !body) return null;
   const conversationCreatedAt = resolveConversationCreatedAt(metadata);
+  const sentAt = resolveSentAt(data, metadata);
 
   return {
     type,
@@ -381,6 +388,7 @@ export function extractMessageContext(data: Record<string, string>): ParsedMessa
     ...(senderPicture ? { senderPicture } : {}),
     timestamp: resolveTimestamp(data, metadata),
     ...(conversationCreatedAt ? { conversationCreatedAt } : {}),
+    ...(sentAt ? { sentAt } : {}),
     notificationId,
     storeKey,
     rawData: data,

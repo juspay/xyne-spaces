@@ -266,7 +266,8 @@ export const buildChatOpenRoute = (intent: ChatOpenIntent, chatOpenAttemptId?: s
         ? { openStartedAtMs: String(intent.openStartedAtMs) }
         : {}),
       ...(chatOpenAttemptId ? { chatOpenAttemptId } : {}),
-      // The singular route keeps its params: a plain open must clear an earlier unread open.
+      // A singular push reuses the mounted screen with these params only: a plain open states
+      // `unreadOpen: '0'` outright, so an earlier unread open is never read from leftovers.
       ...getUnreadOpenParams(
         intent.unread
           ? {

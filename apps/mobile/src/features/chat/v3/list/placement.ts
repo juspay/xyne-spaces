@@ -85,6 +85,16 @@ export const isPlaced = (
   if (snapshot.position === undefined) {
     return false;
   }
+  // A short last screenful cannot scroll the divider up to its offset: the end is as far as it
+  // goes, if the divider is in view.
+  if (
+    target.kind === 'unread' &&
+    snapshot.isAtEnd &&
+    snapshot.position >= snapshot.scroll &&
+    snapshot.position <= snapshot.scroll + snapshot.scrollLength
+  ) {
+    return true;
+  }
   const expected =
     target.kind === 'unread'
       ? snapshot.scroll + UNREAD_DIVIDER_TOP_OFFSET

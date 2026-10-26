@@ -4,6 +4,7 @@ import { getCachedThreadTicketId } from '@/src/features/chat/navigation/threadTi
 import { useZero } from '@/src/hooks/useZero';
 import { queries } from '@/src/zero/queries';
 
+import { surfaceRemountKey } from '../data/conversationRef';
 import { lookUpMessage } from '../local/pendingMessageLookup';
 
 import type { OpenIntent, Result } from '../intent/openIntent.types';
@@ -17,7 +18,7 @@ import {
 } from '../local/lookup';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
-import { resolveEpoch, subscribeResolveEpoch } from './resolveRetry';
+import { resolveEpoch, resolveFor, subscribeResolveEpoch } from './resolveRetry';
 
 // Stored rows only: the opened message if it is stored, and the newest stored row (for the
 // unread boundary's staleness check).
@@ -31,7 +32,7 @@ const snapshotRowsFor = (intent: OpenIntent): unknown[] => {
 };
 
 /**
- * One resolve per `intentKey`. Live channel-status ticks must not re-run this
+ * One resolve per open (`intentKey`, and the attempt of an unread open). Live channel-status ticks must not re-run this
  * or landing remounts on a new dataKey.
  */
 export const useResolveLocation = (
@@ -45,10 +46,13 @@ export const useResolveLocation = (
   const intentRef = useRef(intent);
   intentRef.current = intent;
   const [resolved, setResolved] = useState<{
+    openKey: string;
     epoch: number;
     result: Result<ResolvedLocation, OpenFailure>;
   } | null>(null);
   const intentKey = intent?.intentKey ?? '';
+  // Another open of the same chat (an unread open) resolves anew, as its screen remounts.
+  const openKey = intent ? surfaceRemountKey(intent) : '';
   // Try again resolves anew; a result of an earlier attempt is not the answer.
   const epoch = useSyncExternalStore(subscribeResolveEpoch, () => resolveEpoch(intentKey));
 
@@ -84,12 +88,12 @@ export const useResolveLocation = (
       if (!result.ok && result.error.reason === 'timeout' && canLandFromHint(current)) {
         return;
       }
-      setResolved({ epoch, result });
+      setResolved({ openKey, epoch, result });
     });
     return (): void => {
       cancelled = true;
     };
-  }, [intentKey, epoch]);
+  }, [intentKey, openKey, epoch]);
 
-  return resolved?.epoch === epoch ? resolved.result : null;
+  return resolveFor(resolved, openKey, epoch);
 };

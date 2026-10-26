@@ -1,5 +1,5 @@
 import { stateMachineActor } from '@xyne/shared/machines';
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -16,13 +16,17 @@ import { queries } from '@/src/zero/queries';
 import { currentChatDb } from '../local/chatDb';
 import { mirrorViewed } from '../local/directory/mirror';
 import { useLocalChannelUserStatus } from '../local/directory/useDirectory';
-import { advanceReadCursor, flushDecision, type ReadCursor, type VisibleRow } from './readCursor';
+import {
+  advanceHeldCursor,
+  cursorOfChannel,
+  flushDecision,
+  type HeldCursor,
+  type VisibleRow,
+} from './readCursor';
 
 const deferredByChannel = new Map<string, { timestamp: number; conversationId: string }>();
 
 const VIEWING_DEBOUNCE_MS = 1_000;
-
-type CursorState = { cursor: ReadCursor };
 
 // The list and the next open read the channel as read now, not when Zero's write comes back.
 const showChannelRead = (channelId: string, lastViewedAt: number, conversationId: string): void => {
@@ -41,14 +45,6 @@ const showChannelRead = (channelId: string, lastViewedAt: number, conversationId
   }).catch(() => undefined); // The server's row follows.
 };
 
-const reduceCursor = (
-  state: CursorState,
-  action: { type: 'advance'; row: VisibleRow | null; atEnd: boolean },
-): CursorState => {
-  const cursor = advanceReadCursor(state.cursor, action.row, action.atEnd);
-  return cursor === state.cursor ? state : { cursor };
-};
-
 /**
  * Never-dropped channel read cursor. Leave, background, and tail-viewing flushes.
  */
@@ -63,25 +59,29 @@ export const useReadCursor = (
   const [zeroDrafts] = useQuery(queries.userDrafts());
   // Kept in SQLite by the open chat (`useLocalJoinableChannel`).
   const status = useLocalChannelUserStatus(channelId);
-  const [{ cursor }, dispatch] = useReducer(reduceCursor, { cursor: null });
-  const cursorRef = useRef(cursor);
-  cursorRef.current = cursor;
+  const cursorRef = useRef<HeldCursor>({ channelId, cursor: null });
   const draftRef = useRef('');
   const statusKnownRef = useRef(false);
   const skipRef = useRef(false);
   const viewingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  draftRef.current =
-    findZeroDraftForComposer(zeroDrafts ?? [], channelId, undefined)?.content ?? '';
-  statusKnownRef.current = canMarkChannelAsViewed(status);
+  const draft = findZeroDraftForComposer(zeroDrafts ?? [], channelId, undefined)?.content ?? '';
+  const statusKnown = canMarkChannelAsViewed(status);
+  // Set after commit, not in render: the leave flush of the channel a reused screen is leaving
+  // runs before this and must still see that channel's draft and status.
+  useEffect(() => {
+    draftRef.current = draft;
+    statusKnownRef.current = statusKnown;
+  });
 
   const flush = useCallback(
     (reason: 'leave' | 'background' | 'viewing'): void => {
       if (!channelId) {
         return;
       }
+      const cursor = cursorOfChannel(cursorRef.current, channelId);
       const decision = flushDecision(
         reason,
-        cursorRef.current,
+        cursor,
         statusKnownRef.current,
         skipRef.current,
         Date.now(),
@@ -92,7 +92,7 @@ export const useReadCursor = (
       if (decision.kind === 'defer') {
         deferredByChannel.set(channelId, {
           timestamp: Date.now(),
-          conversationId: cursorRef.current?.conversationId ?? '',
+          conversationId: cursor?.conversationId ?? '',
         });
         return;
       }
@@ -122,8 +122,7 @@ export const useReadCursor = (
 
   const noteVisible = useCallback(
     (row: VisibleRow | null, atEnd: boolean): void => {
-      cursorRef.current = advanceReadCursor(cursorRef.current, row, atEnd);
-      dispatch({ type: 'advance', row, atEnd });
+      cursorRef.current = advanceHeldCursor(cursorRef.current, channelId, row, atEnd);
       if (!atEnd || !row) {
         return;
       }
@@ -134,7 +133,7 @@ export const useReadCursor = (
         flush('viewing');
       }, VIEWING_DEBOUNCE_MS);
     },
-    [flush],
+    [channelId, flush],
   );
 
   useEffect(() => {
@@ -160,8 +159,11 @@ export const useReadCursor = (
     );
   }, [channelId, status, zero]);
 
+  // Like the draft: the previous channel's flush must still be current when its leave cleanup runs.
   const flushRef = useRef(flush);
-  flushRef.current = flush;
+  useEffect(() => {
+    flushRef.current = flush;
+  });
 
   useEffect(() => {
     const onAppState = (next: AppStateStatus): void => {

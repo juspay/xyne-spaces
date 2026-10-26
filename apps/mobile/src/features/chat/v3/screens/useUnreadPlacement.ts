@@ -9,7 +9,11 @@ import type { ConversationWindow } from '../data/conversationWindow';
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { LandingTarget, OpenState } from '../machine/openState';
 import type { ChatRow } from '../model/chatRow.types';
-import { nextLateWait, unreadPlacementOf } from '../model/unreadLanding';
+import {
+  nextLateWait,
+  UNREAD_LATE_DIVIDER_WINDOW_MS,
+  unreadPlacementOf,
+} from '../model/unreadLanding';
 
 /**
  * Where an unread open lands: the New messages divider or the newest message. The machine takes
@@ -44,6 +48,14 @@ export const useUnreadPlacement = ({
     return (): void => clearTimeout(timer);
   }, [isPending, key]);
 
+  const [lateClosedKey, setLateClosedKey] = useState<string | null>(null);
+  const hasHoldExpired = holdExpiredKey === key;
+  useEffect(() => {
+    if (!hasHoldExpired) return;
+    const timer = setTimeout(() => setLateClosedKey(key), UNREAD_LATE_DIVIDER_WINDOW_MS);
+    return (): void => clearTimeout(timer);
+  }, [hasHoldExpired, key]);
+
   // Per open: whether the decision the machine took was only the hold running out.
   // Kept in a ref set during render: it must be current in the same render that decides.
   const lateWait = useRef<{ key: string; wait: boolean | null }>({ key, wait: null });
@@ -69,12 +81,13 @@ export const useUnreadPlacement = ({
     isLive: window.isLive,
     hasInitialLoadError: window.initialLoadError !== null,
   };
-  const placement = unreadPlacementOf({ ...input, hasHoldExpired: holdExpiredKey === key });
+  const placement = unreadPlacementOf({ ...input, hasHoldExpired });
   const withoutHold = unreadPlacementOf({ ...input, hasHoldExpired: false });
   lateWait.current.wait = nextLateWait(lateWait.current.wait, {
     isPending,
     placement,
     withoutHold,
+    isLateClosed: lateClosedKey === key,
   });
   return { placement, lateDivider: lateWait.current.wait === true && withoutHold === 'divider' };
 };

@@ -55,6 +55,20 @@ export function planFor(
 }
 
 /**
+ * Whether sync's answer makes the window the live one. An unread open on the tail (planned
+ * while offline) whose rows do not reach the boundary is not: the divider would sit above the
+ * window's oldest row, not at the boundary.
+ */
+export function isWindowLive(
+  synced: boolean,
+  plan: Plan,
+  boundaryAt: number | undefined,
+  hasCoverage: boolean,
+): boolean {
+  return synced && (plan.kind === 'around' || boundaryAt === undefined || hasCoverage);
+}
+
+/**
  * An unread open fetches the stretch around its boundary until stored rows lie past it: rows
  * on one side, or a covering span with nothing after, do not show what happened since.
  */

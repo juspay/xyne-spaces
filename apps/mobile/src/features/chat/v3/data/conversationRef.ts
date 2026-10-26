@@ -1,8 +1,18 @@
 import type { ChannelRef, ConversationRef, ThreadRef } from '@xyne/shared/messages';
 
 import type { OpenIntent } from '../intent/openIntent.types';
+import { firstParam } from '../intent/openIntentSchema';
 
-export const surfaceRemountKey = (intent: OpenIntent): string => intent.intentKey;
+/**
+ * The singular chat route reuses a mounted screen for another open of the same chat, so an
+ * unread open carries its attempt id: a new one starts over (its landing and rows differ from
+ * what is mounted). Re-anchors keep the attempt id and stay in place.
+ */
+export const surfaceRemountKey = (intent: OpenIntent): string => {
+  const attempt =
+    intent.hint.unreadBoundaryAt === undefined ? '' : firstParam(intent.raw['chatOpenAttemptId']);
+  return attempt ? `${intent.intentKey}#${attempt}` : intent.intentKey;
+};
 
 export const conversationRefFor = (intent: OpenIntent): ConversationRef => {
   if (intent.surface.kind === 'channel') {
