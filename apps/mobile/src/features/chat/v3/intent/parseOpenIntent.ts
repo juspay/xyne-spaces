@@ -67,6 +67,9 @@ export const parseOpenIntent = (raw: Record<string, unknown>): Result<OpenIntent
     ...(isUnreadOpen && parsed.data.unreadLastViewedConversationId
       ? { unreadBoundaryConversationId: parsed.data.unreadLastViewedConversationId }
       : {}),
+    ...(isUnreadOpen && parsed.data.unreadLastActivityAt !== undefined
+      ? { unreadLastActivityAt: parsed.data.unreadLastActivityAt }
+      : {}),
   };
 
   const surface = provisionalSurface(hint);

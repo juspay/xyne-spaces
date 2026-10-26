@@ -8,13 +8,8 @@ import type { OpenIntent } from '../intent/openIntent.types';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import { landingKeyForLocation } from '../intent/resolvedLocation';
 import { useExpandTowardTarget } from '../list/useExpandTowardTarget';
-import { targetFromState } from '../list/landing';
-import {
-  classifyOpen,
-  isWeakerLanding,
-  landingTargetFrom,
-  resolvedLocationForOpen,
-} from '../machine/revealPolicy';
+import { reanchorTargetFor, targetFromState } from '../list/landing';
+import { classifyOpen, resolvedLocationForOpen } from '../machine/revealPolicy';
 import type { OpenAction } from '../machine/openActions';
 import { openReducer } from '../machine/openReducer';
 import { initFromIntent, type OpenState } from '../machine/openState';
@@ -26,9 +21,13 @@ import {
   shouldSampleOpenTrace,
   type OpenTrace,
 } from '../observability/openTrace';
+import { bumpResolveEpoch } from './resolveRetry';
 import { CHAT_OPEN_DEFERRAL_MS, acquireDeferral } from '../scheduling/deferral';
 import { startOpen } from '../local/perf/timeline';
 import { useLocalChat } from '../local/useLocalChat';
+import type { ChatRow } from '../model/chatRow.types';
+import { useChatRows } from './useChatRows';
+import { useUnreadPlacement } from './useUnreadPlacement';
 import type { Result } from '../intent/openIntent.types';
 import type { OpenFailure } from '../types/openFailure';
 
@@ -73,6 +72,9 @@ export const useChatOpen = (
 
   const dispatch = useCallback((action: OpenAction): void => {
     const previous = stateRef.current;
+    if (action.type === 'retry') {
+      bumpResolveEpoch(action.intentKey);
+    }
     const next = openReducer(previous, action);
     stateRef.current = next;
     const at = Date.now();
@@ -102,8 +104,11 @@ export const useChatOpen = (
       return;
     }
     if (location !== null && !location.ok) {
-      dispatch({ type: 'fail', failure: location.error, intentKey: intent.intentKey });
-      return;
+      // A resolving timeout only ends an open that is still resolving (Open latest moves past it).
+      if (location.error.reason !== 'timeout' || state.status === 'resolving') {
+        dispatch({ type: 'fail', failure: location.error, intentKey: intent.intentKey });
+        return;
+      }
     }
     if (state.status === 'resolving') {
       const resolved = resolvedLocationForOpen(intent, location);
@@ -123,9 +128,8 @@ export const useChatOpen = (
       const locationKey = landingKeyForLocation(location.value);
       if (locationKeySeen.current !== locationKey && state.status !== 'error') {
         locationKeySeen.current = locationKey;
-        const nextTarget = landingTargetFrom(location.value);
-        const currentTarget = targetFromState(state);
-        if (!currentTarget || !isWeakerLanding(currentTarget, nextTarget)) {
+        const nextTarget = reanchorTargetFor(location.value, targetFromState(state));
+        if (nextTarget) {
           dispatch({
             type: 'reanchor',
             target: nextTarget,
@@ -175,21 +179,33 @@ export const useChatOpen = (
 
 export type ChatOpenSession = ReturnType<typeof useChatOpen>;
 
-/** SQLite window + facts. Mounted only when the anchor's position is known for channels. */
+/**
+ * SQLite window, its rows and facts. Mounted only when the anchor's position is known for
+ * channels. An unread open's divider-or-newest decision is made here, from the built rows.
+ */
 export const useChatOpenWindow = (
   intent: OpenIntent,
   target: ReturnType<typeof classifyOpen>,
   state: OpenState,
   dispatch: (action: OpenAction) => void,
-): ConversationWindow => {
+  parentTicket: { md: string | null; id: string | null },
+): { window: ConversationWindow; rows: ChatRow[]; lateUnreadDivider: boolean } => {
   const window = useLocalChat(intent, target);
+  const rows = useChatRows(intent, window, parentTicket.md, parentTicket.id);
+  const { placement, lateDivider } = useUnreadPlacement({
+    intent,
+    target,
+    status: state.status,
+    rows,
+    window,
+  });
   useOpenDebug(intent.intentKey, 'window', {
     rows: window.conversations.length,
     complete: window.isInitialLoadComplete ? 1 : 0,
     reachedStart: window.hasReachedStart ? 1 : 0,
     error: window.initialLoadError ? 1 : 0,
   });
-  const facts = useDataFacts(window, target);
+  const facts = useDataFacts(window, target, placement);
   const factsSeen = useRef<ReturnType<typeof useDataFacts> | null>(null);
 
   useExpandTowardTarget({
@@ -223,5 +239,5 @@ export const useChatOpenWindow = (
     });
   }, [dispatch, facts, intent.intentKey, state.status]);
 
-  return window;
+  return { window, rows, lateUnreadDivider: lateDivider };
 };

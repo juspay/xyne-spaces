@@ -6,6 +6,8 @@ export type Conversation = UseChannelMessagesResult['messages'][number];
 export type ConversationWindow = {
   conversations: readonly Conversation[];
   isInitialLoadComplete: boolean;
+  /** Sync's first complete answer for the page this window opened on has reached SQLite. */
+  isLive: boolean;
   hasReachedStart: boolean;
   initialLoadError: string | null;
   loadOlder: () => void;
@@ -18,6 +20,7 @@ const NOOP = (): void => undefined;
 export const EMPTY_WINDOW: ConversationWindow = {
   conversations: [],
   isInitialLoadComplete: false,
+  isLive: false,
   hasReachedStart: false,
   initialLoadError: null,
   loadOlder: NOOP,

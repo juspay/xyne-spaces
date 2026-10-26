@@ -54,6 +54,19 @@ export function planFor(
     : TAIL;
 }
 
+/**
+ * An unread open fetches the stretch around its boundary until stored rows lie past it: rows
+ * on one side, or a covering span with nothing after, do not show what happened since.
+ */
+export function needsRowsPastBoundary(plan: Plan, page: Page): boolean {
+  if (plan.kind !== 'around') return false;
+  const at = plan.at;
+  return (
+    page.rows.length === 0 ||
+    (page.gapAfter && !page.rows.some(r => Number((r as { createdAt?: number }).createdAt) > at))
+  );
+}
+
 export function readWindow(db: ChatDb, scope: string, plan: Plan, range: Range | null): Page {
   if (range) return readRange(db, scope, range.low, range.high, RANGE_CAP);
   if (plan.kind === 'around') return readAround(db, scope, plan.at, INITIAL_LIMIT);

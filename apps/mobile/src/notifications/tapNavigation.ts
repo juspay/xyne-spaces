@@ -10,12 +10,17 @@ import { restorePersistedChatWindow } from '@/src/features/chat/navigation/resto
 import {
   createChatOpenIntent,
   executeChatOpenIntent,
+  type ChatOpenIntent,
 } from '@/src/features/chat/navigation/chatOpenIntent';
 
 import { notificationService } from './NotificationService';
 import { TICKET_ROUTE } from './config';
 import { resolveBaseConversationSurface } from '@/src/features/chat/baseConversationSurface';
 import { warmZeroFromNotification, type WarmTarget } from './warmZeroFromNotification';
+import { notificationUnreadOpen } from './unreadOpen';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { storedChannelStatus } from '@/src/features/chat/v3/local/lookup';
+import { registerPendingMessageLookup } from '@/src/features/chat/v3/local/pendingMessageLookup';
 import {
   extractMessageContext,
   extractTicketRouteTarget,
@@ -263,22 +268,37 @@ export function performChatNavigation(
   const channelId = target.channelId?.trim() ?? '';
   if (!channelId) return;
 
-  const chatIntent = createChatOpenIntent(
-    {
-      channelId,
-      ...(target.threadId ? { threadId: target.threadId } : {}),
-      ...(target.conversationId ? { origin: target.conversationId } : {}),
-      ...(target.messageId ? { messageId: target.messageId } : {}),
-      ...(target.createdAt && Number.isFinite(Number(target.createdAt))
-        ? { createdAt: Number(target.createdAt) }
-        : {}),
-      surface,
-      ...(target.scopeType ? { scopeType: target.scopeType } : {}),
-      openStartedAtMs: Date.now(),
-    },
-    'notification',
-  );
+  const isV3 = isChatV3Enabled();
+  const unread = isV3 ? notificationUnreadOpen(target, storedChannelStatus(channelId)) : null;
+  const chatIntent: ChatOpenIntent | null = unread
+    ? {
+        kind: 'direct',
+        channelId,
+        source: 'notification',
+        surface,
+        ...(target.scopeType ? { scopeType: target.scopeType } : {}),
+        openStartedAtMs: Date.now(),
+        unread,
+      }
+    : createChatOpenIntent(
+        {
+          channelId,
+          ...(target.threadId ? { threadId: target.threadId } : {}),
+          ...(target.conversationId ? { origin: target.conversationId } : {}),
+          ...(target.messageId ? { messageId: target.messageId } : {}),
+          ...(target.createdAt && Number.isFinite(Number(target.createdAt))
+            ? { createdAt: Number(target.createdAt) }
+            : {}),
+          surface,
+          ...(target.scopeType ? { scopeType: target.scopeType } : {}),
+          openStartedAtMs: Date.now(),
+        },
+        'notification',
+      );
   if (!chatIntent) return;
+  // Chat V3 resolves where the notified message sits while it opens; the warm below fetches it.
+  const settleMessageLookup =
+    isV3 && !unread && target.messageId ? registerPendingMessageLookup(target.messageId) : null;
   executeChatOpenIntent(router, chatIntent, options.mode ? { mode: options.mode } : {});
 
   // Safety-net warm: fire-and-forget so the target message lands in MMKV.
@@ -302,7 +322,10 @@ export function performChatNavigation(
       // path still performs the full startup warm, but repeating that large
       // users/channels/activity batch here can delay the target chat entity
       // reaching the mounted screen and leave it behind the open shimmer.
-      const summary = await warmZeroFromNotification(ctx, warmTarget, { scope: 'chat' });
+      const summary = await warmZeroFromNotification(ctx, warmTarget, {
+        scope: 'chat',
+        ...(settleMessageLookup ? { onMessage: settleMessageLookup } : {}),
+      });
       if (summary.outcomes.some(o => o.ok)) {
         restorePersistedChatWindow({
           channelId,
@@ -314,6 +337,9 @@ export function performChatNavigation(
       }
     } catch {
       // Safety-net warm failed; navigation still proceeds.
+    } finally {
+      // Every path that did not hand the message over: nothing arrived.
+      settleMessageLookup?.(null);
     }
   })();
 }

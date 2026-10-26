@@ -1,3 +1,5 @@
+import type { ResolvedLocation } from '../intent/resolvedLocation';
+import { isWeakerLanding, landingTargetFrom } from '../machine/revealPolicy';
 import type { ChatRow } from '../model/chatRow.types';
 import { keyExtractor } from '../model/rowType';
 import type { LandingTarget, OpenState } from '../machine/openState';
@@ -9,9 +11,36 @@ export const targetFromState = (state: OpenState): LandingTarget | null =>
     ? state.target
     : null;
 
+/** The landing the list places. An unread open has none until its placement is decided. */
+export const placedTargetFromState = (state: OpenState): LandingTarget | null => {
+  const target = targetFromState(state);
+  return target?.kind === 'unread' && target.placement === 'pending' ? null : target;
+};
+
 /** Distinguishes two anchors of the same kind so a re-land is not treated as already confirmed. */
-export const landingIdentity = (target: LandingTarget): string =>
-  target.kind === 'tail' ? 'tail' : `anchor:${target.messageId}`;
+export const landingIdentity = (target: LandingTarget): string => {
+  switch (target.kind) {
+    case 'tail':
+      return 'tail';
+    case 'unread':
+      return `unread:${target.boundaryAt}`;
+    case 'anchor':
+      return `anchor:${target.messageId}`;
+  }
+};
+
+/**
+ * The target a resolved location re-anchors an open to, or null when the open already has that
+ * landing or must keep its stronger one.
+ */
+export const reanchorTargetFor = (
+  location: ResolvedLocation,
+  current: LandingTarget | null,
+): LandingTarget | null => {
+  const next = landingTargetFrom(location);
+  const isSame = current !== null && landingIdentity(current) === landingIdentity(next);
+  return current === null || (!isSame && !isWeakerLanding(current, next)) ? next : null;
+};
 
 /** Newest message in the window. Tail-open read cursor — not the first visible row. */
 export const newestMessageForReadCursor = (
@@ -51,6 +80,10 @@ export const landingIndex = (rows: readonly ChatRow[], target: LandingTarget): n
   }
   if (target.kind === 'tail') {
     return rows.length - 1;
+  }
+  if (target.kind === 'unread') {
+    const divider = rows.findIndex(row => row.type === 'unread-divider');
+    return divider >= 0 ? divider : null;
   }
   const byMessage = rows.findIndex(
     row =>

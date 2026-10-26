@@ -1,3 +1,4 @@
+import { stateMachineActor } from '@xyne/shared/machines';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
@@ -12,6 +13,8 @@ import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
+import { currentChatDb } from '../local/chatDb';
+import { mirrorViewed } from '../local/directory/mirror';
 import { useLocalChannelUserStatus } from '../local/directory/useDirectory';
 import { advanceReadCursor, flushDecision, type ReadCursor, type VisibleRow } from './readCursor';
 
@@ -20,6 +23,23 @@ const deferredByChannel = new Map<string, { timestamp: number; conversationId: s
 const VIEWING_DEBOUNCE_MS = 1_000;
 
 type CursorState = { cursor: ReadCursor };
+
+// The list and the next open read the channel as read now, not when Zero's write comes back.
+const showChannelRead = (channelId: string, lastViewedAt: number, conversationId: string): void => {
+  stateMachineActor.send({
+    type: 'UPDATE_USER_CHANNEL_STATUS',
+    channelId,
+    updates: { lastViewedAt, unreadCount: 0 },
+  });
+  const db = currentChatDb();
+  if (!db) {
+    return;
+  }
+  mirrorViewed(db, channelId, {
+    lastViewedAt,
+    ...(conversationId ? { lastViewedConversationId: conversationId } : {}),
+  }).catch(() => undefined); // The server's row follows.
+};
 
 const reduceCursor = (
   state: CursorState,
@@ -86,6 +106,9 @@ export const useReadCursor = (
           draftMessage: getZeroDraftFlushContent(channelId, draftRef.current),
         }),
       );
+      if (reason === 'leave') {
+        showChannelRead(channelId, decision.timestamp, decision.conversationId);
+      }
     },
     [channelId, zero],
   );

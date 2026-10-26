@@ -1,6 +1,6 @@
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
-import { landingKeyForLocation } from '../intent/resolvedLocation';
+import { hasUnreadBoundary, landingKeyForLocation } from '../intent/resolvedLocation';
 import type { LandingTarget, ListMetrics } from './openState';
 
 export const landingTargetFrom = (location: ResolvedLocation): LandingTarget => {
@@ -11,6 +11,9 @@ export const landingTargetFrom = (location: ResolvedLocation): LandingTarget => 
       messageId: location.anchor.messageId,
       createdAt: location.anchor.createdAt,
     };
+  }
+  if (location.unreadBoundary && location.surface.kind === 'channel') {
+    return { kind: 'unread', boundaryAt: location.unreadBoundary.at, placement: 'pending' };
   }
   return { kind: 'tail' };
 };
@@ -36,7 +39,7 @@ export const locationFromHint = (intent: OpenIntent): ResolvedLocation => {
         }
       : null,
     unreadBoundary:
-      unreadAt === undefined
+      unreadAt === undefined || !hasUnreadBoundary(intent.hint)
         ? null
         : {
             at: unreadAt,
@@ -65,10 +68,11 @@ export const resolvedLocationForOpen = (
 };
 
 /**
- * A named message must not become a tail pack.
+ * A named message must not become a tail pack, and a stale unread cursor must not undo an
+ * unread landing the hint already chose.
  */
 export const isWeakerLanding = (current: LandingTarget, next: LandingTarget): boolean =>
-  current.kind === 'anchor' && next.kind === 'tail';
+  (current.kind === 'anchor' || current.kind === 'unread') && next.kind === 'tail';
 
 export const landingKeyFor = (intent: OpenIntent, location?: ResolvedLocation | null): string => {
   if (location) {

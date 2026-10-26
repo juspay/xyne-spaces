@@ -1,6 +1,11 @@
 import { isJumpEntry } from './entryPoint';
 import { err, ok, type OpenIntent, type OpenSurface, type Result } from './openIntent.types';
-import type { ResolvedAnchor, ResolvedLocation, UnreadBoundary } from './resolvedLocation';
+import {
+  isStaleUnreadBoundary,
+  type ResolvedAnchor,
+  type ResolvedLocation,
+  type UnreadBoundary,
+} from './resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
 
 export type ChannelStatusSnapshot = {
@@ -81,11 +86,7 @@ const unreadBoundaryOf = (
   newestKnown: number,
 ): UnreadBoundary | null => {
   const hinted = intent.hint.unreadBoundaryAt;
-  if (hinted === undefined) {
-    return null;
-  }
-  // Stale: the list still said unread, but nothing in the window is after it.
-  if (hinted <= 0 || (newestKnown > 0 && hinted >= newestKnown)) {
+  if (hinted === undefined || isStaleUnreadBoundary(intent.hint, newestKnown)) {
     return null;
   }
   const conversationId =

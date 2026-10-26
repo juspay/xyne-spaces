@@ -32,6 +32,8 @@ export type OpenHint = {
   unreadCount?: number;
   unreadBoundaryAt?: number;
   unreadBoundaryConversationId?: string;
+  /** The channel's newest activity when the list was tapped; tells a stale cursor from a live one. */
+  unreadLastActivityAt?: number;
 };
 
 export type OpenIntent = {

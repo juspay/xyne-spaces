@@ -18,14 +18,13 @@ import { useLocalJoinableChannel, useLocalSelf } from '../local/directory/useDir
 import { onSend } from '../composer/onSend';
 import { ConversationList, type ListEvent, type RowEventKind } from '../list/ConversationList';
 import type { OpenIntent } from '../intent/openIntent.types';
-import type { ChatMessageRow } from '../model/chatRow.types';
+import type { ChatMessageRow, ChatRow } from '../model/chatRow.types';
 import { callContentFor } from '../model/callPreview';
 import type { ConversationWindow } from '../data/conversationWindow';
 import { actionsTargetFor } from '../overlays/actionTarget';
 import { ChatOverlays, useChatOverlays } from './ChatOverlays';
 import { channelThreadOpen } from './channelThreadOpen';
 import type { ChatOpenSession } from './useChatOpen';
-import { useChatRows } from './useChatRows';
 
 const ROOT = 'flex-1 bg-chat-screen' as const;
 
@@ -33,8 +32,8 @@ export function ChatConversationView({
   intent,
   session,
   window,
-  parentTicketMd,
-  parentTicketId,
+  rows,
+  lateUnreadDivider,
   isTranscript,
   onParentTicketPress,
   onBeforeMarkUnread,
@@ -44,8 +43,8 @@ export function ChatConversationView({
   intent: OpenIntent;
   session: ChatOpenSession;
   window: ConversationWindow;
-  parentTicketMd: string | null;
-  parentTicketId: string | null;
+  rows: readonly ChatRow[];
+  lateUnreadDivider: boolean;
   isTranscript: boolean;
   onParentTicketPress?: () => void;
   onBeforeMarkUnread?: () => void;
@@ -56,7 +55,6 @@ export function ChatConversationView({
   const zero = useZero();
   const self = useLocalSelf();
   const { state, dispatch, ref } = session;
-  const rows = useChatRows(intent, window, parentTicketMd, parentTicketId);
   const { overlays, dispatchOverlays } = useChatOverlays();
   const { shouldShowJoinChannel, channel } = useLocalJoinableChannel(intent.surface.channelId);
   const isThread = intent.surface.kind !== 'channel';
@@ -252,6 +250,7 @@ export function ChatConversationView({
                 }
               : {}),
           }}
+          lateUnreadDivider={lateUnreadDivider}
           onPaginate={onPaginate}
           hasReachedStart={window.hasReachedStart}
           onRowEvent={onRowEvent}

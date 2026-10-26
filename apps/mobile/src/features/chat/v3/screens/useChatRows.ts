@@ -28,7 +28,7 @@ import type { ChatRow } from '../model/chatRow.types';
  *   - `isEntityBookmarked` — a `useCallback` whose identity changes exactly
  *     when bookmark data changes, so bookmark toggles still repaint.
  *   - channel kind, current user, thread id, and the frozen unread divider
- *     from the list-tap hint (not a landing — we always pack at the last message).
+ *     from the list-tap hint (an unread open may land on it; see `useUnreadPlacement`).
  * `previous` is a ref (stable) and is intentionally excluded from deps.
  */
 export const useChatRows = (

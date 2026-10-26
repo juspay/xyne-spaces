@@ -18,6 +18,9 @@ export const canPaintOpen = (state: OpenState, facts: DataFacts): boolean => {
   if (target?.kind === 'anchor') {
     return facts.containsTarget;
   }
+  if (target?.kind === 'unread' && target.placement === 'pending') {
+    return false;
+  }
   return facts.hasPaintableRows;
 };
 

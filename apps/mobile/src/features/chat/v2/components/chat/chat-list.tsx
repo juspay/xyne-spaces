@@ -121,14 +121,16 @@ import {
   selectChatListWindowWithLatest,
   shouldReleaseSessionSendOverlay,
   type ChatViewportAnchor,
-  UNREAD_DIVIDER_TOP_OFFSET,
   type ConversationDataState,
   type ChatOpenCase,
   type ChatInitialScrollMode,
   resolveUnreadOpenOutcome,
-  resolveUnreadPlacement,
-  UNREAD_OPEN_MAX_HOLD_MS,
 } from '@/src/features/chat/v2/components/chat/chat-list-policy';
+import {
+  resolveUnreadPlacement,
+  UNREAD_DIVIDER_TOP_OFFSET,
+  UNREAD_OPEN_MAX_HOLD_MS,
+} from '@/src/features/chat/unread/unreadPlacement';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 import { ReactionsSheetHost } from './reactions-sheet-host';

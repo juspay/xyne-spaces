@@ -10,6 +10,7 @@ import {
   type PersistedChatWindowTarget,
 } from './restorePersistedChatWindow';
 import { getChannelById } from '@/src/hooks/useChannels';
+import { getUnreadOpenParams } from '@/src/features/chat/unread/unreadOpenParams';
 import { isDeskActivityChannel } from '@/src/features/xyne-desks/navigation/deskActivityTarget';
 import {
   getChatOpenAttemptId,
@@ -28,6 +29,13 @@ export type ChatDirectOpenIntent = {
   surface?: 'channels' | 'dms';
   scopeType?: string;
   openStartedAtMs?: number;
+  /** Open at the first unread, as a tap on the chat list does. */
+  unread?: {
+    lastViewedAt: number;
+    lastActivityAt: number;
+    lastViewedConversationId?: string;
+    count?: number;
+  };
 };
 
 export type ChatLinkOpenIntent = {
@@ -258,6 +266,17 @@ export const buildChatOpenRoute = (intent: ChatOpenIntent, chatOpenAttemptId?: s
         ? { openStartedAtMs: String(intent.openStartedAtMs) }
         : {}),
       ...(chatOpenAttemptId ? { chatOpenAttemptId } : {}),
+      // The singular route keeps its params: a plain open must clear an earlier unread open.
+      ...getUnreadOpenParams(
+        intent.unread
+          ? {
+              unreadCount: intent.unread.count,
+              unreadLastViewedAt: intent.unread.lastViewedAt,
+              unreadLastActivityAt: intent.unread.lastActivityAt,
+              unreadLastViewedConversationId: intent.unread.lastViewedConversationId,
+            }
+          : {},
+      ),
     },
   };
 };

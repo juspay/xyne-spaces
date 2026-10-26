@@ -1,5 +1,7 @@
 import { useRef } from 'react';
 
+import type { ChatUnreadPlacement } from '@/src/features/chat/unread/unreadPlacement';
+
 import type { DataFacts, LandingTarget } from '../machine/openState';
 import { deriveDataFacts, isSameDataFacts } from './deriveDataFacts';
 import type { ConversationWindow } from './conversationWindow';
@@ -12,8 +14,9 @@ import type { ConversationWindow } from './conversationWindow';
 export const useDataFacts = (
   window: ConversationWindow,
   target: LandingTarget,
+  unreadPlacement: ChatUnreadPlacement,
 ): DataFacts => {
-  const next = deriveDataFacts(window, target);
+  const next = deriveDataFacts(window, target, unreadPlacement);
   const prevRef = useRef(next);
   if (!isSameDataFacts(prevRef.current, next)) {
     prevRef.current = next;

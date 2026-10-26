@@ -12,6 +12,7 @@ import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
 import { ZERO_CONNECTED_AT_KEY } from '@/src/utils/zeroConnectedHeartbeat';
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { storedMessageAt } from '@/src/features/chat/v3/local/lookup';
+import { normalizeFetchedMessage } from '@/src/features/chat/v3/local/pendingMessageLookup';
 import { persistFetched } from '@/src/features/chat/v3/local/sync/persistFetched';
 
 const ZERO_CONNECTED_FRESHNESS_MS = 15_000;
@@ -22,6 +23,11 @@ export type NotificationWarmScope = 'full' | 'chat';
 export type NotificationWarmOptions = {
   budgetMs?: number;
   scope?: NotificationWarmScope;
+  /**
+   * Also fetch the notified message in the same request. It is handed to this callback as soon as
+   * the response arrives, before anything is stored, and is not stored itself.
+   */
+  onMessage?: (message: Record<string, unknown> | null) => void;
 };
 
 async function readShadowLocal<T>(
@@ -142,6 +148,8 @@ type WarmJob = {
   persistTarget?: 'shadow' | 'threadConversationEntity' | 'channelConversationEntity';
   threadConversationId?: string;
   channelId?: string;
+  /** The result goes back to the caller; nothing is persisted. */
+  isMessageLookup?: boolean;
 };
 
 function extractMaxUpdatedAt(rows: unknown): number {
@@ -509,6 +517,18 @@ export async function warmZeroFromNotification(
     });
   }
 
+  // Where the notified message sits; the open resolves its landing from it.
+  if (options.onMessage && target.messageId) {
+    const request = queries.getMessageForActivityV2({ messageId: target.messageId });
+    jobs.push({
+      name: `getMessageForActivityV2:${target.messageId}`,
+      queryName: request.query.queryName,
+      shadowArgs: request.args,
+      fallbackArgs: request.args,
+      isMessageLookup: true,
+    });
+  }
+
   // Fire ONE batched HTTP request for all queries. Server runs them in
   // parallel and returns rows keyed by query name.
   const fetchStart = Date.now();
@@ -538,18 +558,23 @@ export async function warmZeroFromNotification(
     return { totalMs, outcomes, budgetMs };
   }
 
+  // Positional first; fall back to by-name.
+  const rowsOf = (i: number): unknown => {
+    const job = jobs[i]!;
+    const posMatch = fallbackResults[i];
+    return posMatch?.name === job.queryName
+      ? posMatch.data
+      : fallbackResults.find(r => r.name === job.queryName)?.data;
+  };
+  const lookupAt = jobs.findIndex(j => j.isMessageLookup);
+  if (lookupAt >= 0) {
+    options.onMessage?.(normalizeFetchedMessage(rowsOf(lookupAt)));
+  }
+
   const outcomes: PreloadOutcome[] = [];
   for (let i = 0; i < jobs.length; i++) {
     const job = jobs[i]!;
-    // Positional first; fall back to by-name.
-    const posMatch = fallbackResults[i];
-    let rows: unknown;
-    if (posMatch?.name === job.queryName) {
-      rows = posMatch.data;
-    } else {
-      const byName = fallbackResults.find(r => r.name === job.queryName);
-      rows = byName?.data;
-    }
+    const rows = rowsOf(i);
     if (rows === undefined) {
       outcomes.push({
         name: job.name,
@@ -557,6 +582,10 @@ export async function warmZeroFromNotification(
         ms: fetchMs,
         error: 'no result in fallback response',
       });
+      continue;
+    }
+    if (job.isMessageLookup) {
+      outcomes.push({ name: job.name, ok: true, ms: fetchMs });
       continue;
     }
     const outcome = await persistJobResult(ctx.userID, ctx.workspaceId, job, rows, fetchStart);

@@ -139,6 +139,29 @@ export async function mirrorChannelStatus(
   if (written > 0 || first) directoryChanged(db, 'channel_user_status');
 }
 
+/**
+ * My read position after leaving a chat, before the server's row says so: the stored status
+ * shows the channel read, so the next open and the list agree. The server's row replaces it.
+ */
+export async function mirrorViewed(
+  db: ChatDb,
+  channelId: string,
+  viewed: { lastViewedAt: number; lastViewedConversationId?: string },
+): Promise<void> {
+  const written = await db.write(async exec => {
+    const stored = await exec('SELECT json FROM channel_user_status WHERE channelId=?', [
+      channelId,
+    ]);
+    const rows = stored.map(r => ({
+      ...(JSON.parse(String(r['json'])) as StatusWithChannel),
+      ...viewed,
+      unreadCount: 0,
+    }));
+    return upsert(exec, 'channel_user_status', rows, () => channelId);
+  });
+  if (written > 0) directoryChanged(db, 'channel_user_status');
+}
+
 /** A channel's members: the server's answer is the whole set. */
 export async function mirrorParticipants(
   db: ChatDb,

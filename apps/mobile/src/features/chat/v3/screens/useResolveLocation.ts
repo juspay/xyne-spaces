@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { getCachedThreadTicketId } from '@/src/features/chat/navigation/threadTicketSurface';
 import { useZero } from '@/src/hooks/useZero';
 import { queries } from '@/src/zero/queries';
 
+import { lookUpMessage } from '../local/pendingMessageLookup';
+
 import type { OpenIntent, Result } from '../intent/openIntent.types';
 import { resolveLocation } from '../intent/resolveLocation';
+import { canLandFromHint } from '../machine/revealPolicy';
 import {
   localMessageCreatedAt,
   localNewestCreatedAt,
@@ -14,6 +17,7 @@ import {
 } from '../local/lookup';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
+import { resolveEpoch, subscribeResolveEpoch } from './resolveRetry';
 
 // Stored rows only: the opened message if it is stored, and the newest stored row (for the
 // unread boundary's staleness check).
@@ -40,8 +44,13 @@ export const useResolveLocation = (
   zeroRef.current = zero;
   const intentRef = useRef(intent);
   intentRef.current = intent;
-  const [resolved, setResolved] = useState<Result<ResolvedLocation, OpenFailure> | null>(null);
+  const [resolved, setResolved] = useState<{
+    epoch: number;
+    result: Result<ResolvedLocation, OpenFailure>;
+  } | null>(null);
   const intentKey = intent?.intentKey ?? '';
+  // Try again resolves anew; a result of an earlier attempt is not the answer.
+  const epoch = useSyncExternalStore(subscribeResolveEpoch, () => resolveEpoch(intentKey));
 
   useEffect(() => {
     const current = intentRef.current;
@@ -55,10 +64,14 @@ export const useResolveLocation = (
     void resolveLocation(current, {
       snapshotRows: snapshotRowsFor(current),
       readCachedTicketId: getCachedThreadTicketId,
-      // Stored rows answer first (also offline); the server only for what is not stored.
-      runMessage: async (messageId: string) =>
-        storedMessage(current.hint.channelId, messageId) ??
-        zero.run(queries.getMessageForActivityV2({ messageId }), { type: 'complete' }),
+      // Stored rows answer first (also offline); the server only for what is not stored. A
+      // notification tap's HTTP answer and Zero race: the first one that has the message wins.
+      runMessage: (messageId: string) =>
+        lookUpMessage(messageId, {
+          stored: () => storedMessage(current.hint.channelId, messageId),
+          live: () =>
+            zero.run(queries.getMessageForActivityV2({ messageId }), { type: 'complete' }),
+        }),
       runConversation: async (conversationId: string) =>
         storedConversation(current.hint.channelId, conversationId) ??
         zero.run(queries.getConversationById({ conversationId }), { type: 'complete' }),
@@ -67,15 +80,16 @@ export const useResolveLocation = (
       if (cancelled) {
         return;
       }
-      if (!result.ok && result.error.reason === 'timeout') {
+      // A hint that can land the open carries on without the answer; an anchor cannot.
+      if (!result.ok && result.error.reason === 'timeout' && canLandFromHint(current)) {
         return;
       }
-      setResolved(result);
+      setResolved({ epoch, result });
     });
     return (): void => {
       cancelled = true;
     };
-  }, [intentKey]);
+  }, [intentKey, epoch]);
 
-  return resolved;
+  return resolved?.epoch === epoch ? resolved.result : null;
 };

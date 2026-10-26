@@ -43,6 +43,20 @@ const lockedTarget = (state: OpenState, fallback: LandingTarget): LandingTarget 
     ? state.target
     : fallback;
 
+/** A pending unread target takes its decision once; a decided one never changes. */
+const settledTarget = (target: LandingTarget, facts: DataFacts): LandingTarget => {
+  if (
+    target.kind !== 'unread' ||
+    target.placement !== 'pending' ||
+    facts.unreadPlacement === 'pending'
+  ) {
+    return target;
+  }
+  return facts.unreadPlacement === 'divider'
+    ? { ...target, placement: 'divider' }
+    : { kind: 'tail' };
+};
+
 export const fromFacts = (
   intent: OpenIntent,
   facts: DataFacts,
@@ -50,7 +64,10 @@ export const fromFacts = (
   previous: OpenState,
   fallback: LandingTarget,
 ): OpenState => {
-  const target = lockedTarget(previous, fallback);
+  const target = settledTarget(lockedTarget(previous, fallback), facts);
+  if (target.kind === 'unread' && target.placement === 'pending') {
+    return loadingOf(intent, target, previous, now);
+  }
   if (facts.liveLoadFailed) {
     const canLand = facts.hasPaintableRows && (target.kind !== 'anchor' || facts.containsTarget);
     if (!canLand) {

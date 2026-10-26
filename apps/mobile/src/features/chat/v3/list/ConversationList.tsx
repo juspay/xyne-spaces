@@ -37,8 +37,7 @@ import {
   canMountConversationList,
   jumpHighlightConversationId,
   lockedRowIdFor,
-  targetFromState,
-  visibleRowForReadCursor,
+  placedTargetFromState,
 } from './landing';
 import { intentKeyFrom, legendListProps } from './legendListProps';
 import { useHeightViolation } from './useHeightViolation';
@@ -50,6 +49,8 @@ import { LIST_STYLE, dateFromVisibleRow, listShellClass } from './conversationLi
 import { ConversationListError } from './ConversationListError';
 import { ConversationListCover, ConversationListDock } from './ConversationListChrome';
 import { useConversationListRenderItem } from './useConversationListRenderItem';
+import { useLateUnreadDivider } from './useLateUnreadDivider';
+import { useReportVisible } from './useReportVisible';
 import { useOlderPageShimmer } from './useOlderPageShimmer';
 import type { ConversationListProps } from './conversationList.types';
 
@@ -67,13 +68,14 @@ export function ConversationList({
   rows,
   composer,
   hasReachedStart,
+  lateUnreadDivider = false,
   onPaginate,
   onRowEvent,
   onListEvent,
 }: ConversationListProps): ReactElement {
   const { width: windowWidth } = useWindowDimensions();
   const renderTokens = useResolvedChatRenderTokens(windowWidth);
-  const target = targetFromState(state);
+  const target = placedTargetFromState(state);
   const listRef = useRef<LegendListRef>(null);
   const composerRef = useRef<View>(null);
   const insets = useSafeAreaInsets();
@@ -152,13 +154,6 @@ export function ConversationList({
     reportLandingMetrics,
   });
 
-  const onMeasuredSend = useSendAndFollowTail({
-    onSend: composer.onSend,
-    isEditing,
-    isAtTail: !showJumpToLatest,
-    scrollToEnd: scrollMessageToEnd,
-  });
-
   const restore = useCallback(
     (item: ChatRow): boolean =>
       shouldRestorePosition({
@@ -171,26 +166,12 @@ export function ConversationList({
     [distanceRef],
   );
 
-  const presentedRowsRef = useRef(presentedRows);
-  presentedRowsRef.current = presentedRows;
-  const reportVisible = useCallback(
-    (item: ChatRow | null = null): void => {
-      const atEnd = listRef.current?.getState()?.isAtEnd === true;
-      onListEvent({
-        type: 'visible',
-        row: visibleRowForReadCursor(item, presentedRowsRef.current, atEnd),
-        atEnd,
-      });
-    },
-    [onListEvent],
-  );
-  const syncViewportAndRead = useCallback((): boolean => {
-    const ok = syncViewport();
-    if (ok) {
-      reportVisible();
-    }
-    return ok;
-  }, [reportVisible, syncViewport]);
+  const { reportVisible, syncViewportAndRead } = useReportVisible({
+    listRef,
+    rows: presentedRows,
+    onListEvent,
+    syncViewport,
+  });
 
   const oldestRowId = presentedRows[0] ? keyExtractor(presentedRows[0]) : null;
   const { showShimmer: showOlderShimmer, noteOlderRequested } = useOlderPageShimmer(
@@ -207,6 +188,23 @@ export function ConversationList({
     dataKey,
     rowCount: presentedRows.length,
     syncViewport: syncViewportAndRead,
+  });
+
+  const { onSend: onTrackedSend, isTailReleased } = useLateUnreadDivider({
+    listRef,
+    rows: presentedRows,
+    enabled: lateUnreadDivider,
+    listLayoutReady,
+    modeRef,
+    dispatchMode,
+    dataKey,
+    onSend: composer.onSend,
+  });
+  const onMeasuredSend = useSendAndFollowTail({
+    onSend: onTrackedSend,
+    isEditing,
+    isAtTail: !showJumpToLatest,
+    scrollToEnd: scrollMessageToEnd,
   });
 
   const onScrollBeginDrag = useCallback((): void => {
@@ -248,8 +246,9 @@ export function ConversationList({
         target,
         rows: presentedRows,
         shouldRestorePosition: restore,
+        isTailReleased,
       }),
-    [state, surface, target, presentedRows, restore],
+    [state, surface, target, presentedRows, restore, isTailReleased],
   );
   const listReadyToMount = canMountConversationList(target, state.status, presentedRows);
 

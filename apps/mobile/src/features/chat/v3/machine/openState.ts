@@ -1,12 +1,15 @@
+import type { ChatUnreadPlacement } from '@/src/features/chat/unread/unreadPlacement';
+
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { OpenFailure } from '../types/openFailure';
 
 /** Where the surface should land. Set at loading/placing entry; immutable until reanchor.
- * Unread is a divider in the rows, never a landing — always the last message
- * unless we are opening a named message.
+ * An unread open starts `pending`: the list is held until the data decides, once, between the
+ * New messages divider (`divider`) and the newest message (the target becomes `tail`).
  */
 export type LandingTarget =
   | { kind: 'tail' }
+  | { kind: 'unread'; boundaryAt: number; placement: 'pending' | 'divider' }
   | { kind: 'anchor'; conversationId: string; messageId: string; createdAt: number };
 
 export type OpenState =
@@ -35,6 +38,8 @@ export type DataFacts = {
   isInitialLoadComplete: boolean;
   /** Live subscribe failed. The reducer turns this into an error, not a hang. */
   liveLoadFailed: boolean;
+  /** Where an unread open lands; read only while its target is still `pending`. */
+  unreadPlacement: ChatUnreadPlacement;
 };
 
 /** Placement facts reported by the list. User ownership is `userTookOwnership`. */
@@ -51,6 +56,7 @@ export const EMPTY_FACTS: DataFacts = {
   expansionExhausted: false,
   isInitialLoadComplete: false,
   liveLoadFailed: false,
+  unreadPlacement: 'pending',
 };
 
 export const initFromIntent = (intent: OpenIntent, startedAt: number): OpenState => ({

@@ -64,7 +64,9 @@ export const usePlacement = ({
       .scrollToIndex({
         index: plan.index,
         animated: false,
-        viewPosition: plan.viewPosition,
+        ...('viewOffset' in plan
+          ? { viewOffset: plan.viewOffset }
+          : { viewPosition: plan.viewPosition }),
       })
       .catch(() => {
         applied.current = null;

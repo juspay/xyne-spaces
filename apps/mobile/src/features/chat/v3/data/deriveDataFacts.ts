@@ -1,3 +1,5 @@
+import type { ChatUnreadPlacement } from '@/src/features/chat/unread/unreadPlacement';
+
 import { EMPTY_FACTS, type DataFacts, type LandingTarget } from '../machine/openState';
 import { windowContainsTarget, type TargetableRow } from './windowContainsTarget';
 
@@ -20,6 +22,7 @@ const reachesAnchor = (rows: readonly TargetableRow[], target: LandingTarget): b
 export const deriveDataFacts = (
   window: WindowFactsInput,
   target: LandingTarget,
+  unreadPlacement: ChatUnreadPlacement = 'pending',
 ): DataFacts => {
   const liveRows = window.conversations;
   return {
@@ -30,6 +33,7 @@ export const deriveDataFacts = (
     expansionExhausted: window.hasReachedStart && reachesAnchor(liveRows, target),
     isInitialLoadComplete: window.isInitialLoadComplete,
     liveLoadFailed: Boolean(window.initialLoadError),
+    unreadPlacement,
   };
 };
 
@@ -39,4 +43,5 @@ export const isSameDataFacts = (a: DataFacts, b: DataFacts): boolean =>
   a.liveIsAuthoritative === b.liveIsAuthoritative &&
   a.expansionExhausted === b.expansionExhausted &&
   a.isInitialLoadComplete === b.isInitialLoadComplete &&
-  a.liveLoadFailed === b.liveLoadFailed;
+  a.liveLoadFailed === b.liveLoadFailed &&
+  a.unreadPlacement === b.unreadPlacement;

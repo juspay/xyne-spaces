@@ -3,6 +3,7 @@ import { parseInitialMessageMd } from '@xyne/shared';
 import { conversationRefFor } from '../data/conversationRef';
 import type { OpenIntent } from '../intent/openIntent.types';
 import { currentChatDb } from './chatDb';
+import { readChannelUserStatus } from './directory/store';
 import { scopeKey } from './scope';
 
 /** `createdAt` of a stored message: a thread row by message id, a channel row by conversation or initial message id. */
@@ -39,6 +40,30 @@ export const localNewestCreatedAt = (intent: OpenIntent): number => {
     return Number(row?.['at'] ?? 0);
   } catch {
     return 0;
+  }
+};
+
+/** My stored read position in the channel, or null when none is stored. */
+export const storedChannelStatus = (
+  channelId: string,
+): { lastViewedAt: number; lastViewedConversationId?: string; unreadCount: number } | null => {
+  const db = currentChatDb();
+  if (!db) {
+    return null;
+  }
+  try {
+    const status = readChannelUserStatus(db, channelId);
+    return status
+      ? {
+          lastViewedAt: status.lastViewedAt,
+          unreadCount: status.unreadCount,
+          ...(status.lastViewedConversationId
+            ? { lastViewedConversationId: status.lastViewedConversationId }
+            : {}),
+        }
+      : null;
+  } catch {
+    return null;
   }
 };
 

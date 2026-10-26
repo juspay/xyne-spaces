@@ -14,7 +14,7 @@ export const windowContainsTarget = (
   if (rows.length === 0) {
     return false;
   }
-  if (target.kind === 'tail') {
+  if (target.kind !== 'anchor') {
     return true;
   }
   if (target.messageId) {

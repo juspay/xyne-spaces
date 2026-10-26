@@ -10,6 +10,9 @@ import { useOpenDebug } from '../observability/openDebug';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { Result } from '../intent/openIntent.types';
 import type { OpenFailure } from '../types/openFailure';
+import type { ChatRow } from '../model/chatRow.types';
+
+const EMPTY_ROWS: readonly ChatRow[] = [];
 
 export type ChatConversationProps = {
   intent: OpenIntent;
@@ -26,8 +29,6 @@ export type ChatConversationProps = {
 type HostProps = {
   intent: OpenIntent;
   session: ChatOpenSession;
-  parentTicketMd: string | null;
-  parentTicketId: string | null;
   isTranscript: boolean;
   onParentTicketPress?: () => void;
   onBeforeMarkUnread?: () => void;
@@ -36,10 +37,11 @@ type HostProps = {
 };
 
 /**
- * Two opens, one subscribe rule:
+ * Three opens, one subscribe rule:
  *
- *   tail   — tap / unread / share / restore. Read stored rows, sync the latest page.
- *            Unread is a divider in the list, not a landing.
+ *   tail   — tap / share / restore. Read stored rows, sync the latest page.
+ *   unread — a tap with unread messages. Lands on the New messages divider, or on the newest
+ *            message when the data says there is none; decided once.
  *   anchor — notification, activity, deeplink, search, forward.
  *            Channel waits for the around-cursor. Thread subscribes now.
  */
@@ -62,11 +64,9 @@ export function ChatConversation({
     () => (anchorAt > 0 ? anchorAt : anchored ? localMessageCreatedAt(intent) : 0),
     [anchorAt, anchored, intent],
   );
-  const host: HostProps = {
+  const host = {
     intent,
     session,
-    parentTicketMd,
-    parentTicketId,
     isTranscript,
     ...(onParentTicketPress !== undefined ? { onParentTicketPress } : {}),
     ...(onBeforeMarkUnread !== undefined ? { onBeforeMarkUnread } : {}),
@@ -85,13 +85,43 @@ export function ChatConversation({
     branch: waitingForCursor ? 'wait-cursor' : 'subscribed',
   });
   if (waitingForCursor) {
-    return <ChatConversationView {...host} window={EMPTY_WINDOW} />;
+    return (
+      <ChatConversationView
+        {...host}
+        window={EMPTY_WINDOW}
+        rows={EMPTY_ROWS}
+        lateUnreadDivider={false}
+      />
+    );
   }
-  return <ChatConversationSubscribed {...host} />;
+  return (
+    <ChatConversationSubscribed
+      {...host}
+      parentTicketMd={parentTicketMd}
+      parentTicketId={parentTicketId}
+    />
+  );
 }
 
-function ChatConversationSubscribed(props: HostProps): ReactElement {
+function ChatConversationSubscribed({
+  parentTicketMd,
+  parentTicketId,
+  ...props
+}: HostProps & { parentTicketMd: string | null; parentTicketId: string | null }): ReactElement {
   const { intent, session } = props;
-  const window = useChatOpenWindow(intent, session.target, session.state, session.dispatch);
-  return <ChatConversationView {...props} window={window} />;
+  const { window, rows, lateUnreadDivider } = useChatOpenWindow(
+    intent,
+    session.target,
+    session.state,
+    session.dispatch,
+    { md: parentTicketMd, id: parentTicketId },
+  );
+  return (
+    <ChatConversationView
+      {...props}
+      window={window}
+      rows={rows}
+      lateUnreadDivider={lateUnreadDivider}
+    />
+  );
 }
