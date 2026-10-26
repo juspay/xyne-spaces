@@ -484,6 +484,7 @@ export const resolveChatInitialScrollMode = ({
   targetIsAtTail,
   shouldAnchorToUnreadBoundary,
   unreadPlacement,
+  shouldFallbackToTail = false,
 }: {
   hasRows: boolean;
   hasRouteAnchor: boolean;
@@ -491,6 +492,7 @@ export const resolveChatInitialScrollMode = ({
   targetIsAtTail: boolean;
   shouldAnchorToUnreadBoundary: boolean;
   unreadPlacement: ChatUnreadPlacement;
+  shouldFallbackToTail?: boolean;
 }): ChatInitialScrollMode | null => {
   if (!hasRows) return null;
   if (shouldAnchorToUnreadBoundary) {
@@ -498,9 +500,47 @@ export const resolveChatInitialScrollMode = ({
     return unreadPlacement === 'divider' ? 'unread' : 'tail';
   }
   if (!hasRouteAnchor) return 'tail';
-  if (!hasTarget) return null;
+  if (!hasTarget) return shouldFallbackToTail ? 'tail' : null;
   return targetIsAtTail ? 'tail' : 'target';
 };
+
+/**
+ * A notification names a message that is almost always the newest. When the
+ * window on hand predates it, keep the list withheld for a short bound instead
+ * of revealing the old window with no placement; past the bound the open lands
+ * at the tail, never at the top of that window.
+ */
+export const shouldHoldNotificationOpenForTarget = ({
+  isNotificationOpen,
+  hasRouteAnchor,
+  hasTarget,
+  didUserScroll,
+  hasHoldExpired,
+}: {
+  isNotificationOpen: boolean;
+  hasRouteAnchor: boolean;
+  hasTarget: boolean;
+  didUserScroll: boolean;
+  hasHoldExpired: boolean;
+}): boolean =>
+  isNotificationOpen && hasRouteAnchor && !hasTarget && !didUserScroll && !hasHoldExpired;
+
+/**
+ * A notification list that already loaded keeps its cursor when one resolves
+ * late, so the landing and any scroll survive. A list stranded on the missing
+ * anchor notice takes the cursor instead, which remounts it onto the target.
+ */
+export const shouldKeepPlacedNotificationList = ({
+  isSameOpen,
+  isNotificationOpen,
+  isListLoaded,
+  isAnchorUnavailable,
+}: {
+  isSameOpen: boolean;
+  isNotificationOpen: boolean;
+  isListLoaded: boolean;
+  isAnchorUnavailable: boolean;
+}): boolean => isSameOpen && isNotificationOpen && isListLoaded && !isAnchorUnavailable;
 
 export type UnreadOpenOutcome =
   | 'divider_shown'
@@ -543,6 +583,8 @@ export const CHAT_OPEN_STABLE_WINDOW_MS = 500;
 // Empty opens get a short terminal boundary; once rows exist, the list stays
 // visible and exact-target sync continues without covering it with a loader.
 export const CHAT_OPEN_SYNC_TIMEOUT_MS = 2_000;
+/** How long a notification open waits for its message before landing at the tail. */
+export const NOTIFICATION_TARGET_HOLD_MS = 1_500;
 export const MAX_REASONABLE_ROUTE_OPEN_LATENCY_MS = 30_000;
 export const OPEN_PLACEHOLDER_ROW_COUNT = 4;
 export const OPEN_PLACEHOLDER_ROW_KEYS = Array.from(

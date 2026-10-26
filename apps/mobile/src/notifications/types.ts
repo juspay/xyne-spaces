@@ -30,7 +30,7 @@ export type ParsedMessage = {
   timestamp: number; // display timestamp
   /** Parent conversation cursor; distinct from the notification/message timestamp. */
   conversationCreatedAt?: number;
-  /** When the payload says the message was sent; absent when it carries no time. */
+  /** When the message was sent: the payload's own time, else the tap source's (ms). */
   sentAt?: number;
   notificationId: string; // notifee tray id = grouping slot (threadId or channelId)
   storeKey: string; // MMKV grouping key (notif_thread_* or notif_channel_*)
@@ -68,7 +68,7 @@ export type ChatRouteTarget = {
   conversationId?: string;
   messageId?: string;
   createdAt?: string;
-  /** When the push says the message was sent; stands in for `createdAt` to tell a new message. */
+  /** When the message was sent: the payload's own time, else the tap source's (ms). */
   sentAt?: string;
   scopeType?: string;
   ticketId?: string; // standalone TICKET_* taps and chat overlays open /ticket/[ticketId]

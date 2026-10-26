@@ -149,7 +149,7 @@ export function useNotificationNavigation(): void {
         response.notification.request.content.data as Record<string, unknown> | undefined,
       );
 
-      const message = extractMessageContext(data);
+      const message = extractMessageContext(data, { sentAt: response.notification.date });
       if (!message) {
         if (queueNonChatNotificationNavigationFromData(data)) return;
         return;

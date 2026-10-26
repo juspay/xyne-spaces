@@ -103,6 +103,7 @@ import {
   shouldPromoteLatestTailForOpen,
   shouldRevealWarmChatWindow,
   shouldKeepSeededTailWindow,
+  shouldHoldNotificationOpenForTarget,
   shouldHoldWarmChatPlacement,
   shouldShowMissingChatAnchor,
   shouldRestoreAnchoredOpenPosition,
@@ -125,6 +126,7 @@ import {
   type ChatOpenCase,
   type ChatInitialScrollMode,
   resolveUnreadOpenOutcome,
+  NOTIFICATION_TARGET_HOLD_MS,
 } from '@/src/features/chat/v2/components/chat/chat-list-policy';
 import {
   resolveUnreadPlacement,
@@ -167,6 +169,7 @@ import {
 } from '@/src/observability/logging/activity/reportActivityOpenMarks';
 import {
   reportNotificationListReady,
+  reportNotificationOpenLanded,
   reportNotificationMessageHighlighted,
   reportNotificationChatSkeletonShown,
 } from '@/src/observability/logging/notification/reportNotificationOpenMarks';
@@ -317,6 +320,7 @@ type ChatListProps = {
   onFirstLayout?: (() => void) | undefined;
   onInitialLoadComplete?: (() => void) | undefined;
   onInitialLoadStateChange?: ((state: ChatInitialLoadState) => void) | undefined;
+  onRouteAnchorUnavailableChange?: ((isUnavailable: boolean) => void) | undefined;
   onOpenPlaceholderChange?: ((visible: boolean) => void) | undefined;
   onReadCursorChange?: ((conversationId: string | undefined) => void) | undefined;
 };
@@ -400,6 +404,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     onFirstLayout,
     onInitialLoadComplete,
     onInitialLoadStateChange,
+    onRouteAnchorUnavailableChange,
     onOpenPlaceholderChange,
     onReadCursorChange,
   },
@@ -417,7 +422,6 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   const hasUnreadOpenAnchor =
     !!isUnreadOpen &&
     !hasRouteAnchor &&
-    !isNotificationOpen &&
     typeof unreadBoundaryLastViewedAt === 'number' &&
     Number.isFinite(unreadBoundaryLastViewedAt) &&
     unreadBoundaryLastViewedAt > 0;
@@ -1167,6 +1171,22 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     }, UNREAD_OPEN_MAX_HOLD_MS);
     return (): void => clearTimeout(timer);
   }, [openIdentityKey, shouldAnchorToUnreadBoundary]);
+  const [notificationHoldExpiredKey, setNotificationHoldExpiredKey] = useState<string | null>(null);
+  const hasNotificationHoldExpired = notificationHoldExpiredKey === openIdentityKey;
+  useEffect(() => {
+    if (!isNotificationOpen || !hasRouteAnchor) return;
+    const timer = setTimeout(() => {
+      setNotificationHoldExpiredKey(openIdentityKey);
+    }, NOTIFICATION_TARGET_HOLD_MS);
+    return (): void => clearTimeout(timer);
+  }, [hasRouteAnchor, isNotificationOpen, openIdentityKey]);
+  const isNotificationTargetHeld = shouldHoldNotificationOpenForTarget({
+    isNotificationOpen: !!isNotificationOpen,
+    hasRouteAnchor,
+    hasTarget: targetRowIndex !== null,
+    didUserScroll,
+    hasHoldExpired: hasNotificationHoldExpired,
+  });
   const hasUnreadBoundaryCoverage = useMemo(
     () =>
       shouldAnchorToUnreadBoundary &&
@@ -1236,6 +1256,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     targetIsAtTail: targetRowIndex === displayRows.length - 1 && !hasMoreAfter,
     shouldAnchorToUnreadBoundary,
     unreadPlacement,
+    shouldFallbackToTail: !!isNotificationOpen && hasNotificationHoldExpired,
   });
   if (openCycleState.initialScrollMode === null && openingScrollMode !== null) {
     openCycleState.initialScrollMode = openingScrollMode;
@@ -1250,7 +1271,8 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   // The list applies its initial placement once, when it first gets rows.
   // Hold them until an unread open has decided where to land.
   const isListRowsWithheld =
-    shouldAnchorToUnreadBoundary && initialScrollMode === null && displayRows.length > 0;
+    ((shouldAnchorToUnreadBoundary && initialScrollMode === null) || isNotificationTargetHeld) &&
+    displayRows.length > 0;
   // Only a custom MessageRow wants the row above, so the classic row never pays for this.
   const hasCustomMessageRow = renderers?.MessageRow !== undefined;
   const neighbourRows = useMemo<readonly ChatListRow[]>(
@@ -1362,6 +1384,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     (isRouteAnchorPlacementUnavailable && !hasRevealedChatOpen && displayRows.length === 0) ||
     (isWarmAnchorPlacementPending && displayRows.length === 0) ||
     (!hasRevealedChatOpen && isUnreadPlacementHeld) ||
+    (!hasRevealedChatOpen && isNotificationTargetHeld) ||
     (!hasRevealedChatOpen &&
       shouldBlockChatWindowReveal({
         didUserScroll,
@@ -2718,6 +2741,22 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
   useEffect(() => {
     onInitialLoadStateChange?.(initialLoadState);
   }, [initialLoadState, onInitialLoadStateChange]);
+  useLayoutEffect(() => {
+    onRouteAnchorUnavailableChange?.(isRouteAnchorUnavailable);
+  }, [isRouteAnchorUnavailable, onRouteAnchorUnavailableChange]);
+  // These landings have no message to highlight, so the open journey ends here.
+  const notificationLanding =
+    isNotificationOpen && isOpenSurfaceRevealed
+      ? initialScrollMode === 'unread'
+        ? 'unread_divider'
+        : initialScrollMode === 'tail' &&
+            (hasNotificationHoldExpired || shouldAnchorToUnreadBoundary)
+          ? 'tail_fallback'
+          : null
+      : null;
+  useEffect(() => {
+    if (notificationLanding) reportNotificationOpenLanded(notificationLanding, { channelId });
+  }, [channelId, notificationLanding]);
 
   useEffect(() => {
     const signature = [

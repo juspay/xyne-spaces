@@ -486,7 +486,7 @@ class NotificationService {
             return;
           }
 
-          const message = extractMessageContext(data);
+          const message = extractMessageContext(data, { sentAt: remoteMessage.sentTime });
           if (!message) {
             queueNonChatNotificationNavigationFromData(data);
             return;

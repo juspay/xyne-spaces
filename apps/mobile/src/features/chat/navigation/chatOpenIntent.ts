@@ -131,8 +131,9 @@ export const reanchorOpenConversation = (
     intent.source === 'notification' &&
     ((!!intent.hint.conversationId &&
       !intent.hint.threadId &&
-      isCurrentMainConversation(intent.hint.channelId) &&
-      (!intent.hint.messageId || intent.hint.createdAt !== undefined)) ||
+      // Already in this chat: re-anchor even without a cursor rather than
+      // stacking a second copy; the mounted list finds the message itself.
+      isCurrentMainConversation(intent.hint.channelId)) ||
       (!!intent.hint.threadId && isCurrentChatTarget(intent.hint.channelId, intent.hint.threadId)));
   if (
     intent.kind !== 'link' ||

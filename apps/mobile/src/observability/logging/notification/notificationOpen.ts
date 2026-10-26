@@ -23,7 +23,15 @@ export const NOTIFICATION_OPEN_COLD_LAUNCH_WINDOW_MS = 20_000;
 export const NOTIFICATION_OPEN_MARK_BUFFER_TTL_MS = 5_000;
 
 export type NotificationOpenOutcome =
-  'highlighted' | 'skeleton_timeout' | 'highlight_timeout' | 'abandoned';
+  | 'highlighted'
+  | 'unread_divider'
+  | 'tail_fallback'
+  | 'skeleton_timeout'
+  | 'highlight_timeout'
+  | 'abandoned';
+
+/** Landings with no message to highlight: the unread divider, or the tail when the message never arrived. */
+export type NotificationOpenLanding = 'unread_divider' | 'tail_fallback';
 
 export type NotificationOpenAppState = 'cold' | 'warm';
 
@@ -97,7 +105,7 @@ type CancelableTimeout = {
 };
 
 type BufferedNotificationOpenMark = Readonly<{
-  kind: 'skeleton' | 'list_ready' | 'highlighted';
+  kind: 'skeleton' | 'list_ready' | 'highlighted' | NotificationOpenLanding;
   atUptimeMs: number;
   channelId?: string;
   messageId?: string;
@@ -349,7 +357,11 @@ function applyBufferedMark(mark: BufferedNotificationOpenMark): CompletedNotific
     return markNotificationPhase('list_ready', mark.atUptimeMs);
   }
 
-  return markNotificationMessageHighlighted(mark.atUptimeMs);
+  if (mark.kind === 'highlighted') {
+    return markNotificationMessageHighlighted(mark.atUptimeMs);
+  }
+
+  return markNotificationOpenLanded(mark.kind, mark.atUptimeMs);
 }
 
 function consumeBufferedMarks(nowUptimeMs: number): CompletedNotificationOpen | null {
@@ -507,6 +519,13 @@ export function markNotificationMessageHighlighted(
   pending.messageHighlighted = true;
   pending.times.messageHighlighted = atUptimeMs;
   return completeAt('highlighted', atUptimeMs);
+}
+
+export function markNotificationOpenLanded(
+  landing: NotificationOpenLanding,
+  atUptimeMs: number,
+): CompletedNotificationOpen | null {
+  return completeAt(landing, atUptimeMs);
 }
 
 export function abandonNotificationOpen(atUptimeMs: number): CompletedNotificationOpen | null {

@@ -25,7 +25,8 @@ const ChatChannelScreen = (): ReactElement => {
     channelId,
     conversationId,
     messageId,
-    createdAt,
+    listCreatedAt,
+    setIsListAnchorUnavailable,
     postPaintReady,
     richHydrationReady,
     handleBackNavigation,
@@ -107,12 +108,12 @@ const ChatChannelScreen = (): ReactElement => {
               // Reset message state for a channel switch or a late-resolved
               // notification cursor. The shared hook reads its initial window
               // once, so the cursor must be present when this list mounts.
-              key={`${channelId}:${createdAt ?? ''}`}
+              key={`${channelId}:${listCreatedAt ?? ''}`}
               ref={chatListRef}
               channelId={channelId ?? ''}
               conversationId={conversationId}
               messageId={messageId}
-              createdAt={createdAt}
+              createdAt={listCreatedAt}
               currentUser={chatListCurrentUser}
               channelType={channelType}
               liveHydrationEnabled={postPaintReady}
@@ -136,6 +137,7 @@ const ChatChannelScreen = (): ReactElement => {
               onFirstLayout={handleChatListFirstLayout}
               onInitialLoadComplete={handleChatListInitialLoadComplete}
               onInitialLoadStateChange={handleChatListInitialLoadStateChange}
+              onRouteAnchorUnavailableChange={setIsListAnchorUnavailable}
               onOpenPlaceholderChange={handleOpenPlaceholderChange}
             />
           )}

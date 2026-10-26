@@ -4,7 +4,9 @@ import {
   getPendingNotificationOpenTarget,
   markNotificationChatSkeletonShown,
   markNotificationMessageHighlighted,
+  markNotificationOpenLanded,
   markNotificationPhase,
+  type NotificationOpenLanding,
   type NotificationOpenTarget,
 } from './notificationOpen';
 
@@ -36,7 +38,7 @@ function matchesPendingTarget(
 
 function withNow(
   match: TargetMatch | undefined,
-  kind: 'skeleton' | 'list_ready' | 'highlighted',
+  kind: 'skeleton' | 'list_ready' | 'highlighted' | NotificationOpenLanding,
   apply: (now: number) => void,
 ): void {
   const target = getPendingNotificationOpenTarget();
@@ -83,5 +85,14 @@ export function reportNotificationListReady(match?: TargetMatch): void {
 export function reportNotificationMessageHighlighted(match?: TargetMatch): void {
   withNow(match, 'highlighted', now => {
     markNotificationMessageHighlighted(now);
+  });
+}
+
+export function reportNotificationOpenLanded(
+  landing: NotificationOpenLanding,
+  match?: TargetMatch,
+): void {
+  withNow(match, landing, now => {
+    markNotificationOpenLanded(landing, now);
   });
 }

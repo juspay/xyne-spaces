@@ -174,7 +174,13 @@ type AppLogEvents = {
 
   notification_open_completed: Readonly<{
     durationMs: number;
-    outcome: 'highlighted' | 'skeleton_timeout' | 'highlight_timeout' | 'abandoned';
+    outcome:
+      | 'highlighted'
+      | 'unread_divider'
+      | 'tail_fallback'
+      | 'skeleton_timeout'
+      | 'highlight_timeout'
+      | 'abandoned';
     surface: 'channel' | 'thread';
     appState: 'cold' | 'warm';
     nativeAnchor: 'app' | 'activity';
