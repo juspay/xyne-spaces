@@ -4,6 +4,7 @@ import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
 
 import { useChatDb } from '../chatDb';
+import { liveLimit } from '../windowModel';
 import { pagesOf, type SyncRequest } from './requests';
 import { fitsPage, confirmedSpan, LATEST_LIMIT, PAGE_LIMIT, type PageKind } from './spans';
 import { createSyncWriter, submitWrite } from './syncWriter';
@@ -11,19 +12,23 @@ import { errorOf, useRetryPause, type SyncStatus } from './syncStatus';
 
 type Row = { createdAt: number };
 
-// Cursors whose stored page was re-fetched this session, per scope.
-const refreshed = new Map<string, Set<number>>();
+/** What the window shows: down from `high` (null: from the newest), `rows` rows. */
+export type LiveView = { high: number | null; rows: number };
 
 /**
  * Keeps SQLite current for one channel (no UI output). The newest page is always
  * live; the read side asks for one more page at a time (older, newer, or around a time).
- * `refreshFrom` re-fetches the stored page that ends there, without blocking or failing the screen.
+ * The `view` is live as well, so an edit, a deletion or a reaction on any row on screen
+ * arrives while it is shown; it is one query, re-subscribed only when the window outgrows a
+ * step of its limit, and the window is read from at most RANGE_CAP rows.
+ * At most four Zero queries are live per open channel: the newest page, the view, and the
+ * requested older and newer pages (an `around` request holds both).
  * Only `complete` results are written, each with the span it confirms.
  */
 export function useChannelSync(
   channelId: string | null,
   request: SyncRequest | null,
-  refreshFrom: number | null,
+  view: LiveView | null,
 ): SyncStatus {
   const state = useChatDb();
   const db = state.status === 'ready' ? state.db : null;
@@ -38,8 +43,10 @@ export function useChannelSync(
   const id = channelId ?? '';
   const live = db !== null && channelId !== null && !off;
   const pages = pagesOf(request);
-  const refresh =
-    refreshFrom !== null && !refreshed.get(`c:${id}`)?.has(refreshFrom) ? refreshFrom : null;
+  // The newest page already covers a window that follows the newest and is no taller.
+  const viewOn = view !== null && (view.high !== null || view.rows > LATEST_LIMIT);
+  const viewLimit = liveLimit(view?.rows ?? 0);
+  const viewHigh = view?.high ?? null;
 
   const [latest, latestDetails] = useQuery(
     queries.channelLatestMultipleConversationsV3({
@@ -69,15 +76,15 @@ export function useChannelSync(
     }),
     { enabled: live && pages.newer !== null },
   );
-  const [stale, staleDetails] = useQuery(
+  const [shown, shownDetails] = useQuery(
     queries.channelConversationsPaginatedV3({
       channelId: id,
       isMember: true,
-      limit: PAGE_LIMIT,
-      start: { createdAt: refresh ?? 0 },
+      limit: viewLimit,
+      start: viewHigh === null ? null : { createdAt: viewHigh },
       direction: 'forward',
     }),
-    { enabled: live && refresh !== null },
+    { enabled: live && viewOn },
   );
 
   const sync = (
@@ -86,13 +93,13 @@ export function useChannelSync(
     complete: boolean,
     from: number | null,
     mark: () => void,
-    via: PageKind | 'refresh' = kind,
+    via: PageKind | 'view' = kind,
+    limit = kind === 'latest' ? LATEST_LIMIT : PAGE_LIMIT,
   ): void => {
     if (!db || !channelId || !complete) return;
     const at = rows.map(r => r.createdAt);
     if (!fitsPage(kind, from ?? 0, at)) return;
-    const limit = kind === 'latest' ? LATEST_LIMIT : PAGE_LIMIT;
-    const key = `${via}:${from ?? ''}`;
+    const key = `${via}:${from ?? ''}:${limit}`;
     const span = confirmedSpan(kind, at, limit, from ?? 0, Date.now(), !answered.current.has(key));
     answered.current.add(key);
     submitWrite(write, db, `c:${channelId}`, via, rows, span, mark);
@@ -126,25 +133,21 @@ export function useChannelSync(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
     [db, newer, newerDetails.type, pages.newer, live],
   );
-  // A refreshed page is an older page written under its own queue key.
+  // The view is the newest page (it follows the newest) or an older page from its top row.
   useEffect(
     () => {
-      const from = refresh;
       sync(
-        'older',
-        stale,
-        from !== null && live && staleDetails.type === 'complete',
-        from,
-        () => {
-          if (from === null) return;
-          const set = refreshed.get(`c:${id}`) ?? new Set<number>();
-          refreshed.set(`c:${id}`, set.add(from));
-        },
-        'refresh',
+        viewHigh === null ? 'latest' : 'older',
+        shown,
+        live && viewOn && shownDetails.type === 'complete',
+        viewHigh,
+        () => undefined,
+        'view',
+        viewLimit,
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
-    [db, stale, staleDetails.type, refresh, live],
+    [db, shown, shownDetails.type, viewHigh, viewLimit, viewOn, live],
   );
 
   const active = [

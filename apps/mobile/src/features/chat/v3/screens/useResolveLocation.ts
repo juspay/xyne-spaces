@@ -4,15 +4,16 @@ import { getCachedThreadTicketId } from '@/src/features/chat/navigation/threadTi
 import { useZero } from '@/src/hooks/useZero';
 import { queries } from '@/src/zero/queries';
 
-import { surfaceRemountKey } from '../data/conversationRef';
+import { landingHintKey, surfaceRemountKey } from '../data/conversationRef';
 import { lookUpMessage } from '../local/pendingMessageLookup';
 
 import type { OpenIntent, Result } from '../intent/openIntent.types';
-import { resolveLocation } from '../intent/resolveLocation';
+import { resolveLocation, type ChannelStatusSnapshot } from '../intent/resolveLocation';
 import { canLandFromHint } from '../machine/revealPolicy';
 import {
   localMessageCreatedAt,
   localNewestCreatedAt,
+  storedChannelStatus,
   storedConversation,
   storedMessage,
 } from '../local/lookup';
@@ -32,8 +33,9 @@ const snapshotRowsFor = (intent: OpenIntent): unknown[] => {
 };
 
 /**
- * One resolve per open (`intentKey`, and the attempt of an unread open). Live channel-status ticks must not re-run this
- * or landing remounts on a new dataKey.
+ * One resolve per open (`intentKey`, the attempt of an unread open, and the landing hint: another
+ * link into the chat on screen re-anchors it in place). Live channel-status ticks must not re-run
+ * this or landing remounts on a new dataKey.
  */
 export const useResolveLocation = (
   intent: OpenIntent | null,
@@ -50,9 +52,16 @@ export const useResolveLocation = (
     epoch: number;
     result: Result<ResolvedLocation, OpenFailure>;
   } | null>(null);
+  // The read position is frozen at the tap: later reads would move the divider.
+  const frozenStatus = useRef<{
+    openKey: string;
+    status: ChannelStatusSnapshot | null;
+  } | null>(null);
   const intentKey = intent?.intentKey ?? '';
   // Another open of the same chat (an unread open) resolves anew, as its screen remounts.
-  const openKey = intent ? surfaceRemountKey(intent) : '';
+  const remountKey = intent ? surfaceRemountKey(intent) : '';
+  // A new landing hint for the same screen resolves anew without a remount.
+  const openKey = intent ? `${remountKey}|${landingHintKey(intent)}` : '';
   // Try again resolves anew; a result of an earlier attempt is not the answer.
   const epoch = useSyncExternalStore(subscribeResolveEpoch, () => resolveEpoch(intentKey));
 
@@ -79,7 +88,13 @@ export const useResolveLocation = (
       runConversation: async (conversationId: string) =>
         storedConversation(current.hint.channelId, conversationId) ??
         zero.run(queries.getConversationById({ conversationId }), { type: 'complete' }),
-      readChannelStatus: () => null,
+      readStoredConversation: storedConversation,
+      readChannelStatus: channelId => {
+        if (frozenStatus.current?.openKey !== remountKey) {
+          frozenStatus.current = { openKey: remountKey, status: storedChannelStatus(channelId) };
+        }
+        return frozenStatus.current.status;
+      },
     }).then(result => {
       if (cancelled) {
         return;
@@ -93,7 +108,7 @@ export const useResolveLocation = (
     return (): void => {
       cancelled = true;
     };
-  }, [intentKey, openKey, epoch]);
+  }, [intentKey, openKey, remountKey, epoch]);
 
   return resolveFor(resolved, openKey, epoch);
 };

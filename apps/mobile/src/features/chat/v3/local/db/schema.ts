@@ -10,9 +10,10 @@
  * Every table names its backend source; anything else stays on Zero.
  *
  * Versions: 3 dropped spans wrongly recorded from a short live update; 4 added the outbox;
- * 5 dropped the unused channel_state; 6 added the directory tables.
+ * 5 dropped the unused channel_state; 6 added the directory tables; 7 added the indexed
+ * `items.messageId` and `channel_user_status.isClosed` generated columns.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 // Also migration step 5, so frozen: a later change to these tables is a new step.
 const DIRECTORY_SQL = [
@@ -22,6 +23,17 @@ const DIRECTORY_SQL = [
   `CREATE INDEX channel_user_status_by_channel ON channel_user_status (channelId)`,
   `CREATE TABLE channel_participants (id TEXT PRIMARY KEY, channelId TEXT NOT NULL, json TEXT NOT NULL)`,
   `CREATE INDEX channel_participants_by_channel ON channel_participants (channelId)`,
+];
+
+// Generated (virtual) columns are computed from `json`, so every writer of a row keeps them right
+// and an index over them backfills itself. messageId is the message a row stands for: a channel
+// row's initial message, a thread row's own id. Also migration step 6, so frozen.
+const INDEXED_SQL = [
+  `ALTER TABLE items ADD COLUMN messageId TEXT GENERATED ALWAYS AS
+    (CASE WHEN substr(scope, 1, 2) = 't:' THEN id ELSE json_extract(json, '$.initialMessageId') END) VIRTUAL`,
+  `CREATE INDEX items_by_message ON items (messageId, scope)`,
+  `ALTER TABLE channel_user_status ADD COLUMN isClosed INTEGER GENERATED ALWAYS AS
+    (json_extract(json, '$.isClosed')) VIRTUAL`,
 ];
 
 // rowId: the id the message's stored row will have (channel: conversationId, thread: messageId).
@@ -42,6 +54,7 @@ export const SCHEMA_SQL = [
     createdAt INTEGER NOT NULL, json TEXT NOT NULL)`,
   `CREATE INDEX outbox_by_row ON outbox (scope, rowId)`,
   ...DIRECTORY_SQL,
+  ...INDEXED_SQL,
 ];
 
 /**
@@ -52,6 +65,7 @@ export const SCHEMA_SQL = [
 export const MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [4, ['DROP TABLE channel_state']],
   [5, DIRECTORY_SQL],
+  [6, INDEXED_SQL],
 ]);
 
 /** Every step from `from` to the current version, or null when a file must be rebuilt instead. */

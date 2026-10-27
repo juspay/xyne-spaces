@@ -5,6 +5,10 @@ import type { ChatInputEditingMessage } from '@/src/components/input-composer/in
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
 import { isMarkdownMessageBody, markdownToMessageCopy } from '@/src/utils/markdownMessageCopy';
 import { mutators } from '@/src/zero/mutators';
+import { currentChatDb } from '../local/chatDb';
+import type { ChatDb } from '../local/db/open';
+import { mutateLocalFirst } from '../local/mutations/localFirst';
+import { deletePlan, pinPlan } from '../local/mutations/plans';
 import type { MessageRowModel } from '../model/chatRow.types';
 import { channelHtmlToPlainText } from '../model/messageCopy';
 import type { MessageActionId } from './actionVisibility';
@@ -46,6 +50,10 @@ export type OnActionDeps = {
   startCall: (channelId: string) => void;
   confirmDelete: (onConfirm: () => void) => void;
   fail: (title: string, message: string) => void;
+  deleteSent: () => void;
+  deleteFailed: () => void;
+  /** The chat database whose rows pin and delete change first; the open one when omitted. */
+  db?: ChatDb | null;
   onEditInChat?: (payload: ChatInputEditingMessage) => void;
   onForward?: () => void;
   onRemind?: () => void;
@@ -53,26 +61,11 @@ export type OnActionDeps = {
   onMarkUnreadFailure?: () => void;
 };
 
-const catchMutate = (result: unknown, onFail: () => void): void => {
-  if (result && typeof result === 'object' && 'client' in result) {
-    const client = (result as { client?: Promise<unknown> }).client;
-    if (client && typeof client.catch === 'function') {
-      void client.catch(onFail);
-    }
-    return;
-  }
-  if (result && typeof (result as Promise<unknown>).catch === 'function') {
-    void (result as Promise<unknown>).catch(onFail);
-  }
-};
+const runMutate = (run: () => unknown, onFail: () => void): void =>
+  mutateLocalFirst(null, null, run, { onFail });
 
-const runMutate = (run: () => unknown, onFail: () => void): void => {
-  try {
-    catchMutate(run(), onFail);
-  } catch {
-    onFail();
-  }
-};
+const dbOf = (deps: OnActionDeps): ChatDb | null =>
+  deps.db === undefined ? currentChatDb() : deps.db;
 
 export const onAction = (
   deps: OnActionDeps,
@@ -146,8 +139,14 @@ export const onAction = (
     return;
   }
   if (id === 'pin') {
-    void deps.zero.mutate(
-      mutators.conversations.togglePin({ conversationId: target.conversationId }),
+    mutateLocalFirst(
+      dbOf(deps),
+      pinPlan(target.channelId, target.conversationId),
+      () =>
+        deps.zero.mutate(
+          mutators.conversations.togglePin({ conversationId: target.conversationId }),
+        ),
+      { onFail: (): void => undefined },
     );
     return;
   }
@@ -203,9 +202,11 @@ export const onAction = (
   }
   if (id === 'delete' && messageId) {
     deps.confirmDelete((): void => {
-      runMutate(
+      mutateLocalFirst(
+        dbOf(deps),
+        deletePlan(target.channelId, messageId),
         () => deps.zero.mutate(mutators.messages.delete({ messageId })),
-        () => deps.fail('Failed to delete message', 'Please try again.'),
+        { onFail: deps.deleteFailed, onSent: deps.deleteSent },
       );
     });
   }

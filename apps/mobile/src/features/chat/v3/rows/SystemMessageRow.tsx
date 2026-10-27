@@ -1,7 +1,13 @@
-import { type ReactElement } from 'react';
+import { CircleDot } from 'lucide-react-native';
+import { useContext, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
 
+import { cn } from '@/src/utils/cn';
 import type { ChatMessageRow } from '../model/chatRow.types';
+import { useChatRenderTokens } from '../theme/ChatRenderProvider';
+import { InlineRichText } from './InlineRichText';
+import { TicketActivityNeighborsContext } from './ticketActivityGrouping';
 import { FlowSystemMessageCard } from './parts/FlowSystemMessageCard';
 import { NonParticipantMessageCard } from './parts/NonParticipantMessageCard';
 
@@ -9,11 +15,48 @@ type SystemMessageRowProps = {
   row: ChatMessageRow;
 };
 
+/** v2 `TicketActivityTimelineRow`: dot, connector to adjacent activity, text, time. */
+function TicketActivityTimelineRow({ row }: SystemMessageRowProps): ReactElement {
+  const { model } = row;
+  const { actionPrimaryColor } = useChatRenderTokens();
+  const textColor = useCSSVariable('--color-secondary-foreground') as string;
+  const neighbors = useContext(TicketActivityNeighborsContext).get(model.conversationId);
+  return (
+    <View
+      className={cn(
+        'flex-row gap-2.5',
+        neighbors?.previous ? '' : 'mt-2',
+        neighbors?.next ? '' : 'mb-4',
+      )}
+    >
+      <View className='w-5 items-center self-stretch'>
+        <CircleDot size={16} color={actionPrimaryColor} strokeWidth={2.25} />
+        {neighbors?.next ? <View className='my-1 w-px flex-1 bg-border' /> : null}
+      </View>
+      <View className='min-w-0 flex-1 flex-row items-start gap-2 pb-4'>
+        <View className='min-w-0 flex-1'>
+          <InlineRichText
+            markdown={model.body.markdown}
+            viewerId={model.viewerId}
+            color={textColor}
+            compact
+          />
+        </View>
+        <Text className='shrink-0 text-xs text-secondary-foreground'>{model.timeLabel}</Text>
+      </View>
+    </View>
+  );
+}
+
 /**
  * v2 parity (`message-row.tsx` SYSTEM branch): join/add/leave sit in the
  * `conversation-composer-system-*` pill, not as bare muted caption text.
  */
 export function SystemMessageRow({ row }: SystemMessageRowProps): ReactElement {
+  if (row.model.isTicketActivity && row.model.body.markdown.trim()) {
+    return <TicketActivityTimelineRow row={row} />;
+  }
+
   if (row.model.nonParticipantPreview) {
     return <NonParticipantMessageCard row={row} />;
   }

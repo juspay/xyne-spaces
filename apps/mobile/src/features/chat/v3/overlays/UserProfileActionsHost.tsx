@@ -6,7 +6,7 @@ import { useRouter } from 'expo-router';
 import { BottomSheetView } from '@gorhom/bottom-sheet';
 import { useCSSVariable } from 'uniwind';
 
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../rows/LocalAvatar';
 import { CopyableValue } from '@/src/components/ui/copyable-value';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -71,7 +71,7 @@ function MountedUserProfileActionsHost({
       <BottomSheetView>
         <View className='px-5 pb-6 pt-2'>
           <View className='mb-4 flex-row items-center gap-3'>
-            <Avatar userIds={[target.userId]} size={72} rounded />
+            <LocalAvatar userIds={[target.userId]} size={72} rounded />
             <View className='min-w-0 flex-1'>
               <Text className='text-lg font-semibold text-foreground' numberOfLines={1}>
                 {displayName}

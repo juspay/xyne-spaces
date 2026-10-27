@@ -19,16 +19,20 @@ export type ResolvedLocation = {
 };
 
 /**
- * The list-tap cursor is stale when nothing happened after it. The channel's newest activity,
- * when the tap carried it, is the exact test; otherwise the newest known row stands in.
+ * The list-tap cursor is stale when nothing happened after it. A tap that counted unread
+ * messages is not (as in v2); else the channel's newest activity, when the tap carried it, is
+ * the exact test, and the newest known row stands in otherwise.
  */
 export const isStaleUnreadBoundary = (
-  hint: Pick<OpenHint, 'unreadBoundaryAt' | 'unreadLastActivityAt'>,
+  hint: Pick<OpenHint, 'unreadBoundaryAt' | 'unreadLastActivityAt' | 'unreadCount'>,
   newestKnown: number,
 ): boolean => {
   const boundaryAt = hint.unreadBoundaryAt;
   if (boundaryAt === undefined || boundaryAt <= 0) {
     return true;
+  }
+  if (hint.unreadCount !== undefined && hint.unreadCount > 0) {
+    return false;
   }
   if (hint.unreadLastActivityAt !== undefined) {
     return hint.unreadLastActivityAt <= boundaryAt;
@@ -38,7 +42,7 @@ export const isStaleUnreadBoundary = (
 
 /** The tap carried a cursor that is not known to be stale (the stored rows are not consulted). */
 export const hasUnreadBoundary = (
-  hint: Pick<OpenHint, 'unreadBoundaryAt' | 'unreadLastActivityAt'>,
+  hint: Pick<OpenHint, 'unreadBoundaryAt' | 'unreadLastActivityAt' | 'unreadCount'>,
 ): boolean => !isStaleUnreadBoundary(hint, 0);
 
 export const landingKeyForLocation = (location: ResolvedLocation): string => {

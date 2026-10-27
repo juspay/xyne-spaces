@@ -1,12 +1,41 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChannelScopeType } from '@xyne/shared';
+import { ChannelScopeType, parseInitialMessageMd } from '@xyne/shared';
 
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
 import type { BaseConversationSurface } from '@/src/features/chat/baseConversationSurface';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { storedConversation } from '@/src/features/chat/v3/local/lookup';
 import { channelScopeParams, messageScopeParams } from '@/src/features/xyne-ai/model/askAIParams';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
+
+type RootMessage = Parameters<typeof messageScopeParams>[0];
+
+const parseMetadata = (value: string | null | undefined): Record<string, unknown> | null => {
+  try {
+    const parsed: unknown = value ? JSON.parse(value) : null;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Chat V3 reads the thread root from its SQLite store, so Ask AI works offline. */
+const localRootMessage = (channelId: string, threadId: string): RootMessage | undefined => {
+  const stored = storedConversation(channelId, threadId);
+  const summary = parseInitialMessageMd(
+    typeof stored?.['initial_message_md'] === 'string' ? stored['initial_message_md'] : undefined,
+  );
+  if (!stored || !summary) return undefined;
+  const attachments = stored['initialMessageAttachments'];
+  return {
+    senderId: summary.senderId ?? '',
+    content: summary.content ?? '',
+    metadata: parseMetadata(summary.metadata),
+    attachments: Array.isArray(attachments) ? attachments : [],
+  };
+};
 
 /**
  * The thread header's parent-conversation link and thread-scoped Ask AI, with the
@@ -58,19 +87,22 @@ export const useThreadHeaderActions = ({
     enabled: Boolean(threadId),
   });
   const rootMessage = conversation?.initialMessage;
+  // Fixed for the mount, so V2 never opens a SQLite read.
+  const [v3] = useState(isChatV3Enabled);
 
   const handleAskAI = useCallback(() => {
+    const root = (v3 ? localRootMessage(channelId, threadId) : undefined) ?? rootMessage;
     router.push({
       pathname: '/xyne-ai',
       params: {
         ...channelScopeParams(channel),
         conversationId: threadId,
-        ...(rootMessage
-          ? messageScopeParams(rootMessage, composerHtmlToPlainText)
+        ...(root
+          ? messageScopeParams(root, composerHtmlToPlainText)
           : { previewText: 'Thread' }),
       },
     });
-  }, [channel, rootMessage, router, threadId]);
+  }, [channel, channelId, rootMessage, router, threadId, v3]);
 
   return {
     replyCount: conversation?.replyCount ?? 0,

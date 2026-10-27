@@ -1,7 +1,7 @@
 import { type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../LocalAvatar';
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import {
   formatQuestionAnswerSummary,
@@ -45,7 +45,7 @@ export const FlowUserQuestionTerminal = ({
             style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}
           >
             {submitterUserId ? (
-              <Avatar userIds={[submitterUserId]} size={18} rounded={false} />
+              <LocalAvatar userIds={[submitterUserId]} size={18} rounded={false} />
             ) : null}
             {submitterName ? (
               <Text className='shrink text-xs font-semibold text-foreground' numberOfLines={1}>

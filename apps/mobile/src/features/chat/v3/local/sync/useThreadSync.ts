@@ -4,6 +4,7 @@ import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
 
 import { useChatDb } from '../chatDb';
+import { wholeSpan } from './spans';
 import { createSyncWriter, submitWrite } from './syncWriter';
 import { errorOf, useRetryPause, type SyncStatus } from './syncStatus';
 
@@ -35,7 +36,10 @@ export function useThreadSync(thread: { channelId: string; threadId: string } | 
       return;
     }
     const scope = `t:${thread.channelId}:${thread.threadId}`;
-    const span = { fromAt: 0, toAt: Date.now() };
+    const span = wholeSpan(
+      data.messages.map(m => m.createdAt),
+      Date.now(),
+    );
     submitWrite(write, db, scope, 'thread', data.messages, span, () => setDone(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
   }, [db, data, details.type, live]);

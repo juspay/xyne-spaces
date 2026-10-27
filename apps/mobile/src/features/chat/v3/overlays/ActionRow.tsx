@@ -16,7 +16,7 @@ import {
 import { type ReactElement, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import { TurnUpRightIcon } from '@/src/components/icons';
+import { TurnUpRightIcon, XyneAIStarIcon } from '@/src/components/icons';
 import type { MessageRowModel } from '../model/chatRow.types';
 import type { MessageActionId } from './actionVisibility';
 
@@ -32,6 +32,8 @@ export const actionLabel = (id: MessageActionId, model: MessageRowModel): string
     case 'pending-delete':
     case 'delete':
       return 'Delete Message';
+    case 'ask-ai':
+      return 'Ask AI';
     case 'reply-in-thread':
       return 'Reply in Thread';
     case 'send-to-channel':
@@ -71,6 +73,8 @@ export const actionIcon = (
     case 'pending-delete':
     case 'delete':
       return <Trash2 size={20} color={color} />;
+    case 'ask-ai':
+      return <XyneAIStarIcon size={20} />;
     case 'reply-in-thread':
       return <MessageCircleMore size={20} color={color} />;
     case 'send-to-channel':

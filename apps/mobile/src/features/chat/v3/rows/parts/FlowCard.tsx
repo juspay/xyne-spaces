@@ -66,12 +66,14 @@ export const FlowCardHeader = memo(function FlowCardHeader({
   statusTone,
   titleStyle,
   containerStyle,
+  end,
 }: {
   title: string;
   statusLabel?: string;
   statusTone?: FlowCardStatusTone;
   titleStyle: TextStyle;
   containerStyle?: StyleProp<ViewStyle>;
+  end?: ReactNode;
 }): ReactElement {
   const showStatusPill = Boolean(statusLabel?.trim()) && statusTone !== undefined;
   return (
@@ -93,6 +95,7 @@ export const FlowCardHeader = memo(function FlowCardHeader({
           </Text>
         </View>
       ) : null}
+      {end ? <View style={{ marginLeft: 'auto', paddingLeft: 8 }}>{end}</View> : null}
     </View>
   );
 });

@@ -13,7 +13,12 @@ import { classifyOpen, resolvedLocationForOpen } from '../machine/revealPolicy';
 import type { OpenAction } from '../machine/openActions';
 import { openReducer } from '../machine/openReducer';
 import { initFromIntent, type OpenState } from '../machine/openState';
+import { isSkeletonVisible } from '../machine/selectors';
 import { budgetFor } from '../machine/timeouts';
+import { beginOpenCycle, endOpenCycle, type OpenCycle } from '../observability/openCycle';
+import { openSink } from '../observability/openSink';
+import { reportFailedOpen } from '../observability/openReveal';
+import { useOpenWindowTelemetry } from '../observability/useOpenWindowTelemetry';
 import {
   createOpenTrace,
   recordOutcome,
@@ -69,6 +74,11 @@ export const useChatOpen = (
   if (traceRef.current === null) {
     traceRef.current = startTrace(intent);
   }
+  // One cycle per screen: its telemetry events share an id and a clock, and each fires once.
+  const cycleRef = useRef<OpenCycle | null>(null);
+  if (cycleRef.current === null) {
+    cycleRef.current = beginOpenCycle(intent, openSink);
+  }
 
   const dispatch = useCallback((action: OpenAction): void => {
     const previous = stateRef.current;
@@ -90,6 +100,9 @@ export const useChatOpen = (
         );
       }
       traceRef.current = trace;
+      if (next.status === 'error' && previous.status !== 'error' && cycleRef.current) {
+        reportFailedOpen(cycleRef.current, trace);
+      }
     }
     const openId = 'intentKey' in action ? action.intentKey : 'unknown';
     markOpenTransition(openId, previous.status, next.status, action.type);
@@ -105,7 +118,9 @@ export const useChatOpen = (
     }
     if (location !== null && !location.ok) {
       // A resolving timeout only ends an open that is still resolving (Open latest moves past it).
-      if (location.error.reason !== 'timeout' || state.status === 'resolving') {
+      // A re-anchor that finds nothing (a deleted message) keeps the chat on screen where it is.
+      const isReanchor = state.status === 'ready';
+      if (!isReanchor && (location.error.reason !== 'timeout' || state.status === 'resolving')) {
         dispatch({ type: 'fail', failure: location.error, intentKey: intent.intentKey });
         return;
       }
@@ -163,8 +178,10 @@ export const useChatOpen = (
   useEffect(() => {
     const token = acquireDeferral('chat-open', CHAT_OPEN_DEFERRAL_MS);
     const intentKey = intent.intentKey;
+    const cycle = cycleRef.current;
     return (): void => {
       token.release();
+      if (cycle) endOpenCycle(cycle);
       dispatch({ type: 'teardown', intentKey });
     };
   }, [dispatch, intent.intentKey]);
@@ -206,6 +223,7 @@ export const useChatOpenWindow = (
     error: window.initialLoadError ? 1 : 0,
   });
   const facts = useDataFacts(window, target, placement);
+  useOpenWindowTelemetry(intent.surface, window, rows, isSkeletonVisible(state, facts));
   const factsSeen = useRef<ReturnType<typeof useDataFacts> | null>(null);
 
   useExpandTowardTarget({

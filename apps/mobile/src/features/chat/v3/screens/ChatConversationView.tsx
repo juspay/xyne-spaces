@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Keyboard, View } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -9,16 +9,20 @@ import { CallTranscriptCard } from '@/src/components/chat/call-transcript-card';
 import { useZero } from '@/src/hooks/useZero';
 import { dismissRegisteredComposerFocus } from '@/src/utils/composerFocusDismissRegistry';
 import { buildComposerContentForSend } from '@/src/utils/prepareComposerContentForSend';
-import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { haptics } from '@/src/utils/haptics';
 
 import { awaitKeyboardHidden } from '../composer/awaitKeyboardHidden';
+import { currentChatDb } from '../local/chatDb';
+import { mutateLocalFirst } from '../local/mutations/localFirst';
+import { editPlan } from '../local/mutations/plans';
 import { useLocalJoinableChannel, useLocalSelf } from '../local/directory/useDirectory';
 import { onSend } from '../composer/onSend';
+import { useDmPlaceholder } from '../composer/useDmPlaceholder';
 import { ConversationList, type ListEvent, type RowEventKind } from '../list/ConversationList';
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ChatMessageRow, ChatRow } from '../model/chatRow.types';
+import { TicketActivityGrouping } from '../rows/ticketActivityGrouping';
 import { callContentFor } from '../model/callPreview';
 import type { ConversationWindow } from '../data/conversationWindow';
 import { actionsTargetFor } from '../overlays/actionTarget';
@@ -27,6 +31,9 @@ import { channelThreadOpen } from './channelThreadOpen';
 import type { ChatOpenSession } from './useChatOpen';
 
 const ROOT = 'flex-1 bg-chat-screen' as const;
+
+// v2 holds the rows still under the actions sheet and the sheets it opens.
+const FROZEN_UNDER = new Set(['actions', 'forward', 'remind']);
 
 export function ChatConversationView({
   intent,
@@ -57,6 +64,7 @@ export function ChatConversationView({
   const { state, dispatch, ref } = session;
   const { overlays, dispatchOverlays } = useChatOverlays();
   const { shouldShowJoinChannel, channel } = useLocalJoinableChannel(intent.surface.channelId);
+  const dmPlaceholder = useDmPlaceholder(channel, self?.id);
   const isThread = intent.surface.kind !== 'channel';
   const channelId = intent.surface.channelId;
   const threadId = intent.surface.kind === 'channel' ? undefined : intent.surface.threadId;
@@ -80,12 +88,16 @@ export function ChatConversationView({
           return;
         }
         dispatchOverlays({ type: 'cancelEdit' });
-        subscribeMutationRestore(
-          zero.mutate(mutators.messages.update({ messageId: editing.messageId, content })),
-          () => {
-            dispatchOverlays({ type: 'startEdit', payload: editing });
-            restore();
-            Alert.alert('Failed to update message', 'Please try again.');
+        mutateLocalFirst(
+          currentChatDb(),
+          editPlan(channelId, editing.messageId, content),
+          () => zero.mutate(mutators.messages.update({ messageId: editing.messageId, content })),
+          {
+            onFail: (): void => {
+              dispatchOverlays({ type: 'startEdit', payload: editing });
+              restore();
+              Alert.alert('Failed to update message', 'Please try again.');
+            },
           },
         );
         return;
@@ -100,7 +112,7 @@ export function ChatConversationView({
         },
       );
     },
-    [dispatchOverlays, overlays.editing, ref, zero],
+    [channelId, dispatchOverlays, overlays.editing, ref, zero],
   );
 
   const firstId = rows.find(row => row.type === 'message')?.model.conversationId;
@@ -146,6 +158,11 @@ export function ChatConversationView({
           }
           return;
         }
+        // v2 channel: a tap while the keyboard is up only dismisses it.
+        if (KeyboardController.isVisible()) {
+          void KeyboardController.dismiss();
+          return;
+        }
         router.push(channelThreadOpen(row.model, channelId, Date.now()));
         return;
       }
@@ -158,6 +175,9 @@ export function ChatConversationView({
         if (!messageId) {
           return;
         }
+        dismissRegisteredComposerFocus();
+        Keyboard.dismiss();
+        void KeyboardController.dismiss();
         dispatchOverlays({
           type: 'openReactions',
           target: { messageId, reactionsMd: row.model.reactionPreview?.md ?? null },
@@ -231,31 +251,35 @@ export function ChatConversationView({
           />
         </View>
       ) : (
-        <ConversationList
-          surface={intent.surface}
-          state={state}
-          rows={rows}
-          composer={{
-            conversationId: channelId,
-            onSend: handleSend,
-            editingMessage: overlays.editing,
-            onCancelEdit: (): void => dispatchOverlays({ type: 'cancelEdit' }),
-            ...(threadId ? { threadId } : {}),
-            ...(shouldShowJoinChannel
-              ? {
-                  joinChannel: {
-                    channelId,
-                    ...(channel?.name ? { channelTitle: channel.name } : {}),
-                  },
-                }
-              : {}),
-          }}
-          lateUnreadDivider={lateUnreadDivider}
-          onPaginate={onPaginate}
-          hasReachedStart={window.hasReachedStart}
-          onRowEvent={onRowEvent}
-          onListEvent={onListEvent}
-        />
+        <TicketActivityGrouping rows={rows} enabled={isThread}>
+          <ConversationList
+            surface={intent.surface}
+            state={state}
+            rows={rows}
+            composer={{
+              conversationId: channelId,
+              onSend: handleSend,
+              editingMessage: overlays.editing,
+              onCancelEdit: (): void => dispatchOverlays({ type: 'cancelEdit' }),
+              ...(threadId ? { threadId } : {}),
+              ...(!threadId && dmPlaceholder ? { placeholder: dmPlaceholder } : {}),
+              ...(shouldShowJoinChannel
+                ? {
+                    joinChannel: {
+                      channelId,
+                      ...(channel?.name ? { channelTitle: channel.name } : {}),
+                    },
+                  }
+                : {}),
+            }}
+            lateUnreadDivider={lateUnreadDivider}
+            onPaginate={onPaginate}
+            hasReachedStart={window.hasReachedStart}
+            onRowEvent={onRowEvent}
+            onListEvent={onListEvent}
+            frozen={FROZEN_UNDER.has(overlays.sheet.kind)}
+          />
+        </TicketActivityGrouping>
       )}
       <ChatOverlays
         state={overlays}

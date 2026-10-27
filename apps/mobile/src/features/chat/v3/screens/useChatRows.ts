@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react';
 
 import { injectParentTicket } from '../data/injectParentTicket';
 import { useChatSubscriptions } from '../data/useChatSubscriptions';
-import { toConversationInput } from '../data/toConversationInput';
+import { newInputCache, toConversationInputs } from '../data/toConversationInput';
 import type { ConversationWindow } from '../data/conversationWindow';
 import type { OpenIntent } from '../intent/openIntent.types';
 import { buildRows } from '../model/buildRows';
@@ -46,26 +46,27 @@ export const useChatRows = (
   const unreadBoundaryAt = intent.hint.unreadBoundaryAt;
   const unreadBoundaryConversationId = intent.hint.unreadBoundaryConversationId;
   const { isEntityBookmarked } = bookmarks;
-  const conversations = injectParentTicket(
-    window.conversations,
-    parentTicketMd,
-    parentTicketId,
+  const conversations = useMemo(
+    () => injectParentTicket(window.conversations, parentTicketMd, parentTicketId),
+    [window.conversations, parentTicketMd, parentTicketId],
   );
+  const inputs = useRef(newInputCache());
 
   return useMemo(() => {
-    const inputs = conversations
-      .map((row, index) =>
-        toConversationInput(row, {
-          channelId,
-          currentUserId,
-          isBookmarked: (messageId: string): boolean =>
-            Boolean(isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE)),
-          ...(threadId ? { threadId, threadIndex: index } : {}),
-        }),
-      )
-      .filter((row): row is NonNullable<typeof row> => row !== null);
+    const built = toConversationInputs(
+      inputs.current,
+      conversations,
+      {
+        channelId,
+        currentUserId,
+        isBookmarked: (messageId: string): boolean =>
+          Boolean(isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE)),
+        ...(threadId ? { threadId } : {}),
+      },
+      isEntityBookmarked,
+    );
     const rows = applyThreadReplyChrome(
-      buildRows(inputs, {
+      buildRows(built, {
         channelId,
         channelKind: channelKindOf(scopeType),
         currentUserId,

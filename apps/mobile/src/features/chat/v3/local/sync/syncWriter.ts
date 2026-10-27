@@ -2,7 +2,7 @@ import type { ChatDb } from '../db/open';
 import { recordEvent } from '../perf/timeline';
 import { markAnswered } from '../scope';
 import { persistWindow } from './persistWindow';
-import type { Span } from './spans';
+import type { ConfirmedSpan } from './spans';
 
 type Job = () => Promise<void>;
 
@@ -35,17 +35,18 @@ export const submitWrite = (
   write: SyncWriter,
   db: ChatDb,
   scope: string,
-  kind: 'latest' | 'older' | 'newer' | 'refresh' | 'thread',
+  kind: 'latest' | 'older' | 'newer' | 'view' | 'thread',
   rows: readonly unknown[],
-  span: Span | null,
+  span: ConfirmedSpan | null,
   onWritten: () => void,
 ): void => {
   // Taken now, not when the write runs: a one-shot fetch that started earlier must not overwrite it.
-  markAnswered(scope, Date.now());
+  const receivedAt = Date.now();
+  markAnswered(scope, receivedAt);
   write(kind, async () => {
     const started = Date.now();
     try {
-      const r = await persistWindow(db, scope, rows, span);
+      const r = await persistWindow(db, scope, rows, span, receivedAt);
       recordEvent('sync-write', Date.now() - started, {
         kind,
         got: rows.length,

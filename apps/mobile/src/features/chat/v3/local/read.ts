@@ -29,9 +29,48 @@ const spanAt = (db: ChatDb, scope: string, at: number): Row | undefined =>
 const lowOf = (span: Row): number => Math.max(0, Number(span['fromAt']) - 1);
 const highOf = (span: Row): number => Number(span['toAt']) + 1;
 
+// Parsed rows by scope and id, kept while their stored JSON is the same string: an unchanged row
+// is then the same object after a re-read, and what is built from it can be reused.
+const MAX_SCOPES = 6;
+const MAX_ROWS_PER_SCOPE = 3000;
+const parsed = new Map<string, Map<string, { json: string; value: unknown }>>();
+
+/** Sign-out or owner change: the previous database's rows are not kept in memory. */
+export const forgetParsed = (): void => parsed.clear();
+
+function parseRows(scope: string, found: Row[]): unknown[] {
+  let rows = parsed.get(scope);
+  if (rows) {
+    parsed.delete(scope); // most recently read last
+  } else {
+    rows = new Map();
+    if (parsed.size >= MAX_SCOPES) parsed.delete(parsed.keys().next().value as string);
+  }
+  parsed.set(scope, rows);
+  if (rows.size > MAX_ROWS_PER_SCOPE) rows.clear();
+  return found.map(r => {
+    const id = String(r['id']);
+    const json = String(r['json']);
+    const hit = rows.get(id);
+    if (hit?.json === json) return hit.value;
+    const value = JSON.parse(json) as unknown;
+    rows.set(id, { json, value });
+    return value;
+  });
+}
+
+/** `next`'s rows are the same objects, in order, with the same gaps: keep the page callers already hold. */
+export const reuseIfSame = (prev: Page, next: Page): Page =>
+  prev.gapBefore === next.gapBefore &&
+  prev.gapAfter === next.gapAfter &&
+  prev.rows.length === next.rows.length &&
+  prev.rows.every((r, i) => r === next.rows[i])
+    ? prev
+    : next;
+
 // A side has a gap unless the edge row lies in a confirmed span that reaches past it (or to the start).
 function toPage(db: ChatDb, scope: string, found: Row[]): Page {
-  const rows = found.map(r => JSON.parse(String(r['json'])) as unknown);
+  const rows = parseRows(scope, found);
   if (found.length === 0) return { rows, gapBefore: true, gapAfter: true };
   const first = Number(found[0]?.['createdAt']);
   const last = Number(found[found.length - 1]?.['createdAt']);

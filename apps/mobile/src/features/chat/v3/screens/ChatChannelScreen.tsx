@@ -1,14 +1,21 @@
-import { type ReactElement, useMemo } from 'react';
-import { View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { type ReactElement, useCallback, useMemo } from 'react';
+import { BackHandler, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatHeaderV3, getChatHeaderCollapsedHeight } from '@/src/components/chat/chat-header-v3';
+import {
+  getBaseConversationSurfacePath,
+  resolveBaseConversationSurface,
+} from '@/src/features/chat/baseConversationSurface';
+import { openBaseConversationListRoute } from '@/src/utils/openChatRoute';
 import { useReportNotificationPhase } from '@/src/observability/logging/hooks/notification/useReportNotificationPhase';
 
 import { firstParam } from '../intent/openIntentSchema';
 import { surfaceRemountKey } from '../data/conversationRef';
+import { useLocalChannel } from '../local/directory/useDirectory';
 import { ListError } from '../list/ListError';
+import { trackBackNavigation } from '../observability/backNavigation';
 import { ChatConversation } from './ChatConversation';
 import { recordFromSearchParams } from './searchParams';
 import { useReadCursor } from '../read/useReadCursor';
@@ -33,6 +40,34 @@ export default function ChatChannelScreen(): ReactElement {
   useRememberLastOpenChannel(channelId);
   useReleaseChatOpen(channelId);
   const markViewed = useReadCursor(channelId);
+  const router = useRouter();
+  const scopeType = useLocalChannel(channelId)?.scopeType;
+  const surfaceParam = firstParam(params['surface']);
+  const openSource = firstParam(params['source']) || firstParam(params['from']);
+
+  // v2: a cold-start notification has no history, so the system back goes to the list.
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        const baseSurface = resolveBaseConversationSurface(
+          scopeType,
+          surfaceParam === 'channels' || surfaceParam === 'dms' ? surfaceParam : undefined,
+        );
+        const logBack = trackBackNavigation(
+          channelId,
+          openSource === 'activity' ? 'activity' : getBaseConversationSurfacePath(baseSurface),
+        );
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          openBaseConversationListRoute(router, baseSurface);
+        }
+        logBack();
+        return true;
+      });
+      return (): void => subscription.remove();
+    }, [channelId, openSource, router, scopeType, surfaceParam]),
+  );
 
   if (!parsed.ok) {
     return (

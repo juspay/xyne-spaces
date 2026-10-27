@@ -1,6 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import {
-  firePendingMutator,
   getStatus,
   removePending,
   usePendingByMessageId,
@@ -8,7 +7,9 @@ import {
   type PendingStatus,
 } from '@xyne/shared/messages';
 
+import { retryPendingMessageFromV2 } from '@/src/features/chat/v2/pendingRetryTelemetry';
 import { useZero } from '@/src/hooks/useZero';
+import type { ChatPendingRetrySurface } from '@/src/observability/logging/events';
 
 import { useChatDb } from '../chatDb';
 import type { ChatDb } from '../db/open';
@@ -25,9 +26,13 @@ export type Unsent = {
   /** 'connecting': waiting to be sent; 'failed': rejected; null: on its way. */
   status: PendingStatus | null;
   canDelete: boolean;
-  retry: () => void;
+  /** `surface` is where the retry was tapped; by default the message's own row. */
+  retry: (surface?: ChatPendingRetrySurface) => void;
   discard: () => void;
 };
+
+const rowSurfaceOf = (message: PendingMessage): ChatPendingRetrySurface =>
+  message.kind === 'thread' ? 'thread_message_row' : 'conversation_message_row';
 
 const useOutboxDb = (): { db: ChatDb | null; version: number } => {
   const state = useChatDb();
@@ -59,7 +64,7 @@ export function useUnsentMessage(messageId: string): Unsent | null {
     return {
       status: entry.state === 'queued' ? 'connecting' : entry.state === 'failed' ? 'failed' : null,
       canDelete: entry.state === 'queued' || entry.state === 'failed',
-      retry: () => retryOutbox(zero, db, messageId),
+      retry: surface => retryOutbox(zero, db, messageId, surface ?? rowSurfaceOf(entry)),
       discard: () => discardOutbox(db, messageId),
     };
   }
@@ -67,7 +72,7 @@ export function useUnsentMessage(messageId: string): Unsent | null {
     return {
       status: getStatus(shared),
       canDelete: !shared.mutatorFired || shared.mutatorAppError,
-      retry: () => firePendingMutator(zero, shared),
+      retry: surface => retryPendingMessageFromV2(zero, shared, surface ?? rowSurfaceOf(shared)),
       discard: () => removePending(messageId),
     };
   }

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useConnectionState } from '@rocicorp/zero/react';
 import {
   buildPendingChannelConversation,
@@ -20,7 +28,7 @@ import { useEnsureChatDb } from './useOpenChatDbAtStartup';
 import { localMessageCreatedAt } from './lookup';
 import { markOpen } from './perf/timeline';
 import { useOutboxForScope } from './outbox/useUnsent';
-import { readReachedStart, type Page } from './read';
+import { readReachedStart, reuseIfSame, type Page } from './read';
 import { scopeKey, scopeVersion, subscribeScope } from './scope';
 import { useChannelSync } from './sync/useChannelSync';
 import { useThreadSync } from './sync/useThreadSync';
@@ -29,7 +37,6 @@ import {
   TAIL,
   cursorOf,
   followsNewest,
-  initialRefresh,
   isSameRange,
   isWindowLive,
   needsRowsPastBoundary,
@@ -37,6 +44,7 @@ import {
   olderStep,
   planFor,
   readWindow,
+  takeNewUnsent,
   withPending,
   type Range,
 } from './windowModel';
@@ -45,7 +53,6 @@ type View = {
   planKey: string;
   range: Range | null;
   request: SyncRequest | null;
-  refresh: number | null;
 };
 
 const NO_PAGE: Page = { rows: [], gapBefore: true, gapAfter: true };
@@ -81,7 +88,7 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   if (online && awaitsPlacement) replan.current = replanKey;
   const isReplanned = replan.current === replanKey;
   // Frozen per open and target: rows that sync adds later, or a reconnect, must not move the landing.
-  const plan = useMemo(
+  const openPlan = useMemo(
     () =>
       db
         ? planFor(db, scope, {
@@ -93,16 +100,24 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [db, scope, isAnchor, anchorAt, boundaryAt, isReplanned],
   );
+  // A send from a window that does not follow the newest moves the view to the tail, so the
+  // unsent message shows at once (set below, while that send's row is read).
+  const openKey = `${scope}:${openPlan.kind === 'around' ? `around:${openPlan.at}` : 'tail'}`;
+  const [tailedKey, setTailedKey] = useState<string | null>(null);
+  const tailed = tailedKey === openKey;
+  const plan = tailed ? TAIL : openPlan;
   const planKey = plan.kind === 'around' ? `around:${plan.at}` : 'tail';
-  const [stored, setView] = useState<View>({ planKey, range: null, request: null, refresh: null });
-  const view =
-    stored.planKey === planKey ? stored : { planKey, range: null, request: null, refresh: null };
+  const [stored, setView] = useState<View>({ planKey, range: null, request: null });
+  const view = stored.planKey === planKey ? stored : { planKey, range: null, request: null };
 
   const readMs = useRef(-1);
+  const lastPage = useRef<Page>(NO_PAGE);
   const page = useMemo((): Page => {
     if (!db) return NO_PAGE;
     const started = Date.now();
-    const read = readWindow(db, scope, plan, view.range);
+    // A write that left this window as it was must not look like a new one.
+    const read = reuseIfSame(lastPage.current, readWindow(db, scope, plan, view.range));
+    lastPage.current = read;
     if (readMs.current < 0) readMs.current = Date.now() - started;
     return read;
     // The scope version is the signal that sync wrote.
@@ -138,16 +153,15 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     setView(current =>
       current.planKey === planKey
         ? { ...current, request: current.request ?? held }
-        : { planKey, range: null, request: held, refresh: null },
+        : { planKey, range: null, request: held },
     );
   }, [aroundAt, holdsAround, isAnchor, planKey]);
-  const refreshFrom = isThread
-    ? null
-    : (view.refresh ?? initialRefresh(scope, plan, view.range, page));
+  const follows = followsNewest(plan, view.range);
+  const lastRow = cursorOf(scope, page.rows[page.rows.length - 1]);
   const channelSync = useChannelSync(
     isThread ? null : intent.surface.channelId,
     request,
-    refreshFrom,
+    lastRow ? { high: follows ? null : lastRow.createdAt, rows: page.rows.length } : null,
   );
   const threadSync = useThreadSync(
     intent.surface.kind === 'channel'
@@ -182,7 +196,7 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
       if (!next) return;
       const request = next.request ?? v.request;
       if (isSameRange(next.range, v.range) && requestKey(request) === requestKey(v.request)) return;
-      setView({ planKey: key, range: next.range, request, refresh: next.refresh ?? v.refresh });
+      setView({ planKey: key, range: next.range, request });
     },
     [scope],
   );
@@ -195,7 +209,24 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   );
   // The outbox, plus shared's store for a message sent while the outbox could not store it.
   const outbox = useOutboxForScope(scope);
-  const follows = followsNewest(plan, view.range);
+  // Messages unsent when the screen opened do not move the view; ones sent after do. Seeded
+  // once the database is read, so the outbox of an earlier run does not count as a send.
+  const knownUnsent = useRef<{ scope: string; ids: Set<string> } | null>(null);
+  const unsentIds = [...outbox, ...(isThread ? pendingThread : pendingChannel)].map(
+    p => p.messageId,
+  );
+  const unsentKey = unsentIds.join();
+  // Before paint, so the window never shows the old view with the new message missing.
+  useLayoutEffect(() => {
+    if (!db) return;
+    if (knownUnsent.current?.scope !== scope) {
+      knownUnsent.current = { scope, ids: new Set(unsentIds) };
+      return;
+    }
+    const sent = takeNewUnsent(knownUnsent.current.ids, unsentIds);
+    if (sent.length > 0 && !follows) setTailedKey(openKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- unsentKey stands for unsentIds
+  }, [db, scope, unsentKey, follows, openKey]);
   const conversations = useMemo(() => {
     const unsent: readonly PendingMessage[] = follows
       ? [...outbox, ...(isThread ? pendingThread : pendingChannel)]
@@ -218,11 +249,13 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const initialLoadError =
     sync.error ?? (state.status === 'error' ? 'Local chat storage is unavailable' : null);
   const isInitialLoadComplete = conversations.length > 0 || hasReachedStart || sync.latestDone;
+  // A tailed window no longer lands on the boundary, so it needs no coverage of it.
+  const liveBoundary = tailed ? undefined : boundaryAt;
   const isLive = isWindowLive(
     sync.latestDone && sync.pageDone,
     plan,
-    boundaryAt,
-    hasBoundaryCoverage(page.rows as { createdAt?: number }[], boundaryAt ?? 0, hasReachedStart),
+    liveBoundary,
+    hasBoundaryCoverage(page.rows as { createdAt?: number }[], liveBoundary ?? 0, hasReachedStart),
   );
   const { retry: retrySync } = sync;
   return useMemo(

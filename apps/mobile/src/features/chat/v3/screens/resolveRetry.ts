@@ -22,5 +22,4 @@ export const resolveFor = <T>(
   stored: { openKey: string; epoch: number; result: T } | null,
   openKey: string,
   epoch: number,
-): T | null =>
-  stored?.openKey === openKey && stored.epoch === epoch ? stored.result : null;
+): T | null => (stored?.openKey === openKey && stored.epoch === epoch ? stored.result : null);

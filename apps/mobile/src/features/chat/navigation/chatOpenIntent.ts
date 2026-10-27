@@ -10,6 +10,7 @@ import {
   type PersistedChatWindowTarget,
 } from './restorePersistedChatWindow';
 import { getChannelById } from '@/src/hooks/useChannels';
+import { storedChannelType } from '@/src/features/chat/v3/local/lookup';
 import { getUnreadOpenParams } from '@/src/features/chat/unread/unreadOpenParams';
 import { isDeskActivityChannel } from '@/src/features/xyne-desks/navigation/deskActivityTarget';
 import {
@@ -395,7 +396,11 @@ export const buildResolvedChatRoute = (
   };
 
   if (location.destination === 'ticketThread' && location.ticketId && location.threadId) {
-    if (isDeskActivityChannel(getChannelById(location.channelId)?.type)) {
+    if (
+      isDeskActivityChannel(
+        storedChannelType(location.channelId) ?? getChannelById(location.channelId)?.type,
+      )
+    ) {
       return {
         pathname: '/xyne-desks/[channelId]/[ticketId]',
         params: {

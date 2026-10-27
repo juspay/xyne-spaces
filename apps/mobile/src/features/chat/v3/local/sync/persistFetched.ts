@@ -2,7 +2,7 @@ import { chatDbFor } from '../chatDb';
 import type { ChatOwner } from '../db/open';
 import { answeredAfter, markAnswered } from '../scope';
 import { persistWindow } from './persistWindow';
-import { confirmedSpan } from './spans';
+import { confirmedSpan, wholeSpan } from './spans';
 
 export type FetchedChat =
   | { kind: 'channel'; channelId: string; limit: number }
@@ -11,7 +11,10 @@ export type FetchedChat =
 /**
  * Writes a chat fetched outside a chat screen (a notification) into SQLite.
  * A one-shot server answer, so it confirms spans like a page's first answer.
- * Spans end at `fetchedAt`: a row that arrived after the fetch is not missing.
+ * Spans end at `fetchedAt` or the newest row fetched, whichever is later: a row that arrived
+ * after the fetch is not missing, and the server's clock may be ahead of ours.
+ * An empty answer is not stored: it may come from a lagging replica, and it must not erase
+ * rows that live sync stored.
  * Skipped when a newer server answer for the chat was already taken (live sync, or a later
  * fetch): this copy may predate an edit, and the newer source already holds everything.
  * Returns the rows stored, or null when the owner's database is not available.
@@ -26,16 +29,19 @@ export async function persistFetched(
   if (!db) return null;
   const scope =
     chat.kind === 'thread' ? `t:${chat.channelId}:${chat.threadId}` : `c:${chat.channelId}`;
+  const messages =
+    chat.kind === 'thread'
+      ? ((Array.isArray(data) ? data[0] : data) as { messages?: unknown } | null)?.messages
+      : data;
+  if (!Array.isArray(messages) || messages.length === 0) return 0;
   if (answeredAfter(scope, fetchedAt)) return 0;
   markAnswered(scope, fetchedAt);
-  if (chat.kind === 'thread') {
-    const thread = (Array.isArray(data) ? data[0] : data) as { messages?: unknown } | null;
-    if (!Array.isArray(thread?.messages)) return 0;
-    return (await persistWindow(db, scope, thread.messages, { fromAt: 0, toAt: fetchedAt }))
-      .written;
-  }
-  if (!Array.isArray(data)) return 0;
-  const at = (data as { createdAt?: unknown }[]).map(r => Number(r.createdAt));
-  const span = confirmedSpan('latest', at, chat.limit, 0, fetchedAt, true);
-  return (await persistWindow(db, scope, data, span)).written;
+  const at = (messages as { createdAt?: unknown }[])
+    .map(r => Number(r.createdAt))
+    .filter(Number.isFinite);
+  const span =
+    chat.kind === 'thread'
+      ? wholeSpan(at, fetchedAt)
+      : confirmedSpan('latest', at, chat.limit, 0, fetchedAt, true);
+  return (await persistWindow(db, scope, messages, span, fetchedAt)).written;
 }

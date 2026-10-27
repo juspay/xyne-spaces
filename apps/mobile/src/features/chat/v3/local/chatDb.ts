@@ -9,13 +9,24 @@ import {
   type ChatOwner,
 } from './db/open';
 import { recordEvent } from './perf/timeline';
+import { forgetParsed } from './read';
+import { resetAnswered } from './scope';
+import { forgetWrites } from './sync/persistWindow';
 import { fileBytes } from './trim';
 
 export type ChatDbState =
   { status: 'closed' } | { status: 'ready'; db: ChatDb } | { status: 'error'; message: string };
 
 let state: ChatDbState = { status: 'closed' };
-let current: { ownerKey: string; promise: Promise<ChatDb> } | null = null;
+// `retryAt` is when a failed open may be tried again (never, while it is still opening).
+let current: {
+  ownerKey: string;
+  promise: Promise<ChatDb>;
+  failures: number;
+  retryAt: number;
+} | null = null;
+const RETRY_BASE_MS = 2_000;
+const RETRY_MAX_MS = 30_000;
 const listeners = new Set<() => void>();
 
 const setState = (next: ChatDbState): void => {
@@ -28,9 +39,15 @@ const nativeDriver = (): ChatDriver =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   (require('./db/nativeDriver') as typeof import('./db/nativeDriver')).nativeDriver;
 
+/**
+ * The database for the owner; one open is shared. A failed open (the keychain not ready after a
+ * reboot, a full disk) is kept for a backoff, so screens do not hammer it, then opened again
+ * by the next call.
+ */
 export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<ChatDb> {
   const ownerKey = ownerKeyOf(owner);
-  if (current?.ownerKey === ownerKey) return current.promise;
+  if (current?.ownerKey === ownerKey && Date.now() < current.retryAt) return current.promise;
+  const failures = current?.ownerKey === ownerKey ? current.failures : 0;
   closeChatDb();
   const promise = openChatDb(owner, driver ?? nativeDriver()).then(
     db => {
@@ -48,14 +65,25 @@ export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<Cha
       recordEvent('db-open-failed', 0, {
         reason: error instanceof ChatDbOpenError ? error.reason : 'open',
       });
-      if (current?.promise === promise) setState({ status: 'error', message });
+      if (current?.promise === promise) {
+        current.failures += 1;
+        current.retryAt = Date.now() + retryDelay(current.failures);
+        setState({ status: 'error', message });
+      }
       throw error;
     },
   );
   promise.catch(() => undefined);
-  current = { ownerKey, promise };
+  current = { ownerKey, promise, failures, retryAt: Infinity };
   return promise;
 }
+
+const retryDelay = (failures: number): number =>
+  Math.min(RETRY_BASE_MS * 2 ** (failures - 1), RETRY_MAX_MS);
+
+/** Milliseconds until a failed open may be retried, or null when none failed. */
+export const chatDbRetryIn = (): number | null =>
+  current && Number.isFinite(current.retryAt) ? Math.max(0, current.retryAt - Date.now()) : null;
 
 /** Opens the owner's database unless another owner's is open (a notification never switches it). */
 export const chatDbFor = (owner: ChatOwner, driver?: ChatDriver): Promise<ChatDb> | null =>
@@ -63,9 +91,16 @@ export const chatDbFor = (owner: ChatOwner, driver?: ChatDriver): Promise<ChatDb
 
 export const currentChatDb = (): ChatDb | null => (state.status === 'ready' ? state.db : null);
 
+/** An open has started and not finished yet. */
+export const isChatDbOpening = (): boolean =>
+  current !== null && state.status !== 'ready' && current.retryAt === Infinity;
+
 export function closeChatDb(): void {
   if (state.status === 'ready') state.db.close();
   current = null;
+  resetAnswered();
+  forgetParsed();
+  forgetWrites();
   setState({ status: 'closed' });
 }
 

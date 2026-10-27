@@ -9,6 +9,7 @@ import type { ConversationWindow } from '../data/conversationWindow';
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { LandingTarget, OpenState } from '../machine/openState';
 import type { ChatRow } from '../model/chatRow.types';
+import { openCycleFor } from '../observability/openCycle';
 import {
   nextLateWait,
   UNREAD_LATE_DIVIDER_WINDOW_MS,
@@ -62,6 +63,11 @@ export const useUnreadPlacement = ({
   if (lateWait.current.key !== key) {
     lateWait.current = { key, wait: null };
   }
+  // The open's telemetry notes when the decision was only the hold running out.
+  const cycle = openCycleFor(intent.surface);
+  useEffect(() => {
+    if (cycle && lateWait.current.wait === true) cycle.landedAfterHold = true;
+  });
   const boundaryAt = intent.hint.unreadBoundaryAt;
   if (
     boundaryAt === undefined ||

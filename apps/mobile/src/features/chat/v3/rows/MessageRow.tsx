@@ -22,6 +22,9 @@ import { DeletedMessageBody } from './parts/DeletedMessageBody';
 import { useChatRenderTokens } from '../theme/ChatRenderProvider';
 import { useRecyclingState } from './useRecyclingState';
 
+// v2 `chat-thread` and `chat-paint-render-pieces`; the RN default is 500.
+const LONG_PRESS_DELAY_MS = 300;
+
 type MessageRowProps = {
   row: ChatMessageRow;
   hideReplyChrome?: boolean;
@@ -116,6 +119,7 @@ export const MessageRow = memo(function MessageRow({
           className={`py-1 flex-row items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
           onPress={handlePress}
           onLongPress={(): void => onLongPress(row)}
+          delayLongPress={LONG_PRESS_DELAY_MS}
         >
           {showAvatarSlot ? (
             <MessageRowAvatar

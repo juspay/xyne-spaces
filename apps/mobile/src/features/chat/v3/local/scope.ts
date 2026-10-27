@@ -10,7 +10,10 @@ export function subscribeScope(scope: string, listener: () => void): () => void 
   const set = listeners.get(scope) ?? new Set();
   set.add(listener);
   listeners.set(scope, set);
-  return () => set.delete(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0 && listeners.get(scope) === set) listeners.delete(scope);
+  };
 }
 
 /** True while a chat or thread of the scope is on screen (it subscribes to the scope). */
@@ -30,6 +33,9 @@ const answered = new Map<string, number>();
 export const markAnswered = (scope: string, at: number): void => {
   answered.set(scope, Math.max(answered.get(scope) ?? 0, at));
 };
+
+/** The answers belong to one database: another owner's chats start over. */
+export const resetAnswered = (): void => answered.clear();
 
 /** True when a server answer newer than `at` was already taken for the scope. */
 export const answeredAfter = (scope: string, at: number): boolean =>

@@ -2,18 +2,19 @@ import { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { useMemo, useState, type ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
+import { v4 as uuidv4 } from 'uuid';
 
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 import { groupReactionsForPill } from '@/src/components/chat/message/reactions/reaction-pill.utils';
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../rows/LocalAvatar';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import { useZero } from '@/src/hooks/useZero';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import { reactionsMdToRawReactions } from '@/src/utils/conversationMessageHelpers';
 import { cn } from '@/src/utils/cn';
-import { mutators } from '@/src/zero/mutators';
 import { useLocalUsers } from '../local/directory/useDirectory';
 import { reactionRowsFor } from './reactionRows';
+import { toggleReaction } from './toggleReaction';
 
 export type ReactionsTarget = {
   messageId: string;
@@ -175,20 +176,18 @@ export function ReactionsHost({
               onPress={
                 row.isSelf
                   ? (): void => {
-                      void zero.mutate(
-                        mutators.messages.react({
-                          messageId: target.messageId,
-                          emojiName: row.emojiName,
-                          action: 'remove',
-                          timestamp: Date.now(),
-                        }),
-                      );
+                      toggleReaction(zero, {
+                        messageId: target.messageId,
+                        emojiName: row.emojiName,
+                        hasReacted: true,
+                        createId: uuidv4,
+                      });
                       onOpenChange(false);
                     }
                   : undefined
               }
             >
-              <Avatar userIds={[row.userId]} size={32} />
+              <LocalAvatar userIds={[row.userId]} size={32} />
               <Text className='flex-1 text-base text-foreground' numberOfLines={1}>
                 {row.name}
               </Text>

@@ -1,4 +1,5 @@
-import { useCallback, useReducer, type ReactElement } from 'react';
+import { useCallback, useEffect, useReducer, type ReactElement } from 'react';
+import { BackHandler } from 'react-native';
 
 import type { ChatInputEditingMessage } from '@/src/components/input-composer/input-composer.types';
 import type { ChatMessageRow, ChatRow } from '../model/chatRow.types';
@@ -138,6 +139,23 @@ export function ChatOverlays({
       dispatch({ type: 'openActions', target: forward });
     }
   }, [dispatch, forward]);
+
+  // v2's sheets take the system back before the screen does: forward returns to the actions.
+  // Added after the screen's own handler, so it runs first.
+  useEffect(() => {
+    if (sheet.kind === 'closed') {
+      return undefined;
+    }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (sheet.kind === 'forward') {
+        onBackToActions();
+      } else {
+        closeSheet();
+      }
+      return true;
+    });
+    return (): void => subscription.remove();
+  }, [closeSheet, onBackToActions, sheet.kind]);
 
   const remindKey = remind?.row.model.messageId ?? 'closed';
 

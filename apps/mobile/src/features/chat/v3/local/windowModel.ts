@@ -16,13 +16,13 @@ export const EXTEND_LIMIT = 25;
 // A thread is read whole (the parent ticket is injected into its first row).
 const THREAD_LIMIT = 1000;
 const RANGE_CAP = 1000;
+const LIVE_STEP = 50;
 
 /** Where an open starts: the newest rows, or the rows around a time. */
 export type Plan = { kind: 'tail' } | { kind: 'around'; at: number };
 /** Rows loaded so far, after the user scrolled: from `low` to `high` (null follows the newest). */
 export type Range = { low: Cursor; high: Cursor | null };
-/** `refresh` is the cursor whose stored page should be re-fetched, as the rows just read are shown. */
-export type Step = { range: Range | null; request: SyncRequest | null; refresh: number | null };
+export type Step = { range: Range | null; request: SyncRequest | null };
 
 export const TAIL: Plan = { kind: 'tail' };
 
@@ -107,7 +107,6 @@ export function olderStep(
       ? { low: oldest, high: range ? range.high : plan.kind === 'tail' ? null : last }
       : range,
     request: gap ? { kind: 'older', from: edge.createdAt } : null,
-    refresh: oldest ? first.createdAt : null,
   };
 }
 
@@ -127,33 +126,38 @@ export function newerStep(
   const newest = cursorOf(scope, newer.rows[newer.rows.length - 1]);
   const low = range ? range.low : first;
   if (newer.rows.length >= EXTEND_LIMIT && newest) {
-    return { range: { low, high: newest }, request: null, refresh: newest.createdAt };
+    return { range: { low, high: newest }, request: null };
   }
   const gap = newest ? newer.gapAfter : page.gapAfter;
   const edge = newest ?? last;
+  // A newer page starts strictly after its cursor, so it asks from one ms before the edge row:
+  // the edge ms is fetched whole (rows sharing it may have been cut off the last page), and the
+  // pages' spans touch and merge instead of leaving that ms outside both.
   return gap
     ? {
         range: newest ? { low, high: newest } : range,
-        request: { kind: 'newer', from: edge.createdAt },
-        refresh: newest ? newest.createdAt : null,
+        request: { kind: 'newer', from: edge.createdAt - 1 },
       }
-    : { range: { low, high: null }, request: null, refresh: newest ? newest.createdAt : null };
+    : { range: { low, high: null }, request: null };
 }
 
-/** An around open shows stored rows right away; their page is re-fetched from the newest of them. */
-export function initialRefresh(
-  scope: string,
-  plan: Plan,
-  range: Range | null,
-  page: Page,
-): number | null {
-  if (plan.kind !== 'around' || range) return null;
-  return cursorOf(scope, page.rows[page.rows.length - 1])?.createdAt ?? null;
-}
+/**
+ * Rows the live view query asks for: the window's rows and a page of slack, in steps so a
+ * growing window re-subscribes rarely, never above RANGE_CAP.
+ */
+export const liveLimit = (rows: number): number =>
+  Math.min(RANGE_CAP, Math.ceil((rows + EXTEND_LIMIT) / LIVE_STEP) * LIVE_STEP);
 
 /** True when the window shows the newest rows, so unsent messages belong at its end. */
 export const followsNewest = (plan: Plan, range: Range | null): boolean =>
   range ? range.high === null : plan.kind === 'tail';
+
+/** The ids not in `known`, which remembers them: the messages sent since the last look. */
+export function takeNewUnsent(known: Set<string>, ids: readonly string[]): string[] {
+  const fresh = ids.filter(id => !known.has(id));
+  fresh.forEach(id => known.add(id));
+  return fresh;
+}
 
 export const isSameRange = (a: Range | null, b: Range | null): boolean =>
   a === b ||

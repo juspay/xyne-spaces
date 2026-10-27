@@ -2,7 +2,7 @@ import { Calendar, Check, ChevronDown, Clock } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../LocalAvatar';
 import { Dropdown } from '@/src/components/ui/dropdown';
 import {
   CALL_SCHEDULE_DURATION_OPTIONS,
@@ -35,7 +35,7 @@ export const CallScheduleHeader = ({
       </Text>
       {shownIds.length > 0 ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          <Avatar userIds={shownIds} size={24} />
+          <LocalAvatar userIds={shownIds} size={24} />
           {overflow > 0 ? (
             <Text className='text-xs font-medium text-foreground'>+{overflow}</Text>
           ) : null}

@@ -19,6 +19,7 @@ import { normalizeWorkspaceIdForLink } from '@/src/utils/deepLinkWorkspace';
 import { haptics } from '@/src/utils/haptics';
 import { setRichMessageClipboard } from '@/src/utils/richMessageClipboard';
 import { startAudioCall } from '@/src/utils/startAudioCall';
+import { useLocalChannel } from '../local/directory/useDirectory';
 import { useUnsentMessage } from '../local/outbox/useUnsent';
 import type { ChatMessageRow } from '../model/chatRow.types';
 import type { AttachmentInput } from '../model/conversationInput';
@@ -31,6 +32,8 @@ import {
   dividerBeforeMarkAsUnread,
 } from './actionVisibility';
 import { actionTargetForModel, onAction, type OnActionDeps } from './onAction';
+import { deleteDeps } from './deleteDeps';
+import { askAiParams } from './onAskAi';
 import { messageActionLink } from './messageActionLink';
 import { TRANSPARENT_SHEET, messageActionsChrome } from './messageActionsChrome';
 import { QuickReactionsRail } from './QuickReactionsRail';
@@ -87,12 +90,13 @@ export function MessageActionsHost({
   const sheetBg = useCSSVariable('--color-bottomsheet-bg') as string;
   const border = useCSSVariable('--color-border') as string;
   const unsent = useUnsentMessage(model?.messageId ?? '');
+  const channel = useLocalChannel(model?.channelId ?? '');
   const deps = useMemo<OnActionDeps>(
     () => ({
       zero,
       createId: uuidv4,
       now: Date.now,
-      retryPending: (): void => unsent?.retry(),
+      retryPending: (): void => unsent?.retry('message_actions'),
       deletePending: (): void => unsent?.discard(),
       pushThread: (channelId: string, conversationId: string): void => {
         router.push({
@@ -143,22 +147,7 @@ export function MessageActionsHost({
       startCall: (channelId: string): void => {
         void startAudioCall(channelId);
       },
-      confirmDelete: (onConfirm: () => void): void => {
-        void haptics.warning();
-        Alert.alert('Delete message?', 'This action cannot be undone.', [
-          { text: 'Cancel', style: 'cancel', onPress: (): void => onOpenChange(false) },
-          {
-            text: 'Delete',
-            style: 'destructive',
-            onPress: (): void => {
-              onOpenChange(false);
-              onConfirm();
-              void haptics.success();
-            },
-          },
-        ]);
-      },
-      fail: (title: string, message: string): void => Alert.alert(title, message),
+      ...deleteDeps(onOpenChange),
       ...(onEditInChat ? { onEditInChat } : {}),
       ...(onForward ? { onForward } : {}),
       ...(onRemind ? { onRemind } : {}),
@@ -239,6 +228,7 @@ export function MessageActionsHost({
                 );
                 toggleReaction(zero, {
                   messageId,
+                  channelId: model.channelId,
                   emojiName: emoji,
                   hasReacted,
                   createId: uuidv4,
@@ -266,6 +256,20 @@ export function MessageActionsHost({
                   model={model}
                   foreground={foreground}
                   onPress={(): void => {
+                    if (id === 'ask-ai') {
+                      router.push({
+                        pathname: '/xyne-ai',
+                        params: askAiParams(
+                          model,
+                          target.html,
+                          target.attachments,
+                          channel,
+                          isThread,
+                        ),
+                      });
+                      onOpenChange(false);
+                      return;
+                    }
                     onAction(
                       deps,
                       id,
@@ -279,7 +283,7 @@ export function MessageActionsHost({
                       id === 'delete'
                     )
                       return;
-                    close();
+                    onOpenChange(false);
                   }}
                 />
               </View>

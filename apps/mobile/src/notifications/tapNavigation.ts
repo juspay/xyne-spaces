@@ -23,7 +23,16 @@ import { notificationService } from './NotificationService';
 import { TICKET_ROUTE } from './config';
 import { resolveBaseConversationSurface } from '@/src/features/chat/baseConversationSurface';
 import { warmZeroFromNotification, type WarmTarget } from './warmZeroFromNotification';
-import { storedChannelStatus, storedConversation } from '@/src/features/chat/v3/local/lookup';
+import {
+  currentChatDb,
+  isChatDbOpening,
+  subscribeChatDb,
+} from '@/src/features/chat/v3/local/chatDb';
+import {
+  storedChannelStatus,
+  storedChannelType,
+  storedConversation,
+} from '@/src/features/chat/v3/local/lookup';
 import { registerPendingMessageLookup } from '@/src/features/chat/v3/local/pendingMessageLookup';
 import {
   extractMessageContext,
@@ -36,6 +45,7 @@ import {
 } from './message/messageContext';
 import { launchIntentExtrasToNavData } from './launchIntentNav';
 import { matchesChatRouteTarget } from './navigation/navReadiness';
+import { waitUntil } from './navigation/waitUntil';
 import {
   resolveNotificationUnreadOpen,
   type NotificationUnreadOpen,
@@ -268,6 +278,10 @@ function warmNotificationTarget(
   })();
 }
 
+// A tap waits briefly for a database nobody is opening yet, longer for one already opening.
+const CHAT_DB_WAIT_MS = 300;
+const CHAT_DB_OPENING_WAIT_MS = 1_500;
+
 export function performChatNavigation(
   target: ChatRouteTarget,
   options: NavigateOptions = {},
@@ -286,7 +300,10 @@ export function performChatNavigation(
 
   if (target.ticketId) {
     const channelId = target.channelId?.trim() ?? '';
-    if (channelId && isDeskActivityChannel(getChannelById(channelId)?.type)) {
+    if (
+      channelId &&
+      isDeskActivityChannel(storedChannelType(channelId) ?? getChannelById(channelId)?.type)
+    ) {
       openDeskRoute({
         channelId,
         ticketId: target.ticketId,
@@ -326,7 +343,7 @@ export function performChatNavigation(
   const channelId = target.channelId?.trim() ?? '';
   if (!channelId) return;
 
-  let chatIntent: ChatOpenIntent | null = createChatOpenIntent(
+  const chatIntent = createChatOpenIntent(
     {
       channelId,
       ...(target.threadId ? { threadId: target.threadId } : {}),
@@ -343,6 +360,39 @@ export function performChatNavigation(
   );
   if (!chatIntent) return;
 
+  // A cold-start tap can be consumed before the chat database has opened; V3 reads both the
+  // unread decision and the cursor from it. V2 never waits.
+  if (
+    isChatV3Enabled() &&
+    chatIntent.kind === 'link' &&
+    !chatIntent.hint.threadId &&
+    !currentChatDb()
+  ) {
+    // An open starts by closing the previous database, so only an open one ends the wait early.
+    void waitUntil(
+      () => currentChatDb() !== null,
+      subscribeChatDb,
+      isChatDbOpening() ? CHAT_DB_OPENING_WAIT_MS : CHAT_DB_WAIT_MS,
+    )
+      .then(() => openChatTarget(target, channelId, surface, chatIntent, options))
+      .catch(() => {
+        // The caller's catch cannot see a failure after the wait: hand the tap back.
+        resetNavDedup();
+        persistNavIntent(target);
+      });
+    return;
+  }
+  openChatTarget(target, channelId, surface, chatIntent, options);
+}
+
+function openChatTarget(
+  target: ChatRouteTarget,
+  channelId: string,
+  surface: ReturnType<typeof resolveBaseConversationSurface>,
+  initialIntent: ChatOpenIntent,
+  options: NavigateOptions,
+): void {
+  let chatIntent = initialIntent;
   const isV3 = isChatV3Enabled();
   let unread: NotificationUnreadOpen | null = null;
   if (chatIntent.kind === 'link' && !chatIntent.hint.threadId) {
@@ -510,7 +560,8 @@ export function routeTargetFromParsedMessage(message: ParsedMessage): ChatRouteT
 
   const channelId = (target?.channelId ?? deskLink?.channelId ?? '').trim();
   const channelIsDesk =
-    channelId.length > 0 && isDeskActivityChannel(getChannelById(channelId)?.type);
+    channelId.length > 0 &&
+    isDeskActivityChannel(storedChannelType(channelId) ?? getChannelById(channelId)?.type);
   if (!channelId || (!deskLink && !channelIsDesk)) return target;
 
   const conversationId = deskLink?.conversationId ?? target?.threadId ?? target?.conversationId;

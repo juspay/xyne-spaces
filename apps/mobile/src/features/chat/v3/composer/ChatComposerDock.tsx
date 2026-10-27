@@ -19,7 +19,11 @@ export type ChatComposerDockProps = {
   composerRef?: RefObject<View | null>;
   onComposerLayout?: (event: LayoutChangeEvent) => void;
   joinChannel?: { channelId: string; channelTitle?: string };
+  placeholder?: string;
 };
+
+// Held composer stays laid out (the list reserves its height) but unseen, as v2.
+const HELD = { opacity: 0 } as const;
 
 const DOCK = {
   position: 'absolute',
@@ -45,6 +49,7 @@ export function ChatComposerDock({
   composerRef,
   onComposerLayout,
   joinChannel,
+  placeholder,
 }: ChatComposerDockProps): ReactElement {
   const insets = useSafeAreaInsets();
   const geometry = useMemo(() => getChatKeyboardGeometry(insets.bottom), [insets.bottom]);
@@ -58,7 +63,14 @@ export function ChatComposerDock({
       pointerEvents={blockInput ? 'none' : 'box-none'}
       style={DOCK}
     >
-      <View ref={composerRef} collapsable={false} onLayout={onComposerLayout}>
+      <View
+        ref={composerRef}
+        collapsable={false}
+        onLayout={onComposerLayout}
+        accessibilityElementsHidden={blockInput}
+        importantForAccessibility={blockInput ? 'no-hide-descendants' : 'auto'}
+        style={blockInput ? HELD : undefined}
+      >
         {joinChannel ? (
           <JoinChannelCard
             channelId={joinChannel.channelId}
@@ -72,7 +84,11 @@ export function ChatComposerDock({
             onSend={onSend}
             disabled={disabled}
             editingMessage={editingMessage}
-            {...(threadId ? { placeholder: 'Reply to thread' } : {})}
+            {...(placeholder
+              ? { placeholder }
+              : threadId
+                ? { placeholder: 'Reply to thread' }
+                : {})}
             {...(onCancelEdit ? { onCancelEdit } : {})}
           />
         )}

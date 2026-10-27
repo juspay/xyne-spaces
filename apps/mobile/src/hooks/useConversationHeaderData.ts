@@ -54,6 +54,49 @@ const getOtherUserIdFromDM = (
   return ids.find(id => id !== currentUserId) ?? null;
 };
 
+/** Chat V3 reads what its header shows from its SQLite store. */
+const useV3HeaderSources = (channelId: string, currentUserId: string, enabled: boolean) => {
+  const local = useLocalHeaderSources(channelId, currentUserId, enabled);
+  const otherUserId = getOtherUserIdFromDM(local.channel, currentUserId);
+  return {
+    channel: local.channel,
+    displayName: local.displayName,
+    usersById: local.usersById,
+    visibleChannelsReady: local.channelsLive,
+    usersReady: local.usersLive,
+    otherUser: local.usersById.get(otherUserId ?? ''),
+    selfUser: local.usersById.get(currentUserId),
+    participants: local.participants,
+    channelStatus: local.status,
+  };
+};
+
+/** Chat V2 reads the app store and Zero. */
+const useStoreHeaderSources = (channelId: string, currentUserId: string, enabled: boolean) => {
+  const { isVisibleChannelsReady, isUserDirectoryReady } = useStartupPhase();
+  const channel = useVisibleChannel(channelId);
+  const displayName = useChannelDisplayName(channel, currentUserId);
+  const users = useSelector(stateMachineActor, state => state.context.users);
+  const userChannelStatuses = useSelector(
+    stateMachineActor,
+    state => state.context.userChannelStatuses,
+  );
+  const otherUser = useUser(getOtherUserIdFromDM(channel, currentUserId) ?? '');
+  const selfUser = useSelf();
+  const [participants] = useQuery(queries.channelParticipants({ channelId }), { enabled });
+  return {
+    channel,
+    displayName,
+    usersById: getChannelNameUsersMap(users),
+    visibleChannelsReady: isVisibleChannelsReady,
+    usersReady: isUserDirectoryReady,
+    otherUser,
+    selfUser,
+    participants,
+    channelStatus: userChannelStatuses.find(status => status.channelId === channelId),
+  };
+};
+
 export type UseConversationHeaderDataOptions = {
   /** Gate the participants query (mirrors chat-header-v3's postPaintReady deferral). Defaults to true. */
   enabled?: boolean;
@@ -75,18 +118,20 @@ export const useConversationHeaderData = (
   const currentCallChannelId = useRoomSelector(state => state.channelId);
   const currentConversationId = useRoomSelector(currentCallConversation);
 
-  const { isVisibleChannelsReady, isUserDirectoryReady } = useStartupPhase();
-  // Chat V3 reads what its header shows from its SQLite store; otherwise from the app store.
-  const v3 = isChatV3Enabled();
-  const local = useLocalHeaderSources(channelId, currentUserId, v3 && enabled);
-  const storeChannel = useVisibleChannel(channelId);
-  const storeDisplayName = useChannelDisplayName(storeChannel, currentUserId);
-  const users = useSelector(stateMachineActor, state => state.context.users);
-  const channel = v3 ? local.channel : storeChannel;
-  const displayName = v3 ? local.displayName : storeDisplayName;
-  const usersById = v3 ? local.usersById : getChannelNameUsersMap(users);
-  const visibleChannelsReady = v3 ? local.channelsLive : isVisibleChannelsReady;
-  const usersReady = v3 ? local.usersLive : isUserDirectoryReady;
+  // The source is fixed for the mount, so V2 never subscribes to the SQLite store.
+  const [v3] = useState(isChatV3Enabled);
+  const useSources = v3 ? useV3HeaderSources : useStoreHeaderSources;
+  const {
+    channel,
+    displayName,
+    usersById,
+    visibleChannelsReady,
+    usersReady,
+    otherUser,
+    selfUser,
+    participants,
+    channelStatus,
+  } = useSources(channelId, currentUserId, enabled);
   const notificationHeaderChannelId = useSyncExternalStore(
     subscribeNotificationHeaderResolveSnapshot,
     getNotificationHeaderResolveChannelId,
@@ -130,14 +175,6 @@ export const useConversationHeaderData = (
   ]);
 
   const otherUserId = getOtherUserIdFromDM(channel, currentUserId);
-  const storeOtherUser = useUser(otherUserId ?? '');
-  const storeSelfUser = useSelf();
-  const [storeParticipants] = useQuery(queries.channelParticipants({ channelId }), {
-    enabled: enabled && !v3,
-  });
-  const otherUser = v3 ? local.usersById.get(otherUserId ?? '') : storeOtherUser;
-  const selfUser = v3 ? local.usersById.get(currentUserId) : storeSelfUser;
-  const participants = v3 ? local.participants : storeParticipants;
 
   const isSelfDm =
     channel?.scopeType === ChannelScopeType.DM &&
@@ -159,13 +196,6 @@ export const useConversationHeaderData = (
   const dmStatusContent = getActiveUserStatusContent(dmAvatarUser);
   const { isOnline } = useUserPresence(isDM && dmProfileUserId ? dmProfileUserId : '');
 
-  const userChannelStatuses = useSelector(
-    stateMachineActor,
-    state => state.context.userChannelStatuses,
-  );
-  const channelStatus = v3
-    ? local.status
-    : userChannelStatuses.find(s => s.channelId === channelId);
   const isStarred = channelStatus?.isStarred ?? false;
 
   const memberCount = resolveChannelMemberCount({

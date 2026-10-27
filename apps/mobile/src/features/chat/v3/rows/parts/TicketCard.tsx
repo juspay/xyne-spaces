@@ -2,7 +2,7 @@ import { Ticket as TicketIcon, TriangleAlert } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../LocalAvatar';
 
 import { useLocalUser } from '../../local/directory/useDirectory';
 import type { TicketPreview } from '../../model/chatRow.types';
@@ -153,7 +153,7 @@ export function TicketCard({
           <>
             <View className='h-px w-full bg-ticket-overview-divider' />
             <View className='flex-row items-center gap-1.5'>
-              <Avatar userIds={[ticket.assigneeId]} size={20} />
+              <LocalAvatar userIds={[ticket.assigneeId]} size={20} />
               <Text
                 className='min-w-0 shrink text-sm font-medium leading-5 text-ticket-priority-critical'
                 numberOfLines={1}

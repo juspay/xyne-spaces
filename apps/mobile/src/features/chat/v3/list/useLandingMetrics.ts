@@ -1,8 +1,9 @@
 import { useCallback, useRef, type RefObject } from 'react';
 import type { LegendListRef } from '@legendapp/list/react-native';
 
-import type { ListMetrics, OpenState, LandingTarget } from '../machine/openState';
+import type { OpenState, LandingTarget } from '../machine/openState';
 import type { ChatRow } from '../model/chatRow.types';
+import type { ListEvent } from './conversationList.types';
 import { landingIdentity } from './landing';
 import { isPlaced, rowKeyForTarget } from './placement';
 
@@ -14,19 +15,23 @@ export const useLandingMetrics = ({
   target,
   status,
   dataKey,
-  onMetrics,
+  onListEvent,
+  onReport,
 }: {
   listRef: ListRef;
   rows: readonly ChatRow[];
   target: LandingTarget | null;
   status: OpenState['status'];
   dataKey: string;
-  onMetrics: ((metrics: ListMetrics) => void) | undefined;
+  onListEvent: (event: ListEvent) => void;
+  /** Runs at every report: the viewport or a row size changed. */
+  onReport: () => void;
 }): (() => void) => {
   const lastSignature = useRef<string | null>(null);
 
   const report = useCallback((): void => {
-    if ((status !== 'placing' && status !== 'ready') || !target || !onMetrics) {
+    onReport();
+    if ((status !== 'placing' && status !== 'ready') || !target) {
       return;
     }
     const list = listRef.current;
@@ -51,8 +56,8 @@ export const useLandingMetrics = ({
       return;
     }
     lastSignature.current = signature;
-    onMetrics({ targetPlaced: true });
-  }, [dataKey, listRef, onMetrics, rows, status, target]);
+    onListEvent({ type: 'landingConfirmed', metrics: { targetPlaced: true } });
+  }, [dataKey, listRef, onListEvent, onReport, rows, status, target]);
 
   return report;
 };

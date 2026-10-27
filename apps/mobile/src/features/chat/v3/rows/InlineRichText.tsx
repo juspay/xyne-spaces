@@ -11,6 +11,9 @@ import { assertNever } from '../machine/assertNever';
 import { buildInlineCodeStyle, inlineCodeSurfaceFor } from '../model/text/inlineCodeChrome';
 import { useChatRenderTokens } from '../theme/ChatRenderProvider';
 
+const COMPACT_ACTIVITY_FONT_SIZE = 14;
+const COMPACT_ACTIVITY_LINE_HEIGHT = 19;
+
 const MONO_FONT = Platform.select({
   ios: 'Menlo',
   android: 'monospace',
@@ -144,16 +147,21 @@ export function InlineRichText({
   mine = false,
   viewerId,
   numberOfLines,
+  compact = false,
+  color,
 }: {
   markdown: string;
   mine?: boolean;
   viewerId: string;
   numberOfLines?: number;
+  /** Ticket-activity timeline text (v2 `compactActivity` variant). */
+  compact?: boolean;
+  color?: string;
 }): ReactElement {
   const onOpenUrl = useMentionPress();
   const tokens = useChatRenderTokens();
   const nodes = useMemo(() => parseInlineRich(markdown), [markdown]);
-  const foreground = mine ? tokens.rootTextUser : tokens.rootTextOther;
+  const foreground = color ?? (mine ? tokens.rootTextUser : tokens.rootTextOther);
   const codeStyle = useMemo(
     (): TextStyle =>
       buildInlineCodeStyle(inlineCodeSurfaceFor(mine, tokens, foreground), MONO_FONT),
@@ -164,8 +172,8 @@ export function InlineRichText({
       className='text-foreground'
       numberOfLines={numberOfLines}
       style={{
-        fontSize: PRIMARY_FONT_SIZE,
-        lineHeight: TEXT_LINE_HEIGHT,
+        fontSize: compact ? COMPACT_ACTIVITY_FONT_SIZE : PRIMARY_FONT_SIZE,
+        lineHeight: compact ? COMPACT_ACTIVITY_LINE_HEIGHT : TEXT_LINE_HEIGHT,
         color: foreground,
       }}
     >

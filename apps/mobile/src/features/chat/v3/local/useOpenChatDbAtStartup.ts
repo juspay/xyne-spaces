@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
-import { closeChatDb, ensureChatDb } from './chatDb';
+import { chatDbRetryIn, closeChatDb, ensureChatDb, useChatDb } from './chatDb';
 
 /** Opens the local chat database from the cached session; closes on logout or owner change. */
 export function useOpenChatDbAtStartup(chatV3On: boolean): void {
@@ -20,13 +20,22 @@ export function useOpenChatDbAtStartup(chatV3On: boolean): void {
 
 /**
  * Chat screens open the database themselves when it is not open yet: Chat V3
- * can be switched on mid-session, after the startup hook already ran.
+ * can be switched on mid-session, after the startup hook already ran. A failed open is tried
+ * again once its backoff has passed.
  */
 export function useEnsureChatDb(): void {
   const { user } = useAuth();
   const userId = user?.user_id;
   const workspaceId = user?.workspaceId;
+  const state = useChatDb();
   useEffect(() => {
-    if (userId && workspaceId) void ensureChatDb({ userId, workspaceId }).catch(() => undefined);
-  }, [userId, workspaceId]);
+    if (!userId || !workspaceId) return;
+    const open = (): void => void ensureChatDb({ userId, workspaceId }).catch(() => undefined);
+    if (state.status !== 'error') {
+      open();
+      return;
+    }
+    const timer = setTimeout(open, chatDbRetryIn() ?? 0);
+    return () => clearTimeout(timer);
+  }, [userId, workspaceId, state]);
 }

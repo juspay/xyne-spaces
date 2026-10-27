@@ -1,4 +1,4 @@
-import type { PromiseWithServerResult, Zero } from '@rocicorp/zero';
+import type { Zero } from '@rocicorp/zero';
 import { MessageType } from '@xyne/shared';
 import {
   addPending,
@@ -16,8 +16,10 @@ import {
 } from '@xyne/shared/messages';
 import { v4 as uuidv4 } from 'uuid';
 
+import type { ChatPendingRetrySurface } from '@/src/observability/logging/events';
 import { mutators } from '@/src/zero/mutators';
 
+import { pendingRetryReporter } from '../../observability/pendingRetrySink';
 import { currentChatDb } from '../chatDb';
 import type { ChatDb } from '../db/open';
 import { outboxEntry, patchOutbox, putOutbox, removeOutbox, type OutboxEntry } from './store';
@@ -52,7 +54,7 @@ export function fireOutbox(
 
   const attachmentIds = (entry.attachments ?? []).map(a => a.attachmentId);
   const withAttachments = explicitAttachments || attachmentIds.length > 0 ? { attachmentIds } : {};
-  const mutation: PromiseWithServerResult =
+  const mutation = pendingRetryReporter.dispatch(messageId, () =>
     entry.kind === 'channel'
       ? zero.mutate(
           mutators.conversations.send({
@@ -83,7 +85,8 @@ export function fireOutbox(
               childConversationId: entry.childConversationId,
             }),
           }),
-        );
+        ),
+  );
 
   // Only this run's send may change the entry: a later retry owns it from then on.
   const settle = (state: 'accepted' | 'failed'): void => {
@@ -109,9 +112,17 @@ export function sendOrQueue(zero: Zero, db: ChatDb, messageId: string, firstSend
   }
 }
 
-/** Retry for a failed or waiting message. */
-export const retryOutbox = (zero: Zero, db: ChatDb, messageId: string): void =>
+/** Retry for a failed or waiting message, reported as V2 reports a retry from `surface`. */
+export function retryOutbox(
+  zero: Zero,
+  db: ChatDb,
+  messageId: string,
+  surface: ChatPendingRetrySurface,
+): void {
+  const entry = outboxEntry(db, messageId);
+  if (entry) pendingRetryReporter.tapped(entry, surface, connectionOf(zero));
   sendOrQueue(zero, db, messageId);
+}
 
 /** Delete for a message that never reached the server (queued or failed). */
 export function discardOutbox(db: ChatDb, messageId: string): void {

@@ -3,7 +3,7 @@ import { parseInitialMessageMd } from '@xyne/shared';
 import { conversationRefFor } from '../data/conversationRef';
 import type { OpenIntent } from '../intent/openIntent.types';
 import { currentChatDb } from './chatDb';
-import { readChannelUserStatus } from './directory/store';
+import { readChannel, readChannelUserStatus } from './directory/store';
 import { scopeKey } from './scope';
 
 /** `createdAt` of a stored message: a thread row by message id, a channel row by conversation or initial message id. */
@@ -14,8 +14,8 @@ export const storedMessageAt = (scope: string, messageId: string): number => {
   }
   const sql = scope.startsWith('t:')
     ? 'SELECT createdAt FROM items WHERE scope=? AND id=? LIMIT 1'
-    : "SELECT createdAt FROM items WHERE scope=? AND (id=? OR json_extract(json, '$.initialMessageId')=?) LIMIT 1";
-  const params = scope.startsWith('t:') ? [scope, messageId] : [scope, messageId, messageId];
+    : 'SELECT createdAt FROM items WHERE scope=? AND id=? UNION ALL SELECT createdAt FROM items WHERE scope=? AND messageId=? LIMIT 1';
+  const params = scope.startsWith('t:') ? [scope, messageId] : [scope, messageId, scope, messageId];
   try {
     return Number(db.read(sql, params)[0]?.['createdAt'] ?? 0);
   } catch {
@@ -44,6 +44,19 @@ export const localNewestCreatedAt = (intent: OpenIntent): number => {
 };
 
 /** My stored read position in the channel, or null when none is stored. */
+/** The stored channel's type (desk channels route differently); undefined when not stored. */
+export const storedChannelType = (channelId: string): string | undefined => {
+  const db = currentChatDb();
+  if (!db) {
+    return undefined;
+  }
+  try {
+    return readChannel(db, channelId)?.type ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const storedChannelStatus = (
   channelId: string,
 ): { lastViewedAt: number; lastViewedConversationId?: string; unreadCount: number } | null => {
@@ -99,10 +112,10 @@ export const storedMessage = (
   channelId: string,
   messageId: string,
 ): Record<string, unknown> | null => {
-  const opener = readRow(
-    "SELECT json FROM items WHERE scope=? AND json_extract(json, '$.initialMessageId')=? LIMIT 1",
-    [`c:${channelId}`, messageId],
-  );
+  const opener = readRow('SELECT json FROM items WHERE scope=? AND messageId=? LIMIT 1', [
+    `c:${channelId}`,
+    messageId,
+  ]);
   if (opener) {
     const md = opener['initial_message_md'];
     return {
@@ -113,11 +126,10 @@ export const storedMessage = (
     };
   }
   // Thread scopes of the channel are `t:<channelId>:<threadId>`; ';' sorts right after ':'.
-  const reply = readRow('SELECT json FROM items WHERE scope>? AND scope<? AND id=? LIMIT 1', [
-    `t:${channelId}:`,
-    `t:${channelId};`,
-    messageId,
-  ]);
+  const reply = readRow(
+    'SELECT json FROM items WHERE messageId=? AND scope>? AND scope<? LIMIT 1',
+    [messageId, `t:${channelId}:`, `t:${channelId};`],
+  );
   const conversationId = reply?.['conversationId'];
   const conversation =
     typeof conversationId === 'string' ? storedConversation(channelId, conversationId) : null;

@@ -14,6 +14,11 @@ export function useOpenDebug(openId: string, stage: string, snapshot: Snapshot):
   }, [openId, stage, key]);
 }
 
-export const markOpenTransition = (openId: string, from: string, to: string, action: string): void => {
+export const markOpenTransition = (
+  openId: string,
+  from: string,
+  to: string,
+  action: string,
+): void => {
   if (__DEV__ && from !== to) markOpen(openId, `state-${to}`, { from, action });
 };

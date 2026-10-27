@@ -1,4 +1,5 @@
 import type { ChatDb, Exec } from '../db/open';
+import { commit, isHandled, jsonOfRow, knownRows, markHandled, type Staged } from './known';
 import {
   directoryChanged,
   isStatusAnswered,
@@ -14,16 +15,24 @@ export type StatusWithChannel = Row & { channelId: string; channel?: Row | null 
 
 const CHUNK = 500;
 
-// Writes the rows whose JSON differs from the stored one; returns how many it wrote.
-async function upsert(
+// Writes the rows whose JSON differs from the stored one; returns how many it wrote. Rows equal to
+// what this run last wrote are not even looked up; `shape` is what is stored of a row.
+async function upsert<T extends Row>(
   exec: Exec,
+  db: ChatDb,
   table: DirectoryTable,
-  rows: readonly Row[],
-  channelIdOf?: (row: Row) => string,
+  rows: readonly T[],
+  staged: Staged,
+  channelIdOf?: (row: T) => string,
+  shape?: (row: T) => object,
 ): Promise<number> {
+  const known = knownRows(db, table);
+  const todo = rows
+    .map(row => ({ row, json: jsonOfRow(row, shape) }))
+    .filter(({ row, json }) => known.get(row.id) !== json);
   const stored = new Map<string, string>();
-  for (let i = 0; i < rows.length; i += CHUNK) {
-    const ids = rows.slice(i, i + CHUNK).map(r => r.id);
+  for (let i = 0; i < todo.length; i += CHUNK) {
+    const ids = todo.slice(i, i + CHUNK).map(t => t.row.id);
     const found = await exec(
       `SELECT id, json FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')})`,
       ids,
@@ -31,8 +40,8 @@ async function upsert(
     found.forEach(r => stored.set(String(r['id']), String(r['json'])));
   }
   let written = 0;
-  for (const row of rows) {
-    const json = JSON.stringify(row);
+  for (const { row, json } of todo) {
+    staged.push([table, row.id, json]);
     if (stored.get(row.id) === json) continue;
     await (channelIdOf
       ? exec(`INSERT OR REPLACE INTO ${table} (id, channelId, json) VALUES (?,?,?)`, [
@@ -63,9 +72,13 @@ export async function mirrorUsers(
   users: readonly Row[],
   isLive: boolean,
 ): Promise<void> {
+  if (isHandled(db, 'users', users, isLive)) return;
+  const staged: Staged = [];
   const written = await db.write(async exec =>
-    isLive || (await isEmpty(exec, 'users')) ? upsert(exec, 'users', users) : 0,
+    isLive || (await isEmpty(exec, 'users')) ? upsert(exec, db, 'users', users, staged) : 0,
   );
+  commit(db, staged);
+  markHandled(db, 'users', users, isLive);
   if (written > 0) directoryChanged(db, 'users');
   if (isLive) markLive(db, 'users');
 }
@@ -81,28 +94,35 @@ export async function mirrorVisibleChannels(
   statuses: readonly StatusWithChannel[],
   isLive: boolean,
 ): Promise<void> {
+  if (isHandled(db, 'visible', statuses, isLive)) return;
+  const staged: Staged = [];
   const [statusRows, channelRows] = await db.write(async exec => {
     if (!isLive && !(await isEmpty(exec, 'channel_user_status'))) return [0, 0];
     const keep = new Set(statuses.map(s => s.id));
     let removed = 0;
     if (isLive) {
-      for (const r of await exec('SELECT id, json FROM channel_user_status')) {
+      // `isClosed` is a generated column: no stored row is parsed to find the open ones.
+      for (const r of await exec('SELECT id FROM channel_user_status WHERE isClosed IS NOT 1')) {
         const id = String(r['id']);
-        const closed = (JSON.parse(String(r['json'])) as { isClosed?: boolean }).isClosed;
-        if (!keep.has(id) && !closed) {
-          await exec('DELETE FROM channel_user_status WHERE id=?', [id]);
-          removed += 1;
-        }
+        if (keep.has(id)) continue;
+        await exec('DELETE FROM channel_user_status WHERE id=?', [id]);
+        staged.push(['channel_user_status', id, null]);
+        removed += 1;
       }
     }
     const status = await upsert(
       exec,
+      db,
       'channel_user_status',
-      statuses.map(withoutChannel),
-      r => (r as StatusWithChannel).channelId,
+      statuses,
+      staged,
+      r => r.channelId,
+      withoutChannel,
     );
-    return [removed + status, await upsert(exec, 'channels', channelsOf(statuses))];
+    return [removed + status, await upsert(exec, db, 'channels', channelsOf(statuses), staged)];
   });
+  commit(db, staged);
+  markHandled(db, 'visible', statuses, isLive);
   if (statusRows > 0) directoryChanged(db, 'channel_user_status');
   if (channelRows > 0) directoryChanged(db, 'channels');
   if (isLive) {
@@ -117,6 +137,7 @@ export async function mirrorChannelStatus(
   channelId: string,
   status: (Row & { channelId: string }) | null,
 ): Promise<void> {
+  const staged: Staged = [];
   const written = await db.write(async exec => {
     const others = await exec(
       'SELECT id FROM channel_user_status WHERE channelId=? AND id IS NOT ?',
@@ -127,12 +148,16 @@ export async function mirrorChannelStatus(
         channelId,
         status?.id ?? null,
       ]);
+      others.forEach(r => staged.push(['channel_user_status', String(r['id']), null]));
     }
     return (
       others.length +
-      (status ? await upsert(exec, 'channel_user_status', [status], () => channelId) : 0)
+      (status
+        ? await upsert(exec, db, 'channel_user_status', [status], staged, () => channelId)
+        : 0)
     );
   });
+  commit(db, staged);
   // The first answer also turns a missing row from "not known yet" into "not a member".
   const first = !isStatusAnswered(db, channelId);
   markStatusAnswered(db, channelId);
@@ -148,6 +173,7 @@ export async function mirrorViewed(
   channelId: string,
   viewed: { lastViewedAt: number; lastViewedConversationId?: string },
 ): Promise<void> {
+  const staged: Staged = [];
   const written = await db.write(async exec => {
     const stored = await exec('SELECT json FROM channel_user_status WHERE channelId=?', [
       channelId,
@@ -157,8 +183,9 @@ export async function mirrorViewed(
       ...viewed,
       unreadCount: 0,
     }));
-    return upsert(exec, 'channel_user_status', rows, () => channelId);
+    return upsert(exec, db, 'channel_user_status', rows, staged, () => channelId);
   });
+  commit(db, staged);
   if (written > 0) directoryChanged(db, 'channel_user_status');
 }
 
@@ -168,6 +195,7 @@ export async function mirrorParticipants(
   channelId: string,
   participants: readonly Row[],
 ): Promise<void> {
+  const staged: Staged = [];
   const written = await db.write(async exec => {
     const keep = new Set(participants.map(p => p.id));
     let removed = 0;
@@ -176,9 +204,14 @@ export async function mirrorParticipants(
     ])) {
       if (keep.has(String(r['id']))) continue;
       await exec('DELETE FROM channel_participants WHERE id=?', [r['id']]);
+      staged.push(['channel_participants', String(r['id']), null]);
       removed += 1;
     }
-    return removed + (await upsert(exec, 'channel_participants', participants, () => channelId));
+    return (
+      removed +
+      (await upsert(exec, db, 'channel_participants', participants, staged, () => channelId))
+    );
   });
+  commit(db, staged);
   if (written > 0) directoryChanged(db, 'channel_participants');
 }

@@ -14,6 +14,13 @@ export const surfaceRemountKey = (intent: OpenIntent): string => {
   return attempt ? `${intent.intentKey}#${attempt}` : intent.intentKey;
 };
 
+/**
+ * A reused screen gets another link to a place in the chat it shows (a notification for a new
+ * message, a second reply in the thread): the hint's landing fields say so, nothing else does.
+ */
+export const landingHintKey = (intent: OpenIntent): string =>
+  [intent.hint.messageId, intent.hint.conversationId, intent.hint.createdAt].join('|');
+
 export const conversationRefFor = (intent: OpenIntent): ConversationRef => {
   if (intent.surface.kind === 'channel') {
     const ref: ChannelRef = {

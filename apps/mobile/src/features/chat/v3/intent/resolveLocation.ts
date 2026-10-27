@@ -1,4 +1,13 @@
 import { isJumpEntry } from './entryPoint';
+import {
+  asRecord,
+  newestSnapshotCreatedAt,
+  parentMessageIdOf,
+  positive,
+  snapshotCreatedAt,
+  str,
+  ticketIdOf,
+} from './locationFields';
 import { err, ok, type OpenIntent, type OpenSurface, type Result } from './openIntent.types';
 import {
   isStaleUnreadBoundary,
@@ -19,65 +28,16 @@ export type ResolveLocationDeps = {
   runMessage: (messageId: string) => Promise<unknown>;
   runConversation: (conversationId: string) => Promise<unknown>;
   readChannelStatus: (channelId: string) => ChannelStatusSnapshot | null;
+  /** The stored conversation row: it carries the ticket of a ticket thread (v3 fills no other cache). */
+  readStoredConversation?: (
+    channelId: string,
+    conversationId: string,
+  ) => Record<string, unknown> | null;
+  /** How long a notification open waits for its message before it lands at the newest. */
+  tailFallbackMs?: number;
   now?: () => number;
   budgetMs?: number;
 };
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-const str = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-
-const positive = (value: unknown): number | null => {
-  const parsed =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && value.trim().length > 0
-        ? Number(value)
-        : Number.NaN;
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-};
-
-const snapshotCreatedAt = (rows: readonly unknown[], messageId: string): number => {
-  for (const value of rows) {
-    const row = asRecord(value);
-    if (!row) {
-      continue;
-    }
-    const matches =
-      str(row['messageId']) === messageId || str(row['initialMessageId']) === messageId;
-    const createdAt = positive(row['createdAt']);
-    if (matches && createdAt !== null) {
-      return createdAt;
-    }
-  }
-  return 0;
-};
-
-const newestSnapshotCreatedAt = (rows: readonly unknown[]): number => {
-  let newest = 0;
-  for (const value of rows) {
-    const createdAt = positive(asRecord(value)?.['createdAt']);
-    if (createdAt !== null && createdAt > newest) {
-      newest = createdAt;
-    }
-  }
-  return newest;
-};
-
-const ticketIdOf = (conversation: Record<string, unknown> | null): string | null => {
-  if (!conversation) {
-    return null;
-  }
-  const nested = asRecord(conversation['ticket']);
-  return str(conversation['ticketId']) ?? str(nested?.['id']);
-};
-
-const parentMessageIdOf = (conversation: Record<string, unknown> | null): string | null =>
-  str(conversation?.['parentMessageId']);
 
 /** List-tap cursor only. Live lastViewedAt never rewrites `at`. */
 const unreadBoundaryOf = (
@@ -181,6 +141,11 @@ const surfaceFromConversation = (
   return ok(threadSurface(channelId, conversationId, ticketId));
 };
 
+const TAIL_FALLBACK_MS = 1_500;
+
+const isTimeout = (error: unknown): boolean =>
+  error instanceof Error && error.message === 'timeout';
+
 const withTimeout = async <T>(promise: Promise<T>, remainMs: number): Promise<T> => {
   if (remainMs <= 0) {
     throw new Error('timeout');
@@ -221,7 +186,22 @@ const resolveJumpByMessage = async (
       ),
     );
   }
-  const queried = await withTimeout(deps.runMessage(messageId), remainMs);
+  // A notification for a channel message that cannot be found in time (offline) lands at the
+  // newest, as in v2; the message arriving later does not move the list.
+  const fallsBackToTail =
+    intent.entry === 'notification' && intent.surface.kind === 'channel' && !intent.hint.threadId;
+  let queried: unknown;
+  try {
+    queried = await withTimeout(
+      deps.runMessage(messageId),
+      fallsBackToTail ? Math.min(remainMs, deps.tailFallbackMs ?? TAIL_FALLBACK_MS) : remainMs,
+    );
+  } catch (error) {
+    if (fallsBackToTail && isTimeout(error)) {
+      return ok(locationOf(intent, intent.surface, null, deps));
+    }
+    throw error;
+  }
   const parsed = parseMessage(queried);
   if (!parsed || parsed.isDeleted) {
     return err({ reason: 'not-found' });
@@ -275,19 +255,16 @@ const resolveLocal = (
   intent: OpenIntent,
   deps: ResolveLocationDeps,
 ): Result<ResolvedLocation, OpenFailure> => {
+  const { channelId, threadId } = intent.hint;
   const ticketId =
     intent.surface.kind === 'ticket-thread'
       ? intent.surface.ticketId
-      : intent.hint.threadId
-        ? deps.readCachedTicketId({
-            channelId: intent.hint.channelId,
-            threadId: intent.hint.threadId,
-          })
+      : threadId
+        ? (ticketIdOf(deps.readStoredConversation?.(channelId, threadId) ?? null) ??
+          deps.readCachedTicketId({ channelId, threadId }))
         : null;
   const surface: OpenSurface =
-    ticketId && intent.hint.threadId
-      ? threadSurface(intent.hint.channelId, intent.hint.threadId, ticketId)
-      : intent.surface;
+    ticketId && threadId ? threadSurface(channelId, threadId, ticketId) : intent.surface;
   return ok(locationOf(intent, surface, null, deps));
 };
 
@@ -322,7 +299,7 @@ export const resolveLocation = async (
     }
     return resolveLocal(intent, deps);
   } catch (error) {
-    if (error instanceof Error && error.message === 'timeout') {
+    if (isTimeout(error)) {
       return err({ reason: 'timeout', stage: 'resolving' });
     }
     return err({ reason: 'not-found' });

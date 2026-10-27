@@ -1,12 +1,29 @@
-import { memo, type ReactElement } from 'react';
-import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { memo, useEffect, type ReactElement } from 'react';
+import {
+  Pressable,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { Maximize2 } from 'lucide-react-native';
+import { useCSSVariable } from 'uniwind';
 
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../LocalAvatar';
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
-import type { AgentCardViewModel } from '@/src/utils/flowAgentUtils';
+import { FlowAgentPreviewSheet } from '@/src/features/chat/v2/components/conversation-composer/flow-agent-preview-sheet';
+import { useDraftAgentEditor } from '@/src/features/chat/v2/components/conversation-composer/utils/useDraftAgentEditor';
+import {
+  shouldCloseAgentPreviewForPhase,
+  type AgentCardViewModel,
+} from '@/src/utils/flowAgentUtils';
 import type { FlowActionButton } from '@/src/utils/flowAction';
 
+import { useRecyclingState } from '../useRecyclingState';
+import { renderFlowActionButton } from './FlowActionButtonRenderer';
 import { FlowCardBody, FlowCardHeader } from './FlowCard';
+import type { FlowActionContext } from './FlowRendererTypes';
 
 type RenderMarkdown = (
   markdown: string,
@@ -19,16 +36,38 @@ export const FlowAgentCard = memo(function FlowAgentCard({
   titleStyle,
   containerStyle,
   buttons,
+  actions,
+  recyclingKey,
   renderMarkdown,
-  renderButton,
+  updateFieldValue,
 }: {
   viewModel: AgentCardViewModel;
   titleStyle: Pick<TextStyle, 'fontSize' | 'lineHeight'>;
   containerStyle?: StyleProp<ViewStyle>;
   buttons: readonly FlowActionButton[];
+  actions: FlowActionContext;
+  recyclingKey: string;
   renderMarkdown: RenderMarkdown;
-  renderButton: (button: FlowActionButton) => ReactElement;
+  updateFieldValue: (name: string, value: unknown) => void;
 }): ReactElement {
+  const foreground = useCSSVariable('--color-foreground') as string;
+  const [expanded, setExpanded] = useRecyclingState(`${recyclingKey}:agent-sheet`, false);
+  const editor = useDraftAgentEditor({
+    ...(viewModel.phase ? { phase: viewModel.phase } : {}),
+    canEditDraft: viewModel.canEditDraft,
+    isSubmitting: actions.isSubmitting,
+    componentId: viewModel.componentId,
+    initialSelection: viewModel.initialToolSelection,
+    initialModelId: viewModel.initialModelId,
+    initialProviderOrder: viewModel.initialProviderOrder,
+    resetKey: `${viewModel.slug}:${viewModel.phase ?? viewModel.variant}`,
+    updateFieldValue,
+  });
+
+  useEffect(() => {
+    if (shouldCloseAgentPreviewForPhase(viewModel.phase)) setExpanded(false);
+  }, [viewModel.phase]);
+
   const hasBodyBelowHeader =
     viewModel.description.trim().length > 0 ||
     Boolean(viewModel.auditLine) ||
@@ -51,6 +90,24 @@ export const FlowAgentCard = memo(function FlowAgentCard({
           lineHeight: titleStyle.lineHeight ?? 20,
         }}
         {...(hasBodyBelowHeader ? { containerStyle: { marginBottom: 2 } } : {})}
+        {...(viewModel.showExpandAction
+          ? {
+              end: (
+                <Pressable
+                  accessibilityRole='button'
+                  accessibilityLabel='Expand agent'
+                  hitSlop={8}
+                  onPressIn={event => event.stopPropagation()}
+                  onPress={event => {
+                    event.stopPropagation();
+                    setExpanded(true);
+                  }}
+                >
+                  <Maximize2 size={16} color={foreground} />
+                </Pressable>
+              ),
+            }
+          : {})}
       />
       <View style={{ gap: 2, minWidth: 0 }}>
         <Text className='text-base font-semibold text-foreground'>{viewModel.name}</Text>
@@ -72,7 +129,7 @@ export const FlowAgentCard = memo(function FlowAgentCard({
             style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}
           >
             {viewModel.decidedByUserId ? (
-              <Avatar userIds={[viewModel.decidedByUserId]} size={18} rounded={false} />
+              <LocalAvatar userIds={[viewModel.decidedByUserId]} size={18} rounded={false} />
             ) : null}
             {decidedByDisplayName ? (
               <Text className='shrink text-xs font-semibold text-foreground' numberOfLines={1}>
@@ -96,9 +153,18 @@ export const FlowAgentCard = memo(function FlowAgentCard({
             justifyContent: 'flex-end',
           }}
         >
-          {buttons.map(button => renderButton(button))}
+          {buttons.map(button => renderFlowActionButton(button, actions))}
         </View>
       ) : null}
+      <FlowAgentPreviewSheet
+        viewModel={viewModel}
+        editor={editor}
+        isOpen={expanded}
+        isSubmitting={actions.isSubmitting}
+        buttons={[...buttons]}
+        onOpenChange={setExpanded}
+        onAction={button => actions.executeAction(button.action)}
+      />
     </FlowCardBody>
   );
 });
