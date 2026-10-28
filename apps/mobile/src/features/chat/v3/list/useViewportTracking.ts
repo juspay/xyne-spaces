@@ -54,8 +54,9 @@ export const useViewportTracking = ({
     if (!viewport) {
       return false;
     }
+    const wasAway = distanceRef.current > TAIL_FOLLOW_THRESHOLD_PX;
     distanceRef.current = distanceFromBottom(viewport);
-    if (shouldReturnToFollowTail(modeRef.current, viewport.isAtEnd)) {
+    if (shouldReturnToFollowTail(modeRef.current, viewport.isAtEnd, wasAway)) {
       dispatchMode({ type: 'returnedToBottom' });
     }
     const away =

@@ -30,6 +30,7 @@ export const useRestorePosition = ({
         mode: modeRef.current,
         status: statusRef.current,
         rowId: keyExtractor(item),
+        isDateRow: item.type === 'date',
         lockedRowId: lockedRef.current,
         distanceFromBottomPx: distanceRef.current,
       }),
