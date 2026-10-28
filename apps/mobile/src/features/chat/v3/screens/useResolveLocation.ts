@@ -7,7 +7,7 @@ import { queries } from '@/src/zero/queries';
 import { landingHintKey, surfaceRemountKey } from '../data/conversationRef';
 import { lookUpMessage } from '../local/pendingMessageLookup';
 
-import type { OpenIntent, Result } from '../intent/openIntent.types';
+import { ok, type OpenIntent, type Result } from '../intent/openIntent.types';
 import { resolveLocation, type ChannelStatusSnapshot } from '../intent/resolveLocation';
 import { canLandFromHint } from '../machine/revealPolicy';
 import {
@@ -19,6 +19,7 @@ import {
 } from '../local/lookup';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { OpenFailure } from '../types/openFailure';
+import { clearUserOwnership, hasUserOwnership } from './openOwnership';
 import { resolveEpoch, resolveFor, subscribeResolveEpoch } from './resolveRetry';
 
 // Stored rows only: the opened message if it is stored, and the newest stored row (for the
@@ -74,6 +75,7 @@ export const useResolveLocation = (
     let cancelled = false;
     const zero = zeroRef.current;
     setResolved(null);
+    clearUserOwnership(current.intentKey);
     void resolveLocation(current, {
       snapshotRows: snapshotRowsFor(current),
       readCachedTicketId: getCachedThreadTicketId,
@@ -89,6 +91,18 @@ export const useResolveLocation = (
         storedConversation(current.hint.channelId, conversationId) ??
         zero.run(queries.getConversationById({ conversationId }), { type: 'complete' }),
       readStoredConversation: storedConversation,
+      // A notification's message that arrives after the open landed at the newest re-anchors
+      // the open, unless the user has taken the list or this is no longer the open on screen.
+      onLateMessage: late => {
+        if (
+          cancelled ||
+          intentRef.current?.intentKey !== current.intentKey ||
+          hasUserOwnership(current.intentKey)
+        ) {
+          return;
+        }
+        setResolved({ openKey, epoch, result: ok(late) });
+      },
       readChannelStatus: channelId => {
         if (frozenStatus.current?.openKey !== remountKey) {
           frozenStatus.current = { openKey: remountKey, status: storedChannelStatus(channelId) };
@@ -107,6 +121,7 @@ export const useResolveLocation = (
     });
     return (): void => {
       cancelled = true;
+      clearUserOwnership(current.intentKey);
     };
   }, [intentKey, openKey, remountKey, epoch]);
 

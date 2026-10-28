@@ -8,13 +8,13 @@ import type { AttachmentInput } from './conversationInput';
 import { attachmentMediaKindFor } from './attachmentKind';
 
 export const DEFAULT_MEDIA_ASPECT_RATIO = 4 / 3;
-/** Grid height plus the shared grid's vertical margins (`mt-1.5 mb-1`). */
+/** Grid height plus the `mb-2.5` under it, as in v2's bubble. */
 export const MEDIA_GRID_HEIGHT_PX = ATTACHMENT_GRID_HEIGHT + 10;
 /** The shared grid's `gap-1` between file cards. */
 export const FILE_ATTACHMENT_LIST_GAP_PX = 4;
 /** The shared grid's `mt-1.5` between media and the file-card list. */
 export const MEDIA_FILE_SECTION_GAP_PX = 6;
-/** File card plus the shared grid's vertical margins (`mt-1.5 mb-1`). */
+/** File card plus the `mb-2.5` under it, as in v2's bubble. */
 export const FILE_ATTACHMENT_HEIGHT_PX = FILE_ATTACHMENT_CARD_HEIGHT + 10;
 
 const kindFromAttachment = (attachment: AttachmentInput): 'image' | 'video' | 'file' =>

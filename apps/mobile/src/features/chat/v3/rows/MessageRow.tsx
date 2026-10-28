@@ -40,7 +40,7 @@ type MessageRowProps = {
  *
  *   Pressable[py-1 flex-row items-end gap-2 · justify]
  *     ├─ MessageRowAvatar          sibling of the bubble, bottom-aligned, 24px
- *     └─ View[maxWidth=inlineContentMaxWidth · fixedBubbleStyle]
+ *     └─ View[max-w-[78%] · fixedBubbleStyle]
  *          ├─ View[rounded-xl px-2 py-1.5 · bubbleBg]
  *          │    ├─ SenderNameLabel        inside the bubble, not above it
  *          │    ├─ forwarded / parent preview / body / ticket / media / link
@@ -129,7 +129,7 @@ export const MessageRow = memo(function MessageRow({
             />
           ) : null}
 
-          <View style={[{ maxWidth: tokens.inlineContentMaxWidth }, fixedBubbleStyle]}>
+          <View className='max-w-[78%]' style={fixedBubbleStyle}>
             <View
               onLayout={handleBubbleLayout}
               className={`rounded-xl px-2 py-1.5 ${

@@ -9,6 +9,10 @@ export type ConversationWindow = {
   /** Sync's first complete answer for the page this window opened on has reached SQLite. */
   isLive: boolean;
   hasReachedStart: boolean;
+  /** The window reaches the newest stored rows (a window around an anchor or boundary may not). */
+  atNewest: boolean;
+  /** Re-plans the window at the newest rows. */
+  showNewest: () => void;
   initialLoadError: string | null;
   loadOlder: () => void;
   loadNewer: () => void;
@@ -22,6 +26,8 @@ export const EMPTY_WINDOW: ConversationWindow = {
   isInitialLoadComplete: false,
   isLive: false,
   hasReachedStart: false,
+  atNewest: true,
+  showNewest: NOOP,
   initialLoadError: null,
   loadOlder: NOOP,
   loadNewer: NOOP,

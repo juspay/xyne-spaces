@@ -1,7 +1,11 @@
 import { chatDbFor } from '../chatDb';
 import type { ChatOwner } from '../db/open';
-import { persistFetched } from './persistFetched';
+import { recordEvent } from '../perf/timeline';
+import { persistFetched, type FetchedChat } from './persistFetched';
 import { LATEST_LIMIT } from './spans';
+
+/** How long an open waits for the server's answer while Zero is suspect. */
+export const SUSPECT_FETCH_MS = 3_000;
 
 /** Stored chats refreshed per run. */
 export const RECENT_CHATS = 10;
@@ -36,4 +40,40 @@ export async function refreshRecentChats(
     stored += (await persistFetched(owner, chat, pages[i], fetchedAt)) ?? 0;
   }
   return stored;
+}
+
+/**
+ * Fetches one chat from the server and stores it, for as long as Zero cannot be trusted
+ * (see zeroLiveness). `onSettled` runs once: when the answer is stored or has failed, or after
+ * SUSPECT_FETCH_MS, so an open never hangs on a dead connection. Returns a cancel.
+ */
+export function refreshChatWhileSuspect(
+  owner: ChatOwner,
+  chat: FetchedChat,
+  fetchPage: () => Promise<unknown>,
+  onSettled: () => void,
+): () => void {
+  let settled = false;
+  const settle = (): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    onSettled();
+  };
+  const timer = setTimeout(settle, SUSPECT_FETCH_MS);
+  const startedAt = Date.now();
+  void (async (): Promise<void> => {
+    try {
+      const fetchedAt = Date.now();
+      await persistFetched(owner, chat, await fetchPage(), fetchedAt);
+      recordEvent('suspect-fetch', Date.now() - startedAt, { kind: chat.kind, ok: 1 });
+    } catch {
+      recordEvent('suspect-fetch', Date.now() - startedAt, { kind: chat.kind, ok: 0 });
+    }
+    settle();
+  })();
+  return () => {
+    settled = true;
+    clearTimeout(timer);
+  };
 }

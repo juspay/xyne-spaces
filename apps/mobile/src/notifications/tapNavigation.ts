@@ -251,6 +251,9 @@ function warmNotificationTarget(
         ...(target.messageId ? { messageId: target.messageId } : {}),
         ...(target.conversationId ? { conversationId: target.conversationId } : {}),
         ...(target.threadId ? { threadId: target.threadId } : {}),
+        ...(target.createdAt && Number.isFinite(Number(target.createdAt))
+          ? { createdAt: Number(target.createdAt) }
+          : {}),
       };
       // The tap path only needs the destination chat. The background receive
       // path still performs the full startup warm, but repeating that large

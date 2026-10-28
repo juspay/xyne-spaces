@@ -10,10 +10,12 @@ import { lotusStorage } from '@/src/services/localStorage';
 import { containsNotificationTarget, mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
 import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
 import { ZERO_CONNECTED_AT_KEY } from '@/src/utils/zeroConnectedHeartbeat';
+import { isZeroSuspect } from '@/src/utils/zeroLiveness';
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { storedMessageAt } from '@/src/features/chat/v3/local/lookup';
 import { normalizeFetchedMessage } from '@/src/features/chat/v3/local/pendingMessageLookup';
-import { persistFetched } from '@/src/features/chat/v3/local/sync/persistFetched';
+import { persistFetched, type FetchedChat } from '@/src/features/chat/v3/local/sync/persistFetched';
+import { PAGE_LIMIT } from '@/src/features/chat/v3/local/sync/spans';
 
 const ZERO_CONNECTED_FRESHNESS_MS = 15_000;
 const DEFAULT_WARM_BUDGET_MS = 22_000;
@@ -69,6 +71,8 @@ export type WarmTarget = {
   messageId?: string;
   conversationId?: string;
   threadId?: string;
+  /** When the notified conversation was created (ms); locates the page that holds it. */
+  createdAt?: number;
 };
 
 /**
@@ -146,8 +150,11 @@ type WarmJob = {
    *   'channelConversationEntity' — writes one workspace-scoped channel entity,
    *      keyed by channelId. `channelId` MUST be set. It is consumed by
    *      useChannelMessages; no shadow reader exists for this query on Lotus.
+   *   'channelPageV3' — chat V3 only: the older page below `pageFrom`, written to SQLite.
    */
-  persistTarget?: 'shadow' | 'threadConversationEntity' | 'channelConversationEntity';
+  persistTarget?:
+    'shadow' | 'threadConversationEntity' | 'channelConversationEntity' | 'channelPageV3';
+  pageFrom?: number;
   threadConversationId?: string;
   channelId?: string;
   /** The result goes back to the caller; nothing is persisted. */
@@ -225,14 +232,21 @@ async function persistChatJobLocal(
   fetchedAt: number,
 ): Promise<PreloadOutcome> {
   const t0 = Date.now();
-  const chat =
+  const chat: FetchedChat =
     job.persistTarget === 'threadConversationEntity'
       ? {
-          kind: 'thread' as const,
+          kind: 'thread',
           channelId: job.channelId ?? '',
           threadId: job.threadConversationId ?? '',
         }
-      : { kind: 'channel' as const, channelId: job.channelId ?? '', limit: CHANNEL_LATEST_LIMIT };
+      : job.persistTarget === 'channelPageV3'
+        ? {
+            kind: 'page',
+            channelId: job.channelId ?? '',
+            from: job.pageFrom ?? 0,
+            limit: PAGE_LIMIT,
+          }
+        : { kind: 'channel', channelId: job.channelId ?? '', limit: CHANNEL_LATEST_LIMIT };
   try {
     const stored = await persistFetched(owner, chat, rows, fetchedAt);
     return stored === null
@@ -386,13 +400,15 @@ export async function warmZeroFromNotification(
   const scope = options.scope ?? 'full';
 
   // Skip if the main app is currently connected to Zero — the app is receiving
-  // live updates over the websocket, so warming would just duplicate work.
+  // live updates over the websocket, so warming would just duplicate work. Not while Zero
+  // is suspect: after a resume its `connected` may be a dead socket.
   try {
     const stamp = lotusStorage.getString(ZERO_CONNECTED_AT_KEY);
     const connectedAt = stamp ? Number(stamp) : 0;
     const ageMs = connectedAt ? Date.now() - connectedAt : Number.POSITIVE_INFINITY;
     if (
       connectedAt &&
+      !isZeroSuspect() &&
       ageMs < ZERO_CONNECTED_FRESHNESS_MS &&
       (!target.messageId || hasCachedNotificationTarget(target))
     ) {
@@ -494,6 +510,28 @@ export async function warmZeroFromNotification(
       // through query-cache hydration; no shadow reader exists for this query.
       persistTarget: 'channelConversationEntity',
       channelId: target.channelId,
+    });
+  }
+
+  // V3 pages by time, so the page holding the notified conversation may be older than the
+  // latest one; fetch it too, or the open waits on Zero for it.
+  if (isChatV3Enabled() && !target.isThread && target.createdAt) {
+    const from = target.createdAt + 1;
+    const request = queries.channelConversationsPaginatedV3({
+      channelId: target.channelId,
+      isMember: true,
+      limit: PAGE_LIMIT,
+      start: { createdAt: from },
+      direction: 'forward',
+    });
+    jobs.push({
+      name: `channelConversationsPaginatedV3:${target.channelId}@${from}`,
+      queryName: request.query.queryName,
+      shadowArgs: request.args,
+      fallbackArgs: request.args,
+      persistTarget: 'channelPageV3',
+      channelId: target.channelId,
+      pageFrom: from,
     });
   }
 

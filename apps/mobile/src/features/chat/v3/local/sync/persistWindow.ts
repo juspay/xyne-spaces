@@ -2,6 +2,7 @@ import { isEncryptedField } from '@xyne/shared';
 
 import type { ChatDb, Exec } from '../db/open';
 import { deleteSentInTx, forgetSent, outboxForScope } from '../outbox/store';
+import { reapplyPending } from '../ops/reapply';
 import { notifyScope } from '../scope';
 import type { ConfirmedSpan, Span } from './spans';
 
@@ -123,7 +124,8 @@ export async function persistWindow(
   const unsent = outboxForScope(db, scope).length;
 
   await db.write(async exec => {
-    // The incoming JSON wins whatever is stored, so a locally patched row is replaced by a differing echo.
+    // The incoming JSON wins whatever is stored, so a locally patched row is replaced by a differing echo;
+    // the pending ops' patches go back on it below.
     const withJson = storable.map(k => ({ ...k, json: jsonOf(k.row) }));
     const differs = await differing(exec, scope, withJson);
     const changed = withJson.filter(k => differs.has(k.id));
@@ -137,6 +139,7 @@ export async function persistWindow(
       );
     }
     await deleteSentInTx(exec, scope, sent);
+    if (written > 0) await reapplyPending(exec, db, scope);
     noteWritten(
       scope,
       changed.map(k => k.id),

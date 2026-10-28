@@ -8,7 +8,8 @@ import { mutators } from '@/src/zero/mutators';
 import { currentChatDb } from '../local/chatDb';
 import type { ChatDb } from '../local/db/open';
 import { mutateLocalFirst } from '../local/mutations/localFirst';
-import { deletePlan, pinPlan } from '../local/mutations/plans';
+import { pinPlan } from '../local/mutations/plans';
+import { enqueueOp } from '../local/ops/enqueue';
 import type { MessageRowModel } from '../model/chatRow.types';
 import { channelHtmlToPlainText } from '../model/messageCopy';
 import type { MessageActionId } from './actionVisibility';
@@ -202,11 +203,17 @@ export const onAction = (
   }
   if (id === 'delete' && messageId) {
     deps.confirmDelete((): void => {
+      const db = dbOf(deps);
+      const on = { onFail: deps.deleteFailed, onSent: deps.deleteSent };
+      if (db) {
+        enqueueOp(db, { kind: 'delete', channelId: target.channelId, messageId }, on);
+        return;
+      }
       mutateLocalFirst(
-        dbOf(deps),
-        deletePlan(target.channelId, messageId),
+        null,
+        null,
         () => deps.zero.mutate(mutators.messages.delete({ messageId })),
-        { onFail: deps.deleteFailed, onSent: deps.deleteSent },
+        on,
       );
     });
   }

@@ -26,6 +26,7 @@ import {
   shouldSampleOpenTrace,
   type OpenTrace,
 } from '../observability/openTrace';
+import { noteUserOwnership } from './openOwnership';
 import { bumpResolveEpoch } from './resolveRetry';
 import { CHAT_OPEN_DEFERRAL_MS, acquireDeferral } from '../scheduling/deferral';
 import { startOpen } from '../local/perf/timeline';
@@ -84,6 +85,9 @@ export const useChatOpen = (
     const previous = stateRef.current;
     if (action.type === 'retry') {
       bumpResolveEpoch(action.intentKey);
+    }
+    if (action.type === 'userTookOwnership') {
+      noteUserOwnership(action.intentKey);
     }
     const next = openReducer(previous, action);
     stateRef.current = next;

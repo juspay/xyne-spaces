@@ -67,6 +67,7 @@ export function ConversationList({
   rows,
   composer,
   hasReachedStart,
+  atNewest = true,
   lateUnreadDivider = false,
   onPaginate,
   onRowEvent,
@@ -106,6 +107,7 @@ export function ConversationList({
     packAtEnd: target?.kind === 'tail' && surface.kind === 'channel',
   });
 
+  const onOpenLatest = useCallback((): void => onListEvent({ type: 'openLatest' }), [onListEvent]);
   const recordItemSizeChanged = useHeightViolation(listRef, dataKey);
   const isEditing = composer.editingMessage !== null && composer.editingMessage !== undefined;
 
@@ -131,6 +133,8 @@ export function ConversationList({
     dispatchMode,
     onViewportScroll,
     reportLandingMetrics,
+    atNewest,
+    onOpenLatest,
   });
 
   const restore = useRestorePosition({
@@ -234,7 +238,7 @@ export function ConversationList({
       <ConversationListError
         failure={state.failure}
         onRetry={(): void => onListEvent({ type: 'retry' })}
-        onOpenLatest={(): void => onListEvent({ type: 'openLatest' })}
+        onOpenLatest={onOpenLatest}
       />
     );
   }

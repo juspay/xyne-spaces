@@ -2,7 +2,7 @@ import { mutators } from '@/src/zero/mutators';
 import { currentChatDb } from '../local/chatDb';
 import type { ChatDb } from '../local/db/open';
 import { mutateLocalFirst } from '../local/mutations/localFirst';
-import { reactionPlan } from '../local/mutations/plans';
+import { enqueueOp } from '../local/ops/enqueue';
 
 type ReactMutator = ReturnType<typeof mutators.messages.react>;
 
@@ -30,18 +30,32 @@ export const toggleReaction = (
 ): void => {
   const timestamp = input.now ?? Date.now();
   const action = input.hasReacted ? 'remove' : 'add';
-  const plan = zero.userID
-    ? reactionPlan({
-        channelId: input.channelId,
+  const db = input.db === undefined ? currentChatDb() : input.db;
+  const userId = zero.userID;
+  const reactionId = input.hasReacted ? undefined : input.createId();
+  const countId = input.hasReacted ? undefined : input.createId();
+  // The end state is queued, never a toggle, so a resend after a restart cannot undo itself.
+  if (db && userId) {
+    enqueueOp(
+      db,
+      {
+        kind: 'react',
         messageId: input.messageId,
-        emoji: input.emojiName,
-        userId: zero.userID,
+        emojiName: input.emojiName,
         action,
-      })
-    : null;
+        userId,
+        timestamp,
+        ...(input.channelId !== undefined && { channelId: input.channelId }),
+        ...(reactionId !== undefined && { reactionId }),
+        ...(countId !== undefined && { countId }),
+      },
+      { onFail: (): void => undefined },
+    );
+    return;
+  }
   mutateLocalFirst(
-    input.db === undefined ? currentChatDb() : input.db,
-    plan,
+    null,
+    null,
     () =>
       zero.mutate(
         mutators.messages.react({
@@ -49,8 +63,8 @@ export const toggleReaction = (
           emojiName: input.emojiName,
           action,
           timestamp,
-          reactionId: input.hasReacted ? undefined : input.createId(),
-          countId: input.hasReacted ? undefined : input.createId(),
+          reactionId,
+          countId,
         }),
       ),
     { onFail: (): void => undefined },

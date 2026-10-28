@@ -15,7 +15,7 @@ import { haptics } from '@/src/utils/haptics';
 import { awaitKeyboardHidden } from '../composer/awaitKeyboardHidden';
 import { currentChatDb } from '../local/chatDb';
 import { mutateLocalFirst } from '../local/mutations/localFirst';
-import { editPlan } from '../local/mutations/plans';
+import { enqueueOp } from '../local/ops/enqueue';
 import { useLocalJoinableChannel, useLocalSelf } from '../local/directory/useDirectory';
 import { onSend } from '../composer/onSend';
 import { useDmPlaceholder } from '../composer/useDmPlaceholder';
@@ -88,18 +88,26 @@ export function ChatConversationView({
           return;
         }
         dispatchOverlays({ type: 'cancelEdit' });
-        mutateLocalFirst(
-          currentChatDb(),
-          editPlan(channelId, editing.messageId, content),
-          () => zero.mutate(mutators.messages.update({ messageId: editing.messageId, content })),
-          {
-            onFail: (): void => {
-              dispatchOverlays({ type: 'startEdit', payload: editing });
-              restore();
-              Alert.alert('Failed to update message', 'Please try again.');
-            },
-          },
-        );
+        const onFail = (): void => {
+          dispatchOverlays({ type: 'startEdit', payload: editing });
+          restore();
+          Alert.alert('Failed to update message', 'Please try again.');
+        };
+        const db = currentChatDb();
+        if (db) {
+          enqueueOp(
+            db,
+            { kind: 'edit', channelId, messageId: editing.messageId, content },
+            { onFail },
+          );
+        } else {
+          mutateLocalFirst(
+            null,
+            null,
+            () => zero.mutate(mutators.messages.update({ messageId: editing.messageId, content })),
+            { onFail },
+          );
+        }
         return;
       }
       onSend(
@@ -218,6 +226,7 @@ export function ChatConversationView({
         return;
       }
       if (event.type === 'openLatest') {
+        window.showNewest();
         dispatch({
           type: 'reanchor',
           target: { kind: 'tail' },
@@ -275,6 +284,7 @@ export function ChatConversationView({
             lateUnreadDivider={lateUnreadDivider}
             onPaginate={onPaginate}
             hasReachedStart={window.hasReachedStart}
+            atNewest={window.atNewest}
             onRowEvent={onRowEvent}
             onListEvent={onListEvent}
             frozen={FROZEN_UNDER.has(overlays.sheet.kind)}

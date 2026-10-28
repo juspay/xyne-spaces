@@ -3,12 +3,15 @@ import { AppState, type NativeEventSubscription } from 'react-native';
 
 import { lotusStorage, withMmkvCaller } from '@/src/services/localStorage';
 
+import { isZeroSuspect, subscribeZeroLiveness, subscribeZeroSuspect } from './zeroLiveness';
+
 /**
  * Shared-MMKV heartbeat: while Zero is `connected` and the app is `active`,
  * stamps `@lotus_zero_connected_at` every {@link HEARTBEAT_INTERVAL_MS}.
- * JS warm reads this handoff key to skip redundant HTTP when live
- * sync is already running. Do not stamp in background — that is a periodic
- * App Group write while iOS may suspend (0xdead10cc).
+ * JS warm reads this handoff key to skip redundant HTTP when live sync is already running.
+ * Not stamped while Zero is suspect (resumed, results unverified): its `connected` may be a
+ * dead socket, and JS warm must not skip on it. Do not stamp in background — that is a
+ * periodic App Group write while iOS may suspend (0xdead10cc).
  */
 export const ZERO_CONNECTED_AT_KEY = '@lotus_zero_connected_at';
 
@@ -39,7 +42,7 @@ function stopInterval(): void {
 }
 
 function syncHeartbeat(): void {
-  if (zeroConnected && AppState.currentState === 'active') {
+  if (zeroConnected && !isZeroSuspect() && AppState.currentState === 'active') {
     startInterval();
     return;
   }
@@ -47,6 +50,9 @@ function syncHeartbeat(): void {
 }
 
 export function subscribeZeroConnectedHeartbeat(zero: Zero): () => void {
+  // First, so its app-state listener runs before ours and suspicion is set when we sync.
+  const unsubscribeLiveness = subscribeZeroLiveness(zero, AppState);
+  const unsubscribeSuspect = subscribeZeroSuspect(syncHeartbeat);
   const handleName = (name: string): void => {
     zeroConnected = name === 'connected';
     syncHeartbeat();
@@ -59,6 +65,8 @@ export function subscribeZeroConnectedHeartbeat(zero: Zero): () => void {
   });
   return () => {
     unsubscribe();
+    unsubscribeSuspect();
+    unsubscribeLiveness();
     appStateSubscription?.remove();
     appStateSubscription = null;
     zeroConnected = false;

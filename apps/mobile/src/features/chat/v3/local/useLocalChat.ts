@@ -28,7 +28,7 @@ import { useEnsureChatDb } from './useOpenChatDbAtStartup';
 import { localMessageCreatedAt } from './lookup';
 import { markOpen } from './perf/timeline';
 import { useOutboxForScope } from './outbox/useUnsent';
-import { readReachedStart, reuseIfSame, type Page } from './read';
+import { readIsNewest, readReachedStart, reuseIfSame, type Cursor, type Page } from './read';
 import { scopeKey, scopeVersion, subscribeScope } from './scope';
 import { useChannelSync } from './sync/useChannelSync';
 import { useThreadSync } from './sync/useThreadSync';
@@ -109,6 +109,10 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   const planKey = plan.kind === 'around' ? `around:${plan.at}` : 'tail';
   const [stored, setView] = useState<View>({ planKey, range: null, request: null });
   const view = stored.planKey === planKey ? stored : { planKey, range: null, request: null };
+  // The oldest row of the live tail window, kept while new messages come in (set below).
+  const floorKey = `${scope}:${planKey}`;
+  const [floorState, setFloor] = useState<{ key: string; low: Cursor } | null>(null);
+  const floor = floorState?.key === floorKey && !view.range ? floorState.low : null;
 
   const readMs = useRef(-1);
   const lastPage = useRef<Page>(NO_PAGE);
@@ -116,13 +120,13 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     if (!db) return NO_PAGE;
     const started = Date.now();
     // A write that left this window as it was must not look like a new one.
-    const read = reuseIfSame(lastPage.current, readWindow(db, scope, plan, view.range));
+    const read = reuseIfSame(lastPage.current, readWindow(db, scope, plan, view.range, floor));
     lastPage.current = read;
     if (readMs.current < 0) readMs.current = Date.now() - started;
     return read;
     // The scope version is the signal that sync wrote.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db, scope, plan, view.range, version]);
+  }, [db, scope, plan, view.range, floor, version]);
 
   const markedOpen = useRef(false);
   useEffect(() => {
@@ -158,6 +162,13 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
   }, [aroundAt, holdsAround, isAnchor, planKey]);
   const follows = followsNewest(plan, view.range);
   const lastRow = cursorOf(scope, page.rows[page.rows.length - 1]);
+  // An around window that already ends at the newest stored row, with nothing missing after it,
+  // is at the bottom: no jump to the latest is offered.
+  const endsAtNewest = useMemo(
+    () => !follows && !page.gapAfter && !!db && !!lastRow && readIsNewest(db, scope, lastRow),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lastRow's id and time stand for it
+    [db, scope, follows, page.gapAfter, lastRow?.id, lastRow?.createdAt, version],
+  );
   const channelSync = useChannelSync(
     isThread ? null : intent.surface.channelId,
     request,
@@ -257,13 +268,23 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     liveBoundary,
     hasBoundaryCoverage(page.rows as { createdAt?: number }[], liveBoundary ?? 0, hasReachedStart),
   );
+  // Once live, the tail window grows from its oldest row instead of sliding: a row leaving the
+  // top of the list on each new message can throw the list's scroll position.
+  const pinFloor = !isThread && isLive && plan.kind === 'tail' && !view.range && !floor;
+  useEffect(() => {
+    if (pinFloor && first) setFloor({ key: floorKey, low: first });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- first's id and time stand for it
+  }, [pinFloor, floorKey, first?.id, first?.createdAt]);
   const { retry: retrySync } = sync;
+  const showNewest = useCallback((): void => setTailedKey(openKey), [openKey]);
   return useMemo(
     () => ({
       conversations,
       isInitialLoadComplete,
       isLive,
       hasReachedStart,
+      atNewest: follows || endsAtNewest,
+      showNewest,
       initialLoadError,
       loadOlder,
       loadNewer,
@@ -274,6 +295,9 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
       isInitialLoadComplete,
       isLive,
       hasReachedStart,
+      follows,
+      endsAtNewest,
+      showNewest,
       initialLoadError,
       loadOlder,
       loadNewer,

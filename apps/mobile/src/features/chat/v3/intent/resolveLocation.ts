@@ -35,6 +35,12 @@ export type ResolveLocationDeps = {
   ) => Record<string, unknown> | null;
   /** How long a notification open waits for its message before it lands at the newest. */
   tailFallbackMs?: number;
+  /**
+   * The message of a notification open that landed at the newest arrived afterwards (within
+   * `LATE_REANCHOR_MS` of the open), with the location it names. The caller decides whether the
+   * open may still move.
+   */
+  onLateMessage?: (location: ResolvedLocation) => void;
   now?: () => number;
   budgetMs?: number;
 };
@@ -143,6 +149,9 @@ const surfaceFromConversation = (
 
 const TAIL_FALLBACK_MS = 1_500;
 
+/** After a stale socket the message arrives over REST: later than this, the list stays put. */
+export const LATE_REANCHOR_MS = 6_000;
+
 const isTimeout = (error: unknown): boolean =>
   error instanceof Error && error.message === 'timeout';
 
@@ -156,6 +165,38 @@ const withTimeout = async <T>(promise: Promise<T>, remainMs: number): Promise<T>
       setTimeout(() => reject(new Error('timeout')), remainMs);
     }),
   ]);
+};
+
+const locationOfMessage = (
+  intent: OpenIntent,
+  messageId: string,
+  queried: unknown,
+  snapshotAt: number,
+  deps: ResolveLocationDeps,
+): Result<ResolvedLocation, OpenFailure> => {
+  const parsed = parseMessage(queried);
+  if (!parsed || parsed.isDeleted) {
+    return err({ reason: 'not-found' });
+  }
+  const conversation = parsed.conversation;
+  const parsedConversation = conversation ? parseConversation(conversation) : null;
+  const conversationId =
+    parsedConversation?.conversationId ??
+    intent.hint.conversationId ??
+    intent.hint.threadId ??
+    messageId;
+  const createdAt = parsed.createdAt > 0 ? parsed.createdAt : snapshotAt;
+  if (createdAt <= 0) {
+    return err({ reason: 'not-found' });
+  }
+  const surface = conversation
+    ? surfaceFromConversation(intent, conversation, conversationId, deps)
+    : ok(intent.surface);
+  if (!surface.ok) {
+    return surface;
+  }
+  const anchor: ResolvedAnchor = { conversationId, messageId, createdAt };
+  return ok(locationOf(intent, surface.value, anchor, deps));
 };
 
 const resolveJumpByMessage = async (
@@ -187,44 +228,36 @@ const resolveJumpByMessage = async (
     );
   }
   // A notification for a channel message that cannot be found in time (offline) lands at the
-  // newest, as in v2; the message arriving later does not move the list.
+  // newest, as in v2. The message may still arrive (REST after a stale socket): it is handed to
+  // `onLateMessage` within `LATE_REANCHOR_MS`, and the caller moves the list only if the user
+  // has not taken it over.
   const fallsBackToTail =
     intent.entry === 'notification' && intent.surface.kind === 'channel' && !intent.hint.threadId;
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const lookup = deps.runMessage(messageId);
   let queried: unknown;
   try {
     queried = await withTimeout(
-      deps.runMessage(messageId),
+      lookup,
       fallsBackToTail ? Math.min(remainMs, deps.tailFallbackMs ?? TAIL_FALLBACK_MS) : remainMs,
     );
   } catch (error) {
     if (fallsBackToTail && isTimeout(error)) {
+      void lookup.then(
+        late => {
+          const location = locationOfMessage(intent, messageId, late, snapshotAt, deps);
+          if (location.ok && location.value.surface.kind === 'channel') {
+            if (now() - startedAt <= LATE_REANCHOR_MS) deps.onLateMessage?.(location.value);
+          }
+        },
+        () => undefined,
+      );
       return ok(locationOf(intent, intent.surface, null, deps));
     }
     throw error;
   }
-  const parsed = parseMessage(queried);
-  if (!parsed || parsed.isDeleted) {
-    return err({ reason: 'not-found' });
-  }
-  const conversation = parsed.conversation;
-  const parsedConversation = conversation ? parseConversation(conversation) : null;
-  const conversationId =
-    parsedConversation?.conversationId ??
-    intent.hint.conversationId ??
-    intent.hint.threadId ??
-    messageId;
-  const createdAt = parsed.createdAt > 0 ? parsed.createdAt : snapshotAt;
-  if (createdAt <= 0) {
-    return err({ reason: 'not-found' });
-  }
-  const surface = conversation
-    ? surfaceFromConversation(intent, conversation, conversationId, deps)
-    : ok(intent.surface);
-  if (!surface.ok) {
-    return surface;
-  }
-  const anchor: ResolvedAnchor = { conversationId, messageId, createdAt };
-  return ok(locationOf(intent, surface.value, anchor, deps));
+  return locationOfMessage(intent, messageId, queried, snapshotAt, deps);
 };
 
 const resolveJumpByConversation = async (

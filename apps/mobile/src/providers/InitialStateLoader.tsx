@@ -13,8 +13,9 @@ import { AccessType } from '@xyne/shared';
 import { AppState, InteractionManager } from 'react-native';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { useAuth } from '@/src/contexts/AuthContext';
-import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { useChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { useMirrorDirectory } from '@/src/features/chat/v3/local/directory/useDirectory';
+import { useOpsSender } from '@/src/features/chat/v3/local/ops/useOpsSender';
 import { useOutboxSender } from '@/src/features/chat/v3/local/outbox/useOutboxSender';
 import { useZero } from '@/src/hooks/useZero';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
@@ -159,7 +160,9 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     Boolean(activeWorkspaceId) && zero.context.workspaceId === activeWorkspaceId;
   useStartupZeroConnection({ activeWorkspaceId, applyRefreshedToken, signOut });
   usePendingQueue();
-  useOutboxSender(isChatV3Enabled());
+  const chatV3 = useChatV3Enabled();
+  useOutboxSender(chatV3);
+  useOpsSender(chatV3);
   const {
     hasFirstFramePainted,
     hasSplashHidden,
@@ -520,7 +523,7 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
 
   // Chat V3 reads names, channels and membership from its SQLite store; this keeps it filled.
   useMirrorDirectory({
-    enabled: isChatV3Enabled(),
+    enabled: chatV3,
     owner: userID && activeWorkspaceId ? { userId: userID, workspaceId: activeWorkspaceId } : null,
     users: usersForActiveWorkspace,
     usersLive: hasCompleteUserDirectory,

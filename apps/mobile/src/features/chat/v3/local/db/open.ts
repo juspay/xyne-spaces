@@ -1,4 +1,4 @@
-import { migrationSteps, OUTBOX_COLUMNS, SCHEMA_SQL, SCHEMA_VERSION } from './schema';
+import { migrationSteps, OPS_COLUMNS, OUTBOX_COLUMNS, SCHEMA_SQL, SCHEMA_VERSION } from './schema';
 import { clearChatDbKeyCache, LostKeyError, ownerIdOf } from './key';
 
 export type Row = Record<string, unknown>;
@@ -110,10 +110,10 @@ const migrate = (writer: Connection, version: number): boolean => {
   }
 };
 
-// A database from before the outbox existed has none.
-const readOutbox = (writer: Connection): Row[] => {
+// A database from before the outbox (or the ops) existed has none.
+const readAll = (writer: Connection, table: string, columns: string): Row[] => {
   try {
-    return writer.execSync(`SELECT ${OUTBOX_COLUMNS} FROM outbox`);
+    return writer.execSync(`SELECT ${columns} FROM ${table}`);
   } catch {
     return [];
   }
@@ -163,13 +163,15 @@ async function openOnce(
     const [row] = step('cipher', () => writer.execSync('PRAGMA user_version'));
     const version = Number(row?.['user_version'] ?? 0);
     let outbox: Row[] = [];
+    let ops: Row[] = [];
     if (version !== 0 && version !== SCHEMA_VERSION) {
       if (step('schema', () => migrate(writer, version))) {
         opened = 'migrated';
       } else {
         // No way up (too old, or from a newer build): the database is a cache, so rebuild it
-        // from the server. Unsent messages are not: keep them.
-        outbox = readOutbox(writer);
+        // from the server. Unsent messages and unconfirmed ops are not: keep them.
+        outbox = readAll(writer, 'outbox', OUTBOX_COLUMNS);
+        ops = readAll(writer, 'ops', OPS_COLUMNS);
         writer.close();
         driver.remove(fileName);
         opened = 'reset';
@@ -185,6 +187,17 @@ async function openOnce(
               r['messageId'],
               r['scope'],
               r['rowId'],
+              r['createdAt'],
+              r['json'],
+            ]);
+          }
+          for (const r of ops) {
+            writer.execSync(`INSERT INTO ops (${OPS_COLUMNS}) VALUES (?,?,?,?,?,?,?)`, [
+              r['id'],
+              r['scope'],
+              r['rowId'],
+              r['kind'],
+              r['state'],
               r['createdAt'],
               r['json'],
             ]);

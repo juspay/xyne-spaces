@@ -33,7 +33,7 @@ import { BetaFeaturesBanner } from '@/src/features/beta-flags';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
-import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { useChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { useOpenChatDbAtStartup } from '@/src/features/chat/v3/local/useOpenChatDbAtStartup';
 import { useRefreshRecentChats } from '@/src/features/chat/v3/local/useRefreshRecentChats';
 import { useTrimChatDb } from '@/src/features/chat/v3/local/useTrimChatDb';
@@ -82,9 +82,10 @@ function NativeShell(): ReactElement {
   // render. InitialStateLoader still owns the asynchronous hydration pass.
   ensureQueryCacheStorageReady();
 
-  useOpenChatDbAtStartup(isChatV3Enabled());
-  useRefreshRecentChats(isChatV3Enabled() && canRunPostStartupServices);
-  useTrimChatDb(isChatV3Enabled() && canRunPostStartupServices);
+  const chatV3 = useChatV3Enabled();
+  useOpenChatDbAtStartup(chatV3);
+  useRefreshRecentChats(chatV3 && canRunPostStartupServices);
+  useTrimChatDb(chatV3 && canRunPostStartupServices);
   useCallNotificationSession();
   useNotificationSession({ enabled: canRunPostStartupServices });
   usePresenceSetup({ enabled: canRunPostStartupServices });

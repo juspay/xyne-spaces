@@ -4,6 +4,8 @@
  *   `conversations` rows (id = conversationId), a thread scope `messages` rows (id = messageId).
  * - ranges: sync bookkeeping, the server-confirmed spans of a scope (Telegram's message holes).
  * - outbox: my unsent messages (Signal's outbox). Not a cache: a rebuild carries it over.
+ * - ops: my edits, reactions and deletes the server has not confirmed. Like the outbox, a
+ *   rebuild carries it over. `json` holds the args and the rows the op changed (to undo it).
  * - users, channels, channel_user_status, channel_participants: the backend tables of the same
  *   name (primary key `id`), each row as Zero sends it, for what a chat shows around its
  *   messages: names, avatars, the channel, membership, members.
@@ -11,9 +13,9 @@
  *
  * Versions: 3 dropped spans wrongly recorded from a short live update; 4 added the outbox;
  * 5 dropped the unused channel_state; 6 added the directory tables; 7 added the indexed
- * `items.messageId` and `channel_user_status.isClosed` generated columns.
+ * `items.messageId` and `channel_user_status.isClosed` generated columns; 8 added ops.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 // Also migration step 5, so frozen: a later change to these tables is a new step.
 const DIRECTORY_SQL = [
@@ -36,6 +38,17 @@ const INDEXED_SQL = [
     (json_extract(json, '$.isClosed')) VIRTUAL`,
 ];
 
+// Also migration step 7, so frozen. rowId: the message the op changes; scope: its channel's
+// `c:<channelId>` ('' when the op did not name the channel).
+const OPS_SQL = [
+  `CREATE TABLE ops (
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL, rowId TEXT NOT NULL, kind TEXT NOT NULL,
+    state TEXT NOT NULL, createdAt INTEGER NOT NULL, json TEXT NOT NULL)`,
+  `CREATE INDEX ops_by_row ON ops (rowId, createdAt)`,
+];
+
+export const OPS_COLUMNS = 'id, scope, rowId, kind, state, createdAt, json';
+
 // rowId: the id the message's stored row will have (channel: conversationId, thread: messageId).
 export const OUTBOX_COLUMNS = 'messageId, scope, rowId, createdAt, json';
 
@@ -55,6 +68,7 @@ export const SCHEMA_SQL = [
   `CREATE INDEX outbox_by_row ON outbox (scope, rowId)`,
   ...DIRECTORY_SQL,
   ...INDEXED_SQL,
+  ...OPS_SQL,
 ];
 
 /**
@@ -66,6 +80,7 @@ export const MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [4, ['DROP TABLE channel_state']],
   [5, DIRECTORY_SQL],
   [6, INDEXED_SQL],
+  [7, OPS_SQL],
 ]);
 
 /** Every step from `from` to the current version, or null when a file must be rebuilt instead. */

@@ -21,6 +21,8 @@ export type ConversationListProps = {
   rows: readonly ChatRow[];
   composer: ConversationComposer;
   hasReachedStart: boolean;
+  /** The rows reach the newest stored message; when not, the jump-to-latest chevron stays. */
+  atNewest?: boolean;
   /** An unread open that landed on the newest message before its divider arrived. */
   lateUnreadDivider?: boolean;
   onPaginate: (edge: 'older' | 'newer') => void;

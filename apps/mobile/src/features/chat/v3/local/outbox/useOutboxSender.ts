@@ -52,7 +52,10 @@ export function useOutboxSender(enabled: boolean): void {
   });
 
   useEffect(() => {
-    if (!db || !workspaceId || details.type !== 'complete' || due.length === 0) return;
+    // Only a connected Zero can send, and only its answer says what the server lacks: offline, the
+    // REST fallback can report an empty `complete` for this disabled query.
+    if (!db || !workspaceId || connection !== 'connected') return;
+    if (details.type !== 'complete' || due.length === 0) return;
     const known = new Set(onServer.map(row => row.messageId));
     // Re-read: an entry may have been sent, retried or deleted since this answer was asked for.
     const still = new Set(dueForCheck(outboxEntries(db), workspaceId));
@@ -65,5 +68,5 @@ export function useOutboxSender(enabled: boolean): void {
       else if (action === 'accept') patchOutbox(db, messageId, { state: 'accepted' });
       else if (action === 'forget') removeOutbox(db, messageId);
     }
-  }, [db, workspaceId, details.type, onServer, due]);
+  }, [db, workspaceId, connection, details.type, onServer, due]);
 }

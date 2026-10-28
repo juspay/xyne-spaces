@@ -38,6 +38,7 @@ import { messageActionLink } from './messageActionLink';
 import { TRANSPARENT_SHEET, messageActionsChrome } from './messageActionsChrome';
 import { QuickReactionsRail } from './QuickReactionsRail';
 import { toggleReaction } from './toggleReaction';
+import { useLiveBookmarked } from './useLiveBookmarked';
 
 export type MessageActionsTarget = {
   row: ChatMessageRow;
@@ -82,7 +83,7 @@ export function MessageActionsHost({
   onBeforeMarkUnread,
   onMarkUnreadFailure,
 }: MessageActionsHostProps): ReactElement | null {
-  const model = target?.row.model;
+  const model = useLiveBookmarked(target?.row.model, isOpen);
   const zero = useZero();
   const router = useRouter();
   const foreground = useCSSVariable('--color-foreground') as string;

@@ -55,26 +55,33 @@ export async function copiesOfMessage(
   return rows.map(toCopy);
 }
 
+/**
+ * Writes the planned changes inside a transaction already open; with `only`, just those of that
+ * scope. Readers are not told: the caller notifies the scopes of what it returns once it commits.
+ */
+export async function applyPlanIn(exec: Exec, plan: Plan, only?: string): Promise<Applied[]> {
+  const applied: Applied[] = [];
+  for (const { copy, next } of await plan(exec)) {
+    if (only !== undefined && copy.scope !== only) continue;
+    const after = next === null ? null : JSON.stringify(next);
+    if (after === copy.json) continue;
+    if (after === null)
+      await exec('DELETE FROM items WHERE scope=? AND id=?', [copy.scope, copy.id]);
+    else await exec('UPDATE items SET json=? WHERE scope=? AND id=?', [after, copy.scope, copy.id]);
+    applied.push({
+      scope: copy.scope,
+      id: copy.id,
+      createdAt: copy.createdAt,
+      json: copy.json,
+      after,
+    });
+  }
+  return applied;
+}
+
 /** Writes the planned changes in one transaction and tells the scopes that changed. */
 export async function applyPlan(db: ChatDb, plan: Plan): Promise<Applied[]> {
-  const applied: Applied[] = [];
-  await db.write(async exec => {
-    for (const { copy, next } of await plan(exec)) {
-      const after = next === null ? null : JSON.stringify(next);
-      if (after === copy.json) continue;
-      if (after === null)
-        await exec('DELETE FROM items WHERE scope=? AND id=?', [copy.scope, copy.id]);
-      else
-        await exec('UPDATE items SET json=? WHERE scope=? AND id=?', [after, copy.scope, copy.id]);
-      applied.push({
-        scope: copy.scope,
-        id: copy.id,
-        createdAt: copy.createdAt,
-        json: copy.json,
-        after,
-      });
-    }
-  });
+  const applied = await db.write(exec => applyPlanIn(exec, plan));
   new Set(applied.map(a => a.scope)).forEach(notifyScope);
   return applied;
 }

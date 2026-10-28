@@ -30,7 +30,12 @@ export function createSyncWriter(): (kind: string, job: Job) => void {
 
 export type SyncWriter = ReturnType<typeof createSyncWriter>;
 
-/** Queues one Zero result for SQLite; `onWritten` runs after the write settles. */
+/**
+ * Queues one Zero result for SQLite; `onWritten` runs after the write settles.
+ * An `unverified` result (Zero resumed on a connection it has not re-verified) only upserts
+ * its rows: it confirms no span and marks no answer, as its state may be stale. A caller whose
+ * `onWritten` stands for "the newest rows are known" passes one that does nothing then.
+ */
 export const submitWrite = (
   write: SyncWriter,
   db: ChatDb,
@@ -39,14 +44,15 @@ export const submitWrite = (
   rows: readonly unknown[],
   span: ConfirmedSpan | null,
   onWritten: () => void,
+  unverified = false,
 ): void => {
   // Taken now, not when the write runs: a one-shot fetch that started earlier must not overwrite it.
   const receivedAt = Date.now();
-  markAnswered(scope, receivedAt);
+  if (!unverified) markAnswered(scope, receivedAt);
   write(kind, async () => {
     const started = Date.now();
     try {
-      const r = await persistWindow(db, scope, rows, span, receivedAt);
+      const r = await persistWindow(db, scope, rows, unverified ? null : span, receivedAt);
       recordEvent('sync-write', Date.now() - started, {
         kind,
         got: rows.length,

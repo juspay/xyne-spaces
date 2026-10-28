@@ -96,6 +96,28 @@ export function readLatest(db: ChatDb, scope: string, limit: number): Page {
   );
 }
 
+/**
+ * The newest rows from `low` on, so the window grows as messages arrive instead of dropping its
+ * oldest row. Null when `low` is not in the newest span: a gap opened, so the rows from it are
+ * not one stretch.
+ */
+export function readLatestFrom(db: ChatDb, scope: string, low: Cursor, limit: number): Page | null {
+  const newest = pick(db, '', [scope], true, 1)[0];
+  const span = newest && spanAt(db, scope, Number(newest['createdAt']));
+  if (!span || low.createdAt < lowOf(span)) return null;
+  return toPage(
+    db,
+    scope,
+    pick(
+      db,
+      'AND (createdAt>? OR (createdAt=? AND id>=?))',
+      [scope, low.createdAt, low.createdAt, low.id],
+      true,
+      limit,
+    ),
+  );
+}
+
 export function readOlder(db: ChatDb, scope: string, before: Cursor, limit: number): Page {
   const span = spanAt(db, scope, before.createdAt);
   if (!span) return toPage(db, scope, []);
@@ -163,6 +185,16 @@ export function readRange(
   const params: unknown[] = [scope, low.createdAt, low.createdAt, low.id];
   if (high) params.push(high.createdAt, high.createdAt, high.id);
   return toPage(db, scope, pick(db, `AND ${from}${high ? to : ''}`, params, true, limit));
+}
+
+/** True when no stored row of the scope comes after `last`. */
+export function readIsNewest(db: ChatDb, scope: string, last: Cursor): boolean {
+  return (
+    db.read(
+      'SELECT 1 FROM items WHERE scope=? AND (createdAt>? OR (createdAt=? AND id>?)) LIMIT 1',
+      [scope, last.createdAt, last.createdAt, last.id],
+    ).length === 0
+  );
 }
 
 /** True when the rows before `first` (all rows when null) are known to be none. */

@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
+import { useIsFocused } from 'expo-router/react-navigation';
 
+import { useAuth } from '@/src/contexts/AuthContext';
 import { useQuery } from '@/src/hooks/useQuery';
+import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
+import { useZeroSuspect } from '@/src/utils/zeroLiveness';
 import { queries } from '@/src/zero/queries';
 
 import { useChatDb } from '../chatDb';
 import { liveLimit } from '../windowModel';
+import { refreshChatWhileSuspect } from './refreshRecent';
 import { pagesOf, type SyncRequest } from './requests';
 import { fitsPage, confirmedSpan, LATEST_LIMIT, PAGE_LIMIT, type PageKind } from './spans';
 import { createSyncWriter, submitWrite } from './syncWriter';
 import { errorOf, useRetryPause, type SyncStatus } from './syncStatus';
 
 type Row = { createdAt: number };
+
+const noop = (): void => undefined;
 
 /** What the window shows: down from `high` (null: from the newest), `rows` rows. */
 export type LiveView = { high: number | null; rows: number };
@@ -23,7 +30,10 @@ export type LiveView = { high: number | null; rows: number };
  * step of its limit, and the window is read from at most RANGE_CAP rows.
  * At most four Zero queries are live per open channel: the newest page, the view, and the
  * requested older and newer pages (an `around` request holds both).
- * Only `complete` results are written, each with the span it confirms.
+ * Only `complete` results are written, each with the span it confirms. While Zero is suspect
+ * (resumed on a connection it has not re-verified) its results may be stale: they only upsert,
+ * and the newest page comes from the server instead. Suspicion clearing does not re-run the
+ * writes: only a Zero emission after it may confirm a span.
  */
 export function useChannelSync(
   channelId: string | null,
@@ -33,6 +43,11 @@ export function useChannelSync(
   const state = useChatDb();
   const db = state.status === 'ready' ? state.db : null;
   const { off, retry } = useRetryPause();
+  const { user } = useAuth();
+  const userId = user?.user_id;
+  const workspaceId = user?.workspaceId;
+  const suspect = useZeroSuspect();
+  const focused = useIsFocused();
   const [write] = useState(createSyncWriter);
   const [latestDone, setLatestDone] = useState(false);
   const answered = useRef(new Set<string>()); // pages that already had their first complete answer
@@ -100,17 +115,50 @@ export function useChannelSync(
     const at = rows.map(r => r.createdAt);
     if (!fitsPage(kind, from ?? 0, at)) return;
     const key = `${via}:${from ?? ''}:${limit}`;
+    if (suspect) {
+      // The pages settle (their rows are upserted); the newest waits for the server's answer.
+      submitWrite(
+        write,
+        db,
+        `c:${channelId}`,
+        via,
+        rows,
+        null,
+        kind === 'latest' ? noop : mark,
+        true,
+      );
+      return;
+    }
     const span = confirmedSpan(kind, at, limit, from ?? 0, Date.now(), !answered.current.has(key));
     answered.current.add(key);
     submitWrite(write, db, `c:${channelId}`, via, rows, span, mark);
   };
+
+  // A suspect Zero cannot say what is newest: ask the server, and let the open wait for it.
+  // Only the screen in focus asks; one behind it asks when it regains focus while still suspect.
+  useEffect(() => {
+    if (!suspect || !focused || !live || !userId || !workspaceId) return;
+    const request = queries.channelLatestMultipleConversationsV3({
+      channelId: id,
+      isMember: true,
+      limit: LATEST_LIMIT,
+    });
+    return refreshChatWhileSuspect(
+      { userId, workspaceId },
+      { kind: 'channel', channelId: id, limit: LATEST_LIMIT },
+      async () =>
+        (await executeFallbackQueries([{ name: request.query.queryName, args: request.args }]))
+          .results[0]?.data,
+      () => setLatestDone(true),
+    );
+  }, [suspect, focused, live, id, userId, workspaceId]);
 
   useEffect(
     () =>
       sync('latest', latest, live && latestDetails.type === 'complete', null, () =>
         setLatestDone(true),
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission, not when suspicion clears
     [db, latest, latestDetails.type, live],
   );
   useEffect(
@@ -120,7 +168,7 @@ export function useChannelSync(
         setDone(d => ({ ...d, older: from })),
       );
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission, not when suspicion clears
     [db, older, olderDetails.type, pages.older, live],
   );
   useEffect(
@@ -130,7 +178,7 @@ export function useChannelSync(
         setDone(d => ({ ...d, newer: from })),
       );
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission, not when suspicion clears
     [db, newer, newerDetails.type, pages.newer, live],
   );
   // The view is the newest page (it follows the newest) or an older page from its top row.
@@ -141,12 +189,12 @@ export function useChannelSync(
         shown,
         live && viewOn && shownDetails.type === 'complete',
         viewHigh,
-        () => undefined,
+        noop,
         'view',
         viewLimit,
       );
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per Zero emission, not when suspicion clears
     [db, shown, shownDetails.type, viewHigh, viewLimit, viewOn, live],
   );
 

@@ -2,6 +2,7 @@ import type { ChatDb } from './db/open';
 import {
   readAround,
   readLatest,
+  readLatestFrom,
   readNewer,
   readOlder,
   readRange,
@@ -81,10 +82,23 @@ export function needsRowsPastBoundary(plan: Plan, page: Page): boolean {
   );
 }
 
-export function readWindow(db: ChatDb, scope: string, plan: Plan, range: Range | null): Page {
+/**
+ * `floor` is the oldest row of a live tail window: the window keeps it while new messages come
+ * in, as V2's grows, instead of dropping a row at its top for each one.
+ */
+export function readWindow(
+  db: ChatDb,
+  scope: string,
+  plan: Plan,
+  range: Range | null,
+  floor: Cursor | null = null,
+): Page {
   if (range) return readRange(db, scope, range.low, range.high, RANGE_CAP);
   if (plan.kind === 'around') return readAround(db, scope, plan.at, INITIAL_LIMIT);
-  return readLatest(db, scope, isThread(scope) ? THREAD_LIMIT : INITIAL_LIMIT);
+  if (isThread(scope)) return readLatest(db, scope, THREAD_LIMIT);
+  return (
+    (floor && readLatestFrom(db, scope, floor, RANGE_CAP)) ?? readLatest(db, scope, INITIAL_LIMIT)
+  );
 }
 
 /** Extends the window by older stored rows; asks for a page when it ends at a gap. */

@@ -89,7 +89,7 @@ export function fireOutbox(
   );
 
   // Only this run's send may change the entry: a later retry owns it from then on.
-  const settle = (state: 'accepted' | 'failed'): void => {
+  const settle = (state: 'accepted' | 'failed' | 'queued'): void => {
     const now = outboxEntry(db, messageId);
     if (now?.state === 'sending' && now.runId === RUN_ID && now.timestamp === timestamp) {
       patchOutbox(db, messageId, { state });
@@ -98,8 +98,11 @@ export function fireOutbox(
   const fail = (error: unknown): void => {
     if (isRejection(error)) settle('failed');
   };
+  // A `zero` error on the client half means Zero turned the mutation away (offline, or in its
+  // error state) without running it, so Zero will not replay it: it waits as `queued` again.
+  const failClient = (error: unknown): void => settle(isRejection(error) ? 'failed' : 'queued');
   // The server half never resolves when the client half fails.
-  mutation.client.then(r => r.type === 'error' && fail(r.error), fail);
+  mutation.client.then(r => r.type === 'error' && failClient(r.error), failClient);
   mutation.server.then(r => (r.type === 'error' ? fail(r.error) : settle('accepted')), fail);
 }
 

@@ -33,7 +33,11 @@ export function MessageRowMedia({
   const attachments = useMemo(() => media.items.map(item => gridItemFrom(item, media)), [media]);
   return (
     <View className='w-full overflow-hidden' style={{ height: media.reservedHeightPx }}>
-      <MessageAttachmentsGrid attachments={attachments} conversationId={conversationId} />
+      <MessageAttachmentsGrid
+        attachments={attachments}
+        conversationId={conversationId}
+        className='mb-2.5'
+      />
     </View>
   );
 }

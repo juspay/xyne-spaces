@@ -56,6 +56,20 @@ export const useLandingMetrics = ({
       return;
     }
     lastSignature.current = signature;
+    const shortOf = viewport.contentLength - viewport.scroll - viewport.scrollLength;
+    // The whole chat fits on one screen (a new DM): its rows are packed to the end, and only the
+    // end keeps them above the composer.
+    const fitsOneScreen = viewport.contentLength <= viewport.scrollLength + 1;
+    if (
+      target.kind === 'unread' &&
+      position !== undefined &&
+      (fitsOneScreen || (viewport.isAtEnd && shortOf > 1 && position - shortOf >= viewport.scroll))
+    ) {
+      // The initial scroll was clamped before the last rows were measured, so "at end" can stop
+      // a row short and leave the first unread message under the composer. Finish at the real
+      // end; the divider stays in view.
+      void list?.scrollToEnd?.({ animated: false });
+    }
     onListEvent({ type: 'landingConfirmed', metrics: { targetPlaced: true } });
   }, [dataKey, listRef, onListEvent, onReport, rows, status, target]);
 

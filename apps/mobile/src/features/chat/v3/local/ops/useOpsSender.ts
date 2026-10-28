@@ -1,0 +1,51 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { Alert } from 'react-native';
+import { useConnectionState } from '@rocicorp/zero/react';
+
+import { useAuth } from '@/src/contexts/AuthContext';
+import { useZero } from '@/src/hooks/useZero';
+
+import { useChatDb } from '../chatDb';
+import type { OpEntry } from './kinds';
+import { cancelOpsWake, dropInflight, requeueInterrupted, runOps, type OpsEnv } from './sender';
+import { serverHas } from './serverHas';
+import { opsVersion, subscribeOps } from './store';
+
+const TITLES: Record<OpEntry['args']['kind'], string> = {
+  edit: 'Failed to update message',
+  delete: 'Failed to delete message',
+  react: 'Failed to react to message',
+};
+
+const ENV: OpsEnv = { serverHas };
+
+// The screen that made the op is gone (the app restarted since), so the alert is all there is.
+const reportLost = (op: OpEntry): void =>
+  Alert.alert(TITLES[op.args.kind], 'The change could not be saved and was undone.');
+
+/** Mount once: sends the edits, reactions and deletes the server still owes, while connected. */
+export function useOpsSender(enabled: boolean): void {
+  // `useZero()` returns a new proxy every render; it must not be an effect dependency.
+  const zero = useZero();
+  const zeroRef = useRef(zero);
+  zeroRef.current = zero;
+  const { user } = useAuth();
+  const chatDb = useChatDb();
+  const db = enabled && chatDb.status === 'ready' ? chatDb.db : null;
+  // Only while Zero serves the signed-in workspace (it can lag a switch).
+  const serving = !!user?.workspaceId && zero.context.workspaceId === user.workspaceId;
+  const version = useSyncExternalStore(subscribeOps, opsVersion);
+  const connection = useConnectionState().name;
+
+  useEffect(() => {
+    if (db) requeueInterrupted(db);
+  }, [db]);
+
+  useEffect(() => {
+    if (!db || !serving) return undefined;
+    if (connection === 'connected') runOps(zeroRef.current, db, reportLost, ENV);
+    else dropInflight(db);
+    return cancelOpsWake;
+    // The ops version is the signal that ops changed.
+  }, [db, serving, connection, version]);
+}
