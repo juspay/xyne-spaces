@@ -1,4 +1,4 @@
-import express, { Application, Request, Response } from 'express';
+import express, { Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
@@ -64,6 +64,7 @@ import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { CLAW_CALL_AI_CALLBACK_PATH } from '@/services/callAi/clawCallAiRunner';
+import { authenticateClawService } from '@/claw/serviceAuth';
 // Disabled (LLM)
 // import mettleTeamMembersRoutes from '@/routes/mettleTeamMembersRoutes';
 // Disabled (LLM)
@@ -112,7 +113,6 @@ import { internalRoutes } from '@/api/internal-routes';
 import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import sdlcClawRoutes from '@/routes/sdlcClaw';
-import clawInternalRoutes from '@/routes/clawInternal';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
 import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
@@ -122,6 +122,8 @@ import { authenticateSdk } from '@/middleware/sdkAuth';
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
 // import { decodeDraftContext, type DraftResult } from '@/services/proactivity/dispatch';
+import { clawAgentRoutes } from '@/claw/routes';
+import { agentQueryRoutes } from '@/claw/agentQuery';
 
 
 export class App {
@@ -296,25 +298,18 @@ export class App {
     this.app.use('/api/app-management', appManagementRoutes);
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
-    // Internal S2S endpoints (trusted service-to-service calls)
-    const validateS2SKey = (req: Request, res: Response, next: express.NextFunction): void => {
-      const supplied = req.headers['x-s2s-key'];
-      const accepted = [config.internalS2sKey, config.xyneClaw.s2sKey].filter(Boolean);
-      if (accepted.length === 0 || !accepted.includes(String(supplied || ''))) {
-        res.status(401).json({ error: 'Invalid or missing S2S key' });
-        return;
-      }
-      next();
-    };
+    // Claw agents as first-party principals (claw/routes.ts): grants, and agent tokens for claw-auth.
+    this.app.use('/api/claw-agents', clawAgentRoutes);
+    // Read queries for Claw agents acting for a user: per-model scopes, user's own ACL (claw/agentQuery.ts).
+    this.app.use('/api/agent-query', authMiddleware.authenticate, agentQueryRoutes);
 
     // /api/internal/{postAsUser,reactAsUser,content/*,getOrCreateDm,twin-reply-draft,conversation-access}
     // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).
 
-    // Only the Claw services (XYNE_CLAW_S2S_KEY).
-    this.app.use('/api/internal/claw', clawInternalRoutes);
+    // Claw's callbacks: claw-auth's signed service assertion (claw/serviceAuth.ts), not the S2S key.
     this.app.post(
       '/api/internal/automations/claw-callback/:executionId/:stepName',
-      validateS2SKey,
+      authenticateClawService,
       handleClawCallback,
     );
     // Claw's completion callback for a parked RUN_AGENT step. The node path and
@@ -322,7 +317,7 @@ export class App {
     // gate is still current.
     this.app.post(
       '/api/internal/workflows-v2/claw-callback/:executionId',
-      validateS2SKey,
+      authenticateClawService,
       handleWorkflowClawCallback,
     );
     // /api/internal/sdlc/{vcs,agent,wiki,artifact-versions} are typed (api/internal/sdlc.controller.ts).
@@ -330,7 +325,7 @@ export class App {
     // dispatching worker picks it up from Redis.
     this.app.post(
       `${CLAW_CALL_AI_CALLBACK_PATH}/:runKey`,
-      validateS2SKey,
+      authenticateClawService,
       handleClawCallAiCallback,
     );
 
