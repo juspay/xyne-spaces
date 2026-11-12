@@ -13,7 +13,7 @@ import { logger } from '@/utils/logger';
 import { s2sKey } from './sdlc.controller';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
-// ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) and ──
+// ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
 // ─── the same answers. The bodies can carry message plaintext: never log them. ──────────────────
 
 const options = { checks: { s2sKey } };

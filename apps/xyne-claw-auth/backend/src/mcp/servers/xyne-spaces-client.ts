@@ -14,11 +14,68 @@
 import { errMsg } from "../../lib/errors.js";
 
 export interface SpacesAuthContext {
+  /** Legacy: a user's Spaces session token. Being removed (agent tokens replace it). */
   token?: string;
+  /** Legacy: a user's Spaces session id. Being removed. */
   sessionId?: string;
   workspaceId?: string;
   baseUrl?: string;
-  s2sKey?: string;
+  /**
+   * claw-auth's own service identity (parent process only): signs a one-shot
+   * service assertion for each request's exact method + path. Passed in by the
+   * caller (lib/service-assertion.ts) so this module never holds a key and an
+   * MCP child can never sign.
+   */
+  serviceSigner?: (method: string, path: string) => Record<string, string>;
+  /**
+   * Spaces agent token (lib/spaces-agent-client.ts): the agent as itself, or
+   * on behalf of a user. Sent as the only credential; read queries go to
+   * /api/agent-query and `/claw` path variants are not used.
+   */
+  agentToken?: string;
+  /** The signed-in user's own Spaces cookie, forwarded from their browser request. */
+  cookie?: string;
+}
+
+/**
+ * Auth headers for one Spaces request, by mode (first match wins):
+ *   agent token → Bearer only;  forwarded cookie → Cookie only;
+ *   service signer → a per-request service assertion (no user token alongside it);
+ *   legacy user session → token + session cookies (being removed).
+ * In an MCP child (no `auth`), the same modes come from XYNE_SPACES_* env vars.
+ */
+export function resolveSpacesAuth(auth?: SpacesAuthContext): { headers: Record<string, string>; agent: boolean } {
+  const workspaceId = auth ? (auth.workspaceId ?? "") : (process.env["XYNE_SPACES_WORKSPACE_ID"] ?? "");
+  const ws: Record<string, string> = workspaceId ? { "x-workspace-id": workspaceId } : {};
+  const agentToken = auth ? (auth.agentToken ?? "") : (process.env["XYNE_SPACES_AGENT_TOKEN"] ?? "");
+  if (agentToken) return { agent: true, headers: { Authorization: `Bearer ${agentToken}`, ...ws } };
+  if (auth?.cookie) return { agent: false, headers: { Cookie: auth.cookie, ...ws } };
+  // Signed per attempt by the fetch functions (an assertion is single-use and path-bound).
+  if (auth?.serviceSigner) return { agent: false, headers: { ...ws } };
+
+  const token = auth?.token ?? process.env["XYNE_SPACES_TOKEN"] ?? "";
+  const sessionId = auth?.sessionId ?? process.env["XYNE_SPACES_SESSION_ID"] ?? "";
+  if (!token) throw new Error("Spaces auth token is missing for this request.");
+  const cookieParts: string[] = [];
+  if (sessionId) cookieParts.push(`xyne_session=${sessionId}`, `user_session_id=${sessionId}`);
+  if (workspaceId) cookieParts.push(`xyne_last_workspace=${workspaceId}`);
+  // Spaces reads the user JWT only from the `xyne_ws_<workspaceId>_token` cookie.
+  const tokenCookie = userTokenCookie(token);
+  if (tokenCookie) cookieParts.push(tokenCookie);
+  return {
+    agent: false,
+    headers: {
+      ...(sessionId ? { "x-session-id": sessionId } : {}),
+      ...ws,
+      ...(cookieParts.length ? { Cookie: cookieParts.join("; ") } : {}),
+    },
+  };
+}
+
+/** Path an agent token may call: plain routes only, and the agent query route for read queries. */
+export function agentPath(path: string): string {
+  const plain = path.replace(/\/claw(?=\/|$|\?)/, "");
+  return plain.replace(/^\/api\/query(?=$|\?)/, "/api/agent-query");
 }
 
 /**
@@ -150,68 +207,20 @@ export function appTokenPath(path: string): string {
   return p;
 }
 
-/**
- * Credentials for one Spaces request. An app token goes as `Authorization: Bearer`
- * (Spaces reads app tokens only there) to a route that accepts it; a user token goes in
- * the workspace cookie Spaces reads user sessions from. Internal routes authenticate by
- * the S2S key.
- */
-function spacesRequestAuth(
-  path: string,
-  token: string,
-  sessionId: string,
-  workspaceId: string,
-  s2sKey: string | undefined,
-): { path: string; headers: Record<string, string> } {
-  if (token && isAppToken(token) && !s2sKey) {
-    return {
-      path: appTokenPath(path),
-      headers: { Authorization: `Bearer ${token}`, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
-    };
-  }
-  const cookieParts: string[] = [];
-  if (sessionId) {
-    cookieParts.push(`xyne_session=${sessionId}`);
-    cookieParts.push(`user_session_id=${sessionId}`);
-  }
-  if (workspaceId) cookieParts.push(`xyne_last_workspace=${workspaceId}`);
-  const tokenCookie = token ? userTokenCookie(token) : null;
-  if (tokenCookie) cookieParts.push(tokenCookie);
-  const cookieHeader = cookieParts.join("; ");
-  return {
-    path,
-    headers: {
-      ...(sessionId ? { "x-session-id": sessionId } : {}),
-      ...(workspaceId ? { "x-workspace-id": workspaceId } : {}),
-      ...(s2sKey ? { "x-s2s-key": s2sKey } : {}),
-      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-    },
-  };
-}
-
 const DEFAULT_TOKEN = process.env["XYNE_SPACES_TOKEN"] ?? "";
 
 export const CURRENT_USER_ID = extractUserIdFromToken(DEFAULT_TOKEN);
 
 export async function spacesFetch(path: string, init?: RequestInit, auth?: SpacesAuthContext): Promise<unknown> {
-  const token = auth?.token ?? process.env["XYNE_SPACES_TOKEN"] ?? "";
-  const sessionId = auth?.sessionId ?? process.env["XYNE_SPACES_SESSION_ID"] ?? "";
-  const workspaceId = auth ? (auth.workspaceId ?? "") : (process.env["XYNE_SPACES_WORKSPACE_ID"] ?? "");
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
-
   if (!baseUrl) {
     throw new Error("Spaces base URL is not configured. Set SPACES_BACKEND_URL (preferred) or XYNE_SPACES_URL.");
   }
-  // An internal route is authenticated by the S2S key alone, so it needs no user token.
-  if (!token && !auth?.s2sKey) {
-    throw new Error("Spaces auth token is missing for this request.");
-  }
-
-  const request = spacesRequestAuth(path, token, sessionId, workspaceId, auth?.s2sKey);
-  const appToken = request.headers["Authorization"] !== undefined;
+  const resolved = resolveSpacesAuth(auth);
+  if (resolved.agent) path = agentPath(path);
   const headers: Record<string, string> = {
+    ...resolved.headers,
     "Content-Type": "application/json",
-    ...request.headers,
     ...(init?.headers as Record<string, string> | undefined),
   };
 
@@ -226,7 +235,9 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
       // first-attempt timeout doesn't instantly fail the fallback.
       const response = await fetch(url, {
         ...init,
-        headers,
+        headers: auth?.serviceSigner
+          ? { ...headers, ...auth.serviceSigner(init?.method ?? "GET", new URL(url).pathname) }
+          : headers,
         signal: init?.signal ?? AbortSignal.timeout(30_000),
       });
       if (!response.ok) {
@@ -240,7 +251,7 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
     }
   };
 
-  let res = await attempt(request.path);
+  let res = await attempt(path);
 
   // Resilience: the `/claw` endpoints are newer and may not exist (or be
   // method-mismatched) in every environment / deploy. Fall back to the original
@@ -257,12 +268,12 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
   // (validation/auth) the original would return identically. Strips the `/claw`
   // segment wherever it sits, e.g. /api/query/claw → /api/query,
   // /api/memory/claw/search → /api/memory/search.
-  // Not for an app token: the route without `/claw` reads only a user's session.
-  const clawless = request.path.replace(/\/claw(?=\/|$)/, "");
+  // Not for the agent's own calls: the route without `/claw` reads only a user's session.
+  const clawless = path.replace(/\/claw(?=\/|$)/, "");
   if (
     !res.ok &&
-    !appToken &&
-    clawless !== request.path &&
+    !resolved.agent &&
+    clawless !== path &&
     (res.status === null ||
       res.status === 404 ||
       res.status === 405 ||
@@ -292,17 +303,14 @@ export async function spacesFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
 ): Promise<{ buffer: Buffer; contentType: string }> {
-  const token = auth?.token ?? process.env["XYNE_SPACES_TOKEN"] ?? "";
-  const sessionId = auth?.sessionId ?? process.env["XYNE_SPACES_SESSION_ID"] ?? "";
-  const workspaceId = auth ? (auth.workspaceId ?? "") : (process.env["XYNE_SPACES_WORKSPACE_ID"] ?? "");
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
-  if (!token) throw new Error("Spaces auth token missing");
+  const resolved = resolveSpacesAuth(auth);
+  if (resolved.agent) path = agentPath(path);
 
-  const request = spacesRequestAuth(path, token, sessionId, workspaceId, auth?.s2sKey);
-  const url = new URL(request.path, `${baseUrl}/`).toString();
+  const url = new URL(path, `${baseUrl}/`).toString();
   const response = await fetch(url, {
-    headers: request.headers,
+    headers: auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
     signal: AbortSignal.timeout(30_000),
   });
 
@@ -316,17 +324,14 @@ export async function spacesFetchBuffer(
 
 /** Plain-text variant of spacesFetch — returns the response body as a string. */
 export async function spacesFetchText(path: string, auth?: SpacesAuthContext): Promise<string> {
-  const token = auth?.token ?? process.env["XYNE_SPACES_TOKEN"] ?? "";
-  const sessionId = auth?.sessionId ?? process.env["XYNE_SPACES_SESSION_ID"] ?? "";
-  const workspaceId = auth ? (auth.workspaceId ?? "") : (process.env["XYNE_SPACES_WORKSPACE_ID"] ?? "");
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
-  if (!token) throw new Error("Spaces auth token missing");
+  const resolved = resolveSpacesAuth(auth);
+  if (resolved.agent) path = agentPath(path);
 
-  const request = spacesRequestAuth(path, token, sessionId, workspaceId, auth?.s2sKey);
-  const url = new URL(request.path, `${baseUrl}/`).toString();
+  const url = new URL(path, `${baseUrl}/`).toString();
   const response = await fetch(url, {
-    headers: request.headers,
+    headers: auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
     signal: AbortSignal.timeout(30_000),
   });
 
@@ -352,7 +357,7 @@ export async function appFetch(path: string, init?: RequestInit, auth?: SpacesAu
   if (!baseUrl) throw new Error("Spaces base URL is not configured.");
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
-  const url = `${baseUrl}/api/apps${path}`;
+  const url = `${baseUrl}/api/claw-agents/bot${path}`;
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -386,7 +391,7 @@ export async function appFetchBuffer(
   if (!baseUrl) throw new Error("Spaces base URL is not configured.");
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
-  const url = `${baseUrl}/api/apps${path}`;
+  const url = `${baseUrl}/api/claw-agents/bot${path}`;
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(30_000),
