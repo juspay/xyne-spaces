@@ -51,7 +51,7 @@ import workspaceDeskRoutes from '@/integrations/routes/workspace-desk';
 import slackDeskRoutes from '@/integrations/routes/slack-desk';
 import appDeskRoutes from '@/integrations/routes/app-desk';
 import socialMediaRoutes from './integrations/routes/social-media.js';
-import ozonetelIntegrationRoutes from '@/integrations/routes/ozonetel';
+import telephonyRoutes from '@/integrations/routes/telephony';
 import slackUserAuthRoutes from '@/integrations/routes/slack-user-auth';
 import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
@@ -278,6 +278,7 @@ export class App {
     this.app.use('/api/integrations/slack-desk', slackDeskRoutes);
     this.app.use('/api/integrations/app-desk', appDeskRoutes);
     this.app.use('/api/integrations/social-media', socialMediaRoutes);
+    this.app.use('/api/integrations/telephony', authMiddleware.authenticate, telephonyRoutes);
     this.app.use('/api/integrations/slack-user', slackUserAuthRoutes);
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
     this.app.use('/api/notion-migration', notionMigrationRoutes);
@@ -469,7 +470,6 @@ export class App {
 
     // New chat schema routes
     this.app.use('/api/integrations/microsoft', microsoftDeskAuthRoutes); // Microsoft email channel OAuth (auth handled per-route)
-    this.app.use('/api/integrations/ozonetel', authMiddleware.authenticate, ozonetelIntegrationRoutes);
     this.app.use('/api/channels', authMiddleware.authenticate, channelRoutes);
     // Claw MCP route (user + app auth) — must be before /api/conversations
     this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
