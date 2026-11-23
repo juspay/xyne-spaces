@@ -40,6 +40,7 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
+import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
@@ -342,6 +343,12 @@ class WorkerService {
         } else {
           logger.warn('ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is push; not starting the Gmail pull worker');
         }
+      }
+
+      // X activity streams: one leased reader per tenant X app.
+      if (appConfig.enableXStreamWorker) {
+        logger.info('Starting X activity stream supervisor...');
+        await xStreamSupervisor.start();
       }
 
       // Calendar sync consumers. The API owns the Google/Microsoft webhook
