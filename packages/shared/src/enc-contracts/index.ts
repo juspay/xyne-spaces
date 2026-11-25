@@ -12,8 +12,18 @@ export { replyToConversationClient } from './contracts/conversations.js';
 export type { ReplyToConversationRequest } from './contracts/conversations.js';
 export { appsChatPostMessageClient, appsChatUpdateMessageClient } from './contracts/apps.js';
 export type { AppsChatPostMessageRequest, AppsChatUpdateMessageRequest } from './contracts/apps.js';
+export { appsChatPostEphemeralClient } from './contracts/apps.js';
+export type { AppsChatPostEphemeralRequest } from './contracts/apps.js';
 export {
   appsChatPostMessage,
+  appsChatPostEphemeral,
+  appsChatDeleteMessage,
+  appsChatDeleteMessageBodySchema,
+  appsChatAgentProgress,
+  appsChatAgentProgressBodySchema,
+  appsChatAgentProgressResponseSchema,
+  appsChatPostEphemeralBodySchema,
+  appsChatPostEphemeralResponseSchema,
   appsChatUpdateMessage,
   appsChatPostMessageBodySchema,
   appsChatPostMessageFields,
