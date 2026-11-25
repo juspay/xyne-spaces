@@ -13,7 +13,7 @@ import { parseSlashCommandArtifactMessage } from '../utils/slashCommandArtifact.
 import { parseForwardedMessageXml } from '../forwardedMessage.js';
 import { getMessageContentLength } from '../utils/messageContent.js';
 import { parseParentMessageMd, resolveConversationAnchorType } from '../utils/activityMetadataParser.js';
-import { findSlackMentionIds } from '../slack/mentions.js';
+import { findSlackIdsInText } from '../slack/flow.js';
 
 export { extractMentions, extractSpecialMentionFlags } from './mentions.js';
 export {
@@ -98,9 +98,9 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
     const parent = parseParentMessageMd(g.raw);
     return parent ? resolveConversationAnchorType(parent) : null;
   },
-  slackMentionUserIds: g => findSlackMentionIds(g.raw).users,
-  slackMentionGroupIds: g => findSlackMentionIds(g.raw).groups,
-  slackMentionChannels: g => findSlackMentionIds(g.raw).channels,
+  slackMentionUserIds: g => findSlackIdsInText(g.raw).users,
+  slackMentionGroupIds: g => findSlackIdsInText(g.raw).groups,
+  slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
