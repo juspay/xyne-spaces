@@ -117,10 +117,11 @@ module.exports = {
     },
     {
       // The files allowed to reveal an UnreadableString: the Zero transaction wrapper, which
-      // unwraps right before the database write, and compose, which sends stored values to the
-      // encryption service as they are held. scripts/validate-unreadable-boundaries.sh holds the
-      // same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts'],
+      // unwraps right before the database write; compose, which sends stored values to the
+      // encryption service as they are held; and the typed route framework, which unwraps right
+      // before the response is written (makeReadable). scripts/validate-unreadable-boundaries.sh
+      // holds the same list.
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/api.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: GCS_IMPORT_PATHS, patterns: GCS_IMPORT_PATTERNS }],
       },
