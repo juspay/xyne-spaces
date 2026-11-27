@@ -55,8 +55,12 @@ class GitHubWebhookMiddleware {
           .update(req.body)
           .digest('hex');
 
+      const signatureBuf = Buffer.from(signature, 'utf8');
+      const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+      // timingSafeEqual throws on unequal lengths, so check byte length first.
       if (
-        !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))
+        signatureBuf.length !== expectedBuf.length ||
+        !crypto.timingSafeEqual(signatureBuf, expectedBuf)
       ) {
         logger.warn('[GitHub-Webhook-Validator] Invalid GitHub webhook signature');
         res.status(401).json({
