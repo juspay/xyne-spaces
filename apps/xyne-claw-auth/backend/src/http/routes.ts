@@ -6,6 +6,7 @@ import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
 import { sdlcRuntimeCredentialsRouter } from "../routes/sdlc-runtime-credentials.js";
+import { gitScopeRouter } from "../routes/git-scope.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
 import { runStreamRouter, runStreamInternalRouter } from "../routes/run-stream.js";
@@ -166,6 +167,7 @@ function mountCoreApi(app: Express): void {
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
   app.use(`${BASE}/sessions`, sdlcRuntimeCredentialsRouter);
+  app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
   app.use(`${BASE}/gateways`, requireAuth, requireClawAdmin, gatewaysRouter);
   app.use(`${BASE}/agents`, requireAuth, agentsRouter);
   // Public Slack ingress; authenticates itself with the per-install HMAC secret.
