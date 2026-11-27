@@ -279,7 +279,6 @@ export class App {
     this.app.use('/api/integrations/slack-desk', slackDeskRoutes);
     this.app.use('/api/integrations/app-desk', appDeskRoutes);
     this.app.use('/api/integrations/social-media', socialMediaRoutes);
-    this.app.use('/api/integrations/telephony', authMiddleware.authenticate, telephonyRoutes);
     this.app.use('/api/integrations/slack-user', slackUserAuthRoutes);
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
     this.app.use('/api/notion-migration', notionMigrationRoutes);
@@ -473,6 +472,7 @@ export class App {
 
     // New chat schema routes
     this.app.use('/api/integrations/microsoft', microsoftDeskAuthRoutes); // Microsoft email channel OAuth (auth handled per-route)
+    this.app.use('/api/integrations/telephony', authMiddleware.authenticate, telephonyRoutes);
     this.app.use('/api/channels', authMiddleware.authenticate, channelRoutes);
     // Claw MCP route (user + app auth) — must be before /api/conversations
     this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
