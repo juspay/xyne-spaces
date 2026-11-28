@@ -122,7 +122,7 @@ export async function composeForStorage<T extends ComposeTemplate>(
   request: Omit<ComposeRequest<T>, 'current'>,
   options: { workspaceId: string },
 ): Promise<string> {
-  const result = await compose(request as ComposeRequest<T>, options);
+  const result = await composeSafe(request as ComposeRequest<T>, options);
   if (result.unchanged) throw new Error(`compose ${request.template.name}: no current value, yet unchanged`);
   return reveal(result.value);
 }

@@ -93,8 +93,44 @@ export const appsSlackChatUpdateBodySchema = z
   })
   .refine(hasContent, contentRequired);
 
-/** Slack's success answers carry more than `ok` (channel, ts, message…): only `ok` is pinned. */
-const slackOk = z.object({ ok: z.literal(true) });
+/**
+ * The reads' answers carry more than `ok` (channel, members, profile…): only `ok` is checked,
+ * and the rest goes out as the controller built it (a loose object, so nothing is removed).
+ * Typed as `{ ok: true }`, so any Slack answer type with `ok: true` fits.
+ */
+const slackOk: z.ZodType<{ ok: true }> = z.looseObject({ ok: z.literal(true) });
+
+/**
+ * chat.postMessage's answer. As Slack does, it echoes the bot's own `text` back: an
+ * `unreadableString()` field, which the controller hands back as it holds it (an
+ * UnreadableString) and the backend opens only as the answer goes out, re-encrypted for the
+ * caller when it is ciphertext.
+ */
+const slackChatPostMessageResponse = z.object({
+  ok: z.literal(true),
+  channel: z.string(),
+  ts: z.string(),
+  message: z.object({
+    type: z.literal('message'),
+    subtype: z.literal('bot_message'),
+    ts: z.string(),
+    bot_id: z.string(),
+    text: unreadableString(),
+    username: z.string().optional(),
+  }),
+});
+
+/** chat.postEphemeral's answer: `message_ts`, not `ts` (the value names no stored row). */
+const slackChatPostEphemeralResponse = z.object({ ok: z.literal(true), message_ts: z.string() });
+
+/** chat.update's answer: the bot's own `text` echoed back, as for chat.postMessage. */
+const slackChatUpdateResponse = z.object({
+  ok: z.literal(true),
+  channel: z.string(),
+  ts: z.string(),
+  text: unreadableString(),
+  message: z.object({ text: unreadableString(), user: z.string() }),
+});
 
 // ─── Slack-compatible reads (auth, conversations, users, usergroups) ──────────
 // Each method answers GET (arguments in the query) and POST (arguments in the body), as Slack
@@ -166,21 +202,21 @@ export const slack = route('/slack', {
     path: '/chat.postMessage',
     body: appsSlackChatPostMessageBodySchema,
     sourceToDerived: { text: slackChatTextFacts },
-    response: slackOk,
+    response: slackChatPostMessageResponse,
   },
   chatPostEphemeral: {
     method: 'POST',
     path: '/chat.postEphemeral',
     body: appsSlackChatPostEphemeralBodySchema,
     sourceToDerived: { text: slackChatTextFacts },
-    response: slackOk,
+    response: slackChatPostEphemeralResponse,
   },
   chatUpdate: {
     method: 'POST',
     path: '/chat.update',
     body: appsSlackChatUpdateBodySchema,
     sourceToDerived: { text: slackChatTextFacts },
-    response: slackOk,
+    response: slackChatUpdateResponse,
   },
   authTestGet: authTest.get,
   authTestPost: authTest.post,

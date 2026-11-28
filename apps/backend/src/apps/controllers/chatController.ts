@@ -6,7 +6,7 @@ import { repositories } from '@/database/repositories';
 import { SlackAttachment } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitTypes';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
-import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, conversationsSendClient, derivedNames, findSlackMentionIds, mergeSlackMentionIds, slackMessageContentTemplate, markdownContentTemplate, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, UnreadableString, type ExtractorName, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
+import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, mutatorContracts, findSlackMentionIds, mergeSlackMentionIds, slackMessageContentTemplate, markdownContentTemplate, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, UnreadableString, type ExtractorName, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
 import { ContractError } from '@/framework/api';
 import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
@@ -72,7 +72,7 @@ const ConversationAttachmentsQuerySchema = z.object({
 // The checked body. Plain or ciphertext: the typed route hands over its fields branded as
 // ciphertext (RouteBody), the internal postAsUser route plain ones; both are strings here.
 /** The facts the message insert side effects read from the content (as for conversations.send). */
-const MESSAGE_CONTENT_FACTS = (derivedNames(conversationsSendClient).content ?? []) as ExtractorName[];
+const MESSAGE_CONTENT_FACTS = (derivedNames(mutatorContracts['conversations.send']).content ?? []) as ExtractorName[];
 
 type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage> & { userId?: string };
 type AppsChatUpdateMessageBody = RouteBody<typeof api.apps.chat.updateMessage>;

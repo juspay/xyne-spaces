@@ -1,3 +1,4 @@
+import type { UnreadableString } from "@xyne/shared";
 import type {
 	SlackAttachment,
 	SlackBlock,
@@ -140,11 +141,22 @@ export interface SlackFileShareObject {
 	team_id?: string;
 }
 
+/**
+ * `message.text` (and chat.update's `text`) echo the bot's own text back, as Slack does: held as an
+ * UnreadableString, opened only as the answer goes out (the contract marks these fields).
+ */
 export interface SlackChatPostMessageResponse {
 	ok: true;
 	channel: string;
 	ts: string;
-	message: SlackMessageObject;
+	message: {
+		type: "message";
+		subtype: "bot_message";
+		ts: string;
+		bot_id: string;
+		text: UnreadableString;
+		username?: string;
+	};
 }
 
 /**
@@ -162,9 +174,9 @@ export interface SlackChatUpdateResponse {
 	ok: true;
 	channel: string;
 	ts: string;
-	text: string;
+	text: UnreadableString;
 	message: {
-		text: string;
+		text: UnreadableString;
 		user: string;
 	};
 }

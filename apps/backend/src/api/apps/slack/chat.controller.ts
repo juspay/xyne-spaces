@@ -1,4 +1,4 @@
-import { api, MessageType, collectAllSlackGroupIds, collectAllSlackUserIds, conversationsSendClient, derivedNames, findSlackMentionIds, findSlackMentionTokens, mergeSlackMentionIds, slackChatContentTemplate, type ExtractorName, type FieldFacts, type RouteBody, type UnreadableString } from '@xyne/shared';
+import { api, MessageType, collectAllSlackGroupIds, collectAllSlackUserIds, derivedNames, mutatorContracts, findSlackMentionIds, findSlackMentionTokens, mergeSlackMentionIds, slackChatContentTemplate, type ExtractorName, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/shared';
 import { config } from '@/config/env';
 import { findOrCreateConversation, updateConversation } from '@/apps/core/conversationUtils';
 import { deliverEphemeralMessage } from '@/apps/core/ephemeralDelivery';
@@ -25,8 +25,11 @@ import { transformPostEphemeralResponse, transformPostMessageResponse, transform
 
 const XYNE_MESSAGE_CONTENT_MAX_LENGTH = 10000;
 
+/** The echoed `text` when the bot sent none: an empty string, as before. */
+const NO_TEXT = UnreadableString.make("");
+
 /** The facts the message insert side effects read from the content (as for conversations.send). */
-const MESSAGE_CONTENT_FACTS = (derivedNames(conversationsSendClient).content ?? []) as ExtractorName[];
+const MESSAGE_CONTENT_FACTS = (derivedNames(mutatorContracts["conversations.send"]).content ?? []) as ExtractorName[];
 
 type SlackWriteInput<B> = {
 	body: B;
@@ -175,9 +178,9 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 		body.metadata,
 		{ version: 2, fields: { content: contentFacts } },
 	);
-	// `text` goes back as the bot sent it: an UnreadableString, written readable by the framework
-	// at the response (makeReadable), then re-encrypted for the caller if it is ciphertext.
-	return transformPostMessageResponse(result, channelId, (body.text ?? "") as unknown as string, appId, body.username);
+	// `text` goes back as the bot sent it: an UnreadableString, opened by the framework only as the
+	// answer goes out (the contract marks message.text), then re-encrypted for the caller.
+	return transformPostMessageResponse(result, channelId, body.text ?? NO_TEXT, appId, body.username);
 }
 
 /** POST /apps/slack/chat.postEphemeral */
@@ -252,5 +255,5 @@ export async function updateSlackMessage(input: SlackWriteInput<RouteBody<typeof
 	});
 
 	const result = await updateConversation(messageId, content);
-	return transformUpdateResponse(result, channelId, (body.text ?? "") as unknown as string, userId);
+	return transformUpdateResponse(result, channelId, body.text ?? NO_TEXT, userId);
 }

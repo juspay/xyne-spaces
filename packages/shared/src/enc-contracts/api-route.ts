@@ -113,6 +113,54 @@ function unreadableFieldsOf(body: unknown): string[] {
   return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
 }
 
+/** A field of an answer: object keys, and `[]` for every element of an array (`items`, `[]`, `text`). */
+export type ResponseFieldPath = readonly string[];
+
+const responsePaths = new WeakMap<object, ResponseFieldPath[]>();
+
+function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPath[]): void {
+  if (isUnreadableSchema(schema)) {
+    out.push(path);
+    return;
+  }
+  const def = (schema as { def?: { type?: string; innerType?: unknown; shape?: Record<string, unknown>; element?: unknown } } | undefined)?.def;
+  switch (def?.type) {
+    case 'optional':
+    case 'nullable':
+    case 'default':
+    case 'readonly':
+      collectUnreadable(def.innerType, path, out);
+      return;
+    case 'object':
+      for (const [key, field] of Object.entries(def.shape ?? {})) collectUnreadable(field, [...path, key], out);
+      return;
+    case 'array':
+      collectUnreadable(def.element, [...path, '[]'], out);
+      return;
+    default:
+      // Unions, records and the rest are not looked into: an UnreadableString there is not a
+      // listed field, so the backend refuses to send it.
+      return;
+  }
+}
+
+/**
+ * The answer's `unreadableString()` fields, at any depth (`message.text`, `items[].text`): the
+ * fields a controller hands back as an UnreadableString, which the backend opens only as the
+ * answer goes out (framework/unreadableResponse.ts). Looks through objects, arrays,
+ * `.optional()`, `.nullable()` and `.default()`.
+ */
+export function unreadableResponsePaths(contract: { response: unknown }): ResponseFieldPath[] {
+  const key = contract as object;
+  let paths = responsePaths.get(key);
+  if (!paths) {
+    paths = [];
+    collectUnreadable(contract.response, [], paths);
+    responsePaths.set(key, paths);
+  }
+  return paths;
+}
+
 /** Problems with a route spec; empty when it is fine. Shared by `defineRoute` and the tests. */
 export function routeSpecProblems(spec: { method: string; path: string; body?: unknown; sourceToDerived?: unknown }): string[] {
   const problems: string[] = [];

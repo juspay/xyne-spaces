@@ -7,8 +7,6 @@ import {
   isCiphertextValue,
   makeUnreadable,
   requestContractOf,
-  reveal,
-  UnreadableString,
   type AnyRouteContract,
   type RequestContract,
   type RouteContract,
@@ -32,6 +30,7 @@ import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProx
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { ROUTER_OPTIONS, registerContract } from './contractGate';
+import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 
 /**
  * A handler's (or an access check's) answer when it is not the success response: the status
@@ -339,15 +338,26 @@ function runAccess(checks: AccessChecks): RequestHandler {
 /**
  * The answer exactly as its contract describes it, in every environment: fields the contract does
  * not list are removed (a controller handing back a whole row sends only the contract's fields),
- * and a missing or wrong-type field is a server error, logged with the issues, not sent.
+ * and a missing or wrong-type field is a server error, logged with the issues, not sent. The
+ * fields the contract marks `unreadableString()` are opened here, and only those
+ * (unreadableResponse.ts): an UnreadableString anywhere else, or readable text in a marked field,
+ * is a server error too.
  */
 function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
-  const parsed = (contract.response as z.ZodType).safeParse(answer);
-  if (!parsed.success) {
-    logger.error('[api] answer does not match its contract; not sent', { route: contract.key, issues: parsed.error.issues });
+  try {
+    return openResponseFields(contract, answer, (opened) => {
+      const parsed = (contract.response as z.ZodType).safeParse(opened);
+      if (!parsed.success) {
+        logger.error('[api] answer does not match its contract; not sent', { route: contract.key, issues: parsed.error.issues });
+        throw new ContractError(500, { error: 'Internal server error', code: 'RESPONSE_CONTRACT_VIOLATION' });
+      }
+      return parsed.data;
+    });
+  } catch (error) {
+    if (!(error instanceof UnreadableResponseError)) throw error;
+    logger.error('[api] answer breaks its contract\'s encrypted fields; not sent', { route: contract.key, field: error.field, problem: error.problem });
     throw new ContractError(500, { error: 'Internal server error', code: 'RESPONSE_CONTRACT_VIOLATION' });
   }
-  return parsed.data;
 }
 
 /**
@@ -432,22 +442,6 @@ function encryptionSteps(
   return steps.length > 0 ? steps : [fieldsAndFacts];
 }
 
-/**
- * `value` with every UnreadableString in it (at any depth) as the value it holds: ciphertext,
- * or plaintext while nothing is encrypted. The response's write boundary, as tx.mutate is the
- * database's: a handler hands back what it holds (e.g. the bot's own `text`, echoed in a Slack
- * answer) without reading it, and ciphertext is re-encrypted for the caller after this
- * (transformResponse). Without it an UnreadableString would be sent as "<redacted>".
- */
-function makeReadable(value: unknown): unknown {
-  if (value instanceof UnreadableString) return reveal(value);
-  if (Array.isArray(value)) return value.map(makeReadable);
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, makeReadable(inner)]));
-  }
-  return value;
-}
-
 function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
   return async function respondMiddleware(req: Request, res: Response, next: NextFunction) {
     const { reply, state } = newReply(contract);
@@ -468,7 +462,7 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           userAgent: req.get('user-agent') },
         reply,
       );
-      const shaped = shapeAnswer(contract, makeReadable(result));
+      const shaped = shapeAnswer(contract, result);
       res.set(state.headers);
       res.status(state.status).json(shaped);
     } catch (error) {
@@ -575,7 +569,7 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
   return {
     status: state.status,
-    body: shapeAnswer(contract, makeReadable(result)),
+    body: shapeAnswer(contract, result),
     ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
   };
 }
