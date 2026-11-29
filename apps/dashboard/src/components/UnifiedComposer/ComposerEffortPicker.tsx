@@ -125,7 +125,7 @@ export function EffortSlider({
             aria-label='Reset effort to Auto'
             title='Reset to Auto'
             onClick={() => onChange(null)}
-            className='relative grid size-6 place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 before:absolute before:-inset-1.5 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/30'
+            className='relative grid size-6 place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 before:absolute before:-inset-1.5 hover:bg-secondary hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
             data-track-category='Composer'
             data-track-name='effort-reset'
           >
@@ -149,7 +149,7 @@ export function EffortSlider({
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           onKeyDown={onKeyDown}
-          className='relative h-6 cursor-pointer touch-none select-none rounded-full bg-secondary outline-none before:absolute before:-inset-y-2 before:inset-x-0 focus-visible:ring-2 focus-visible:ring-foreground/30'
+          className='relative h-6 cursor-pointer touch-none select-none rounded-full bg-secondary outline-hidden before:absolute before:-inset-y-2 before:inset-x-0 focus-visible:ring-2 focus-visible:ring-foreground/30'
         >
           {/* Fill: runs from the left end to the thumb's centre, plus the thumb's own radius. */}
           <div

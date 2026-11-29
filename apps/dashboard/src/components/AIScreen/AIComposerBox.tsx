@@ -365,7 +365,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
                       <div
                         key={delay}
                         // Grey here; the shared class is orange for the channel composer.
-                        className='voice-wave-bar !bg-muted-foreground'
+                        className='voice-wave-bar bg-muted-foreground!'
                         style={{ height: [9, 16, 12, 16, 9][i], animationDelay: `${delay}ms` }}
                       />
                     ))}
