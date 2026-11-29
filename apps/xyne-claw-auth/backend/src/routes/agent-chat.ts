@@ -7,7 +7,7 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
@@ -69,7 +69,7 @@ import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLa
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
-import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { authenticatedProviders, installedModels, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { localHarnessSessionRepository } from "../repositories/localHarnessSessionRepository.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { extractFollowUpSuggestionsFromInvocations } from "../lib/follow-up-suggestions.js";
@@ -1130,6 +1130,10 @@ interface LocalHarnessModelEntry {
   harness: string;
   deviceName: string;
   recommended: boolean;
+  /** The CLI's model this entry runs; absent on the entry that runs the CLI's own default. */
+  harnessModel?: string;
+  description?: string;
+  legacy?: boolean;
 }
 
 async function resolveHarnessModelEntries(
@@ -1164,9 +1168,24 @@ async function resolveHarnessModelEntries(
         deviceName,
         recommended: recommendedTarget?.provider === provider,
       });
+      for (const model of installedModels(device, provider)) {
+        entries.push({
+          id: `local-harness:${provider}:${model.id}`,
+          name: model.name,
+          provider: "local-harness",
+          harness: provider,
+          deviceName,
+          recommended: false,
+          harnessModel: model.id,
+          ...(model.description ? { description: model.description } : {}),
+          ...(model.legacy ? { legacy: true } : {}),
+        });
+      }
     }
   }
-  entries.sort((a, b) => Number(b.recommended) - Number(a.recommended));
+  // The recommended CLI first; the sort is stable, so each CLI's models stay after its default entry.
+  const first = recommendedTarget?.provider;
+  entries.sort((a, b) => Number(b.harness === first) - Number(a.harness === first));
   return entries;
 }
 
@@ -1444,9 +1463,10 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
-    const pinnedHarnessProvider = harnessPinned && typeof providerOverride?.model === "string"
-      ? providerOverride.model.replace(/^local-harness:/, "")
-      : undefined;
+    // `local-harness:<cli>` runs the CLI's own default; `local-harness:<cli>:<model>` names the model.
+    const harnessPin = harnessPinned ? parseLocalHarnessPin(providerOverride?.model) : null;
+    const pinnedHarnessProvider = harnessPin?.provider;
+    const pinnedHarnessModel = harnessPin?.model ?? null;
     const override = providerOverride?.provider && OVERRIDABLE.has(providerOverride.provider) ? providerOverride : undefined;
     if (providerOverride?.provider && !override && !harnessPinned) {
       res.status(400).json({ success: false, error: `Unknown provider override "${providerOverride.provider}"` });
@@ -2167,7 +2187,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         agentSlug: slug,
         agentName: agent.name,
         systemPrompt: withXyneChatSurfacePrimer(agent.systemPrompt),
-        model: pinnedModelForProvider(runAgentConfig, localTarget.provider),
+        model: (pinnedHarnessTarget && pinnedHarnessModel) || pinnedModelForProvider(runAgentConfig, localTarget.provider),
         task: localSandboxRequested ? forwardedTask : message.trim(),
         ...(uploadedAttachmentMeta.length ? { attachments: uploadedAttachmentMeta } : {}),
         context:

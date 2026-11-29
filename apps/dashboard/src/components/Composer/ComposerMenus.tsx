@@ -124,7 +124,9 @@ function MenuList({
 }
 
 const EmptyRow = ({ children }: { children: ReactNode }): ReactElement => (
-  <div className='px-3 py-6 text-center text-sm text-muted-foreground'>{children}</div>
+  <div data-menu-empty='' className='px-3 py-6 text-center text-sm text-muted-foreground'>
+    {children}
+  </div>
 );
 
 // ── @ — context picker ──────────────────────────────────────────────────────
@@ -217,15 +219,25 @@ export const MentionPicker = forwardRef<
   MenuProps & {
     /** It stays open across picks and spaces, so it says how to leave. */
     onDismiss: () => void;
+    /**
+     * For a host that keeps the picker mounted between opens (so its search survives):
+     * bump it on each open to start a new round — a fresh "added" count and the default tab.
+     */
+    round?: number;
+    /** Leave out the footer ("Pick as many as you need · Esc to finish" / "N added"). */
+    hideFooter?: boolean;
   }
->(function MentionPicker({ query, pickedRefs, onPick, onDismiss }, ref): ReactElement {
+>(function MentionPicker(
+  { query, pickedRefs, onPick, onDismiss, round, hideFooter = false },
+  ref,
+): ReactElement {
   const context = useAuthContextValues();
   const currentUserID = context.userID ?? '';
   const allChannels = useChannelCorpus();
   const unreadCounts = useAllUnreadCount();
   const allUsers = useUsers();
-  // Mounted per open picker, so this counts what this round of picking added
-  // (a row picked again in the same round comes back off the count).
+  // Counts what this round of picking added (a row picked again in the same round
+  // comes back off the count). A round is one mount, or one `round` for a kept picker.
   const [addedKeys, setAddedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const added = addedKeys.size;
   const addPick = (pick: PickedContext): void => {
@@ -271,14 +283,18 @@ export const MentionPicker = forwardRef<
     };
   }, []);
 
-  // Before the first paint, so the menu never flashes the All view first.
-  useLayoutEffect(() => {
-    setActiveTab(DEFAULT_TAB);
-  }, [setActiveTab]);
   /** A tab the user picked is never changed under them. */
   const tabChosenRef = useRef(false);
   // The apps tab sits beside the search hook's `activeTab` rather than in it.
   const [appsOpen, setAppsOpen] = useState(false);
+  // Before the first paint, so the menu never flashes the All view first. A kept
+  // picker's new round starts the same way.
+  useLayoutEffect(() => {
+    setActiveTab(DEFAULT_TAB);
+    setAppsOpen(false);
+    tabChosenRef.current = false;
+    setAddedKeys(new Set());
+  }, [setActiveTab, round]);
   const currentTab: PickerTab = appsOpen ? APPS_TAB : activeTab;
   const chooseTab = (tab: PickerTab): void => {
     tabChosenRef.current = true;
@@ -472,7 +488,10 @@ export const MentionPicker = forwardRef<
     total > 0 ? null : appsOpen && apps.isError ? (
       <EmptyRow>Could not load apps</EmptyRow>
     ) : (appsOpen ? apps.isLoading : isSearching) ? (
-      <div className='flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground'>
+      <div
+        data-menu-empty=''
+        className='flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground'
+      >
         <Loader2 className='h-4 w-4 animate-spin' aria-hidden />
         Searching…
       </div>
@@ -503,7 +522,7 @@ export const MentionPicker = forwardRef<
     );
 
   // It stays open for more picks, so it keeps count and says how to finish.
-  const footer = (
+  const footer = hideFooter ? null : (
     <div className='flex shrink-0 items-center justify-between gap-2 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground'>
       {added > 0 ? (
         <span

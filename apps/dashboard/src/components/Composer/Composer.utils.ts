@@ -52,6 +52,24 @@ export function composerKeyAction(state: ComposerKeyState): ComposerKeyAction {
   return null;
 }
 
+/** Pasted text longer than this becomes an attached file instead of a wall of text. */
+export const LARGE_PASTE_THRESHOLD = 11_500;
+
+/** A paste too long for the message, as a .txt (or .json, when it parses) file; null otherwise. */
+export function largePasteFile(text: string): File | null {
+  if (text.length <= LARGE_PASTE_THRESHOLD) return null;
+  let isJson = false;
+  try {
+    JSON.parse(text);
+    isJson = true;
+  } catch {
+    isJson = false;
+  }
+  const type = isJson ? 'application/json' : 'text/plain';
+  const name = `pasted-text-${Date.now()}.${isJson ? 'json' : 'txt'}`;
+  return new File([text], name, { type });
+}
+
 // ── Picked context ──────────────────────────────────────────────────────────
 
 export const refKey = (ref: ContextRef): string => `${ref.kind}:${ref.id}`;

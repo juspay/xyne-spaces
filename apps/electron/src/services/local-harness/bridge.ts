@@ -458,6 +458,10 @@ export class LocalHarnessBridge {
     this.polling = true;
 
     await this.refreshInstallations();
+    // Report the fresh scan (CLI versions, model lists) without waiting for a rescan.
+    await this.syncInstallations().catch((err) => {
+      log.warn('[LocalHarness] installation sync at poll start failed:', err);
+    });
     log.info(
       `[LocalHarness] poll loop started with ${this.installations.length} installation(s), connected: ` +
         `[${this.installations.filter(i => i.enabled).map(i => i.provider).join(',')}]`,

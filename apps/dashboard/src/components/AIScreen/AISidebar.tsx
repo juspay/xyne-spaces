@@ -451,6 +451,7 @@ function SessionHistory({
                       conversation={session}
                       title={<SessionTitle title={session.title} />}
                       ringClassName={isActive ? 'ring-sidebar-accent' : 'ring-sidebar'}
+                      hideMeta
                     />
                   </button>
                 )}

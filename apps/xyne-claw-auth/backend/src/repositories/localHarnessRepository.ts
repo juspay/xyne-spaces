@@ -39,6 +39,30 @@ export function authenticatedProviders(device: Pick<LocalHarnessDevice, "install
   });
 }
 
+/** The models a device reported for one CLI (empty for older desktop apps). */
+export function installedModels(
+  device: Pick<LocalHarnessDevice, "installations">,
+  provider: string,
+): Array<{ id: string; name: string; description?: string; legacy?: boolean }> {
+  const installations = Array.isArray(device.installations) ? device.installations : [];
+  const entry = installations.find(
+    (i) => !!i && typeof i === "object" && !Array.isArray(i) && (i as Record<string, unknown>)["provider"] === provider,
+  ) as Record<string, unknown> | undefined;
+  const models = entry?.["models"];
+  if (!Array.isArray(models)) return [];
+  return models.flatMap((m) => {
+    if (!m || typeof m !== "object") return [];
+    const r = m as Record<string, unknown>;
+    if (typeof r["id"] !== "string" || typeof r["name"] !== "string") return [];
+    return [{
+      id: r["id"],
+      name: r["name"],
+      ...(typeof r["description"] === "string" ? { description: r["description"] } : {}),
+      ...(r["legacy"] === true ? { legacy: true } : {}),
+    }];
+  });
+}
+
 function runConversationId(run: Pick<LocalHarnessRun, "envelope">): string | null {
   const envelope = run.envelope as unknown as { conversationId?: unknown } | null;
   const id = envelope && typeof envelope === "object" ? (envelope as { conversationId?: unknown }).conversationId : null;

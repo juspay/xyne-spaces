@@ -17,6 +17,8 @@ interface AvatarProps {
   rounded?: boolean;
   showActiveStatus?: boolean;
   className?: string;
+  /** Initial and colour to draw when there is no user behind this avatar (e.g. an agent without a bot user). */
+  name?: string;
 }
 
 // Only dimension classes
@@ -181,6 +183,7 @@ const Avatar = ({
   rounded = false,
   showActiveStatus = true,
   className,
+  name,
 }: AvatarProps): ReactElement => {
   const { user: currentUser } = useAuth();
   const targetUserId = userId !== undefined ? (userId ?? '') : (currentUser?.id ?? '');
@@ -190,7 +193,7 @@ const Avatar = ({
   const { status: presenceStatus } = useUserPresence(targetUserId);
 
   const initials =
-    user?.name
+    (user?.name ?? name)
       ?.split(' ')
       .map(n => n[0])
       .join('')
@@ -203,7 +206,7 @@ const Avatar = ({
   const sizeClass = sizeClasses[size];
   const textSizeClass = textSizeClasses[size];
 
-  const colorClass = getAvatarColorClassNames(targetUserId);
+  const colorClass = getAvatarColorClassNames(user ? targetUserId : (name ?? targetUserId));
 
   const handleImageError = (): void => {
     setImageError(true);

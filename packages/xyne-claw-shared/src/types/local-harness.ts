@@ -28,6 +28,59 @@ export interface LocalHarnessInstallation {
    * `authenticatedProviders`).
    */
   enabled?: boolean;
+  /**
+   * Models this CLI can run for the signed-in account, read from the CLI's own
+   * model cache on the device (Claude Code's model catalog, Codex's models
+   * cache). Absent from older desktop apps — callers fall back to the CLI's default.
+   */
+  models?: LocalHarnessModel[];
+}
+
+/** One model a local CLI offers, as the CLI itself names it. */
+export interface LocalHarnessModel {
+  /** What the CLI takes as `--model`. */
+  id: string;
+  name: string;
+  description?: string;
+  /** Older model the CLI still accepts; listed after the current ones. */
+  legacy?: boolean;
+}
+
+/** Most models a single installation may report (keeps the device row small). */
+export const LOCAL_HARNESS_MAX_MODELS = 50;
+
+/** `--model` ids are short, printable and never contain whitespace or quotes. */
+const LOCAL_HARNESS_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+
+function isLocalHarnessModel(v: unknown): v is LocalHarnessModel {
+  if (!v || typeof v !== "object") return false;
+  const m = v as Record<string, unknown>;
+  return (
+    typeof m["id"] === "string" &&
+    LOCAL_HARNESS_MODEL_ID.test(m["id"]) &&
+    typeof m["name"] === "string" &&
+    m["name"].length > 0 &&
+    m["name"].length <= 120 &&
+    (m["description"] === undefined || (typeof m["description"] === "string" && m["description"].length <= 300)) &&
+    (m["legacy"] === undefined || typeof m["legacy"] === "boolean")
+  );
+}
+
+/**
+ * A model pick that targets a local CLI: `local-harness:<provider>` (the CLI's own
+ * default) or `local-harness:<provider>:<model>`. Null for anything else.
+ */
+export function parseLocalHarnessPin(
+  pin: unknown,
+): { provider: LocalHarnessProvider; model: string | null } | null {
+  if (typeof pin !== "string" || !pin.startsWith("local-harness:")) return null;
+  const rest = pin.slice("local-harness:".length);
+  const sep = rest.indexOf(":");
+  const provider = sep === -1 ? rest : rest.slice(0, sep);
+  if (!isLocalHarnessProvider(provider)) return null;
+  const model = sep === -1 ? null : rest.slice(sep + 1);
+  if (model !== null && !LOCAL_HARNESS_MODEL_ID.test(model)) return null;
+  return { provider, model };
 }
 
 /** Device-token authed installation refresh (per-harness connect/disconnect). */
@@ -229,7 +282,11 @@ function isInstallationArray(v: unknown): v is LocalHarnessInstallation[] {
       typeof inst["binaryPath"] === "string" &&
       typeof inst["version"] === "string" &&
       typeof inst["authenticated"] === "boolean" &&
-      (inst["enabled"] === undefined || typeof inst["enabled"] === "boolean")
+      (inst["enabled"] === undefined || typeof inst["enabled"] === "boolean") &&
+      (inst["models"] === undefined ||
+        (Array.isArray(inst["models"]) &&
+          inst["models"].length <= LOCAL_HARNESS_MAX_MODELS &&
+          inst["models"].every(isLocalHarnessModel)))
     );
   });
 }
