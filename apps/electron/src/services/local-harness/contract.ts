@@ -15,7 +15,18 @@ export interface LocalHarnessInstallation {
   // Whether the user connected THIS harness on THIS device. Each harness pairs
   // independently, so Claude Code can be on while Codex CLI stays off.
   enabled?: boolean;
+  // Models the CLI offers the signed-in account, read from its own model cache.
+  models?: LocalHarnessModel[];
 }
+
+export interface LocalHarnessModel {
+  id: string;
+  name: string;
+  description?: string;
+  legacy?: boolean;
+}
+
+export const LOCAL_HARNESS_MAX_MODELS = 50;
 
 export interface LocalHarnessDeviceRegistration {
   protocolVersion: number;

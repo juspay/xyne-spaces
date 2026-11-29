@@ -15,7 +15,7 @@ import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
 import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
-import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { buildAgentHandoff, conversationPath, handoffMessagesFrom } from "../lib/multi-agent-chat.js";
 import { isDirectChatConversation } from "../lib/conversation-kind.js";
@@ -1741,9 +1741,10 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
     } else if (CONFIG.localHarnessEnabled && localSandboxRequested) {
       log.info(`[run-stream] local sandbox requested for conv=${convId}: command=/${sandboxCommand}`);
     }
-    const pinnedHarnessProvider = harnessPinned && typeof pinnedOverride?.model === "string"
-      ? pinnedOverride.model.replace(/^local-harness:/, "")
-      : undefined;
+    // `local-harness:<cli>` runs the CLI's own default; `local-harness:<cli>:<model>` names the model.
+    const harnessPin = harnessPinned ? parseLocalHarnessPin(pinnedOverride?.model) : null;
+    const pinnedHarnessProvider = harnessPin?.provider;
+    const pinnedHarnessModel = harnessPin?.model ?? null;
     const pinnedHarnessTarget = harnessEligible && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch((harnessErr: unknown) => {
           log.warn("[run-stream] pinned local-harness resolution failed:", errMsg(harnessErr));
@@ -1823,7 +1824,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
         agentSlug: slug,
         agentName: agentRow.name,
         systemPrompt: agentRow.systemPrompt,
-        model: pinnedModelForProvider(agentRow.config, localTarget.provider),
+        model: (pinnedHarnessTarget && pinnedHarnessModel) || pinnedModelForProvider(agentRow.config, localTarget.provider),
         task: effectiveTask,
         context: localSandboxContext,
         ...(localSandbox ? { localSandbox } : {}),

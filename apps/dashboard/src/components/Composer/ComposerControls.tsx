@@ -520,6 +520,7 @@ export function PlusMenu({
   returnFocus,
   side = 'top',
   disabled,
+  trigger,
 }: {
   plus: ComposerPlusControl;
   /** The "Collections ›" row and its submenu. */
@@ -532,6 +533,8 @@ export function PlusMenu({
   /** Which way the menu opens from its button. */
   side?: 'top' | 'bottom';
   disabled?: boolean;
+  /** A host's own "+" button (it must forward its ref and props); the AI composer's by default. */
+  trigger?: ReactElement;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
@@ -560,19 +563,21 @@ export function PlusMenu({
       }}
     >
       <Menu.Trigger asChild disabled={disabled}>
-        <button
-          type='button'
-          aria-label='Add to message'
-          title='Add to message'
-          className={cn(
-            'inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
-            'data-[state=open]:bg-secondary data-[state=open]:text-foreground',
-          )}
-          data-track-category='XyneAI'
-          data-track-name='OPEN_PLUS_MENU'
-        >
-          <Plus className='size-[18px]' aria-hidden strokeWidth={1.75} />
-        </button>
+        {trigger ?? (
+          <button
+            type='button'
+            aria-label='Add to message'
+            title='Add to message'
+            className={cn(
+              'inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
+              'data-[state=open]:bg-secondary data-[state=open]:text-foreground',
+            )}
+            data-track-category='XyneAI'
+            data-track-name='OPEN_PLUS_MENU'
+          >
+            <Plus className='size-[18px]' aria-hidden strokeWidth={1.75} />
+          </button>
+        )}
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content

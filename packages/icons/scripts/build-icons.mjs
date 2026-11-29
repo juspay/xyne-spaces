@@ -230,7 +230,11 @@ function main() {
     `export { ICON_META, ICON_SECTIONS } from "./meta.js";\n` +
     `export type { IconMeta } from "./meta.js";\n` +
     `export type { IconNode, IconVariants, PikaStyle, PikaIconProps } from "./types.js";\n` +
-    `export { PIKA_STYLES } from "./types.js";\n`;
+    `export { PIKA_STYLES } from "./types.js";\n` +
+    `export * from "./custom/index.js";\n` +
+    `export * from "./brands/index.js";\n` +
+    `export { createBrandIcon } from "./createBrandIcon.js";\n` +
+    `export type { BrandIconProps } from "./createBrandIcon.js";\n`;
   writeFileSync(join(ROOT, "src", "index.ts"), barrel);
   writeMeta(comps);
 
