@@ -2,13 +2,28 @@ const verify = jest.fn();
 const findByExternalId = jest.fn();
 const findActiveByCallId = jest.fn();
 const recorderKey = jest.fn();
+const isCallEncrypted = jest.fn();
+const findById = jest.fn();
+const findByEgressId = jest.fn();
+const sealRecordingStorageKey = jest.fn();
+const callRecording = { segmentEncryption: true };
 
 jest.mock('livekit-server-sdk', () => ({ TokenVerifier: jest.fn(() => ({ verify })) }));
-jest.mock('@/config/env', () => ({ config: { livekit: { apiKey: 'key', apiSecret: 'secret' } } }));
-jest.mock('@/database/repositories', () => ({
-  repositories: { calls: { findByExternalId }, callRecordings: { findActiveByCallId } },
+jest.mock('@/config/env', () => ({
+  config: { livekit: { apiKey: 'key', apiSecret: 'secret' }, callRecording },
 }));
-jest.mock('@/services/callEncryptionService', () => ({ callEncryptionService: { recorderKey } }));
+jest.mock('@/database/repositories', () => ({
+  repositories: {
+    calls: { findByExternalId, findById },
+    callRecordings: { findActiveByCallId, findByEgressId },
+  },
+}));
+jest.mock('@/services/callEncryptionService', () => ({
+  callEncryptionService: { recorderKey, isCallEncrypted },
+}));
+jest.mock('@/services/encryption', () => ({
+  getEncryptionProvider: () => ({ sealRecordingStorageKey }),
+}));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
@@ -17,6 +32,28 @@ import type { Request, Response } from 'express';
 import { recordingTemplateController } from './recordingTemplateController';
 
 const call = { id: 'call-1', externalId: 'room-1' };
+
+function respondTo(
+  handler: (req: Request, res: Response) => Promise<void>,
+  body: unknown
+): Promise<{ status: number; json: unknown }> {
+  return new Promise((resolve) => {
+    const out = { status: 200, json: undefined as unknown };
+    const res = {
+      set: () => res,
+      status: (code: number) => {
+        out.status = code;
+        return res;
+      },
+      json: (value: unknown) => {
+        out.json = value;
+        resolve(out);
+        return res;
+      },
+    } as unknown as Response;
+    void handler({ body } as Request, res);
+  });
+}
 
 function respond(
   body: unknown
@@ -86,5 +123,59 @@ describe('recording template call key', () => {
   it('rejects a request without a token', async () => {
     expect((await respond({})).status).toBe(400);
     expect(verify).not.toHaveBeenCalled();
+  });
+});
+
+describe('egress storage key (Xyne egress fork)', () => {
+  const egress = (body: Record<string, unknown> = {}) =>
+    respondTo(recordingTemplateController.egressStorageKey, {
+      token: 'egress-token',
+      egressId: 'EG_1',
+      keyVersion: 1,
+      ...body,
+    });
+
+  beforeEach(() => {
+    callRecording.segmentEncryption = true;
+    verify.mockResolvedValue({ sub: 'EG_1', video: { room: 'room-1', recorder: true } });
+    findByEgressId.mockResolvedValue({ id: 'rec-1', callId: 'call-1' });
+    findById.mockResolvedValue({ ...call, workspaceId: 'ws-1' });
+    isCallEncrypted.mockReturnValue(true);
+    sealRecordingStorageKey.mockResolvedValue({ wrappedKey: 'w', grant: 'g', keyVersion: 2 });
+  });
+
+  it("hands an encrypted call's egress the recording client's grant", async () => {
+    const res = await egress();
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ encrypt: true, recordingId: 'rec-1', grant: 'g', keyVersion: 2 });
+    expect(sealRecordingStorageKey).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      recordingId: 'rec-1',
+      proxyClient: { role: 'recording', version: 1 },
+    });
+  });
+
+  it('says not to encrypt an unencrypted call, or when segment encryption is off', async () => {
+    isCallEncrypted.mockReturnValueOnce(false);
+    expect((await egress()).json).toEqual({ encrypt: false });
+    callRecording.segmentEncryption = false;
+    expect((await egress()).json).toEqual({ encrypt: false });
+    expect(sealRecordingStorageKey).not.toHaveBeenCalled();
+  });
+
+  it('refuses a token that is not this egress, or for another room', async () => {
+    verify.mockResolvedValueOnce({ sub: 'EG_other', video: { room: 'room-1', recorder: true } });
+    expect((await egress()).status).toBe(403);
+    verify.mockResolvedValueOnce({ sub: 'EG_1', video: { room: 'room-1' } });
+    expect((await egress()).status).toBe(403);
+    verify.mockResolvedValueOnce({ sub: 'EG_1', video: { room: 'room-2', recorder: true } });
+    expect((await egress()).status).toBe(403);
+    expect(sealRecordingStorageKey).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 until the egress id is stored (egress retries), and 400 without a key version', async () => {
+    findByEgressId.mockResolvedValueOnce(null);
+    expect((await egress()).status).toBe(404);
+    expect((await egress({ keyVersion: undefined })).status).toBe(400);
   });
 });

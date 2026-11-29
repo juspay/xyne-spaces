@@ -81,6 +81,24 @@ export type StorageObjectKey = {
   wrappedKey: string;
 };
 
+/**
+ * A call recording's storage key for one of its two pinned clients: the recorder (egress),
+ * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
+ * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
+ */
+export type RecordingStorageKey = {
+  wrappedKey: string;
+  grant: string;
+  keyVersion: number;
+};
+
+export type SealRecordingStorageKeyInput = {
+  workspaceId: string;
+  recordingId: string;
+  /** `recording` creates the recording's key on its first request; `stitch` only reads it. */
+  proxyClient: { role: 'recording' | 'stitch'; version: number };
+};
+
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
@@ -275,6 +293,12 @@ export interface EncryptionProvider {
    * belong to the workspace.
    */
   sealYSweetDocKey(input: SealYSweetDocKeyInput): Promise<YSweetDocKey>;
+  /**
+   * A call recording's storage key for its recorder or stitch worker: one key per recording
+   * under the workspace's storage key, created by the recorder's first request. The backend
+   * relaying `grant` can read neither the key nor the recording.
+   */
+  sealRecordingStorageKey(input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey>;
   /**
    * Chunks of a file into its workspace storage container: plaintext chunks (server-side
    * files), or the caller's transit container chunks (`sourceHeader`), which the encryption
