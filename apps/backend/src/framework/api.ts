@@ -1,4 +1,4 @@
-import express, { type Application, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { z } from 'zod';
 import {
@@ -7,6 +7,7 @@ import {
   isCiphertextValue,
   makeUnreadable,
   requestContractOf,
+  routeAllowsCookie,
   type AnyRouteContract,
   type RequestContract,
   type RouteContract,
@@ -23,26 +24,80 @@ import { authMiddleware } from '@/middleware/auth';
 import { encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { encryptResponseBodyMiddleware } from '@/middleware/decryptionMiddleware';
-import { errorHandler } from '@/middleware/errorHandler';
+import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { ROUTER_OPTIONS, registerContract } from './contractGate';
+import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
+
+/**
+ * A cookie an answer sets or clears, with Express's cookie options. Only the cookies the route's
+ * contract lists (`cookies`) may be set or cleared; any other is refused when the answer is sent.
+ */
+export type CookieOp =
+  | { readonly set: string; readonly value: string; readonly options: CookieOptions }
+  | { readonly clear: string; readonly options?: CookieOptions };
 
 /**
  * A handler's (or an access check's) answer when it is not the success response: the status
  * and the JSON body, sent as they are. Thrown instead of writing to `res`, which they never get.
  */
 export class ContractError extends Error {
+  /**
+   * `error` is the message, or a structured one where the API has always answered that way (a
+   * zod `flatten()` of the field errors, for example); an API that has always answered only a
+   * `message` keeps doing so. `cookies` are set or cleared with the error (a failed refresh
+   * clears the login cookies), as are the cookies the controller set on its reply before.
+   */
   constructor(
     readonly status: number,
-    readonly body: { error: string; code?: string } & Record<string, unknown>,
+    readonly body: ({ error: string | Record<string, unknown> } | { message: string }) & { code?: string } & Record<string, unknown>,
+    readonly cookies?: readonly CookieOp[],
+    /** Headers sent with this refusal only (e.g. `Retry-After` on a 429). */
+    readonly headers?: Record<string, string>,
   ) {
-    super(body.error);
+    super(typeof body.error === 'string' ? body.error : body.error !== undefined ? JSON.stringify(body.error) : String(body.message));
     this.name = 'ContractError';
+  }
+}
+
+/**
+ * An answer that sends the browser elsewhere (OAuth and login flows): `return redirect(url)`.
+ * Only for a contract with `redirect: true`, and only to an allowed target (redirectTargets.ts).
+ * Cookies go on the reply (`reply.cookie(...)`).
+ */
+export class Redirect {
+  constructor(
+    readonly url: string,
+    readonly status: number,
+  ) {}
+}
+export const redirect = (url: string, options: { status?: 301 | 302 | 303 | 307 | 308 } = {}): Redirect => new Redirect(url, options.status ?? 302);
+
+/** An answer that is an HTML page: `return html(markup)`. Only for a contract with `html: true`. */
+export class Html {
+  constructor(
+    readonly markup: string,
+    readonly status: number,
+  ) {}
+}
+export const html = (markup: string, options: { status?: number } = {}): Html => new Html(markup, options.status ?? 200);
+
+/** Sets and clears the answer's cookies; refuses (throws) a cookie the contract does not list. */
+function applyCookies(res: Response, contract: AnyRouteContract, cookies: readonly CookieOp[]): void {
+  for (const op of cookies) {
+    const name = 'set' in op ? op.set : op.clear;
+    if (!routeAllowsCookie(contract, name)) {
+      throw new Error(`[api] ${contract.key} may not set or clear cookie "${name}": add it to the contract's cookies`);
+    }
+  }
+  for (const op of cookies) {
+    if ('set' in op) res.cookie(op.set, op.value, op.options);
+    else res.clearCookie(op.clear, op.options);
   }
 }
 
@@ -86,6 +141,10 @@ export type CheckInput<C> = {
   route: { method: string; path: string };
   /** The request headers (read only): device and app-version headers a few routes record. */
   headers: Readonly<IncomingHttpHeaders>;
+  /** The request cookies (read only, cookie-parser): the pending-login cookie of the invitation routes. */
+  cookies: Readonly<Record<string, string | undefined>>;
+  /** The request's protocol (`http` / `https`, Express's req.protocol): the URL helpers' fallback behind the forwarded one. */
+  protocol: string;
 };
 
 /**
@@ -121,23 +180,38 @@ type HasEncryptedFields<C> =
   C extends RouteContract<any, any, any, any, any, any, infer F> ? (F extends SourceToDerived ? true : false) : false;
 
 /**
+ * What cookie helpers write to: `res` itself on an untyped route, a typed route's `reply`. The two
+ * calls of Express's Response the helpers use.
+ */
+export type CookieWriter = {
+  cookie(name: string, value: string, options?: CookieOptions): unknown;
+  clearCookie(name: string, options?: CookieOptions): unknown;
+};
+
+/**
  * What a controller may set on its answer, at runtime, as Express's `res` does: the success
- * status (default 200) and response headers. Refusals are thrown ContractErrors, not set here.
+ * status (default 200), response headers, and cookies (only those the contract lists). Refusals
+ * are thrown ContractErrors, not set here.
  *
  *   reply.status(201);                               // created
  *   reply.header('Cache-Control', 'private, no-cache');
+ *   reply.cookie('xyne_session', token, options);    // a login (the contract lists the cookie)
  */
-export type Reply = {
+export type Reply = CookieWriter & {
   /** The success status: a 2xx (default 200). */
   status(code: number): Reply;
   /** A response header, sent with the answer: the success, or a ContractError thrown after it. */
   header(name: string, value: string): Reply;
+  /** Sets a cookie with the answer (the success, a redirect, a page, or a ContractError thrown after it). */
+  cookie(name: string, value: string, options?: CookieOptions): Reply;
+  /** Clears a cookie with the answer, as `cookie` sets one. */
+  clearCookie(name: string, options?: CookieOptions): Reply;
 };
 
-type ReplyState = { status: number; headers: Record<string, string> };
+type ReplyState = { status: number; headers: Record<string, string>; cookies: CookieOp[] };
 
 function newReply(contract: AnyRouteContract): { reply: Reply; state: ReplyState } {
-  const state: ReplyState = { status: 200, headers: {} };
+  const state: ReplyState = { status: 200, headers: {}, cookies: [] };
   const reply: Reply = {
     status(code) {
       if (!Number.isInteger(code) || code < 200 || code > 299) {
@@ -149,12 +223,29 @@ function newReply(contract: AnyRouteContract): { reply: Reply; state: ReplyState
     header(name, value) {
       state.headers[name] = value;
       return reply;
+    },
+    cookie(name, value, options = {}) {
+      state.cookies.push({ set: name, value, options });
+      return reply;
+    },
+    clearCookie(name, options) {
+      state.cookies.push(options ? { clear: name, options } : { clear: name });
+      return reply;
     } };
   return { reply, state };
 }
 
+/**
+ * What a controller may answer: the contract's JSON, and, only when the contract says so, a
+ * `redirect(...)` or an `html(...)` page.
+ */
+export type RouteAnswer<C> =
+  | RouteResponse<C>
+  | (C extends { readonly redirect: true } ? Redirect : never)
+  | (C extends { readonly html: true } ? Html : never);
+
 /** A route's controller: the checked input and the reply in, the answer out (or a thrown ContractError). */
-export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>, reply: Reply) => Promise<RouteResponse<C>>;
+export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>, reply: Reply) => Promise<RouteAnswer<C>>;
 
 /**
  * A controller's own steps, when it has any: access checks (they run in this order, after the
@@ -166,6 +257,12 @@ export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>
  */
 export type ControllerOptions<C, A extends AccessChecks> = {
   checks?: A;
+  /**
+   * Whether the route is mounted at all, decided once at startup (a deployment setting: the SDK's
+   * SSO when the SDK is on, the test login only in tests). When false it is not mounted, so it
+   * answers as an unknown address.
+   */
+  enabled?: () => boolean;
   /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
   upload?: RequestHandler;
   invalidRequest?: () => ContractError;
@@ -314,7 +411,9 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     user: req.user,
     app: appCaller(req),
     route: { method: req.method, path: req.originalUrl.split('?')[0] },
-    headers: req.headers };
+    headers: req.headers,
+    cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
+    protocol: req.protocol };
 }
 
 function runAccess(checks: AccessChecks): RequestHandler {
@@ -462,18 +561,53 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           userAgent: req.get('user-agent') },
         reply,
       );
-      const shaped = shapeAnswer(contract, result);
-      res.set(state.headers);
-      res.status(state.status).json(shaped);
+      sendAnswer(req, res, contract, result, state);
     } catch (error) {
       if (error instanceof ContractError) {
-        res.set(state.headers);
+        try {
+          // What the controller set before refusing (a failed refresh clears the login cookies).
+          applyCookies(res, contract, [...state.cookies, ...(error.cookies ?? [])]);
+        } catch (cookieError) {
+          next(cookieError);
+          return;
+        }
+        res.set({ ...state.headers, ...(error.headers ?? {}) });
         res.status(error.status).json(error.body);
         return;
       }
       next(error);
     }
   };
+}
+
+/**
+ * Sends a controller's answer: a redirect (to an allowed target), an HTML page, or the JSON shaped
+ * by its contract, each with the reply's headers and cookies. A redirect or a page the contract
+ * does not allow, an unlisted cookie or a disallowed target is a server error (thrown), never sent.
+ */
+function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): void {
+  if (result instanceof Redirect) {
+    if (!contract.redirect) throw new Error(`[api] ${contract.key} answered a redirect, but its contract does not allow redirects`);
+    if (!isAllowedRedirect(result.url, req)) {
+      logger.error('[api] redirect to a target that is not allowed; not sent', { route: contract.key, target: result.url.split('?')[0] });
+      throw new Error(`[api] ${contract.key} redirected to a target that is not allowed`);
+    }
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    res.redirect(result.status, result.url);
+    return;
+  }
+  if (result instanceof Html) {
+    if (!contract.html) throw new Error(`[api] ${contract.key} answered an HTML page, but its contract does not allow HTML`);
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    res.status(result.status).type('html').send(result.markup);
+    return;
+  }
+  const shaped = shapeAnswer(contract, result);
+  applyCookies(res, contract, state.cookies);
+  res.set(state.headers);
+  res.status(state.status).json(shaped);
 }
 
 /**
@@ -518,11 +652,35 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks)] : []),
     ...encryptionSteps(contract, encryption, auth),
     respond(contract, impl),
-    // Last: an error any step passes on (anything not a ContractError) gets the app's error
-    // answer here, in the route itself, so a typed request never reaches anything app.ts adds.
-    errorHandler as unknown as RequestHandler,
+    // Last: an error any step passes on (anything not a ContractError) is answered here, in the
+    // route itself, so a typed request never reaches anything app.ts adds.
+    typedRouteErrors as unknown as RequestHandler,
   ];
   return { contract, handlers, impl } as unknown as MountedRoute<C>;
+}
+
+/**
+ * The answer to an error a typed route did not decide (anything not a ContractError). A
+ * deliberate client error keeps the app's answer (errorHandler): an AppError, or a body-parser
+ * error that is safe to show (bad JSON, a body over the limit). Anything else is logged in full
+ * and answers a fixed message, in the app's error shape: an exception's own text (a database
+ * error, an internal check) never reaches the client.
+ */
+function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextFunction): void {
+  const status = (err as { status?: unknown; statusCode?: unknown } | null)?.status ?? (err as { statusCode?: unknown } | null)?.statusCode;
+  const clientError =
+    err instanceof AppError ||
+    ((err as { expose?: unknown } | null)?.expose === true && typeof status === 'number' && status < 500);
+  if (clientError) {
+    errorHandler(err as Error, req, res, next);
+    return;
+  }
+  logger.error('[api] unexpected error in a typed route', {
+    route: req.apiContract?.key,
+    error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : err,
+  });
+  if (res.headersSent) return;
+  res.status(500).json({ success: false, error: 'Internal server error', timestamp: new Date().toISOString() });
 }
 
 /** Every mounted route's setup, with its routers' defaults merged in (access checks included), for callTyped. */
@@ -563,10 +721,16 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
     app: appCaller(req),
     route: { method: req.method, path: req.originalUrl.split('?')[0] },
     headers: req.headers,
+    cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
+    protocol: req.protocol,
   };
   const access = impl.checks ? await runChecks(impl.checks, input) : {};
   const { reply, state } = newReply(contract);
   const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
+  // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
+  if (result instanceof Redirect || result instanceof Html || state.cookies.length > 0) {
+    throw new Error(`[api] ${contract.key} answered a redirect, a page or cookies; callTyped serves JSON answers only`);
+  }
   return {
     status: state.status,
     body: shapeAnswer(contract, result),
@@ -620,6 +784,8 @@ export function controller(contract: AnyRouteContract, optionsOrFn: unknown, may
 export type GroupDefaults = {
   checks?: AccessChecks;
   invalidRequest?: () => ContractError;
+  /** Whether the group's routes are mounted at all, decided once at startup (see ControllerOptions.enabled). */
+  enabled?: () => boolean;
 };
 
 declare const groupBrand: unique symbol;
@@ -692,7 +858,10 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
   let entries = node as Record<string, unknown>;
   let defaults = inherited;
   while (isGroupNode(entries)) {
-    defaults = mergeDefaults(defaults, (entries as unknown as RouteGroupNode<RouteTable>).defaults, where);
+    const groupDefaults = (entries as unknown as RouteGroupNode<RouteTable>).defaults;
+    // Off for this deployment: not mounted, so its routes answer as unknown addresses.
+    if (groupDefaults.enabled && !groupDefaults.enabled()) return;
+    defaults = mergeDefaults(defaults, groupDefaults, where);
     entries = (entries as unknown as RouteGroupNode<RouteTable>).tree as unknown as Record<string, unknown>;
   }
   for (const [name, contractOrTable] of Object.entries(table)) {
@@ -708,6 +877,8 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
     }
     const routeAuth = apiAuth.of(contract);
     if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in the API's auth map (packages/shared/src/api/index.ts)`);
+    const enabled = (entry.options as { enabled?: () => boolean }).enabled;
+    if (enabled && !enabled()) continue;
     mount(build(contract, implOf(entry, routeAuth, defaults)));
   }
 }

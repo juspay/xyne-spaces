@@ -8,8 +8,17 @@ const mockConfig = {
   cors: { origin: '*' },
   internal: { transitProxyIngressEnabled: false },
   enc: { apiClientEncryptionEnabled: false, enableDbEncryption: false },
+  frontendUrl: 'https://app.example.com',
+  slackFrontendUrl: '',
+  allowedRedirectOrigins: '',
 };
 jest.mock('@/config/env', () => ({ config: mockConfig }));
+// The redirect check's URL helpers: this request's frontend and backend, no trusted domains.
+jest.mock('@/utils/publicUrls', () => ({
+  getFrontendUrl: () => 'https://app.example.com',
+  getBackendUrl: () => 'https://api.example.com',
+  isTrustedOriginalHostname: () => false,
+}));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
 jest.mock('@/middleware/auth', () => ({
   authMiddleware: {
@@ -92,7 +101,7 @@ jest.mock('@/middleware/encryptedRoute', () => ({
   ],
 }));
 
-import { controller, ContractError, implement, mountApi, mountRoute, mountTypedRoutes, type AccessCheck } from '../api';
+import { controller, ContractError, group, html, implement, mountApi, mountRoute, mountTypedRoutes, redirect, type AccessCheck } from '../api';
 import { createApp } from '../createApp';
 import { contractGate, findContract } from '../contractGate';
 
@@ -230,6 +239,47 @@ mountRoute(
   ),
   'slack-app',
 );
+
+/** Cookies: only the contract's, a trailing `*` matching a prefix. */
+const withCookie = defineRoute({
+  method: 'POST',
+  path: '/test/cookie',
+  body: z.object({ name: z.string() }),
+  response: z.object({ ok: z.boolean() }),
+  cookies: ['xyne_session', 'xyne_ws_*'],
+});
+mountRoute(
+  controller(withCookie, async ({ body }, reply) => {
+    reply.cookie(body.name, 'v', { httpOnly: true });
+    return { ok: true };
+  }),
+  'public',
+);
+
+/** A refusal with its own headers and cookies, and a body that has only a `message`. */
+const refusing = defineRoute({ method: 'POST', path: '/test/refusing', response: z.object({}), cookies: ['xyne_session'] });
+mountRoute(
+  controller(refusing, async (_input, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    throw new ContractError(429, { message: 'Too many attempts' }, [{ clear: 'xyne_session' }], { 'Retry-After': '30' });
+  }),
+  'public',
+);
+
+/** Redirects: only for a contract that allows them, and only to an allowed target. */
+const redirecting = defineRoute({ method: 'GET', path: '/test/redirect', query: z.object({ to: z.string() }), response: z.object({}), redirect: true });
+mountRoute(controller(redirecting, async ({ query }) => redirect(query.to)), 'public');
+const notRedirecting = defineRoute({ method: 'GET', path: '/test/not-redirecting', response: z.object({}) });
+mountRoute(controller(notRedirecting, async () => redirect('/settings') as never), 'public');
+
+/** An HTML page, for a contract that allows it. */
+const page = defineRoute({ method: 'GET', path: '/test/page', response: z.object({}), html: true });
+mountRoute(controller(page, async () => html('<p>done</p>')), 'public');
+
+/** A group turned off for this deployment: not mounted. */
+const offGroup = { off: defineRoute({ method: 'GET', path: '/test/off', response: z.object({}) }) } as const;
+const offController = controller(offGroup.off, async () => ({}));
+mountApi(implement(offGroup, group({ enabled: () => false }, { off: offController }) as never));
 
 beforeEach(() => {
   encryptionRuns.length = 0;
@@ -422,6 +472,58 @@ describe('with the ingress transit proxy deployed', () => {
   });
 });
 
+describe('cookies, redirects and pages', () => {
+  it('sets a cookie the contract lists (a trailing * matches a prefix)', async () => {
+    const app = makeApp();
+    const session = await request(app).post('/api/test/cookie').send({ name: 'xyne_session' });
+    expect(session.status).toBe(200);
+    expect(String(session.headers['set-cookie'])).toContain('xyne_session=v');
+    const workspace = await request(app).post('/api/test/cookie').send({ name: 'xyne_ws_abc_token' });
+    expect(String(workspace.headers['set-cookie'])).toContain('xyne_ws_abc_token=v');
+  });
+
+  it('refuses a cookie the contract does not list, as a server error, without setting it', async () => {
+    const res = await request(makeApp()).post('/api/test/cookie').send({ name: 'other' });
+    expect(res.status).toBe(500);
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('sends a refusal with its headers and cookies, and a message-only body as it is', async () => {
+    const res = await request(makeApp()).post('/api/test/refusing').send({});
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual({ message: 'Too many attempts' });
+    expect(res.headers['retry-after']).toBe('30');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(String(res.headers['set-cookie'])).toContain('xyne_session=;');
+  });
+
+  it('redirects to a path on this site or this site\'s frontend, and refuses any other target', async () => {
+    const app = makeApp();
+    const path = await request(app).get('/api/test/redirect?to=/settings');
+    expect(path.status).toBe(302);
+    expect(path.headers.location).toBe('/settings');
+    const frontend = await request(app).get('/api/test/redirect?to=https://app.example.com/done');
+    expect(frontend.headers.location).toBe('https://app.example.com/done');
+    expect((await request(app).get('/api/test/redirect?to=https://evil.example.org/')).status).toBe(500);
+    expect((await request(app).get('/api/test/redirect?to=//evil.example.org/')).status).toBe(500);
+  });
+
+  it('refuses a redirect from a contract that does not allow one', async () => {
+    expect((await request(makeApp()).get('/api/test/not-redirecting')).status).toBe(500);
+  });
+
+  it('sends an HTML page for a contract that allows it', async () => {
+    const res = await request(makeApp()).get('/api/test/page');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.text).toBe('<p>done</p>');
+  });
+
+  it('does not mount a group that is off', () => {
+    expect(findContract('GET', '/api/test/off')).toBeUndefined();
+  });
+});
+
 describe('reply: status and headers, decided by the controller', () => {
   it('answers 200 by default and the status the controller set, with its headers', async () => {
     const app = makeApp();
@@ -491,15 +593,21 @@ describe('typed routes depend on nothing app.ts adds', () => {
     expect(res.headers['x-test-app-ts']).toBe('1');
   });
 
-  it('an unexpected error gets the error answer inside the route', async () => {
+  it('an unexpected error gets a generic answer inside the route, never its own text', async () => {
     const res = await request(makeApp()).get('/api/test/boom');
     expect(res.status).toBe(500);
+    expect(res.body).toMatchObject({ success: false, error: 'Internal server error' });
+    expect(JSON.stringify(res.body)).not.toContain('boom');
     expect(res.headers['x-test-app-ts']).toBeUndefined();
   });
 });
 
 // Type-level checks (tsc --noEmit): the routes file places every route's own controller.
 function typeChecks() {
+  // @ts-expect-error a contract without `redirect: true` cannot answer a redirect
+  controller(echo, async () => redirect('/settings'));
+  // @ts-expect-error a contract without `html: true` cannot answer a page
+  controller(echo, async () => html('<p></p>'));
   // @ts-expect-error `fail` is missing
   implement(appGroup, { post: appPost });
   // @ts-expect-error made for `post`, placed as `fail`

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { api, UnreadableString, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeContracts, routeSpecProblems, runComposeTemplate, sourceFieldNames, unreadableString } from '../dist/enc-contracts/index.js';
+import { api, UnreadableString, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeAllowsCookie, routeContracts, routeSpecProblems, runComposeTemplate, sourceFieldNames, unreadableString } from '../dist/enc-contracts/index.js';
 import { applySlackMentions, findSlackMentionIds, mergeSlackMentionIds } from '../dist/slack/mentions.js';
+import { collectShortcodeNames } from '../dist/utils/customEmoji.js';
 
-const SLACK_TEXT_FACTS = ['slackMentionUserIds', 'slackMentionGroupIds', 'slackMentionChannels'];
+const SLACK_MENTION_FACTS = ['slackMentionUserIds', 'slackMentionGroupIds', 'slackMentionChannels'];
+// The bot routes' Slack-format text: its mentions (looked up by the backend), and its custom emoji names.
+const SLACK_TEXT_FACTS = [...SLACK_MENTION_FACTS, 'emojiShortcodes'];
 
 // defineRoute does not throw (a bad spec must not stop the backend from starting): this is
 // where a bad contract is caught.
@@ -56,12 +59,12 @@ test('apps chat routes: the encrypted fields are fields of the body, as the mani
   ]);
 });
 
-test('apps postEphemeral: markdownText encrypted, nothing derived, fields as its manifest rule lists them', () => {
+test('apps postEphemeral: markdownText encrypted, only its emoji names derived, fields as its manifest rule lists them', () => {
   const route = api.apps.chat.postEphemeral;
   assert.equal(route.key, 'POST /apps/chat/postEphemeral');
   assert.deepEqual(sourceFieldNames(requestContractOf(route)), ['markdownText', 'text']);
-  assert.deepEqual(derivedNames(requestContractOf(route)), { markdownText: [], text: SLACK_TEXT_FACTS });
-  // Must equal the fields of the private rule (enc_contract_entries, POST /apps/chat/postEphemeral, revision 2).
+  assert.deepEqual(derivedNames(requestContractOf(route)), { markdownText: ['emojiShortcodes'], text: SLACK_TEXT_FACTS });
+  // Must equal the fields of the private rule (enc_contract_entries, POST /apps/chat/postEphemeral, revision 1, apps manifest v3).
   assert.deepEqual(Object.keys(requestContractOf(route).schema.shape).sort(), [
     'attachments', 'channelId', 'channelName', 'contentFormat', 'conversationId', 'flow', 'markdownText', 'messageDelivery', 'metadata', 'text', 'uploadedFiles', 'user',
   ]);
@@ -166,17 +169,21 @@ test('applySlackMentions: Xyne spans for found targets, names for unknown ones, 
   );
 });
 
-test('compose slackMessageContent: mentions applied, then Block Kit to HTML', () => {
-  const html = runComposeTemplate('slackMessageContent', {
+/** botMessageContent's inputs a test does not care about. */
+const BOT_BASE = { blocks: null, mrkdwn: null, handles: {}, idMaps: { users: {}, groups: {} }, screenId: 's1', emojis: [] };
+
+test('compose botMessageContent (apps style): mentions applied, then Block Kit to HTML', () => {
+  const html = runComposeTemplate('botMessageContent', {
+    ...BOT_BASE,
+    style: 'apps',
     text: 'hi <@U1> *bold*',
     attachments: [{ text: 'cc <@U1>' }],
-    blocks: null,
     mentions: { users: { U1: { id: 'u_1', name: 'Ada' } }, groups: {}, channels: {} },
   });
   assert.match(html, /^hi <span data-mention data-mention-type="user" data-user-id="u_1" data-username="Ada">@Ada<\/span> <strong class="slack_bold">bold<\/strong>/);
   // In the attachment the span uses single quotes (stringified JSON), then is rendered.
   assert.ok(html.includes("data-user-id='u_1'") || html.includes('data-user-id="u_1"'));
-  assert.throws(() => runComposeTemplate('slackMessageContent', { text: 'x' }), 'missing inputs are refused');
+  assert.throws(() => runComposeTemplate('botMessageContent', { text: 'x' }), 'missing inputs are refused');
 });
 
 test('Slack chat.postMessage / postEphemeral / update: text encrypted, fields as the manifest rules list them', () => {
@@ -187,7 +194,7 @@ test('Slack chat.postMessage / postEphemeral / update: text encrypted, fields as
   assert.deepEqual(keys(chatUpdate), ['attachments', 'blocks', 'channel', 'text', 'ts']);
   for (const route of [chatPostMessage, chatPostEphemeral, chatUpdate]) {
     assert.deepEqual(sourceFieldNames(requestContractOf(route)), ['text']);
-    assert.deepEqual(derivedNames(requestContractOf(route)).text, [...SLACK_TEXT_FACTS, 'rawLength']);
+    assert.deepEqual(derivedNames(requestContractOf(route)).text, [...SLACK_MENTION_FACTS, 'rawLength', 'emojiShortcodes']);
   }
 });
 
@@ -217,24 +224,24 @@ test('handle tokens: found, rewritten by the backend\'s decisions; ids inside Sl
   assert.ok(ids.users.includes('U1') && ids.users.includes('U9'), JSON.stringify(ids));
 });
 
-test('compose slackChatContent: plain text (mrkdwn false), HTML, flow card, handles first', () => {
+test('compose botMessageContent (slack style): plain text (mrkdwn false), HTML, flow card, handles first', () => {
   const none = { users: {}, groups: {}, channels: {} };
-  const base = { attachments: null, blocks: null, handles: {}, mentions: none, idMaps: { users: {}, groups: {} }, screenId: 's1' };
+  const base = { ...BOT_BASE, style: 'slack', attachments: null, mentions: none };
   const mentions = { users: { cuid1: { id: 'cuid1', name: 'Harry' } }, groups: {}, channels: {} };
 
   assert.equal(
-    runComposeTemplate('slackChatContent', { ...base, text: '*hi* <@harry.s>', mrkdwn: false, handles: { 'harry.s': '<@cuid1>' }, mentions }),
+    runComposeTemplate('botMessageContent', { ...base, text: '*hi* <@harry.s>', mrkdwn: false, handles: { 'harry.s': '<@cuid1>' }, mentions }),
     '*hi* <span data-mention data-mention-type="user" data-user-id="cuid1" data-username="Harry">@Harry</span>',
   );
-  assert.match(runComposeTemplate('slackChatContent', { ...base, text: '*hi*', mrkdwn: true }), /<strong class="slack_bold">hi<\/strong>/);
-  const card = runComposeTemplate('slackChatContent', {
+  assert.match(runComposeTemplate('botMessageContent', { ...base, text: '*hi*', mrkdwn: true }), /<strong class="slack_bold">hi<\/strong>/);
+  const card = runComposeTemplate('botMessageContent', {
     ...base,
     text: 'fallback',
     mrkdwn: true,
     blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'in a block' } }],
   });
   assert.match(card, /^<div data-flow-json="\{&quot;version&quot;:&quot;2.0&quot;,&quot;screenId&quot;:&quot;s1&quot;/);
-  assert.equal(runComposeTemplate('slackChatContent', { ...base, text: null, mrkdwn: true }), '');
+  assert.equal(runComposeTemplate('botMessageContent', { ...base, text: null, mrkdwn: true }), '');
 });
 
 // A route with a :param must not be registered before a literal route it could capture
@@ -326,14 +333,14 @@ test('API table: no route has an open (z.unknown()) response unless it is a list
 test('one body schema: unreadableString() fields are the encrypted ones, facts must name exactly them', () => {
   const body = z.object({ channelId: z.string(), text: unreadableString().optional(), note: unreadableString().optional() });
   const response = z.object({});
-  assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, facts: { text: {}, note: {} } }), []);
-  assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, facts: { text: {} } }), [
-    'encrypted fields without a facts entry: note',
+  assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {}, note: {} } }), []);
+  assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {} } }), [
+    'encrypted fields without a sourceToDerived entry: note',
   ]);
-  assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, facts: { text: {}, note: {}, channelId: {} } }), [
-    'facts for fields that are not unreadableString() in the body: channelId',
+  assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {}, note: {}, channelId: {} } }), [
+    'sourceToDerived for fields that are not unreadableString() in the body: channelId',
   ]);
-  const route = defineRoute({ method: 'POST', path: '/x', body, response, facts: { text: { userIds: derive.userIds }, note: {} } });
+  const route = defineRoute({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: { userIds: derive.userIds }, note: {} } });
   const request = requestContractOf(route);
   assert.deepEqual(request.unreadableFields, ['text', 'note']);
   assert.deepEqual(derivedNames(request), { text: ['userIds'], note: [] });
@@ -369,4 +376,50 @@ test('the API table is a tree of routers: paths compose from the folders', () =>
   assert.equal(api.messages.reactions.bulk.key, 'POST /messages/reactions/bulk');
   assert.equal(api.organizations.list.key, 'GET /organizations');
   assert.equal(routeContracts(api).length, 141);
+});
+
+test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', () => {
+  const emojis = [{ name: 'party', id: 'e1' }];
+  const none = { users: {}, groups: {}, channels: {} };
+  const html = runComposeTemplate('botMessageContent', { ...BOT_BASE, style: 'slack', text: '  done :party: :other:  ', attachments: null, mrkdwn: false, mentions: none, emojis });
+  assert.equal(html, 'done <img src="/api/emojis/e1/stream" alt=":party:" title="party" data-emoji="true" data-emoji-id="e1" class="inline-emoji"> :other:');
+  const card = runComposeTemplate('botMessageContent', {
+    ...BOT_BASE,
+    style: 'slack',
+    text: ':party:',
+    attachments: null,
+    mrkdwn: true,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: ':party:' } }],
+    mentions: none,
+    emojis,
+  });
+  assert.ok(!card.includes('<img'), 'a flow card is left as it is');
+  const md = runComposeTemplate('markdownContent', { markdown: ' **hi** :party: ', emojis });
+  assert.ok(md.startsWith('**hi** <img src="/api/emojis/e1/stream"'), md);
+});
+
+test('emojiShortcodes (collectShortcodeNames): the shortcode names in the text, each once, not inside markup', () => {
+  assert.deepEqual(collectShortcodeNames('ship it :party: :party: and :rocket_2:'), ['party', 'rocket_2']);
+  assert.deepEqual(collectShortcodeNames('<span title=":smile:">x</span>'), []);
+});
+
+test('cookies: a route may set only the cookies it lists, a trailing * matching a prefix', () => {
+  const route = defineRoute({ method: 'POST', path: '/login', response: z.object({}), cookies: ['xyne_session', 'xyne_ws_*'] });
+  assert.ok(routeAllowsCookie(route, 'xyne_session'));
+  assert.ok(routeAllowsCookie(route, 'xyne_ws_abc_token'));
+  assert.ok(!routeAllowsCookie(route, 'xyne_sessionx'));
+  assert.ok(!routeAllowsCookie(defineRoute({ method: 'GET', path: '/x', response: z.object({}) }), 'xyne_session'));
+  assert.deepEqual(routeSpecProblems({ method: 'GET', path: '/x', cookies: ['ok_name', 'bad name', 'a*b'] }), [
+    'cookie bad name must be a cookie name, with at most one trailing * for a prefix',
+    'cookie a*b must be a cookie name, with at most one trailing * for a prefix',
+  ]);
+  assert.equal(route.redirect, false);
+  assert.equal(defineRoute({ method: 'GET', path: '/cb', response: z.object({}), redirect: true }).redirect, true);
+});
+
+test('defineAuth: a whole area cannot be public, only a route', () => {
+  const table = { area: { one: defineRoute({ method: 'GET', path: '/one', response: z.object({}) }) } };
+  assert.throws(() => defineAuth(table, { area: 'public' }), /whole of "area" public/);
+  assert.equal(defineAuth(table, { area: { one: 'public' } }).of(table.area.one), 'public');
+  assert.equal(defineAuth(table, { area: 'session' }).of(table.area.one), 'session');
 });

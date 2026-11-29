@@ -10,7 +10,7 @@ export { isMutatorName, mutatorContracts } from './mutator-contracts.js';
 export type { MutatorName } from './mutator-contracts.js';
 export { replyToConversationClient } from './contracts/conversations.js';
 export type { ReplyToConversationRequest } from './contracts/conversations.js';
-export { ROUTE_METHODS, defineAuth, defineRoute, defineRouter, requestContractOf, route, routeContracts, routeSpecProblems, unreadableResponsePaths } from './api-route.js';
+export { ROUTE_METHODS, defineAuth, defineRoute, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths } from './api-route.js';
 export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteResponse, RouteTable, UnreadableKeys } from './api-route.js';
 export { api, auth } from '../api/index.js';
 

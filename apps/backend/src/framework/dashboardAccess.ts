@@ -1,6 +1,7 @@
 import { AccessType, OrgRole, WorkspaceRole } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
+import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { aclService } from '@/services/aclService';
 import { ContractError, type AccessCheck } from './api';
@@ -98,5 +99,60 @@ export function analyticsWorkspace(): AccessCheck<void> {
         timestamp: new Date().toISOString(),
       });
     }
+  };
+}
+
+/**
+ * `authMiddleware.requireAdmin`, as it is: the logged-in user's `role` must be exactly 'admin'
+ * (lowercase). Copied unchanged for the route that used it (POST /zero/fallback-config). Workspace
+ * roles are uppercase (ADMIN / OWNER), so check who can pass before relying on it.
+ */
+export function legacyRequireAdmin(): AccessCheck<void> {
+  return async ({ user }) => {
+    if (!user) {
+      throw new ContractError(401, { error: 'Authentication required', message: 'Please authenticate to access this resource' });
+    }
+    if ((user.role as string) !== 'admin') {
+      throw new ContractError(403, { error: 'Admin access required', message: 'This endpoint requires admin privileges' });
+    }
+  };
+}
+
+/**
+ * Organization creation is turned on for this deployment (`requireOrgCreationEnabled`): 403
+ * otherwise. Typed routes check access after the login, so a caller without one gets 401 first.
+ */
+export function orgCreationEnabled(): AccessCheck<void> {
+  return async () => {
+    if (!config.enableOrgCreation) throw new ContractError(403, { error: 'Organization creation is disabled' });
+  };
+}
+
+/**
+ * An organization or workspace admin or owner, or anyone granted `requiredAccess` on the resource,
+ * as `authorizePrivilegedOrResource` (commit analysis: RELEASE-MANAGER).
+ */
+export function privilegedOrResource(resourceName: string, requiredAccess: AccessType): AccessCheck<void> {
+  return async ({ user }) => {
+    if (!user) {
+      throw new ContractError(401, { error: 'Authentication required', message: 'Please authenticate to access this resource' });
+    }
+    const isPrivileged =
+      user.orgRole === OrgRole.OWNER ||
+      user.orgRole === OrgRole.ADMIN ||
+      user.role === WorkspaceRole.OWNER ||
+      user.role === WorkspaceRole.ADMIN;
+    if (isPrivileged) return;
+    try {
+      const resource = await prisma.resource.findUnique({ where: { name: resourceName } });
+      if (resource && (await repositories.resourceAccess.hasAccess(user.id, resource.id, requiredAccess))) return;
+    } catch (error) {
+      logger.error('Authorization error:', error);
+      throw new ContractError(500, { error: 'Internal Server Error', message: 'An error occurred during authorization' });
+    }
+    throw new ContractError(403, {
+      error: 'Admin or owner access required',
+      message: 'This endpoint requires administrator or owner privileges',
+    });
   };
 }

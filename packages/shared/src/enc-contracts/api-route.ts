@@ -48,6 +48,19 @@ export interface RouteContract<
   readonly response: Res;
   /** Per encrypted (`unreadableString()`) body field, the facts derived from it; undefined when none is encrypted. */
   readonly sourceToDerived: F;
+  /**
+   * The route may answer by redirecting the browser (OAuth and login flows): its controller
+   * returns `redirect(url)`. The backend checks every target (framework/redirectTargets.ts).
+   */
+  readonly redirect: boolean;
+  /** The route may answer with an HTML page: its controller returns `html(markup)`. */
+  readonly html: boolean;
+  /**
+   * The cookies the route may set or clear, by name; a trailing `*` matches a prefix (the
+   * per-workspace login cookie). Any other cookie is refused, so a review sees every route that
+   * touches a cookie.
+   */
+  readonly cookies: readonly string[];
   readonly [routeBrand]: true;
 }
 
@@ -81,6 +94,8 @@ type RouteSpec<
   Body extends z.ZodType | undefined,
   Res extends z.ZodType,
   F,
+  R extends boolean = false,
+  H extends boolean = false,
 > = {
   method: M;
   /** The path under the router's prefix: `/info`, or `''` for the router's own address. */
@@ -88,7 +103,14 @@ type RouteSpec<
   params?: Params;
   query?: Query;
   body?: Body;
+  /** The JSON answer. A route that may also redirect or send HTML still states its JSON answers here. */
   response: Res;
+  /** The route may answer by redirecting the browser (`redirect(url)` in its controller). */
+  redirect?: R;
+  /** The route may answer with an HTML page (`html(markup)` in its controller). */
+  html?: H;
+  /** The cookies the route may set or clear, by name; a trailing `*` matches a prefix. */
+  cookies?: readonly string[];
 } & FactsSpec<Body, F>;
 
 /**
@@ -162,7 +184,7 @@ export function unreadableResponsePaths(contract: { response: unknown }): Respon
 }
 
 /** Problems with a route spec; empty when it is fine. Shared by `defineRoute` and the tests. */
-export function routeSpecProblems(spec: { method: string; path: string; body?: unknown; sourceToDerived?: unknown }): string[] {
+export function routeSpecProblems(spec: { method: string; path: string; body?: unknown; sourceToDerived?: unknown; cookies?: readonly string[] }): string[] {
   const problems: string[] = [];
   if (!(ROUTE_METHODS as readonly string[]).includes(spec.method)) {
     problems.push(`method ${spec.method} is not one of ${ROUTE_METHODS.join(', ')}`);
@@ -177,7 +199,15 @@ export function routeSpecProblems(spec: { method: string; path: string; body?: u
   if (withoutFacts.length > 0) problems.push(`encrypted fields without a sourceToDerived entry: ${withoutFacts.join(', ')}`);
   const notEncrypted = factKeys.filter((field) => !encrypted.includes(field));
   if (notEncrypted.length > 0) problems.push(`sourceToDerived for fields that are not unreadableString() in the body: ${notEncrypted.join(', ')}`);
+  for (const name of spec.cookies ?? []) {
+    if (!/^[A-Za-z0-9_-]+\*?$/.test(name)) problems.push(`cookie ${name} must be a cookie name, with at most one trailing * for a prefix`);
+  }
   return problems;
+}
+
+/** Whether `name` is one of the route's cookies (`spec.cookies`; a trailing `*` matches a prefix). */
+export function routeAllowsCookie(contract: { cookies?: readonly string[] }, name: string): boolean {
+  return (contract.cookies ?? []).some((allowed) => (allowed.endsWith('*') ? name.startsWith(allowed.slice(0, -1)) : name === allowed));
 }
 
 /**
@@ -200,7 +230,11 @@ export function defineRoute<
   Query extends z.ZodType | undefined = undefined,
   Body extends z.ZodType | undefined = undefined,
   const F extends FactsFor<Body> | undefined = undefined,
->(spec: RouteSpec<M, P, Params, Query, Body, Res, F>): RouteContract<M, P, Params, Query, Body, Res, F> {
+  const R extends boolean = false,
+  const H extends boolean = false,
+>(
+  spec: RouteSpec<M, P, Params, Query, Body, Res, F, R, H>,
+): RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H } {
   // No throw here: a bad spec must not stop the backend from starting. The package's tests run
   // routeSpecProblems over every contract in the API table.
   return {
@@ -213,7 +247,10 @@ export function defineRoute<
     body: spec.body as Body,
     response: spec.response,
     sourceToDerived: spec.sourceToDerived as F,
-  } as RouteContract<M, P, Params, Query, Body, Res, F>;
+    redirect: (spec.redirect ?? false) as R,
+    html: (spec.html ?? false) as H,
+    cookies: spec.cookies ?? [],
+  } as RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H };
 }
 
 // ─── Routers: a prefix over a table of routes and routers ───────────────────────
@@ -224,7 +261,7 @@ export type RouteTable = { readonly [name: string]: AnyRouteContract | RouteTabl
 /** `T` with `Pre` in front of every path (and key) in it, at any depth. */
 export type Prefixed<Pre extends string, T> = {
   readonly [K in keyof T]: T[K] extends RouteContract<infer M, infer P, infer Pa, infer Q, infer B, infer R, infer F>
-    ? RouteContract<M, `${Pre}${P}`, Pa, Q, B, R, F>
+    ? RouteContract<M, `${Pre}${P}`, Pa, Q, B, R, F> & Pick<T[K], 'redirect' | 'html'>
     : Prefixed<Pre, T[K]>;
 };
 
@@ -263,6 +300,9 @@ type InlineSpec = {
   readonly query?: z.ZodType;
   readonly body?: z.ZodType;
   readonly sourceToDerived?: unknown;
+  readonly redirect?: boolean;
+  readonly html?: boolean;
+  readonly cookies?: readonly string[];
 };
 
 /** What a `route()` table holds, by name: contracts (inline, or built by a helper) and nested routes. */
@@ -272,7 +312,10 @@ type SpecSchema<S, K extends string> = S extends { readonly [P in K]: infer V } 
 
 /** The contract an inline spec makes, with its exact types (as `defineRoute` makes it). */
 type ContractOf<S> = S extends { readonly method: infer M extends RouteMethod; readonly path: infer P extends string; readonly response: infer R extends z.ZodType }
-  ? RouteContract<M, P, SpecSchema<S, 'params'>, SpecSchema<S, 'query'>, SpecSchema<S, 'body'>, R, S extends { readonly sourceToDerived: infer F extends SourceToDerived } ? F : undefined>
+  ? RouteContract<M, P, SpecSchema<S, 'params'>, SpecSchema<S, 'query'>, SpecSchema<S, 'body'>, R, S extends { readonly sourceToDerived: infer F extends SourceToDerived } ? F : undefined> & {
+      readonly redirect: S extends { readonly redirect: true } ? true : false;
+      readonly html: S extends { readonly html: true } ? true : false;
+    }
   : never;
 
 /** A table's entries as contracts: inline specs built, built contracts and nested routes as they are. */
@@ -340,6 +383,10 @@ export function defineAuth<const T extends RouteTable>(api: T, map: AuthMap<T>):
         const authFor = (typeof own === 'string' ? own : undefined) ?? inherited;
         if (authFor) byContract.set(value, authFor as RouteAuth);
       } else if (value && typeof value === 'object') {
+        if (own === 'public') {
+          // The type says so too (AuthMap); this holds when a cast hides it.
+          throw new Error(`[api] the auth map makes the whole of "${name}" public: mark each public route with 'public' instead`);
+        }
         walk(value, own, typeof own === 'string' ? (own as RouteAuth) : inherited);
       }
     }
