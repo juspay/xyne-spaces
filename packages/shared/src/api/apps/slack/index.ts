@@ -57,13 +57,14 @@ const contentRequired = { message: 'Either text, blocks, or attachments is requi
 /**
  * The facts asked of Slack-format `text`: every Slack id it mentions (also inside a serialised
  * Slack message JSON), looked up by the backend so the encryption service can build the conten
- * (compose slackChatContent), and its length for the `msg_too_long` check.
+ * (compose botMessageContent), and its length for the `msg_too_long` check.
  */
 const slackChatTextFacts = {
   slackMentionUserIds: derive.slackMentionUserIds,
   slackMentionGroupIds: derive.slackMentionGroupIds,
   slackMentionChannels: derive.slackMentionChannels,
   rawLength: derive.rawLength,
+  emojiShortcodes: derive.emojiShortcodes,
 } as const;
 
 // `channel` is optional in the bodies: a missing one gets channel_not_found from the channel check.

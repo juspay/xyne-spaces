@@ -40,6 +40,7 @@ export const EXTRACTORS = [
   'slackMentionUserIds',
   'slackMentionGroupIds',
   'slackMentionChannels',
+  'emojiShortcodes',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -130,13 +131,19 @@ export interface ExtractorOutput {
   /**
    * Slack-format text (bots on the Slack-compatible or native Xyne Apps API): the Slack user ids
    * it mentions, `<@U…>`, each once (findSlackMentionIds). The backend looks them up and the
-   * compose template slackMessageContent turns them into Xyne mention spans.
+   * compose template botMessageContent turns them into Xyne mention spans.
    */
   slackMentionUserIds: string[];
   /** Slack-format text: the Slack user group ids it mentions, `<!subteam^S…>`, each once. */
   slackMentionGroupIds: string[];
   /** Slack-format text: the channels it mentions, `<#C…|name>`, each once, with the link's name if any. */
   slackMentionChannels: { id: string; name?: string }[];
+  /**
+   * Custom emoji shortcode names (`:party:` → `party`) in the text, each once, outside markup
+   * (collectShortcodeNames). The backend looks them up and the bot message templates turn them
+   * into inline images, as conversationService does for plaintext.
+   */
+  emojiShortcodes: string[];
 }
 
 /**
@@ -210,6 +217,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionUserIds: z.array(z.string()).optional(),
   slackMentionGroupIds: z.array(z.string()).optional(),
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
+  emojiShortcodes: z.array(z.string()).optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

@@ -1,35 +1,28 @@
-import { api, MessageType, collectAllSlackGroupIds, collectAllSlackUserIds, derivedNames, mutatorContracts, findSlackMentionIds, findSlackMentionTokens, mergeSlackMentionIds, slackChatContentTemplate, type ExtractorName, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/shared';
-import { config } from '@/config/env';
+import { api, MessageType, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/shared';
 import { findOrCreateConversation, updateConversation } from '@/apps/core/conversationUtils';
 import { deliverEphemeralMessage } from '@/apps/core/ephemeralDelivery';
 import { repositories } from '@/database/repositories';
-import { composeForStorage, deriveStoredFacts } from '@/services/encryption/compose';
-import { resolveSlackMentionTargets } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
-import { resolveBlockKitIdMaps } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitToFlowJSON';
+import { buildBotMessage, forStorage, storedContentFacts } from '@/apps/core/botMessageContent';
+import { openForSocket } from '@/services/websocketService';
 import type { AppCaller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { slackError, type SlackChannel } from '../../../apps/platform-adapters/slack/access';
 import { resolveSlackUserId } from '../../../apps/platform-adapters/slack/middleware';
-import { resolveSlackHandleReplacements } from '../../../apps/platform-adapters/slack/request-transformers/handleMentions';
 import { transformPostEphemeralResponse, transformPostMessageResponse, transformUpdateResponse } from '../../../apps/platform-adapters/slack/response-transformers/chat';
 
 /**
  * The Slack-compatible write methods (/apps/slack/chat.postMessage, chat.postEphemeral,
  * chat.update), for the controllers in slack.controller.ts. Same answers as the old controller
  * handlers. `text` is an UnreadableString: the handlers never read it. The content is built by
- * compose (template slackChatContent): by the encryption service while DB encryption is on,
- * here otherwise, from the ids looked up here, which come from the facts of `text` (from the
- * encryption service, or derived from plaintext by the framework) and from `blocks` /
- * `attachments`, which stay plaintext.
+ * compose (buildBotMessage, slack style) from the ids looked up for the facts of `text` and from
+ * `blocks` / `attachments`, which stay plaintext, and opened only at its exit: the write boundary
+ * (forStorage) or, for an ephemeral message, the socket exit (openForSocket).
  */
 
 const XYNE_MESSAGE_CONTENT_MAX_LENGTH = 10000;
 
 /** The echoed `text` when the bot sent none: an empty string, as before. */
 const NO_TEXT = UnreadableString.make("");
-
-/** The facts the message insert side effects read from the content (as for conversations.send). */
-const MESSAGE_CONTENT_FACTS = (derivedNames(mutatorContracts["conversations.send"]).content ?? []) as ExtractorName[];
 
 type SlackWriteInput<B> = {
 	body: B;
@@ -62,81 +55,6 @@ export async function resolveSlackThreadConversationId(
 	return { conversationId: parentMsg.conversationId };
 }
 
-/**
- * A Slack-format message's content, built by compose (slackChatContent): the processContent
- * steps, with every lookup done here first: legacy handle mentions (postMessage only), Slack
- * mentions, and the Slack → Xyne id maps for a flow card. Returns the stored value.
- */
-async function buildSlackChatContent(input: {
-	text: UnreadableString | undefined;
-	blocks?: unknown[];
-	attachments?: unknown[];
-	mrkdwn?: boolean;
-	textFacts: FieldFacts | undefined;
-	workspaceId: string;
-	resolveHandles: boolean;
-	ephemeral?: { appId: string; token: string } | null;
-}): Promise<string> {
-	const facts = input.textFacts ?? {};
-	const json = [input.blocks, input.attachments].filter((v): v is unknown[] => !!v?.length).map((v) => JSON.stringify(v));
-	const textIds = {
-		users: facts.slackMentionUserIds ?? [],
-		groups: facts.slackMentionGroupIds ?? [],
-		channels: facts.slackMentionChannels ?? [],
-	};
-	const found = mergeSlackMentionIds([textIds, ...json.map(findSlackMentionIds)]);
-
-	// Legacy handle mentions (`<@harry.sharma>`) first, as transformPostMessage did: a handle
-	// that names one user becomes `<@xyneUserId>`, which is then looked up like any id.
-	const handles = input.resolveHandles
-		? await resolveSlackHandleReplacements([...textIds.users, ...json.flatMap(findSlackMentionTokens)], input.workspaceId)
-		: {};
-	const users = [
-		...new Set(
-			found.users.flatMap((id) => {
-				const replacement = handles[id];
-				if (replacement === undefined) return [id];
-				const rewritten = /^<@(.+)>$/.exec(replacement);
-				return rewritten ? [rewritten[1]] : [];
-			}),
-		),
-	];
-	const ids = { ...found, users };
-	const structured = { blocks: input.blocks as never, attachments: input.attachments as never };
-
-	const [mentions, idMaps] = await Promise.all([
-		resolveSlackMentionTargets(ids, config.slackBotToken, input.workspaceId),
-		json.length
-			? resolveBlockKitIdMaps(
-					{
-						userIds: [...new Set([...users, ...collectAllSlackUserIds(structured)])],
-						groupIds: [...new Set([...ids.groups, ...collectAllSlackGroupIds(structured)])],
-					},
-					config.slackBotToken,
-					input.workspaceId,
-				)
-			: Promise.resolve({ users: {}, groups: {} }),
-	]);
-
-	return composeForStorage(
-		{
-			template: slackChatContentTemplate,
-			inputs: {
-				text: input.text ?? null,
-				blocks: input.blocks ?? null,
-				attachments: input.attachments ?? null,
-				mrkdwn: input.mrkdwn ?? null,
-				handles,
-				mentions,
-				idMaps,
-				screenId: crypto.randomUUID(),
-				ephemeral: input.ephemeral ?? null,
-			},
-		},
-		{ workspaceId: input.workspaceId },
-	);
-}
-
 function requireWorkspace(user: AuthenticatedUser | undefined): string {
 	const workspaceId = user?.workspaceId;
 	if (!workspaceId) throw slackError("not_authed");
@@ -153,20 +71,23 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 	const workspaceId = requireWorkspace(user);
 	const channelId = channel.channelId;
 
-	const content = await buildSlackChatContent({
-		text: body.text,
-		blocks: body.blocks,
-		attachments: body.attachments,
-		mrkdwn: body.mrkdwn,
-		textFacts,
-		workspaceId,
-		resolveHandles: true,
-	});
+	const content = forStorage(
+		await buildBotMessage({
+			style: "slack",
+			text: body.text,
+			blocks: body.blocks,
+			attachments: body.attachments,
+			mrkdwn: body.mrkdwn,
+			textFacts,
+			workspaceId,
+			resolveHandles: true,
+		}),
+	);
 
 	const thread = await resolveSlackThreadConversationId(body.thread_ts, channelId);
 	if (thread.error) throw slackError(thread.error);
 
-	const contentFacts = await deriveStoredFacts(content, MESSAGE_CONTENT_FACTS, { workspaceId });
+	const contentFacts = await storedContentFacts(content, workspaceId);
 	const result = await findOrCreateConversation(
 		channelId,
 		userId,
@@ -209,17 +130,20 @@ export async function postSlackEphemeral(input: SlackWriteInput<RouteBody<typeof
 		messageDelivery: "EPHEMERAL",
 		appId,
 		// Built once the card's capability token is minted, so a flow card stays interactive.
-		buildContent: (capability) =>
-			buildSlackChatContent({
-				text: body.text,
-				blocks: body.blocks,
-				attachments: body.attachments,
-				mrkdwn: body.mrkdwn,
-				textFacts,
-				workspaceId,
-				resolveHandles: false,
-				ephemeral: capability,
-			}),
+		// Never stored: opened only as it is sent to the recipient's sockets (openForSocket).
+		buildContent: async (capability) =>
+			openForSocket(
+				await buildBotMessage({
+					style: "slack",
+					text: body.text,
+					blocks: body.blocks,
+					attachments: body.attachments,
+					mrkdwn: body.mrkdwn,
+					textFacts,
+					workspaceId,
+					ephemeral: capability,
+				}),
+			),
 		metadata: body.metadata,
 	});
 	if (!result.ok) {
@@ -245,14 +169,16 @@ export async function updateSlackMessage(input: SlackWriteInput<RouteBody<typeof
 	if (!existingConversation) throw slackError("thread_not_found");
 	if (existingConversation.channelId !== channelId) throw slackError("message_not_found");
 
-	const content = await buildSlackChatContent({
-		text: body.text,
-		blocks: body.blocks,
-		attachments: body.attachments,
-		textFacts,
-		workspaceId: requireWorkspace(user),
-		resolveHandles: false,
-	});
+	const content = forStorage(
+		await buildBotMessage({
+			style: "slack",
+			text: body.text,
+			blocks: body.blocks,
+			attachments: body.attachments,
+			textFacts,
+			workspaceId: requireWorkspace(user),
+		}),
+	);
 
 	const result = await updateConversation(messageId, content);
 	return transformUpdateResponse(result, channelId, body.text ?? NO_TEXT, userId);

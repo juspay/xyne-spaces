@@ -43,7 +43,7 @@ export interface EphemeralDeliveryArgs {
   /**
    * Builds the content once the card's capability token is minted (when `appId` is a valid
    * app id; null otherwise): for content built elsewhere (the encryption service, compose
-   * slackChatContent) that may be an interactive flow card carrying that token. Used instead
+   * botMessageContent) that may be an interactive flow card carrying that token. Used instead
    * of `content` / `flow`.
    */
   buildContent?: (capability: { appId: string; token: string } | null) => Promise<string>;

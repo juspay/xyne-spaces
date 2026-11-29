@@ -14,6 +14,7 @@ import { parseForwardedMessageXml } from '../forwardedMessage.js';
 import { getMessageContentLength } from '../utils/messageContent.js';
 import { parseParentMessageMd, resolveConversationAnchorType } from '../utils/activityMetadataParser.js';
 import { findSlackIdsInText } from '../slack/flow.js';
+import { collectShortcodeNames } from '../utils/customEmoji.js';
 
 export { extractMentions, extractSpecialMentionFlags } from './mentions.js';
 export {
@@ -101,6 +102,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   slackMentionUserIds: g => findSlackIdsInText(g.raw).users,
   slackMentionGroupIds: g => findSlackIdsInText(g.raw).groups,
   slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
+  emojiShortcodes: g => collectShortcodeNames(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */

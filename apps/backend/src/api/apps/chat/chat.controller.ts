@@ -51,6 +51,7 @@ export const postEphemeral = controller(
       sender: user ? { id: user.id, name: user.name } : undefined,
       workspaceId: user?.workspaceId,
       appId: app?.appId,
+      markdownFacts: derived?.fields.markdownText,
       textFacts: derived?.fields.text,
     });
   },
@@ -63,7 +64,7 @@ export const updateMessage = controller(
     encryption: encryptUnderBotWorkspace,
   },
   async ({ body, derived, user, app }) =>
-    chat.editMessage({ body, workspaceId: user?.workspaceId, appId: app?.appId, textFacts: derived?.fields.text }),
+    chat.editMessage({ body, workspaceId: user?.workspaceId, appId: app?.appId, markdownFacts: derived?.fields.markdownText, textFacts: derived?.fields.text }),
 );
 
 /** Ids only: no encryption contract. Only the app's own BOT messages (removeMessage). */

@@ -8,14 +8,18 @@ import { derive } from '../../../enc-contracts/extractors.js';
 /**
  * The facts asked of a bot's Slack-format `text` (mrkdwn, `<@U…>` mentions): the Slack ids i
  * mentions. The backend looks them up and the encryption service builds the message HTML from
- * the encrypted text with them (compose template slackMessageContent), so the backend never
+ * the encrypted text with them (compose template botMessageContent), so the backend never
  * parses, or reads, the text.
  */
 const slackTextFacts = {
   slackMentionUserIds: derive.slackMentionUserIds,
   slackMentionGroupIds: derive.slackMentionGroupIds,
   slackMentionChannels: derive.slackMentionChannels,
+  emojiShortcodes: derive.emojiShortcodes,
 } as const;
+
+/** The custom emoji shortcodes of markdown content, which the markdown template inlines. */
+const markdownFacts = { emojiShortcodes: derive.emojiShortcodes } as const;
 
 /**
  * The facts of a message's content (mentions, `@channel` / `@here`, link preview, PR links, Mee
@@ -194,7 +198,7 @@ export const chat = route('/chat', {
     body: appsChatPostMessageBodySchema,
     // `text` is Slack format (built into HTML by compose; the facts come from the result) or, with
     // contentFormat markdown, the content itself: hence both sets of facts.
-    sourceToDerived: { markdownText: contentFacts, text: { ...contentFacts, ...slackTextFacts } },
+    sourceToDerived: { markdownText: { ...contentFacts, ...markdownFacts }, text: { ...contentFacts, ...slackTextFacts } },
     response: appsChatActionResponseSchema,
   },
   postEphemeral: {
@@ -202,14 +206,14 @@ export const chat = route('/chat', {
     path: '/postEphemeral',
     body: appsChatPostEphemeralBodySchema,
     // Never stored: nothing reads facts of markdownText; `text` is built into HTML as for postMessage.
-    sourceToDerived: { markdownText: {}, text: slackTextFacts },
+    sourceToDerived: { markdownText: markdownFacts, text: slackTextFacts },
     response: appsChatPostEphemeralResponseSchema,
   },
   updateMessage: {
     method: 'POST',
     path: '/updateMessage',
     body: appsChatUpdateMessageBodySchema,
-    sourceToDerived: { markdownText: {}, text: slackTextFacts },
+    sourceToDerived: { markdownText: markdownFacts, text: slackTextFacts },
     response: appsChatActionResponseSchema,
   },
   deleteMessage: {

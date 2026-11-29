@@ -3,16 +3,15 @@ import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { findOrCreateConversation, updateConversation, deleteConversationMessage, getChannelHistory, getConversationReplies } from '../core/conversationUtils';
 import { repositories } from '@/database/repositories';
-import { SlackAttachment } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitTypes';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
-import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, mutatorContracts, findSlackMentionIds, mergeSlackMentionIds, slackMessageContentTemplate, markdownContentTemplate, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, UnreadableString, type ExtractorName, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
+import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
 import { ContractError } from '@/framework/api';
 import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
 import { checkBotMessageDelete } from '../core/botMessageDelete';
-import { composeForStorage, deriveStoredFacts } from '@/services/encryption/compose';
-import { resolveSlackMentionTargets } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
+import { buildBotMarkdown, buildBotMessage, forStorage, storedContentFacts } from '../core/botMessageContent';
+import { openForSocket } from '@/services/websocketService';
 import { ContentFormat, type ChatActionResponse } from '../types';
 import { updateAppActionStatus } from '@/utils/appActionMarkdownUtils';
 import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
@@ -71,8 +70,6 @@ const ConversationAttachmentsQuerySchema = z.object({
 
 // The checked body. Plain or ciphertext: the typed route hands over its fields branded as
 // ciphertext (RouteBody), the internal postAsUser route plain ones; both are strings here.
-/** The facts the message insert side effects read from the content (as for conversations.send). */
-const MESSAGE_CONTENT_FACTS = (derivedNames(mutatorContracts['conversations.send']).content ?? []) as ExtractorName[];
 
 type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage> & { userId?: string };
 type AppsChatUpdateMessageBody = RouteBody<typeof api.apps.chat.updateMessage>;
@@ -127,44 +124,6 @@ export class ChatController {
       res.status(500).json({ error: 'Internal server error' });
     }
   };
-
-  /**
-   * Message HTML from Slack-format `text` (mrkdwn, `<@U…>` mentions) and attachments: the
-   * mentions' ids come from the facts of `text` (from the encryption service, or derived here
-   * from plaintext), they are looked up here (plain ids and profile data), and the HTML is built
-   * by compose (template slackMessageContent): by the encryption service while DB encryption is
-   * on, here otherwise. The result is what is stored. The controller never reads the text.
-   */
-  private async buildSlackContent(
-    text: UnreadableString | undefined,
-    attachments: SlackAttachment[] | undefined,
-    workspaceId: string,
-    textFacts: FieldFacts | undefined,
-  ): Promise<string> {
-    const ids = mergeSlackMentionIds([
-      {
-        users: textFacts?.slackMentionUserIds ?? [],
-        groups: textFacts?.slackMentionGroupIds ?? [],
-        channels: textFacts?.slackMentionChannels ?? [],
-      },
-      // attachments are plaintext (the proxy encrypts top-level strings only): found here.
-      ...(attachments?.length ? [findSlackMentionIds(JSON.stringify(attachments))] : []),
-    ]);
-    const mentions = await resolveSlackMentionTargets(ids, config.slackBotToken, workspaceId);
-    return composeForStorage(
-      {
-        template: slackMessageContentTemplate,
-        inputs: { text: text ?? null, attachments: attachments ?? null, blocks: null, mentions },
-      },
-      { workspaceId },
-    );
-  }
-
-  /** Markdown content (`markdownText`, or `text` with contentFormat markdown), sanitized, built by compose. */
-  private buildMarkdownContent(markdown: UnreadableString, workspaceId: string): Promise<string> {
-    return composeForStorage({ template: markdownContentTemplate, inputs: { markdown } }, { workspaceId });
-  }
-
 
   /**
    * Post a message to a channel or conversation
@@ -319,14 +278,15 @@ export class ChatController {
         content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
         isMarkdown = false;
       } else if (markdownText) {
-        content = await this.buildMarkdownContent(markdownText, workspaceId);
+        content = forStorage(await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId));
         contentFacts = input.markdownFacts;
       } else if (contentFormat === ContentFormat.MARKDOWN) {
-        content = text ? await this.buildMarkdownContent(text, workspaceId) : '';
+        content = text ? forStorage(await buildBotMarkdown(text, input.textFacts, workspaceId)) : '';
         contentFacts = input.textFacts;
       } else {
-        content = await this.buildSlackContent(text, attachments, workspaceId, input.textFacts);
-        contentFacts = await deriveStoredFacts(content, MESSAGE_CONTENT_FACTS, { workspaceId });
+        // Built from Slack-format text: its facts are the built content's, as for a stored value.
+        content = forStorage(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId }));
+        contentFacts = await storedContentFacts(content, workspaceId);
       }
 
       // The insert side effects read these facts as the message content's, as for
@@ -386,6 +346,8 @@ export class ChatController {
     workspaceId: string | undefined;
     /** Verified token appId (authenticateApp): safe to sign into the flow's capability. */
     appId: string | undefined;
+    /** Facts the encryption service extracted from the encrypted `markdownText` (emoji shortcodes). */
+    markdownFacts?: FieldFacts;
     /** Facts the encryption service extracted from the encrypted `text` (Slack mentions). */
     textFacts?: FieldFacts;
   }): Promise<AppsChatPostEphemeralResponse> => {
@@ -419,12 +381,13 @@ export class ChatController {
         // Through the ingress proxy the result is workspace-DEK ciphertext: delivery re-encrypts
         // it per recipient socket, and the browser decrypts it.
         const workspaceId = input.workspaceId ?? config.defaultWorkspaceId;
+        // Never stored: opened only as it is sent to the recipient's sockets (openForSocket).
         if (markdownText) {
-          content = await this.buildMarkdownContent(markdownText, workspaceId);
+          content = openForSocket(await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId));
         } else if (contentFormat === ContentFormat.MARKDOWN) {
-          content = text ? await this.buildMarkdownContent(text, workspaceId) : '';
+          content = text ? openForSocket(await buildBotMarkdown(text, input.textFacts, workspaceId)) : '';
         } else {
-          content = await this.buildSlackContent(text, attachments, workspaceId, input.textFacts);
+          content = openForSocket(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId }));
         }
       }
 
@@ -496,6 +459,8 @@ export class ChatController {
     body: AppsChatUpdateMessageBody;
     workspaceId: string | undefined;
     appId: unknown;
+    /** Facts the encryption service extracted from the encrypted `markdownText` (emoji shortcodes). */
+    markdownFacts?: FieldFacts;
     /** Facts the encryption service extracted from the encrypted `text` (Slack mentions). */
     textFacts?: FieldFacts;
   }): Promise<ChatActionResponse> => {
@@ -523,9 +488,11 @@ export class ChatController {
         const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowResult.data));
         content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
       } else if (markdownText) {
-        content = await this.buildMarkdownContent(markdownText, input.workspaceId ?? config.defaultWorkspaceId);
+        content = forStorage(await buildBotMarkdown(markdownText, input.markdownFacts, input.workspaceId ?? config.defaultWorkspaceId));
       } else {
-        content = await this.buildSlackContent(text, attachments, input.workspaceId ?? config.defaultWorkspaceId, input.textFacts);
+        content = forStorage(
+          await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId: input.workspaceId ?? config.defaultWorkspaceId }),
+        );
       }
 
       return await updateConversation(messageId, content);

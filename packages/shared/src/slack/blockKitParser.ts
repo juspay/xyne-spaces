@@ -1,5 +1,5 @@
 // Slack Block Kit to HTML (moved from the backend's slackBlockKitParser.ts): pure, so the
-// encryption extractor can run it on decrypted content (compose template slackMessageContent).
+// encryption extractor can run it on decrypted content (compose template botMessageContent).
 /**
  * Slack Block Kit to HTML Parser
  * Converts Slack Block Kit JSON to semantic HTML

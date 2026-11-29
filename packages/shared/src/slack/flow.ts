@@ -1,5 +1,5 @@
 // Slack BlockKit → FlowJSON (moved from the backend's slackBlockKitToFlowJSON.ts): pure, so the
-// encryption extractor can build a flow card from decrypted text (compose template slackChatContent).
+// encryption extractor can build a flow card from decrypted text (compose template botMessageContent).
 /**
  * Slack BlockKit → FlowDefinition (v2) converter
  *
@@ -220,7 +220,7 @@ export type SlackIdMaps = { users: Record<string, string>; groups: Record<string
  * A BlockKit message as a FlowDefinition (v2), or null when there is nothing structured.
  * Pure: the Slack ids are already mapped to Xyne ids (`idMaps`; an id missing from it is kept
  * as the Slack id, which the dashboard shows as an unresolved mention) and `screenId` is given,
- * so the encryption service can build it from text it decrypted (compose slackChatContent).
+ * so the encryption service can build it from text it decrypted (compose botMessageContent).
  * Moved from the backend's convertBlockKitToFlowJSON, which now looks the ids up and calls this.
  */
 export function buildFlowFromBlockKit(input: BlockKitInput, idMaps: SlackIdMaps, screenId: string): FlowDefinition | null {

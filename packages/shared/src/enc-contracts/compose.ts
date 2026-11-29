@@ -17,6 +17,7 @@ import { flowFallbackLabel } from '../utils/flowCardLabel.js';
 import { validateFlowDefinition } from '../validation/flowSchema.js';
 import { sanitizeMessageContent } from '../sanitize/messageContent.js';
 import type { SlackAttachment, SlackBlock } from '../slack/blockKitTypes.js';
+import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js';
 
 /**
  * A value the server stores encrypted but cannot build itself, because it is made from values it
@@ -204,36 +205,6 @@ export const slackMentionTargetsSchema = z.object({
   channels: z.record(z.string(), slackChannelTargetSchema),
 });
 
-/**
- * A Xyne Apps message's content (HTML) from Slack-format input: `text` (mrkdwn), `attachments`
- * and `blocks` (Block Kit), with Slack mentions turned into Xyne mention spans first, then
- * Block Kit converted to HTML (SlackBlockKitParser). What the chat controller and the
- * Slack-compatible API build when they parse a bot's message; here so the encryption service
- * can build it from `text` it holds encrypted. `mentions` is what the backend looked up for the
- * ids the `slackMention*` facts found. `attachments` and `blocks` are plain for now (the ingress
- * transit proxy encrypts top-level strings only).
- */
-export const slackMessageContentTemplate = defineComposeTemplate({
-  name: 'slackMessageContent',
-  inputs: z.object({
-    text: unreadableString().nullable(),
-    attachments: z.array(z.any()).nullable(),
-    blocks: z.array(z.any()).nullable(),
-    mentions: slackMentionTargetsSchema,
-  }),
-  build: inputs => {
-    const mentions = inputs.mentions as SlackMentionTargets;
-    const text = inputs.text ? applySlackMentions(inputs.text, mentions, false) : undefined;
-    const attachments = inputs.attachments?.length
-      ? (JSON.parse(applySlackMentions(JSON.stringify(inputs.attachments), mentions, true)) as SlackAttachment[])
-      : undefined;
-    const blocks = inputs.blocks?.length
-      ? (JSON.parse(applySlackMentions(JSON.stringify(inputs.blocks), mentions, true)) as SlackBlock[])
-      : undefined;
-    return new SlackBlockKitParser().parse({ text, attachments, blocks });
-  },
-});
-
 function encodeHtmlAttr(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -248,10 +219,19 @@ function mapJson<T>(value: T[] | undefined, apply: (json: string) => string): T[
   return value?.length ? (JSON.parse(apply(JSON.stringify(value))) as T[]) : undefined;
 }
 
+const customEmojiSchema = z.object({ name: z.string(), id: z.string() });
+
+/** The native Xyne Apps chat API's HTML (chat/postMessage, updateMessage, postEphemeral): ChatController's processMessageContent. */
+function appsStyleContent(text: string | undefined, attachments: SlackAttachment[] | undefined, mentions: SlackMentionTargets): string {
+  return new SlackBlockKitParser().parse({
+    text: text ? applySlackMentions(text, mentions, false) : undefined,
+    attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
+  });
+}
+
 /**
- * A Slack-compatible message's content (`chat.postMessage` / `chat.update` / `chat.postEphemeral`
- * on /apps/slack): what the Slack adapter's processContent builds, step by step, so the
- * encryption service can build it from `text` it holds encrypted.
+ * The Slack-compatible API's content (/apps/slack chat.postMessage, chat.update,
+ * chat.postEphemeral): the Slack adapter's processContent, step by step.
  *
  * 1. Legacy handle mentions (`<@harry.sharma>`) rewritten by `handles` (postMessage only; `{}`
  *    elsewhere), in text, blocks and attachments.
@@ -259,13 +239,81 @@ function mapJson<T>(value: T[] | undefined, apply: (json: string) => string): T[
  *    HTML (SlackBlockKitParser) with mentions applied.
  * 3. Text only: with `mrkdwn` not true, the text with mentions applied (no formatting); else the
  *    text as HTML.
- *
- * `handles`, `mentions` and `idMaps` are what the backend looked up for the ids the
- * `slackMention*` facts found; `screenId` is the flow card's id (given, so the build is pure).
  */
-export const slackChatContentTemplate = defineComposeTemplate({
-  name: 'slackChatContent',
+function slackStyleContent(
+  inputs: {
+    text: string | undefined;
+    blocks: SlackBlock[] | undefined;
+    attachments: SlackAttachment[] | undefined;
+    mrkdwn: boolean | null;
+    handles: Record<string, string>;
+    idMaps: { users: Record<string, string>; groups: Record<string, string> };
+    screenId: string;
+    ephemeral?: { appId: string; token: string } | null;
+  },
+  mentions: SlackMentionTargets,
+): string {
+  const handles = inputs.handles;
+  const text = inputs.text ? applySlackHandleMentions(inputs.text, handles) : undefined;
+  const blocks = mapJson(inputs.blocks, json => applySlackHandleMentions(json, handles));
+  const attachments = mapJson(inputs.attachments, json => applySlackHandleMentions(json, handles));
+
+  if (blocks?.length || attachments?.length) {
+    const flow = buildFlowFromBlockKit({ text, blocks, attachments }, inputs.idMaps, inputs.screenId);
+    if (flow && inputs.ephemeral) {
+      // As deliverEphemeralMessage's buildFlowContent: validated, the token in `data` (the
+      // schema strips unknown top-level keys), appId and flow id as attributes.
+      const valid = validateFlowDefinition(flow);
+      if (!valid.success) throw new Error('botMessageContent: the flow card is not a valid flow');
+      const flowJSON = { ...valid.data, data: { ...(valid.data.data ?? {}), __xyneFlowToken: inputs.ephemeral.token } };
+      const flowId = valid.data.screenId ?? inputs.screenId;
+      const escapedJSON = JSON.stringify(flowJSON).replace(/"/g, '&quot;');
+      return `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(inputs.ephemeral.appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${encodeHtmlAttr(flowFallbackLabel(flowJSON))}</div>`;
+    }
+    if (flow) {
+      const escapedJSON = JSON.stringify(flow).replace(/"/g, '&quot;');
+      return `<div data-flow-json="${escapedJSON}">${encodeHtmlAttr(flowFallbackLabel(flow))}</div>`;
+    }
+    return new SlackBlockKitParser().parse({
+      text: text ? applySlackMentions(text, mentions, false) : undefined,
+      blocks: mapJson(blocks, json => applySlackMentions(json, mentions, true)),
+      attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
+    });
+  }
+
+  // mrkdwn:false disables formatting but Slack still resolves mention tokens
+  if (inputs.mrkdwn !== true && text) return applySlackMentions(text, mentions, false);
+  if (text) return new SlackBlockKitParser().parse({ text: applySlackMentions(text, mentions, false) });
+  return '';
+}
+
+/**
+ * What conversationService does to a message's content before storing it, for content it can
+ * no longer read: trimmed, then custom emoji shortcodes as inline images (`emojis`, looked up
+ * by the backend for the `emojiShortcodes` facts). Not for a flow card, as there.
+ */
+function asStored(content: string, emojis: readonly CustomEmojiRef[]): string {
+  const trimmed = content.trim();
+  return trimmed.includes('data-flow-json') ? trimmed : applyCustomEmojis(trimmed, emojis);
+}
+
+/**
+ * A bot's message content (HTML) from Slack-format input (`text` in mrkdwn, `attachments`,
+ * `blocks`), built here so the encryption service can build it from `text` it holds encrypted:
+ * `style` picks the API's own rules (`apps`: the native Xyne Apps chat API; `slack`: the
+ * Slack-compatible API), then the content is trimmed and its custom emojis inlined, as
+ * conversationService does for plaintext.
+ *
+ * Every lookup is the backend's, done first from plain ids: `mentions` (the Slack ids the
+ * `slackMention*` facts found), `handles` and `idMaps` (slack style only; `{}` for apps), and
+ * `emojis` (the `emojiShortcodes` facts). `screenId` is a flow card's id (given, so the build is
+ * pure). `attachments` and `blocks` are plain for now (the ingress transit proxy encrypts
+ * top-level strings only).
+ */
+export const botMessageContentTemplate = defineComposeTemplate({
+  name: 'botMessageContent',
   inputs: z.object({
+    style: z.enum(['apps', 'slack']),
     text: unreadableString().nullable(),
     attachments: z.array(z.any()).nullable(),
     blocks: z.array(z.any()).nullable(),
@@ -275,59 +323,48 @@ export const slackChatContentTemplate = defineComposeTemplate({
     idMaps: z.object({ users: z.record(z.string(), z.string()), groups: z.record(z.string(), z.string()) }),
     screenId: z.string(),
     /**
-     * An ephemeral card's capability (chat.postEphemeral): the app and the signed token
+     * An ephemeral card's capability (slack chat.postEphemeral): the app and the signed token
      * deliverEphemeralMessage minted for it. The flow card then carries them as
      * deliverEphemeralMessage's own cards do (token in `data`, appId and flow id attributes),
      * so its actions work. Null elsewhere.
      */
     ephemeral: z.object({ appId: z.string(), token: z.string() }).nullable().optional(),
+    emojis: z.array(customEmojiSchema),
   }),
   build: inputs => {
     const mentions = inputs.mentions as SlackMentionTargets;
-    const handles = inputs.handles;
-    const text = inputs.text ? applySlackHandleMentions(inputs.text, handles) : undefined;
-    const blocks = mapJson(inputs.blocks as SlackBlock[] | null ?? undefined, json => applySlackHandleMentions(json, handles));
-    const attachments = mapJson(inputs.attachments as SlackAttachment[] | null ?? undefined, json => applySlackHandleMentions(json, handles));
-
-    if (blocks?.length || attachments?.length) {
-      const flow = buildFlowFromBlockKit({ text, blocks, attachments }, inputs.idMaps, inputs.screenId);
-      if (flow && inputs.ephemeral) {
-        // As deliverEphemeralMessage's buildFlowContent: validated, the token in `data` (the
-        // schema strips unknown top-level keys), appId and flow id as attributes.
-        const valid = validateFlowDefinition(flow);
-        if (!valid.success) throw new Error('slackChatContent: the flow card is not a valid flow');
-        const flowJSON = { ...valid.data, data: { ...(valid.data.data ?? {}), __xyneFlowToken: inputs.ephemeral.token } };
-        const flowId = valid.data.screenId ?? inputs.screenId;
-        const escapedJSON = JSON.stringify(flowJSON).replace(/"/g, '&quot;');
-        return `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(inputs.ephemeral.appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${encodeHtmlAttr(flowFallbackLabel(flowJSON))}</div>`;
-      }
-      if (flow) {
-        const escapedJSON = JSON.stringify(flow).replace(/"/g, '&quot;');
-        return `<div data-flow-json="${escapedJSON}">${encodeHtmlAttr(flowFallbackLabel(flow))}</div>`;
-      }
-      return new SlackBlockKitParser().parse({
-        text: text ? applySlackMentions(text, mentions, false) : undefined,
-        blocks: mapJson(blocks, json => applySlackMentions(json, mentions, true)),
-        attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
-      });
-    }
-
-    // mrkdwn:false disables formatting but Slack still resolves mention tokens
-    if (inputs.mrkdwn !== true && text) return applySlackMentions(text, mentions, false);
-    if (text) return new SlackBlockKitParser().parse({ text: applySlackMentions(text, mentions, false) });
-    return '';
+    const text = inputs.text ?? undefined;
+    const attachments = (inputs.attachments as SlackAttachment[] | null) ?? undefined;
+    const content =
+      inputs.style === 'apps'
+        ? appsStyleContent(text, attachments, mentions)
+        : slackStyleContent(
+            {
+              text,
+              blocks: (inputs.blocks as SlackBlock[] | null) ?? undefined,
+              attachments,
+              mrkdwn: inputs.mrkdwn,
+              handles: inputs.handles,
+              idMaps: inputs.idMaps,
+              screenId: inputs.screenId,
+              ephemeral: inputs.ephemeral,
+            },
+            mentions,
+          );
+    return asStored(content, inputs.emojis);
   },
 });
 
 /**
  * A Xyne Apps message's content from markdown (`markdownText`, or `text` with contentFormat
- * markdown): the markdown, sanitized for storage (sanitizeMessageContent), as the chat
- * controller stores it; here so the encryption service can build it from text it holds encrypted.
+ * markdown): the markdown, sanitized for storage (sanitizeMessageContent), then trimmed and its
+ * custom emojis inlined, as conversationService does for plaintext; here so the encryption
+ * service can build it from text it holds encrypted.
  */
 export const markdownContentTemplate = defineComposeTemplate({
   name: 'markdownContent',
-  inputs: z.object({ markdown: unreadableString() }),
-  build: inputs => sanitizeMessageContent(inputs.markdown),
+  inputs: z.object({ markdown: unreadableString(), emojis: z.array(customEmojiSchema) }),
+  build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
@@ -337,8 +374,7 @@ export const COMPOSE_TEMPLATES = {
   initialMessageMd: initialMessageMdTemplate,
   parentMessageMd: parentMessageMdTemplate,
   repliesMdAddReplier: repliesMdAddReplierTemplate,
-  slackMessageContent: slackMessageContentTemplate,
-  slackChatContent: slackChatContentTemplate,
+  botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
 } as const;
 

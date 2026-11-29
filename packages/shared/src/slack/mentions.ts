@@ -1,7 +1,7 @@
 // Slack mentions in message text (`<@U…>`, `<!subteam^S…>`, `<#C…>`, `<!here>`): finding them and
 // turning them into Xyne mention spans. Pure: what each id refers to (a Xyne user, group or
 // channel) is looked up by the backend (database, Slack API) and passed in as targets, so the
-// encryption extractor can apply them to decrypted text (compose template slackMessageContent).
+// encryption extractor can apply them to decrypted text (compose template botMessageContent).
 // Moved from the backend's slackUserResolver.ts; the HTML is byte-for-byte what it built.
 
 /** The Slack ids a text mentions. Channels carry the name Slack put in the link, if any. */
