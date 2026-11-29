@@ -21,6 +21,8 @@ const commandTypeQuery = z.object({ commandType: z.nativeEnum(CommandType) });
 const appCommand = z.object({
   id: z.string(),
   appId: z.string(),
+  /** The tenant the command belongs to: the stored row has it, and main has always answered it. */
+  workspaceId: z.string().optional(),
   commandName: z.string(),
   description: z.string(),
   commandType: z.nativeEnum(CommandType),
