@@ -74,7 +74,7 @@ const CONTENT_CLASSES = cn(
   // T3 sizing: starts at 2 lines, grows to 13, then scrolls. The -m-1/p-1 pair keeps the caret and
   // selection clear of the scroll edge without shifting the text.
   '-m-1 block min-h-[calc(2lh+0.5rem)] max-h-[calc(13lh+0.5rem)] overflow-y-auto overscroll-contain p-1',
-  'whitespace-pre-wrap break-words bg-transparent text-sm leading-relaxed text-foreground caret-foreground outline-none',
+  'whitespace-pre-wrap break-words bg-transparent text-sm leading-relaxed text-foreground caret-foreground outline-hidden',
   '[scrollbar-width:thin]',
   '[&_p]:m-0',
   '[&_strong]:font-semibold',
