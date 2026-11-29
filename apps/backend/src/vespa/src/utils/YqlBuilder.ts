@@ -1422,6 +1422,7 @@ export class YqlBuilder {
   /**
    * Build YQL for a match-ids search on one gram field of MATCH_TARGETS (hashed through the encryption gateway):
    * every query word must match part of the field, newest first, under the schema's usual access guard.
+   * Null when the query has no letter or digit: it has no grams, and the gateway would drop the condition.
    */
   buildMatchIdsYql(opts: {
     target: MatchTarget;
@@ -1433,20 +1434,24 @@ export class YqlBuilder {
   }): {
     yql: string;
     params: Record<string, string>;
-  } {
+  } | null {
     const target: MatchTargetSpec = MATCH_TARGETS[opts.target];
     const params = new VespaQueryParams();
     const conditions: string[] = [];
+    // Words as the gram splitter cuts them: letters (with their marks) and digits, anything else ends a word.
+    const words = opts.query.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+    if (!words.length) return null;
     if (target.keyed) {
       if (!opts.fieldKey) throw new Error(`fieldKey is required for target ${opts.target}`);
       conditions.push(`${target.field} contains ${params.bind('word', `${opts.fieldKey}::${opts.query.trim()}`)}`);
     } else {
-      const words = opts.query.trim().split(/\s+/).filter(Boolean);
       // A 1-character word only matches a 1-character word (grams are 2 characters), so while a longer
-      // word is there it is left out: "issue r" mid-typing still finds "issue resolve".
+      // word is there it is left out: "issue r" / "issue-r" mid-typing still finds "issue resolve".
       const longWords = words.filter((word) => [...word].length >= 2);
+      // phrase(): the word's grams must be adjacent and in order, so it matches as a substring
+      // ("ssis" no longer matches "missing": ss, si and is are all in it, but not next to each other).
       for (const word of longWords.length ? longWords : words) {
-        conditions.push(`${target.field} contains ${params.bind('word', word)}`);
+        conditions.push(`${target.field} contains phrase(${params.bind('word', word)})`);
       }
     }
     conditions.push(this.buildPermGuard([target.schema], opts.userId, params, opts.workspaceId));

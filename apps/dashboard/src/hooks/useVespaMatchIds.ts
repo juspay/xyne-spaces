@@ -28,6 +28,7 @@ interface UseVespaMatchIdsParams {
  * Ids of the docs whose `target` field contains every word of `search`, from Vespa.
  * The field is encrypted in Postgres, so Zero can't ILIKE it; callers pass these ids
  * to their Zero query (e.g. `titleMatchIds` of `ticketsSearch` / `releaseTicketsSearch`).
+ * Undefined when the request fails (e.g. a Vespa without the field), so the query keeps its ILIKE.
  */
 export const useVespaMatchIds = ({
   target,
@@ -36,10 +37,10 @@ export const useVespaMatchIds = ({
   filters,
   limit,
   enabled = true,
-}: UseVespaMatchIdsParams): string[] => {
+}: UseVespaMatchIdsParams): string[] | undefined => {
   const query = search.trim();
   const isSearchable = enabled && query.length >= MIN_SEARCH_LENGTH;
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ['vespa-match-ids', target, fieldKey, filters, query, limit],
     enabled: isSearchable,
     queryFn: ({ signal }) =>
@@ -47,6 +48,8 @@ export const useVespaMatchIds = ({
     // Keep the last matches while the next word loads, so the list doesn't flash to xyneId-only.
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    retry: false, // the backend already retries Vespa; fail over to the ILIKE without a second wait
   });
-  return isSearchable ? (data ?? EMPTY) : EMPTY;
+  if (!isSearchable) return EMPTY;
+  return isError ? undefined : (data ?? EMPTY);
 };

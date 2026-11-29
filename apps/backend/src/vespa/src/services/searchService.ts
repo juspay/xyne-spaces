@@ -752,8 +752,9 @@ export class SearchService {
 
   /** Doc ids whose target field contains every query word, newest first (see MATCH_TARGETS). */
   async searchMatchIds(opts: Parameters<YqlBuilder['buildMatchIdsYql']>[0] & { limit?: number }): Promise<string[]> {
-    if (!opts.query.trim()) return [];
-    const { yql, params } = this.yqlBuilder.buildMatchIdsYql(opts);
+    const built = this.yqlBuilder.buildMatchIdsYql(opts);
+    if (!built) return [];
+    const { yql, params } = built;
     const response = await this.vespa.search<VespaSearchResponse>({
       yql,
       ...params,
