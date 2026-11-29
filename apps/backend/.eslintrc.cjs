@@ -50,7 +50,7 @@ const GCS_IMPORT_PATTERNS = [
 // reveal() reads an UnreadableString. Only the files allowed below may import it (see overrides):
 // everywhere else an unreadable value is carried, written through tx.mutate, or decided on facts.
 const REVEAL_MESSAGE =
-  'reveal() reads an unreadable value. Decide on derived facts (tx.read / getMutationFacts) and write it through tx.mutate instead.';
+  'reveal() reads an unreadable value. Decide on derived facts (tx.read / the mutator facts) and write it through tx.mutate instead.';
 const REVEAL_IMPORT_PATHS = [{ name: '@xyne/shared', importNames: ['reveal'], message: REVEAL_MESSAGE }];
 const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable-string', '**/enc-contracts/unreadable-string.js'], message: REVEAL_MESSAGE }];
 
@@ -117,9 +117,10 @@ module.exports = {
     },
     {
       // The files allowed to reveal an UnreadableString: the Zero transaction wrapper, which
-      // unwraps right before the database write, and the REST reply handler, which still reads
-      // the text until its route has a write/read wrapper of its own.
-      files: ['src/zero/unreadableTransaction.ts', 'src/controllers/conversationController.ts'],
+      // unwraps right before the database write, and compose, which sends stored values to the
+      // encryption service as they are held. scripts/validate-unreadable-boundaries.sh holds the
+      // same list.
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: GCS_IMPORT_PATHS, patterns: GCS_IMPORT_PATTERNS }],
       },

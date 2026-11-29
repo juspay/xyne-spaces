@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { defineRequestContract, type RequestOf } from '../define.js';
-import { conversationsSendClient } from './conversations.js';
+import { mutatorContracts } from '../mutator-contracts.js';
 
 /**
  * Xyne Apps `POST /apps/chat/postMessage`, sent by bots through the transit proxy, which
@@ -13,13 +13,15 @@ import { conversationsSendClient } from './conversations.js';
  * it, which cannot run on ciphertext until that processing moves into the extractor.
  */
 export const appsChatPostMessageClient = defineRequestContract({
-  sourceToDerived: { markdownText: conversationsSendClient.sourceToDerived.content },
+  sourceToDerived: { markdownText: mutatorContracts['conversations.send'].sourceToDerived.content },
   schema: z.object({
     channelId: z.string().optional(),
     channelName: z.string().optional(),
     conversationId: z.string().optional(),
     text: z.string().optional(),
     markdownText: z.string().optional(),
+    // The handler's ContentFormat enum; plaintext, it picks how the content is processed.
+    contentFormat: z.string().optional(),
     flow: z.unknown().optional(),
     attachments: z.array(z.unknown()).optional(),
   }),
@@ -40,6 +42,7 @@ export const appsChatUpdateMessageClient = defineRequestContract({
     channelName: z.string().optional(),
     text: z.string().optional(),
     markdownText: z.string().optional(),
+    contentFormat: z.string().optional(),
     flowJSON: z.unknown().optional(),
     attachments: z.array(z.unknown()).optional(),
   }),

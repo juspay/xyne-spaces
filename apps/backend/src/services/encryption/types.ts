@@ -12,13 +12,6 @@ export type ClientEncryptionConfig = {
   apiClientEncryptionEnabled: boolean;
 };
 
-/**
- * Cookie `POST /api/transit/register` sets with the client's transit public key (base64 P-256
- * point): read by the sync proxy, and sent along as a fallback for a session the encryption
- * service has no registered key for.
- */
-export const TRANSIT_KEY_COOKIE = 'xk';
-
 export type TransitServerKey = {
   version: number;
   /** Base64 uncompressed P-256 point. */
@@ -35,6 +28,26 @@ export type YSweetSocketKey = {
   nonce: string;
   keyVersion: number;
   wrappedKey: string;
+};
+
+/** A canvas doc's storage key sealed to y-sweet (`grant`), and its wrapped form to store. */
+export type YSweetDocKey = {
+  wrappedKey: string;
+  grant: string;
+};
+
+export type SealYSweetDocKeyInput = {
+  workspaceId: string;
+  docId: string;
+  /**
+   * How the encryption service finds the doc's key: `CSEK` by `keySha256` (a doc GCS still
+   * encrypts with a customer-supplied key), `STORAGE` by `docId` (any other doc).
+   */
+  keyType: 'CSEK' | 'STORAGE';
+  /** For `CSEK`: the digest GCS records for the doc's key (`customerEncryption.keySha256`). */
+  keySha256?: string;
+  /** The doc's stored wrapped key (`enc-wdek`), used only when its key has no record yet. */
+  wrappedKey?: string;
 };
 
 export type EncryptBatchItem = {
@@ -68,27 +81,33 @@ export type StorageObjectKey = {
   wrappedKey: string;
 };
 
-/**
- * Whom a transit operation is for. `authToken` (the caller's access token) names its auth
- * session, whose registered transit key the encryption service looks up and uses; `clientKey`
- * (the public key the request itself carried) applies when that session registered none.
- */
+/** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
+export type SealEventTarget =
+  /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
+  | { type: 'webhook'; url: string; signingSecret: string }
+  /**
+   * Call AI on LiteLLM: the encryption service's `LITELLM_TARGET` base URL + `path`, with its key.
+   * The egress proxy encrypts every string of the answer for this lane.
+   */
+  | { type: 'call-litellm'; path: string };
+
 export type SealEventInput = {
-  /** The event JSON exactly as the bot will receive it. */
-  event: string;
-  webhookUrl: string;
-  signingSecret: string;
   proxyClient: { role: 'egress'; version: number };
+  /** The request body exactly as the target will receive it. */
+  body: string;
+  /** Whose workspace-DEK values `body` may carry; they are decrypted inside the seal. */
+  workspaceId?: string;
+  target: SealEventTarget;
 };
 
+/** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
 export type TransitCaller = {
   /**
    * Xyne Apps traffic relayed by the ingress or egress proxy. The encryption service then
    * uses its apps server keys and the proxy key pinned for this role and version, and
-   * refuses `clientKey` / `authToken` alongside it.
+   * refuses an `authToken` alongside it.
    */
   proxyClient?: { role: 'ingress' | 'egress'; version: number };
-  clientKey?: string;
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -96,6 +115,27 @@ export type TransitCaller = {
    */
   allowExpiredAuthToken?: boolean;
 };
+
+/**
+ * Kinds of key the encryption service generates and keeps wrapped (`generateKey`).
+ * - `CALL`: a call's E2EE media key; `keyValue` is the call's room name (externalId).
+ */
+export type GeneratedKeyType = 'CALL';
+
+export type GenerateKeyInput = {
+  keyType: GeneratedKeyType;
+  /** The workspace whose DEK wraps the key. */
+  workspaceId: string;
+  /** What the key is for; one key exists per (keyType, keyValue). */
+  keyValue: string;
+};
+
+/**
+ * A generated key as the backend holds it: DEK ciphertext (`ENC:v1|<dekId>|…`), which the
+ * backend cannot open. For `CALL` the plaintext is `{"callId","key"}`. Put it in a response
+ * as it is; `transformResponse` re-encrypts it to the caller's transit key.
+ */
+export type WrappedKey = { wrappedKey: string };
 
 /** One chunk of a chunked encrypted file container (`@xyne/shared` file-container). */
 export type FileChunk = {
@@ -199,8 +239,6 @@ export type TransitEncryptResult<T> = {
 export interface EncryptionProvider {
   getClientConfig(): Promise<ClientEncryptionConfig>;
   getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>>;
-  /** Zero mutators with a manifest rule: each one is sent to the encryption service to be checked. */
-  getClientEncryptedMutators(): Promise<string[]>;
   /** The encryption service's public keys; the client derives its transit keys from them. */
   getTransitServerKeys(): Promise<TransitServerKeys>;
   /**
@@ -231,6 +269,13 @@ export interface EncryptionProvider {
   generateStorageKey(input: GenerateStorageKeyInput): Promise<StorageObjectKey>;
   unwrapStorageKeys(wrappedKeys: string[]): Promise<Buffer[]>;
   /**
+   * A canvas doc's storage key sealed to y-sweet's public key, so y-sweet encrypts the doc
+   * itself and the backend relaying it can read neither the key nor the doc. Without
+   * `wrappedKey`, a new key under the workspace's storage key; with it, that key, which must
+   * belong to the workspace.
+   */
+  sealYSweetDocKey(input: SealYSweetDocKeyInput): Promise<YSweetDocKey>;
+  /**
    * Chunks of a file into its workspace storage container: plaintext chunks (server-side
    * files), or the caller's transit container chunks (`sourceHeader`), which the encryption
    * service opens itself, so the backend never holds their plaintext.
@@ -244,9 +289,10 @@ export interface EncryptionProvider {
    */
   getTransitClientManifest(params: { tag: string } & TransitCaller): Promise<{ clientManifest: string } | null>;
   /**
-   * Seal an outbound app event for the egress transit proxy: the encryption service signs
-   * `event` with the app's signing secret and encrypts `{ url, body, signature }` to the
-   * pinned egress proxy key. Only the proxy can open it.
+   * Seal an outbound request for the egress transit proxy's `POST /deliver`: the encryption
+   * service decrypts `body`'s workspace-DEK values, resolves `target` (URL, headers, whether the
+   * answer comes back encrypted) and encrypts it all to the pinned egress proxy key. Only the
+   * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
   /**
@@ -276,4 +322,9 @@ export interface EncryptionProvider {
    * the backend never sees the plaintext.
    */
   transformResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
+  /**
+   * A random key for `(keyType, keyValue)`, wrapped. Created on the first request and the
+   * same for every later one.
+   */
+  generateKey(input: GenerateKeyInput): Promise<WrappedKey>;
 }
