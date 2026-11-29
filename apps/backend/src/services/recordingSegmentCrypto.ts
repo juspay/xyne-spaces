@@ -11,7 +11,7 @@ import { createDecipheriv, createECDH, hkdfSync } from 'crypto';
  *   object = version(1) | nonce(12) | AES-256-GCM ciphertext | tag(16)
  *   AAD    = "xyne-egress-object:v1|<recordingId>|<object file name>"
  *
- * Must match livekit-egress-fork pkg/recordingenc and the encryption service's
+ * Must match juspay/xyne-livekit-egress pkg/recordingenc and the encryption service's
  * recording_storage_key_grant (transit_keys.rs `recording-storage/v1`).
  */
 
