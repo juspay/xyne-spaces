@@ -7,10 +7,12 @@ import {
   ParticipantTile,
   RoomAudioRenderer,
   RoomContext,
+  isTrackReference,
   useTracks,
+  type TrackReferenceOrPlaceholder,
 } from '@livekit/components-react';
 import axios from 'axios';
-import { Room, RoomEvent, Track } from 'livekit-client';
+import { ParticipantKind, Room, RoomEvent, Track, type Participant } from 'livekit-client';
 import type { CallEncryptionCredentials } from '@xyne/shared';
 import { API_BASE_URL } from '../config';
 import {
@@ -57,6 +59,21 @@ async function joinEncrypted(params: EgressParams): Promise<Room> {
 }
 
 /**
+ * A person in the call: not the recorder itself (local, hidden egress), another egress, or an
+ * agent (the transcription agent has no video and would only be an empty tile). Same rule as
+ * the backend's isHumanParticipant.
+ */
+const isPerson = (p: Participant): boolean =>
+  !p.isLocal && !p.isAgent && p.kind !== ParticipantKind.EGRESS && !p.identity.startsWith('agent-');
+
+/** A camera that is actually sending video (published and not turned off). */
+const hasVideo = (t: TrackReferenceOrPlaceholder): boolean =>
+  isTrackReference(t) && !t.publication.isMuted;
+
+/**
+ * What the recording shows: people's video only. Camera-off people get a tile only when nobody
+ * has any video, so a voice-only call still shows who is in it.
+ *
  * Speaker layout ('speaker-dark', Screen + voice): the newest screen share large with the
  * cameras beside it; without a share, the cameras in a grid. Grid layout ('grid-dark',
  * Audio + video): every screen share and camera in a grid.
@@ -68,21 +85,23 @@ function CallLayout({ layout }: { layout: string }): ReactElement {
       { source: Track.Source.Camera, withPlaceholder: true },
     ],
     { onlySubscribed: false },
-    // The local participant is the recorder itself (hidden egress): never a tile.
-  ).filter(t => !t.participant.isLocal);
-  const screenShares = tracks.filter(t => t.source === Track.Source.ScreenShare);
-  const cameras = tracks.filter(t => t.source !== Track.Source.ScreenShare);
+  ).filter(t => isPerson(t.participant));
+  const screenShares = tracks.filter(t => t.source === Track.Source.ScreenShare && hasVideo(t));
+  const cameraTiles = tracks.filter(t => t.source === Track.Source.Camera);
+  const liveCameras = cameraTiles.filter(hasVideo);
+  const cameras = liveCameras.length > 0 || screenShares.length > 0 ? liveCameras : cameraTiles;
   const focus = layout.startsWith('speaker') ? screenShares[screenShares.length - 1] : undefined;
 
   if (focus) {
+    if (cameras.length === 0) {
+      return <FocusLayout trackRef={focus} className='recording-template__full' />;
+    }
     return (
       <FocusLayoutContainer className='recording-template__focus'>
         <FocusLayout trackRef={focus} />
-        {cameras.length > 0 && (
-          <CarouselLayout tracks={cameras} orientation='vertical'>
-            <ParticipantTile />
-          </CarouselLayout>
-        )}
+        <CarouselLayout tracks={cameras} orientation='vertical'>
+          <ParticipantTile />
+        </CarouselLayout>
       </FocusLayoutContainer>
     );
   }
