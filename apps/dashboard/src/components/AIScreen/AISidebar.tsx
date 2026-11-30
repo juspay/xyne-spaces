@@ -27,6 +27,7 @@ import {
   CheckTickSingle,
   SidebarLeftClose,
   WalletDefault,
+  Playground,
 } from '@xyne/icons';
 import { Download, Server, X } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
@@ -212,6 +213,19 @@ export const NAV_ITEMS: AINavItem[] = [
     trackName: 'OPEN_DAILY_BRIEF',
     dailyBriefOnly: true,
   },
+  // Throwaway route for building the unified composer; dev builds only.
+  ...(import.meta.env.DEV
+    ? [
+        {
+          key: 'composer-playground',
+          label: 'Composer playground',
+          description: 'T3 Code composer next to the new unified composer',
+          icon: Playground as NavIcon,
+          to: '/ai/composer-playground',
+          trackName: 'OPEN_COMPOSER_PLAYGROUND',
+        },
+      ]
+    : []),
 ];
 
 // ═══════════════════════════════════════════════════════════════════════════════

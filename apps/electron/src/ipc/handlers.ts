@@ -1080,6 +1080,13 @@ export function setupIpcHandlers(): void {
     requireLocalHarness(event);
     return localHarnessBridge.listWorkspaces();
   });
+
+  // Read-only: only folders the user attached through pick-folder are answered.
+  ipcMain.handle('local-harness:list-branches', async (event, folderPath: unknown) => {
+    requireLocalHarness(event);
+    if (typeof folderPath !== 'string' || !folderPath) return null;
+    return localHarnessBridge.listBranches(folderPath);
+  });
 }
 
 async function xyneCookieHeader(): Promise<string> {
