@@ -125,7 +125,8 @@ export function toSnapshot(wb: Workbook): WorkbookSnapshot {
       if (seen.has(k)) return
       seen.add(k)
       const formula = wb.getFormula(id, row, col)
-      const value = wb.getValue(id, row, col)
+      // What an array formula filled in is not content of its own: the formula is saved, its output is not.
+      const value = wb.isFilled(id, row, col) ? null : wb.getValue(id, row, col)
       const style = fmt.baseStyle(id, row, col)
       if (formula === undefined && value === null && !style) return
       cells.push({

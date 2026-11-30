@@ -1,5 +1,5 @@
 import { FormulaSyntaxError, MAX_COLS, MAX_ROWS, err, scalarEquals, type CalcEngine, type CellAddress, type CellInput, type RangePos, type Scalar } from '@ysheet/core'
-import { evaluateCell, type EvalContext, type FnRegistry, type SheetView } from './eval'
+import { evaluateCell, evaluateFormula, type EvalContext, type FnRegistry, type SheetView } from './eval'
 import { createFunctions } from './functions'
 import { parseFormula, type Node } from './parser'
 
@@ -14,6 +14,14 @@ import { parseFormula, type Node } from './parser'
  * "who reads this cell?" A cell reference is one map entry; a range is a
  * single shared node however many cells it covers, so SUM(A1:A10000) costs one
  * edge rather than ten thousand.
+ *
+ * A formula whose result is an array fills the cells below and to the right
+ * of it. Those cells are real to every reader (a reference to one returns its
+ * value) but belong to the formula. What they depend on is only known after
+ * the formula has run, so a recalculation proceeds in rounds: a round that
+ * changes what an array fills in makes those cells the seeds of the next.
+ * Two arrays that want the same cell are settled by position, not by which
+ * ran first: the one nearer the top-left keeps it and the other shows #SPILL!.
  */
 
 export type { CellAddress, CellInput }
@@ -27,6 +35,13 @@ interface Cell {
   /** Undo functions for this cell's registrations in the dependency index. */
   unlink?: (() => void)[]
   volatile?: boolean
+  /**
+   * Set on a cell that an array formula elsewhere filled in: the cell holding
+   * that formula. Such a cell has a value but no content of its own.
+   */
+  ghost?: Cell
+  /** On a formula cell whose result is an array: how far it reaches, in rows and columns. */
+  spill?: { rows: number; cols: number }
 }
 
 interface RangeNode {
@@ -71,6 +86,8 @@ export class Engine implements CalcEngine {
   private volatile = new Set<Cell>()
   /** Cells removed since the last recalc, reported so views can clear them. */
   private removed: CellAddress[] = []
+  /** Array formulas that could not lay out their result. They try again whenever room may have appeared. */
+  private blocked = new Set<Cell>()
   private readonly fns: FnRegistry
   date1904 = false
 
@@ -117,6 +134,8 @@ export class Engine implements CalcEngine {
       this.unlink(c)
       this.dirty.delete(c)
       this.volatile.delete(c)
+      this.blocked.delete(c)
+      delete c.spill
       this.removed.push({ sheet: id, row: c.row, col: c.col })
     }
     sheet.cells.clear()
@@ -154,15 +173,23 @@ export class Engine implements CalcEngine {
     let cell = sheet.cells.get(k)
     const empty = input === null || (input.formula === undefined && (input.value === undefined || input.value === null))
     if (empty) {
-      if (!cell) return
+      // Nothing of the caller's is here; what an array formula filled in stays.
+      if (!cell || cell.ghost) return
       this.unlink(cell)
       this.volatile.delete(cell)
+      this.release(cell)
       sheet.cells.delete(k)
       cell.value = null
       delete cell.ast
       this.dirty.add(cell) // still propagates to readers; dropped after recalc
       this.removed.push({ sheet: sheetId, row, col })
+      this.retryBlocked()
       return
+    }
+    if (cell?.ghost) {
+      // Content typed over part of an array: the cell becomes the caller's, and the array no longer fits.
+      this.dirty.add(cell.ghost)
+      delete cell.ghost
     }
     if (!cell) {
       cell = { sheet, row, col, value: null }
@@ -172,6 +199,7 @@ export class Engine implements CalcEngine {
     }
     this.unlink(cell)
     this.volatile.delete(cell)
+    this.release(cell)
     delete cell.ast
     if (input!.formula !== undefined) {
       try {
@@ -320,16 +348,131 @@ export class Engine implements CalcEngine {
     }
   }
 
+  // ---------- arrays that fill other cells ----------
+
+  /** Give back every cell an array formula filled in. Their readers recalculate, and blocked arrays get another try. */
+  private release(anchor: Cell): void {
+    this.blocked.delete(anchor)
+    const extent = anchor.spill
+    if (!extent) return
+    delete anchor.spill
+    let freed = false
+    for (let r = 0; r < extent.rows; r++)
+      for (let c = 0; c < extent.cols; c++) {
+        if (r === 0 && c === 0) continue
+        const k = key(anchor.row + r, anchor.col + c)
+        const g = anchor.sheet.cells.get(k)
+        if (g?.ghost !== anchor) continue
+        anchor.sheet.cells.delete(k)
+        g.value = null
+        delete g.ghost
+        this.dirty.add(g)
+        this.removed.push({ sheet: anchor.sheet.id, row: g.row, col: g.col })
+        freed = true
+      }
+    if (freed) this.retryBlocked()
+  }
+
+  private retryBlocked(): void {
+    for (const b of this.blocked) this.dirty.add(b)
+  }
+
+  /**
+   * Lay an array out from its formula's cell. Returns what the formula's own
+   * cell shows: the top-left element, or #SPILL! when the array does not fit.
+   */
+  private fill(anchor: Cell, array: Scalar[][]): Scalar {
+    const sheet = anchor.sheet
+    const rows = array.length
+    const cols = array[0]?.length ?? 0
+    let fits = anchor.row + rows <= MAX_ROWS && anchor.col + cols <= MAX_COLS
+    const taken: Cell[] = []
+    for (let r = 0; fits && r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        if (r === 0 && c === 0) continue
+        const at = sheet.cells.get(key(anchor.row + r, anchor.col + c))
+        if (!at || at.ghost === anchor) continue
+        // Someone's own content is in the way, or another array's that has the better claim.
+        if (!at.ghost || key(at.ghost.row, at.ghost.col) < key(anchor.row, anchor.col)) {
+          fits = false
+          break
+        }
+        taken.push(at)
+      }
+    if (!fits) {
+      this.release(anchor)
+      this.blocked.add(anchor)
+      return err('#SPILL!', 'The result does not fit: cells below or to the right are not empty')
+    }
+    // Cells taken from an array with the weaker claim: that array runs again and finds itself blocked.
+    for (const at of taken) {
+      this.dirty.add(at.ghost!)
+      at.ghost = anchor
+    }
+    const before = anchor.spill
+    if (before && (before.rows > rows || before.cols > cols)) {
+      // The array shrank: give back what it no longer covers.
+      for (let r = 0; r < before.rows; r++)
+        for (let c = 0; c < before.cols; c++) {
+          if (r < rows && c < cols) continue
+          const k = key(anchor.row + r, anchor.col + c)
+          const g = sheet.cells.get(k)
+          if (g?.ghost !== anchor) continue
+          sheet.cells.delete(k)
+          g.value = null
+          delete g.ghost
+          this.dirty.add(g)
+          this.removed.push({ sheet: sheet.id, row: g.row, col: g.col })
+        }
+      this.retryBlocked()
+    }
+    anchor.spill = { rows, cols }
+    this.blocked.delete(anchor)
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        if (r === 0 && c === 0) continue
+        const row = anchor.row + r
+        const col = anchor.col + c
+        const k = key(row, col)
+        const value = array[r]![c] ?? null
+        let g = sheet.cells.get(k)
+        if (!g) {
+          g = { sheet, row, col, value: null, ghost: anchor }
+          sheet.cells.set(k, g)
+          if (row > sheet.maxRow) sheet.maxRow = row
+          if (col > sheet.maxCol) sheet.maxCol = col
+          this.dirty.add(g)
+        } else if (!scalarEquals(g.value, value)) this.dirty.add(g)
+        g.value = value
+      }
+    return array[0]![0] ?? 0
+  }
+
   /**
    * Bring every value up to date and report what changed.
    *
    * 1. Flood from the edited cells along reader edges to find the affected set.
    * 2. Order it topologically (Kahn) so each formula runs once, after its inputs.
    * 3. Whatever cannot be ordered sits on, or downstream of, a cycle.
+   *
+   * Then again, for as long as a round changed what some array fills in.
    */
   recalc(): CellAddress[] {
+    const changed = this.round(true)
+    // An array that keeps growing by reading itself would never settle; stop it.
+    for (let n = 0; this.dirty.size > 0 && n < 50; n++) for (const c of this.round(false)) changed.push(c)
+    if (changed.length < 2) return changed
+    // A cell touched in several rounds is reported once.
+    const seen = new Set<string>()
+    return changed.filter((c) => {
+      const k = `${c.sheet}/${c.row}/${c.col}`
+      return seen.has(k) ? false : (seen.add(k), true)
+    })
+  }
+
+  private round(first: boolean): CellAddress[] {
     const seeds = new Set<Cell>(this.dirty)
-    for (const c of this.volatile) seeds.add(c)
+    if (first) for (const c of this.volatile) seeds.add(c)
     this.dirty.clear()
     const removed = this.removed
     this.removed = []
@@ -364,7 +507,12 @@ export class Engine implements CalcEngine {
       done++
       if (cell.ast) {
         const before = cell.value
-        cell.value = evaluateCell(cell.ast, this.context(cell.sheet, cell.row, cell.col), this.fns)
+        const result = evaluateFormula(cell.ast, this.context(cell.sheet, cell.row, cell.col), this.fns)
+        if (result.array) cell.value = this.fill(cell, result.array)
+        else {
+          if (cell.spill || this.blocked.has(cell)) this.release(cell)
+          cell.value = result.value
+        }
         if (seeds.has(cell) || !scalarEquals(before, cell.value)) report(cell)
       } else report(cell)
       for (const r of edges.get(cell) ?? []) {

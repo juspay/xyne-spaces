@@ -83,6 +83,12 @@ say so, and explain why no seam fits.
   `getValue` is called for every visible cell on every frame and must stay a map lookup.
 - Changing the `CalcEngine` interface means changing both engines, the wrapper and the kernel. Treat it as a
   design change.
+- A formula whose result is an array fills other cells. Both engines must lay it out the same way: a conflict
+  between two arrays is settled by position (nearer the top-left wins), never by which was evaluated first,
+  because replicas evaluate in different orders. A function that returns an array returns a computed matrix;
+  a plain range reference is not an array result and keeps its implicit intersection.
+- Cells an array filled in have a value and nothing stored. Ask `wb.isFilled`; never write them to the
+  document or to a file.
 
 **UI**
 

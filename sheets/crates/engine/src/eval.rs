@@ -299,6 +299,45 @@ fn eval_inner(node: &Node, ctx: &Ctx) -> R<Value> {
     }
 }
 
+/// Largest array a single formula may fill into the grid.
+pub const MAX_SPILL: u64 = 1_000_000;
+
+/// Evaluate a formula for a cell that may fill its neighbours. A computed array (anything but a
+/// plain reference to a range) larger than one cell comes back as the second element, to be laid
+/// out from the formula's cell; a range reference keeps its implicit intersection.
+pub fn evaluate_formula(node: &Node, ctx: &Ctx) -> (Scalar, Option<Vec<Vec<Scalar>>>) {
+    ctx.eng.depth.set(0);
+    match eval(node, ctx) {
+        Ok(Value::M(Matrix::Arr(a))) if a.data.len() > 1 || a.cols > 1 => {
+            if a.data.len() as u64 * a.cols as u64 > MAX_SPILL {
+                return (Scalar::Err(E::Num), None);
+            }
+            let mut out: Vec<Vec<Scalar>> = Vec::with_capacity(a.data.len());
+            for row in &a.data {
+                let mut line = Vec::with_capacity(a.cols);
+                for c in 0..a.cols {
+                    line.push(match row.get(c) {
+                        Some(Scalar::Num(n)) if !n.is_finite() => Scalar::Err(E::Num),
+                        Some(v) => v.clone(),
+                        None => Scalar::Empty,
+                    });
+                }
+                out.push(line);
+            }
+            (out[0].first().cloned().unwrap_or(Scalar::Empty), Some(out))
+        }
+        Ok(v) => (
+            match scalar_at(&v, ctx) {
+                Scalar::Empty => Scalar::Num(0.0),
+                Scalar::Num(n) if !n.is_finite() => Scalar::Err(E::Num),
+                other => other,
+            },
+            None,
+        ),
+        Err(e) => (Scalar::Err(e), None),
+    }
+}
+
 /// Evaluate a formula for a cell: always yields one scalar.
 pub fn evaluate_cell(node: &Node, ctx: &Ctx) -> Scalar {
     ctx.eng.depth.set(0);

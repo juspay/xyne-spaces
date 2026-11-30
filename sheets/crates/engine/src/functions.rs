@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use crate::dates::{days_in_month, local_ms_to_serial, parts_to_serial, serial_to_parts};
-use crate::eval::{eval, scalar, scalar_at, Ctx, Matrix, Value};
+use crate::eval::{eval, scalar, scalar_at, Ctx, Matrix, Value, MAX_SPILL};
 use crate::numfmt::format_value;
 use crate::parser::Node;
 use crate::value::*;
@@ -45,6 +45,8 @@ funcs! {
     Find "FIND" 2 3, Search "SEARCH" 2 3, ValueFn "VALUE" 1 1, Text "TEXT" 2 2, T "T" 1 1, N "N" 1 1,
     Row "ROW" 0 1, Column "COLUMN" 0 1, Rows "ROWS" 1 1, Columns "COLUMNS" 1 1, Index "INDEX" 2 3, Match "MATCH" 2 3,
     Vlookup "VLOOKUP" 3 4, Hlookup "HLOOKUP" 3 4, Xlookup "XLOOKUP" 3 6,
+    Arrayformula "ARRAYFORMULA" 1 1, Sequence "SEQUENCE" 1 4, Transpose "TRANSPOSE" 1 1, Filter "FILTER" 2 3,
+    Sort "SORT" 1 4, Unique "UNIQUE" 1 3, Countunique "COUNTUNIQUE" 1 -1,
     Now "NOW" -1 -1, Today "TODAY" -1 -1, Date "DATE" 3 3, Time "TIME" 3 3, Year "YEAR" 1 1, Month "MONTH" 1 1,
     Day "DAY" 1 1, Hour "HOUR" 1 1, Minute "MINUTE" 1 1, Second "SECOND" 1 1, Weekday "WEEKDAY" 1 2, Days "DAYS" 2 2,
     Edate "EDATE" 2 2, Eomonth "EOMONTH" 2 2, Datedif "DATEDIF" 3 3,
@@ -537,6 +539,26 @@ fn ev_at(args: &[Option<Node>], i: usize, ctx: &Ctx) -> R<Value> {
     match args.get(i) {
         Some(a) => ev(a, ctx),
         None => Ok(Value::S(Scalar::Empty)),
+    }
+}
+
+/// A name for a value under which equal values (text regardless of case, 0 and -0) coincide.
+fn unique_key(v: &Scalar, k: &mut String) {
+    match v {
+        Scalar::Empty => k.push('e'),
+        Scalar::Num(x) => {
+            k.push('n');
+            k.push_str(&format!("{:x}", (x + 0.0).to_bits()));
+        }
+        Scalar::Str(x) => {
+            k.push('s');
+            k.push_str(&x.to_lowercase());
+        }
+        Scalar::Bool(x) => k.push_str(if *x { "bt" } else { "bf" }),
+        Scalar::Err(e) => {
+            k.push('x');
+            k.push_str(e.text());
+        }
     }
 }
 
@@ -1046,6 +1068,160 @@ fn eager(f: Func, a: &[Value], ctx: &Ctx) -> R<Value> {
         } as f64 + 1.0),
         Func::Rows => n(matrix(a.first()).rows() as f64),
         Func::Columns => n(matrix(a.first()).cols() as f64),
+        // --- arrays: these return more than one value, which the engine lays out from the formula's cell
+        Func::Arrayformula => match a.first() {
+            Some(Value::M(m)) => Ok(Value::M(Matrix::of(m.to_array(eng)))),
+            Some(v) => Ok(v.clone()),
+            None => Err(E::Value),
+        },
+        Func::Sequence => {
+            let rows = num(a, 0, ctx)?.trunc();
+            let cols = num_or(a, 1, 1.0, ctx)?.trunc();
+            let start = num_or(a, 2, 1.0, ctx)?;
+            let step = num_or(a, 3, 1.0, ctx)?;
+            if rows < 1.0 || cols < 1.0 || rows * cols > MAX_SPILL as f64 {
+                return Err(E::Num);
+            }
+            let (rows, cols) = (rows as usize, cols as usize);
+            let mut out = Vec::with_capacity(rows);
+            for r in 0..rows {
+                let mut line = Vec::with_capacity(cols);
+                for c in 0..cols {
+                    line.push(Scalar::Num(clean(start + (r * cols + c) as f64 * step)?));
+                }
+                out.push(line);
+            }
+            Ok(Value::M(Matrix::of(out)))
+        }
+        Func::Transpose => {
+            let m = matrix(a.first());
+            let data = m.to_array(eng);
+            let out = (0..m.cols()).map(|c| data.iter().map(|row| row.get(c).cloned().unwrap_or(Scalar::Empty)).collect()).collect();
+            Ok(Value::M(Matrix::of(out)))
+        }
+        Func::Filter => {
+            let m = matrix(a.first());
+            let include = matrix(a.get(1));
+            let keep = |v: Scalar| -> R<bool> {
+                match v {
+                    Scalar::Err(e) => Err(e),
+                    Scalar::Empty => Ok(false),
+                    Scalar::Str(_) => Err(E::Value),
+                    Scalar::Bool(x) => Ok(x),
+                    Scalar::Num(x) => Ok(x != 0.0),
+                }
+            };
+            let data = m.to_array(eng);
+            let mut out: Vec<Vec<Scalar>> = Vec::new();
+            // The include vector says which rows to keep, or (when it lies along the top) which columns.
+            if include.cols() == 1 && include.rows() == m.rows() {
+                for (r, row) in data.into_iter().enumerate() {
+                    if keep(include.get(eng, r, 0))? {
+                        out.push(row);
+                    }
+                }
+            } else if include.rows() == 1 && include.cols() == m.cols() {
+                let mut cols = Vec::new();
+                for c in 0..m.cols() {
+                    if keep(include.get(eng, 0, c))? {
+                        cols.push(c);
+                    }
+                }
+                if !cols.is_empty() {
+                    out = data.iter().map(|row| cols.iter().map(|&c| row.get(c).cloned().unwrap_or(Scalar::Empty)).collect()).collect();
+                }
+            } else {
+                return Err(E::Value);
+            }
+            if out.is_empty() {
+                return match a.get(2) {
+                    Some(v) => Ok(v.clone()),
+                    None => Err(E::NA),
+                };
+            }
+            Ok(Value::M(Matrix::of(out)))
+        }
+        Func::Sort => {
+            let m = matrix(a.first());
+            let data = m.to_array(eng);
+            let col = num_or(a, 1, 1.0, ctx)?.trunc();
+            if col < 1.0 || col > m.cols() as f64 {
+                return Err(E::Value);
+            }
+            let col = col as usize - 1;
+            // 1 or TRUE sorts ascending; -1, 0 or FALSE descending.
+            let ascending = num_or(a, 2, 1.0, ctx)? > 0.0;
+            let rank = |v: &Scalar| match v {
+                Scalar::Num(_) => 0,
+                Scalar::Str(_) => 1,
+                Scalar::Bool(_) => 2,
+                _ => 3,
+            };
+            let empty = Scalar::Empty;
+            let mut order: Vec<usize> = (0..data.len()).collect();
+            order.sort_by(|&x, &y| {
+                use std::cmp::Ordering::{Greater, Less};
+                let p = data[x].get(col).unwrap_or(&empty);
+                let q = data[y].get(col).unwrap_or(&empty);
+                // Blanks go last whichever way the rest is sorted.
+                if p.is_empty() || q.is_empty() {
+                    return if p.is_empty() && q.is_empty() {
+                        x.cmp(&y)
+                    } else if p.is_empty() {
+                        Greater
+                    } else {
+                        Less
+                    };
+                }
+                let rp = rank(p);
+                let mut d = (rp - rank(q)) as f64;
+                if d == 0.0 && rp != 3 {
+                    d = compare(p, q).unwrap_or(0.0);
+                }
+                let d = if ascending { d } else { -d };
+                if d < 0.0 {
+                    Less
+                } else if d > 0.0 {
+                    Greater
+                } else {
+                    x.cmp(&y)
+                }
+            });
+            Ok(Value::M(Matrix::of(order.into_iter().map(|i| data[i].clone()).collect())))
+        }
+        Func::Unique => {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for row in matrix(a.first()).to_array(eng) {
+                let mut k = String::new();
+                for v in &row {
+                    unique_key(v, &mut k);
+                    k.push('\u{1}');
+                }
+                if seen.insert(k) {
+                    out.push(row);
+                }
+            }
+            Ok(Value::M(Matrix::of(out)))
+        }
+        Func::Countunique => {
+            let mut seen = std::collections::HashSet::new();
+            for v in a {
+                each_scalar(v, ctx, &mut |x, _| {
+                    match x {
+                        Scalar::Err(e) => return Err(*e),
+                        Scalar::Empty => {}
+                        _ => {
+                            let mut k = String::new();
+                            unique_key(x, &mut k);
+                            seen.insert(k);
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+            n(seen.len() as f64)
+        }
         Func::Index => {
             let m = matrix(a.first());
             let mut r = num_or(a, 1, 0.0, ctx)?;

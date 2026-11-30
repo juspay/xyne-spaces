@@ -56,6 +56,8 @@ interface SheetState {
   colIndex: Map<string, number>
   /** Cells whose value a module computes rather than the user: position -> owner. */
   derived: Map<number, string>
+  /** Positions the engine filled in from an array formula in another cell: a value, but nothing stored. */
+  filled: Set<number>
   /** Unique display name (shared names can collide after concurrent renames). */
   name: string
 }
@@ -223,7 +225,7 @@ export class Workbook implements AxisLookup {
       let name = base
       if (dedupeNames) for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} (${n})`
       used.add(name.toLowerCase())
-      const state: SheetState = { id, map, name, rowIds: [], colIds: [], rowIndex: new Map(), colIndex: new Map(), derived: new Map() }
+      const state: SheetState = { id, map, name, rowIds: [], colIds: [], rowIndex: new Map(), colIndex: new Map(), derived: new Map(), filled: new Set() }
       this.indexAxis(state)
       next.set(id, state)
       order.push(id)
@@ -244,8 +246,23 @@ export class Workbook implements AxisLookup {
     }
     for (const s of this.sheets.values()) this.cells(s).forEach((cell, key) => this.pushCell(s, key, cell))
     for (const fn of this.hooks.load) fn()
-    this.engine.recalc()
-    for (const fn of this.hooks.recalc) fn(null)
+    this.trackFilled(this.engine.recalc())
+    for (const fn of this.hooks.recalc) this.trackFilled(fn(null))
+  }
+
+  /**
+   * Keep track of which cells show a value that nobody stored there: the
+   * engine filled them in from an array formula elsewhere. They count as
+   * content (a search finds them, a copy takes them) but they are not saved.
+   */
+  private trackFilled(cells: CellAddress[]): void {
+    for (const c of cells) {
+      const s = this.sheets.get(c.sheet)
+      if (!s) continue
+      const pos = posKey(c.row, c.col)
+      if (!s.derived.has(pos) && !this.stored(s, c.row, c.col) && this.engine.getValue(c.sheet, c.row, c.col) !== null) s.filled.add(pos)
+      else s.filled.delete(pos)
+    }
   }
 
   private indexAxis(s: SheetState): void {
@@ -316,6 +333,7 @@ export class Workbook implements AxisLookup {
       }
       cells = this.engine.recalc()
       for (const fn of this.hooks.recalc) cells = cells.concat(fn(cells))
+      this.trackFilled(cells)
       kinds.add('cells')
     }
     for (const entry of touched) {
@@ -411,7 +429,7 @@ export class Workbook implements AxisLookup {
     if (!s) return undefined
     if (s.derived.has(posKey(row, col))) return { value: this.engine.getValue(sheetId, row, col) }
     const cell = this.stored(s, row, col)
-    if (!cell) return undefined
+    if (!cell) return this.isFilled(sheetId, row, col) ? { value: this.engine.getValue(sheetId, row, col) } : undefined
     return 'f' in cell ? { formula: renderFormula(cell.f, sheetId, this) } : { value: cell.v }
   }
 
@@ -437,6 +455,16 @@ export class Workbook implements AxisLookup {
       if (row !== undefined && col !== undefined && !s.derived.has(posKey(row, col))) cb(row, col)
     }
     for (const pos of s.derived.keys()) cb(posRow(pos), posCol(pos))
+    for (const pos of s.filled) if (!s.derived.has(pos) && this.engine.getValue(sheetId, posRow(pos), posCol(pos)) !== null) cb(posRow(pos), posCol(pos))
+  }
+
+  /**
+   * True when the cell shows part of an array that a formula in another cell
+   * produced. Typing into it puts content in the array's way.
+   */
+  isFilled(sheetId: string, row: number, col: number): boolean {
+    const s = this.sheets.get(sheetId)
+    return s !== undefined && s.filled.size > 0 && s.filled.has(posKey(row, col)) && this.engine.getValue(sheetId, row, col) !== null
   }
 
   /** Size of the area that holds content. */

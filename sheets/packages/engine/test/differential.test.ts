@@ -181,7 +181,8 @@ const FUNCTION_NAMES = (
   'LOG10 LOG PI INT TRUNC ROUND ROUNDUP ROUNDDOWN MOD FLOOR CEILING RAND RANDBETWEEN SUMIF COUNTIF AVERAGEIF SUMIFS COUNTIFS AVERAGEIFS MAXIFS MINIFS IF IFS IFERROR ' +
   'IFNA SWITCH CHOOSE AND OR XOR NOT TRUE FALSE CONCAT CONCATENATE TEXTJOIN LEN UPPER LOWER PROPER TRIM LEFT RIGHT MID REPT EXACT SUBSTITUTE REPLACE FIND SEARCH VALUE ' +
   'TEXT T N ROW COLUMN ROWS COLUMNS INDEX MATCH VLOOKUP HLOOKUP XLOOKUP NOW TODAY DATE TIME YEAR MONTH DAY HOUR MINUTE SECOND WEEKDAY DAYS EDATE EOMONTH DATEDIF ' +
-  'ISBLANK ISNUMBER ISTEXT ISNONTEXT ISLOGICAL ISERROR ISERR ISNA NA'
+  'ISBLANK ISNUMBER ISTEXT ISNONTEXT ISLOGICAL ISERROR ISERR ISNA NA ' +
+  'ARRAYFORMULA SEQUENCE TRANSPOSE FILTER SORT UNIQUE COUNTUNIQUE'
 ).split(' ')
 const ARITY = FUNCTION_NAMES.filter((f) => !VOLATILE.has(f) && f !== 'RANDBETWEEN').flatMap((f) => [
   `${f}()`, `${f}(1)`, `${f}(1,2,3)`, `${f}(A1:C10)`, `${f}("x")`, `${f}(2,A1:B10)`, `${f}(C6)`, `${f}(E1:E5,3,1,2)`, `${f}(,)`,
@@ -200,9 +201,23 @@ const FORMAT_CODES = [
 const crashesTs = (v: string, code: string) => Number(v) > 1e8 && /mmm|ddd/i.test(code)
 const FORMATS = FORMAT_VALUES.flatMap((v) => FORMAT_CODES.filter((code) => !crashesTs(v, code)).map((code) => `TEXT(${v},"${code.replace(/"/g, '""')}")`))
 
-const CORPUS = [...OPERATORS, ...MATH, ...CONDITIONAL, ...LOGICAL, ...TEXT_FNS, ...LOOKUP, ...DATE_FNS, ...INFO, ...NAMES_AND_SHEETS, ...SYNTAX, ...ARITY, ...FORMATS]
+// Formulas whose result is an array. In the corpus each sits in one cell of a column, so those that
+// reach downwards run into the next formula and must both say #SPILL!; those that reach sideways fill in.
+const ARRAYS = [
+  'SEQUENCE(1,4)', 'SEQUENCE(3)', 'SEQUENCE(2,2,0.1,0.1)', 'SEQUENCE(1,3,5,-2)', 'SEQUENCE(1,1)', 'SEQUENCE(-1)', 'SEQUENCE(1,2000000)', 'SUM(SEQUENCE(10,10))',
+  'TRANSPOSE(A1:A4)', 'TRANSPOSE(A1:C1)', 'TRANSPOSE({1,2;3,4})', 'SUM(TRANSPOSE(A1:C10))', 'INDEX(TRANSPOSE(A1:C10),2,3)',
+  'FILTER(A1:C10,A1:A10>2)', 'FILTER(A1:A10,A1:A10>1E9)', 'FILTER(A1:A10,A1:A10>1E9,"none")', 'FILTER(A1:C1,{1,0,1})', 'FILTER(A1:C10,A1:A5)', 'COUNT(FILTER(A1:C10,B1:B10<>""))',
+  'SUM(FILTER(A1:A10,ISNUMBER(A1:A10)))', 'FILTER(A1:A10,E1:E10)', 'ROWS(FILTER(A1:C10,A1:A10>=0))',
+  'SORT(A1:A10)', 'SORT(A1:C10,2,-1)', 'SORT(A1:C10,2,FALSE)', 'SORT(E1:E10)', 'INDEX(SORT(A1:C10,3),1,1)', 'INDEX(SORT(E1:E10,1,-1),2)', 'SORT(A1:C10,4)', 'SORT(A1:C10,0)',
+  'TEXTJOIN(",",TRUE,SORT(E1:E10))', 'TEXTJOIN(",",FALSE,SORT(A1:C10,2))', 'TEXTJOIN("|",TRUE,SORT({3,1,2}))', 'TEXTJOIN("|",TRUE,SORT({"b";"A";"c";1;TRUE;""}))',
+  'UNIQUE(A1:A10)', 'ROWS(UNIQUE(A1:C10))', 'TEXTJOIN(",",FALSE,UNIQUE(E1:E10))', 'TEXTJOIN(",",TRUE,UNIQUE({"a";"A";"b";1;1;TRUE}))', 'COUNTUNIQUE(A1:C10)', 'COUNTUNIQUE(E1:E10,"x",1)',
+  'ARRAYFORMULA(A1:C1)', 'ARRAYFORMULA(A1:A3)', 'SUM(ARRAYFORMULA(A1:C10*2))', 'ARRAYFORMULA(5)', 'A1:C1*2', '{1,2,3}+{10;20}', 'A1:A3&"x"', '-A1:C1', 'A1:C1%',
+  'SUM(SORT(UNIQUE(FILTER(A1:A10,A1:A10>0))))', 'TEXTJOIN(",",TRUE,TRANSPOSE(SORT(UNIQUE(A1:A10),1,-1)))',
+]
 
-function evaluateCorpus(make: () => CalcEngine, date1904 = false): { cells: Scalar[]; oneOff: Scalar[] } {
+const CORPUS = [...OPERATORS, ...MATH, ...CONDITIONAL, ...LOGICAL, ...TEXT_FNS, ...LOOKUP, ...DATE_FNS, ...INFO, ...NAMES_AND_SHEETS, ...SYNTAX, ...ARITY, ...FORMATS, ...ARRAYS]
+
+function evaluateCorpus(make: () => CalcEngine, date1904 = false): { cells: Scalar[]; filled: Scalar[]; oneOff: Scalar[] } {
   const e = make()
   fixture(e)
   e.date1904 = date1904
@@ -210,6 +225,8 @@ function evaluateCorpus(make: () => CalcEngine, date1904 = false): { cells: Scal
   e.recalc()
   return {
     cells: CORPUS.map((_, i) => e.getValue('d', i, FORMULA_COL)),
+    // What array formulas filled in to the right of the formula column.
+    filled: CORPUS.flatMap((_, i) => [1, 2, 3, 4].map((dc) => e.getValue('d', i, FORMULA_COL + dc))),
     // The same formulas through evaluate(), from a fixed position.
     oneOff: CORPUS.map((f) => e.evaluate('d', f, 2, 40)),
   }
@@ -225,7 +242,12 @@ describe('TypeScript and WebAssembly engines agree', () => {
       if (!same(ts.cells[i]!, wasm.cells[i]!)) diffs.push(`=${f}   ts ${show(ts.cells[i]!)}   wasm ${show(wasm.cells[i]!)}`)
       if (!same(ts.oneOff[i]!, wasm.oneOff[i]!)) diffs.push(`evaluate ${f}   ts ${show(ts.oneOff[i]!)}   wasm ${show(wasm.oneOff[i]!)}`)
     })
+    ts.filled.forEach((v, i) => {
+      if (!same(v, wasm.filled[i]!)) diffs.push(`filled by =${CORPUS[Math.floor(i / 4)]} at +${(i % 4) + 1}   ts ${show(v)}   wasm ${show(wasm.filled[i]!)}`)
+    })
     expect(diffs).toEqual([])
+    // Arrays that reach sideways must really have filled something in.
+    expect(ts.filled.filter((v) => v !== null).length).toBeGreaterThan(20)
     // The corpus must exercise real results, not only errors.
     expect(ts.cells.filter((v) => !isError(v)).length).toBeGreaterThan(CORPUS.length / 2)
   })

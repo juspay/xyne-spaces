@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
-use crate::eval::{evaluate_cell, Ctx};
+use crate::eval::{evaluate_cell, evaluate_formula, Ctx};
 use crate::functions::is_volatile;
-use crate::lexer::MAX_COLS;
+use crate::lexer::{MAX_COLS, MAX_ROWS};
 use crate::parser::{parse, Node};
 use crate::value::*;
 
@@ -81,6 +81,11 @@ pub struct Cell {
     ast: Option<Rc<Node>>,
     /// This cell's registrations in the dependency index.
     links: Vec<Link>,
+    /// Set on a cell that an array formula elsewhere filled in: the key of the cell holding that
+    /// formula (always on the same sheet). Such a cell has a value but no content of its own.
+    ghost: Option<u64>,
+    /// On a formula cell whose result is an array: how far it reaches, in rows and columns.
+    spill: Option<(u32, u32)>,
 }
 
 pub struct Sheet {
@@ -264,6 +269,8 @@ pub struct Engine {
     volatile: FxSet<CellRef>,
     /// Cells removed since the last recalc, reported so views can clear them.
     removed: Vec<CellRef>,
+    /// Array formulas that could not lay out their result. They try again whenever room may have appeared.
+    blocked: FxSet<CellRef>,
     pub date1904: bool,
     /// Current expression nesting, to stop runaway recursion.
     pub depth: StdCell<u32>,
@@ -352,6 +359,7 @@ impl Engine {
             self.unlink(c);
             self.dirty.remove(&c);
             self.volatile.remove(&c);
+            self.blocked.remove(&c);
             self.removed.push(c);
         }
         let sh = self.sheets[handle as usize].as_mut().unwrap();
@@ -412,24 +420,34 @@ impl Engine {
         let k = key(row, col);
         let c = cref(handle, k);
         let exists = self.sheet(handle).index.contains_key(&k);
+        let ghost_of = self.sheet(handle).cell(k).and_then(|cell| cell.ghost);
         if matches!(input, CellIn::Empty | CellIn::Value(Scalar::Empty)) {
-            if !exists {
+            // Nothing of the caller's is here; what an array formula filled in stays.
+            if !exists || ghost_of.is_some() {
                 return;
             }
             self.unlink(c);
             self.volatile.remove(&c);
+            self.release(c);
             self.sheets[handle as usize].as_mut().unwrap().remove(k);
             self.dirty.insert(c); // still propagates to readers
             self.removed.push(c);
+            self.retry_blocked();
             return;
+        }
+        if let Some(owner) = ghost_of {
+            // Content typed over part of an array: the cell becomes the caller's, and the array no longer fits.
+            self.dirty.insert(cref(handle, owner));
+            self.sheets[handle as usize].as_mut().unwrap().cell_mut(k).unwrap().ghost = None;
         }
         if exists {
             self.unlink(c);
             self.volatile.remove(&c);
+            self.release(c);
         } else {
             let sh = self.sheets[handle as usize].as_mut().unwrap();
             sh.index.insert(k, sh.slots.len() as u32);
-            sh.slots.push(Some(Cell { row, col, value: Scalar::Empty, ast: None, links: Vec::new() }));
+            sh.slots.push(Some(Cell { row, col, value: Scalar::Empty, ast: None, links: Vec::new(), ghost: None, spill: None }));
             sh.live += 1;
             sh.max_row = sh.max_row.max(row);
             sh.max_col = sh.max_col.max(col);
@@ -568,6 +586,142 @@ impl Engine {
         scan(&idx.wide);
     }
 
+    // ---------- arrays that fill other cells ----------
+
+    /// Give back every cell an array formula filled in. Their readers recalculate, and blocked arrays get another try.
+    fn release(&mut self, c: CellRef) {
+        self.blocked.remove(&c);
+        let (handle, row, col) = split(c);
+        let anchor = key(row, col);
+        let Some(sh) = self.sheets[handle as usize].as_mut() else { return };
+        let Some((rows, cols)) = sh.cell_mut(anchor).and_then(|cell| cell.spill.take()) else { return };
+        let mut freed = false;
+        for r in 0..rows {
+            for cc in 0..cols {
+                if r == 0 && cc == 0 {
+                    continue;
+                }
+                let k = key(row + r, col + cc);
+                if sh.cell(k).map_or(true, |g| g.ghost != Some(anchor)) {
+                    continue;
+                }
+                sh.remove(k);
+                let g = cref(handle, k);
+                self.dirty.insert(g);
+                self.removed.push(g);
+                freed = true;
+            }
+        }
+        if freed {
+            self.retry_blocked();
+        }
+    }
+
+    fn retry_blocked(&mut self) {
+        for &b in self.blocked.iter() {
+            self.dirty.insert(b);
+        }
+    }
+
+    /// Lay an array out from its formula's cell. Returns what the formula's own cell shows: the
+    /// top-left element, or #SPILL! when the array does not fit.
+    fn fill(&mut self, c: CellRef, array: Vec<Vec<Scalar>>) -> Scalar {
+        let (handle, row, col) = split(c);
+        let anchor = key(row, col);
+        let rows = array.len() as u32;
+        let cols = array.first().map_or(0, |r| r.len()) as u32;
+        let mut fits = row as u64 + rows as u64 <= MAX_ROWS as u64 && col as u64 + cols as u64 <= MAX_COLS as u64;
+        let mut taken: Vec<(u64, u64)> = Vec::new();
+        if fits {
+            let sh = self.sheet(handle);
+            'scan: for r in 0..rows {
+                for cc in 0..cols {
+                    if r == 0 && cc == 0 {
+                        continue;
+                    }
+                    let k = key(row + r, col + cc);
+                    let Some(at) = sh.cell(k) else { continue };
+                    match at.ghost {
+                        Some(owner) if owner == anchor => {}
+                        // Another array's cell, and this one has the better claim.
+                        Some(owner) if owner > anchor => taken.push((k, owner)),
+                        // Someone's own content is in the way, or another array's that has the better claim.
+                        _ => {
+                            fits = false;
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+        }
+        if !fits {
+            self.release(c);
+            self.blocked.insert(c);
+            return Scalar::Err(E::Spill);
+        }
+        // Cells taken from an array with the weaker claim: that array runs again and finds itself blocked.
+        for &(k, owner) in &taken {
+            self.dirty.insert(cref(handle, owner));
+            self.sheets[handle as usize].as_mut().unwrap().cell_mut(k).unwrap().ghost = Some(anchor);
+        }
+        let before = self.sheet(handle).cell(anchor).and_then(|cell| cell.spill);
+        if let Some((br, bc)) = before {
+            if br > rows || bc > cols {
+                // The array shrank: give back what it no longer covers.
+                for r in 0..br {
+                    for cc in 0..bc {
+                        if r < rows && cc < cols {
+                            continue;
+                        }
+                        let k = key(row + r, col + cc);
+                        let sh = self.sheets[handle as usize].as_mut().unwrap();
+                        if sh.cell(k).map_or(true, |g| g.ghost != Some(anchor)) {
+                            continue;
+                        }
+                        sh.remove(k);
+                        let g = cref(handle, k);
+                        self.dirty.insert(g);
+                        self.removed.push(g);
+                    }
+                }
+                self.retry_blocked();
+            }
+        }
+        self.sheets[handle as usize].as_mut().unwrap().cell_mut(anchor).unwrap().spill = Some((rows, cols));
+        self.blocked.remove(&c);
+        for r in 0..rows {
+            for cc in 0..cols {
+                if r == 0 && cc == 0 {
+                    continue;
+                }
+                let (gr, gc) = (row + r, col + cc);
+                let k = key(gr, gc);
+                let value = array[r as usize].get(cc as usize).cloned().unwrap_or(Scalar::Empty);
+                let sh = self.sheets[handle as usize].as_mut().unwrap();
+                match sh.cell_mut(k) {
+                    Some(g) => {
+                        if !scalar_equals(&g.value, &value) {
+                            self.dirty.insert(cref(handle, k));
+                        }
+                        g.value = value;
+                    }
+                    None => {
+                        sh.index.insert(k, sh.slots.len() as u32);
+                        sh.slots.push(Some(Cell { row: gr, col: gc, value, ast: None, links: Vec::new(), ghost: Some(anchor), spill: None }));
+                        sh.live += 1;
+                        sh.max_row = sh.max_row.max(gr);
+                        sh.max_col = sh.max_col.max(gc);
+                        self.dirty.insert(cref(handle, k));
+                    }
+                }
+            }
+        }
+        match array[0].first() {
+            Some(Scalar::Empty) | None => Scalar::Num(0.0),
+            Some(v) => v.clone(),
+        }
+    }
+
     // ---------- recalculation ----------
 
     /// Bring every value up to date and report what changed.
@@ -575,11 +729,26 @@ impl Engine {
     /// 1. Flood from the edited cells along reader edges to find the affected set.
     /// 2. Order it topologically (Kahn) so each formula runs once, after its inputs.
     /// 3. Whatever cannot be ordered sits on, or downstream of, a cycle.
+    ///
+    /// Then again, for as long as a round changed what some array fills in.
     pub fn recalc(&mut self) -> Vec<CellRef> {
-        let mut nodes: Vec<CellRef> = Vec::with_capacity(self.dirty.len() + self.volatile.len());
+        let mut changed = self.round(true);
+        // An array that keeps growing by reading itself would never settle; stop it.
+        let mut n = 0;
+        while !self.dirty.is_empty() && n < 50 {
+            changed.extend(self.round(false));
+            n += 1;
+        }
+        changed
+    }
+
+    fn round(&mut self, first: bool) -> Vec<CellRef> {
+        let volatile: Vec<CellRef> = if first { self.volatile.iter().copied().collect() } else { Vec::new() };
+        let mut nodes: Vec<CellRef> = Vec::with_capacity(self.dirty.len() + volatile.len());
+
         let mut ids: FxMap<CellRef, u32> = FxMap::default();
-        ids.reserve(self.dirty.len() + self.volatile.len());
-        for &c in self.dirty.iter().chain(self.volatile.iter()) {
+        ids.reserve(self.dirty.len() + volatile.len());
+        for &c in self.dirty.iter().chain(volatile.iter()) {
             if !ids.contains_key(&c) {
                 ids.insert(c, nodes.len() as u32);
                 nodes.push(c);
@@ -636,7 +805,16 @@ impl Engine {
             let ast = self.sheets[handle as usize].as_ref().and_then(|s| s.cell(k)).and_then(|cell| cell.ast.clone());
             match ast {
                 Some(ast) => {
-                    let value = evaluate_cell(&ast, &Ctx { eng: self, sheet: self.sheet(handle).lower, row, col, name_depth: 0 });
+                    let (one, array) = evaluate_formula(&ast, &Ctx { eng: self, sheet: self.sheet(handle).lower, row, col, name_depth: 0 });
+                    let value = match array {
+                        Some(a) => self.fill(c, a),
+                        None => {
+                            if self.blocked.contains(&c) || self.sheet(handle).cell(k).map_or(false, |cell| cell.spill.is_some()) {
+                                self.release(c);
+                            }
+                            one
+                        }
+                    };
                     let cell = self.sheets[handle as usize].as_mut().unwrap().cell_mut(k).unwrap();
                     if id < seeds || !scalar_equals(&cell.value, &value) {
                         changed.push(c);
