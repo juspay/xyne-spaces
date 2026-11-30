@@ -1,7 +1,8 @@
 # Override envars using -e
-# make push-all -e NS=asia.gcr.io/artifactory-494310 -e VERSION=1.0.0
+# make push-all -e NS=asia.gcr.io/artifactory-494310 -e SOURCE_SHORT_COMMIT=<sha10>
+# Encryption images (xyne-encryption-rust) are built by Makefile.encryption in the private repo.
 NS ?= asia.gcr.io/artifactory-494310
-VERSION ?= $(shell git rev-parse --short=7 HEAD)
+PLATFORM ?= linux/amd64
 BACKEND_IMAGE_NAME ?= xyne-spaces-backend
 RUNNER_IMAGE_NAME ?= xyne-spaces-runner
 DASHBOARD_IMAGE_NAME ?= xyne-spaces-dashboard
@@ -27,17 +28,15 @@ VITE_APPS_PUBLIC_BASE_URL ?=
 VITE_LEGAL_CONTACT_EMAIL ?=
 VITE_PRIVACY_CONTACT_EMAIL ?=
 
-#temp2
-# Backend targets 3s
+# Backend targets
 build-backend:
-	$(info Version $(VERSION) / Short: $(SOURCE_SHORT_COMMIT))
 	$(info Building $(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/backend/Dockerfile -t $(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "GITHUB_PAT_TOKEN=$(GITHUB_PAT_TOKEN)" --load .
+	docker buildx build --platform $(PLATFORM) -f apps/backend/Dockerfile -t $(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --load .
 
 push-backend:
 	$(info Pushing to registry: $(NS)/$(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/backend/Dockerfile -t $(NS)/$(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "GITHUB_PAT_TOKEN=$(GITHUB_PAT_TOKEN)" --push .
+	docker buildx build --platform $(PLATFORM) -f apps/backend/Dockerfile -t $(NS)/$(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
 	$(info Successfully pushed: $(NS)/$(BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-backend:
@@ -53,11 +52,11 @@ prisma-generate:
 build-runner:
 	$(info Building $(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/backend/Docker.runner -t $(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --load .
+	docker buildx build --platform $(PLATFORM) -f apps/backend/Docker.runner -t $(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --load .
 
 push-runner:
 	$(info Pushing to registry: $(NS)/$(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/backend/Docker.runner -t $(NS)/$(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
+	docker buildx build --platform $(PLATFORM) -f apps/backend/Docker.runner -t $(NS)/$(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
 	$(info Successfully pushed: $(NS)/$(RUNNER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-runner:
@@ -68,11 +67,11 @@ clean-runner:
 build-dashboard:
 	$(info Building $(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/dashboard/Dockerfile -t $(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "VITE_POSTHOG_KEY=$(VITE_POSTHOG_KEY)" --build-arg "VITE_POSTHOG_HOST=$(VITE_POSTHOG_HOST)" --build-arg "VITE_API_URL=$(VITE_API_URL)" --build-arg "VITE_INTERNAL_XYNE_HOSTS=$(VITE_INTERNAL_XYNE_HOSTS)" --build-arg "VITE_TRUSTED_ORIGINS=$(VITE_TRUSTED_ORIGINS)" --build-arg "VITE_APPS_PUBLIC_BASE_URL=$(VITE_APPS_PUBLIC_BASE_URL)" --build-arg "VITE_LEGAL_CONTACT_EMAIL=$(VITE_LEGAL_CONTACT_EMAIL)" --build-arg "VITE_PRIVACY_CONTACT_EMAIL=$(VITE_PRIVACY_CONTACT_EMAIL)" --load .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard/Dockerfile -t $(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "VITE_POSTHOG_KEY=$(VITE_POSTHOG_KEY)" --build-arg "VITE_POSTHOG_HOST=$(VITE_POSTHOG_HOST)" --build-arg "VITE_API_URL=$(VITE_API_URL)" --build-arg "VITE_INTERNAL_XYNE_HOSTS=$(VITE_INTERNAL_XYNE_HOSTS)" --build-arg "VITE_TRUSTED_ORIGINS=$(VITE_TRUSTED_ORIGINS)" --build-arg "VITE_APPS_PUBLIC_BASE_URL=$(VITE_APPS_PUBLIC_BASE_URL)" --build-arg "VITE_LEGAL_CONTACT_EMAIL=$(VITE_LEGAL_CONTACT_EMAIL)" --build-arg "VITE_PRIVACY_CONTACT_EMAIL=$(VITE_PRIVACY_CONTACT_EMAIL)" --load .
 
 push-dashboard:
 	$(info Pushing to registry: $(NS)/$(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/dashboard/Dockerfile -t $(NS)/$(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "VITE_POSTHOG_KEY=$(VITE_POSTHOG_KEY)" --build-arg "VITE_POSTHOG_HOST=$(VITE_POSTHOG_HOST)" --build-arg "VITE_API_URL=$(VITE_API_URL)" --build-arg "VITE_INTERNAL_XYNE_HOSTS=$(VITE_INTERNAL_XYNE_HOSTS)" --build-arg "VITE_TRUSTED_ORIGINS=$(VITE_TRUSTED_ORIGINS)" --build-arg "VITE_APPS_PUBLIC_BASE_URL=$(VITE_APPS_PUBLIC_BASE_URL)" --build-arg "VITE_LEGAL_CONTACT_EMAIL=$(VITE_LEGAL_CONTACT_EMAIL)" --build-arg "VITE_PRIVACY_CONTACT_EMAIL=$(VITE_PRIVACY_CONTACT_EMAIL)" --push .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard/Dockerfile -t $(NS)/$(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "VITE_POSTHOG_KEY=$(VITE_POSTHOG_KEY)" --build-arg "VITE_POSTHOG_HOST=$(VITE_POSTHOG_HOST)" --build-arg "VITE_API_URL=$(VITE_API_URL)" --build-arg "VITE_INTERNAL_XYNE_HOSTS=$(VITE_INTERNAL_XYNE_HOSTS)" --build-arg "VITE_TRUSTED_ORIGINS=$(VITE_TRUSTED_ORIGINS)" --build-arg "VITE_APPS_PUBLIC_BASE_URL=$(VITE_APPS_PUBLIC_BASE_URL)" --build-arg "VITE_LEGAL_CONTACT_EMAIL=$(VITE_LEGAL_CONTACT_EMAIL)" --build-arg "VITE_PRIVACY_CONTACT_EMAIL=$(VITE_PRIVACY_CONTACT_EMAIL)" --push .
 	$(info Successfully pushed: $(NS)/$(DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-dashboard:
@@ -86,17 +85,17 @@ DASHBOARD_BUNDLE_OUT ?= out/dashboard-bundle
 export-dashboard-bundle:
 	$(info Exporting dashboard bundle to $(DASHBOARD_BUNDLE_OUT) / git-head: $(SOURCE_COMMIT))
 	rm -rf $(DASHBOARD_BUNDLE_OUT)
-	docker buildx build -f apps/dashboard/Dockerfile --target bundle --output type=local,dest=$(DASHBOARD_BUNDLE_OUT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "VITE_POSTHOG_KEY=$(VITE_POSTHOG_KEY)" --build-arg "VITE_POSTHOG_HOST=$(VITE_POSTHOG_HOST)" --build-arg "VITE_API_URL=$(VITE_API_URL)" --build-arg "VITE_INTERNAL_XYNE_HOSTS=$(VITE_INTERNAL_XYNE_HOSTS)" --build-arg "VITE_TRUSTED_ORIGINS=$(VITE_TRUSTED_ORIGINS)" --build-arg "VITE_APPS_PUBLIC_BASE_URL=$(VITE_APPS_PUBLIC_BASE_URL)" --build-arg "VITE_LEGAL_CONTACT_EMAIL=$(VITE_LEGAL_CONTACT_EMAIL)" --build-arg "VITE_PRIVACY_CONTACT_EMAIL=$(VITE_PRIVACY_CONTACT_EMAIL)" .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard/Dockerfile --target bundle --output type=local,dest=$(DASHBOARD_BUNDLE_OUT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --build-arg "VITE_POSTHOG_KEY=$(VITE_POSTHOG_KEY)" --build-arg "VITE_POSTHOG_HOST=$(VITE_POSTHOG_HOST)" --build-arg "VITE_API_URL=$(VITE_API_URL)" --build-arg "VITE_INTERNAL_XYNE_HOSTS=$(VITE_INTERNAL_XYNE_HOSTS)" --build-arg "VITE_TRUSTED_ORIGINS=$(VITE_TRUSTED_ORIGINS)" --build-arg "VITE_APPS_PUBLIC_BASE_URL=$(VITE_APPS_PUBLIC_BASE_URL)" --build-arg "VITE_LEGAL_CONTACT_EMAIL=$(VITE_LEGAL_CONTACT_EMAIL)" --build-arg "VITE_PRIVACY_CONTACT_EMAIL=$(VITE_PRIVACY_CONTACT_EMAIL)" .
 	$(info Exported: $(DASHBOARD_BUNDLE_OUT))
 
 # Dashboard edge targets (nginx + Node app serving bundles from object storage; apps/dashboard-edge)
 build-dashboard-edge:
 	$(info Building $(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/dashboard-edge/Dockerfile -t $(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard-edge/Dockerfile -t $(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-dashboard-edge:
 	$(info Pushing to registry: $(NS)/$(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/dashboard-edge/Dockerfile -t $(NS)/$(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard-edge/Dockerfile -t $(NS)/$(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(DASHBOARD_EDGE_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-dashboard-edge:
@@ -107,11 +106,11 @@ clean-dashboard-edge:
 build-external-dashboard:
 	$(info Building $(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/dashboard-external/Dockerfile -t $(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --load .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard-external/Dockerfile -t $(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --load .
 
 push-external-dashboard:
 	$(info Pushing to registry: $(NS)/$(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/dashboard-external/Dockerfile -t $(NS)/$(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
+	docker buildx build --platform $(PLATFORM) -f apps/dashboard-external/Dockerfile -t $(NS)/$(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
 	$(info Successfully pushed: $(NS)/$(EXTERNAL_DASHBOARD_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-external-dashboard:
@@ -122,11 +121,11 @@ clean-external-dashboard:
 build-lighton-ocr-wrapper:
 	$(info Building $(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	cd lighton-ocr-server && docker buildx build -f Dockerfile -t $(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	cd lighton-ocr-server && docker buildx build --platform $(PLATFORM) -f Dockerfile -t $(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-lighton-ocr-wrapper:
 	$(info Pushing to registry: $(NS)/$(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	cd lighton-ocr-server && docker buildx build -f Dockerfile -t $(NS)/$(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	cd lighton-ocr-server && docker buildx build --platform $(PLATFORM) -f Dockerfile -t $(NS)/$(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(LIGHTON_OCR_WRAPPER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-lighton-ocr-wrapper:
@@ -137,11 +136,11 @@ clean-lighton-ocr-wrapper:
 build-tei-batch-proxy:
 	$(info Building $(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	cd tei-batch-proxy && docker buildx build -f Dockerfile -t $(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	cd tei-batch-proxy && docker buildx build --platform $(PLATFORM) -f Dockerfile -t $(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-tei-batch-proxy:
 	$(info Pushing to registry: $(NS)/$(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	cd tei-batch-proxy && docker buildx build -f Dockerfile -t $(NS)/$(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	cd tei-batch-proxy && docker buildx build --platform $(PLATFORM) -f Dockerfile -t $(NS)/$(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-tei-batch-proxy:
@@ -153,11 +152,11 @@ clean-tei-batch-proxy:
 build-transcription-agent:
 	$(info Building $(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	cd apps/backend/python-agent && docker buildx build -f Dockerfile -t $(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	cd apps/backend/python-agent && docker buildx build --platform $(PLATFORM) -f Dockerfile -t $(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-transcription-agent:
 	$(info Pushing to registry: $(NS)/$(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	cd apps/backend/python-agent && docker buildx build -f Dockerfile -t $(NS)/$(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	cd apps/backend/python-agent && docker buildx build --platform $(PLATFORM) -f Dockerfile -t $(NS)/$(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-transcription-agent:
@@ -169,11 +168,11 @@ clean-transcription-agent:
 build-claw:
 	$(info Building $(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/xyne-claw/Dockerfile -t $(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	docker buildx build --platform $(PLATFORM) -f apps/xyne-claw/Dockerfile -t $(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-claw:
 	$(info Pushing to registry: $(NS)/$(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/xyne-claw/Dockerfile -t $(NS)/$(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	docker buildx build --platform $(PLATFORM) -f apps/xyne-claw/Dockerfile -t $(NS)/$(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(CLAW_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-claw:
@@ -184,11 +183,11 @@ clean-claw:
 build-claw-auth-backend:
 	$(info Building $(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/xyne-claw-auth/backend/Dockerfile -t $(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	docker buildx build --platform $(PLATFORM) -f apps/xyne-claw-auth/backend/Dockerfile -t $(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-claw-auth-backend:
 	$(info Pushing to registry: $(NS)/$(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/xyne-claw-auth/backend/Dockerfile -t $(NS)/$(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	docker buildx build --platform $(PLATFORM) -f apps/xyne-claw-auth/backend/Dockerfile -t $(NS)/$(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(CLAW_AUTH_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-claw-auth-backend:
@@ -199,11 +198,11 @@ clean-claw-auth-backend:
 build-claw-auth-frontend:
 	$(info Building $(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
 	$(info Local image: $(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/xyne-claw-auth/frontend/Dockerfile -t $(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+	docker buildx build --platform $(PLATFORM) -f apps/xyne-claw-auth/frontend/Dockerfile -t $(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
 
 push-claw-auth-frontend:
 	$(info Pushing to registry: $(NS)/$(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build -f apps/xyne-claw-auth/frontend/Dockerfile -t $(NS)/$(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	docker buildx build --platform $(PLATFORM) -f apps/xyne-claw-auth/frontend/Dockerfile -t $(NS)/$(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
 	$(info Successfully pushed: $(NS)/$(CLAW_AUTH_FRONTEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 clean-claw-auth-frontend:
@@ -242,7 +241,7 @@ typecheck:
 run-pr-police:
 	$(info Running PR Police for branch: $(BRANCH_NAME))
 	$(info Building xyne-spaces-ci:$(SOURCE_SHORT_COMMIT))
-	@docker buildx build -f Dockerfile.ci -t xyne-spaces-ci:$(SOURCE_SHORT_COMMIT) --load .
+	@docker buildx build --platform $(PLATFORM) -f Dockerfile.ci -t xyne-spaces-ci:$(SOURCE_SHORT_COMMIT) --load .
 	@cat "$(GOOGLE_APPLICATION_CREDENTIALS)" | docker run --rm -i \
 		-e BITBUCKET_BASE_URL=$(BITBUCKET_BASE_URL) \
 		-e BITBUCKET_USERNAME=$(BITBUCKET_USERNAME) \
