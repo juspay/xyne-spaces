@@ -21,6 +21,7 @@ const DEVELOPMENT_TEAM = 'YM9U73Z2JM';
 const IPHONEOS_DEPLOYMENT_TARGET = '16.4';
 const EXTENSION_SOURCE_FILES = [
   'NotificationService.swift',
+  'TransitPreview.swift',
   'NotificationCacheWriter.h',
   'NotificationCacheWriter.mm',
   'NotificationService-Bridging-Header.h',
@@ -146,6 +147,7 @@ function writeNotificationServiceEntitlements(platformProjectRoot, appGroup, ios
 \t<key>keychain-access-groups</key>
 \t<array>
 \t\t<string>$(AppIdentifierPrefix)${iosBundleIdentifier}</string>
+\t\t<string>$(AppIdentifierPrefix)${iosBundleIdentifier}.transit-key</string>
 \t</array>
 </dict>
 </plist>
@@ -553,7 +555,7 @@ const withNotificationServiceXcode = config => {
 
     ensureSigningAttributes(project, targetUuid);
 
-    for (const file of ['NotificationService.swift', 'NotificationCacheWriter.mm']) {
+    for (const file of ['NotificationService.swift', 'TransitPreview.swift', 'NotificationCacheWriter.mm']) {
       if (!project.hasFile(file)) {
         project.addSourceFile(file, { target: targetUuid }, groupUuid);
       }

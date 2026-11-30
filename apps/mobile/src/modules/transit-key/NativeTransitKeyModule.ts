@@ -19,6 +19,8 @@ export type NativeTransitKeyStorage =
 export interface LotusTransitKeyModule {
   getPublicKey(): Promise<{ publicKey: string; storage: NativeTransitKeyStorage }>;
   deriveSharedSecret(serverPoint: string): Promise<string>;
+  /** iOS only: the server's public keys (JSON) for the notification extension. */
+  saveServerKeys?(json: string): Promise<void>;
 }
 
 /** Missing on platforms without the module and on binaries built before it (OTA bundles). */

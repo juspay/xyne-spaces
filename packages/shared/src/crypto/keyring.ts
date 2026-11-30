@@ -161,6 +161,11 @@ export class TransitKeyring {
     return this.pair.publicKey;
   }
 
+  /** The server's public keys in use (public: the iOS notification extension keeps a copy). */
+  get serverPublicKeys(): TransitServerKeys {
+    return this.serverKeys;
+  }
+
   async current(): Promise<{ key: TransitAesKey; keyId: string }> {
     const version = this.serverKeys.current;
     return { key: await this.forVersion(version), keyId: transitKeyId(version) };

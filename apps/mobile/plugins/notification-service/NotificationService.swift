@@ -262,6 +262,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         let sosAlert = isSosAlert(userInfo: request.content.userInfo)
         log("isSosAlert=\(sosAlert) keys=\(sortedUserInfoKeys(request.content.userInfo))")
 
+        openEncryptedPreview(in: bestAttemptContent, userInfo: request.content.userInfo)
         applySenderPrefix(to: bestAttemptContent, userInfo: request.content.userInfo)
         if sosAlert {
             logIncomingNotificationSoundDiagnostics(
@@ -697,6 +698,17 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             stringValue(userInfo["senderId"]),
             stringValue(userInfo["userId"])
         ])
+    }
+
+    /// `msg_body_enc` is the preview as transit ciphertext; if it cannot be opened, the alert's generic body stays.
+    private func openEncryptedPreview(in content: UNMutableNotificationContent, userInfo: [AnyHashable: Any]) {
+        guard let encoded = stringValue(userInfo["msg_body_enc"]), !encoded.isEmpty else { return }
+        if let preview = TransitPreview.open(encoded), !preview.isEmpty {
+            content.body = preview
+            log("Encrypted preview opened")
+        } else {
+            log("Encrypted preview could not be opened; keeping the generic body")
+        }
     }
 
     /// Prepend sender for non-DM channel notifications (matches backend desktop + JS display).
