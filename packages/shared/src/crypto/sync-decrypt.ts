@@ -1,5 +1,5 @@
 import type { TransitKeyring } from './keyring.js';
-import { decryptField, isEncryptedField } from './field-decrypt.js';
+import { decryptField, fromDecryptedPlaintext, isEncryptedField } from './field-decrypt.js';
 import { parseTransitKeyId } from './keyring.js';
 import { getCryptoLogger } from './crypto-logger.js';
 import { Event as LogEvent } from '../logger/events.js';
@@ -114,7 +114,7 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null, pla
         await Promise.all(
           fields.map(async ([field, value]) => {
             try {
-              decrypted[field] = await decryptValue(value as string, keyring);
+              decrypted[field] = fromDecryptedPlaintext(await decryptValue(value as string, keyring));
               changed = true;
             } catch (error) {
               rowFailed += 1;

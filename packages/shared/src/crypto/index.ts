@@ -1,4 +1,4 @@
-export { encryptField, decryptField, isCiphertextValue, isEncryptedField } from './field-decrypt.js';
+export { encryptField, decryptField, isCiphertextValue, isEncryptedField, toEncryptablePlaintext, fromDecryptedPlaintext } from './field-decrypt.js';
 export { decryptTransitFields } from './decrypt-transit-fields.js';
 export { decryptionCache } from './decryption-cache.js';
 export { decryptPokeMessage, createDecryptingWebSocket, installSyncDecryption } from './sync-decrypt.js';
