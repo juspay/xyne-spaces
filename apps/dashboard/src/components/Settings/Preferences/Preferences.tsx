@@ -481,8 +481,6 @@ const NotificationsSection: FC<{ state: PreferencesState }> = () => {
           />
         </div>
 
-        <MeetingDetectionToggle />
-
         <NotificationKeywordsCard />
       </div>
     </div>
@@ -804,6 +802,8 @@ const RecordingsSection: FC<{ state: PreferencesState }> = ({ state }) => (
       />
     </div>
 
+    <MeetingDetectionToggle />
+
     {/* Disabled (LLM) */}
     {/*
     <div className='p-3 rounded-lg border border-border bg-muted/30 space-y-3'>
@@ -971,7 +971,8 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
         onCheckedChange={state.setShowThreadTags}
       />
     </div> */}
-    {linkOpenPrefIsRelevant() && (
+    {/* On desktop this lives in the Browser section; the mobile app has no Browser section. */}
+    {linkOpenPrefIsRelevant() && !isElectronApp() && (
       <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
         <div>
           <p className='text-sm font-medium text-foreground'>Open links in external browser</p>
