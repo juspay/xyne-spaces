@@ -6,7 +6,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { Switch } from '@/src/components/ui/switch';
-import { useBetaFlags } from '@/src/features/beta-flags';
+import { betaFlags } from '@/src/features/beta-flags';
 import {
   FLAGS,
   applyFlagChanges,
@@ -17,6 +17,8 @@ import {
 } from '@/src/flags';
 import { haptics } from '@/src/utils/haptics';
 
+const flags = betaFlags();
+
 export default function BetaSettingsScreen(): ReactElement {
   const router = useRouter();
 
@@ -26,36 +28,12 @@ export default function BetaSettingsScreen(): ReactElement {
   const label = useCSSVariable('--color-settings-label') as string;
   const description = useCSSVariable('--color-settings-description') as string;
 
-  /**
-   * Which flags to show comes from CAC, keyed on the signed-in user's email.
-   * The list is empty until it answers, and stays empty if it fails — beta is
-   * opt-in, so showing nothing is the right failure.
-   */
-  const { flags, isResolved, hasError } = useBetaFlags();
-
-  /**
-   * Only what this screen changed; everything else is read from storage below.
-   *
-   * Seeding it from `flags` would not work: the list arrives from CAC after
-   * mount, so an initialiser would capture an empty one and every switch would
-   * read as off no matter what storage held.
-   */
+  /** Only what this screen changed; everything else is read from storage below. */
   const [changed, setChanged] = useState<Record<string, boolean>>({});
 
   // The stored value, not the resolved one, so a child disabled by its parent
   // still shows what the user chose for it.
   const switchPosition = (key: FlagKey): boolean => changed[key] ?? storedFlag(key);
-
-  /**
-   * An unresolved config is not the same as an empty one. Saying "none
-   * available" when the check never completed would describe a misconfiguration
-   * as a decision about this account.
-   */
-  const emptyStateMessage = hasError
-    ? 'Could not check which beta features are available. Try again later.'
-    : isResolved
-      ? 'No beta features are available for your account.'
-      : 'Checking what is available\u2026';
 
   const toggleFlag = (key: FlagKey, next: boolean): void => {
     setFlag(key, next);
@@ -95,7 +73,7 @@ export default function BetaSettingsScreen(): ReactElement {
             style={{ backgroundColor: sectionBg }}
           >
             <Text className='text-[15px]' style={{ color: description }}>
-              {emptyStateMessage}
+              No beta features in this build.
             </Text>
           </View>
         ) : null}

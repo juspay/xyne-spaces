@@ -77,18 +77,6 @@ export function setFlag(key: FlagKey, on: boolean): void {
 }
 
 /**
- * Flags storage currently holds as on.
- *
- * Reads storage rather than the pinned snapshot: the snapshot applies the
- * `requires` rule, so a child forced off by its parent would look untouched
- * here when the user did in fact turn it on. Revocation is about what the
- * user asked for, not what is currently rendering.
- */
-export function enabledFlagKeys(): FlagKey[] {
-  return FLAG_KEYS.filter(key => getBoolean(storageKey(key)) === true);
-}
-
-/**
  * Whether the user has ever set this flag, on or off.
  *
  * Key presence, not value: an explicit `false` is a decision, and only a key
@@ -96,17 +84,6 @@ export function enabledFlagKeys(): FlagKey[] {
  */
 export function isFlagTouched(key: FlagKey): boolean {
   return lotusStorage.contains(storageKey(key));
-}
-
-/**
- * Forgets a flag entirely, so it falls back to its registry default.
- *
- * Not `setFlag(key, false)`: that writes an explicit `false`, which reads as
- * "the user turned this off". Someone whose access is restored later should
- * find the switch where the registry puts it, not where a revocation left it.
- */
-export function clearFlag(key: FlagKey): void {
-  lotusStorage.remove(storageKey(key));
 }
 
 export function resetFlags(): void {
