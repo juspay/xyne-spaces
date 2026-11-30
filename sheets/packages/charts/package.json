@@ -1,0 +1,22 @@
+{
+  "name": "@ysheet/charts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./model": "./src/model.ts",
+    "./ui": "./src/ui.tsx"
+  },
+  "dependencies": {
+    "@ysheet/core": "*",
+    "@ysheet/model": "*",
+    "@ysheet/react": "*"
+  },
+  "peerDependencies": {
+    "react": "^18 || ^19"
+  },
+  "devDependencies": {
+    "@ysheet/engine": "*"
+  }
+}

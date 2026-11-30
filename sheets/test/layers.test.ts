@@ -27,9 +27,15 @@ const ALLOWED: Record<string, string[]> = {
   'pivot/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   'notes/model': ['@ysheet/model'],
   'notes/ui': ['@ysheet/react', 'react'],
+  'charts/compute': ['@ysheet/core'],
+  'charts/model': ['@ysheet/core', '@ysheet/model'],
+  'charts/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   // The one place that knows the whole parts list.
-  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', 'yjs'],
+  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', 'yjs'],
 }
+
+/** Packages that are feature slices: `model.ts` and `ui.tsx` get separate rules, everything else is "compute". */
+const SLICES = new Set(['pivot', 'notes', 'charts'])
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -45,7 +51,7 @@ function imports(file: string): string[] {
 
 /** Which rule a source file falls under. */
 function unit(pkg: string, file: string): string {
-  if (pkg !== 'pivot' && pkg !== 'notes') return pkg
+  if (!SLICES.has(pkg)) return pkg
   const base = file.split('/').pop()!.replace(/\.tsx?$/, '')
   return `${pkg}/${base === 'index' ? 'compute' : base}`
 }
@@ -73,7 +79,7 @@ describe('layering', () => {
 
   it('the kernel does not mention any feature by name', () => {
     const kernel = readFileSync(join(root, 'model/src/workbook.ts'), 'utf8').toLowerCase()
-    for (const word of ['pivot', 'note', 'merge', 'frozen', 'clipboard', 'xlsx', 'react']) {
+    for (const word of ['pivot', 'note', 'merge', 'frozen', 'clipboard', 'xlsx', 'react', 'chart']) {
       expect(kernel.includes(word), `workbook.ts mentions "${word}"`).toBe(false)
     }
   })

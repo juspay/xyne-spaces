@@ -30,7 +30,7 @@ change event. Never update derived state directly from a UI handler.
 | Add a spreadsheet function | `packages/engine/src/functions.ts` **and** `crates/engine/src/functions.rs`, then rebuild the `.wasm` | model, react |
 | Change formula parsing or evaluation | both engines (`packages/engine/src/{parser,eval}.ts`, `crates/engine/src/{lexer,parser,eval}.rs`) and `packages/core/src/formula/lexer.ts` | model |
 | Change number or date formatting | `packages/core/src/{numfmt,dates}.ts` **and** `crates/engine/src/{numfmt,dates}.rs` | — |
-| Add a feature with its own data (comments, validation, charts, filters…) | a new slice package with a `model.ts` and a `ui.tsx`. Copy `packages/notes`: it is the smallest complete one | `workbook.ts`, `Grid.tsx`, `Spreadsheet.tsx` |
+| Add a feature with its own data (comments, validation, charts, filters…) | a new slice package with a `model.ts` and a `ui.tsx`. Copy `packages/notes` (smallest) or `packages/charts` (floating objects, per-attribute storage) | `workbook.ts`, `Grid.tsx`, `Spreadsheet.tsx` |
 | Add a toolbar button, menu item, shortcut or panel for an existing module | a `UiFeature` in `packages/react/src/features/` or in the slice's `ui.tsx` | the shell |
 | Make a feature survive import and export | register a part with `SnapshotParts` (see `notes/src/model.ts`); for real Excel fidelity also add reading and writing in `packages/xlsx` | `core/src/snapshot.ts` unless the base shape changes |
 | Add a file format | a new `FileCodec`, passed to `standardFeatures(codecs)` | model, engines |
@@ -64,8 +64,11 @@ say so, and explain why no seam fits.
   and say so; do not add the import and adjust the table to match.
 - `workbook.ts` must not contain the strings `pivot`, `note`, `merge`, `frozen`, `clipboard`, `xlsx` or `react`,
   in code or comments. Note that "note" also matches "denote" and "notes".
-- A new package needs its own entry in `ALLOWED`. A new slice with model and UI halves also needs the `unit()`
-  function there extended, so the halves get separate rules.
+- A new package needs its own entry in `ALLOWED`. A new slice with model and UI halves is also added to `SLICES`
+  there, so the halves get separate rules.
+- A module that stores anything is added to `MODULES` in `test/architecture.test.ts`. That test holds every
+  module to the same promises: one top-level map, ids not positions, clean-up, undo, file round trip, and
+  convergence between two replicas. It fails if a module is missing from the list.
 - A slice's `model.ts` never imports React. Its `ui.tsx` never reaches into another slice.
 
 **Engines**

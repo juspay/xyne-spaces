@@ -22,7 +22,8 @@
     "@ysheet/sheets": "*",
     "@ysheet/model": "*",
     "@ysheet/pivot": "*",
-    "@y-sweet/client": "^0.9.1"
+    "@y-sweet/client": "^0.9.1",
+    "@ysheet/charts": "*"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
