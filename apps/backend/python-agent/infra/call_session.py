@@ -2,9 +2,10 @@
 
 LiveKit hands the agent a job, but the key never travels through LiveKit. Before
 joining, the job asks the backend (POST /api/transcriptionAgent/:callId/session)
-and only joins once the backend answers. The call key comes back sealed to a
-one-time X25519 key generated for this job, and lives only in this process's
-memory. Never log it.
+and only joins once the backend answers. A service-issued call key comes back
+encrypted by the encryption service to the agent's pinned transit key
+(`encryptedKey`, see agent_transit); a derived one sealed to a one-time X25519 key
+generated for this job (`sealedKey`). It lives only in this process's memory. Never log it.
 """
 import asyncio
 import base64
@@ -19,6 +20,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from livekit import rtc
 
 from config.logging import get_logger
+from infra.agent_transit import AgentTransitError, agent_transit
 
 logger = get_logger(__name__)
 
@@ -91,6 +93,9 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         data = await response.json()
                         if not data.get("encrypted"):
                             return CallSession(call_key=None)
+                        if data.get("encryptedKey"):
+                            transit = await asyncio.to_thread(agent_transit)  # first use: one KMS call
+                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]))
                         return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
                     reason = ""
                     if response.status == 403:
@@ -105,6 +110,8 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         break
         except (asyncio.TimeoutError, aiohttp.ClientError) as e:
             last_error = type(e).__name__
+        except AgentTransitError as e:  # messages carry no key material
+            raise CallSessionError(f"agent transit key: {e}") from None
         except Exception as e:  # malformed response or unseal failure
             raise CallSessionError(f"invalid session response: {type(e).__name__}") from None
 

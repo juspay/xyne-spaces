@@ -272,6 +272,9 @@ const envSchema = Joi.object({
   // `encryption-service` (random per call, released encrypted to each joiner; the backend never
   // holds it). A call keeps the source it activated with. Switch once every client can open them.
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
+  // Version of the transcription agent's key pinned in the encryption service
+  // (PROXY_TRANSCRIPTION_CLIENT_KEYS); service-issued call keys are encrypted to it.
+  CALL_E2EE_TRANSCRIPTION_KEY_VERSION: Joi.number().integer().min(1).default(1),
   // Call Recording Configuration
   CALL_RECORDING_ENABLED: Joi.boolean().default(false),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
@@ -1207,6 +1210,7 @@ export const config = {
       ? JSON.parse(envVars.CALL_E2EE_PREVIOUS_MASTER_KEYS as string)
       : {}) as Record<string, string>,
     e2eeKeySource: envVars.CALL_E2EE_KEY_SOURCE as 'derived' | 'encryption-service',
+    e2eeTranscriptionKeyVersion: envVars.CALL_E2EE_TRANSCRIPTION_KEY_VERSION as number,
   },
   callRecording: {
     enabled: envVars.CALL_RECORDING_ENABLED,
