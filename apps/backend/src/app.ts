@@ -81,6 +81,7 @@ import zeroRoutes from '@/routes/zero';
 import encryptionRoutes from '@/routes/encryption';
 import encryptionManifestRoutes from '@/routes/encryptionManifest';
 import transitRoutes from '@/routes/transit';
+import flowRoutes from '@/routes/flow';
 import userGroupRoutes from '@/routes/userGroups';
 import attachmentRoutes from '@/routes/attachments';
 import draftAttachmentRoutes from '@/routes/draftAttachments';
@@ -488,6 +489,8 @@ export class App {
     this.app.use('/api/encryption', authMiddleware.authenticate, encryptionRoutes);
     this.app.use('/api/encryption-manifest', authMiddleware.authenticate, encryptionManifestRoutes);
     this.app.use('/api/transit', authMiddleware.authenticate, transitRoutes);
+    // Flow card actions (user auth). Not under /api/apps, which belongs to bots behind the transit proxy.
+    this.app.use('/api/flow', authMiddleware.authenticate, flowRoutes);
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
     this.app.use('/api/calls/admin', authMiddleware.authenticate, callAdminRoutes);

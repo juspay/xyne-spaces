@@ -33,7 +33,7 @@ import { cn } from '../../../utils/classNames';
  *
  * ── v1 IS DISPLAY-ONLY (read carefully) ──────────────────────────────────────
  * The buttons are wired to the REAL executeAction round-trip, but there is NO
- * backend handler yet — clicking POSTs to /apps/flow/action and the backend does
+ * backend handler yet — clicking POSTs to /flow/action and the backend does
  * NOT merge or updateMessage. So the card legitimately CANNOT self-transition to
  * resolved in v1; that pending → resolved flip is future backend work (mirrors
  * the plan's proposed → executing, same-screenId updateMessage).

@@ -40,7 +40,7 @@ export const flowActionService = {
       ...(params.applyToDraft ? { applyToDraft: true } : {}),
     };
 
-    const response = await apiInstance.post('/apps/flow/action', body);
+    const response = await apiInstance.post('/flow/action', body);
     const raw: unknown = response.data;
 
     const result = validateAppActionResponse(raw);
