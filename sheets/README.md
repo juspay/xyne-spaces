@@ -220,6 +220,25 @@ A feature is one folder with a model half and a UI half; the kernel and shell ne
 |---|---|
 | ![A selected Revenue column with its sum, average and count shown in the status bar](docs/screenshots/3-selection-summary.png) | ![The sheet scrolled to row 38 with the header row still pinned and a bold totals row](docs/screenshots/5-frozen-header-and-totals.png) |
 
+Each of the features below is one such folder.
+
+![Four charts floating over the grid: column, pie, line and area, all drawn from the same six rows](docs/screenshots/6-charts.png)
+
+Charts float over the grid and hang from a cell id, so they move with their rows.
+
+![A filtered table showing 9 of 12 rows, a colour scale on Revenue, negative Growth in red, and the rule list in a side panel](docs/screenshots/7-filter-and-conditional-formatting.png)
+
+A filter hides the West rows (rows 3, 7 and 11 are missing from the row numbers) and the `SUBTOTAL` formulas in
+row 15 total only what is shown. The colours come from three conditional formatting rules; none of them is stored
+as formatting.
+
+![A task list with dropdown cells, tick boxes, a value flagged as invalid, and a comment thread open beside it](docs/screenshots/8-validation-and-comments.png)
+
+Dropdowns, tick boxes and a number rule that only warns (the red corner on 45), with a comment thread on the same cell.
+
+To retake every screenshot, start the dev server and run
+`NODE_PATH=$PWD/node_modules node docs/screenshots/take.cjs docs/screenshots` from `sheets/`.
+
 | Seam | What it is for | Used today by |
 |---|---|---|
 | `workbook.shared(name)` | a feature's own synced, undoable storage | every module |
