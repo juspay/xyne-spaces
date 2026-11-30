@@ -13,6 +13,8 @@ export interface FeatureContext {
   range: RangePos
   active: { row: number; col: number }
   readOnly: boolean
+  /** Who is using the sheet, as the host application knows them. Features that record an author use this. */
+  user: { id: string; name: string }
   /** Name used for exported files. */
   title: string
   select(selection: Selection): void

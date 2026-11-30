@@ -8,6 +8,8 @@ import { cleanupFeature, freezeFeature, hideFeature, mergeFeature, sortFeature, 
 import { gridGeometry } from './render'
 import { Grid, cellSelection, selectionRange, type EditState, type GridHandle, type Selection } from './Grid'
 
+const ANONYMOUS = { id: 'anonymous', name: 'Anonymous' }
+
 /** The features every grid wants. Hosts extend or replace this list. */
 export const gridFeatures: UiFeature[] = [structureFeature, hideFeature, formattingFeature, mergeFeature, sortFeature, cleanupFeature, freezeFeature, findFeature]
 
@@ -21,13 +23,15 @@ export interface SpreadsheetProps {
   title?: string
   /** What the toolbar, menus and side panel offer. Defaults to `gridFeatures`. */
   features?: UiFeature[]
+  /** Who is using the sheet: a stable id and a display name from the host application. */
+  user?: { id: string; name: string }
 }
 
 /**
  * The spreadsheet shell for one workbook: grid, formula bar, sheet tabs and status bar.
  * Everything else is contributed by `features`. Collaboration, persistence and auth are the host's concern.
  */
-export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, title = 'workbook', features = gridFeatures }: SpreadsheetProps) {
+export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, title = 'workbook', features = gridFeatures, user = ANONYMOUS }: SpreadsheetProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [sheetId, setSheetId] = useState(() => wb.sheetIds[0] ?? '')
   const [selections, setSelections] = useState<Record<string, Selection>>({})
@@ -65,6 +69,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
     range,
     active: selection.active,
     readOnly,
+    user,
     title,
     select: setSelection,
     showSheet: setSheetId,

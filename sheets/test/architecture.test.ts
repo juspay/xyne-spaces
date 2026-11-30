@@ -4,6 +4,7 @@ import { jsonCodec } from '@ysheet/core'
 import { Engine } from '@ysheet/engine'
 import { Formatting, Hidden, Merges, Names, Sizes, View, loadSnapshot, toSnapshot, type Workbook } from '@ysheet/model'
 import { Charts } from '@ysheet/charts/model'
+import { Comments } from '@ysheet/comments/model'
 import { ConditionalFormats } from '@ysheet/condfmt/model'
 import { Filters } from '@ysheet/filter/model'
 import { Notes } from '@ysheet/notes/model'
@@ -45,6 +46,13 @@ const MODULES: Entry[] = [
   {
     map: 'ysheet.validation',
     populate: (wb, s) => (void wb.use(Validations).add(s, { r1: 1, c1: 0, r2: 3, c2: 0 }, { kind: 'list', items: ['x', 'y'] }), void wb.use(Validations).add(s, { r1: 5, c1: 2, r2: 6, c2: 2 }, { kind: 'range', source: { sheetId: s, range: { r1: 1, c1: 0, r2: 3, c2: 0 } } }, false)),
+  },
+  {
+    map: 'ysheet.comments',
+    populate: (wb, s) => {
+      const id = wb.use(Comments).add(s, 2, 0, { id: 'u1', name: 'Ann' }, 'is this right?', 1000)!
+      wb.use(Comments).reply(id, { id: 'u2', name: 'Bo' }, 'yes', 2000)
+    },
   },
   { map: 'ysheet.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
 ]
