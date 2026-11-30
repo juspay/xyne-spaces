@@ -169,3 +169,28 @@ test('hiding and unhiding rows and columns from the menu', async ({ page }) => {
   await page.keyboard.press(`${mod}+z`)
   expect(await page.evaluate(() => (window as any).__ysheet.hidden.list((window as any).__ysheet.wb.sheetIds[0], 'cols'))).toEqual([])
 })
+
+test('SUBTOTAL totals only the rows a filter leaves on screen', async ({ page }) => {
+  await open(page)
+  await seed(page)
+  await enter(page, 'E1', '=SUBTOTAL(9,C2:C5)')
+  await enter(page, 'E2', '=SUM(C2:C5)')
+  expect([await value(page, 'E1'), await value(page, 'E2')]).toEqual([24, 24])
+  await goto(page, 'A1')
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filter Region' }).click()
+  await page.getByRole('dialog', { name: 'Filter Region' }).getByLabel('West').uncheck()
+  await expect.poll(() => value(page, 'E1')).toBe(5) // East: 3 + 2
+  expect(await value(page, 'E2')).toBe(24)
+  await page.getByRole('dialog', { name: 'Filter Region' }).getByLabel('West').check()
+  await expect.poll(() => value(page, 'E1')).toBe(24)
+
+  // Rows hidden by hand: the plain code still counts them, the 100-series does not.
+  await enter(page, 'E3', '=SUBTOTAL(109,C2:C5)')
+  await page.evaluate(() => {
+    const { wb, hidden } = (window as any).__ysheet
+    hidden.set(wb.sheetIds[0], 'rows', 4, 1, true) // row 5: 14
+  })
+  await expect.poll(() => value(page, 'E3')).toBe(10)
+  expect(await value(page, 'E1')).toBe(24)
+})

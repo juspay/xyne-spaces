@@ -477,4 +477,61 @@ describe.each(ENGINES)('%s engine', (_name, make) => {
       expect(calc('PMT(0.1,0,1000)')).toMatchObject({ error: '#NUM!' })
     })
   })
+  describe('SUBTOTAL and hidden rows', () => {
+    const data = { A1: 10, A2: 20, A3: 30, A4: 'text', A5: 40 }
+
+    it('aggregates like the plain functions when nothing is hidden', () => {
+      expect(calc('SUBTOTAL(9,A1:A5)', data)).toBe(100)
+      expect(calc('SUBTOTAL(1,A1:A5)', data)).toBe(25)
+      expect(calc('SUBTOTAL(2,A1:A5)', data)).toBe(4)
+      expect(calc('SUBTOTAL(3,A1:A5)', data)).toBe(5)
+      expect(calc('SUBTOTAL(4,A1:A5)', data)).toBe(40)
+      expect(calc('SUBTOTAL(5,A1:A5)', data)).toBe(10)
+      expect(calc('SUBTOTAL(6,A1:A2)', data)).toBe(200)
+      expect(calc('SUBTOTAL(109,A1:A5)', data)).toBe(100)
+      expect(calc('SUBTOTAL(9,A1:A2,A5)', data)).toBe(70)
+      expect(calc('SUBTOTAL(12,A1:A5)', data)).toMatchObject({ error: '#VALUE!' })
+      expect(calc('SUBTOTAL(9)', data)).toMatchObject({ error: '#VALUE!' })
+      expect(calc('SUBTOTAL(1,A4:A4)', data)).toMatchObject({ error: '#DIV/0!' }) // a range holding only text has nothing to average
+    })
+
+    it('leaves out filtered rows always, and rows hidden by hand only for codes above 100', () => {
+      const t = sheet({ ...data, C1: '=SUBTOTAL(9,A1:A5)', C2: '=SUBTOTAL(109,A1:A5)', C3: '=SUBTOTAL(103,A1:A5)', C4: '=SUM(A1:A5)' })
+      t.engine.setRowHidden('s1', 1, 0, true) // row 2 hidden by hand
+      const changed = t.engine.recalc().map((c) => `${c.row},${c.col}`)
+      expect([t.get('C1'), t.get('C2'), t.get('C3'), t.get('C4')]).toEqual([100, 80, 4, 100])
+      // Only the formulas that ask about visibility were recalculated.
+      expect(changed).toContain('1,2')
+      expect(changed).not.toContain('3,2')
+
+      t.engine.setRowHidden('s1', 2, 1, true) // row 3 filtered out
+      t.engine.recalc()
+      expect([t.get('C1'), t.get('C2'), t.get('C3'), t.get('C4')]).toEqual([70, 50, 3, 100])
+
+      // A row both hidden and filtered stays out until both are lifted.
+      t.engine.setRowHidden('s1', 2, 0, true)
+      t.engine.setRowHidden('s1', 2, 1, false)
+      t.engine.recalc()
+      expect([t.get('C1'), t.get('C2')]).toEqual([100, 50])
+      t.engine.setRowHidden('s1', 2, 0, false)
+      t.engine.setRowHidden('s1', 1, 0, false)
+      t.engine.recalc()
+      expect([t.get('C1'), t.get('C2'), t.get('C3')]).toEqual([100, 100, 5])
+    })
+
+    it('forgets hidden rows when the sheet is cleared, and ignores errors only when counting', () => {
+      const t = sheet({ A1: 1, A2: '=1/0', A3: 3, C1: '=SUBTOTAL(9,A1:A3)', C2: '=SUBTOTAL(2,A1:A3)', C3: '=SUBTOTAL(3,A1:A3)' })
+      expect(t.get('C1')).toMatchObject({ error: '#DIV/0!' })
+      expect([t.get('C2'), t.get('C3')]).toEqual([2, 3])
+      t.engine.setRowHidden('s1', 1, 1, true)
+      t.engine.recalc()
+      expect(t.get('C1')).toBe(4) // the row with the error is filtered out
+      t.engine.clearSheet('s1')
+      t.set('A1', 1)
+      t.set('A2', 2)
+      t.set('C1', '=SUBTOTAL(9,A1:A2)')
+      t.engine.recalc()
+      expect(t.get('C1')).toBe(3)
+    })
+  })
 })

@@ -56,7 +56,7 @@ funcs! {
     Avedev "AVEDEV" 1 -1, Geomean "GEOMEAN" 1 -1,
     Char "CHAR" 1 1, Code "CODE" 1 1, Unichar "UNICHAR" 1 1, Unicode "UNICODE" 1 1, Clean "CLEAN" 1 1, Join "JOIN" 2 -1, Split "SPLIT" 2 4,
     Weeknum "WEEKNUM" 1 2, Isoweeknum "ISOWEEKNUM" 1 1, Networkdays "NETWORKDAYS" 2 3, Workday "WORKDAY" 2 3,
-    Pmt "PMT" 3 5, Fv "FV" 3 5, Pv "PV" 3 5, Npv "NPV" 2 -1,
+    Pmt "PMT" 3 5, Fv "FV" 3 5, Pv "PV" 3 5, Npv "NPV" 2 -1, Subtotal "SUBTOTAL" 2 -1,
     Now "NOW" -1 -1, Today "TODAY" -1 -1, Date "DATE" 3 3, Time "TIME" 3 3, Year "YEAR" 1 1, Month "MONTH" 1 1,
     Day "DAY" 1 1, Hour "HOUR" 1 1, Minute "MINUTE" 1 1, Second "SECOND" 1 1, Weekday "WEEKDAY" 1 2, Days "DAYS" 2 2,
     Edate "EDATE" 2 2, Eomonth "EOMONTH" 2 2, Datedif "DATEDIF" 3 3,
@@ -66,6 +66,11 @@ funcs! {
 
 pub fn is_volatile(f: Func) -> bool {
     matches!(f, Func::Rand | Func::Randbetween | Func::Now | Func::Today)
+}
+
+/// Functions whose result depends on which rows are hidden.
+pub fn watches_visibility(f: Func) -> bool {
+    matches!(f, Func::Subtotal)
 }
 
 // ---------- host clock and randomness ----------
@@ -1726,6 +1731,75 @@ fn eager(f: Func, a: &[Value], ctx: &Ctx) -> R<Value> {
                 total += v / js_pow(1.0 + rate, i as f64 + 1.0);
             }
             n(clean(total)?)
+        }
+        // An aggregate that leaves out rows a filter hides and, with codes 101 to 111, rows hidden by hand.
+        Func::Subtotal => {
+            let mut code = num(a, 0, ctx)?.trunc();
+            let skip_by_hand = code > 100.0;
+            if skip_by_hand {
+                code -= 100.0;
+            }
+            if !(1.0..=11.0).contains(&code) {
+                return Err(E::Value);
+            }
+            let code = code as u32;
+            let counting = code == 2 || code == 3;
+            let mut xs: Vec<f64> = Vec::new();
+            let mut filled = 0.0;
+            for v in &a[1..] {
+                let m = match v {
+                    Value::S(Scalar::Empty) => continue,
+                    Value::S(x) => {
+                        filled += 1.0;
+                        xs.push(to_number(x)?);
+                        continue;
+                    }
+                    Value::M(m) => m,
+                };
+                for r in 0..m.rows() {
+                    let state = match m {
+                        Matrix::Range { sheet, r1, .. } => eng.sheet(*sheet).row_state(r1 + r as u32),
+                        Matrix::Arr(_) => 0,
+                    };
+                    if state & 2 != 0 || (skip_by_hand && state & 1 != 0) {
+                        continue;
+                    }
+                    for c in 0..m.cols() {
+                        match m.get(eng, r, c) {
+                            Scalar::Empty => {}
+                            Scalar::Err(e) => {
+                                filled += 1.0;
+                                if !counting {
+                                    return Err(e);
+                                }
+                            }
+                            Scalar::Num(x) => {
+                                filled += 1.0;
+                                xs.push(x);
+                            }
+                            _ => filled += 1.0,
+                        }
+                    }
+                }
+            }
+            match code {
+                1 => {
+                    if xs.is_empty() {
+                        return Err(E::Div0);
+                    }
+                    n(clean(sum(&xs)? / xs.len() as f64)?)
+                }
+                2 => n(xs.len() as f64),
+                3 => n(filled),
+                4 => n(xs.iter().copied().reduce(|m, x| if x > m { x } else { m }).unwrap_or(0.0)),
+                5 => n(xs.iter().copied().reduce(|m, x| if x < m { x } else { m }).unwrap_or(0.0)),
+                6 => n(clean(xs.iter().product())?),
+                7 => n(variance(&xs, true)?.sqrt()),
+                8 => n(variance(&xs, false)?.sqrt()),
+                9 => n(sum(&xs)?),
+                10 => n(variance(&xs, true)?),
+                _ => n(variance(&xs, false)?),
+            }
         }
         Func::Na => s(Scalar::Err(E::NA)),
         Func::If | Func::Ifs | Func::Iferror | Func::Ifna | Func::Switch | Func::Choose | Func::Iserror | Func::Iserr | Func::Isna => Err(E::Error),

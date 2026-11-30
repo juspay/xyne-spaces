@@ -947,5 +947,64 @@ export function createFunctions(): FnRegistry {
     return clean(total)
   })
 
+  // SUBTOTAL: an aggregate that leaves out rows a filter hides and, with codes 101 to 111, rows hidden by hand.
+  reg.set('SUBTOTAL', {
+    visibility: true,
+    fn: (a) => {
+      if (a.length < 2) raise('#VALUE!')
+      let code = Math.trunc(num(a[0]))
+      const skipByHand = code > 100
+      if (skipByHand) code -= 100
+      if (code < 1 || code > 11) raise('#VALUE!')
+      const counting = code === 2 || code === 3
+      const xs: number[] = []
+      let filled = 0
+      for (const v of a.slice(1)) {
+        if (!(v instanceof Matrix)) {
+          if (v === null) continue
+          filled++
+          xs.push(toNumber(v))
+          continue
+        }
+        for (let r = 0; r < v.rows; r++) {
+          const state = v.rowState ? v.rowState(r) : 0
+          if (state & 2 || (skipByHand && state & 1)) continue
+          for (let c = 0; c < v.cols; c++) {
+            const x = v.get(r, c)
+            if (x === null) continue
+            filled++
+            if (isError(x)) {
+              if (!counting) throw new EvalError(x)
+            } else if (typeof x === 'number') xs.push(x)
+          }
+        }
+      }
+      switch (code) {
+        case 1:
+          return xs.length === 0 ? raise('#DIV/0!') : clean(sum(xs) / xs.length)
+        case 2:
+          return xs.length
+        case 3:
+          return filled
+        case 4:
+          return xs.length ? xs.reduce((m, x) => (x > m ? x : m)) : 0
+        case 5:
+          return xs.length ? xs.reduce((m, x) => (x < m ? x : m)) : 0
+        case 6:
+          return clean(xs.reduce((p, x) => p * x, 1))
+        case 7:
+          return Math.sqrt(variance(xs, true))
+        case 8:
+          return Math.sqrt(variance(xs, false))
+        case 9:
+          return sum(xs)
+        case 10:
+          return variance(xs, true)
+        default:
+          return variance(xs, false)
+      }
+    },
+  })
+
   return reg
 }

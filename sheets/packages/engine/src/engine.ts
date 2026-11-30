@@ -59,6 +59,8 @@ const key = (row: number, col: number) => row * MAX_COLS + col
 
 class Sheet implements SheetView {
   cells = new Map<number, Cell>()
+  /** Rows that are hidden: bit 0 by hand, bit 1 by a filter. */
+  hidden = new Map<number, number>()
   maxRow = 0
   maxCol = 0
   constructor(
@@ -74,6 +76,9 @@ class Sheet implements SheetView {
   forEachCell(cb: (row: number, col: number, value: Scalar) => void): void {
     for (const c of this.cells.values()) cb(c.row, c.col, c.value)
   }
+  rowState(row: number): number {
+    return this.hidden.size === 0 ? 0 : (this.hidden.get(row) ?? 0)
+  }
 }
 
 export class Engine implements CalcEngine {
@@ -84,6 +89,8 @@ export class Engine implements CalcEngine {
   private nameReaders = new Map<string, Set<Cell>>()
   private dirty = new Set<Cell>()
   private volatile = new Set<Cell>()
+  /** Formulas whose result depends on which rows are hidden. */
+  private watchers = new Set<Cell>()
   /** Cells removed since the last recalc, reported so views can clear them. */
   private removed: CellAddress[] = []
   /** Array formulas that could not lay out their result. They try again whenever room may have appeared. */
@@ -134,11 +141,13 @@ export class Engine implements CalcEngine {
       this.unlink(c)
       this.dirty.delete(c)
       this.volatile.delete(c)
+      this.watchers.delete(c)
       this.blocked.delete(c)
       delete c.spill
       this.removed.push({ sheet: id, row: c.row, col: c.col })
     }
     sheet.cells.clear()
+    sheet.hidden.clear()
     sheet.maxRow = sheet.maxCol = 0
     this.touchReaders(sheet.name.toLowerCase())
   }
@@ -177,6 +186,7 @@ export class Engine implements CalcEngine {
       if (!cell || cell.ghost) return
       this.unlink(cell)
       this.volatile.delete(cell)
+      this.watchers.delete(cell)
       this.release(cell)
       sheet.cells.delete(k)
       cell.value = null
@@ -199,6 +209,7 @@ export class Engine implements CalcEngine {
     }
     this.unlink(cell)
     this.volatile.delete(cell)
+    this.watchers.delete(cell)
     this.release(cell)
     delete cell.ast
     if (input!.formula !== undefined) {
@@ -213,6 +224,17 @@ export class Engine implements CalcEngine {
       cell.value = input!.value ?? null
     }
     this.dirty.add(cell)
+  }
+
+  setRowHidden(sheetId: string, row: number, layer: 0 | 1, hidden: boolean): void {
+    const sheet = this.sheets.get(sheetId)
+    if (!sheet) return
+    const before = sheet.hidden.get(row) ?? 0
+    const after = hidden ? before | (1 << layer) : before & ~(1 << layer)
+    if (after === before) return
+    if (after === 0) sheet.hidden.delete(row)
+    else sheet.hidden.set(row, after)
+    for (const c of this.watchers) this.dirty.add(c)
   }
 
   getValue(sheetId: string, row: number, col: number): Scalar {
@@ -249,6 +271,7 @@ export class Engine implements CalcEngine {
     this.unlink(cell)
     const undo: (() => void)[] = []
     cell.volatile = false
+    let watches = false
     const own = cell.sheet.name.toLowerCase()
     const visit = (n: Node | null, depth: number): void => {
       if (!n) return
@@ -294,6 +317,7 @@ export class Engine implements CalcEngine {
         }
         case 'call':
           if (this.fns.get(n.fn)?.volatile) cell.volatile = true
+          if (this.fns.get(n.fn)?.visibility) watches = true
           n.args.forEach((a) => visit(a, depth))
           break
         case 'unary':
@@ -313,6 +337,8 @@ export class Engine implements CalcEngine {
     cell.unlink = undo
     if (cell.volatile) this.volatile.add(cell)
     else this.volatile.delete(cell)
+    if (watches) this.watchers.add(cell)
+    else this.watchers.delete(cell)
   }
 
   /** Mark dirty every formula that reads anything on the named sheet. */

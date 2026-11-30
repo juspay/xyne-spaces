@@ -118,10 +118,32 @@ export class Hidden {
   constructor(private readonly wb: Workbook) {
     const sizes = wb.use(Sizes)
     this.map = wb.shared<boolean>('ysheet.hidden', {
-      onChange: () => {
+      onChange: (keys, { rebuilt }) => {
         sizes.invalidate()
+        // The engine is told too, for functions that leave hidden rows out. After a reload it was told everything already.
+        if (!rebuilt) {
+          let told = false
+          for (const k of keys) {
+            const [sheetId, rest] = splitSheetKey(k)
+            if (!rest.startsWith('r/') || !wb.hasSheet(sheetId)) continue
+            const row = wb.rowIndex(sheetId, rest.slice(2))
+            if (row === undefined) continue
+            wb.engine.setRowHidden(sheetId, row, 0, this.map.get(k) === true)
+            told = true
+          }
+          if (told) wb.recalculate()
+        }
         return 'layout'
       },
+    })
+    // A reload empties the engine, so it has to hear about every hidden row again.
+    wb.hooks.load.add(() => {
+      this.map.forEach((v, k) => {
+        const [sheetId, rest] = splitSheetKey(k)
+        if (v !== true || !rest.startsWith('r/') || !wb.hasSheet(sheetId)) return
+        const row = wb.rowIndex(sheetId, rest.slice(2))
+        if (row !== undefined) wb.engine.setRowHidden(sheetId, row, 0, true)
+      })
     })
     sizes.override(
       (sheetId, axis, id) => (this.map.get(this.key(sheetId, axis, id)) === true ? 0 : undefined),

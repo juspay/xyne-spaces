@@ -87,6 +87,7 @@ const OP_SET_NAME: u8 = 4;
 const OP_REMOVE_NAME: u8 = 5;
 const OP_DATE1904: u8 = 6;
 const OP_SELECT: u8 = 7;
+const OP_ROW_HIDDEN: u8 = 8;
 const OP_EMPTY: u8 = 10;
 const OP_NUM: u8 = 11;
 const OP_BOOL: u8 = 12;
@@ -112,6 +113,11 @@ fn apply(engine: &mut Engine, buf: &[u8]) {
             OP_REMOVE_NAME => engine.set_name(r.str(), None),
             OP_DATE1904 => engine.date1904 = r.u8() != 0,
             OP_SELECT => sheet = r.u32(),
+            OP_ROW_HIDDEN => {
+                let row = r.u32();
+                let layer = r.u8();
+                engine.set_row_hidden(sheet, row, layer, r.u8() != 0);
+            }
             op => {
                 let (row, col) = (r.u32(), r.u32());
                 let input = match op {
