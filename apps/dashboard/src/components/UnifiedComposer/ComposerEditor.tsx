@@ -234,6 +234,17 @@ export function ComposerEditor({
 export function openComposerTrigger(editor: Editor, char: '@' | '/'): void {
   if (char === '/') {
     const first = editor.state.doc.firstChild;
+    const chip = first?.firstChild;
+    if (chip?.type.name === SlashCommandNode.name) {
+      const token = `/${String(chip.attrs['name'] ?? '')}`;
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: 1, to: 1 + chip.nodeSize }, token)
+        .setTextSelection(1 + token.length)
+        .run();
+      return;
+    }
     const existing = first
       ? /^\s*\/[^\s@#/]*/.exec(
           first.textBetween(0, first.content.size, undefined, ATOM_PLACEHOLDER),

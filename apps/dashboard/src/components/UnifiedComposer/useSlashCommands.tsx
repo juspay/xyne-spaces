@@ -115,7 +115,20 @@ export function useSlashCommands(commands: readonly CommandDef[]): {
     const first = doc.firstChild;
     const typedBefore = doc.textBetween(0, current.from, '\n', ATOM_PLACEHOLDER).trim() !== '';
     if (!typedBefore || !first?.isTextblock) {
-      editor.chain().focus().insertContentAt({ from: current.from, to: current.to }, chip).run();
+      const $to = doc.resolve(current.to);
+      const spaced =
+        $to.parent.textBetween(
+          $to.parentOffset,
+          Math.min($to.parentOffset + 1, $to.parent.content.size),
+          undefined,
+          ATOM_PLACEHOLDER,
+        ) === ' ';
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: current.from, to: current.to }, spaced ? chip.slice(0, 1) : chip)
+        .setTextSelection(current.from + 2)
+        .run();
       return;
     }
     // Typed mid-message: the agent reads a command at the start, so the pick goes there
