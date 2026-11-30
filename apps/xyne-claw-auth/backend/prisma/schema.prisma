@@ -2395,8 +2395,8 @@ model PendingBatchReview {
   @@map("pending_batch_reviews")
 }
 
-/// One row per memory a memory-search call returned. Written by
-/// POST /memory/recall-hits, which claw calls after each search.
+/// One row per recalled memory per session start. Written by the nightly cron
+/// in claw-auth after ingesting xyne-claw's data/recall-hits/<date>.jsonl.
 /// Drives the "hot memories" panel in the agent Memory tab.
 model MemoryRecallHit {
   id                String   @id @default(cuid())
