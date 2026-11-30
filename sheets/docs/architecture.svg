@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 546" width="960" height="546" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">ysheet architecture</title>
+  <desc id="d">The host application mounts the UI shell. The UI calls the Workbook kernel, which reads and writes a Y.Doc and asks a formula engine to recalculate through the CalcEngine contract. A Rust engine compiled to WebAssembly and a TypeScript engine both implement that contract. File formats implement the FileCodec contract. A Yjs provider keeps the Y.Doc in step with IndexedDB and a Y-Sweet server, which relays to other browsers.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3b4656"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#0b7a5b"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="959" height="545" rx="12" fill="#fbfbf9" stroke="#dfe2e6"/>
+
+  <!-- sheets/ container -->
+  <rect x="20" y="20" width="568" height="506" rx="10" fill="#f1f4f2" stroke="#c3cad1"/>
+  <text x="40" y="45" font-size="13" font-weight="600" fill="#5d6675">sheets/  ·  runs in the browser tab</text>
+
+  <!-- UI -->
+  <rect x="40" y="60" width="530" height="72" rx="8" fill="#ffffff" stroke="#b9c0c8"/>
+  <text x="56" y="87" font-size="15" font-weight="600" fill="#1c2330">UI shell and features</text>
+  <text x="554" y="87" font-size="12" text-anchor="end" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">react · pivot · notes</text>
+  <text x="56" y="111" font-size="12.5" fill="#5d6675">Canvas grid, formula bar, sheet tabs, toolbar, side panels, import and export</text>
+
+  <!-- FileCodec contract -->
+  <rect x="40" y="168" width="160" height="36" rx="8" fill="#e2f3ec" stroke="#0b7a5b" stroke-dasharray="5 4"/>
+  <text x="120" y="191" font-size="13" text-anchor="middle" fill="#0b5c45" font-family="ui-monospace, Menlo, Consolas, monospace">FileCodec</text>
+
+  <!-- File formats -->
+  <rect x="40" y="252" width="160" height="64" rx="8" fill="#ffffff" stroke="#b9c0c8"/>
+  <text x="54" y="277" font-size="14" font-weight="600" fill="#1c2330">File formats</text>
+  <text x="186" y="277" font-size="12" text-anchor="end" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">xlsx</text>
+  <text x="54" y="299" font-size="12.5" fill="#5d6675">.xlsx, .csv, JSON</text>
+
+  <!-- Model -->
+  <rect x="220" y="168" width="350" height="84" rx="8" fill="#ffffff" stroke="#b9c0c8"/>
+  <text x="236" y="195" font-size="15" font-weight="600" fill="#1c2330">Workbook kernel and modules</text>
+  <text x="554" y="195" font-size="12" text-anchor="end" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">model</text>
+  <text x="236" y="217" font-size="12.5" fill="#5d6675">Sheets, cells, undo, presence, hooks</text>
+  <text x="236" y="236" font-size="12.5" fill="#5d6675">Formatting, sizes, view, merges, names, clipboard</text>
+
+  <!-- CalcEngine contract -->
+  <rect x="220" y="296" width="350" height="40" rx="8" fill="#e2f3ec" stroke="#0b7a5b" stroke-dasharray="5 4"/>
+  <text x="395" y="321" font-size="13" text-anchor="middle" fill="#0b5c45" font-family="ui-monospace, Menlo, Consolas, monospace">CalcEngine</text>
+
+  <!-- Engines -->
+  <rect x="220" y="380" width="168" height="80" rx="8" fill="#fdf1e3" stroke="#c9833a"/>
+  <text x="234" y="405" font-size="14" font-weight="600" fill="#1c2330">Rust engine</text>
+  <text x="234" y="426" font-size="12.5" fill="#5d6675">WebAssembly, the default</text>
+  <text x="234" y="446" font-size="11.5" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">engine-wasm</text>
+
+  <rect x="402" y="380" width="168" height="80" rx="8" fill="#ffffff" stroke="#b9c0c8"/>
+  <text x="416" y="405" font-size="14" font-weight="600" fill="#1c2330">TypeScript engine</text>
+  <text x="416" y="426" font-size="12.5" fill="#5d6675">Fallback and test oracle</text>
+  <text x="416" y="446" font-size="11.5" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">engine</text>
+
+  <!-- Legend -->
+  <line x1="44" y1="394" x2="76" y2="394" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="86" y="398" font-size="12" fill="#5d6675">calls</text>
+  <line x1="44" y1="418" x2="76" y2="418" stroke="#0b7a5b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#g)"/>
+  <text x="86" y="422" font-size="12" fill="#5d6675">implements</text>
+  <rect x="44" y="434" width="32" height="16" rx="4" fill="#e2f3ec" stroke="#0b7a5b" stroke-dasharray="4 3"/>
+  <text x="86" y="446" font-size="12" fill="#5d6675">contract in core</text>
+
+  <text x="40" y="504" font-size="12.5" fill="#5d6675">The packages never open a socket or touch storage. The host's provider does.</text>
+
+  <!-- arrows inside sheets/ -->
+  <line x1="120" y1="132" x2="120" y2="167" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="128" y="154" font-size="12" fill="#5d6675">import, export</text>
+  <line x1="395" y1="132" x2="395" y2="167" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="403" y="154" font-size="12" fill="#5d6675">edits</text>
+  <line x1="120" y1="252" x2="120" y2="205" stroke="#0b7a5b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#g)"/>
+  <text x="128" y="233" font-size="12" fill="#5d6675">implements</text>
+  <line x1="395" y1="252" x2="395" y2="295" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="403" y="279" font-size="12" fill="#5d6675">cells in, changed values out</text>
+  <line x1="304" y1="380" x2="304" y2="337" stroke="#0b7a5b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#g)"/>
+  <line x1="486" y1="380" x2="486" y2="337" stroke="#0b7a5b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#g)"/>
+  <text x="395" y="363" font-size="12" text-anchor="middle" fill="#5d6675">implements</text>
+
+  <!-- Host -->
+  <rect x="684" y="60" width="252" height="72" rx="8" fill="#eef2f7" stroke="#aab4c0"/>
+  <text x="700" y="87" font-size="15" font-weight="600" fill="#1c2330">Host application</text>
+  <text x="700" y="111" font-size="12.5" fill="#5d6675">Owns the Y.Doc, provider and auth</text>
+
+  <!-- Y.Doc -->
+  <rect x="684" y="168" width="252" height="84" rx="8" fill="#eef2f7" stroke="#aab4c0"/>
+  <text x="700" y="195" font-size="15" font-weight="600" fill="#1c2330">Y.Doc (Yjs)</text>
+  <text x="700" y="217" font-size="12.5" fill="#5d6675">Shared state, keyed by id</text>
+  <text x="700" y="236" font-size="12.5" fill="#5d6675">Row order, cells, formats, notes</text>
+
+  <!-- Provider -->
+  <rect x="684" y="296" width="252" height="40" rx="8" fill="#eef2f7" stroke="#aab4c0"/>
+  <text x="810" y="321" font-size="13.5" font-weight="600" text-anchor="middle" fill="#1c2330">Yjs provider</text>
+
+  <!-- Storage and server -->
+  <rect x="684" y="380" width="120" height="80" rx="8" fill="#eef2f7" stroke="#aab4c0"/>
+  <text x="698" y="405" font-size="14" font-weight="600" fill="#1c2330">IndexedDB</text>
+  <text x="698" y="426" font-size="12.5" fill="#5d6675">Offline copy</text>
+  <text x="698" y="445" font-size="12.5" fill="#5d6675">in the browser</text>
+
+  <rect x="816" y="380" width="120" height="80" rx="8" fill="#eef2f7" stroke="#aab4c0"/>
+  <text x="830" y="405" font-size="14" font-weight="600" fill="#1c2330">Y-Sweet</text>
+  <text x="830" y="426" font-size="12.5" fill="#5d6675">Sync server,</text>
+  <text x="830" y="445" font-size="12.5" fill="#5d6675">WebSocket</text>
+
+  <rect x="816" y="492" width="120" height="34" rx="8" fill="#eef2f7" stroke="#aab4c0"/>
+  <text x="876" y="514" font-size="13" text-anchor="middle" fill="#1c2330">Other browsers</text>
+
+  <!-- arrows on the host side -->
+  <line x1="684" y1="96" x2="571" y2="96" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="636" y="88" font-size="12" text-anchor="middle" fill="#5d6675">mounts</text>
+  <line x1="810" y1="132" x2="810" y2="167" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="818" y="154" font-size="12" fill="#5d6675">creates</text>
+
+  <line x1="570" y1="198" x2="683" y2="198" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="636" y="190" font-size="12" text-anchor="middle" fill="#5d6675">transactions</text>
+  <line x1="684" y1="224" x2="571" y2="224" stroke="#3b4656" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="636" y="242" font-size="12" text-anchor="middle" fill="#5d6675">change events</text>
+
+  <line x1="810" y1="253" x2="810" y2="295" stroke="#3b4656" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="818" y="279" font-size="12" fill="#5d6675">binary updates</text>
+  <line x1="744" y1="337" x2="744" y2="379" stroke="#3b4656" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="876" y1="337" x2="876" y2="379" stroke="#3b4656" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="876" y1="461" x2="876" y2="491" stroke="#3b4656" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+</svg>

@@ -3,6 +3,26 @@
 A local-first, collaborative spreadsheet: formula engine, XLSX parser, Yjs data model and a canvas grid.
 Self-contained in this folder; the only thing it takes from Y-Sweet is the sync transport.
 
+![A sales sheet with a styled header, date, currency and percent formats, and a SUMIF formula in the formula bar](docs/screenshots/1-formulas-and-formatting.png)
+
+## Architecture at a glance
+
+![The host application mounts the UI shell; the UI calls the Workbook kernel, which reads and writes a Y.Doc and recalculates through the CalcEngine contract; a Yjs provider syncs the Y.Doc with IndexedDB and a Y-Sweet server](docs/architecture.svg)
+
+- **The UI** draws the grid on a canvas and turns clicks and keystrokes into calls on the `Workbook`.
+- **The `Workbook`** writes every edit to a `Y.Doc` in one transaction, and rebuilds what it shows from the document's change events. Local and remote edits take the same path.
+- **The formula engine** sits behind the `CalcEngine` contract. The Rust engine, compiled to WebAssembly, runs by default; the TypeScript engine is the fallback and what the Rust one is tested against.
+- **File formats** sit behind the `FileCodec` contract, and are only touched on import and export.
+- **Sync and storage** belong to the host application. It creates the `Y.Doc` and attaches a Yjs provider; nothing in `packages/` knows which one.
+
+The sections below take each part in turn: [Rust and TypeScript](#what-is-rust-and-what-is-typescript),
+[layers and contracts](#layers-and-contracts), [where features go](#where-each-excel-feature-goes),
+[the shared data model](#the-one-idea-that-matters-share-identity-derive-position) and
+[one edit, end to end](#what-happens-on-an-edit).
+
+Changing this code, by hand or with a coding agent? Read [`AGENTS.md`](AGENTS.md) first: it says where each kind
+of change belongs and which rules must not be broken.
+
 ## Run it locally
 
 You need **Node.js 18 or newer** (developed on 22) and npm. Nothing else: no Rust, no server, no database.
@@ -189,6 +209,10 @@ Not replaceable without real work: Yjs itself. The model is written against it, 
 The feature set of a spreadsheet is known in advance, so the seams are placed where those features land.
 A feature is one folder with a model half and a UI half; the kernel and shell never learn its name.
 
+| Selection summary in the status bar | Frozen header row and a totals row |
+|---|---|
+| ![A selected Revenue column with its sum, average and count shown in the status bar](docs/screenshots/3-selection-summary.png) | ![The sheet scrolled to row 38 with the header row still pinned and a bold totals row](docs/screenshots/5-frozen-header-and-totals.png) |
+
 | Seam | What it is for | Used today by |
 |---|---|---|
 | `workbook.shared(name)` | a feature's own synced, undoable storage | every module |
@@ -260,6 +284,11 @@ flowchart TB
 
 Undo is per person (`Y.UndoManager` scoped to local edits), and cursors are published as ids so they stay on their cell.
 
+![Another person's selection outlined in red with their name, and a note open beside a cell](docs/screenshots/2-collaboration-and-notes.png)
+
+Above: a collaborator's selection (red, labelled with their name) and a note attached to a cell. Both are anchored
+to cell ids, so they stay put when rows are inserted above them.
+
 ## Derived features: pivot tables
 
 A pivot table follows the same rule as everything else: its *definition* is shared (source range, fields, aggregations — all as ids), its *output* is computed on each replica and laid over the grid inside the engine, so formulas can read it.
@@ -273,6 +302,8 @@ flowchart LR
 ```
 
 Only pivots whose source range was touched by a recalculation are recomputed.
+
+![A pivot table of revenue by region and product on its own sheet, with the field panel on the right](docs/screenshots/4-pivot-table.png)
 
 ## What happens on an edit
 
