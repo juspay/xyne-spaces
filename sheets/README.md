@@ -3,26 +3,76 @@
 A local-first, collaborative spreadsheet: formula engine, XLSX parser, Yjs data model and a canvas grid.
 Self-contained in this folder; the only thing it takes from Y-Sweet is the sync transport.
 
+## Run it locally
+
+You need **Node.js 18 or newer** (developed on 22) and npm. Nothing else: no Rust, no server, no database.
+The Rust engine is already compiled and checked in as a `.wasm` file.
+
 ```bash
 cd sheets
 npm install
-npm run dev          # http://localhost:5199 — local-only (IndexedDB + cross-tab sync)
-npm test             # 163 unit tests (both engines, plus the layering rules)
-npm run e2e          # 31 Playwright tests; E2E_ENGINE=ts to run them on the TypeScript engine (first time: npx playwright install chromium-headless-shell)
+npm run dev
 ```
 
-With a Y-Sweet server (the published one, or juspay/y-sweet):
+Open **http://localhost:5199**. The status in the bottom-right corner reads "Local only": the sheet is saved in your
+browser and survives a reload.
+
+To see collaboration without any server, copy the address (it contains `?doc=…`) into a second tab of the same browser.
+Edits, cursors and notes sync between the tabs.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Start the app on port 5199 (`PORT=5300 npm run dev` to use another) |
+| `npm test` | 163 unit tests, on both engines, plus the layering rules |
+| `npm run e2e` | 31 browser tests. First time only: `npx playwright install chromium-headless-shell` |
+| `npm run typecheck` | Type-check every package |
+| `npm run build` | Production build of the demo into `apps/demo/dist` |
+| `npm run notices` | Regenerate `THIRD_PARTY_NOTICES.md` |
+
+Add `&engine=ts` to the address to run the TypeScript engine instead of the Rust one.
+`E2E_ENGINE=ts npm run e2e` runs the browser tests that way.
+
+If the page does not load: port 5199 is probably taken (the dev server does not pick another port on its own), or
+Node is older than 18.
+
+### With a Y-Sweet server (sync between different browsers and machines)
+
+In one terminal, start a server. The published one needs no setup:
 
 ```bash
-npx y-sweet@latest serve --port 8787            # or the juspay/y-sweet server: cargo run -p y-sweet -- serve --port 8787
-YSWEET_URL=http://127.0.0.1:8787 npm run dev
-SERVER_APP_URL=http://localhost:5199 npm run e2e -- server   # sync + offline/reconnect through the server
+npx y-sweet@latest serve --port 8787
 ```
 
-With the juspay/y-sweet server in authenticated mode, also set `YSWEET_TOKEN` (the server token) and point the server's
-`Y_SWEET_BACKEND_URL` at the dev app: it serves a stand-in `/api/ysweet/validate`. Verified modes: open, and auth with
+In another, start the app pointed at it:
+
+```bash
+YSWEET_URL=http://127.0.0.1:8787 npm run dev
+```
+
+The status now reads "Synced". Open the same address in a different browser to see edits travel through the server.
+To run the browser test for this mode (two browsers, an offline edit on each side, reconnect):
+
+```bash
+SERVER_APP_URL=http://localhost:5199 npm run e2e -- server
+```
+
+The dev app stands in for your backend: it hands out Y-Sweet tokens at `/api/ysweet-auth` without checking who is
+asking. That is for development only; a real backend must check permissions there.
+
+For the juspay/y-sweet server in authenticated mode, also set `YSWEET_TOKEN` (the server token) and point the server's
+`Y_SWEET_BACKEND_URL` at the dev app, which serves a stand-in `/api/ysweet/validate`. Verified modes: open, and auth with
 single-use socket tickets plus backend validation. Encrypted socket frames are not verified, because the Y-Sweet JS client
 does not implement them; that lives in the host application's provider, which the spreadsheet never sees.
+
+### Changing the Rust engine
+
+Only needed if you edit `crates/engine`. Install Rust with the `wasm32-unknown-unknown` target
+(`rustup target add wasm32-unknown-unknown`), then:
+
+```bash
+npm run build -w @ysheet/engine-wasm     # recompiles and replaces the checked-in .wasm
+npm test                                 # the conformance and differential tests compare it with the TypeScript engine
+```
 
 ## What is Rust and what is TypeScript
 
