@@ -19,8 +19,8 @@
   <!-- UI -->
   <rect x="40" y="60" width="530" height="72" rx="8" fill="#ffffff" stroke="#b9c0c8"/>
   <text x="56" y="87" font-size="15" font-weight="600" fill="#1c2330">UI shell and features</text>
-  <text x="554" y="87" font-size="12" text-anchor="end" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">react · pivot · notes</text>
-  <text x="56" y="111" font-size="12.5" fill="#5d6675">Canvas grid, formula bar, sheet tabs, toolbar, side panels, import and export</text>
+  <text x="554" y="87" font-size="12" text-anchor="end" fill="#5d6675" font-family="ui-monospace, Menlo, Consolas, monospace">react · feature slices</text>
+  <text x="56" y="111" font-size="12.5" fill="#5d6675">Canvas grid, formula bar, tabs, toolbar, panels; charts, filters, rules, comments</text>
 
   <!-- FileCodec contract -->
   <rect x="40" y="168" width="160" height="36" rx="8" fill="#e2f3ec" stroke="#0b7a5b" stroke-dasharray="5 4"/>

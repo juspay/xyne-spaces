@@ -486,12 +486,16 @@ export class Engine implements CalcEngine {
   recalc(): CellAddress[] {
     const changed = this.round(true)
     // An array that keeps growing by reading itself would never settle; stop it.
-    for (let n = 0; this.dirty.size > 0 && n < 50; n++) for (const c of this.round(false)) changed.push(c)
-    if (changed.length < 2) return changed
-    // A cell touched in several rounds is reported once.
-    const seen = new Set<string>()
+    let extra = 0
+    for (; this.dirty.size > 0 && extra < 50; extra++) for (const c of this.round(false)) changed.push(c)
+    // Only further rounds can report a cell twice; the common single round needs no second pass.
+    if (extra === 0) return changed
+    const seen = new Set<number>()
+    const ids = new Map<string, number>()
     return changed.filter((c) => {
-      const k = `${c.sheet}/${c.row}/${c.col}`
+      let sheet = ids.get(c.sheet)
+      if (sheet === undefined) ids.set(c.sheet, (sheet = ids.size))
+      const k = (sheet * MAX_ROWS + c.row) * MAX_COLS + c.col
       return seen.has(k) ? false : (seen.add(k), true)
     })
   }
