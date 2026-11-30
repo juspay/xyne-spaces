@@ -123,13 +123,19 @@ export class KataClient {
     let annotations: Record<string, string> | undefined;
     if (options.gitScope) {
       const endTime = new Date(Math.floor((Date.now() + timeoutMs) / 1000) * 1000);
+      // ask for the signed list now, before the claim exists. if this throws,
+      // we stop here and no claim is created.
       const token = await options.gitScope({ claimName, namespace, template, endTime });
+      // an empty answer is a failure too: never create the claim without its list
       if (typeof token !== "string" || token.length === 0) {
         throw new Error(`No git scope was returned for SandboxClaim ${claimName}; the claim was not created.`);
       }
       shutdownTime = endTime.toISOString();
+      // the list goes on the claim as the xyne.ai/git-scope annotation, in this
+      // same create call, so the claim never exists without it
       annotations = { [GIT_SCOPE_ANNOTATION]: token };
     } else {
+      // no list asked for: the end time is not rounded and the claim gets no annotation
       shutdownTime = new Date(Date.now() + timeoutMs).toISOString();
     }
 
@@ -144,6 +150,7 @@ export class KataClient {
         metadata: {
           name: claimName,
           namespace,
+          // only a claim with a list gets the annotation
           ...(annotations ? { annotations } : {}),
         },
         spec: {
