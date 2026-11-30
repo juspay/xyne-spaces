@@ -75,6 +75,7 @@ scripts/*
 !scripts/setup-fake-gcs.sh
 !scripts/setup-fake-gcs-test.sh
 !scripts/validate-no-acl-bypass.sh
+!scripts/validate-unreadable-boundaries.sh
 
 # Sandbox artifacts
 .sandboxes
