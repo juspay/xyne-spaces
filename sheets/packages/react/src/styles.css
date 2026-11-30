@@ -33,6 +33,13 @@
   border-bottom: 1px solid var(--ys-border);
   flex: none;
 }
+.ys-toolbar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.ys-group {
+  flex-wrap: nowrap;
+}
 .ys-footer {
   border-bottom: 0;
   border-top: 1px solid var(--ys-border);
@@ -301,4 +308,58 @@
 
 .ys-group {
   display: contents;
+}
+
+.ys-find {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  flex: none;
+  padding: 12px;
+  font-size: 12px;
+  background: var(--ys-bar);
+  border-left: 1px solid var(--ys-border);
+}
+.ys-find header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.ys-find label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--ys-muted);
+}
+.ys-find label.ys-find-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--ys-text);
+}
+.ys-find input:not([type='checkbox']) {
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--ys-text);
+  background: #fff;
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+}
+.ys-find-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ysheet .ys-find-row button {
+  height: 28px;
+  padding: 0 10px;
+  background: #fff;
+  border: 1px solid var(--ys-border);
+}
+.ys-find-status {
+  min-height: 16px;
+  color: var(--ys-muted);
 }

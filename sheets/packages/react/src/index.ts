@@ -7,5 +7,6 @@ export { Grid, cellSelection, selectionRange, type GridHandle, type Selection, t
 export type { FeatureContext, MenuItem, UiFeature } from './feature'
 export type { GridGeometry, PaneView } from './render'
 export { formattingFeature } from './features/formatting'
-export { freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
+export { cleanupFeature, freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
+export { findFeature } from './features/find'
 export { filesFeature } from './features/files'

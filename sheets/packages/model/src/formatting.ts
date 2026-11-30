@@ -1,8 +1,11 @@
-import type { CellStyle, RangePos } from '@ysheet/core'
+import type { BorderEdge, CellStyle, RangePos } from '@ysheet/core'
 import { cellKey, sheetKey, splitCellKey, splitSheetKey } from './schema'
 import type { Workbook } from './workbook'
 
 export type StylePatch = Partial<Record<keyof CellStyle, unknown>>
+
+/** Which edges of a range a border command draws. */
+export type BorderChoice = 'all' | 'outer' | 'inner' | 'top' | 'bottom' | 'left' | 'right' | 'none'
 
 /** Adds presentation to a cell on top of what is stored, e.g. a pivot table's header shading. */
 export type StyleDecorator = (sheetId: string, row: number, col: number) => CellStyle | undefined
@@ -121,7 +124,7 @@ export class Formatting {
         const k = this.key(sheetId, cell, prop)
         if (v === undefined || v === null || v === false) {
           if (this.map.has(k)) this.map.delete(k)
-        } else if (this.map.get(k) !== v) this.map.set(k, v)
+        } else if (this.map.get(k) !== v && JSON.stringify(this.map.get(k)) !== JSON.stringify(v)) this.map.set(k, v)
       }
     })
   }
@@ -131,6 +134,31 @@ export class Formatting {
     const { r1, c1, r2, c2 } = this.wb.clip(sheetId, range)
     this.wb.batch(() => {
       for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) this.write(sheetId, r, c, patch, false)
+    })
+  }
+
+  /**
+   * Draw borders on a range, as one undo step. Each cell stores its own four
+   * edges, so "outer" touches only the rim and "none" clears every edge in
+   * the range.
+   */
+  setBorders(sheetId: string, range: RangePos, which: BorderChoice, edge: BorderEdge = { style: 'thin' }): void {
+    const { r1, c1, r2, c2 } = this.wb.clip(sheetId, range)
+    this.wb.batch(() => {
+      for (let r = r1; r <= r2; r++)
+        for (let c = c1; c <= c2; c++) {
+          const patch: StylePatch = {}
+          if (which === 'none') Object.assign(patch, { borderTop: null, borderBottom: null, borderLeft: null, borderRight: null })
+          else {
+            const rim = { top: r === r1, bottom: r === r2, left: c === c1, right: c === c2 }
+            const want = (side: 'top' | 'bottom' | 'left' | 'right') => which === 'all' || which === side && rim[side] || (which === 'outer' && rim[side]) || (which === 'inner' && !rim[side])
+            if (want('top')) patch.borderTop = edge
+            if (want('bottom')) patch.borderBottom = edge
+            if (want('left')) patch.borderLeft = edge
+            if (want('right')) patch.borderRight = edge
+          }
+          if (Object.keys(patch).length) this.write(sheetId, r, c, patch, false)
+        }
     })
   }
 
