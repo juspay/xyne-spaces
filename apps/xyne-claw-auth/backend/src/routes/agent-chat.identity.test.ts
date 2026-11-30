@@ -380,8 +380,36 @@ describe("CA-062 — attached context keeps a run on the server", () => {
   });
 });
 
-describe("coverage gaps — behaviour this branch does not fix", () => {
-  // CA-063: fixed on fix/xyne-66888-agent-chat-server-pin (PR #3749), not on
-  // this base. Enable once that merges.
-  it.skip("CA-063: skips the harness when the composer pins a litellm model", () => {});
+describe("CA-063 — an explicit server-side model pin keeps the turn off the harness", () => {
+  beforeEach(() => {
+    state.requesterId = "real-user";
+    state.orgId = "org-1";
+  });
+
+  const pin = (providerOverride: Record<string, unknown> | undefined) =>
+    post("/pokemon-dex/chat", { message: "hi", ...(providerOverride ? { providerOverride } : {}) }, { cookie: "x=1" });
+
+  it("skips the harness when the composer pins a litellm model", async () => {
+    await pin({ provider: "litellm", model: "gpt-4o" });
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBe(0);
+  });
+
+  it("skips the harness when the composer pins a spaces model", async () => {
+    await pin({ provider: "spaces", model: "claude-sonnet" });
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBe(0);
+  });
+
+  it("still uses the harness when a provider is pinned without a model", async () => {
+    await pin({ provider: "litellm" });
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBeGreaterThan(0);
+  });
+
+  it("still uses the harness when nothing is pinned", async () => {
+    await pin(undefined);
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBeGreaterThan(0);
+  });
 });
