@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, parseGenericQuery, normalizeValueForOperator, FieldType } from './types';
+import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, normalizeValueForOperator, FieldType } from './types';
 import { GenericFieldRegistry } from './genericFieldRegistry';
 import { GenericQueryBuilder } from './genericQueryBuilder';
 
@@ -14,11 +14,6 @@ export class GenericQueryService {
   constructor(prisma: PrismaClient) {
     this.registry = GenericFieldRegistry.getInstance(prisma);
     this.queryBuilder = new GenericQueryBuilder(prisma);
-  }
-
-
-  parseQuery(raw: unknown): { success: boolean; query?: GenericQuery; error?: string } {
-    return parseGenericQuery(raw);
   }
 
 

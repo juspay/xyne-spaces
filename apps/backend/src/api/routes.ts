@@ -2,7 +2,7 @@ import { AccessType, api } from '@xyne/shared';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { group, implement } from '@/framework/api';
-import { analyticsWorkspace, resourceAccess, routeAcl } from '@/framework/dashboardAccess';
+import { analyticsWorkspace, resourceAccess, routeAcl, workspaceMemberNotGuest } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
   activeChannels,
@@ -17,6 +17,9 @@ import {
   agentProgress,
   aggregateMetrics,
   allHeaderOverrides,
+  analyticsQueryFields,
+  analyticsQueryRun,
+  analyticsQueryValidate,
   appGuestToken,
   approve,
   approveInvitation,
@@ -312,7 +315,6 @@ import {
   providers,
   provisionOrg,
   publishTargets,
-  QueryController,
   queryDeskMetrics,
   queueStats,
   readiness,
@@ -615,6 +617,11 @@ export const routes = implement(api, {
     totalCallsDuration,
     usersOnboarded,
     topUsersByMessages,
+  }),
+  analyticsQuery: group({ checks: { analytics: resourceAccess('ANALYTICS', AccessType.READ), member: workspaceMemberNotGuest() } }, {
+    fields: analyticsQueryFields,
+    validate: analyticsQueryValidate,
+    run: analyticsQueryRun,
   }),
   notifications: {
     list: listNotifications,
@@ -1110,11 +1117,6 @@ export const routes = implement(api, {
     get: getCustomInstruction,
     save: saveCustomInstruction,
     delete: deleteCustomInstruction,
-  },
-  analyticsQuery: {
-    fields: QueryController.getFields,
-    validate: QueryController.validateQuery,
-    execute: QueryController.executeQuery,
   },
   xyneAi: {
     agentConversationPreview: shareAgentConversationController.getPreview,
