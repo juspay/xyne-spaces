@@ -11,7 +11,9 @@ const livekit = {
 const generateKey = jest.fn();
 const transformResponse = jest.fn();
 
-jest.mock('@/config/env', () => ({ config: { livekit } }));
+const callRecording = { templateUrl: '' };
+
+jest.mock('@/config/env', () => ({ config: { livekit, callRecording } }));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
@@ -62,6 +64,26 @@ describe('callEncryptionService key ring', () => {
     expect(callEncryptionService.stateAtActivation(undefined)).toBeUndefined();
     expect(callEncryptionService.stateForNewCall({ callType: 'VIDEO' as never })).toEqual({ enabled: true });
     expect(callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never })).toBeUndefined();
+  });
+
+  it('encrypts a HEADLESS recording only for a client that joins encrypted, when it can be recorded encrypted', () => {
+    const headless = (clientSupportsEncryption?: boolean) =>
+      callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never, ...(clientSupportsEncryption !== undefined && { clientSupportsEncryption }) });
+    try {
+      // No recording template: an encrypted HEADLESS call could not be recorded.
+      expect(headless(true)).toBeUndefined();
+      callRecording.templateUrl = 'https://dashboard.example/recording/template.html';
+      expect(headless(true)).toEqual({ enabled: true });
+      // Older recorders publish plaintext: they keep unencrypted recordings.
+      expect(headless(false)).toBeUndefined();
+      expect(headless()).toBeUndefined();
+      // A key held only by the encryption service never reaches the recording template.
+      livekit.e2eeKeySource = 'encryption-service';
+      expect(headless(true)).toBeUndefined();
+    } finally {
+      callRecording.templateUrl = '';
+      livekit.e2eeKeySource = 'derived';
+    }
   });
 
   it('hands an activated row its pinned version and a new call the current one', async () => {
