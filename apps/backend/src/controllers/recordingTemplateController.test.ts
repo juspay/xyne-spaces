@@ -6,6 +6,8 @@ const isCallEncrypted = jest.fn();
 const findById = jest.fn();
 const findByEgressId = jest.fn();
 const sealRecordingStorageKey = jest.fn();
+const isServiceKeyed = jest.fn();
+const recordingClientCallKey = jest.fn();
 const callRecording = { segmentEncryption: true };
 
 jest.mock('livekit-server-sdk', () => ({ TokenVerifier: jest.fn(() => ({ verify })) }));
@@ -19,7 +21,7 @@ jest.mock('@/database/repositories', () => ({
   },
 }));
 jest.mock('@/services/callEncryptionService', () => ({
-  callEncryptionService: { recorderKey, isCallEncrypted },
+  callEncryptionService: { recorderKey, isCallEncrypted, isServiceKeyed, recordingClientCallKey },
 }));
 jest.mock('@/services/encryption', () => ({
   getEncryptionProvider: () => ({ sealRecordingStorageKey }),
@@ -123,6 +125,47 @@ describe('recording template call key', () => {
   it('rejects a request without a token', async () => {
     expect((await respond({})).status).toBe(400);
     expect(verify).not.toHaveBeenCalled();
+  });
+});
+
+describe('egress call key (Xyne egress fork, calls keyed by the encryption service)', () => {
+  const egressCallKey = (body: Record<string, unknown> = {}) =>
+    respondTo(recordingTemplateController.egressCallKey, { token: 'egress-token', keyVersion: 2, ...body });
+
+  beforeEach(() => {
+    verify.mockResolvedValue({ sub: 'EG_1', video: { room: 'room-1', recorder: true } });
+    isServiceKeyed.mockReturnValue(true);
+    recordingClientCallKey.mockResolvedValue('ENC:v1|tk-1|abc');
+  });
+
+  it("relays the key the encryption service encrypted to the egress's pinned recording key", async () => {
+    const res = await egressCallKey();
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc' });
+    expect(recordingClientCallKey).toHaveBeenCalledWith(call, 2);
+    expect(findByExternalId).toHaveBeenCalledWith('room-1');
+  });
+
+  it('answers not encrypted for a call keyed by the backend (or not encrypted), without asking the service', async () => {
+    isServiceKeyed.mockReturnValueOnce(false);
+    expect((await egressCallKey()).json).toEqual({ encrypted: false });
+    findByExternalId.mockResolvedValueOnce(null);
+    expect((await egressCallKey()).json).toEqual({ encrypted: false });
+    expect(recordingClientCallKey).not.toHaveBeenCalled();
+  });
+
+  it('refuses a token without the recorder grant, a call not recording, and a missing key version', async () => {
+    verify.mockResolvedValueOnce({ sub: 'p', video: { room: 'room-1', roomJoin: true } });
+    expect((await egressCallKey()).status).toBe(403);
+    findActiveByCallId.mockResolvedValueOnce(null);
+    expect((await egressCallKey()).status).toBe(404);
+    expect((await egressCallKey({ keyVersion: undefined })).status).toBe(400);
+    expect(recordingClientCallKey).not.toHaveBeenCalled();
+  });
+
+  it('fails loudly when the service cannot re-encrypt the key', async () => {
+    recordingClientCallKey.mockRejectedValueOnce(new Error('not re-encrypted'));
+    expect((await egressCallKey()).status).toBe(500);
   });
 });
 

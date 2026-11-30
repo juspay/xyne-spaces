@@ -3188,12 +3188,9 @@ export class CallController {
       }
 
       // Egress records an end-to-end encrypted call through the recording template, which
-      // joins with the call key. That needs the template configured and a key the backend can
-      // derive (not one held only by the encryption service).
-      if (
-        callEncryptionService.isCallEncrypted(call) &&
-        (!config.callRecording.templateUrl || !callEncryptionService.recorderKey(call))
-      ) {
+      // joins with the call key: from the backend for a key it derives, from the Xyne egress
+      // (its pinned recording client) for one held by the encryption service.
+      if (!callEncryptionService.canRecordCall(call)) {
         res.status(409).json({
           success: false,
           error: 'Recording is not available on end-to-end encrypted calls',

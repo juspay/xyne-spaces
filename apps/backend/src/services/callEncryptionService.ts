@@ -108,7 +108,7 @@ class CallEncryptionService {
    * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
    * would publish plaintext into it) and the call can be recorded encrypted, since recording
    * is all a HEADLESS call is for. Its other participants hold the key already: the agent
-   * (sealed to its job) and egress (through the recording template).
+   * (sealed to its job) and egress (the recording template, see canRecordEncryptedCalls).
    */
   stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
     if (params.callType !== CallType.HEADLESS) return { enabled: true };
@@ -116,12 +116,28 @@ class CallEncryptionService {
   }
 
   /**
-   * Whether egress can record an end-to-end encrypted call: the recording template is
-   * configured and the backend derives call keys itself (a key held only by the encryption
-   * service never reaches the template).
+   * Whether egress can record the end-to-end encrypted calls created now: the recording
+   * template is configured, and the template can get their key. A key the backend derives it
+   * gets from the backend; a key held by the encryption service only the Xyne egress can open
+   * for it (its pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION).
    */
   canRecordEncryptedCalls(): boolean {
-    return Boolean(config.callRecording.templateUrl) && config.livekit.e2eeKeySource !== 'encryption-service';
+    if (!config.callRecording.templateUrl) return false;
+    return config.livekit.e2eeKeySource !== 'encryption-service' || config.callRecording.segmentEncryption;
+  }
+
+  /** Same, for one call: a call keeps the key source it was activated with. */
+  canRecordCall(call: Pick<Call, 'externalId' | 'metadata' | 'status'>): boolean {
+    if (!this.isCallEncrypted(call)) return true;
+    if (!config.callRecording.templateUrl) return false;
+    if (this.isServiceKeyed(call)) return config.callRecording.segmentEncryption;
+    return this.recorderKey(call) !== null;
+  }
+
+  /** An encrypted call keyed by the encryption service (the backend never holds its key). */
+  isServiceKeyed(call: Pick<Call, 'metadata'>): boolean {
+    const state = encryptionStateOf(call);
+    return state?.enabled === true && state.keyVersion === SERVICE_KEY_VERSION;
   }
 
   /**
@@ -191,6 +207,34 @@ class CallEncryptionService {
     const keyVersion = state.keyVersion ?? (isNotYetActivated(call) ? undefined : LEGACY_KEY_VERSION);
     if (keyVersion === undefined || keyVersion === SERVICE_KEY_VERSION) return null;
     return this.deriveKey(call.externalId, keyVersion).toString('base64');
+  }
+
+  /**
+   * The key of a call keyed by the encryption service, for the Xyne egress recording it:
+   * the service re-encrypts the call key to egress's pinned `recording` client key (version
+   * `clientVersion`, PROXY_RECORDING_CLIENT_KEYS), the same way the transcription agent gets
+   * its key, and the backend only relays the result. Egress opens it and hands it to the
+   * recording template. Null for any other call (unencrypted, or a key the backend derives).
+   */
+  async recordingClientCallKey(
+    call: Pick<Call, 'externalId' | 'metadata' | 'workspaceId'>,
+    clientVersion: number,
+  ): Promise<string | null> {
+    if (!this.isServiceKeyed(call)) return null;
+    const roomName = call.externalId;
+    try {
+      const provider = getEncryptionProvider();
+      const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
+      const { body } = await provider.transformResponse(
+        { encryptedKey: wrappedKey },
+        { proxyClient: { role: 'recording', version: clientVersion } },
+      );
+      if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
+      return body.encryptedKey;
+    } catch (error) {
+      logger.error(`[${roomName}] e2ee_key_unavailable | recipient=recording, client_version=${clientVersion}`, error);
+      throw error;
+    }
   }
 
   /** Same, for a call whose row is being written in the same request (not activated yet). */
