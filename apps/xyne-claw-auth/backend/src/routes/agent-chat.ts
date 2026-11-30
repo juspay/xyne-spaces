@@ -2097,20 +2097,34 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
 
     const harnessBlockedByCommand = isTaskCommandRun && !localSandboxRequested && !workspaceRun;
+    // dispatchLocalHarnessRun carries `context` as a string and has no
+    // contextFiles parameter, so a harness run cannot receive the files the
+    // prompt prefix tells the agent to Read. Keep those runs on the server,
+    // which forwards contextFiles in the run body. Unresolved context counts
+    // too: items were attached but nothing came back, so the server has to
+    // resolve them instead of the agent silently answering without them.
+    const contextBlocksHarness =
+      attachedContextItems.length > 0 &&
+      (resolvedContext.contextFiles.length > 0 || !resolvedContext.promptPrefix);
     if (harnessBlockedByCommand) {
       log.info(`[agent-chat] local-harness skipped for conv=${conversationId}: task command (sandboxMode=${sandboxMode ?? "remote"})`);
+    } else if (contextBlocksHarness) {
+      log.info(
+        `[agent-chat] local-harness skipped for conv=${conversationId}: attached context (files=${resolvedContext.contextFiles.length} prefix=${resolvedContext.promptPrefix ? "yes" : "no"})`,
+      );
     } else if (localSandboxRequested) {
       log.info(`[agent-chat] local sandbox requested for conv=${conversationId}: command=/${sandboxCommand}`);
     }
 
-    const pinnedHarnessTarget = !harnessBlockedByCommand && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
+    const harnessBlocked = harnessBlockedByCommand || contextBlocksHarness;
+    const pinnedHarnessTarget = !harnessBlocked && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch(() => undefined)
       : undefined;
-    if (!harnessBlockedByCommand && pinnedHarnessProvider && !pinnedHarnessTarget) {
+    if (!harnessBlocked && pinnedHarnessProvider && !pinnedHarnessTarget) {
       log.info(`[agent-chat] pinned local-harness provider=${pinnedHarnessProvider} has no online device — falling back`);
     }
 
-    const localTarget = harnessBlockedByCommand ? undefined : pinnedHarnessTarget ?? await resolveLocalHarnessTarget({
+    const localTarget = harnessBlocked ? undefined : pinnedHarnessTarget ?? await resolveLocalHarnessTarget({
       userId,
       orgId: agent.orgId,
       providerOrder: configuredProviderOrder,

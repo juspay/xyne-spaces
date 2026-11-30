@@ -8,6 +8,10 @@ const state = vi.hoisted(() => ({
   ownershipCalls: [] as Array<{ conversationId: string; userIds: string | string[] }>,
   agent: null as Record<string, unknown> | null,
   errors: [] as string[],
+  attachedItems: [] as unknown[],
+  contextPayload: { contextFiles: [] } as { promptPrefix?: string; contextFiles: Array<{ path: string; content: string }> },
+  contextThrows: false,
+  harnessResolveCalls: 0,
 }));
 
 vi.mock("../logger.js", () => ({
@@ -104,6 +108,36 @@ vi.mock("../services/storageService.js", () => ({
   gcsService: { uploadFile: vi.fn(async () => undefined), getSignedUrl: vi.fn(async () => "http://x") },
 }));
 
+// resolveSpacesAuth() prefers this live read and returns early on a hit, so a
+// stub here keeps attached-context runs from 401-ing before the harness gate.
+vi.mock("../lib/spaces-db.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getSpacesAuthForUser: vi.fn(async () => ({ token: "spaces-token", sessionId: "sess-1", workspaceId: "ws-1" })),
+  getWorkspaceIdForUser: vi.fn(async () => "ws-1"),
+  requestWorkspaceHint: vi.fn(() => "ws-1"),
+}));
+
+vi.mock("../services/agentChatContextService.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  normalizeAttachedContext: vi.fn(() => ({ items: state.attachedItems, localFolders: [] })),
+  buildAttachedContextPayload: vi.fn(async () => {
+    if (state.contextThrows) throw new Error("resolve failed");
+    return state.contextPayload;
+  }),
+}));
+
+vi.mock("../lib/local-harness.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveLocalHarnessTarget: vi.fn(async () => {
+    state.harnessResolveCalls += 1;
+    return undefined;
+  }),
+  resolveLocalHarnessTargetForProvider: vi.fn(async () => {
+    state.harnessResolveCalls += 1;
+    return undefined;
+  }),
+}));
+
 const { agentChatRouter } = await import("./agent-chat.js");
 
 type Result = { status: number; body: Record<string, unknown> };
@@ -140,8 +174,9 @@ function post(path: string, body: Record<string, unknown>, headers: Record<strin
         settle({ status: statusCode, body: payload });
         return this;
       },
-      // The chat route commits its success path as an SSE stream, never as
-      // json — treat the header write as the response for assertion purposes.
+      // The chat route commits its success path as an SSE stream and keeps it
+      // open, so writeHead is the only reliable settle point. Work that runs
+      // AFTER the headers (the harness gate) needs drainHandler() below.
       writeHead(code: number) {
         settle({ status: code, body: {} });
         return this;
@@ -158,12 +193,23 @@ function post(path: string, body: Record<string, unknown>, headers: Record<strin
   });
 }
 
+/** The chat handler keeps streaming after writeHead; let its continuation run
+ *  so post-header decisions (the local-harness gate) are observable. Every
+ *  dependency it awaits is mocked and resolves immediately. */
+async function drainHandler(): Promise<void> {
+  for (let i = 0; i < 25; i += 1) await new Promise((r) => setTimeout(r, 0));
+}
+
 beforeEach(() => {
   state.requesterId = undefined;
   state.orgId = undefined;
   state.ownership = { exists: false, owned: false };
   state.ownershipCalls = [];
   state.errors = [];
+  state.attachedItems = [];
+  state.contextPayload = { contextFiles: [] };
+  state.contextThrows = false;
+  state.harnessResolveCalls = 0;
   state.agent = {
     id: "agent-id",
     slug: "pokemon-dex",
@@ -261,12 +307,53 @@ describe("CA-061 — conversation ownership on POST /:slug/chat", () => {
   });
 });
 
-describe("coverage gaps — behaviour this branch does not fix", () => {
-  // CA-062: attached-context files are dropped on a successful harness run and
-  // the prompt still tells the agent to Read a path that was never written.
-  // Unfixed on this base; the assertion would fail by design.
-  it.skip("CA-062: refuses the harness when resolved contextFiles are present", () => {});
+describe("CA-062 — attached context keeps a run on the server", () => {
+  const withContext = (body: Record<string, unknown> = {}) =>
+    post("/pokemon-dex/chat", { message: "hi", attachedContext: [{ kind: "doc", id: "d1" }], ...body }, { cookie: "x=1" });
 
+  beforeEach(() => {
+    state.requesterId = "real-user";
+    state.orgId = "org-1";
+    state.attachedItems = [{ kind: "doc", id: "d1" }];
+  });
+
+  it("refuses the harness when resolution produced contextFiles", async () => {
+    state.contextPayload = { promptPrefix: "Context written to /ctx/a.md", contextFiles: [{ path: "/ctx/a.md", content: "x" }] };
+    await withContext();
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBe(0);
+  });
+
+  it("allows the harness when context resolved to a prefix with no files", async () => {
+    state.contextPayload = { promptPrefix: "Some inline context", contextFiles: [] };
+    await withContext();
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBeGreaterThan(0);
+  });
+
+  it("refuses the harness when context resolution returned nothing", async () => {
+    state.contextPayload = { contextFiles: [] };
+    await withContext();
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBe(0);
+  });
+
+  it("refuses the harness when context resolution threw", async () => {
+    state.contextThrows = true;
+    await withContext();
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBe(0);
+  });
+
+  it("leaves a run with no attached context on the harness path", async () => {
+    state.attachedItems = [];
+    await post("/pokemon-dex/chat", { message: "hi" }, { cookie: "x=1" });
+    await drainHandler();
+    expect(state.harnessResolveCalls).toBeGreaterThan(0);
+  });
+});
+
+describe("coverage gaps — behaviour this branch does not fix", () => {
   // CA-063: fixed on fix/xyne-66888-agent-chat-server-pin (PR #3749), not on
   // this base. Enable once that merges.
   it.skip("CA-063: skips the harness when the composer pins a litellm model", () => {});
