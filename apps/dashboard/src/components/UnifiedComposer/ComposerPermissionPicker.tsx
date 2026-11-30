@@ -9,7 +9,7 @@ import { cn } from '@/utils/classNames';
 
 export type RuntimeMode = 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
 
-export const DEFAULT_RUNTIME_MODE: RuntimeMode = 'full-access';
+export const DEFAULT_RUNTIME_MODE: RuntimeMode = 'auto-accept-edits';
 
 export const RUNTIME_MODES: readonly RuntimeMode[] = [
   'approval-required',

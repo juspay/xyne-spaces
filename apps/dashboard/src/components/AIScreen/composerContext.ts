@@ -73,6 +73,7 @@ export interface ComposerContext {
   thinkingLevel: 'off' | 'minimal' | 'low' | 'medium' | 'high' | null;
   fast: boolean;
   sandboxMode: 'remote' | 'local' | 'container';
+  permissionMode: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access' | null;
 }
 
 export const EMPTY_COMPOSER_CONTEXT: ComposerContext = {
@@ -102,6 +103,7 @@ export const EMPTY_COMPOSER_CONTEXT: ComposerContext = {
   thinkingLevel: null,
   fast: false,
   sandboxMode: 'remote',
+  permissionMode: null,
 };
 
 /**
@@ -209,6 +211,7 @@ export function toStreamOverrides(ctx: ComposerContext): StreamOverrides {
     ...(ctx.thinkingLevel ? { thinkingLevel: ctx.thinkingLevel } : {}),
     ...(ctx.fast ? { speed: 'fast' as const } : {}),
     ...(ctx.sandboxMode !== 'remote' ? { sandboxMode: ctx.sandboxMode } : {}),
+    ...(ctx.permissionMode ? { permissionMode: ctx.permissionMode } : {}),
     researchContext: ctx.research,
   };
 }

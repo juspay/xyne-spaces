@@ -5,6 +5,12 @@ export const LOCAL_HARNESS_PROVIDERS: readonly LocalHarnessProvider[] = ['claude
 
 export const LOCAL_HARNESS_PROTOCOL_VERSION = 1;
 
+export type LocalHarnessPermissionMode = 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
+
+export function isLocalHarnessPermissionMode(v: unknown): v is LocalHarnessPermissionMode {
+  return v === 'approval-required' || v === 'auto-accept-edits' || v === 'auto' || v === 'full-access';
+}
+
 export const LOCAL_HARNESS_SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 
 export interface LocalHarnessInstallation {
@@ -49,6 +55,7 @@ export interface LocalHarnessRunEnvelope {
   context: string | null;
   timeoutMs: number;
   resumeSessionId?: string | null;
+  permissionMode?: LocalHarnessPermissionMode;
   attachments?: Array<{
     id: string;
     fileName: string;

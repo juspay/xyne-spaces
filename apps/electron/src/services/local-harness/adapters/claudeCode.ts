@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import log from 'electron-log/main';
 import type { HarnessAdapter, HarnessRunContext, HarnessRunOutcome } from './types';
+import { isLocalHarnessPermissionMode } from '../contract';
 import { keepStreamedDraft } from './codexCli';
 import { spawnJsonLines } from './streamJson';
 import { buildAttachmentPrompt } from './attachments';
@@ -11,13 +12,25 @@ import { buildAttachmentPrompt } from './attachments';
 const MCP_STARTUP_TIMEOUT_MS = 60000;
 const MCP_TOOL_TIMEOUT_MS = 600000;
 const SANDBOX_TOOLS = 'Read,Write,Edit,Glob,Grep';
+const WORKSPACE_TOOLS = 'Bash,Read,Write,Edit,Glob,Grep';
+
+export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions';
+
+export function claudePermissionMode(requested: unknown, writable: boolean): ClaudePermissionMode {
+  if (!writable) return 'default';
+  const mode = isLocalHarnessPermissionMode(requested) ? requested : 'auto-accept-edits';
+  if (mode === 'approval-required') return 'default';
+  if (mode === 'auto') return 'auto';
+  if (mode === 'full-access') return 'bypassPermissions';
+  return 'acceptEdits';
+}
 
 export function buildClaudeCodeArgs(input: {
   systemPrompt: string;
   mcpConfigPath: string;
   mcpServerName: string;
   tools: string;
-  writable: boolean;
+  permissionMode: ClaudePermissionMode;
 }): string[] {
   return [
     '-p',
@@ -36,9 +49,7 @@ export function buildClaudeCodeArgs(input: {
     '--allowedTools',
     `mcp__${input.mcpServerName}`,
     '--permission-mode',
-    // Never bypassPermissions: the default mode keeps file tools inside the working directory
-    // (where attachments are written) and denies anything else in non-interactive -p runs.
-    input.writable ? 'acceptEdits' : 'default',
+    input.permissionMode,
   ];
 }
 
@@ -57,23 +68,28 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const mcpConfigPath = join(tmpdir(), `xyne-mcp-${randomBytes(12).toString('hex')}.json`);
     await fs.writeFile(mcpConfigPath, JSON.stringify(ctx.mcpConfig), { mode: 0o600 });
 
-    const tools = writable
+    const tools = envelope.workspace
+      ? WORKSPACE_TOOLS
+      : writable
       ? SANDBOX_TOOLS
       : envelope.localSandbox?.container || attached.needsFileTools
         ? 'Read,Glob,Grep'
         : '';
+    const permissionMode = claudePermissionMode(envelope.permissionMode, writable);
     const args = buildClaudeCodeArgs({
       systemPrompt: envelope.systemPrompt,
       mcpConfigPath,
       mcpServerName: ctx.mcpServerName,
       tools,
-      writable,
+      permissionMode,
     });
 
     if (envelope.model) args.push('--model', envelope.model);
     if (ctx.resumeSessionId) args.push('--resume', ctx.resumeSessionId);
 
-    log.info(`[LocalHarness] claude-code spawn run=${envelope.runId} tools=${ctx.toolCount}`);
+    log.info(
+      `[LocalHarness] claude-code spawn run=${envelope.runId} tools=${ctx.toolCount} permission=${permissionMode}`,
+    );
 
     let text = '';
     let accumulatedText = '';

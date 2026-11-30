@@ -164,6 +164,7 @@ export async function resumeLocalHarnessRunForAction(args: {
     callbackUrl: resumeCallbackUrl(run.callbackUrl, placeholderId),
     serverFallbackBody: { ...fallbackBody, task },
     resumeSessionId: run.cliSessionId,
+    ...(envelope.permissionMode ? { permissionMode: envelope.permissionMode } : {}),
     continuation: false,
   });
 

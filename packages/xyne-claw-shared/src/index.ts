@@ -37,6 +37,7 @@ export type {
   LocalHarnessRunResult,
   LocalHarnessWorkspaceDiff,
   LocalHarnessModel,
+  LocalHarnessPermissionMode,
 } from "./types/local-harness.js";
 export {
   LOCAL_HARNESS_MAX_MODELS,
@@ -45,6 +46,8 @@ export {
   LOCAL_HARNESS_PROTOCOL_VERSION,
   LOCAL_HARNESS_SAFE_NAME,
   isLocalHarnessProvider,
+  isLocalHarnessPermissionMode,
+  LOCAL_HARNESS_PERMISSION_MODES,
   isSafeLocalHarnessName,
   isLocalHarnessToolCallRequest,
   isLocalHarnessRunResult,

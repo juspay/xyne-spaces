@@ -7,7 +7,7 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, isLocalHarnessPermissionMode, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
@@ -1317,6 +1317,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       speed: rawSpeed,
       thinkingLevel: rawThinkingLevel,
       sandboxMode,
+      permissionMode: rawPermissionMode,
     } = req.body as {
       message?: string;
       conversationId?: string;
@@ -1350,6 +1351,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
        *  agent's modelSettings.thinkingLevel for this run only. */
       thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
       sandboxMode?: "local" | "remote" | "container";
+      permissionMode?: unknown;
     };
     const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
     const speedOverride: "standard" | "fast" | undefined =
@@ -2188,6 +2190,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         agentName: agent.name,
         systemPrompt: withXyneChatSurfacePrimer(agent.systemPrompt),
         model: (pinnedHarnessTarget && pinnedHarnessModel) || pinnedModelForProvider(runAgentConfig, localTarget.provider),
+        ...(isLocalHarnessPermissionMode(rawPermissionMode) ? { permissionMode: rawPermissionMode } : {}),
         task: localSandboxRequested ? forwardedTask : message.trim(),
         ...(uploadedAttachmentMeta.length ? { attachments: uploadedAttachmentMeta } : {}),
         context:

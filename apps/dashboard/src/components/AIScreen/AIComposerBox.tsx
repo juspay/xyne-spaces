@@ -60,6 +60,7 @@ export interface AIComposerBoxProps extends ComposerProps {
   modelAgentSlug: string;
   below?: ReactNode;
   localOnlyReason?: string | null;
+  footerExtra?: ReactNode;
 }
 
 /**
@@ -95,6 +96,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
       modelAgentSlug,
       below,
       localOnlyReason = null,
+      footerExtra,
     } = props;
 
     const [defaultPlaceholder] = useState(
@@ -311,6 +313,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
                     }}
                     returnFocus={focusEditor}
                   />
+                  {footerExtra}
                   {agent && <AgentPicker agent={agent} returnFocus={focusEditor} />}
                   <ModeChips plus={plus} compact={compact} />
                 </>

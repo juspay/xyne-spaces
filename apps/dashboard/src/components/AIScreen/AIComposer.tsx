@@ -57,6 +57,10 @@ import {
   useGitBranches,
   useLocalFolderPicker,
   type ComposerProject,
+  ComposerPermissionPicker,
+  DEFAULT_RUNTIME_MODE,
+  RUNTIME_MODES,
+  type RuntimeMode,
 } from '../UnifiedComposer';
 import {
   useComposerAttachments,
@@ -204,6 +208,9 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   );
   const [dismissedStudioIntent, setDismissedStudioIntent] = useState<string | null>(null);
   const [sandboxMode, setSandboxMode] = useSandboxMode();
+  const [permissionMode, setPermissionMode] = useState<RuntimeMode>(
+    () => seed.permissionMode ?? DEFAULT_RUNTIME_MODE,
+  );
   const composerRef = useRef<ComposerHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Picks can land faster than a render (two quick @ picks), so caps are
@@ -387,6 +394,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       thinkingLevel: effectiveThinkingLevel,
       fast: effectiveFastMode,
       sandboxMode,
+      permissionMode: selections.localFolders.length > 0 ? permissionMode : null,
     }),
     [
       selections,
@@ -402,6 +410,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       instant,
       effectiveModel,
       sandboxMode,
+      permissionMode,
       modelPinProvider,
       effectiveThinkingLevel,
       effectiveFastMode,
@@ -865,6 +874,16 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         }}
         fast={instant ? null : { enabled: fastMode, onToggle: toggleFastMode, disabled: pending }}
         localOnlyReason={localFolder ? 'Folder chats run on a local CLI on this computer.' : null}
+        footerExtra={
+          localFolder ? (
+            <ComposerPermissionPicker
+              value={permissionMode}
+              options={RUNTIME_MODES.map(mode => ({ mode }))}
+              onChange={setPermissionMode}
+              isDefault={permissionMode === DEFAULT_RUNTIME_MODE}
+            />
+          ) : null
+        }
         below={
           folderAccess ? (
             <>

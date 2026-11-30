@@ -15,7 +15,7 @@ import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
 import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
-import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { isLocalHarnessPermissionMode, isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { buildAgentHandoff, conversationPath, handoffMessagesFrom } from "../lib/multi-agent-chat.js";
 import { isDirectChatConversation } from "../lib/conversation-kind.js";
@@ -597,6 +597,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
       pageSelection,
       openItems,
       sandboxMode,
+      permissionMode: rawPermissionMode,
     } = req.body as Record<string, unknown> & { sandboxMode?: "local" | "remote" | "container" };
 
     if (!task || typeof task !== "string") {
@@ -1825,6 +1826,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
         agentName: agentRow.name,
         systemPrompt: agentRow.systemPrompt,
         model: (pinnedHarnessTarget && pinnedHarnessModel) || pinnedModelForProvider(agentRow.config, localTarget.provider),
+        ...(isLocalHarnessPermissionMode(rawPermissionMode) ? { permissionMode: rawPermissionMode } : {}),
         task: effectiveTask,
         context: localSandboxContext,
         ...(localSandbox ? { localSandbox } : {}),

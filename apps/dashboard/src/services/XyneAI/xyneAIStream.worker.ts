@@ -65,6 +65,7 @@ export interface WorkerStartStreamMessage {
         filename: string;
       }>;
       sandboxMode?: 'remote' | 'local' | 'container';
+      permissionMode?: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
       studioMode?: 'design';
       designArtifactAttachmentId?: string;
       designSelection?: DesignSelectionPayload;
@@ -248,6 +249,7 @@ async function executeStream(
           }),
         ...(requestBody.sandboxMode &&
           requestBody.sandboxMode !== 'remote' && { sandboxMode: requestBody.sandboxMode }),
+        ...(requestBody.permissionMode && { permissionMode: requestBody.permissionMode }),
         ...(requestBody.studioMode && { studioMode: requestBody.studioMode }),
         ...(requestBody.designArtifactAttachmentId && {
           designArtifactAttachmentId: requestBody.designArtifactAttachmentId,

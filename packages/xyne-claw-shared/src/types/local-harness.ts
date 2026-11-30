@@ -7,6 +7,19 @@ export function isLocalHarnessProvider(v: unknown): v is LocalHarnessProvider {
   return typeof v === "string" && (LOCAL_HARNESS_PROVIDERS as readonly string[]).includes(v);
 }
 
+export type LocalHarnessPermissionMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+
+export const LOCAL_HARNESS_PERMISSION_MODES: readonly LocalHarnessPermissionMode[] = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+];
+
+export function isLocalHarnessPermissionMode(v: unknown): v is LocalHarnessPermissionMode {
+  return typeof v === "string" && (LOCAL_HARNESS_PERMISSION_MODES as readonly string[]).includes(v);
+}
+
 export const LOCAL_HARNESS_SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 
 export function isSafeLocalHarnessName(v: unknown): v is string {
@@ -125,6 +138,7 @@ export interface LocalHarnessRunEnvelope {
   context: string | null;
   timeoutMs: number;
   resumeSessionId?: string | null;
+  permissionMode?: LocalHarnessPermissionMode;
   attachments?: Array<{
     id: string;
     fileName: string;

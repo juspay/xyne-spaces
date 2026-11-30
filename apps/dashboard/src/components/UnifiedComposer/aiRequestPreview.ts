@@ -21,22 +21,22 @@ export function runtimeModeForClis(mode: RuntimeMode): Record<string, string> {
     case 'approval-required':
       return {
         claudeCode: '--permission-mode default',
-        codex: 'approval_policy=untrusted, sandbox_mode=read-only',
+        codex: 'sandbox_mode=read-only',
       };
     case 'auto-accept-edits':
       return {
         claudeCode: '--permission-mode acceptEdits',
-        codex: 'approval_policy=on-request, sandbox_mode=workspace-write',
+        codex: 'sandbox_mode=workspace-write',
       };
     case 'auto':
       return {
         claudeCode: '--permission-mode auto',
-        codex: 'approval_policy=on-request (auto reviewer), sandbox_mode=workspace-write',
+        codex: 'sandbox_mode=workspace-write',
       };
     default:
       return {
         claudeCode: '--permission-mode bypassPermissions',
-        codex: 'approvals off, sandbox_mode=danger-full-access',
+        codex: 'sandbox_mode=danger-full-access',
       };
   }
 }
@@ -130,6 +130,7 @@ export function buildAiRequestPreview({
     modelProvider,
     thinkingLevel,
     fast,
+    permissionMode: runtimeMode,
   };
   const ov = toStreamOverrides(context);
 
@@ -152,6 +153,7 @@ export function buildAiRequestPreview({
     ...(ov.thinkingLevel ? { thinkingLevel: ov.thinkingLevel } : {}),
     ...(ov.speed ? { speed: ov.speed } : {}),
     ...(ov.sandboxMode && ov.sandboxMode !== 'remote' ? { sandboxMode: ov.sandboxMode } : {}),
+    ...(ov.permissionMode ? { permissionMode: ov.permissionMode } : {}),
     version: 'v2',
     // Passed to submitQuery beside the overrides; files go as base64 (shown by size here).
     ...(Object.keys(userTags).length > 0 ? { userTags } : {}),
@@ -171,9 +173,7 @@ export function buildAiRequestPreview({
     request,
     notSent: {
       workspace: workspace === 'worktree' ? 'New worktree' : 'Current checkout',
-      runtimeMode,
       permissions: RUNTIME_MODE_LABELS[runtimeMode].label,
-      // What the desktop app would pass each CLI, if the mode were sent.
       cliFlags: runtimeModeForClis(runtimeMode),
     },
   };

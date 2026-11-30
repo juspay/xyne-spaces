@@ -2,6 +2,7 @@ import type { HandoffMessage } from "./multi-agent-chat.js";
 import { randomUUID } from "node:crypto";
 import type { LocalHarnessDevice, LocalHarnessRun } from "@prisma/client";
 import type {
+  LocalHarnessPermissionMode,
   LocalHarnessProvider,
   LocalHarnessRunEnvelope,
   LocalHarnessToolSpec,
@@ -202,6 +203,7 @@ export async function dispatchLocalHarnessRun(args: {
   workspace?: LocalHarnessRunEnvelope["workspace"];
   noServerFallback?: boolean;
   resumeSessionId?: string | null;
+  permissionMode?: LocalHarnessPermissionMode;
   continuation?: {
     agentSlug: string;
     excludeMessageIds?: string[];
@@ -246,6 +248,7 @@ export async function dispatchLocalHarnessRun(args: {
     context,
     timeoutMs: CONFIG.localHarnessRunTimeoutMs,
     ...(resumeSessionId ? { resumeSessionId } : {}),
+    ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
     ...(args.attachments?.length ? { attachments: args.attachments } : {}),
     ...(args.workspace ? { workspace: args.workspace } : {}),
     ...(args.localSandbox ? { localSandbox: args.localSandbox } : {}),
