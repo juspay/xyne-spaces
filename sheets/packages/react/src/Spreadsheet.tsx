@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
-import { formatA1, formatA1Range, formatGeneral, isError, parseA1Range, type Scalar } from '@ysheet/core'
-import type { Presence, Workbook } from '@ysheet/model'
+import { colToLetters, formatA1, formatA1Range, formatGeneral, isError, parseA1Range, quoteSheetName, type Scalar } from '@ysheet/core'
+import { Names, type Presence, type Workbook } from '@ysheet/model'
 import type { FeatureContext, UiFeature } from './feature'
 import { formattingFeature } from './features/formatting'
-import { freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
+import { findFeature } from './features/find'
+import { cleanupFeature, freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
 import { gridGeometry } from './render'
 import { Grid, cellSelection, selectionRange, type EditState, type GridHandle, type Selection } from './Grid'
 
 /** The features every grid wants. Hosts extend or replace this list. */
-export const gridFeatures: UiFeature[] = [structureFeature, hideFeature, formattingFeature, mergeFeature, sortFeature, freezeFeature]
+export const gridFeatures: UiFeature[] = [structureFeature, hideFeature, formattingFeature, mergeFeature, sortFeature, cleanupFeature, freezeFeature, findFeature]
 
 export interface SpreadsheetProps {
   workbook: Workbook
@@ -68,6 +69,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
     select: setSelection,
     showSheet: setSheetId,
     focusGrid: () => grid.current?.focus(),
+    reveal: (r, c) => grid.current?.reveal(r, c),
     report: setError,
     state: <T,>(key: string, initial: T) => [(key in uiState ? uiState[key] : initial) as T, (value: T) => setUiState((all) => ({ ...all, [key]: value }))],
   }
@@ -138,8 +140,32 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
         <NameBox
           value={formatA1Range(range)}
           onJump={(text) => {
-            const r = parseA1Range(text.trim())
-            if (!r) return false
+            let r = parseA1Range(text.trim())
+            if (!r) {
+              // Not an address: a defined name. Jump to it if it exists, otherwise name the selection.
+              const name = text.trim()
+              if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return false
+              const names = wb.use(Names)
+              const known = names.list().find((n) => n.name.toLowerCase() === name.toLowerCase())
+              if (!known) {
+                if (readOnly) return false
+                const abs = (row: number, col: number) => `$${colToLetters(col)}$${row + 1}`
+                names.set(name, `${quoteSheetName(wb.sheetName(activeId) ?? '')}!${abs(range.r1, range.c1)}${range.r1 === range.r2 && range.c1 === range.c2 ? '' : `:${abs(range.r2, range.c2)}`}`, activeId)
+                grid.current?.focus()
+                return true
+              }
+              const m = /^(?:(.+)!)?([^!]+)$/.exec(known.formula)
+              const target = m ? parseA1Range(m[2]!.replace(/\$/g, '')) : null
+              if (!m || !target) return false
+              const sheet = m[1] === undefined ? activeId : wb.sheetIdByName(m[1].replace(/^'|'$/g, '').replace(/''/g, "'"))
+              if (sheet === undefined) return false
+              if (sheet !== activeId) {
+                setSheetId(sheet)
+                setSelections((all) => ({ ...all, [sheet]: { active: { row: target.r1, col: target.c1 }, anchor: { row: target.r1, col: target.c1 }, focus: { row: target.r2, col: target.c2 } } }))
+                return true
+              }
+              r = target
+            }
             if (!readOnly) wb.ensureSize(activeId, r.r2 + 1, r.c2 + 1)
             setSelection({ active: { row: r.r1, col: r.c1 }, anchor: { row: r.r1, col: r.c1 }, focus: { row: r.r2, col: r.c2 } })
             grid.current?.reveal(r.r1, r.c1)

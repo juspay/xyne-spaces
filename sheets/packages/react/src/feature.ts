@@ -18,6 +18,8 @@ export interface FeatureContext {
   select(selection: Selection): void
   showSheet(sheetId: string): void
   focusGrid(): void
+  /** Scroll a cell of the current sheet into view. */
+  reveal(row: number, col: number): void
   /** Show (or with null, dismiss) an error banner. */
   report(message: string | null): void
   /**

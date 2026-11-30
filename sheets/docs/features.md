@@ -83,7 +83,7 @@ Three things to decide before building it:
 | Clear contents | Built | |
 | Paste special (values only, format only, transpose) | Fits | commands over `Clipboard` |
 | Format painter | Fits | |
-| Find and replace | Fits | `panel` + `paint` |
+| Find and replace: match case, whole cell, inside formulas | Built | shell feature; matches are tinted on the grid |
 | Smart fill, autocomplete from the column | Fits | |
 | Drag to reorder rows or columns | Breaks | #4 |
 | Rich text within a cell | Breaks | #5 |
@@ -105,9 +105,9 @@ Three things to decide before building it:
 | Merge cells | Built | |
 | Column width, row height | Built | |
 | Clear formatting | Built | |
-| Borders | Partly | stored, imported and drawn; no toolbar control |
-| Font size and family | Partly | stored and drawn; no control |
-| Vertical alignment | Partly | stored; no control |
+| Borders: all, outer, inner, one side, none | Built | |
+| Font size | Built | font family is stored and drawn but has no control |
+| Vertical alignment | Built | |
 | Custom number format editor | Partly | codes work; no editor |
 | Text rotation, indent | Fits | new style attributes in `core` and the renderer |
 | Alternating colours | Fits | `Formatting.decorate` |
@@ -124,7 +124,7 @@ Three things to decide before building it:
 | Incremental recalculation, cycle detection | Built | |
 | `NOW`, `TODAY`, `RAND` | Partly | work, but differ between people: #7 |
 | The other 400 or so functions that return one value | Fits | written twice, once per engine |
-| Named ranges | Partly | module built; no UI |
+| Named ranges | Built | typed into the name box: a new name names the selection, a known one jumps to it |
 | Named functions | Fits | on top of names |
 | Array formulas and spilling functions | Breaks | #1 |
 | `INDIRECT`, `OFFSET` | Breaks | dependencies known only at run time; with #1 |
@@ -150,7 +150,8 @@ Three things to decide before building it:
 | Group rows and columns (outline) | Bends | same seam as filters |
 | Data validation: conditions, reject or warn | Built | `validation/` slice. A guard cannot stop a remote edit, so cells that break their rule are marked |
 | Protected ranges and sheets | Breaks | #3. A warning-only version fits |
-| Remove duplicates, trim whitespace, split text to columns, randomise range | Fits | commands |
+| Remove duplicate rows, trim whitespace | Built | context menu |
+| Split text to columns, randomise range | Fits | commands |
 | Column statistics | Fits | `panel` |
 | Charts: column, bar, line, area, pie, scatter; stacked; drag and resize | Built | `charts/` slice. Not written to `.xlsx` yet |
 | Sparklines (`SPARKLINE`) | Bends | a function whose result is drawn; `paint` plus an engine value |

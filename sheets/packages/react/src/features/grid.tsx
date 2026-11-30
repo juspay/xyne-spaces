@@ -114,3 +114,30 @@ export const mergeFeature: UiFeature = {
     )
   },
 }
+
+/** Tidy data: drop repeated rows, strip stray spaces. */
+export const cleanupFeature: UiFeature = {
+  id: 'cleanup',
+  menu({ wb, sheetId, range, readOnly, report }) {
+    if (readOnly) return []
+    const clip = wb.use(Clipboard)
+    const used = wb.usedRange(sheetId)
+    const target = { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
+    return [
+      {
+        label: 'Remove duplicate rows',
+        run: () => {
+          const n = clip.removeDuplicates(sheetId, target)
+          report(n === 0 ? 'No duplicate rows in the selection.' : `Removed ${n} duplicate ${n === 1 ? 'row' : 'rows'}.`)
+        },
+      },
+      {
+        label: 'Trim whitespace',
+        run: () => {
+          const n = clip.trimWhitespace(sheetId, target)
+          report(n === 0 ? 'No extra spaces in the selection.' : `Trimmed ${n} ${n === 1 ? 'cell' : 'cells'}.`)
+        },
+      },
+    ]
+  },
+}

@@ -1,5 +1,5 @@
 import type { CellStyle } from '@ysheet/core'
-import { Formatting, type StylePatch } from '@ysheet/model'
+import { Formatting, type BorderChoice, type StylePatch } from '@ysheet/model'
 import type { FeatureContext, UiFeature } from '../feature'
 
 const NUMBER_FORMATS: [label: string, code: string][] = [
@@ -12,6 +12,18 @@ const NUMBER_FORMATS: [label: string, code: string][] = [
   ['Date time', 'yyyy-mm-dd hh:mm'],
   ['Time', 'hh:mm:ss'],
   ['Plain text', '@'],
+]
+
+const FONT_SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 36]
+const BORDERS: [BorderChoice, string][] = [
+  ['all', 'All borders'],
+  ['outer', 'Outer borders'],
+  ['inner', 'Inner borders'],
+  ['top', 'Top border'],
+  ['bottom', 'Bottom border'],
+  ['left', 'Left border'],
+  ['right', 'Right border'],
+  ['none', 'No borders'],
 ]
 
 type Toggle = 'bold' | 'italic' | 'underline' | 'strike' | 'wrap'
@@ -45,6 +57,13 @@ export const formattingFeature: UiFeature = {
           ))}
           {!known && <option value="__custom">{activeFmt}</option>}
         </select>
+        <select aria-label="Font size" title="Font size" disabled={off} value={style.fontSize ?? 10} onChange={(e) => apply({ fontSize: +e.target.value === 10 ? null : +e.target.value })}>
+          {(FONT_SIZES.includes(style.fontSize ?? 10) ? FONT_SIZES : [...FONT_SIZES, style.fontSize!].sort((a, b) => a - b)).map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
         <span className="ys-sep" />
         <button title="Bold (Ctrl+B)" aria-label="Bold" aria-pressed={!!style.bold} disabled={off} onClick={() => toggle('bold')} style={{ fontWeight: 700 }}>
           B
@@ -75,9 +94,30 @@ export const formattingFeature: UiFeature = {
             <AlignIcon align={a} />
           </button>
         ))}
+        {(['top', 'middle', 'bottom'] as const).map((a) => (
+          <button key={a} title={`Align ${a}`} aria-label={`Align ${a}`} aria-pressed={style.valign === a} disabled={off} onClick={() => apply({ valign: style.valign === a ? null : a })}>
+            <VAlignIcon align={a} />
+          </button>
+        ))}
         <button title="Wrap text" aria-label="Wrap text" aria-pressed={!!style.wrap} disabled={off} onClick={() => toggle('wrap')}>
           ↵
         </button>
+        <select
+          aria-label="Borders"
+          title="Borders"
+          disabled={off}
+          value=""
+          onChange={(e) => {
+            if (e.target.value) (fmt.setBorders(ctx.sheetId, ctx.range, e.target.value as BorderChoice), ctx.focusGrid())
+          }}
+        >
+          <option value="">Borders</option>
+          {BORDERS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
       </>
     )
   },
@@ -97,6 +137,16 @@ function AlignIcon({ align }: { align: 'left' | 'center' | 'right' }) {
       {widths.map((w, i) => (
         <rect key={i} x={align === 'left' ? 1 : align === 'right' ? 13 - w : (14 - w) / 2} y={2 + i * 3} width={w} height={1.4} fill="currentColor" />
       ))}
+    </svg>
+  )
+}
+
+function VAlignIcon({ align }: { align: 'top' | 'middle' | 'bottom' }) {
+  const y = align === 'top' ? 3 : align === 'middle' ? 6 : 9
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path d={align === 'top' ? 'M2 2h12' : align === 'bottom' ? 'M2 14h12' : 'M2 8h2M12 8h2'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="5" y={y} width="6" height="4" rx="1" fill="currentColor" />
     </svg>
   )
 }
