@@ -83,8 +83,12 @@ export const AppPickerDialog = ({
 
   const apps = useMemo((): ArtifactAppSummary[] => {
     // "workspace" can include my own published apps; keep each app once.
+    const mineApps = mine.data?.apps ?? [];
+    const workspaceApps = workspace.data?.apps ?? [];
+    const ordered =
+      surface === 'channel' ? [...workspaceApps, ...mineApps] : [...mineApps, ...workspaceApps];
     const byId = new Map<string, ArtifactAppSummary>();
-    for (const app of [...(mine.data?.apps ?? []), ...(workspace.data?.apps ?? [])]) {
+    for (const app of ordered) {
       if (!byId.has(app.id)) byId.set(app.id, app);
     }
     const q = query.trim().toLowerCase();

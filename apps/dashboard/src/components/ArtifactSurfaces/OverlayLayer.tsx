@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ReactArtifactView } from '../AIScreen/ReactArtifact';
 import type { XyneAppContext } from '../AIScreen/ReactArtifact';
-import { reportSurfaceFailure, reportSurfaceReady } from './surfacesStore';
+import { reportSurfaceFailure, reportSurfaceReady, turnOffOverlayFor } from './surfacesStore';
 import { useSurfaceApp } from './useSurfaceApp';
 import { useDeclaredSurface } from './useDeclaredSurface';
 
@@ -30,12 +30,15 @@ const RETRY_DELAY_MS = 3000;
  */
 export const OverlayLayer = ({ appId }: { appId: string }): ReactElement | null => {
   const { workspaceId } = useParams<{ workspaceId: string }>();
-  const { app, artifact, isError } = useSurfaceApp(appId);
+  const { app, artifact, isGone, transientErrors, refetch } = useSurfaceApp(appId);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const retryTimer = useRef<number | null>(null);
   const title = app?.title ?? 'This overlay';
   const allowed = useDeclaredSurface(appId, 'overlay', artifact, title);
+
+  const transientErrorsRef = useRef(transientErrors);
+  transientErrorsRef.current = transientErrors;
 
   const fail = useCallback((): void => {
     setFailed(true);
@@ -48,18 +51,30 @@ export const OverlayLayer = ({ appId }: { appId: string }): ReactElement | null 
     }
     if (retryTimer.current) window.clearTimeout(retryTimer.current);
     retryTimer.current = window.setTimeout(() => {
+      if (transientErrorsRef.current > 0) refetch();
       setFailed(false);
       setAttempt(n => n + 1);
     }, RETRY_DELAY_MS);
-  }, [appId, title]);
+  }, [appId, title, refetch]);
 
-  // No access, archived or deleted: a failure like any other, so it is retried
-  // and then switched off rather than left silently doing nothing.
+  // No access, archived, deleted or no build: retrying will not bring it back,
+  // so switch it off now rather than leave it on and showing nothing.
   useEffect(() => {
-    if (isError) fail();
-    // Only on the transition into an error; `fail` changes with the title.
+    if (!isGone) return;
+    turnOffOverlayFor(appId);
+    toast.error(`${title} was turned off`, {
+      description: 'It was archived or deleted, or you no longer have access to it.',
+    });
+    // Once per transition into "gone"; the title is for the message only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isError]);
+  }, [isGone, appId]);
+
+  // A lookup that failed and may pass (network, server error): a failure like
+  // any other, retried and then switched off. Counted per failed lookup.
+  useEffect(() => {
+    if (transientErrors > 0) fail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transientErrors]);
 
   useEffect(
     () => (): void => {

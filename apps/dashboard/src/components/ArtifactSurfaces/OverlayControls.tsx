@@ -84,9 +84,6 @@ export const OverlayConfirm = ({ appId }: { appId: string }): ReactElement => {
         type='button'
         onClick={keepOverlay}
         className='rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90'
-        // The safe choice is the default only by timeout; Keep is the action.
-        // eslint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus
         data-track-category={TRACK}
         data-track-name='KeepOverlay'
       >

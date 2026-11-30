@@ -49,6 +49,7 @@ import { AppLoaderMark } from '../../AppLoader/AppLoaderMark';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { UnmountWhenCovered } from '../../../hooks/usePageCoverage';
 import { TOP_BAR_HEIGHT_CLASS } from '../../AppNavigator/topBarHeight';
+import { declaredSurfaces } from '../../ArtifactApp/appSurfaces';
 // Forces Sandpack's own auto-height wrapper elements to fill the frame; see the
 // file header for why `--sp-layout-height` alone is not enough.
 import './sandpackOverrides.css';
@@ -133,6 +134,7 @@ const ArtifactSandpack = memo(
     pushContextRef,
     surfaceMode,
     healthRef,
+    isOverlayApp,
   }: {
     payload: ReactArtifactPayload;
     theme: 'light' | 'dark';
@@ -158,6 +160,9 @@ const ArtifactSandpack = memo(
     surfaceMode?: 'overlay' | 'widget';
     /** Stable ref, for the same reason as `contextRef`. */
     healthRef: MutableRefObject<((state: ArtifactSurfaceHealthState) => void) | null>;
+    /** The build declares `overlay`: only such an app may ask to be previewed
+     *  as the overlay. A plain boolean, so the memo still holds. */
+    isOverlayApp: boolean;
   }): ReactElement => {
     const previewRef = useRef<PreviewClientRef | null>(null);
 
@@ -197,7 +202,12 @@ const ArtifactSandpack = memo(
 
     // Widget size, navigation, the app's own overlay, the pointer for an
     // overlay, and messages between running copies of the same app.
-    useArtifactSurfaceBridge({ previewRef, contextRef, ...(appId ? { appId } : {}) });
+    useArtifactSurfaceBridge({
+      previewRef,
+      contextRef,
+      isOverlayApp,
+      ...(appId ? { appId } : {}),
+    });
 
     const files = useMemo(() => toSandpackFiles(payload), [payload]);
     const customSetup = useMemo(
@@ -296,6 +306,7 @@ export const ReactArtifactView = ({
   }, [contextKey]);
   // Read through a ref so the memoized sandbox never sees a changing prop.
   const healthRef = useRef<((state: ArtifactSurfaceHealthState) => void) | null>(null);
+  const isOverlayApp = declaredSurfaces(artifact.manifest).includes('overlay');
   useEffect(() => {
     healthRef.current = onSurfaceHealth ?? null;
   }, [onSurfaceHealth]);
@@ -381,6 +392,7 @@ export const ReactArtifactView = ({
           currentUserId={auth.userID ?? ''}
           surfaceMode={surfaceMode}
           healthRef={healthRef}
+          isOverlayApp={isOverlayApp}
           {...(artifact.savedAppId ? { appId: artifact.savedAppId } : {})}
         />
       </div>
@@ -591,6 +603,7 @@ export const ReactArtifactView = ({
             pushContextRef={pushContextRef}
             fill={fill}
             healthRef={healthRef}
+            isOverlayApp={isOverlayApp}
             canWrite
             canInvokeAgents
             currentUserId={auth.userID ?? ''}

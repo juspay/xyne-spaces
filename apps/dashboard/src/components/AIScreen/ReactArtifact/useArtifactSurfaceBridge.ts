@@ -22,6 +22,8 @@ interface BridgeArgs {
   /** Read at the moment a message arrives: the surface decides what is allowed. */
   contextRef: MutableRefObject<XyneAppContext | null>;
   appId?: string;
+  /** The build declares `overlay` (xyne.json `surfaces`). */
+  isOverlayApp: boolean;
 }
 
 /**
@@ -30,11 +32,17 @@ interface BridgeArgs {
  * overlay, and messages to its other running copies.
  *
  * Each request is checked against where the app is running and which app it
- * is. A widget can only resize itself; an app can only switch its own overlay;
- * navigation takes ids, never URLs. None of it grants data access — every call
+ * is. A widget can only resize itself; an app can only switch its own overlay,
+ * and only an overlay app on its own Agent Hub page can start one (anywhere
+ * else it could pop the Keep prompt unasked); navigation takes ids, never URLs. None of it grants data access — every call
  * the app makes is still authorized as the viewer.
  */
-export function useArtifactSurfaceBridge({ previewRef, contextRef, appId }: BridgeArgs): void {
+export function useArtifactSurfaceBridge({
+  previewRef,
+  contextRef,
+  appId,
+  isOverlayApp,
+}: BridgeArgs): void {
   useEffect(() => {
     const appWindow = (): Window | null =>
       previewRef.current?.getClient()?.iframe?.contentWindow ?? null;
@@ -93,8 +101,8 @@ export function useArtifactSurfaceBridge({ previewRef, contextRef, appId }: Brid
         case 'overlay-set':
           // An unsaved artifact has no id to run as an overlay.
           if (!appId) return;
-          if (message.enabled) previewOverlay(appId);
-          else turnOffOverlayFor(appId);
+          if (!message.enabled) turnOffOverlayFor(appId);
+          else if (surface === 'library' && isOverlayApp) previewOverlay(appId);
           return;
         case 'pointer-subscribe':
           followPointer(surface === 'overlay' && message.enabled === true);
@@ -114,5 +122,5 @@ export function useArtifactSurfaceBridge({ previewRef, contextRef, appId }: Brid
       if (pointerFrame) cancelAnimationFrame(pointerFrame);
       unregister?.();
     };
-  }, [previewRef, contextRef, appId]);
+  }, [previewRef, contextRef, appId, isOverlayApp]);
 }

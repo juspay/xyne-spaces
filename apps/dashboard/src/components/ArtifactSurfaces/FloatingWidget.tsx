@@ -77,7 +77,7 @@ export const FloatingWidget = ({
   layout: WidgetLayout;
 }): ReactElement => {
   const { workspaceId } = useParams<{ workspaceId: string }>();
-  const { app, artifact, isLoading, isError } = useSurfaceApp(appId);
+  const { app, artifact, isLoading, isGone, transientErrors, refetch } = useSurfaceApp(appId);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [drag, setDrag] = useState<{ left: number; top: number } | null>(null);
@@ -108,11 +108,24 @@ export const FloatingWidget = ({
     }
   }, [appId, title]);
 
+  // No access, archived, deleted or no build: retrying will not bring it back,
+  // so switch it off now rather than leave it on and showing nothing.
   useEffect(() => {
-    if (isError) fail();
-    // Only on the transition into an error; `fail` changes with the title.
+    if (!isGone) return;
+    removeWidget(appId);
+    toast.error(`${title} was removed from your widgets`, {
+      description: 'It was archived or deleted, or you no longer have access to it.',
+    });
+    // Once per transition into "gone"; the title is for the message only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isError]);
+  }, [isGone, appId]);
+
+  // A lookup that failed and may pass (network, server error): a failure like
+  // any other, retried and then switched off. Counted per failed lookup.
+  useEffect(() => {
+    if (transientErrors > 0) fail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transientErrors]);
 
   const onHealth = useCallback(
     (state: 'ready' | 'failed'): void => {
@@ -134,6 +147,7 @@ export const FloatingWidget = ({
   );
 
   const retry = (): void => {
+    if (transientErrors > 0) refetch();
     setFailed(false);
     setAttempt(n => n + 1);
   };
