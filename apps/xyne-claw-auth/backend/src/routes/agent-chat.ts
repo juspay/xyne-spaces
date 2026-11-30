@@ -1,3 +1,36 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * This file is the Claw chat surface — the HTTP routes behind the chat window
+ * in the Claw UI. One agent, one conversation, one turn at a time.
+ *
+ * The routes that matter :
+ *
+ * POST /:slug/chat                  -> send a message, stream the reply back
+ * POST /:slug/chat/cancel           -> stop a run that is still going
+ * POST /:slug/chat/approve-action   -> say yes/no to a write the agent wants to do
+ * POST /:slug/chat/attachments/...  -> upload files for a turn
+ * GET  /:slug/chat/:convId/messages -> read the transcript back
+ *
+ * How a turn actually works : the reply is NOT a JSON response. The route
+ * opens an SSE stream (`res.writeHead` with text/event-stream) and keeps
+ * writing to it while the run produces output. So the HTTP status is decided
+ * EARLY — once the stream is open we can no longer answer 400/403, we can only
+ * fail mid-stream. That is why every validation and permission check in the
+ * chat route happens before the stream opens.
+ *
+ * Where runs go : either to the shared run layer (the normal server path) or
+ * to a local-harness device — the user's own machine running the agent. The
+ * harness choice is made per turn, and several guards here exist only to keep
+ * a turn OFF the harness when the harness cannot carry what the turn needs.
+ *
+ * Identity : handlers never read a user id out of the request body. The id
+ * comes from the credential, via `chatUserId()` below. The one exception is a
+ * verified service-to-service caller, and that exception is spelled out there.
+ *
+ */
+
 import { s2sKeyMatches } from "../middleware/require-auth.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
@@ -220,14 +253,56 @@ function extractSlideJsonByFilename(toolInvocations: unknown): Map<string, unkno
 const router = Router();
 const internalRouter = Router();
 
+/**
+ * Who is making this request?
+ *
+ * Normally the answer is already on the request: requireAuth put the verified
+ * id in `x-user-id`, and `getRequesterId` reads it. That is the only answer a
+ * browser caller can ever get.
+ *
+ * The body fallback below exists for ONE case — an internal service calling
+ * us and saying "I am acting for this user". That claim is only believable if
+ * the caller also proves it holds the shared S2S key, so the key check gates
+ * it. Without that gate anyone could put `userId` in the JSON and become that
+ * person, which is what this guard was added to stop.
+ *
+ * Returns undefined when we cannot say who the caller is; every caller of this
+ * function turns that into a 400/401 rather than guessing.
+ */
 function chatUserId(req: Request): string | undefined {
   const verified = getRequesterId(req);
   if (verified) return verified;
+  // No verified identity. A body-supplied id is only acceptable from a caller
+  // that proves it is an internal service.
   if (!s2sKeyMatches(req.headers["x-s2s-key"])) return undefined;
   const bodyUserId = (req.body as { userId?: unknown } | undefined)?.userId;
   return typeof bodyUserId === "string" && bodyUserId ? bodyUserId : undefined;
 }
 
+/**
+ * May this caller post into the conversation they named?
+ *
+ * The client picks its own `conversationId`, so without this check anyone
+ * could type someone else's id and join their thread — and Claw sessions are
+ * keyed by conversation, so that reaches the other person's session and tool
+ * results, not just their text.
+ *
+ * The rule has three outcomes, and the middle one is the subtle part :
+ *
+ *   no messages yet  -> allowed. A brand-new conversation looks exactly like
+ *                       this, and clients are allowed to choose the id of a
+ *                       conversation they are starting.
+ *   messages, yours  -> allowed.
+ *   messages, theirs -> denied.
+ *
+ * "Yours" is checked against the caller's alias set, not a single id, because
+ * one person can be two ids here (their canonical Claw id and their
+ * workspace-scoped Spaces id) and rows may be stored under either.
+ *
+ * Known gap this accepts: someone could write rows under an id a victim later
+ * chooses. Closing that needs server-minted ids, which would break clients
+ * that pick their own today.
+ */
 async function conversationAccessDenied(
   conversationId: string | undefined,
   requesterIds: string[],
@@ -1448,6 +1523,12 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       res.status(403).json({ success: false, error: `agent "${slug}" is restricted — you don't have access to it` });
       return;
     }
+    // Conversation access, checked AFTER the agent check above and BEFORE the
+    // stream opens. After, so someone who cannot use this agent cannot use the
+    // error to learn whether a conversation id exists; before, because once
+    // the SSE stream is open we can no longer answer 403.
+    // The id set is the caller's aliases, not just `userId` — see
+    // conversationAccessDenied.
     if (await conversationAccessDenied(existingConvId, [...new Set([userId, ...getRequesterAliases(req)].filter(Boolean))])) {
       log.warn(`[agent-chat/chat] conversation access denied slug=${slug} userId=${userId} conversationId=${existingConvId}`);
       res.status(403).json({ success: false, error: "You don't have access to this conversation" });
