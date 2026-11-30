@@ -1,6 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 import { Ticket } from '@prisma/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
+import { ContractError } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { TicketRepository, emitTicketCreated } from '../database/repositories/ticketRepository';
 import { ConversationRepository } from '../database/repositories/conversationRepository';
@@ -385,15 +387,25 @@ export class TicketController {
 
   getBoardTicketFields = async (req: Request, res: Response): Promise<void> => {
     try {
-      const boardId = String(req.query.boardId ?? '').trim();
-      if (!boardId) {
-        res.status(400).json({ error: 'boardId is required' });
+      res.status(200).json(await this.boardTicketFields(req.user, String(req.query.boardId ?? '')));
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
         return;
       }
-      if (!req.user?.id) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
+      throw error;
+    }
+  };
+
+  /**
+   * A board's ticket form fields (GET /tickets/board-fields, and the typed
+   * GET /tickets/claw/board-fields). Refusals are thrown ContractErrors.
+   */
+  async boardTicketFields(user: AuthenticatedUser | undefined, rawBoardId: string) {
+    try {
+      const boardId = rawBoardId.trim();
+      if (!boardId) throw new ContractError(400, { error: 'boardId is required' });
+      if (!user?.id) throw new ContractError(401, { error: 'User not authenticated' });
 
       // Workspace-scoped by the tenant ACL extension, so a board in another
       // workspace reads as missing rather than leaking its form.
@@ -401,16 +413,10 @@ export class TicketController {
         where: { id: boardId },
         select: { id: true, name: true },
       });
-      if (!board) {
-        res.status(404).json({ error: 'Board not found' });
-        return;
-      }
+      if (!board) throw new ContractError(404, { error: 'Board not found' });
 
       const formId = await resolveBoardTicketFormId(db, boardId);
-      if (!formId) {
-        res.status(200).json({ boardId, boardName: board.name, formId: null, fields: [] });
-        return;
-      }
+      if (!formId) return { boardId, boardName: board.name, formId: null, fields: [] };
 
       const definitions = await resolveFormFieldDefinitionsForForm(db, formId);
       const fields = definitions.map(field => {
@@ -428,15 +434,16 @@ export class TicketController {
         };
       });
 
-      res.status(200).json({ boardId, boardName: board.name, formId, fields });
+      return { boardId, boardName: board.name, formId, fields };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[TicketController] Failed to fetch board ticket fields', {
-        boardId: req.query.boardId,
+        boardId: rawBoardId,
         error: error instanceof Error ? error.message : String(error),
       });
-      res.status(500).json({ error: 'Failed to fetch board ticket fields' });
+      throw new ContractError(500, { error: 'Failed to fetch board ticket fields' });
     }
-  };
+  }
 
   createTicket = async (req: Request, res: Response): Promise<void> => {
     try {
@@ -1865,48 +1872,53 @@ export class TicketController {
    * - Otherwise falls back to the conversation's initialMessageId.
    */
   addAttachmentsFromConversation = async (req: Request, res: Response): Promise<void> => {
+    const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
+    if (!bodyResult.success) {
+      res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
+      return;
+    }
     try {
-      const { ticketId } = req.params;
-
-      const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
-      if (!bodyResult.success) {
-        res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
+      res.json(await this.transferConversationAttachments(req.user, req.params.ticketId, bodyResult.data));
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
         return;
       }
-      const { sourceConversationId, sourceMessageId } = bodyResult.data;
+      throw error;
+    }
+  };
 
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
+  /**
+   * The transfer itself, with the checked body (addAttachmentsFromConversation, and the typed
+   * POST /tickets/claw/:ticketId/attachments/from-conversation). Refusals are thrown ContractErrors.
+   */
+  async transferConversationAttachments(
+    user: AuthenticatedUser | undefined,
+    ticketId: string,
+    body: { sourceConversationId: string; sourceMessageId?: string },
+  ): Promise<{ count: number }> {
+    try {
+      const { sourceConversationId, sourceMessageId } = body;
+
+      const userId = user?.id;
+      if (!user || !userId) throw new ContractError(401, { error: 'User not authenticated' });
 
       // Validate ticket exists and enforce workspace-scoped ACL
       const ticket = await this.ticketRepository.getTicketById(ticketId);
-      if (!ticket) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
-      }
-      if (ticket.workspaceId !== req.user!.workspaceId) {
-        res.status(403).json({ error: 'Access denied' });
-        return;
-      }
+      if (!ticket) throw new ContractError(404, { error: 'Ticket not found' });
+      if (ticket.workspaceId !== user.workspaceId) throw new ContractError(403, { error: 'Access denied' });
 
       // Validate the source conversation exists AND belongs to the caller's workspace.
       const conversation = await this.conversationRepository.findByIdAndWorkspace(
         sourceConversationId,
-        req.user!.workspaceId,
+        user.workspaceId,
       );
-      if (!conversation) {
-        res.status(400).json({ error: 'Source conversation not found' });
-        return;
-      }
+      if (!conversation) throw new ContractError(400, { error: 'Source conversation not found' });
 
       // Enforce access to the source conversation's channel (PRIVATE = participant only).
       const sourceChannel = await this.channelRepository.findById(conversation.channelId);
-      if (!sourceChannel || sourceChannel.workspaceId !== req.user!.workspaceId) {
-        res.status(400).json({ error: 'Source conversation not found' });
-        return;
+      if (!sourceChannel || sourceChannel.workspaceId !== user.workspaceId) {
+        throw new ContractError(400, { error: 'Source conversation not found' });
       }
       if (sourceChannel.visibility === 'PRIVATE') {
         const isParticipant = await this.channelParticipantRepository.isParticipant(
@@ -1914,11 +1926,10 @@ export class TicketController {
           userId,
         );
         if (!isParticipant) {
-          res.status(403).json({
+          throw new ContractError(403, {
             error: 'Access denied - you do not have permission to access this conversation',
             code: 'NOT_CONVERSATION_PARTICIPANT',
           });
-          return;
         }
       }
 
@@ -1926,24 +1937,17 @@ export class TicketController {
       // - If caller specifies sourceMessageId (e.g. the exact triggering message), prefer that.
       // - Otherwise fall back to the conversation's initialMessageId.
       const messageId = sourceMessageId ?? conversation.initialMessageId;
-      if (!messageId) {
-        res.json({ count: 0 });
-        return;
-      }
+      if (!messageId) return { count: 0 };
 
       if (sourceMessageId) {
         const sourceMessage = await this.messageRepository.findById(sourceMessageId);
         if (!sourceMessage || sourceMessage.conversationId !== sourceConversationId) {
-          res.status(403).json({ error: 'Access denied - message does not belong to the source conversation' });
-          return;
+          throw new ContractError(403, { error: 'Access denied - message does not belong to the source conversation' });
         }
       }
 
       const attachments = await this.messageAttachmentRepository.findByMessageId(messageId);
-      if (attachments.length === 0) {
-        res.json({ count: 0 });
-        return;
-      }
+      if (attachments.length === 0) return { count: 0 };
 
       const attachmentIds = attachments.map((a) => a.id);
       await this.messageAttachmentRepository.updateManyEntityTypeAndId(
@@ -1962,12 +1966,13 @@ export class TicketController {
       });
 
       logger.info(`[TicketController] Transferred ${attachments.length} attachment(s) from message ${messageId} to ticket ${ticketId}`);
-      res.json({ count: attachments.length });
+      return { count: attachments.length };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] addAttachmentsFromConversation error:', err);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  }
   mergeTicket = async (req: Request, res: Response): Promise<void> => {
     try {
       const { ticketId } = req.params;

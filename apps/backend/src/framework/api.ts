@@ -1,6 +1,7 @@
 import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
+import jwt from 'jsonwebtoken';
 import type { z } from 'zod';
 import {
   deriveFactsFromPlaintext,
@@ -30,6 +31,7 @@ import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
+import { validateClawS2SKey } from '@/middleware/validateS2SKey';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { ROUTER_OPTIONS, registerContract } from './contractGate';
@@ -123,16 +125,44 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  * - `slack-app`: the same bot token, for the Slack-compatible API (/apps/slack/...):
  *   slackAuthenticateApp, which also answers every error the Slack way (HTTP 200,
  *   `{ ok: false, error }`), as Slack SDKs expect.
+ * - `user-or-app`: a bot token as `app` logs in, else a session (the Claw mounts, which the
+ *   Claw MCP calls as the app or as the user; authenticateUserOrApp on the untyped routes).
+ * - `claw-s2s`: the Claw services' S2S key (validateClawS2SKey); no user.
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
 export type RouteAuth = SharedRouteAuth;
 
+/**
+ * `user-or-app`: a Bearer token with an `appId` claim (read unverified, only to choose) logs in
+ * through authenticateApp, which verifies it; anything else through the session login.
+ */
+const userOrApp: RequestHandler = (req, res, next) => {
+  const header = req.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.substring(7).trim() : '';
+  let decoded: unknown = null;
+  try {
+    decoded = token ? jwt.decode(token) : null;
+  } catch {
+    // Not a JWT: the session login answers it.
+  }
+  if (decoded && typeof decoded === 'object' && 'appId' in decoded) {
+    void authenticateApp(req, res, next);
+    return;
+  }
+  void authMiddleware.authenticate(req, res, next);
+};
+
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
+  'user-or-app': [userOrApp],
+  'claw-s2s': [validateClawS2SKey as RequestHandler],
   public: [] };
+
+/** A route's own answer to a request that breaks its contract, given the contract's issues. */
+export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
 
 /** The Xyne App behind an `app` route's bot token (authenticateApp). */
 export type AppCaller = {
@@ -286,7 +316,7 @@ export type ControllerOptions<C, A extends AccessChecks> = {
    * stays the actor (database/tenant/context.ts workspaceScopedRoute).
    */
   workspaceScoped?: boolean;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
 } & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
@@ -295,7 +325,7 @@ type RouteImpl = {
   workspaceScoped?: boolean;
   upload?: RequestHandler;
   checks?: AccessChecks;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
   encryption?: EncryptionImpl;
   run: ControllerFn<AnyRouteContract, AccessChecks>;
 };
@@ -336,8 +366,8 @@ function appCaller(req: Request): AppCaller | undefined {
 }
 
 /** The refusal of a request that breaks its contract: the route's own wire format, else the default. */
-function refusal(issues: z.core.$ZodIssue[], invalidRequest?: () => ContractError): ContractError {
-  if (invalidRequest) return invalidRequest();
+function refusal(issues: z.core.$ZodIssue[], invalidRequest?: InvalidRequest): ContractError {
+  if (invalidRequest) return invalidRequest(issues);
   // The shape the Xyne Apps controllers have always answered with.
   return new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', details: issues });
 }
@@ -348,7 +378,7 @@ type RequestParts = { params: unknown; query: unknown; body: unknown };
  * Params, query and body checked against the contract (the checked copies), or the refusal as a
  * ContractError. The one request check: the typed route's `validate` step and `callTyped` use it.
  */
-function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: () => ContractError): RequestParts {
+function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: InvalidRequest): RequestParts {
   const params = contract.params ? (contract.params as z.ZodType).safeParse(raw.params) : undefined;
   if (params && !params.success) throw refusal(params.error.issues, invalidRequest);
   const query = contract.query ? (contract.query as z.ZodType).safeParse(raw.query) : undefined;
@@ -405,7 +435,7 @@ function throughGate(contract: AnyRouteContract): RequestHandler {
 }
 
 /** Checks params, query and body against the contract; everything after gets the checked copies. */
-function validate(contract: AnyRouteContract, invalidRequest?: () => ContractError): RequestHandler {
+function validate(contract: AnyRouteContract, invalidRequest?: InvalidRequest): RequestHandler {
   return function validateMiddleware(req, res, next) {
     let parts: RequestParts;
     try {
@@ -830,7 +860,7 @@ export function controller(contract: AnyRouteContract, optionsOrFn: unknown, may
  */
 export type GroupDefaults = {
   checks?: AccessChecks;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
   /** Whether the group's routes are mounted at all, decided once at startup (see ControllerOptions.enabled). */
   enabled?: () => boolean;
   /** Every route in the group acts for the workspace (see ControllerOptions.workspaceScoped). */

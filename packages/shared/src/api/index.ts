@@ -68,6 +68,10 @@ import { mettle } from './mettle/index.js';
 import { linkPreview } from './link-preview/index.js';
 import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
+import { tickets } from './tickets/index.js';
+import { vespaSearch } from './vespa-search/index.js';
+import { sdlc } from './sdlc/index.js';
+import { internal } from './internal/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -145,6 +149,10 @@ export const api = route('', {
   linkPreview,
   searchMetrics,
   merchants,
+  tickets,
+  vespaSearch,
+  sdlc,
+  internal,
 });
 
 /**
@@ -217,7 +225,7 @@ export const auth = defineAuth(api, {
   userAssignmentState: 'session',
   userGroups: 'session',
   forms: 'session',
-  deskMetrics: 'session',
+  deskMetrics: { claw: 'user-or-app', aggregate: 'session' },
   users: 'session',
   userManagement: 'session',
   calendar: {
@@ -244,7 +252,7 @@ export const auth = defineAuth(api, {
   email: 'session',
   tags: 'session',
   automations: 'session',
-  dashboard: 'session',
+  dashboard: { claw: 'user-or-app', datasource: 'session', query: 'session', ai: 'session' },
   dashboards: 'session',
   csat: {
     form: 'public',
@@ -412,4 +420,8 @@ export const auth = defineAuth(api, {
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
+  tickets: { claw: 'user-or-app' },
+  vespaSearch: { claw: 'user-or-app' },
+  sdlc: { claw: 'session' },
+  internal: { claw: 'claw-s2s' },
 });

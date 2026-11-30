@@ -93,7 +93,6 @@ import emailRoutes from '@/routes/email';
 // import emailClassificationRoutes from '@/routes/emailClassification';
 // Disabled (LLM)
 // import priorityClassificationRoutes from '@/routes/priorityClassificationRoutes';
-import deskMetricsClawRoutes from '@/routes/deskMetricsClawRoutes';
 // Disabled (LLM)
 // import deskReportPanelRoutes from '@/routes/deskReportPanelRoutes';
 // import aiRetriggerRoutes from '@/routes/aiRetriggerRoutes';
@@ -175,7 +174,6 @@ import formFieldValuesRoutes from '@/routes/formFieldValues';
 import officeConversionRoutes from '@/routes/officeConversion';
 import sdlcRoutes from '@/routes/sdlc';
 import sdlcClawRoutes from '@/routes/sdlcClaw';
-import clawInternalRoutes from '@/routes/clawInternal';
 import sdlcVcsInternalRoutes from '@/routes/sdlcVcsInternal';
 import sdlcAgentInternalRoutes from '@/routes/sdlcAgentInternal';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
@@ -290,7 +288,6 @@ export class App {
     // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/priority-classification', authMiddleware.authenticate, priorityClassificationRoutes);
-    this.app.use('/api/desk-metrics/claw', authenticateUserOrApp, deskMetricsClawRoutes);
     // Disabled (LLM)
     // this.app.use('/api/desk-report', authMiddleware.authenticate, deskReportPanelRoutes);
     // this.app.use('/api/channels/:channelId/ai-retrigger', authMiddleware.authenticate, aiRetriggerRoutes);
@@ -596,8 +593,6 @@ export class App {
         res.status(500).json({ error: 'Internal error' });
       }
     });
-    // Only the Claw services (XYNE_CLAW_S2S_KEY).
-    this.app.use('/api/internal/claw', clawInternalRoutes);
     this.app.post(
       '/api/internal/automations/claw-callback/:executionId/:stepName',
       validateS2SKey,

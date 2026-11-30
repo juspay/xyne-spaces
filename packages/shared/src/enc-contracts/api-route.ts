@@ -370,8 +370,11 @@ export function route<const Pre extends string, const T extends RouteEntries>(
 
 // ─── The login each route needs (the API's auth map) ────────────────────────────
 
-/** The login a route needs: a session, a Xyne App's bot token, a Slack-compatible bot token, or none. */
-export type RouteAuth = 'session' | 'app' | 'slack-app' | 'public';
+/**
+ * The login a route needs: a session, a Xyne App's bot token, a Slack-compatible bot token, a
+ * session or a bot token (the Claw mounts), the Claw services' S2S key, or none.
+ */
+export type RouteAuth = 'session' | 'app' | 'slack-app' | 'user-or-app' | 'claw-s2s' | 'public';
 
 /**
  * One login per route of `T`, in the shape of the API tree: a route's own login, or one login for
