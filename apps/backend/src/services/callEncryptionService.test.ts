@@ -70,18 +70,21 @@ describe('callEncryptionService key ring', () => {
     const headless = (clientSupportsEncryption?: boolean) =>
       callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never, ...(clientSupportsEncryption !== undefined && { clientSupportsEncryption }) });
     try {
-      // No recording template: an encrypted HEADLESS call could not be recorded.
-      expect(headless(true)).toBeUndefined();
       callRecording.templateUrl = 'https://dashboard.example/recording/template.html';
+      callRecording.segmentEncryption = true;
+      // Keys the backend derives are never handed to the recording template.
+      expect(headless(true)).toBeUndefined();
+      livekit.e2eeKeySource = 'encryption-service';
       expect(headless(true)).toEqual({ enabled: true });
       // Older recorders publish plaintext: they keep unencrypted recordings.
       expect(headless(false)).toBeUndefined();
       expect(headless()).toBeUndefined();
-      // A key held by the encryption service reaches the template only through the Xyne egress.
-      livekit.e2eeKeySource = 'encryption-service';
+      // Without the template or the Xyne egress it could not be recorded.
+      callRecording.segmentEncryption = false;
       expect(headless(true)).toBeUndefined();
       callRecording.segmentEncryption = true;
-      expect(headless(true)).toEqual({ enabled: true });
+      callRecording.templateUrl = '';
+      expect(headless(true)).toBeUndefined();
     } finally {
       callRecording.templateUrl = '';
       callRecording.segmentEncryption = false;
@@ -148,17 +151,17 @@ describe('callEncryptionService with keys from the encryption service', () => {
     await expect(callEncryptionService.recordingClientCallKey(serviceKeyed, 4)).rejects.toThrow(/re-encrypted/);
   });
 
-  it('records a service-keyed call only with the template and the Xyne egress', () => {
+  it('records an encrypted call only when it is service-keyed, with the template and the Xyne egress', () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     const derived = row('ACTIVE', { enabled: true, keyVersion: 1 });
     try {
       expect(callEncryptionService.canRecordCall(row('ACTIVE'))).toBe(true);
-      expect(callEncryptionService.canRecordCall(derived)).toBe(false);
       callRecording.templateUrl = 'https://dashboard.example/recording/template.html';
-      expect(callEncryptionService.canRecordCall(derived)).toBe(true);
       expect(callEncryptionService.canRecordCall(serviceKeyed)).toBe(false);
       callRecording.segmentEncryption = true;
       expect(callEncryptionService.canRecordCall(serviceKeyed)).toBe(true);
+      // A key the backend derives is never handed to the recording template.
+      expect(callEncryptionService.canRecordCall(derived)).toBe(false);
     } finally {
       callRecording.templateUrl = '';
       callRecording.segmentEncryption = false;
@@ -202,22 +205,6 @@ describe('callEncryptionService with keys from the encryption service', () => {
   it('fails the join when the service cannot generate the key', async () => {
     generateKey.mockRejectedValue(new Error('unavailable'));
     await expect(callEncryptionService.credentialsForJoin(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, user)).rejects.toThrow('unavailable');
-  });
-});
-
-describe('callEncryptionService.recorderKey', () => {
-  it('gives the recorder the key every participant derives for an activated call', () => {
-    expect(callEncryptionService.recorderKey(row('ACTIVE', { enabled: true, keyVersion: 1 }))).toBe(keyAt(1));
-    expect(callEncryptionService.recorderKey(row('ENDED', { enabled: true, keyVersion: 2 }))).toBe(keyAt(2));
-    // Activated before versions existed: version 1, as for joins.
-    expect(callEncryptionService.recorderKey(row('ACTIVE', { enabled: true }))).toBe(keyAt(1));
-  });
-
-  it('has no key for an unencrypted call, one not activated yet, or one keyed by the encryption service', () => {
-    expect(callEncryptionService.recorderKey(row('ACTIVE'))).toBeNull();
-    expect(callEncryptionService.recorderKey(row('ACTIVE', { enabled: false, keyVersion: 1 }))).toBeNull();
-    expect(callEncryptionService.recorderKey(row('PENDING', { enabled: true }))).toBeNull();
-    expect(callEncryptionService.recorderKey(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }))).toBeNull();
   });
 });
 

@@ -4,11 +4,10 @@ import { recordingTemplateController } from '@/controllers/recordingTemplateCont
 const router = Router();
 
 /**
- * Routes for the page LiveKit egress opens to record an end-to-end encrypted call
- * (dashboard recording-template.html). Egress is not a signed-in user: the caller proves
- * itself with the LiveKit recorder token egress hands the page, verified in the controller.
+ * Routes the Xyne egress calls to record an end-to-end encrypted call. Egress is not a
+ * signed-in user: it proves itself with a LiveKit recorder token it signs, verified in the
+ * controller. Its keys come from the encryption service; the backend only relays them.
  */
-router.post('/call-key', express.json({ limit: '16kb' }), recordingTemplateController.callKey);
 // The Xyne egress fork asks for the key of a call keyed by the encryption service, for the template.
 router.post('/egress-call-key', express.json({ limit: '16kb' }), recordingTemplateController.egressCallKey);
 // The Xyne egress fork asks whether to encrypt an egress's uploads, and with which key.

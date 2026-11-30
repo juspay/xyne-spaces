@@ -277,9 +277,11 @@ const envSchema = Joi.object({
   // Page LiveKit egress opens to record an end-to-end encrypted call: the dashboard's
   // recording-template.html, as egress reaches it. Empty = encrypted calls can't be recorded.
   CALL_RECORDING_TEMPLATE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // Encrypt an encrypted call's egress segments (needs the Xyne egress fork): egress is the
-  // recording's `recording` client and seals every object with the recording's storage key;
-  // the stitch worker is its `stitch` client. Off = segments are stored as egress writes them.
+  // The Xyne egress is deployed (needed to record any end-to-end encrypted call): egress is the
+  // recording's `recording` client. It gets the call key from the encryption service (calls must
+  // be keyed by it, CALL_E2EE_KEY_SOURCE=encryption-service) and seals every object with the
+  // recording's storage key; the stitch worker is its `stitch` client. Off = encrypted calls
+  // can't be recorded.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
   // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
   // there holds its public half): "<version>:<hex private scalar>".

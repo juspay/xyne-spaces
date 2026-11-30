@@ -116,22 +116,27 @@ class CallEncryptionService {
   }
 
   /**
-   * Whether egress can record the end-to-end encrypted calls created now: the recording
-   * template is configured, and the template can get their key. A key the backend derives it
-   * gets from the backend; a key held by the encryption service only the Xyne egress can open
-   * for it (its pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION).
+   * Whether egress can record the end-to-end encrypted calls created now. The recording
+   * template gets a call's key only from the encryption service, through the Xyne egress (its
+   * pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION): the backend
+   * never hands one out. So calls must be keyed by the service and the template configured.
    */
   canRecordEncryptedCalls(): boolean {
-    if (!config.callRecording.templateUrl) return false;
-    return config.livekit.e2eeKeySource !== 'encryption-service' || config.callRecording.segmentEncryption;
+    return (
+      Boolean(config.callRecording.templateUrl) &&
+      config.livekit.e2eeKeySource === 'encryption-service' &&
+      config.callRecording.segmentEncryption
+    );
   }
 
   /** Same, for one call: a call keeps the key source it was activated with. */
   canRecordCall(call: Pick<Call, 'externalId' | 'metadata' | 'status'>): boolean {
     if (!this.isCallEncrypted(call)) return true;
-    if (!config.callRecording.templateUrl) return false;
-    if (this.isServiceKeyed(call)) return config.callRecording.segmentEncryption;
-    return this.recorderKey(call) !== null;
+    return (
+      Boolean(config.callRecording.templateUrl) &&
+      this.isServiceKeyed(call) &&
+      config.callRecording.segmentEncryption
+    );
   }
 
   /** An encrypted call keyed by the encryption service (the backend never holds its key). */
@@ -193,20 +198,6 @@ class CallEncryptionService {
       }
     }
     return this.credentials(call, keyVersion, authToken);
-  }
-
-  /**
-   * The key of an encrypted call that the backend itself can derive, for a recorder that has
-   * to decrypt the call (LiveKit egress joining through the recording template). Null for an
-   * unencrypted call, one not activated yet, or one keyed by the encryption service, whose key
-   * the backend never holds.
-   */
-  recorderKey(call: Pick<Call, 'externalId' | 'metadata' | 'status'>): string | null {
-    const state = encryptionStateOf(call);
-    if (state?.enabled !== true) return null;
-    const keyVersion = state.keyVersion ?? (isNotYetActivated(call) ? undefined : LEGACY_KEY_VERSION);
-    if (keyVersion === undefined || keyVersion === SERVICE_KEY_VERSION) return null;
-    return this.deriveKey(call.externalId, keyVersion).toString('base64');
   }
 
   /**

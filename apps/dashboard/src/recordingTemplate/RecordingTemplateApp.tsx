@@ -11,10 +11,8 @@ import {
   useTracks,
   type TrackReferenceOrPlaceholder,
 } from '@livekit/components-react';
-import axios from 'axios';
 import { ParticipantKind, Room, RoomEvent, Track, type Participant } from 'livekit-client';
 import type { CallEncryptionCredentials } from '@xyne/shared';
-import { API_BASE_URL } from '../config';
 import {
   applyRoomEncryption,
   attachRoomEncryption,
@@ -30,50 +28,31 @@ type JoinState =
   | { status: 'joined'; room: Room }
   | { status: 'failed'; reason: string };
 
-/**
- * The call key for the egress recording this call. The backend releases it only to egress's
- * own token (recorder grant) while the call is being recorded. Plain axios, not the app's API
- * client: egress has no session, and the client's session and encryption interceptors don't apply.
- */
-async function fetchCallKey(
-  token: string,
-): Promise<{ roomName: string; credentials: CallEncryptionCredentials }> {
-  const { data } = await axios.post<{ roomName: string; credentials: CallEncryptionCredentials }>(
-    `${API_BASE_URL}/recording-template/call-key`,
-    { token },
-    { withCredentials: false },
-  );
-  return data;
-}
-
 declare global {
   interface Window {
     /**
-     * Set by the Xyne egress before this page's scripts run, for a call keyed by the encryption
-     * service: the `{"callId","key"}` the service encrypted to egress's pinned recording key,
-     * opened by egress. The backend never holds that key, so it can't answer call-key for it.
+     * Set by the Xyne egress before this page's scripts run: the `{"callId","key"}` the
+     * encryption service encrypted to egress's pinned recording key, opened by egress. The
+     * backend never holds the key.
      */
     __xyneRecordingCall?: { roomName: string; encryptedKey: string };
   }
 }
 
 /**
- * The call key: handed over by egress for a call keyed by the encryption service, otherwise
- * from the backend (a key it derives). openCallKey still checks a handed-over key is this call's.
+ * The call key, handed over by the Xyne egress (from the encryption service). Without it the
+ * page can't decrypt the call, so it never starts recording. openCallKey still checks it is
+ * this call's key.
  */
-async function callKey(
-  token: string,
-): Promise<{ roomName: string; credentials: CallEncryptionCredentials }> {
+function callKey(): { roomName: string; credentials: CallEncryptionCredentials } {
   const handed = window.__xyneRecordingCall;
-  if (handed) {
-    return { roomName: handed.roomName, credentials: { encryptedKey: handed.encryptedKey } };
-  }
-  return fetchCallKey(token);
+  if (!handed) throw new Error('No call key from egress');
+  return { roomName: handed.roomName, credentials: { encryptedKey: handed.encryptedKey } };
 }
 
 /** Join the call with its key, so every track egress records is decrypted. */
 async function joinEncrypted(params: EgressParams): Promise<Room> {
-  const { roomName, credentials } = await callKey(params.token);
+  const { roomName, credentials } = callKey();
   const encryption = createRoomEncryptionOptions();
   // Egress records at one fixed size: take every track at full quality.
   const room = new Room({ adaptiveStream: false, dynacast: false, encryption });
