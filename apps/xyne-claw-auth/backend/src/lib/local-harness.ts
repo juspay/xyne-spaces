@@ -422,6 +422,27 @@ function mcpUrl(sessionId: string, suffix: string): string {
 
 export const LOCAL_TOOL_SERVER_TYPE = "local";
 
+export function localFeatureGapMessage(
+  target: { provider: LocalHarnessProvider; device: Pick<LocalHarnessDevice, "installations"> },
+  run: { workspace?: { mode?: string } | null; permissionMode?: unknown },
+): string | null {
+  const needed: Array<[string, string]> = [];
+  if (run.workspace?.mode === "worktree") needed.push(["worktree", "worktrees"]);
+  if (typeof run.permissionMode === "string" && run.permissionMode !== "auto-accept-edits") {
+    needed.push(["permission-mode", "permission modes"]);
+  }
+  if (needed.length === 0) return null;
+  const installations = Array.isArray(target.device.installations) ? target.device.installations : [];
+  const entry = installations.find(
+    (item) => item && typeof item === "object" && !Array.isArray(item) && (item as Record<string, unknown>)["provider"] === target.provider,
+  ) as Record<string, unknown> | undefined;
+  const features = Array.isArray(entry?.["features"]) ? (entry["features"] as unknown[]) : [];
+  const missing = needed.filter(([feature]) => !features.includes(feature)).map(([, label]) => label);
+  return missing.length
+    ? `Your Xyne desktop app is too old for ${missing.join(" and ")}. Update the desktop app and send again.`
+    : null;
+}
+
 export const CLI_PERMISSION_SERVER_TYPE = "local-cli";
 export const CLI_PERMISSION_TOOL = "permission";
 export const CLI_PERMISSION_TOOL_NAME = "xyne_permission_prompt";

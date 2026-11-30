@@ -45,3 +45,39 @@ describe("cli approval continuation", () => {
     expect(nextAllowedTools(undefined, null)).toBeUndefined();
   });
 });
+
+describe("localFeatureGapMessage", () => {
+  const device = (features?: string[]) => ({
+    installations: [{ provider: "claude-code", binaryPath: "", version: "", authenticated: true, ...(features ? { features } : {}) }],
+  });
+
+  it("lets a run through when the desktop app reports what it needs", async () => {
+    const { localFeatureGapMessage } = await import("./local-harness.js");
+    expect(
+      localFeatureGapMessage(
+        { provider: "claude-code", device: device(["worktree", "permission-mode"]) as never },
+        { workspace: { mode: "worktree" }, permissionMode: "approval-required" },
+      ),
+    ).toBeNull();
+  });
+
+  it("names what an old desktop app can't do", async () => {
+    const { localFeatureGapMessage } = await import("./local-harness.js");
+    expect(
+      localFeatureGapMessage(
+        { provider: "claude-code", device: device() as never },
+        { workspace: { mode: "worktree" }, permissionMode: "full-access" },
+      ),
+    ).toMatch(/too old for worktrees and permission modes/);
+  });
+
+  it("asks nothing of a plain folder chat on the default mode", async () => {
+    const { localFeatureGapMessage } = await import("./local-harness.js");
+    expect(
+      localFeatureGapMessage(
+        { provider: "claude-code", device: device() as never },
+        { workspace: { mode: undefined }, permissionMode: "auto-accept-edits" },
+      ),
+    ).toBeNull();
+  });
+});

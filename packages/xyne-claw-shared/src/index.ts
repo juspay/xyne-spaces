@@ -48,6 +48,7 @@ export {
   isLocalHarnessProvider,
   isLocalHarnessPermissionMode,
   LOCAL_HARNESS_PERMISSION_MODES,
+  LOCAL_HARNESS_FEATURES,
   isSafeLocalHarnessName,
   isLocalHarnessToolCallRequest,
   isLocalHarnessRunResult,

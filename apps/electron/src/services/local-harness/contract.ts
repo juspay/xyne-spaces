@@ -23,7 +23,10 @@ export interface LocalHarnessInstallation {
   enabled?: boolean;
   // Models the CLI offers the signed-in account, read from its own model cache.
   models?: LocalHarnessModel[];
+  features?: string[];
 }
+
+export const LOCAL_HARNESS_FEATURES = ['permission-mode', 'cli-approvals', 'worktree', 'branch-switch'];
 
 export interface LocalHarnessModel {
   id: string;

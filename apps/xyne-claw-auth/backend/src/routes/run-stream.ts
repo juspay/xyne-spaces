@@ -14,7 +14,7 @@ import { getRequesterId, getAgentEditAccess, isClawAdmin } from "../middleware/a
 import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
+import { dispatchLocalHarnessRun, localFeatureGapMessage, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 import { isLocalHarnessPermissionMode, isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { buildAgentHandoff, conversationPath, handoffMessagesFrom } from "../lib/multi-agent-chat.js";
@@ -1783,10 +1783,16 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
     // A conversation attached to a local folder can only run on the desktop
     // harness — the server has no copy of the user's working tree, so falling
     // back to it would silently answer about the wrong thing.
-    if (workspaceRun && localFolderWorkspace && !localTarget) {
+    const featureGap = localTarget
+      ? localFeatureGapMessage(localTarget, {
+          workspace: workspaceRun ? localFolderWorkspace : null,
+          permissionMode: isLocalHarnessPermissionMode(rawPermissionMode) ? rawPermissionMode : undefined,
+        })
+      : null;
+    if ((workspaceRun && localFolderWorkspace && !localTarget) || featureGap) {
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
-      const errContent = localFolderUnavailableMessage(localFolderWorkspace.name);
+      const errContent = featureGap ?? localFolderUnavailableMessage(localFolderWorkspace?.name ?? "");
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });

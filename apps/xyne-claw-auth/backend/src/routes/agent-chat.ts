@@ -65,7 +65,7 @@ import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
+import { dispatchLocalHarnessRun, isLocalHarnessProvider, localFeatureGapMessage, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
@@ -2174,8 +2174,16 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
+    const featureGap = localTarget
+      ? localFeatureGapMessage(localTarget, {
+          workspace: workspaceRun ? localFolderWorkspace : null,
+          permissionMode: isLocalHarnessPermissionMode(rawPermissionMode) ? rawPermissionMode : undefined,
+        })
+      : null;
     if (workspaceRun && localFolderWorkspace && !localTarget) {
       runBody = { success: false, error: localFolderUnavailableMessage(localFolderWorkspace.name) };
+    } else if (featureGap) {
+      runBody = { success: false, error: featureGap };
     } else if (localTarget && (!localSandboxRequested || localSandbox || workspaceRun)) {
       if (parseSlashCommand(message)?.kind === "compact") {
         await localHarnessSessionRepository.clearForConversation(conversationId).catch(() => 0);

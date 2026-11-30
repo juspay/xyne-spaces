@@ -7,6 +7,7 @@ import Store from 'electron-store';
 import log from 'electron-log/main';
 import { config } from '../../app/config';
 import {
+  LOCAL_HARNESS_FEATURES,
   LOCAL_HARNESS_PROTOCOL_VERSION,
   type LocalHarnessInstallation,
   type LocalHarnessPollResult,
@@ -249,7 +250,11 @@ export class LocalHarnessBridge {
     // set from the freshly detected installations.
     this.installations = found;
     const enabled = this.enabledProviders();
-    this.installations = found.map((i) => ({ ...i, enabled: enabled.has(i.provider) }));
+    this.installations = found.map((i) => ({
+      ...i,
+      enabled: enabled.has(i.provider),
+      features: [...LOCAL_HARNESS_FEATURES],
+    }));
     return this.installations;
   }
 

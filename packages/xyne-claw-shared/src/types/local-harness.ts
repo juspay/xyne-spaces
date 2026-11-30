@@ -47,7 +47,10 @@ export interface LocalHarnessInstallation {
    * cache). Absent from older desktop apps — callers fall back to the CLI's default.
    */
   models?: LocalHarnessModel[];
+  features?: string[];
 }
+
+export const LOCAL_HARNESS_FEATURES = ["permission-mode", "cli-approvals", "worktree", "branch-switch"] as const;
 
 /** One model a local CLI offers, as the CLI itself names it. */
 export interface LocalHarnessModel {
@@ -302,6 +305,10 @@ function isInstallationArray(v: unknown): v is LocalHarnessInstallation[] {
       typeof inst["version"] === "string" &&
       typeof inst["authenticated"] === "boolean" &&
       (inst["enabled"] === undefined || typeof inst["enabled"] === "boolean") &&
+      (inst["features"] === undefined ||
+        (Array.isArray(inst["features"]) &&
+          inst["features"].length <= 20 &&
+          inst["features"].every((f) => typeof f === "string" && f.length <= 40))) &&
       (inst["models"] === undefined ||
         (Array.isArray(inst["models"]) &&
           inst["models"].length <= LOCAL_HARNESS_MAX_MODELS &&
