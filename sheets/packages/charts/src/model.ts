@@ -1,5 +1,5 @@
 import { formatValue, normRange, type CellAddress, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, SnapshotParts, type Axis, type Workbook } from '@ysheet/model'
+import { Formatting, SnapshotParts, nextSurvivor, shrinkSpan, type Axis, type Workbook } from '@ysheet/model'
 import { CHART_TYPES, chartData, detectLayout, type ChartData, type ChartLayout, type ChartType } from './index'
 
 /**
@@ -155,18 +155,11 @@ export class Charts {
    * left, and only loses its data when nothing is.
    */
   private onDeleteAxis(sheetId: string, axis: Axis, doomed: ReadonlySet<string>): void {
-    const ids = this.wb.axisIds(sheetId, axis)
-    const survivor = (from: number, step: 1 | -1): string | undefined => {
-      for (let i = from; i >= 0 && i < ids.length; i += step) if (!doomed.has(ids[i]!)) return ids[i]
-      return undefined
-    }
-    const index = (id: string) => (axis === 'rows' ? this.wb.rowIndex(sheetId, id) : this.wb.colIndex(sheetId, id))
     for (const id of this.ids()) {
       const box = this.map.get(key(id, 'box')) as StoredBox
       const at = axis === 'rows' ? 1 : 2
       if (box[0] === sheetId && doomed.has(box[at] as string)) {
-        const i = index(box[at] as string)
-        const next = i === undefined ? undefined : (survivor(i, 1) ?? survivor(i, -1))
+        const next = nextSurvivor(this.wb, sheetId, axis, box[at] as string, doomed)
         if (next !== undefined) {
           const moved = [...box] as StoredBox
           moved[at] = next
@@ -178,19 +171,12 @@ export class Charts {
       const src = this.map.get(key(id, 'src')) as StoredSrc
       const a = axis === 'rows' ? 1 : 2
       const b = axis === 'rows' ? 3 : 4
-      if (src[0] === sheetId && (doomed.has(src[a] as string) || doomed.has(src[b] as string))) {
-        const ia = index(src[a] as string)
-        const ib = index(src[b] as string)
-        if (ia === undefined || ib === undefined) continue
-        const lo = survivor(Math.min(ia, ib), 1)
-        const hi = survivor(Math.max(ia, ib), -1)
-        const iLo = lo === undefined ? undefined : index(lo)
-        const iHi = hi === undefined ? undefined : index(hi)
-        // Nothing of the range survives when the ends cross or leave it.
-        if (lo === undefined || hi === undefined || iLo === undefined || iHi === undefined || iLo > iHi || iLo > Math.max(ia, ib) || iHi < Math.min(ia, ib)) continue
+      if (src[0] !== sheetId) continue
+      const ends = shrinkSpan(this.wb, sheetId, axis, src[a] as string, src[b] as string, doomed)
+      if (ends && (ends[0] !== src[a] || ends[1] !== src[b])) {
         const next = [...src] as StoredSrc
-        next[a] = lo
-        next[b] = hi
+        next[a] = ends[0]
+        next[b] = ends[1]
         this.map.set(key(id, 'src'), next)
       }
     }

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { jsonCodec } from '@ysheet/core'
 import { Engine } from '@ysheet/engine'
-import { Formatting, Merges, Names, Sizes, View, loadSnapshot, toSnapshot, type Workbook } from '@ysheet/model'
+import { Formatting, Hidden, Merges, Names, Sizes, View, loadSnapshot, toSnapshot, type Workbook } from '@ysheet/model'
 import { Charts } from '@ysheet/charts/model'
+import { Filters } from '@ysheet/filter/model'
 import { Notes } from '@ysheet/notes/model'
 import { Pivots } from '@ysheet/pivot/model'
 import { createWorkbook } from '@ysheet/sheets'
@@ -28,11 +29,13 @@ interface Entry {
 const MODULES: Entry[] = [
   { map: 'ysheet.fmt', populate: (wb, s) => wb.use(Formatting).setStyle(s, { r1: 2, c1: 1, r2: 2, c2: 1 }, { bold: true, fill: '#ffeeaa' }) },
   { map: 'ysheet.sizes', populate: (wb, s) => (wb.use(Sizes).setColWidth(s, 1, 140), wb.use(Sizes).setRowHeight(s, 2, 40)) },
+  { map: 'ysheet.hidden', populate: (wb, s) => (wb.use(Hidden).set(s, 'rows', 4, 2, true), wb.use(Hidden).set(s, 'cols', 3, 1, true)) },
   { map: 'ysheet.view', populate: (wb, s) => wb.use(View).setFrozen(s, 1, 1) },
   { map: 'ysheet.merges', populate: (wb, s) => wb.use(Merges).merge(s, { r1: 6, c1: 0, r2: 7, c2: 1 }) },
   { map: 'ysheet.names', populate: (wb, s) => void wb.use(Names).set('Total', 'SUM(B2:B4)', s) },
   { map: 'ysheet.notes', populate: (wb, s) => wb.use(Notes).set(s, 3, 1, 'check') },
   { map: 'ysheet.pivots', populate: (wb, s) => void wb.use(Pivots).add(s, 0, 8, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { rows: [wb.colId(s, 0)!], values: [{ field: wb.colId(s, 1)!, agg: 'sum' }] }) },
+  { map: 'ysheet.filters', populate: (wb, s) => (wb.use(Filters).set(s, { r1: 0, c1: 0, r2: 3, c2: 1 }), wb.use(Filters).setCriterion(s, 0, { hide: ['s:y'] })) },
   { map: 'ysheet.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
 ]
 /** Top-level types that belong to the kernel. */

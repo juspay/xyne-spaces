@@ -27,15 +27,18 @@ const ALLOWED: Record<string, string[]> = {
   'pivot/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   'notes/model': ['@ysheet/model'],
   'notes/ui': ['@ysheet/react', 'react'],
+  'filter/compute': ['@ysheet/core'],
+  'filter/model': ['@ysheet/core', '@ysheet/model'],
+  'filter/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   'charts/compute': ['@ysheet/core'],
   'charts/model': ['@ysheet/core', '@ysheet/model'],
   'charts/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   // The one place that knows the whole parts list.
-  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', 'yjs'],
+  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', '@ysheet/filter', 'yjs'],
 }
 
 /** Packages that are feature slices: `model.ts` and `ui.tsx` get separate rules, everything else is "compute". */
-const SLICES = new Set(['pivot', 'notes', 'charts'])
+const SLICES = new Set(['pivot', 'notes', 'charts', 'filter'])
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

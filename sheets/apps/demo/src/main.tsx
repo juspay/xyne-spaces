@@ -2,9 +2,10 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as Y from 'yjs'
 import { Engine } from '@ysheet/engine'
-import { Formatting, Merges, Sizes, View } from '@ysheet/model'
+import { Formatting, Hidden, Merges, Sizes, View } from '@ysheet/model'
 import { Pivots } from '@ysheet/pivot/model'
 import { Charts } from '@ysheet/charts/model'
+import { Filters } from '@ysheet/filter/model'
 import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@ysheet/sheets'
 import { instantiateWasmEngine, wasmUrl } from '@ysheet/engine-wasm'
 import type { CalcEngine } from '@ysheet/core'
@@ -54,7 +55,7 @@ async function boot() {
   presence.setUser(identity())
   // For debugging and for the end-to-end tests.
   Object.assign(window, {
-    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts) },
+    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts), filters: wb.use(Filters), hidden: wb.use(Hidden) },
   })
 
   createRoot(document.getElementById('root')!).render(

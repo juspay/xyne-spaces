@@ -1,5 +1,5 @@
 import { colToLetters } from '@ysheet/core'
-import { Clipboard, Merges, View } from '@ysheet/model'
+import { Clipboard, Hidden, Merges, View } from '@ysheet/model'
 import type { UiFeature } from '../feature'
 import { cellSelection } from '../Grid'
 
@@ -26,6 +26,36 @@ export const structureFeature: UiFeature = {
         run: () => (wb.deleteCols(sheetId, range.c1, nC), select(cellSelection(selection.active.row, Math.min(range.c1, wb.colCount(sheetId) - 1)))),
       },
       { label: 'Clear contents', run: () => wb.clearRange(sheetId, range) },
+    ]
+  },
+}
+
+/** Hide rows and columns, and bring back the hidden ones next to or inside the selection. */
+export const hideFeature: UiFeature = {
+  id: 'hide',
+  menu({ wb, sheetId, range, readOnly }) {
+    if (readOnly) return []
+    const hidden = wb.use(Hidden)
+    const nR = range.r2 - range.r1 + 1
+    const nC = range.c2 - range.c1 + 1
+    const rows = hidden.list(sheetId, 'rows')
+    const cols = hidden.list(sheetId, 'cols')
+    // "Next to" counts: selecting the rows either side of a hidden block is how one points at it.
+    const near = (list: number[], from: number, to: number) => {
+      const set = new Set(list)
+      let lo = from
+      let hi = to
+      while (set.has(lo - 1)) lo--
+      while (set.has(hi + 1)) hi++
+      return list.some((i) => i >= lo && i <= hi) ? { at: lo, count: hi - lo + 1 } : null
+    }
+    const hr = near(rows, range.r1, range.r2)
+    const hc = near(cols, range.c1, range.c2)
+    return [
+      { label: `Hide ${plural(nR, 'row')}`, run: () => hidden.set(sheetId, 'rows', range.r1, nR, true) },
+      { label: `Hide ${plural(nC, 'column')}`, run: () => hidden.set(sheetId, 'cols', range.c1, nC, true) },
+      ...(hr ? [{ label: 'Unhide rows', run: () => hidden.set(sheetId, 'rows', hr.at, hr.count, false) }] : []),
+      ...(hc ? [{ label: 'Unhide columns', run: () => hidden.set(sheetId, 'cols', hc.at, hc.count, false) }] : []),
     ]
   },
 }

@@ -1,6 +1,6 @@
 import { emptyWorkbook, type CellSnapshot, type CellStyle, type SheetSnapshot, type WorkbookSnapshot } from '@ysheet/core'
 import { Formatting } from './formatting'
-import { Merges, Sizes, View } from './layout'
+import { Hidden, Merges, Sizes, View } from './layout'
 import { Names } from './names'
 import type { CellEdit, Workbook } from './workbook'
 
@@ -41,6 +41,7 @@ export function loadSnapshot(wb: Workbook, snap: WorkbookSnapshot = emptyWorkboo
   const merges = wb.use(Merges)
   const view = wb.use(View)
   const names = wb.use(Names)
+  const hidden = wb.use(Hidden)
   wb.batch(
     () => {
       wb.clear()
@@ -62,6 +63,8 @@ export function loadSnapshot(wb: Workbook, snap: WorkbookSnapshot = emptyWorkboo
         for (const [i2, w] of Object.entries(sheet.colWidths ?? {})) sizes.setColWidth(id, +i2, w)
         for (const [i2, h] of Object.entries(sheet.rowHeights ?? {})) sizes.setRowHeight(id, +i2, h)
         for (const m of sheet.merges ?? []) merges.merge(id, m)
+        for (const r of sheet.hiddenRows ?? []) hidden.set(id, 'rows', r, 1, true)
+        for (const c of sheet.hiddenCols ?? []) hidden.set(id, 'cols', c, 1, true)
         if (sheet.frozenRows || sheet.frozenCols) view.setFrozen(id, sheet.frozenRows ?? 0, sheet.frozenCols ?? 0)
       })
       for (const n of snap.definedNames ?? []) {
@@ -148,6 +151,10 @@ export function toSnapshot(wb: Workbook): WorkbookSnapshot {
     const frozen = wb.use(View).frozen(id)
     if (frozen.rows) sheet.frozenRows = frozen.rows
     if (frozen.cols) sheet.frozenCols = frozen.cols
+    const hiddenRows = wb.use(Hidden).list(id, 'rows')
+    const hiddenCols = wb.use(Hidden).list(id, 'cols')
+    if (hiddenRows.length) sheet.hiddenRows = hiddenRows
+    if (hiddenCols.length) sheet.hiddenCols = hiddenCols
     return sheet
   })
   const definedNames = wb.use(Names).list()

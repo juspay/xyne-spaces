@@ -3,12 +3,12 @@ import { formatA1, formatA1Range, formatGeneral, isError, parseA1Range, type Sca
 import type { Presence, Workbook } from '@ysheet/model'
 import type { FeatureContext, UiFeature } from './feature'
 import { formattingFeature } from './features/formatting'
-import { freezeFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
+import { freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
 import { gridGeometry } from './render'
 import { Grid, cellSelection, selectionRange, type EditState, type GridHandle, type Selection } from './Grid'
 
 /** The features every grid wants. Hosts extend or replace this list. */
-export const gridFeatures: UiFeature[] = [structureFeature, formattingFeature, mergeFeature, sortFeature, freezeFeature]
+export const gridFeatures: UiFeature[] = [structureFeature, hideFeature, formattingFeature, mergeFeature, sortFeature, freezeFeature]
 
 export interface SpreadsheetProps {
   workbook: Workbook

@@ -143,10 +143,10 @@ Three things to decide before building it:
 | Freeze rows and columns | Built | |
 | Pivot tables: rows, columns, values, filters, grand totals | Built | |
 | Pivot calculated fields, grouping, sorting | Fits | inside `pivot/` |
-| Filter | Bends | hide on screen fits (`Sizes.override`); `SUBTOTAL`, copy and the status bar need row visibility |
+| Filter: by values, by condition, sort from the menu | Built | `filter/` slice. Copy and the cursor skip filtered rows. `SUBTOTAL` still needs row visibility in the engine |
 | Filter views (private to one person) | Fits | local state, after filters |
 | Slicers | Fits | after filters |
-| Hide rows and columns | Partly | read from `.xlsx`; not applied on screen |
+| Hide rows and columns | Built | `Hidden` module; read from and written to `.xlsx` |
 | Group rows and columns (outline) | Bends | same seam as filters |
 | Data validation | Fits | `hooks.guard` + `layer`. A guard cannot stop a remote edit, so invalid cells must also be marked |
 | Protected ranges and sheets | Breaks | #3. A warning-only version fits |
