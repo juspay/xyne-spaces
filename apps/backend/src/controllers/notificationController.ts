@@ -18,7 +18,8 @@ export class NotificationController {
       const notifications = await notificationService.getUserNotifications(userId, {
         page,
         limit,
-        status });
+        status,
+      });
 
       res.json(notifications);
     } catch (error) {

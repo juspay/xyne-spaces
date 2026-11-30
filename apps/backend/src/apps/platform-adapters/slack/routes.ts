@@ -4,7 +4,8 @@ import { SlackController } from "./controller";
 import {
 	slackAuthenticateApp,
 	slackChannelValidation,
-	slackRawBodyAuthenticateApp } from "./middleware";
+	slackRawBodyAuthenticateApp,
+} from "./middleware";
 import { requirePermission } from "@/middleware/requirePermission";
 
 

@@ -51,7 +51,9 @@ async function sendErrorNotice(opts: {
           isSent: true,
           visibleTo: userId,
           metadata: { messageSubtype: metadataSubtype, identifier },
-          workspaceId } });
+          workspaceId,
+        },
+      });
     } else {
       // Channel-level — create a new conversation so it appears in the channel feed
       const newConversationId = uuidv4();
@@ -106,7 +108,8 @@ async function sendErrorNotice(opts: {
 const appCommandRepository = new AppCommandRepository();
 
 const ChannelIdParamsSchema = z.object({
-  channelId: z.string().min(1).trim() });
+  channelId: z.string().min(1).trim(),
+});
 
 const DispatchCommandBodySchema = z.object({
   commandName: z.string().min(1).trim(),
@@ -116,7 +119,8 @@ const DispatchCommandBodySchema = z.object({
   text: z.string().optional(),
   messageText: z.string().optional(),
   // messageId is sent for message shortcuts so the app knows which message was acted on
-  messageId: z.string().optional() });
+  messageId: z.string().optional(),
+});
 
 // ── Message-shortcut helpers ────────────────────────────────────────────────
 
@@ -221,11 +225,13 @@ export class CommandController {
             commandType,
             identifier: commandName,
             reason: `${commandType === CommandType.COMMAND ? 'command' : 'shortcut'} not found in this channel`,
-            workspaceId: req.user!.workspaceId });
+            workspaceId: req.user!.workspaceId,
+          });
         }
         res.status(404).json({
           error: `${commandType === CommandType.COMMAND ? `Command "/${commandName}"` : `Shortcut "${commandName}"`} not found in this channel`,
-          code: commandType === CommandType.COMMAND ? 'COMMAND_NOT_FOUND' : 'SHORTCUT_NOT_FOUND' });
+          code: commandType === CommandType.COMMAND ? 'COMMAND_NOT_FOUND' : 'SHORTCUT_NOT_FOUND',
+        });
         return;
       }
 
@@ -243,7 +249,8 @@ export class CommandController {
         }
         res.status(400).json({
           error: `App for ${commandType === CommandType.COMMAND ? `command "/${commandName}"` : `shortcut "${commandName}"`} has no webhook URL configured`,
-          code: 'APP_NOT_CONFIGURED' });
+          code: 'APP_NOT_CONFIGURED',
+        });
         return;
       }
 
@@ -264,7 +271,8 @@ export class CommandController {
         channelId,
         conversationId: conversationId ?? null,
         userId,
-        messageId: messageId ?? null };
+        messageId: messageId ?? null,
+      };
 
       // For message shortcuts, fetch the target message and either send its
       // flowJSON (if it is a flow message) or resolved text with mentions.
@@ -276,7 +284,8 @@ export class CommandController {
         try {
           const message = await db.message.findUnique({
             where: { messageId },
-            select: { content: true } });
+            select: { content: true },
+          });
 
           if (message?.content) {
             const flowJSON = extractFlowJSONFromHtml(message.content);
@@ -306,19 +315,22 @@ export class CommandController {
         actionId: commandName,
         type: eventType,
         values: payloadValues,
-        context: contextPayload };
+        context: contextPayload,
+      };
 
       logger.info('[COMMAND-DISPATCH] Calling app webhook', {
         appId: match.appId,
         commandName,
         commandType,
         channelId,
-        eventType });
+        eventType,
+      });
 
       // Resolve INTERNAL apps to their in-cluster pod URL; EXTERNAL apps go through the SSRF guard.
       const dispatchHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        'X-Xyne-Event': eventType };
+        'X-Xyne-Event': eventType,
+      };
       let dispatchUrl: string;
       let dispatchIsInternal = false;
       try {
@@ -329,11 +341,13 @@ export class CommandController {
         if (err instanceof SsrfBlockedError) {
           logger.warn('[COMMAND-DISPATCH] Blocked SSRF-unsafe webhook URL', {
             appId: match.appId,
-            reason: err.message });
+            reason: err.message,
+          });
         } else {
           logger.error('[COMMAND-DISPATCH] Could not resolve app webhook URL', {
             appId: match.appId,
-            error: err });
+            error: err,
+          });
         }
         throw new Error('App webhook URL is not allowed');
       }
@@ -345,7 +359,8 @@ export class CommandController {
         headers: dispatchHeaders,
         body: JSON.stringify(payload),
         redirect: 'manual',
-        signal: AbortSignal.timeout(30_000) };
+        signal: AbortSignal.timeout(30_000),
+      };
       const appResponse = dispatchIsInternal
         ? await fetch(dispatchUrl, dispatchInit)
         : await safeWebhookFetch(dispatchUrl, dispatchInit);
@@ -354,7 +369,8 @@ export class CommandController {
         const errorBody = await appResponse.text().catch(() => 'unknown error');
         logger.error('[COMMAND-DISPATCH] App webhook returned error', {
           status: appResponse.status,
-          body: errorBody.slice(0, 300) });
+          body: errorBody.slice(0, 300),
+        });
         if (userId) {
           await sendErrorNotice({
             channelId,
@@ -371,7 +387,8 @@ export class CommandController {
       }
 
       res.status(200).json({
-        message: commandType === CommandType.COMMAND ? 'Command dispatched' : 'Shortcut dispatched' });
+        message: commandType === CommandType.COMMAND ? 'Command dispatched' : 'Shortcut dispatched',
+      });
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
         if (userId) {

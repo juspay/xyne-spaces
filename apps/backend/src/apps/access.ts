@@ -1,4 +1,4 @@
-import { ContractError, type AccessCheck } from '@/framework/api';
+import { type AccessCheck, ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { ChannelValidationSchema, checkChannelAccess, resolveBotDmChannelId } from './middelware/channelValidation';
 

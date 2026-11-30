@@ -1,0 +1,70 @@
+import { route } from '../../enc-contracts/api-route.js';
+import { z } from 'zod';
+
+// Email channels (dashboard login; channel members). The send bodies are checked by the controller
+// (its messages are shown to the user), so their fields are declared loosely here. The attachment
+// uploads stay untyped.
+
+const field = z.unknown().optional();
+const conversationId = z.object({ conversationId: z.string().min(1) });
+const channelId = z.object({ channelId: z.string().min(1) });
+const person = z.object({ name: z.string().nullable(), email: z.string(), count: z.number() });
+
+/** `/email`. Key order is the mount order (`/compose` and `/people` before the `/:id/...` ones). */
+export const email = route('/email', {
+  /** A new outbound email from an email channel. */
+  composeEmail: {
+    method: 'POST',
+    path: '/compose',
+    body: z.object({ channelId: field, to: field, cc: field, bcc: field, subject: field, body: field, attachmentIds: field }),
+    response: z.object({
+      success: z.boolean(),
+      sent: z.boolean(),
+      threadId: z.string(),
+      /** Set when the email opened a ticket on the desk. */
+      ticketId: z.unknown().optional(),
+      ticketXyneId: z.unknown().optional(),
+      conversationId: z.unknown().optional(),
+      channelId: z.string().optional(),
+      emailId: z.unknown().optional(),
+      /** Set when the email was sent but a follow-up step failed. */
+      warning: z.unknown().optional(),
+    }),
+  },
+  /** The desk's email contacts, for the recipient picker (cached privately for 5 minutes). */
+  contacts: { method: 'GET', path: '/:channelId/contacts', params: channelId, response: z.object({ contacts: z.array(z.object({ name: z.string().nullable(), email: z.string() })) }) },
+  /** Workspace people for the recipient picker, without a channel. */
+  people: { method: 'GET', path: '/people', response: z.object({ senders: z.array(person), recipients: z.array(person) }) },
+  /** Workspace people for the recipient picker, for one channel (members only). */
+  channelPeople: { method: 'GET', path: '/:channelId/people', params: channelId, response: z.object({ senders: z.array(person), recipients: z.array(person) }) },
+  /** The Claw agents added to the channel (the auto-draft agent picker). */
+  clawAgents: { method: 'GET', path: '/:channelId/claw-agents', params: channelId, response: z.object({ agents: z.array(z.object({ slug: z.string(), name: z.string(), color: z.string() })) }) },
+  /** The full auto-draft conversation, read through from claw (not stored). */
+  autoDraftTranscript: {
+    method: 'GET',
+    path: '/:conversationId/autodraft-transcript',
+    params: conversationId,
+    query: z.object({ channelId: z.string().optional() }),
+    response: z.object({
+      available: z.boolean(),
+      /** Without an auto-draft run: an empty list. */
+      messages: z.array(z.unknown()).optional(),
+      agentSlug: z.string().optional(),
+      success: z.boolean().optional(),
+      data: z.array(z.object({ id: z.string(), role: z.string(), reasoning: z.string().nullable().optional(), content: z.string().nullable().optional() })).optional(),
+      toolInvocations: z.array(z.unknown()).optional(),
+      invocationsByMsgId: z.record(z.string(), z.array(z.unknown())).optional(),
+      icons: z.record(z.string(), z.string()).optional(),
+      runByMsgId: z.record(z.string(), z.string()).optional(),
+      ratingByMsgId: z.record(z.string(), z.unknown()).optional(),
+    }),
+  },
+  /** Forks the auto-draft session into a private thread for the caller. */
+  autoDraftContinue: {
+    method: 'POST',
+    path: '/:conversationId/autodraft-continue',
+    params: conversationId,
+    body: z.object({ channelId: field }),
+    response: z.object({ conversationId: z.string(), agentSlug: z.string() }),
+  },
+});

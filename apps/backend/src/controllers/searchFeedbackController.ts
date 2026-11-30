@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { WorkspaceRole } from '@xyne/shared';
+import { api, WorkspaceRole } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import {
   SearchFeedbackUnavailableError,
@@ -9,6 +9,7 @@ import {
   SEARCH_FEEDBACK_SOURCES,
   type SearchFeedbackSource,
 } from '@/services/searchFeedbackMessage';
+import { ContractError, controller } from '@/framework/api';
 
 /** Input size limits, so a huge paste can't produce an unreadable message. */
 const MAX_FEEDBACK_LENGTH = 2000;
@@ -19,21 +20,21 @@ const MAX_SORT_LENGTH = 60;
 
 export class SearchFeedbackController {
   /** GET /api/search-feedback/target — where this user's feedback will be posted. */
-  async target(req: Request, res: Response): Promise<void> {
+  target = controller(api.searchFeedback.target, async (input) => {
     try {
-      const user = req.user;
+      const user = input.user;
       if (!user?.id || !user.workspaceId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { success: false, error: 'Unauthorized' });
       }
       const data = await searchFeedbackService.getTargetDisplay(user.workspaceId);
-      res.json({ success: true, data });
+      return { success: true, data };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       // Treat as not set up: the buttons hide, the same as when posting can't resolve a target.
       logger.error('[SearchFeedback] Failed to resolve target for display:', error);
-      res.json({ success: true, data: { enabled: false, channelName: null, groupHandle: null } });
+      return { success: true, data: { enabled: false, channelName: null, groupHandle: null } };
     }
-  }
+  });
 
   /**
    * Post search feedback into the feedback channel.

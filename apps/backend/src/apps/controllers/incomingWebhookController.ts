@@ -9,13 +9,15 @@ import {
   processAmazonSnsIncoming,
   processPingdomIncoming,
   processGcpIncoming,
-  processHubspotIncoming } from '@/bypassAcl/appServices';
+  processHubspotIncoming,
+} from '@/bypassAcl/appServices';
 import { logger } from '@/utils/logger';
 import { decrypt } from '@/services/encryptionService';
 import { AppIncomingWebhookType } from '@xyne/shared';
 import { assertWebhookUrlSafe, safeWebhookFetch, SsrfBlockedError } from '@/utils/ssrfGuard';
 import {
-  parseSnsEnvelope } from './amazonSnsWebhookParser';
+  parseSnsEnvelope,
+} from './amazonSnsWebhookParser';
 import {   parsePingdomPayload } from './pingdomWebhookParser';
 import {   parseGcpPayload } from './gcpWebhookParser';
 import { parseHubspotPayload } from './hubspotWebhookParser';
@@ -26,7 +28,8 @@ type StoredIncomingWebhook = Prisma.AppIncomingWebhookGetPayload<{}>;
 const IncomingWebhookParamsSchema = z.object({
   workspaceId: z.string().min(1).trim(),
   appId: z.string().min(1).trim(),
-  secret: z.string().min(1).trim() });
+  secret: z.string().min(1).trim(),
+});
 
 export type WebhookContext = {
   workspaceId: string;
@@ -76,7 +79,8 @@ class IncomingWebhookController {
         logger.warn('[Incoming-Webhook] Failed to parse buffered webhook body', {
           workspaceId,
           appId,
-          error });
+          error,
+        });
         return null;
       }
     }
@@ -90,7 +94,8 @@ class IncomingWebhookController {
         logger.warn('[Incoming-Webhook] Failed to parse text webhook body', {
           workspaceId,
           appId,
-          error });
+          error,
+      });
         return null;
       }
     }
@@ -106,7 +111,8 @@ class IncomingWebhookController {
     if (!paramsResult.success) {
       logger.warn('[Incoming-Webhook] Invalid incoming webhook params', {
         issues: paramsResult.error.issues,
-        expectedType });
+        expectedType,
+      });
       return null;
     }
 
@@ -117,7 +123,8 @@ class IncomingWebhookController {
     }
 
     const installedApp = await repositories.installedApps.findFirst({
-      where: { id: appId } });
+      where: { id: appId },
+    });
     if (!installedApp) {
       return null;
     }
@@ -162,7 +169,8 @@ class IncomingWebhookController {
         webhookId: matchedWebhook.id,
         installedAppId: installedApp.id,
         expectedType,
-        actualType: webhookType });
+        actualType: webhookType,
+      });
       return null;
     }
 
@@ -181,7 +189,8 @@ class IncomingWebhookController {
       installedApp,
       channelId,
       webhook: matchedWebhook,
-      body };
+      body,
+    };
   }
 
   handleIncoming = async (req: Request, res: Response): Promise<void> => {
@@ -192,7 +201,8 @@ class IncomingWebhookController {
         return;
       }
       logger.info('[INCOMING-WEBHOOK] BODY', {
-        body: context.body });
+        body: context.body,
+      });
 
       await processSlackIncoming(context, res);
     } catch (error) {
@@ -230,7 +240,8 @@ class IncomingWebhookController {
       if (!envelope) {
         logger.warn('[Incoming-Webhook] Body is not an Amazon SNS envelope', {
           workspaceId: context.workspaceId,
-          appId: context.appId });
+          appId: context.appId,
+        });
         res.status(400).send('invalid_payload');
         return;
       }
@@ -393,7 +404,8 @@ class IncomingWebhookController {
       /^sns\.[a-z0-9-]+\.amazonaws\.com$/i.test(parsedSubscribeUrl.hostname);
     if (!isAmazonSnsHost) {
       logger.warn('[Incoming-Webhook] SNS confirm rejected: SubscribeURL is not an Amazon SNS https host', {
-        host: parsedSubscribeUrl.hostname });
+        host: parsedSubscribeUrl.hostname,
+      });
       return { type: 'ack' };
     }
     try {
@@ -413,7 +425,8 @@ class IncomingWebhookController {
         // A redirect would take this somewhere we never intended, so treat one
         // as a failure rather than following it.
         redirect: 'manual',
-        signal: AbortSignal.timeout(15_000) });
+        signal: AbortSignal.timeout(15_000),
+      });
 
       if (response.status === 200) {
         logger.info('[Incoming-Webhook] SNS subscription confirmed');
