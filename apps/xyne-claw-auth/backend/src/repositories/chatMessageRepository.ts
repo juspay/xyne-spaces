@@ -1,3 +1,25 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * Every read and write of a chat message row goes through here, so the Prisma
+ * details stay in one place instead of being spread across the route files.
+ *
+ * Two things are worth knowing before changing anything here :
+ *
+ * 1. One person can be TWO user ids. A user has a canonical Claw id and a
+ *    workspace-scoped Spaces id, and rows may be stored under either. Any
+ *    query that means "rows belonging to this person" must therefore match a
+ *    SET of ids, which is what `userIdFilter` builds. Matching a single id
+ *    silently loses rows.
+ *
+ * 2. A conversation is shared across agents. The same `conversationId` can
+ *    hold turns from a host agent AND someone's digital twin, so a query that
+ *    means "this agent's side of the thread" must also scope by `agentSlug`,
+ *    or one agent's private messages appear in another's window.
+ *
+ */
+
 import { Prisma } from "@prisma/client";
 import type { AssistantPart } from "../lib/chat-run-record.js";
 import { prisma } from "../db.js";
@@ -235,11 +257,18 @@ export const chatMessageRepository = {
       include: { attachments: true },
     }),
 
-  /** Does this conversation exist yet, and does the caller own it? `exists` is
-   *  false for an id nobody has written to — a first turn under a
-   *  client-chosen id, which stays allowed. `owned` applies the same alias rule
-   *  as deleteConversation, so a canonical Claw id and its workspace-scoped
-   *  Spaces alias both count as the owner. */
+  /** Does this conversation exist yet, and does the caller own it?
+   *
+   *  Two separate questions, because the answer "nobody has written here"
+   *  means something different from "someone else has". The first is a new
+   *  conversation and is fine; the second is another person's thread.
+   *
+   *  `owned` uses the alias rule (see the note at the top of this file), so a
+   *  canonical Claw id and its workspace-scoped Spaces alias both count as the
+   *  same owner — same rule `deleteConversation` uses.
+   *
+   *  One query, not two counts: we only need the distinct set of authors, and
+   *  both answers fall out of it. */
   conversationOwnership: async (
     conversationId: string,
     userIds: string | string[],

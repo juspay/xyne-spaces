@@ -1,3 +1,30 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * The first route-level test for the chat surface. It drives the real Express
+ * router with a hand-built req/res pair and asserts on WHICH PATH a request
+ * takes, not on what the agent eventually says.
+ *
+ * Two things about this harness are easy to get wrong :
+ *
+ * 1. The chat route answers with an SSE stream, not JSON. It calls
+ *    `res.writeHead(200, ...)` and then keeps the connection open — `end()`
+ *    is never reached. So the helper below settles on `writeHead`, and a test
+ *    that needs to observe work happening AFTER the headers go out has to let
+ *    the handler continue first.
+ *
+ * 2. Attached-context turns resolve Spaces credentials before they reach the
+ *    logic under test. `getSpacesAuthForUser` is stubbed for that reason — an
+ *    unstubbed one makes those requests fail with 401 long before the branch
+ *    being tested, and the test then passes for the wrong reason.
+ *
+ * What it covers: that a body-supplied user id is only honoured for a verified
+ * service caller, and that a conversation belonging to someone else is
+ * refused.
+ *
+ */
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
