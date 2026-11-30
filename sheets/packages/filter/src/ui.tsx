@@ -1,26 +1,12 @@
 import { useState } from 'react'
-import { formatValue } from '@ysheet/core'
+import { CONDITION_NAMES, formatValue } from '@ysheet/core'
 import { Clipboard, Formatting, type Workbook } from '@ysheet/model'
 import type { GridGeometry, UiFeature } from '@ysheet/react'
 import { FILTER_OPS, isActive, operands, type Criterion, type FilterOp } from './index'
 import { Filters, type FilterInfo } from './model'
 import './filter.css'
 
-const OP_NAMES: Record<FilterOp, string> = {
-  empty: 'Is empty',
-  notEmpty: 'Is not empty',
-  contains: 'Text contains',
-  notContains: 'Text does not contain',
-  startsWith: 'Text starts with',
-  endsWith: 'Text ends with',
-  eq: 'Is equal to',
-  neq: 'Is not equal to',
-  gt: 'Greater than',
-  gte: 'Greater than or equal to',
-  lt: 'Less than',
-  lte: 'Less than or equal to',
-  between: 'Is between',
-}
+const OP_NAMES = CONDITION_NAMES
 
 const GREEN = '#188038'
 

@@ -1,0 +1,137 @@
+.ys-cf {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 280px;
+  flex: none;
+  padding: 12px;
+  overflow-y: auto;
+  font-size: 12px;
+  background: #f6f7f9;
+  border-left: 1px solid #d0d4da;
+}
+.ys-cf header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.ys-cf h4 {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5b6470;
+}
+.ys-cf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ys-cf-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+}
+.ys-cf-list li.ys-cf-current {
+  border-color: #1a73e8;
+}
+.ys-cf-list li.ys-cf-none {
+  color: #5b6470;
+  border-style: dashed;
+  padding: 8px;
+}
+.ys-cf-swatch {
+  flex: none;
+  width: 30px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d0d4da;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.ysheet .ys-cf-rule {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 2px 4px;
+  text-align: left;
+}
+.ys-cf-rule span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ys-cf-rule small {
+  color: #5b6470;
+}
+.ys-cf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ys-cf-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #5b6470;
+}
+.ys-cf-form input:not([type='checkbox']):not([type='color']),
+.ys-cf-form select {
+  height: 28px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 8px;
+  font: inherit;
+  color: #1f2328;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+}
+.ys-cf-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ys-cf-form label.ys-cf-color,
+.ys-cf-form label.ys-cf-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+.ys-cf-color input {
+  width: 30px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #d0d4da;
+  border-radius: 3px;
+  background: #fff;
+}
+.ys-cf-problem {
+  margin: 0;
+  color: #c5221f;
+}
+.ysheet .ys-cf-form button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #d0d4da;
+  background: #fff;
+}
+.ysheet .ys-cf-form button.ys-cf-primary {
+  color: #fff;
+  background: #1a73e8;
+  border-color: #1a73e8;
+}

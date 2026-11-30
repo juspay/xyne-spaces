@@ -33,6 +33,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
   const [edit, setEdit] = useState<EditState | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [uiState, setUiState] = useState<Record<string, unknown>>({})
   const grid = useRef<GridHandle>(null)
 
   useEffect(() => wb.subscribe(bump), [wb])
@@ -68,6 +69,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
     showSheet: setSheetId,
     focusGrid: () => grid.current?.focus(),
     report: setError,
+    state: <T,>(key: string, initial: T) => [(key in uiState ? uiState[key] : initial) as T, (value: T) => setUiState((all) => ({ ...all, [key]: value }))],
   }
 
   // ---------- status bar summary ----------

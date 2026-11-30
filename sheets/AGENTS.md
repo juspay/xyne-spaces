@@ -31,6 +31,7 @@ change event. Never update derived state directly from a UI handler.
 | Change formula parsing or evaluation | both engines (`packages/engine/src/{parser,eval}.ts`, `crates/engine/src/{lexer,parser,eval}.rs`) and `packages/core/src/formula/lexer.ts` | model |
 | Change number or date formatting | `packages/core/src/{numfmt,dates}.ts` **and** `crates/engine/src/{numfmt,dates}.rs` | — |
 | Add a feature with its own data (comments, validation, charts, filters…) | a new slice package with a `model.ts` and a `ui.tsx`. Copy `packages/notes` (smallest) or `packages/charts` (floating objects, per-attribute storage) | `workbook.ts`, `Grid.tsx`, `Spreadsheet.tsx` |
+| Test a cell value against a condition (greater than, contains, is empty…) | `testCondition` in `packages/core/src/condition.ts`; do not write another one | — |
 | Add a toolbar button, menu item, shortcut or panel for an existing module | a `UiFeature` in `packages/react/src/features/` or in the slice's `ui.tsx` | the shell |
 | Make a feature survive import and export | register a part with `SnapshotParts` (see `notes/src/model.ts`); for real Excel fidelity also add reading and writing in `packages/xlsx` | `core/src/snapshot.ts` unless the base shape changes |
 | Add a file format | a new `FileCodec`, passed to `standardFeatures(codecs)` | model, engines |
@@ -89,6 +90,10 @@ say so, and explain why no seam fits.
   `layer` for floating elements.
 - Cells whose value a module computes are claimed with `wb.claim` and released with `wb.release`. They are not
   stored and cannot be edited directly.
+- Interface state a feature needs across renders (is its panel open, what is being edited) goes through
+  `ctx.state(key, initial)`. It is local to one browser and never saved.
+- Formatting that is computed from a rule is registered with `Formatting.decorate(fn, { over: true })`. Never
+  write a rule's result into `ysheet.fmt`: the rule is what is shared, not its output.
 
 ## Before you say it is done
 

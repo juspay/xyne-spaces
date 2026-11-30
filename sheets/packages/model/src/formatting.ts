@@ -20,6 +20,7 @@ export class Formatting {
   /** sheetId -> cellKey -> style. Style objects are replaced, never mutated, so renderers can compare by identity. */
   private readonly cache = new Map<string, Map<string, CellStyle>>()
   private readonly decorators: StyleDecorator[] = []
+  private readonly overlays: StyleDecorator[] = []
 
   constructor(private readonly wb: Workbook) {
     this.map = wb.shared<unknown>('ysheet.fmt', {
@@ -71,12 +72,29 @@ export class Formatting {
     return r === undefined || c === undefined ? undefined : this.cache.get(sheetId)?.get(cellKey(r, c))
   }
 
-  /** Register a decorator; the first one that answers for a cell wins. */
-  decorate(fn: StyleDecorator): void {
-    this.decorators.push(fn)
+  /**
+   * Register a decorator: presentation that is computed rather than stored.
+   * By default it sits under what the user set on the cell and is written to
+   * files with it (the first decorator that answers wins). With `over`, it
+   * wins over what the user set and is left out of files, because the rule
+   * that produced it is saved instead.
+   */
+  decorate(fn: StyleDecorator, options: { over?: boolean } = {}): void {
+    ;(options.over ? this.overlays : this.decorators).push(fn)
   }
 
+  /** What the cell looks like on screen. */
   getStyle(sheetId: string, row: number, col: number): CellStyle | undefined {
+    let style = this.baseStyle(sheetId, row, col)
+    for (const fn of this.overlays) {
+      const extra = fn(sheetId, row, col)
+      if (extra) style = style ? { ...style, ...extra } : extra
+    }
+    return style
+  }
+
+  /** The cell's own formatting, without what rules lay over it. This is what files carry. */
+  baseStyle(sheetId: string, row: number, col: number): CellStyle | undefined {
     const stored = this.stored(sheetId, row, col)
     for (const fn of this.decorators) {
       const extra = fn(sheetId, row, col)

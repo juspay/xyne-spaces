@@ -4,6 +4,7 @@ import { jsonCodec } from '@ysheet/core'
 import { Engine } from '@ysheet/engine'
 import { Formatting, Hidden, Merges, Names, Sizes, View, loadSnapshot, toSnapshot, type Workbook } from '@ysheet/model'
 import { Charts } from '@ysheet/charts/model'
+import { ConditionalFormats } from '@ysheet/condfmt/model'
 import { Filters } from '@ysheet/filter/model'
 import { Notes } from '@ysheet/notes/model'
 import { Pivots } from '@ysheet/pivot/model'
@@ -36,6 +37,10 @@ const MODULES: Entry[] = [
   { map: 'ysheet.notes', populate: (wb, s) => wb.use(Notes).set(s, 3, 1, 'check') },
   { map: 'ysheet.pivots', populate: (wb, s) => void wb.use(Pivots).add(s, 0, 8, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { rows: [wb.colId(s, 0)!], values: [{ field: wb.colId(s, 1)!, agg: 'sum' }] }) },
   { map: 'ysheet.filters', populate: (wb, s) => (wb.use(Filters).set(s, { r1: 0, c1: 0, r2: 3, c2: 1 }), wb.use(Filters).setCriterion(s, 0, { hide: ['s:y'] })) },
+  {
+    map: 'ysheet.condfmt',
+    populate: (wb, s) => (void wb.use(ConditionalFormats).add(s, { r1: 1, c1: 1, r2: 3, c2: 1 }, { kind: 'cell', condition: { op: 'gt', a: '1' }, style: { fill: '#b7e1cd' } }), void wb.use(ConditionalFormats).add(s, { r1: 1, c1: 0, r2: 3, c2: 1 }, { kind: 'formula', formula: '$B2>=2', style: { bold: true } })),
+  },
   { map: 'ysheet.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
 ]
 /** Top-level types that belong to the kernel. */

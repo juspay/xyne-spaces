@@ -126,7 +126,7 @@ export function toSnapshot(wb: Workbook): WorkbookSnapshot {
       seen.add(k)
       const formula = wb.getFormula(id, row, col)
       const value = wb.getValue(id, row, col)
-      const style = fmt.getStyle(id, row, col)
+      const style = fmt.baseStyle(id, row, col)
       if (formula === undefined && value === null && !style) return
       cells.push({
         row,
