@@ -39,7 +39,7 @@ export interface ComposerGitRef {
 const TRIGGER = cn(
   'relative inline-flex h-6 max-w-[16rem] items-center gap-1.5 rounded-full px-2 text-xs text-muted-foreground',
   'before:absolute before:inset-x-0 before:-inset-y-2 before:content-[""]',
-  'transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.97]',
+  'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
   'hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground',
   'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',
 );

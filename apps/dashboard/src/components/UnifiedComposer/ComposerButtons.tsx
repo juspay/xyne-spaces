@@ -102,7 +102,7 @@ export function ComposerSendButton({
           tabIndex={voice ? 0 : -1}
           aria-hidden={!voice}
           className={cn(
-            'absolute inset-0 grid place-items-center rounded-full bg-foreground text-background transition-[opacity,transform,background-color] duration-150 ease-out hover:bg-foreground/85 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+            'absolute inset-0 grid place-items-center rounded-full bg-foreground text-background transition-[opacity,scale,background-color] duration-150 ease-out hover:bg-foreground/85 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
             voice ? 'scale-100 opacity-100' : 'pointer-events-none scale-75 opacity-0',
           )}
           data-track-category='Composer'
@@ -119,7 +119,7 @@ export function ComposerSendButton({
         tabIndex={voice ? -1 : 0}
         aria-hidden={voice}
         className={cn(
-          'absolute inset-0 grid place-items-center rounded-full text-background transition-[opacity,transform,background-color] duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+          'absolute inset-0 grid place-items-center rounded-full text-background transition-[opacity,scale,background-color] duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           voice && 'pointer-events-none scale-75 opacity-0',
           hasContent || streaming
             ? 'bg-foreground hover:bg-foreground/85'

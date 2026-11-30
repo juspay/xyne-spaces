@@ -142,7 +142,7 @@ export function ComposerPermissionPicker({
           title={`${current.label}: ${current.description} (⌘⇧A)`}
           className={cn(
             'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full pe-3 ps-2.5 text-sm',
-            'transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.97]',
+            'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
             'hover:bg-secondary data-[state=open]:bg-secondary',
             value !== 'full-access' && 'hover:text-foreground data-[state=open]:text-foreground',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',

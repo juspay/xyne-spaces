@@ -332,7 +332,7 @@ export function ComposerModelPicker({
           disabled={disabled}
           className={cn(
             'inline-flex h-8 max-w-[18rem] shrink-0 items-center gap-1.5 rounded-full px-3 text-sm',
-            'transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.97]',
+            'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
             'text-foreground hover:bg-secondary data-[state=open]:bg-secondary disabled:pointer-events-none disabled:opacity-60',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',
           )}
