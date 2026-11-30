@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "dev": "npm run dev -w @ysheet/demo",
     "build": "npm run build -w @ysheet/demo",
-    "e2e": "npm run e2e -w @ysheet/demo"
+    "e2e": "npm run e2e -w @ysheet/demo",
+    "notices": "node scripts/third-party-notices.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

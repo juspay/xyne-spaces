@@ -284,6 +284,12 @@ Rebuild the engine after changing `crates/engine`: `npm run build -w @ysheet/eng
 - Deleted rows leave tombstones in the Yjs document; very long-lived sheets will want periodic compaction.
 - XLSX output is verified against openpyxl, not against Excel itself.
 
+## Licensing
+
+This code is proprietary (`"license": "UNLICENSED"`). It ships with open-source libraries, all MIT, whose notices are in
+`THIRD_PARTY_NOTICES.md`. Include that file with anything you distribute, and regenerate it with `npm run notices`
+whenever dependencies change.
+
 ## Embedding
 
 ```tsx
