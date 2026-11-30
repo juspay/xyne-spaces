@@ -6,6 +6,7 @@ const livekit = {
   e2eeMasterKeyVersion: 2,
   e2eePreviousMasterKeys: { '1': KEY_V1 } as Record<string, string>,
   e2eeKeySource: 'derived' as 'derived' | 'encryption-service',
+  e2eeTranscriptionKeyVersion: 3,
 };
 
 const generateKey = jest.fn();
@@ -189,7 +190,21 @@ describe('callEncryptionService with keys from the encryption service', () => {
     await expect(callEncryptionService.credentialsForJoin(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, user)).rejects.toThrow(/re-encrypted/);
   });
 
-  it('refuses a service key to anyone but a signed-in user (guests and the agent, for now)', async () => {
+  it("encrypts the agent's key to its pinned key, naming only the version", async () => {
+    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
+    await expect(callEncryptionService.credentialsForAgent(serviceKeyed, noPin)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'transcription', version: 3 } });
+  });
+
+  it('fails the agent session when the key is not re-encrypted, and serves derived calls in clear for sealing', async () => {
+    transformResponse.mockResolvedValue({ body: { encryptedKey: 'ENC:v1|dek-1|wrapped' } });
+    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin)).rejects.toThrow(/re-encrypted/);
+    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin)).resolves.toEqual({ key: keyAt(1) });
+    await expect(callEncryptionService.credentialsForAgent(row('ACTIVE'), noPin)).resolves.toBeUndefined();
+  });
+
+  it('refuses a service key to anyone but a signed-in user or the agent (guests, for now)', async () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.credentialsForJoin(serviceKeyed, noPin)).rejects.toThrow(/signed-in recipient/);
     await expect(callEncryptionService.credentialsForJoin(serviceKeyed, noPin, '')).rejects.toThrow(/signed-in recipient/);

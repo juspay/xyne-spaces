@@ -121,12 +121,12 @@ export type SealEventInput = {
 /** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
 export type TransitCaller = {
   /**
-   * A pinned client: the ingress or egress proxy (Xyne Apps traffic), or the Xyne egress
-   * recording a call (call keys, PROXY_RECORDING_CLIENT_KEYS). The encryption service then uses
-   * its apps server keys and the key pinned for this role and version, and refuses an
-   * `authToken` alongside it.
+   * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
+   * a call (PROXY_RECORDING_CLIENT_KEYS), or the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+   * The encryption service then uses its apps server keys and the key pinned for this role and
+   * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
