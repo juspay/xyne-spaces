@@ -627,7 +627,7 @@ const ThreadList = ({
           data-component='ThreadList'
           ref={scrollContainerRef}
           onClickCapture={handleMessageListClick}
-          className='h-full overflow-auto no-scrollbar pt-9'
+          className='h-full overflow-auto no-scrollbar pt-4'
           style={{ paddingBottom: ACTIVITY_BAR_PADDING }}
         >
           <div ref={scrollContentRef}>
@@ -755,7 +755,7 @@ const ThreadList = ({
         data-component='ThreadList'
         ref={scrollContainerRef}
         onClickCapture={handleMessageListClick}
-        className='h-full overflow-auto no-scrollbar pt-9'
+        className='h-full overflow-auto no-scrollbar pt-4'
         style={{ paddingBottom: ACTIVITY_BAR_PADDING }}
       >
         <div ref={scrollContentRef}>
