@@ -113,7 +113,7 @@ const kanbanTicketsPageArgsSchema = z.object({
         type: z.literal('formField'),
         fieldId: z.string(),
         fieldName: z.string().optional(),
-        // Saved views from before the type was stored can omit it; the group then only requires the field to be set.
+        // Saved views from before the type was stored can omit it; the group then matches on actualFieldValue.
         fieldType: z.string().optional(),
       }),
     ])
@@ -203,6 +203,12 @@ const supportDynamicFieldFiltersSchema = z
   .optional();
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
+
+// A kanban group without a fieldType matches on actualFieldValue, which every write still fills (dual write).
+const toActualFieldValueQueryValue = (
+  value: string | number | boolean,
+): string | number | boolean =>
+  typeof value === 'string' ? JSON.stringify(value) : value;
 
 const applySupportDynamicFieldFilters = (
   query: any,
@@ -626,7 +632,9 @@ const applyKanbanTicketPageConditions = (
   } else if (typeof groupBy === 'object' && groupBy.type === 'formField' && formFieldValue !== undefined) {
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
-      if (!groupBy.fieldType) return fevQuery;
+      if (!groupBy.fieldType) {
+        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+      }
       return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, null);
     });
   }

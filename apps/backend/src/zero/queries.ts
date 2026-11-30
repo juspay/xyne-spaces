@@ -109,7 +109,7 @@ const kanbanTicketsPageArgsSchema = z.object({
         type: z.literal('formField'),
         fieldId: z.string(),
         fieldName: z.string().optional(),
-        // Saved views from before the type was stored can omit it; the group then only requires the field to be set.
+        // Saved views from before the type was stored can omit it; the group then matches on actualFieldValue.
         fieldType: z.string().optional(),
       }),
     ])
@@ -121,7 +121,8 @@ const kanbanTicketsPageArgsSchema = z.object({
     .array(z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])),
-      fieldType: z.string(),
+      // Optional until PR 4: old clients omit it and match on actualFieldValue.
+      fieldType: z.string().optional(),
     }))
     .optional(),
   filters: kanbanTicketPageFiltersSchema.optional(),
@@ -202,7 +203,8 @@ const supportDynamicFieldFiltersSchema = z
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
       // Values match on the typed columns for this type; with no values or range, the field only has to be set.
-      fieldType: z.string(),
+      // Optional until PR 4: old clients omit it and match on actualFieldValue.
+      fieldType: z.string().optional(),
       dateRange: z.object({ start: z.number().optional(), end: z.number().optional() }).optional(),
     }),
   )
@@ -210,16 +212,32 @@ const supportDynamicFieldFiltersSchema = z
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
 
+// Requests without a fieldType match on actualFieldValue, which every write still fills (dual write).
+const toActualFieldValueQueryValue = (
+  value: string | number | boolean,
+): string | number | boolean =>
+  typeof value === 'string' ? JSON.stringify(value) : value;
+
 const applySupportDynamicFieldFilters = (
   query: any,
   dynamicFieldFilters: SupportDynamicFieldFilters,
 ) => {
   if (!dynamicFieldFilters?.length) return query;
   for (const fieldFilter of dynamicFieldFilters) {
-    const { fieldId, fieldType } = fieldFilter;
+    const { fieldId, fieldType, values } = fieldFilter;
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
-      return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, formEntityValueTextHash);
+      if (fieldType) {
+        return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, formEntityValueTextHash);
+      }
+      if (!values || values.length === 0) return fevQuery;
+      return fevQuery.where((helpers: any) =>
+        helpers.or(
+          ...values.map((value: string | number | boolean) =>
+            helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
+          ),
+        ),
+      );
     });
   }
   return query;
@@ -593,10 +611,19 @@ const applyKanbanTicketPageConditions = (
         const fevQuery = formEntityValue
           .where('entityType', 'TICKET')
           .where('fieldId', dynamicFieldFilter.fieldId);
-        return applyTypedDynamicFieldFilter(
-          fevQuery,
-          { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
-          formEntityValueTextHash,
+        if (dynamicFieldFilter.fieldType) {
+          return applyTypedDynamicFieldFilter(
+            fevQuery,
+            { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
+            formEntityValueTextHash,
+          );
+        }
+        return fevQuery.where((helpers: any) =>
+          helpers.or(
+            ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
+              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
+            ),
+          ),
         );
       });
     }
@@ -623,7 +650,9 @@ const applyKanbanTicketPageConditions = (
   } else if (typeof groupBy === 'object' && groupBy.type === 'formField' && formFieldValue !== undefined) {
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
-      if (!groupBy.fieldType) return fevQuery;
+      if (!groupBy.fieldType) {
+        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+      }
       return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, formEntityValueTextHash);
     });
   }
