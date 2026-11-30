@@ -423,6 +423,7 @@ export class CallController {
         sdlcLink,
         summaryModelPreference,
         recordingType,
+        supportsEncryption,
       } = req.body;
       // Recording summary LLM tier the client carried from its localStorage;
       // stamped onto the detailed summary canvas so headless call-end
@@ -542,6 +543,15 @@ export class CallController {
           ...(headlessAgentName && { agentName: headlessAgentName }),
         });
 
+        // End-to-end encrypted when the recorder joins encrypted and the call can be recorded
+        // encrypted. Pinned now, not at activation: this response hands out the key.
+        const headlessE2ee = callEncryptionService.stateAtActivation(
+          callEncryptionService.stateForNewCall({
+            callType: CallType.HEADLESS,
+            clientSupportsEncryption: supportsEncryption === true,
+          }),
+        );
+
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.
         stage = 'pending_call_record';
@@ -565,6 +575,7 @@ export class CallController {
             ...(channelId && conversationId ? { channelId, conversationId } : {}),
             ...(headlessAgentName && { agentName: headlessAgentName }),
           },
+          ...(headlessE2ee && { e2ee: headlessE2ee }),
           now: new Date(),
         });
 
@@ -599,6 +610,13 @@ export class CallController {
           callType,
         });
 
+        // The media key travels only here, over the authenticated response; never via LiveKit.
+        const headlessEncryption = await callEncryptionService.credentialsForState(
+          { externalId: callExternalId, workspaceId: req.user!.workspaceId! },
+          headlessE2ee,
+          req.authToken,
+        );
+        if (headlessEncryption) res.set('Cache-Control', 'no-store');
         res.json({
           success: true,
           token,
@@ -610,6 +628,7 @@ export class CallController {
           notesCanvasId,
           detailedSummaryCanvasId,
           ...(conversationId ? { conversationId } : {}),
+          ...(headlessEncryption && { encryption: headlessEncryption }),
         });
         return;
       }

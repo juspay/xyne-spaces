@@ -101,12 +101,27 @@ class CallEncryptionService {
   /**
    * Encryption state for a call being created, decided once when its row is written
    * (every creator in callRepository, the automation transaction and the Zero mutator
-   * call this). HEADLESS recordings stay clear: their only participants are the
-   * recorder and the agent, neither of which holds a key. Rows written before this
-   * shipped have no state and run unencrypted, so in-flight calls survive a deploy.
+   * call this). Rows written before this shipped have no state and run unencrypted, so
+   * in-flight calls survive a deploy.
+   *
+   * A HEADLESS recording is encrypted only when its client says it joins encrypted
+   * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
+   * would publish plaintext into it) and the call can be recorded encrypted, since recording
+   * is all a HEADLESS call is for. Its other participants hold the key already: the agent
+   * (sealed to its job) and egress (through the recording template).
    */
-  stateForNewCall(params: { callType: CallType }): CallEncryptionState | undefined {
-    return params.callType === CallType.HEADLESS ? undefined : { enabled: true };
+  stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
+    if (params.callType !== CallType.HEADLESS) return { enabled: true };
+    return params.clientSupportsEncryption === true && this.canRecordEncryptedCalls() ? { enabled: true } : undefined;
+  }
+
+  /**
+   * Whether egress can record an end-to-end encrypted call: the recording template is
+   * configured and the backend derives call keys itself (a key held only by the encryption
+   * service never reaches the template).
+   */
+  canRecordEncryptedCalls(): boolean {
+    return Boolean(config.callRecording.templateUrl) && config.livekit.e2eeKeySource !== 'encryption-service';
   }
 
   /**
