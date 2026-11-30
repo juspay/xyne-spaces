@@ -147,7 +147,9 @@ export const Dialog = ({
               })}
           onInteractOutside={event => {
             const target = (event.detail?.originalEvent?.target ?? null) as Element | null;
-            if (target?.closest?.('[data-sonner-toast], [data-sonner-toaster]')) {
+            if (
+              target?.closest?.('[data-sonner-toast], [data-sonner-toaster], [data-above-dialogs]')
+            ) {
               event.preventDefault();
               return;
             }

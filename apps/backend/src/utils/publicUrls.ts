@@ -45,7 +45,7 @@ function getSingleHeader(req: Request | null | undefined, headerName: string): s
   return value;
 }
 
-function isTrustedOriginalHostname(hostname: string): boolean {
+export function isTrustedOriginalHostname(hostname: string): boolean {
   return appConfig.trustedOriginalHostDomains.some(
     (domain: string) => hostname === domain || hostname.endsWith(`.${domain}`),
   );

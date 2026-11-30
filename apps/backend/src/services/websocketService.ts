@@ -1,5 +1,5 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
+import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus, reveal, type UnreadableString } from '@xyne/shared';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -21,6 +21,17 @@ import {
   transformPayloadForClient,
   type TransitCaller,
 } from '@/services/encryption';
+
+/**
+ * The socket exit, as unwrapForWrite (zero/unreadableTransaction.ts) is the database write's:
+ * an UnreadableString a socket event carries (an ephemeral bot message, never stored) as the
+ * value it holds, right before the event is published. It goes through Redis to the sockets,
+ * where emitPerRecipient re-encrypts storage ciphertext for each recipient's transit key.
+ * scripts/validate-unreadable-boundaries.sh lists this file.
+ */
+export function openForSocket(value: UnreadableString): string {
+  return reveal(value);
+}
 
 
 interface AuthenticatedSocket extends Socket {
@@ -1378,10 +1389,20 @@ class WebSocketService {
         return;
       }
 
-      this.io?.to(`user:${userId}`).emit(event.type, {
-        ...event.data,
-        timestamp: event.timestamp,
-      });
+      const roomName = `user:${userId}`;
+      const payload = { ...event.data, timestamp: event.timestamp };
+
+      // Storage ciphertext (an ephemeral message's content from a transit-proxied app, stored
+      // under the workspace DEK and never decrypted on the server) is re-encrypted per socket
+      // for that tab's transit key, as broadcastToSession does; a socket without one gets nothing.
+      if (this.io && this.requiresRecipientTransform(payload)) {
+        const socketIds = Array.from(this.io.sockets.adapter.rooms.get(roomName) ?? []);
+        await this.emitPerRecipient(socketIds, event.type, payload, (recipientPayload) => recipientPayload);
+        logger.info(`✅ [USER-EVENT] Broadcasted ${event.type} per recipient to room ${roomName}`);
+        return;
+      }
+
+      this.io?.to(roomName).emit(event.type, payload);
 
       logger.info(`✅ [USER-EVENT] Broadcasted ${event.type} to room user:${userId}`);
     } catch (error) {

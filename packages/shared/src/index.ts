@@ -83,3 +83,6 @@ export * from './sdlc';
 export * from './sdlcFolderAncestry';
 export { refileSdlcFolderEdges } from './zero/sdlcFolderAncestry';
 export * from './validation/etaManagementSchema';
+export * from './slack/index.js';
+export { sanitizeMessageContent } from './sanitize/messageContent.js';
+export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
