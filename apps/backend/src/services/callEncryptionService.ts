@@ -49,13 +49,20 @@ const TRANSIT_CIPHERTEXT_PREFIX = 'ENC:v1|tk-';
 type KeyedCall = Pick<Call, 'id' | 'externalId' | 'metadata' | 'status' | 'workspaceId'>;
 
 /**
- * The access token of the signed-in user a call's E2EE key is released to: the encryption
- * service encrypts the key to the transit key registered for that session. Guests and the
- * agent have none, so they are refused a service-issued key for now.
+ * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the
+ * transcription agent's key pinned in the encryption service. The agent names the version it
+ * holds; the service only accepts versions ops pinned, so agents can roll keys one pod at a time.
+ * Guests have neither, so they are refused one for now.
  */
-const transitCallerOf = (authToken: string | undefined): TransitCaller => {
-  if (!authToken) throw new Error('A service-issued call key needs a signed-in recipient');
-  return { authToken };
+type KeyRecipient = { authToken: string | undefined } | { agentKeyVersion: number | undefined };
+
+const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
+  if ('agentKeyVersion' in recipient) {
+    if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
+    return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
+  }
+  if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
+  return { authToken: recipient.authToken };
 };
 
 export type { CallEncryptionCredentials };
@@ -186,18 +193,33 @@ class CallEncryptionService {
     pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
     authToken?: string,
   ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { authToken });
+  }
+
+  /**
+   * Same, for the transcription agent: a service-issued key comes back encrypted to the agent's
+   * pinned key, a derived one in clear (the controller seals it to the job's one-time key).
+   */
+  async credentialsForAgent(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+    agentKeyVersion: number | undefined,
+  ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agentKeyVersion });
+  }
+
+  private async keyVersionForJoin(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+  ): Promise<number | undefined> {
     const state = encryptionStateOf(call);
     if (state?.enabled !== true) return undefined;
-    let keyVersion = state.keyVersion;
-    if (keyVersion === undefined) {
-      if (isNotYetActivated(call)) {
-        const current = this.currentKeyVersion();
-        keyVersion = (await pinKeyVersion(call.id, current)) ?? current;
-      } else {
-        keyVersion = LEGACY_KEY_VERSION;
-      }
-    }
-    return this.credentials(call, keyVersion, authToken);
+    if (state.keyVersion !== undefined) return state.keyVersion;
+    if (!isNotYetActivated(call)) return LEGACY_KEY_VERSION;
+    const current = this.currentKeyVersion();
+    return (await pinKeyVersion(call.id, current)) ?? current;
   }
 
   /**
@@ -235,7 +257,7 @@ class CallEncryptionService {
     authToken: string | undefined,
   ): Promise<CallEncryptionCredentials | undefined> {
     if (state?.enabled !== true) return undefined;
-    return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), authToken);
+    return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), { authToken });
   }
 
   /**
@@ -285,14 +307,14 @@ class CallEncryptionService {
   private async credentials(
     call: Pick<Call, 'externalId' | 'workspaceId'>,
     keyVersion: number,
-    authToken: string | undefined,
+    recipient: KeyRecipient,
   ): Promise<CallEncryptionCredentials> {
     const roomName = call.externalId;
     try {
       if (keyVersion !== SERVICE_KEY_VERSION) {
         return { key: this.deriveKey(roomName, keyVersion).toString('base64') };
       }
-      const caller = transitCallerOf(authToken);
+      const caller = transitCallerOf(recipient);
       const provider = getEncryptionProvider();
       const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
       const { body } = await provider.transformResponse({ encryptedKey: wrappedKey }, caller);
@@ -301,7 +323,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, signed_in=${Boolean(authToken)}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

@@ -2,9 +2,10 @@
 
 LiveKit hands the agent a job, but the key never travels through LiveKit. Before
 joining, the job asks the backend (POST /internal/transcription-agent/:callId/session)
-and only joins once the backend answers. The call key comes back sealed to a
-one-time X25519 key generated for this job, and lives only in this process's
-memory. Never log it.
+and only joins once the backend answers. A service-issued call key comes back
+encrypted by the encryption service to the agent's pinned transit key
+(`encryptedKey`, see agent_transit); a derived one sealed to a one-time X25519 key
+generated for this job (`sealedKey`). It lives only in this process's memory. Never log it.
 """
 import asyncio
 import base64
@@ -19,6 +20,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from livekit import rtc
 
 from config.logging import get_logger
+from infra.agent_transit import AgentTransitError, agent_transit
 
 logger = get_logger(__name__)
 
@@ -75,10 +77,21 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
     public_key = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
     )
+    # Already in memory when the forkserver preloaded it; loaded here only when it didn't.
+    transit, transit_error = None, "agent transit key not configured"
+    try:
+        transit = await asyncio.to_thread(agent_transit)
+    except AgentTransitError as e:  # messages carry no key material
+        transit_error = f"agent transit key: {e}"
+        logger.warning(f"[{room_name}] {transit_error}; only derived call keys can be opened")
+
     url = f"{backend_url}/internal/transcription-agent/{room_name}/session"
     headers = {"x-api-key": api_key, "Content-Type": "application/json"}
     # The backend gives each dispatch it created exactly one session.
     body = {"publicKey": base64.b64encode(public_key).decode("ascii"), "dispatchId": dispatch_id}
+    if transit is not None:
+        # The service encrypts to this version of our pinned key, so agents roll keys on their own.
+        body["transitKeyVersion"] = transit.version
 
     last_error = "no attempt"
     for attempt in range(_MAX_ATTEMPTS):
@@ -91,6 +104,10 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         data = await response.json()
                         if not data.get("encrypted"):
                             return CallSession(call_key=None)
+                        if data.get("encryptedKey"):
+                            if transit is None:
+                                raise CallSessionError(transit_error)
+                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]))
                         return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
                     reason = ""
                     if response.status == 403:
@@ -105,6 +122,10 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         break
         except (asyncio.TimeoutError, aiohttp.ClientError) as e:
             last_error = type(e).__name__
+        except CallSessionError:
+            raise
+        except AgentTransitError as e:  # messages carry no key material
+            raise CallSessionError(f"agent transit key: {e}") from None
         except Exception as e:  # malformed response or unseal failure
             raise CallSessionError(f"invalid session response: {type(e).__name__}") from None
 
