@@ -16,7 +16,21 @@ import {
   transitKeyStore,
 } from '../services/encryption/transitKeyStores';
 import { installMobileTransitPlatform } from '../services/encryption/transitPlatform';
+import { LotusTransitKey } from '../modules/transit-key/NativeTransitKeyModule';
 import { Event, logger } from '../utils/logger';
+
+/** The iOS notification extension opens encrypted previews with these; it cannot fetch them itself. */
+function saveServerKeysForNotifications(keyring: TransitKeyring): void {
+  LotusTransitKey?.saveServerKeys?.(JSON.stringify(keyring.serverPublicKeys)).catch(
+    (error: unknown) => {
+      logger.error(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {
+        type: 'transit_key',
+        message: '[TransitKey] Could not save the server keys for notifications',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    },
+  );
+}
 
 /** Auth session the key was last registered for; process-wide, like the shared bootstrap cache. */
 let registeredGeneration: number | null = null;
@@ -64,6 +78,7 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
   useEffect(() => {
     setActiveKeyring(apiEncryption ? keyring : null);
     if (keyring) {
+      saveServerKeysForNotifications(keyring);
       let cancelled = false;
       setSyncProxyTransitKey(keyring.clientPublicKey)
         .then(() => {

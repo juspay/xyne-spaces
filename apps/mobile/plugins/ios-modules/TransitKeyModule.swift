@@ -77,6 +77,24 @@ class TransitKeyModule: NSObject {
     }
   }
 
+  /// Keeps the server's public keys (JSON) in the App Group, so the notification extension can
+  /// open previews sent as transit ciphertext (TransitPreview.swift). They are public.
+  @objc
+  func saveServerKeys(
+    _ json: String,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String,
+      let defaults = UserDefaults(suiteName: group)
+    else {
+      reject(Self.errorCode, "app_group: The App Group is not available", nil)
+      return
+    }
+    defaults.set(json, forKey: "lotus.transitServerKeys")
+    resolve(nil)
+  }
+
   // MARK: - Keys
 
   private enum TransitKeyError: Error, CustomStringConvertible {
