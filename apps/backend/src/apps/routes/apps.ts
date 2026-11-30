@@ -16,7 +16,6 @@ import workflowRoutes from './workflows';
 import { authenticateApp } from '../middelware/authenticator';
 import { uploadMultiple, uploadConfig } from '@/middleware/upload';
 import { authMiddleware } from '@/middleware/auth';
-import { FlowController } from '../controllers/flowController';
 import { webhookLimiter } from '@/middleware/rateLimiters';
 import { PlatformAdapterRegistry } from '../platform-adapters/types';
 import { SlackAdapter } from '../platform-adapters/slack';
@@ -24,7 +23,6 @@ import { SlackAdapter } from '../platform-adapters/slack';
 const router = Router();
 const appController = new AppController();
 const chatController = new ChatController();
-const flowController = new FlowController();
 const platformRegistry = new PlatformAdapterRegistry();
 
 platformRegistry.register(new SlackAdapter());
@@ -85,9 +83,6 @@ router.use("/calls", authenticateApp, callRoutes);
 
 // Workflow routes
 router.use("/workflows", authenticateApp, workflowRoutes);
-
-// Flow UI route
-router.post("/flow/action", authMiddleware.authenticate, flowController.executeAction);
 
 // Platform adapter routes
 platformRegistry.mountAll(router);
