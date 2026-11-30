@@ -70,7 +70,8 @@ test('find: Ctrl+F opens it, Next and Previous walk the matches, options narrow 
   await panel.getByLabel('Find', { exact: true }).press('Escape')
   await expect(panel).toBeHidden()
   await expect(page.locator('[data-ysheet="grid"]')).toBeFocused()
-  expect(await tint('B2')).toEqual([255, 255, 255])
+  // The canvas repaints on the next frame, so wait for it rather than sample at once.
+  await expect.poll(() => tint('B2')).toEqual([255, 255, 255])
 })
 
 test('replace: one at a time, all at once, inside formulas only when asked, undone in one step', async ({ page }) => {
