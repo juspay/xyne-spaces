@@ -50,6 +50,7 @@ import {
 } from './ComposerControls';
 import { CollectionsSubmenu } from './ComposerCollections';
 import { ComposerGlow } from './ComposerGlow';
+import { ListeningBars } from './ListeningBars';
 
 /** Below this width (the sidebar) the toolbar's mode chips drop their labels. */
 const COMPACT_WIDTH = 520;
@@ -746,17 +747,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             )}
             {voice.isRecording && isEmpty && (
               <div className='pointer-events-none absolute left-[18px] top-4 flex h-6 select-none items-center gap-3'>
-                <div className='flex items-end gap-[3px]' style={{ height: 16 }}>
-                  {[0, 120, 60, 180, 90].map((delay, i) => (
-                    <div
-                      key={delay}
-                      // Grey here; the shared class is orange for the channel composer.
-                      className='voice-wave-bar bg-muted-foreground!'
-                      style={{ height: [9, 16, 12, 16, 9][i], animationDelay: `${delay}ms` }}
-                    />
-                  ))}
-                </div>
-                <span className='text-sm text-muted-foreground'>Listening…</span>
+                <ListeningBars />
               </div>
             )}
           </div>

@@ -143,8 +143,9 @@ export function ComposerPermissionPicker({
           className={cn(
             'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full pe-3 ps-2.5 text-sm',
             'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
-            'hover:bg-secondary data-[state=open]:bg-secondary',
-            value !== 'full-access' && 'hover:text-foreground data-[state=open]:text-foreground',
+            '[@media(hover:hover)]:hover:bg-secondary data-[state=open]:bg-secondary',
+            value !== 'full-access' &&
+              '[@media(hover:hover)]:hover:text-foreground data-[state=open]:text-foreground',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',
             value === 'full-access'
               ? WARNING
@@ -199,7 +200,7 @@ export function ComposerPermissionPicker({
               }}
               className={cn(
                 'flex w-full items-start gap-3 rounded-xl px-2.5 py-2 text-left outline-hidden',
-                'transition-[background-color] duration-150 ease-out hover:bg-secondary focus-visible:bg-secondary',
+                'transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:bg-secondary',
                 'disabled:cursor-not-allowed disabled:opacity-40',
               )}
               data-track-category='Composer'

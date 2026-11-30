@@ -14,7 +14,7 @@ export const ComposerAttachButton = forwardRef<
       aria-label='Add to message'
       title='Add to message'
       className={cn(
-        'grid size-8 place-items-center rounded-full text-foreground transition-colors hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-secondary',
+        'grid size-8 place-items-center rounded-full text-foreground transition-colors [@media(hover:hover)]:hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-secondary',
         className,
       )}
       data-track-category='Composer'
@@ -48,7 +48,7 @@ export function ComposerMicButton({
       onClick={onClick}
       disabled={disabled || transcribing}
       className={cn(
-        'grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
+        'grid size-8 place-items-center rounded-full text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
         recording &&
           'bg-red-100 text-red-600 hover:bg-red-100 hover:text-red-600 dark:bg-red-900/30 dark:text-red-400 [[data-theme=midnight]_&]:bg-red-900/30 [[data-theme=midnight]_&]:text-red-400',
       )}
@@ -102,7 +102,7 @@ export function ComposerSendButton({
           tabIndex={voice ? 0 : -1}
           aria-hidden={!voice}
           className={cn(
-            'absolute inset-0 grid place-items-center rounded-full bg-foreground text-background transition-[opacity,scale,background-color] duration-150 ease-out hover:bg-foreground/85 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+            'absolute inset-0 grid place-items-center rounded-full bg-foreground text-background transition-[opacity,scale,background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-foreground/85 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
             voice ? 'scale-100 opacity-100' : 'pointer-events-none scale-75 opacity-0',
           )}
           data-track-category='Composer'
@@ -122,8 +122,8 @@ export function ComposerSendButton({
           'absolute inset-0 grid place-items-center rounded-full text-background transition-[opacity,scale,background-color] duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           voice && 'pointer-events-none scale-75 opacity-0',
           hasContent || streaming
-            ? 'bg-foreground hover:bg-foreground/85'
-            : 'bg-muted-foreground/70 hover:bg-muted-foreground',
+            ? 'bg-foreground [@media(hover:hover)]:hover:bg-foreground/85'
+            : 'bg-muted-foreground/70 [@media(hover:hover)]:hover:bg-muted-foreground',
         )}
         data-track-category='Composer'
         data-track-name={streaming ? 'stop' : 'send'}

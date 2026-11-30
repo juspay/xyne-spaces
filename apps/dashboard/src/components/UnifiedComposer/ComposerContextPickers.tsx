@@ -40,7 +40,7 @@ const TRIGGER = cn(
   'relative inline-flex h-6 max-w-[16rem] items-center gap-1.5 rounded-full px-2 text-xs text-muted-foreground',
   'before:absolute before:inset-x-0 before:-inset-y-2 before:content-[""]',
   'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
-  'hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground',
+  '[@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground',
   'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',
 );
 /** Thin scrollbar for the menu lists; the thumb follows the theme's foreground. */
@@ -148,7 +148,7 @@ function ListSearch({
 
 /** A row in the project list: the name only; the selected one sits on a grey fill. */
 const PROJECT_ROW =
-  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm text-foreground transition-[background-color] duration-150 ease-out hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-hidden';
+  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm text-foreground transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-hidden';
 
 export function ComposerFolderPicker({
   value,
@@ -247,7 +247,10 @@ export function ComposerFolderPicker({
             close();
             onClear();
           }}
-          className={cn(PROJECT_ROW, 'text-muted-foreground hover:text-foreground')}
+          className={cn(
+            PROJECT_ROW,
+            'text-muted-foreground [@media(hover:hover)]:hover:text-foreground',
+          )}
           data-track-category='Composer'
           data-track-name='clear-project'
         >
@@ -261,7 +264,10 @@ export function ComposerFolderPicker({
           close();
           onOpenFolder();
         }}
-        className={cn(PROJECT_ROW, 'text-muted-foreground hover:text-foreground')}
+        className={cn(
+          PROJECT_ROW,
+          'text-muted-foreground [@media(hover:hover)]:hover:text-foreground',
+        )}
         data-track-category='Composer'
         data-track-name='new-project'
       >
@@ -278,7 +284,7 @@ export interface ComposerWorktreeStatus {
 }
 
 const MENU_ROW =
-  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm text-foreground transition-[background-color] duration-150 ease-out hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50';
+  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm text-foreground transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50';
 
 export function ComposerWorktreeMenu({
   status,
@@ -462,7 +468,10 @@ export function ComposerWorkspacePicker({
               copyToClipboard(projectPath, 'path');
               setOpen(false);
             }}
-            className={cn(PROJECT_ROW, 'text-muted-foreground hover:text-foreground')}
+            className={cn(
+              PROJECT_ROW,
+              'text-muted-foreground [@media(hover:hover)]:hover:text-foreground',
+            )}
             data-track-category='Composer'
             data-track-name='copy-folder-path'
           >
@@ -645,7 +654,7 @@ export function ComposerBranchPicker({
                   <button
                     type='button'
                     onClick={onRetry}
-                    className='rounded-lg px-2 py-1 text-xs text-foreground transition-[background-color] duration-150 ease-out hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
+                    className='rounded-lg px-2 py-1 text-xs text-foreground transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
                     data-track-category='Composer'
                     data-track-name='retry-branches'
                   >
@@ -718,7 +727,10 @@ export function ComposerBranchPicker({
                   setQuery('');
                   inputRef.current?.focus();
                 }}
-                className={cn(PROJECT_ROW, 'text-muted-foreground hover:text-foreground')}
+                className={cn(
+                  PROJECT_ROW,
+                  'text-muted-foreground [@media(hover:hover)]:hover:text-foreground',
+                )}
                 data-track-category='Composer'
                 data-track-name='new-branch'
               >

@@ -125,7 +125,7 @@ export function EffortSlider({
             aria-label='Reset effort to Auto'
             title='Reset to Auto'
             onClick={() => onChange(null)}
-            className='relative grid size-6 place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 before:absolute before:-inset-1.5 hover:bg-secondary hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
+            className='relative grid size-6 place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 before:absolute before:-inset-1.5 [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
             data-track-category='Composer'
             data-track-name='effort-reset'
           >

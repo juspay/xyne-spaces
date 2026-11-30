@@ -62,6 +62,7 @@ import { VoiceInput, type VoiceInputHandle } from '@/components/ui/InputBox/Voic
 import { apiInstance } from '@/services/clients/apiClient';
 import { cn } from '@/utils/classNames';
 import './composerLayers.css';
+import { ListeningBars } from '../../components/Composer/ListeningBars';
 
 // Sample data for the browser, where there is no desktop app to read folders.
 const SAMPLE_PROJECTS: ComposerProject[] = [
@@ -540,16 +541,7 @@ export function OurComposerStage(): ReactElement {
                 />
                 {voice.isRecording && isEmpty && (
                   <div className='pointer-events-none absolute inset-x-0 top-0 flex h-6 select-none items-center gap-3'>
-                    <div className='flex items-end gap-[3px]' style={{ height: 16 }}>
-                      {[0, 120, 60, 180, 90].map((delay, i) => (
-                        <div
-                          key={delay}
-                          className='voice-wave-bar bg-muted-foreground!'
-                          style={{ height: [9, 16, 12, 16, 9][i], animationDelay: `${delay}ms` }}
-                        />
-                      ))}
-                    </div>
-                    <span className='text-sm text-muted-foreground'>Listening…</span>
+                    <ListeningBars />
                   </div>
                 )}
               </div>

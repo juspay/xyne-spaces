@@ -202,7 +202,7 @@ function AttachmentPill({
         type='button'
         aria-label={`Remove ${file.name}`}
         onClick={onRemove}
-        className='relative grid size-5 shrink-0 touch-manipulation place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 ease-out before:absolute before:-inset-2 hover:bg-foreground/10 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
+        className='relative grid size-5 shrink-0 touch-manipulation place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 ease-out before:absolute before:-inset-2 [@media(hover:hover)]:hover:bg-foreground/10 [@media(hover:hover)]:hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30'
         data-track-category='Composer'
         data-track-name='remove-attachment'
       >
@@ -215,7 +215,7 @@ function AttachmentPill({
 const PILL =
   'relative flex h-7 max-w-[16rem] items-center rounded-full bg-secondary pe-1 transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-foreground/10';
 const PILL_REMOVE =
-  'relative grid size-5 shrink-0 touch-manipulation place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 ease-out before:absolute before:-inset-2 hover:bg-foreground/10 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30';
+  'relative grid size-5 shrink-0 touch-manipulation place-items-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 ease-out before:absolute before:-inset-2 [@media(hover:hover)]:hover:bg-foreground/10 [@media(hover:hover)]:hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30';
 
 /**
  * A pill for something other than a file: an attached channel, person or ticket, a

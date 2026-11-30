@@ -42,7 +42,7 @@ export function ComposerProviderRow({
                 'focus-visible:ring-2 focus-visible:ring-foreground/30 disabled:pointer-events-none disabled:opacity-60',
                 selected
                   ? 'bg-secondary text-foreground'
-                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+                  : 'text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground',
               )}
               data-track-category='Composer'
               data-track-name='pick-provider'

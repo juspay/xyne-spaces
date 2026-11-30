@@ -84,7 +84,7 @@ export function modelProviderFor(
 }
 
 const ROW =
-  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left outline-hidden transition-[background-color] duration-150 ease-out hover:bg-secondary focus-visible:bg-secondary';
+  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left outline-hidden transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:bg-secondary';
 /** Space, not a line, separates sections after Auto; their rows sit slightly in from the heading. */
 const SECTION = 'mt-4 first:mt-0 [&_[role=option]]:ps-4';
 /** Heading icon sits in the logo column and its text in the name column, so both scan down. */
@@ -333,7 +333,7 @@ export function ComposerModelPicker({
           className={cn(
             'inline-flex h-8 max-w-[18rem] shrink-0 items-center gap-1.5 rounded-full px-3 text-sm',
             'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
-            'text-foreground hover:bg-secondary data-[state=open]:bg-secondary disabled:pointer-events-none disabled:opacity-60',
+            'text-foreground [@media(hover:hover)]:hover:bg-secondary data-[state=open]:bg-secondary disabled:pointer-events-none disabled:opacity-60',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',
           )}
           data-track-category='Composer'
@@ -396,7 +396,7 @@ export function ComposerModelPicker({
                   <button
                     type='button'
                     onClick={refetch}
-                    className='rounded-lg px-2 py-1 text-xs text-foreground hover:bg-secondary'
+                    className='rounded-lg px-2 py-1 text-xs text-foreground [@media(hover:hover)]:hover:bg-secondary'
                     data-track-category='Composer'
                     data-track-name='retry-models'
                   >
@@ -488,7 +488,7 @@ export function ComposerModelPicker({
                   role='switch'
                   aria-checked={value.fast}
                   onClick={() => onChange({ ...value, fast: !value.fast })}
-                  className='flex h-8 items-center gap-1.5 rounded-full ps-2 text-sm text-muted-foreground outline-hidden transition-[color] duration-150 ease-out hover:text-foreground focus-visible:ring-2 focus-visible:ring-foreground/30 aria-checked:text-foreground'
+                  className='flex h-8 items-center gap-1.5 rounded-full ps-2 text-sm text-muted-foreground outline-hidden transition-[color] duration-150 ease-out [@media(hover:hover)]:hover:text-foreground focus-visible:ring-2 focus-visible:ring-foreground/30 aria-checked:text-foreground'
                   data-track-category='Composer'
                   data-track-name='speed-fast'
                 >

@@ -569,7 +569,7 @@ export function PlusMenu({
             aria-label='Add to message'
             title='Add to message'
             className={cn(
-              'inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
+              'inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground',
               'data-[state=open]:bg-secondary data-[state=open]:text-foreground',
             )}
             data-track-category='XyneAI'

@@ -39,6 +39,7 @@ import {
   useSlashCommands,
   type ModelChoice,
 } from '../UnifiedComposer';
+import { ListeningBars } from '../Composer/ListeningBars';
 
 /** Below this width the toolbar's mode chips drop their labels. */
 const COMPACT_WIDTH = 520;
@@ -378,17 +379,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
               />
               {voice.isRecording && isEmpty && (
                 <div className='pointer-events-none absolute inset-x-0 top-0 flex h-6 select-none items-center gap-3'>
-                  <div className='flex items-end gap-[3px]' style={{ height: 16 }}>
-                    {[0, 120, 60, 180, 90].map((delay, i) => (
-                      <div
-                        key={delay}
-                        // Grey here; the shared class is orange for the channel composer.
-                        className='voice-wave-bar bg-muted-foreground!'
-                        style={{ height: [9, 16, 12, 16, 9][i], animationDelay: `${delay}ms` }}
-                      />
-                    ))}
-                  </div>
-                  <span className='text-sm text-muted-foreground'>Listening…</span>
+                  <ListeningBars />
                 </div>
               )}
             </div>
