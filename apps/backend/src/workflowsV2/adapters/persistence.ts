@@ -242,7 +242,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
       const steps = await db.workflowStep.findMany({
         where: { workflowExecutionId: { in: page.map((run) => run.id) }, stepExecutorType: { not: 'conditional' } },
-        select: { workflowExecutionId: true, stepName: true, status: true, stepExecutorType: true },
+        select: {
+          workflowExecutionId: true,
+          stepName: true,
+          status: true,
+          stepExecutorType: true,
+          createdAt: true,
+          updatedAt: true,
+        },
       });
       const trails = new Map<string, ConversationFact['steps'][number][]>();
       for (const step of steps) {
@@ -252,6 +259,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
           stepName: step.stepName.slice(step.stepName.lastIndexOf('/') + 1),
           status: step.status,
           executorType: step.stepExecutorType,
+          createdAt: step.createdAt,
+          updatedAt: step.updatedAt,
         });
         trails.set(step.workflowExecutionId, trail);
       }
