@@ -10,7 +10,7 @@ import { openEgressObject, openRecordingGrant, parseClientKey } from '@/services
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { getStorageService } from '@/services/storage';
-import { runAsServiceActor } from '@/database/tenant/context';
+import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { stitchHlsToMp4 } from '@/utils/ffmpeg';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
@@ -339,12 +339,14 @@ class CallRecordingService {
 
       const mimetype = recordingMimetype(recording.recordingType);
       const buffer = await fs.readFile(localOut);
-      // As the workspace: the stitch job has no tenant context, and with storage encryption on
-      // the storage service stores the file under its workspace's storage key (SafeStorageService),
-      // refusing a write that has no workspace.
-      await runAsServiceActor(recording.startedBy, call.workspaceId, () =>
-        this.storageService.uploadFileV2(buffer, { path: paths.mp4Path, contentType: mimetype }),
-      );
+      // As the workspace (bypassAcl): stored under its storage key when storage encryption is on.
+      await uploadStitchedRecording({
+        startedBy: recording.startedBy,
+        workspaceId: call.workspaceId,
+        path: paths.mp4Path,
+        buffer,
+        contentType: mimetype,
+      });
       if (!(await this.waitForFileExists(paths.mp4Path))) {
         throw new Error(`stitched MP4 not found at ${paths.mp4Path}`);
       }
