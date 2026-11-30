@@ -52,6 +52,7 @@ import type {
 import { GateCategory } from '@xyne/workflow-sdk';
 import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
 import type { ResumePayload } from '@xyne/workflow-sdk/common';
+import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { decrypt, encrypt } from '@/services/encryptionService';
@@ -199,6 +200,75 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const last = page[page.length - 1];
 
     return hasMore && last ? { items, nextCursor: last.id } : { items };
+  }
+
+  /**
+   * Runs of one workflow created in `[since, until)`, newest first, each with its step trail
+   * (name, status, executor type), handed to `onPage` a page at a time for the Analytics tab.
+   *
+   * Step `data` (~0.1 MB a run) is never selected, so one page of small rows is all that is held.
+   * Runs page by keyset on the (workflowId, createdAt, id) index; a page's steps are one `IN` read.
+   */
+  async scanConversationFacts(
+    filter: XyneFilter,
+    params: { workflowId: string; since: Date; until: Date; pageSize: number },
+    onPage: (page: ConversationFact[]) => void,
+  ): Promise<{ truncated: boolean }> {
+    let after: { createdAt: Date; id: string } | undefined;
+    for (;;) {
+      const runs = await db.workflowExecution.findMany({
+        where: {
+          ...WORKFLOWS_SCOPE,
+          workflowId: params.workflowId,
+          workflow: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE },
+          createdAt: { gte: params.since, lt: params.until },
+          ...(after
+            ? {
+                OR: [
+                  { createdAt: { lt: after.createdAt } },
+                  { createdAt: after.createdAt, id: { lt: after.id } },
+                ],
+              }
+            : {}),
+        },
+        select: { id: true, status: true, createdAt: true, updatedAt: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        // One row past the page says whether there is more, without a count.
+        take: params.pageSize + 1,
+      });
+      const more = runs.length > params.pageSize;
+      const page = more ? runs.slice(0, params.pageSize) : runs;
+      if (page.length === 0) return { truncated: false };
+
+      const steps = await db.workflowStep.findMany({
+        where: { workflowExecutionId: { in: page.map((run) => run.id) }, stepExecutorType: { not: 'conditional' } },
+        select: { workflowExecutionId: true, stepName: true, status: true, stepExecutorType: true },
+      });
+      const trails = new Map<string, ConversationFact['steps'][number][]>();
+      for (const step of steps) {
+        if (!step.stepName || !step.status) continue;
+        const trail = trails.get(step.workflowExecutionId) ?? [];
+        trail.push({
+          stepName: step.stepName.slice(step.stepName.lastIndexOf('/') + 1),
+          status: step.status,
+          executorType: step.stepExecutorType,
+        });
+        trails.set(step.workflowExecutionId, trail);
+      }
+      onPage(
+        page.map((run) => ({
+          id: run.id,
+          status: run.status,
+          createdAt: run.createdAt,
+          updatedAt: run.updatedAt,
+          steps: trails.get(run.id) ?? [],
+        })),
+      );
+
+      const last = page[page.length - 1];
+      if (!more || !last) return { truncated: false };
+      after = { createdAt: last.createdAt, id: last.id };
+    }
   }
 
   /**
