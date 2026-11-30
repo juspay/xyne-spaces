@@ -50,13 +50,17 @@ type KeyedCall = Pick<Call, 'id' | 'externalId' | 'metadata' | 'status' | 'works
 
 /**
  * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the
- * transcription agent's key pinned in the encryption service (the backend only names its
- * version). Guests have neither, so they are refused one for now.
+ * transcription agent's key pinned in the encryption service. The agent names the version it
+ * holds; the service only accepts versions ops pinned, so agents can roll keys one pod at a time.
+ * Guests have neither, so they are refused one for now.
  */
-type KeyRecipient = { authToken: string | undefined } | { agent: true };
+type KeyRecipient = { authToken: string | undefined } | { agentKeyVersion: number | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
-  if ('agent' in recipient) return { proxyClient: { role: 'transcription', version: config.livekit.e2eeTranscriptionKeyVersion } };
+  if ('agentKeyVersion' in recipient) {
+    if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
+    return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
+  }
   if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
   return { authToken: recipient.authToken };
 };
@@ -200,9 +204,10 @@ class CallEncryptionService {
   async credentialsForAgent(
     call: KeyedCall,
     pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+    agentKeyVersion: number | undefined,
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
-    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agent: true });
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agentKeyVersion });
   }
 
   private async keyVersionForJoin(
@@ -318,7 +323,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agent' in recipient ? 'agent' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

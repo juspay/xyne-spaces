@@ -33,6 +33,8 @@ const callSessionBodySchema = z.object({
   publicKey: z.string().refine((value) => callEncryptionService.isUsableAgentPublicKey(value), 'publicKey must be a 32-byte X25519 key'),
   /** The LiveKit dispatch this job belongs to (`ctx.job.dispatch_id`). */
   dispatchId: z.string().min(1).max(128),
+  /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
+  transitKeyVersion: z.number().int().min(1).optional(),
 });
 
 /** A caller-supplied `limit` query param, parsed and bounded so one request can't pull a whole table. */
@@ -167,7 +169,7 @@ class TranscriptionAgentController {
         return;
       }
 
-      const { dispatchId, publicKey } = parsed.data;
+      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
       const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
@@ -177,7 +179,7 @@ class TranscriptionAgentController {
         return;
       }
 
-      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion);
+      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
         res.json({ success: true, encrypted: false });

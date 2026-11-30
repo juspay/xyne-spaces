@@ -8,14 +8,19 @@ as `ENC:v1|tk-<server version>|base64(iv(12) || ciphertext || tag(16))`.
 
 Env, as for the transit proxies:
   AGENT_TRANSIT_CLIENT_KEY   `<version>:<64 hex P-256 scalar>`. In production a KMS-encrypted
-                             file in /etc/secrets/kms/, decrypted at startup when
-                             SECRETS_KMS_KEY_NAME is set. Never log it.
+                             file in /etc/secrets/kms/, decrypted when SECRETS_KMS_KEY_NAME is set.
+                             Never log it. The agent sends its version with each /session request.
   AGENT_TRANSIT_SERVER_KEYS  `<version>:<base64 point>,...`: the public halves of the encryption
                              service's PROXY_TRANSIT_SERVER_KEYS.
+Neither set (a deploy without the encryption service): nothing loads, derived call keys only.
+
+The key is decrypted once per pod, in the forkserver (agent_transit_preload), and kept only in that
+memory, which job processes inherit; see load_at_startup.
 """
 import base64
 import binascii
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -86,6 +91,9 @@ class AgentTransit:
             raise AgentTransitError("call key payload has no key")
         return key
 
+    def __reduce__(self):
+        raise TypeError("AgentTransit holds a private key and is never pickled")
+
 
 def parse_client_key(raw: str) -> "tuple[int, ec.EllipticCurvePrivateKey]":
     version, sep, hex_scalar = raw.strip().partition(":")
@@ -118,47 +126,107 @@ def parse_server_keys(raw: str) -> Dict[int, bytes]:
 
 def _kms_decrypt(key_name: str, ciphertext_b64: str) -> str:
     """GCP KMS decrypt over REST with the pod's credentials (no extra dependency)."""
-    import google.auth
-    from google.auth.transport.requests import AuthorizedSession
+    try:
+        import google.auth
+        from google.auth.transport.requests import AuthorizedSession
 
-    credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloudkms"])
-    response = AuthorizedSession(credentials).post(
-        f"https://cloudkms.googleapis.com/v1/{key_name}:decrypt",
-        json={"ciphertext": ciphertext_b64},
-        timeout=10,
+        credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloudkms"])
+        response = AuthorizedSession(credentials).post(
+            f"https://cloudkms.googleapis.com/v1/{key_name}:decrypt",
+            json={"ciphertext": ciphertext_b64},
+            timeout=10,
+        )
+        if response.status_code != 200:
+            raise AgentTransitError(f"KMS decrypt of {_CLIENT_KEY_ENV} failed: status={response.status_code}")
+        return base64.b64decode(response.json()["plaintext"]).decode("utf-8")
+    except AgentTransitError:
+        raise
+    except Exception as e:  # credentials, transport, malformed response: name only, never the body
+        raise AgentTransitError(f"KMS decrypt of {_CLIENT_KEY_ENV} failed: {type(e).__name__}") from None
+
+
+def is_configured(env: Optional[Mapping[str, str]] = None, kms_dir: Path = KMS_CIPHERTEXT_DIR) -> bool:
+    """Whether this deployment uses service-issued call keys at all (a public-only deploy doesn't)."""
+    env = os.environ if env is None else env
+    return bool(
+        env.get(_SERVER_KEYS_ENV, "").strip()
+        or env.get(_CLIENT_KEY_ENV, "").strip()
+        or (kms_dir / _CLIENT_KEY_ENV).is_file()
     )
-    if response.status_code != 200:
-        raise AgentTransitError(f"KMS decrypt of {_CLIENT_KEY_ENV} failed: status={response.status_code}")
-    return base64.b64decode(response.json()["plaintext"]).decode("utf-8")
 
 
-def _client_key_text(env: Mapping[str, str], kms_dir: Path) -> str:
-    kms_key_name = env.get("SECRETS_KMS_KEY_NAME", "").strip()
+def _client_key_source(env: Mapping[str, str], kms_dir: Path) -> "tuple[Optional[str], str]":
+    """(KMS key name or None, the client key text: plaintext without KMS, ciphertext with it)."""
+    kms_key_name = env.get("SECRETS_KMS_KEY_NAME", "").strip() or None
     if not kms_key_name:
-        raw = env.get(_CLIENT_KEY_ENV, "")
-        if not raw.strip():
+        raw = env.get(_CLIENT_KEY_ENV, "").strip()
+        if not raw:
             raise AgentTransitError(f"{_CLIENT_KEY_ENV} is required")
-        return raw
+        return None, raw
     # Same precedence as the encryption service: a mounted ciphertext file wins over the env var.
     path = kms_dir / _CLIENT_KEY_ENV
     ciphertext = path.read_text().strip() if path.is_file() else env.get(_CLIENT_KEY_ENV, "").strip()
     if not ciphertext:
         raise AgentTransitError(f"{_CLIENT_KEY_ENV} is required (KMS ciphertext)")
-    return _kms_decrypt(kms_key_name, ciphertext)
+    return kms_key_name, ciphertext
+
+
+def check_config(env: Optional[Mapping[str, str]] = None, kms_dir: Path = KMS_CIPHERTEXT_DIR) -> None:
+    """Worker startup check, without KMS: a broken config stops the pod instead of the first call."""
+    env = os.environ if env is None else env
+    if not is_configured(env, kms_dir):
+        return
+    parse_server_keys(env.get(_SERVER_KEYS_ENV, ""))
+    kms_key_name, text = _client_key_source(env, kms_dir)
+    if kms_key_name is None:
+        parse_client_key(text)
 
 
 def load_agent_transit(env: Optional[Mapping[str, str]] = None, kms_dir: Path = KMS_CIPHERTEXT_DIR) -> AgentTransit:
     env = os.environ if env is None else env
-    version, private_key = parse_client_key(_client_key_text(env, kms_dir))
-    return AgentTransit(version, private_key, parse_server_keys(env.get(_SERVER_KEYS_ENV, "")))
+    server_points = parse_server_keys(env.get(_SERVER_KEYS_ENV, ""))
+    kms_key_name, text = _client_key_source(env, kms_dir)
+    if kms_key_name is not None:
+        text = _kms_decrypt(kms_key_name, text)
+    version, private_key = parse_client_key(text)
+    del text  # the plaintext lives on only inside the OpenSSL key object
+    return AgentTransit(version, private_key, server_points)
 
 
+# The decrypted key, for the life of the process. Like the encryption service's kmsSecrets: held
+# only here, never written to os.environ, a file or a log, and AgentTransit refuses to pickle.
 _loaded: Optional[AgentTransit] = None
 
 
-def agent_transit() -> AgentTransit:
-    """Loaded once per process (one KMS call); raises AgentTransitError when not configured."""
+def _disable_core_dumps() -> None:
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ImportError, ValueError, OSError):
+        pass
+
+
+def load_at_startup() -> None:
+    """One KMS decrypt per pod: run in the forkserver (see agent_transit_preload), whose memory every
+    job process inherits. Never raises: a preload error would kill the forkserver and every job,
+    including calls that don't need this key. A failure is logged; jobs then retry it themselves."""
     global _loaded
-    if _loaded is None:
+    _disable_core_dumps()
+    if _loaded is not None or not is_configured():
+        return
+    try:
+        _loaded = load_agent_transit()
+    except Exception as e:  # noqa: BLE001 - messages carry no key material
+        reason = str(e) if isinstance(e, AgentTransitError) else type(e).__name__
+        logging.getLogger(__name__).error("agent_transit_startup_load_failed | %s", reason)
+
+
+def agent_transit() -> Optional[AgentTransit]:
+    """The pod's agent key; None when this deployment has none configured. Loads in this process
+    only when the startup load didn't happen (`spawn` start method, i.e. local dev) or failed."""
+    global _loaded
+    if _loaded is None and is_configured():
+        _disable_core_dumps()
         _loaded = load_agent_transit()
     return _loaded
