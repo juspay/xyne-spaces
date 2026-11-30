@@ -13,7 +13,7 @@
  */
 
 import type { ClassifierExchange } from "xyne-claw-shared";
-import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
@@ -23,6 +23,7 @@ import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import { recordGateEvent } from "./digitalTwinPipelineEvents.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { userMemoryBankId } from "./memoryBanks.js";
 
 const logger = createLogger("twin-respond-gate-client", createTraceId());
 const memory = getMemoryProvider();
@@ -192,7 +193,7 @@ async function fetchPatterns(userId: string): Promise<string[]> {
   // Hindsight's tag filter over-matches (see memory-search.ts). Stops at 6.
   const recallInto = (query: string, tags: string[]) =>
     bestEffort(async () => {
-      const hits = await memory.recall(DIGITAL_TWIN_BANK_ID, query, { budget: "low", tags, maxTokens: 1500 });
+      const hits = await memory.recall(await userMemoryBankId(userId), query, { budget: "low", tags, maxTokens: 1500 });
       for (const m of hits) {
         if (tags.every((t) => (m.tags ?? []).includes(t))) add(m.text);
         if (patterns.length >= 6) break;
@@ -234,7 +235,7 @@ async function fetchPatterns(userId: string): Promise<string[]> {
 async function fetchRelevantMemories(userId: string, incoming: string): Promise<string[]> {
   const out: string[] = []; // outside bestEffort: hits collected before a failure are kept
   await bestEffort(async () => {
-    const hits = await memory.recall(DIGITAL_TWIN_BANK_ID, incoming.slice(0, 800), {
+    const hits = await memory.recall(await userMemoryBankId(userId), incoming.slice(0, 800), {
       budget: "low",
       tags: [`user:${userId}`],
       maxTokens: 1200,

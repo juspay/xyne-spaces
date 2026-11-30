@@ -13,15 +13,12 @@
  *      Nothing is retained to the memory provider yet — that happens at
  *      approval time. Rejected batches cost zero LLM extraction tokens.
  *
- *   2. Recall-hit ingest
- *      Reads data/recall-hits/<yesterday>.jsonl (appended by claw's
- *      prefetchMemory) and bulk-inserts into MemoryRecallHit. Drives the
- *      "hot memories" panel in the Memory tab.
+ *   2. Retention and Hindsight hygiene
+ *      Runs the opt-in utility sweep, then duplicate collapse and novelty
+ *      reporting for the configured bank allowlist.
  *
- *   3. Retention and Hindsight hygiene
- *      Runs the existing opt-in utility sweep, then duplicate collapse,
- *      Hindsight retention placeholder, and novelty reporting for the
- *      configured bank allowlist.
+ * Recall hits (the "hot memories" panel) arrive live from claw through
+ * POST /memory/recall-hits; no pass is needed for them.
  *
  * Transcripts are read from the agent_runs table (Postgres), which the run
  * pipeline already writes for every completed session. No disk-based
@@ -31,16 +28,15 @@
  * leaving HINDSIGHT_URL (and MEMORY_PROVIDER) unset; all passes become no-ops.
  */
 
-import { readFile, unlink } from "node:fs/promises";
 import { errMsg } from "../lib/errors.js";
-import { join } from "node:path";
 import type { Prisma } from "@prisma/client";
-import { bankIdForAgent, buildRetainMission, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { buildRetainMission, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { acquireCronLeaderLock } from "../lib/cron-leader-lock.js";
 import { shouldReviewSession } from "./sessionHeuristic.js";
 import { classifySessionSubsystemForBank, distillSession } from "./sessionCurator.js";
+import { agentMemoryBankId, memoryScopeFor } from "./memoryBanks.js";
 import type { SubsystemUpdate } from "./sessionCurator.js";
 import { runNightlyMemoryHygiene } from "./memoryHygieneService.js";
 import { runRetentionSweep } from "./memoryRetentionService.js";
@@ -48,8 +44,6 @@ import { runRetentionSweep } from "./memoryRetentionService.js";
 const logger = createLogger("memory-cron", createTraceId());
 
 // ── Config ─────────────────────────────────────────────────────────────────
-
-const XYNE_CLAW_DATA_DIR = process.env["XYNE_CLAW_DATA_DIR"] ?? "./data";
 
 const MEMORY_ENABLED = Boolean(process.env["HINDSIGHT_URL"] || process.env["MEMORY_PROVIDER"]);
 
@@ -497,23 +491,21 @@ async function runMemorySync(): Promise<void> {
     });
   }
 
-  // Pass 2: ingest yesterday's recall-hits into the MemoryRecallHit table.
-  await ingestRecallHits(dateStr);
-
-  // Pass 3 runs strictly after ingest so the utility calculation sees the
-  // newest recall hits. Retention ships dark: both the global switch and the
-  // per-agent string flag must be explicitly enabled before this pass exists.
+  // Pass 2: retention. Ships dark: both the global switch and the per-agent
+  // string flag must be explicitly enabled before this pass exists.
   if (process.env["MEMORY_RETENTION_ENABLED"] === "1") {
-    const agents = await prisma.agent.findMany({ select: { slug: true, config: true } });
-    const optedIn = [...new Set(agents
-      .filter((agent) => ((agent.config ?? null) as Record<string, unknown> | null)?.["memoryRetention"] === "on")
-      .map((agent) => agent.slug))];
-    for (const agentSlug of optedIn) {
+    // One sweep per agent: each agent has its own bank.
+    const agents = await prisma.agent.findMany({ select: { slug: true, orgId: true, config: true } });
+    const optedIn = agents.filter(
+      (agent) => ((agent.config ?? null) as Record<string, unknown> | null)?.["memoryRetention"] === "on",
+    );
+    for (const { slug: agentSlug, orgId } of optedIn) {
       try {
-        const summary = await runRetentionSweep(agentSlug, { dryRun: false });
-        logger.info("[memory-cron] Retention sweep complete", { agentSlug, ...summary });
+        const summary = await runRetentionSweep(orgId, agentSlug, { dryRun: false });
+        logger.info("[memory-cron] Retention sweep complete", { orgId, agentSlug, ...summary });
       } catch (err) {
         logger.error("[memory-cron] Retention sweep failed", {
+          orgId,
           agentSlug,
           err: errMsg(err),
         });
@@ -523,99 +515,9 @@ async function runMemorySync(): Promise<void> {
     logger.info("[memory-cron] Retention disabled by MEMORY_RETENTION_ENABLED kill-switch");
   }
 
-  // Pass 4: Hindsight-native database/API hygiene for the configured bank
-  // allowlist. This function hard-skips unless HINDSIGHT_URL is configured.
+  // Then Hindsight hygiene for the configured bank allowlist. This hard-skips
+  // unless HINDSIGHT_URL is configured.
   await runNightlyMemoryHygiene();
-}
-
-// ── Recall-hit ingest ──────────────────────────────────────────────────────
-
-interface RecallHitLine {
-  agentSlug: string;
-  hindsightMemoryId: string;
-  userId: string;
-  sessionId: string;
-  scope: "user" | "shared";
-  rank: number;
-  recalledAt: string;
-}
-
-async function ingestRecallHits(dateStr: string): Promise<void> {
-  const file = join(XYNE_CLAW_DATA_DIR, "recall-hits", `${dateStr}.jsonl`);
-  let raw: string;
-  try {
-    raw = await readFile(file, "utf8");
-  } catch {
-    logger.info("[memory-cron] No recall-hits file to ingest", { dateStr });
-    return;
-  }
-
-  const lines = raw.split("\n").filter((l) => l.trim().length > 0);
-  const rows: Array<{
-    agentSlug: string;
-    hindsightMemoryId: string;
-    userId: string;
-    sessionId: string;
-    scope: string;
-    rank: number | null;
-    recalledAt: Date;
-    orgId: string | undefined;
-  }> = [];
-
-  let parseFailed = 0;
-  for (const line of lines) {
-    try {
-      const parsed = JSON.parse(line) as RecallHitLine;
-      if (!parsed.agentSlug || !parsed.hindsightMemoryId || !parsed.userId || !parsed.sessionId || !parsed.scope) {
-        parseFailed++;
-        continue;
-      }
-      rows.push({
-        agentSlug: parsed.agentSlug,
-        hindsightMemoryId: parsed.hindsightMemoryId,
-        userId: parsed.userId,
-        sessionId: parsed.sessionId,
-        scope: parsed.scope,
-        rank: typeof parsed.rank === "number" ? parsed.rank : null,
-        recalledAt: new Date(parsed.recalledAt),
-        orgId: undefined,
-      });
-    } catch {
-      parseFailed++;
-    }
-  }
-
-  const sessionOrgRows = await prisma.agentRun.findMany({
-    where: { sessionId: { in: [...new Set(rows.map((r) => r.sessionId))] } },
-    select: { sessionId: true, orgId: true },
-  });
-  const orgBySession = new Map(sessionOrgRows.map((r) => [r.sessionId, r.orgId]));
-  for (const row of rows) row.orgId = orgBySession.get(row.sessionId);
-  const rowsWithOrg = rows.flatMap((r) => r.orgId ? [{ ...r, orgId: r.orgId }] : []);
-
-  if (rows.length === 0) {
-    logger.info("[memory-cron] Recall-hits file empty after parse", { dateStr, parseFailed });
-    await unlink(file).catch(() => {});
-    return;
-  }
-
-  try {
-    const result = await prisma.memoryRecallHit.createMany({ data: rowsWithOrg, skipDuplicates: true });
-    logger.info("[memory-cron] Recall-hits ingested", {
-      dateStr,
-      inserted: result.count,
-      parsed: rows.length,
-      skippedMissingOrg: rows.length - rowsWithOrg.length,
-      parseFailed,
-    });
-    await unlink(file).catch(() => {});
-  } catch (err) {
-    logger.error("[memory-cron] Failed to bulk-insert recall hits — leaving file for next run", {
-      err: errMsg(err),
-      dateStr,
-      rows: rows.length,
-    });
-  }
 }
 
 // ── Scheduling ─────────────────────────────────────────────────────────────
@@ -721,7 +623,7 @@ export async function curateApprovedTranscript(
     // immediately; write an APPROVED review row as the audit trail so the
     // Memory tab history shows exactly what was ingested and when.
     const content = buildTranscriptBlob(transcript).slice(0, INGEST_TRANSCRIPT_MAX_CHARS);
-    const bankId = bankIdForAgent(transcript.agentSlug);
+    const bankId = await agentMemoryBankId(transcript.orgId, transcript.agentSlug);
     const agentRow = await prisma.agent.findFirst({
       where: { slug: transcript.agentSlug, orgId: transcript.orgId },
       select: { name: true, description: true },
@@ -791,7 +693,7 @@ export async function curateApprovedTranscript(
     return [created.id];
   }
 
-  // Legacy distill pipeline (MEMORY_SESSION_INGEST=0).
+  // Map-reduce distill pipeline (MEMORY_SESSION_INGEST=0).
   const candidates = await distillSession({
     sessionId: transcript.sessionId,
     agentSlug: transcript.agentSlug,
@@ -800,7 +702,7 @@ export async function curateApprovedTranscript(
     result: transcript.result,
     toolsUsed: transcript.toolsUsed,
     transcript: buildTranscriptBlob(transcript),
-  });
+  }, await memoryScopeFor(transcript.orgId, transcript.agentSlug));
 
   if (candidates.length === 0) {
     logger.info("[memory-cron] Curator returned 0 subsystem updates — no review rows created", {
@@ -848,7 +750,7 @@ export async function persistSubsystemReviews(
     const qualifies = autoApprove && typeof c.confidence === "number" && c.confidence >= minConfidence;
     if (qualifies) {
       try {
-        const bankId = bankIdForAgent(transcript.agentSlug);
+        const bankId = await agentMemoryBankId(transcript.orgId, transcript.agentSlug);
         await memory.ensureBank(bankId, {
           mission: `Shared memory for xyne-claw agent "${transcript.agentSlug}".`,
           retainMission: buildRetainMission({ name: agentRow?.name ?? transcript.agentSlug, description: agentRow?.description ?? null }),

@@ -13,7 +13,7 @@
 
 import { Agent } from "undici";
 import { errMsg } from "../lib/errors.js";
-import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
 import { baseRecordId, packRecordsIntoBatches } from "./userMemoryBatcher.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
@@ -34,6 +34,7 @@ import {
   type PipelineRecordPreview,
 } from "./digitalTwinPipelineEvents.js";
 import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryBank.js";
+import { userMemoryBankId } from "./memoryBanks.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 
 const logger = createLogger("user-memory-curator-client", createTraceId());
@@ -174,13 +175,10 @@ async function distillUserMemoryViaClaw(
   return noResult();
 }
 
-/** How many of the user's existing memories to pull for update-vs-create
- *  reconciliation. Note: the twin bank is shared across all opted-in users and
- *  Hindsight's list endpoint can't tag-filter server-side, so listMemories
- *  fetches a wide page then filters to `user:<id>` client-side. 200 comfortably
- *  covers a single user at today's opt-in scale; if the shared bank grows large
- *  enough that a user's memories fall outside the first page, switch this to a
- *  tag-scoped recall() (server-side filtered) keyed off the batch gist. */
+/** How many of the user's existing memories to pull from their bank for
+ *  update-vs-create reconciliation. 200 covers a user at today's scale; once a
+ *  user's bank outgrows one page, switch this to a recall() keyed off the batch
+ *  gist. */
 const MAX_EXISTING_MEMORIES = 200;
 
 /**
@@ -190,7 +188,7 @@ const MAX_EXISTING_MEMORIES = 200;
  */
 async function fetchExistingUserMemories(userId: string): Promise<ExistingUserMemory[]> {
   try {
-    const page = await memory.listMemories(DIGITAL_TWIN_BANK_ID, {
+    const page = await memory.listMemories(await userMemoryBankId(userId), {
       tags: [`user:${userId}`],
       limit: MAX_EXISTING_MEMORIES,
     });
@@ -358,7 +356,7 @@ export async function curateAndPersistBatch(args: {
   const rows: Array<Record<string, unknown>> = [];
 
   // Make sure the twin bank has observations enabled before we retain (cached).
-  if (autoApproveEnabled) await ensureTwinBank();
+  if (autoApproveEnabled) await ensureTwinBank(userId);
 
   // R8: when claw's classifier scored a candidate, auto-approve needs BOTH the
   // curator's own score and the classifier's usefulness score.

@@ -270,8 +270,9 @@ async function distill(corpus: UsageCorpus, agentDescription: string | null): Pr
  * Mirror the file into the agent index as `kind:usage`, so the orchestrator can
  * search what an agent is used for and not only what it claims to do.
  *
- * Retain appends, so the kind is swept first; the write waits for the index or
- * an immediate read-back would miss it.
+ * Retain appends, so the old entries are retired after the new one is written
+ * (a failed write leaves the old entry instead of none); the write waits for the
+ * index or an immediate read-back would miss it.
  */
 async function writeUsageBlob(
   orgId: string,
@@ -286,9 +287,6 @@ async function writeUsageBlob(
   const doomed = (await listAllBankEntries(bankId)).filter(
     (m) => readAgentTag(m.tags) === slug && readKindTag(m.tags) === "usage",
   );
-  for (const m of doomed) {
-    await provider.deleteMemory(bankId, m.id).catch((e) => log.warn(`[usage-patterns] sweep failed id=${m.id}: ${errMsg(e)}`));
-  }
 
   const contentHash = hashContent(text);
   await provider.retain(
@@ -305,6 +303,9 @@ async function writeUsageBlob(
     ],
     { waitForIndex: true },
   );
+  for (const m of doomed) {
+    await provider.deleteMemory(bankId, m.id).catch((e) => log.warn(`[usage-patterns] sweep failed id=${m.id}: ${errMsg(e)}`));
+  }
 }
 
 function outcome(

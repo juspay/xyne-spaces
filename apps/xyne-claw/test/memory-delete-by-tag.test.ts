@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import { getMemoryProvider } from "xyne-claw-shared";
 
-const BANK = "xyne-digital-twin";
+const BANK = "org:o1:user:u1";
 
 test("deleteByTag removes only memories carrying the tag and returns the count", async () => {
   const m = getMemoryProvider("stub");

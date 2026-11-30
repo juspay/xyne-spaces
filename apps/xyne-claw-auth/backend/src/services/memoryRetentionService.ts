@@ -1,6 +1,7 @@
-import { DIGITAL_TWIN_BANK_ID, bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider, HindsightRequestError, isDigitalTwinAgent } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
+import { agentMemoryBankId } from "./memoryBanks.js";
 
 const logger = createLogger("memory-retention", createTraceId());
 const memory = getMemoryProvider();
@@ -71,11 +72,11 @@ function isOptedIn(config: unknown): boolean {
   return !!config && typeof config === "object" && (config as Record<string, unknown>)["memoryRetention"] === "on";
 }
 
-async function assertLiveSweepEnabled(agentSlug: string): Promise<void> {
+async function assertLiveSweepEnabled(orgId: string, agentSlug: string): Promise<void> {
   if (process.env["MEMORY_RETENTION_ENABLED"] !== "1") {
     throw new Error("Live memory retention is disabled (set MEMORY_RETENTION_ENABLED=1)");
   }
-  const agents = await prisma.agent.findMany({ where: { slug: agentSlug }, select: { config: true } });
+  const agents = await prisma.agent.findMany({ where: { slug: agentSlug, orgId }, select: { config: true } });
   if (agents.length === 0 || !agents.some((agent) => isOptedIn(agent.config))) {
     throw new Error(`Live memory retention is not opted in for agent '${agentSlug}'`);
   }
@@ -132,21 +133,23 @@ async function invalidateMemory(bankId: string, memoryId: string): Promise<void>
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`Hindsight invalidate ${response.status}: ${body.slice(0, 200)}`);
+    // Status only — the response body never reaches errors or logs.
+    void response.body?.cancel().catch(() => undefined);
+    throw new HindsightRequestError("invalidate", response.status);
   }
 }
 
-/** Score and softly retire low-utility ingest facts. Safe by default at every caller. */
+/** Score and softly retire low-utility ingest facts in one agent's bank. Safe by default at every caller. */
 export async function runRetentionSweep(
+  orgId: string,
   agentSlug: string,
   opts: RetentionSweepOptions = { dryRun: true },
 ): Promise<RetentionSweepSummary> {
-  const bankId = bankIdForAgent(agentSlug);
-  if (bankId === DIGITAL_TWIN_BANK_ID) {
+  if (isDigitalTwinAgent(agentSlug)) {
     throw new Error("Refusing memory retention sweep for the digital-twin bank");
   }
-  if (!opts.dryRun) await assertLiveSweepEnabled(agentSlug);
+  if (!opts.dryRun) await assertLiveSweepEnabled(orgId, agentSlug);
+  const bankId = await agentMemoryBankId(orgId, agentSlug);
 
   const now = new Date();
   const minAgeDays = positiveInteger(process.env["MEMORY_RETENTION_MIN_AGE_DAYS"], DEFAULT_MIN_AGE_DAYS);

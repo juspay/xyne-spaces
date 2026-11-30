@@ -17,7 +17,7 @@
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
-import type { MemoryProvider, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
+import type { MemoryProvider, MemoryScope, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 
 const logger = createLogger("session-curator-client", createTraceId());
@@ -118,9 +118,10 @@ export async function classifySessionSubsystemForBank(
 
 /**
  * POST transcript to claw's /internal/curator/distill and return the
- * SubsystemUpdate candidates. Returns [] on any failure.
+ * SubsystemUpdate candidates. Returns [] on any failure. `memoryScope` (see
+ * memoryScopeFor) lets claw read the same agent bank claw-auth writes.
  */
-export async function distillSession(t: SessionTranscriptForCurator): Promise<SubsystemUpdate[]> {
+export async function distillSession(t: SessionTranscriptForCurator, memoryScope: MemoryScope): Promise<SubsystemUpdate[]> {
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/curator/distill`;
 
   if (!serviceCallsConfigured()) {
@@ -137,16 +138,16 @@ export async function distillSession(t: SessionTranscriptForCurator): Promise<Su
         "Content-Type": "application/json",
         ...runtimeAuthHeaders("POST", url),
       },
-      body: JSON.stringify(t),
+      body: JSON.stringify({ ...t, memoryScope }),
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
+      // Status only: the error body can echo memory-provider detail.
+      void res.body?.cancel().catch(() => undefined);
       logger.warn("[curator-client] claw returned non-OK", {
         sessionId: t.sessionId,
         status: res.status,
-        body: body.slice(0, 300),
       });
       return [];
     }
@@ -219,8 +220,8 @@ export async function parseSessionFile(
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      logger.warn("[curator-client] claw parse-only returned non-OK", { sessionId: args.sessionId, status: res.status, body: body.slice(0, 300) });
+      void res.body?.cancel().catch(() => undefined);
+      logger.warn("[curator-client] claw parse-only returned non-OK", { sessionId: args.sessionId, status: res.status });
       return null;
     }
     const data = (await res.json()) as { success?: boolean; transcript?: unknown; meta?: Record<string, unknown> };
@@ -235,7 +236,7 @@ export async function parseSessionFile(
   }
 }
 
-export async function distillSessionFile(args: DistillSessionFileArgs): Promise<SubsystemUpdate[]> {
+export async function distillSessionFile(args: DistillSessionFileArgs, memoryScope: MemoryScope): Promise<SubsystemUpdate[]> {
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/curator/distill-session`;
 
   if (!serviceCallsConfigured()) {
@@ -252,16 +253,15 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
         "Content-Type": "application/json",
         ...runtimeAuthHeaders("POST", url),
       },
-      body: JSON.stringify(args),
+      body: JSON.stringify({ ...args, memoryScope }),
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
+      void res.body?.cancel().catch(() => undefined);
       logger.warn("[curator-client] claw distill-session returned non-OK", {
         sessionId: args.sessionId,
         status: res.status,
-        body: body.slice(0, 300),
       });
       return [];
     }

@@ -15,7 +15,18 @@ export type {
   EntityGraphNode,
   EntityGraphEdge,
 } from "./types.js";
-export { bankIdForAgent, bankIdForAgentOrg, DIGITAL_TWIN_SLUG, DIGITAL_TWIN_BANK_ID, isDigitalTwinAgent } from "./types.js";
+export type { MemoryScope } from "./types.js";
+export {
+  agentBankId,
+  userBankId,
+  isUserBankId,
+  agentIndexBankId,
+  TOOL_INDEX_BANK_ID,
+  DIGITAL_TWIN_SLUG,
+  isDigitalTwinAgent,
+  memoryBankIdForScope,
+} from "./types.js";
+export { HindsightRequestError, memoryErrorStatus } from "./errors.js";
 export { buildRetainMission } from "./retain-mission.js";
 export {
   getMemoryProvider,

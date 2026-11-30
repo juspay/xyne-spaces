@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
+import React, { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import {
   BrainIcon,
   FireIcon,
@@ -7,7 +7,6 @@ import {
   ArrowClockwiseIcon,
   ArrowsClockwiseIcon,
   SparkleIcon,
-  CheckIcon,
   XIcon,
   ClipboardTextIcon,
   DownloadSimpleIcon,
@@ -23,12 +22,10 @@ import {
   getDigitalTwinStats,
   getDigitalTwinGraph,
   recallDigitalTwinMemory,
-  getDigitalTwinMemoryHistory,
   triggerDigitalTwinConsolidation,
 } from "../../../lib/api";
 import type {
   MemoryBankMemory,
-  MemoryHistoryEntry,
   TwinArchiveRecord,
   TwinMemoryArchive,
   MemoryBankStats,
@@ -1046,7 +1043,7 @@ function AllSubtab({
       )}
       <div className="flex flex-col">
         {pageItems.map((memory) => (
-          <MemoryCard key={memory.hindsightMemoryId} memory={memory} onDelete={handleDelete} userId={userId} onViewReasoning={onViewReasoning} />
+          <MemoryCard key={memory.hindsightMemoryId} memory={memory} onDelete={handleDelete} onViewReasoning={onViewReasoning} />
         ))}
       </div>
       {pageCount > 1 && (
@@ -1098,43 +1095,17 @@ function AllSubtab({
 function MemoryCard({
   memory,
   onDelete,
-  userId,
   onViewReasoning,
 }: {
   memory: MemoryBankMemory;
   onDelete: (id: string, factType?: string | null) => void;
-  userId?: string;
   onViewReasoning?: (pipelineEventId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [showReasoning, setShowReasoning] = useState(false);
   const cleanText = cleanMemoryText(memory.content);
-  // Version history, fetched on first open. Only derived observations have any,
-  // and only once consolidation has UPDATED them — which is exactly what
-  // proofCount > 1 tells us, so the toggle never appears on a memory that would
-  // return an empty list. There is no batch endpoint, hence one call per card.
-  const [showHistory, setShowHistory] = useState(false);
-  const [history, setHistory] = useState<MemoryHistoryEntry[] | null>(null);
-  const [historyErr, setHistoryErr] = useState<string | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
   const sub = subsystemOf(memory);
   const isObservation = isObservationType(memory.factType);
-  const mayHaveHistory = isObservationType(memory.factType) && (memory.proofCount ?? 0) > 1;
-
-  const toggleHistory = useCallback(() => {
-    setShowHistory((open) => {
-      const next = !open;
-      if (next && history === null && !historyLoading && userId) {
-        setHistoryLoading(true);
-        setHistoryErr(null);
-        getDigitalTwinMemoryHistory(userId, memory.hindsightMemoryId)
-          .then(setHistory)
-          .catch((e) => setHistoryErr(e instanceof Error ? e.message : String(e)))
-          .finally(() => setHistoryLoading(false));
-      }
-      return next;
-    });
-  }, [history, historyLoading, userId, memory.hindsightMemoryId]);
 
   const isLong = cleanText.length > MEMORY_TRUNCATE_AT;
   const visibleText =
@@ -1181,42 +1152,7 @@ function MemoryCard({
                 {showReasoning ? "hide curator" : "why?"}
               </button>
             )}
-            {mayHaveHistory && (
-              <button
-                onClick={toggleHistory}
-                title="Earlier versions of this memory, before your Twin revised it"
-                className="underline-offset-2 hover:text-xyne-fg-primary hover:underline"
-              >
-                {showHistory ? "hide history" : "history"}
-              </button>
-            )}
           </div>
-          {showHistory && (
-            <div className="mt-[6px] rounded border border-xyne-border bg-xyne-surface px-[8px] py-[6px] text-[11px]">
-              {historyLoading ? (
-                <span className="text-xyne-fg-tertiary">Loading earlier versions…</span>
-              ) : historyErr ? (
-                <span className="text-xyne-error-fg">{historyErr}</span>
-              ) : history && history.length > 0 ? (
-                <ol className="flex flex-col gap-[8px]">
-                  {history.map((h, i) => (
-                    <li key={`${h.changedAt}-${i}`} className="border-l-2 border-xyne-border pl-[8px]">
-                      <div className="text-[10px] uppercase tracking-wide text-xyne-fg-tertiary">
-                        revised {fmtRelative(h.changedAt)}
-                      </div>
-                      <p className="mt-[2px] whitespace-pre-wrap text-xyne-fg-secondary">
-                        {cleanMemoryText(h.previousText)}
-                      </p>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                // proofCount is a hint, not a contract — history can be
-                // cascade-deleted while the count stays high.
-                <span className="text-xyne-fg-tertiary">No earlier versions recorded.</span>
-              )}
-            </div>
-          )}
           {showReasoning && memory.curatorReasoning && (
             <div className="mt-[6px] rounded border border-xyne-border bg-xyne-surface px-[8px] py-[6px] text-[11px] text-xyne-fg-secondary">
               <span className="font-medium text-xyne-fg-tertiary">Curator:</span>{" "}

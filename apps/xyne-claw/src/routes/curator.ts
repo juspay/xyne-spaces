@@ -12,6 +12,7 @@ import { Router } from "express";
 import type { Request, Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { classifyIngestSubsystem, distillSession, distillLargeTranscript } from "../curator.js";
+import { normalizeMemoryScope } from "../memory-bank.js";
 import { parseSession } from "../session-parsers/index.js";
 import type { SessionTranscriptForCurator } from "xyne-claw-shared";
 
@@ -57,7 +58,7 @@ curatorRouter.post("/internal/curator/classify-subsystem", requireClawAuthServic
 
 curatorRouter.post("/internal/curator/distill", requireClawAuthService, async (req: Request, res: Response) => {
   try {
-    const body = (req.body ?? {}) as Partial<SessionTranscriptForCurator> & { bankId?: string };
+    const body = (req.body ?? {}) as Partial<SessionTranscriptForCurator> & { memoryScope?: unknown };
 
     // Minimum validation — anything else flagged at the LLM/validation layer.
     if (!body.sessionId || !body.agentSlug || !body.userId || typeof body.task !== "string") {
@@ -78,7 +79,7 @@ curatorRouter.post("/internal/curator/distill", requireClawAuthService, async (r
       ...(typeof body.transcript === "string" ? { transcript: body.transcript } : {}),
     };
 
-    const updates = await distillSession(transcript, body.bankId);
+    const updates = await distillSession(transcript, normalizeMemoryScope(body.memoryScope));
     res.json({ success: true, updates });
   } catch (err) {
     log.error(`[curator-route] distill failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -92,7 +93,7 @@ curatorRouter.post("/internal/curator/distill", requireClawAuthService, async (r
 /**
  * Distill an uploaded session file (Claude, OpenCode, or Codex) into subsystem-update candidates.
  *
- * Body: { sessionId, agentSlug, userId, filename, rawSession }
+ * Body: { sessionId, agentSlug, userId, filename, source?, rawSession, memoryScope, parseOnly? }
  *   rawSession — the raw uploaded export (Claude Code JSONL or claude.ai JSON).
  *
  * We parse + normalize on claw (same pod as the curator/LLM key), then run the
@@ -112,7 +113,7 @@ curatorRouter.post("/internal/curator/distill-session", requireClawAuthService, 
       filename?: string;
       source?: string;
       rawSession?: string;
-      bankId?: string;
+      memoryScope?: unknown;
       parseOnly?: boolean;
     };
 
@@ -155,7 +156,7 @@ curatorRouter.post("/internal/curator/distill-session", requireClawAuthService, 
       result: parsed.result,
       toolsUsed: parsed.toolsUsed,
       transcript: parsed.transcript,
-    }, body.bankId);
+    }, normalizeMemoryScope(body.memoryScope));
 
     log.info(
       `[curator-route] distill-session done sessionId=${body.sessionId} agentSlug=${body.agentSlug} format=${parsed.format} turns=${parsed.turnCount} conversations=${parsed.conversationCount} updates=${updates.length}`,

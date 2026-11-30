@@ -96,7 +96,7 @@ The run changes `xyne-root` directly, so put the versions it prints at the end o
 | MinIO | 5.4.0 | `addon_values = { minio = "version: …" }` |
 | VictoriaMetrics, OpenTelemetry collector | 0.93.0, 0.173.1 | `addon_values = { monitoring = "victoriaMetrics: {version: …}" }` |
 | Vespa | 8.754.14 | `addon_values = { vespa = "image: {tag: …}" }` |
-| Hindsight | v0.10.1 | `addon_values = { hindsight = "targetRevision: …" }`; its bundled Postgres keeps its volume, so read upstream's notes first |
+| Hindsight | v1.2.3 | `addons.hindsight.targetRevision` in `argocd/root/values.yaml`, picked up through `root_revision`; `addon_values` reaches only its chart values. Its bundled Postgres keeps its volume and is migrated in place at the first start, so read upstream's notes first |
 | Kata | 4.1.0 | `addon_values = { sandbox = "kata: {version: …}" }`; drain the sandbox pool first |
 | Argo CD | chart 10.9.2, apps chart 2.0.5 | `argocd_chart_version`, `argocd_apps_chart_version`; Terraform runs the Helm upgrade with a 15-minute timeout |
 | Kubernetes | per cloud | `kubernetes_version` (and `release_channel` on GCP, `automatic_upgrade_channel` on Azure), `--only infra` |

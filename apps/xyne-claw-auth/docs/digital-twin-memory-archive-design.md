@@ -191,7 +191,7 @@ export interface TwinMemoryArchive {
   source: {
     app: "xyne-claw-auth";
     provider: string;                       // memory.name — "hindsight"
-    bankId: string;                         // bankIdForAgent("digital-twin")
+    bankId: string;                         // the exporting user's bank, userBankId(orgId, userId)
     bankConfig: { enableObservations: boolean };
     /** The exact tag shape the twin retain path uses, so an importer on a
      *  future schema can reason about what it must reconstruct. */
@@ -371,7 +371,7 @@ Lives backend-only. The frontend never hashes — every duplicate verdict is com
 | Subsystem / cluster | **Yes** | Rebuilt as `subsystem:<s>` after whitelist validation. |
 | `scope:user` | **Yes** | Server-added, never read from the file. |
 | Observation scoping | **Yes** | Rebuilt as `[["user:<importingUserId>"]]` — never copied from the file. |
-| Bank id | **Yes** | Server constant `bankIdForAgent("digital-twin")`; the file's value is only compared, never used. |
+| Bank id | **Yes** | The importing user's own bank (`userBankId`); the file's value is only compared, never used. |
 | `sourceRefs` / signal score / curator provenance | **Yes, in Postgres** | Restored onto the `UserMemoryCandidate` row the importer writes alongside each retain. Not visible to Hindsight — it never was. |
 | `pipeline:<eventId>` deep link | **Same-user only** | Kept when the `DigitalTwinPipelineEvent` row exists and belongs to the importer; stripped otherwise. |
 | **Hindsight memory id** | **NO** | Hindsight assigns ids at retain, and `retain()` runs `async: true` so it doesn't return usable ids at all (this is why the codebase tags `pipeline:<eventId>` instead of trusting `candidate.hindsightMemoryId`). The origin id is archived for correlation and nothing more. |
@@ -434,7 +434,7 @@ Client-side gate before upload (mirrors `UploadModal.tsx:22-38`): extension must
 **Warned, not blocked (rendered as an amber strip above the review table):**
 
 - `exportedBy.userId !== me` → `⚠ Exported by other@company.com. Importing stores their memories as YOUR Twin's. Pipeline trace links will be dropped.`
-- `source.bankId !== bankIdForAgent("digital-twin")` → `⚠ Exported from a different memory bank ({id}).`
+- `source.bankId !==` the importing user's bank → `⚠ Exported from a different memory bank ({id}).`
 - `exportedAt` older than 180 days → `⚠ This archive is 8 months old. Facts may have changed since.`
 
 ### Step 3 — Analyzing

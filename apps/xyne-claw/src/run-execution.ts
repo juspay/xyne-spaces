@@ -13,6 +13,7 @@ import type {
 } from "./agent-delegation.js";
 import { createLogger } from "./logger.js";
 import { pinRunSessionToken } from "./run-credentials.js";
+import { normalizeMemoryScope } from "./memory-bank.js";
 
 const clog = createLogger("run-execution");
 
@@ -121,7 +122,8 @@ export interface InternalRunPayload {
   fastMode?: boolean;
   resumedFromHandoff?: boolean;
   optimizations?: unknown;
-  memoryBankId?: string;
+  /** Org and agent ids the memory tools build bank ids from. See memory-bank.ts. */
+  memoryScope?: unknown;
   /** Digital Twin mention flow: who @mentioned the user, and the channel name.
    *  Fed into the twin_deliver mandate's who/where line in the SYSTEM prompt so
    *  the model knows who's asking and where — the thread history only carries a
@@ -226,7 +228,7 @@ export async function executeRunFromPayload(
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryScope,
     senderName,
     channelName,
     mode,
@@ -300,7 +302,7 @@ export async function executeRunFromPayload(
       compactBeforeRun,
       fastMode,
       resumedFromHandoff,
-      memoryBankId,
+      normalizeMemoryScope(memoryScope),
       senderName,
       channelName,
       effectiveMode,

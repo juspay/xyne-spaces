@@ -39,8 +39,7 @@ export interface RetainItem {
   timestamp?: string;
   /** How to scope observation consolidation (Hindsight). A list of tag-lists
    *  runs one pass per inner list — e.g. `[["user:abc"]]` confines observations
-   *  to that user's own facts, which is REQUIRED on a shared multi-user bank so
-   *  observations never mix users. Ignored by providers without observations. */
+   *  to that user's own facts. Ignored by providers without observations. */
   observationScopes?: string[][];
   /** Named retain strategy (Hindsight) applied to THIS item only — a bundle of
    *  config overrides registered on the bank via EnsureBankOpts.retainStrategies.
@@ -136,30 +135,6 @@ export interface Memory {
    *  entity edges in the constellation — over half the graph's edges — so an
    *  export that omits them restores memories that look isolated. */
   entities?: string[];
-  /** Number of source facts behind this memory. Observations start at 1 and are
-   *  incremented by the consolidation pass that also records a history entry, so
-   *  `proofCount > 1` is a free "this memory has history" signal — the provider
-   *  exposes no dedicated flag, and probing history per memory costs a request
-   *  each. Treat it as a hint: history can be cascade-deleted independently. */
-  proofCount?: number;
-}
-
-/**
- * One prior version of a memory. Hindsight records these ONLY for derived
- * observations (`fact_type === "observation"`), and only when consolidation
- * UPDATES one — creation writes no entry. Raw world/experience facts always
- * return an empty list, so callers should not offer a history affordance for
- * them. Capped at 50 entries by the provider, newest first.
- */
-export interface MemoryHistoryEntry {
-  /** The memory's text BEFORE this change. */
-  previousText: string;
-  previousTags?: string[];
-  previousMentionedAt?: string;
-  /** When the change happened. */
-  changedAt: string;
-  /** Source facts behind the change, already resolved to their text. */
-  sourceFacts?: Array<{ id: string; text: string }>;
 }
 
 export interface ReflectResult {
@@ -301,10 +276,9 @@ export interface MemoryProvider {
 
   /**
    * Bulk hard-delete every memory carrying `tag`. Returns the count deleted.
-   * Used by the digital-twin "delete my memories" flow: per-memory ids aren't
-   * tracked in our DB (async retain returns none, so candidate.hindsightMemoryId
-   * is always null), which makes per-id delete unable to reach them. Deleting by
-   * tag reaches every memory regardless. Optional — callers feature-detect.
+   * Used to drop a subsystem from an agent's bank and to clear index and
+   * warmup entries; it reaches memories whose ids we never stored (async
+   * retain returns none). Optional — callers feature-detect.
    */
   deleteByTag?(bankId: string, tag: string): Promise<number>;
 
@@ -329,11 +303,6 @@ export interface MemoryProvider {
    *  Hindsight filters these at the SQL layer. Optional — callers feature-detect. */
   getMemoryGraph?(bankId: string, opts?: { tags?: string[]; limit?: number }): Promise<MemoryGraph>;
 
-  /** Prior versions of one memory, newest first. Providers without version
-   *  history omit this method entirely; callers must feature-detect. Returns []
-   *  (not an error) for a memory that simply has no history. */
-  getMemoryHistory?(bankId: string, memoryId: string): Promise<MemoryHistoryEntry[]>;
-
   /**
    * Ask the provider to (re)derive higher-order memories from raw facts.
    *
@@ -342,8 +311,7 @@ export interface MemoryProvider {
    * rather than adding another.
    *
    * `observationScopes` restricts the run to facts carrying all tags in at
-   * least one scope — e.g. `[["user:abc"]]`. REQUIRED in practice on a shared
-   * multi-user bank: an unscoped run consolidates every user's facts.
+   * least one scope — e.g. `[["user:abc"]]`.
    */
   consolidate?(
     bankId: string,
@@ -351,41 +319,82 @@ export interface MemoryProvider {
   ): Promise<{ operationId: string; deduplicated: boolean }>;
 }
 
-/** Convert an agent slug into a stable bank id usable by every provider. */
-export function bankIdForAgent(agentSlug: string): string {
-  const sanitized = agentSlug
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 44);
-  return `xyne-${sanitized}`;
+// ── Bank ids ──────────────────────────────────────────────────────────────
+//
+// Bank ids are built from immutable ids, never slugs: a slug can be renamed,
+// and a rename would orphan the agent's bank. Each id is one segment of the
+// bank id, so it must not contain the separators.
+
+function assertBankIdPart(label: string, value: string): string {
+  if (typeof value !== "string" || value.trim() === "" || value !== value.trim()) {
+    throw new Error(`${label} must be a non-empty id`);
+  }
+  if (value.includes(":") || value.includes("/")) {
+    throw new Error(`${label} must not contain ':' or '/'`);
+  }
+  return value;
 }
+
+/** One agent's shared memory: `org:<orgId>:agent:<agentId>`. Use the agent's
+ *  id (cuid), never its slug. */
+export function agentBankId(orgId: string, agentId: string): string {
+  return `org:${assertBankIdPart("orgId", orgId)}:agent:${assertBankIdPart("agentId", agentId)}`;
+}
+
+/** One user's personal (Digital Twin) memory: `org:<orgId>:user:<userId>`. */
+export function userBankId(orgId: string, userId: string): string {
+  return `org:${assertBankIdPart("orgId", orgId)}:user:${assertBankIdPart("userId", userId)}`;
+}
+
+/** True for a bank built by `userBankId`. */
+export function isUserBankId(bankId: string): boolean {
+  return /^org:[^:/]+:user:[^:/]+$/.test(bankId);
+}
+
+/** The org's agent-index bank: `org:<orgId>:index:agents`. */
+export function agentIndexBankId(orgId: string): string {
+  return `org:${assertBankIdPart("orgId", orgId)}:index:agents`;
+}
+
+/** The platform-wide tool-index bank (the tools table is not org-scoped). */
+export const TOOL_INDEX_BANK_ID = "platform:tools";
 
 export const DIGITAL_TWIN_SLUG = "digital-twin";
-export const DIGITAL_TWIN_BANK_ID = bankIdForAgent(DIGITAL_TWIN_SLUG);
 
 /**
- * Twin gate — MUST be keyed on the bank id, not the raw slug. bankIdForAgent
- * sanitizes (lowercase, collapse non-alphanumerics, truncate 44), so slugs like
- * "digital_twin" / "Digital-Twin" / "digital--twin" all resolve to the twin's
- * bank `xyne-digital-twin`. A raw `=== "digital-twin"` check would let such an
- * agent reach the shared twin bank WITHOUT the per-user `user:<id>` gating and
- * leak every opted-in user's personal memories. Anything that lands in the twin
- * bank gets twin treatment.
+ * Twin gate. Slugs are compared normalized (lowercase, runs of other
+ * characters collapsed to "-"), so "digital_twin", "Digital-Twin" and
+ * "digital--twin" all get twin treatment — a raw `=== "digital-twin"` check
+ * would let a look-alike agent skip the per-user gating.
  */
 export function isDigitalTwinAgent(agentSlug: string | null | undefined): boolean {
-  return !!agentSlug && bankIdForAgent(agentSlug) === DIGITAL_TWIN_BANK_ID;
-}
-
-/** Org-scoped bank id: `xyne-<org8>-<slug>`. org8 = first 8 lowercased alphanumeric chars of orgId. Multi-org fix (2026-07-17): slug-only bank ids made same-slug agents in different orgs share one memory bank. */
-export function bankIdForAgentOrg(agentSlug: string, orgId: string): string {
-  const sanitized = agentSlug
+  if (!agentSlug) return false;
+  const normalized = agentSlug
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 44);
-  const org8 = orgId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
-  return `xyne-${org8}-${sanitized}`;
+    .replace(/^-+|-+$/g, "");
+  return normalized === DIGITAL_TWIN_SLUG;
+}
+
+/**
+ * The ids claw-auth sends the runtime with a run or a curator call, so both
+ * sides build the same bank ids.
+ */
+export interface MemoryScope {
+  /** The agent's org. */
+  orgId: string;
+  /** The agent's immutable id. */
+  agentId: string;
+  /** The run user's own org, which holds their personal bank. */
+  userOrgId?: string;
+}
+
+/**
+ * The bank an agent's memory tools use: the twin's is the user's personal bank
+ * in the user's own org; every other agent's is its shared bank.
+ */
+export function memoryBankIdForScope(scope: MemoryScope, agentSlug: string, userId: string): string {
+  if (!isDigitalTwinAgent(agentSlug)) return agentBankId(scope.orgId, scope.agentId);
+  if (!scope.userOrgId) throw new Error("the user's org is required for the digital twin bank");
+  return userBankId(scope.userOrgId, userId);
 }

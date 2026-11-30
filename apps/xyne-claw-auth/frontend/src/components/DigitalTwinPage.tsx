@@ -4,11 +4,9 @@
  * Layout (top to bottom):
  *   1. Page header with Brain icon + description
  *   2. DigitalTwinSection — banner with Enable / Review / Backfill / Upload .md / Settings / Disable
- *   3. MemoryTab — the full V2 memory explorer (All / Hot / Batches / Candidates / Graph / Recall
- *      Tester), pinned to the `digital-twin` Hindsight bank, scoped to THIS user via the
- *      `userTag` prop. The backend's privacy gate (memory.ts) enforces that the userTag matches
- *      the requesting `x-user-id`, so even if the prop were tampered with at the wire layer the
- *      server refuses cross-user reads.
+ *   3. MemoryTab — the memory explorer (All / Hot / Batches / Candidates / Graph / Recall
+ *      Tester) for the digital-twin agent, scoped to THIS user via the `userTag` prop. The
+ *      backend reads the requester's own bank and rejects a userTag that doesn't name them.
  *
  * Reusing `<MemoryTab>` (instead of building a Twin-specific clone) gives us all six sub-tabs
  * for free, including the Recall Tester which is the most useful thing for "is my Twin
@@ -36,8 +34,8 @@ export function DigitalTwinPage({ userId }: { userId: string }) {
       <DigitalTwinSection userId={userId} />
 
       {/* Memory explorer — All / Hot / Batches / Candidates / Graph / Recall Tester.
-          userTag scopes every API call to this user's slice of the digital-twin bank;
-          the backend rejects mismatched userTag for the digital-twin agentSlug. */}
+          userTag goes on every API call; the backend rejects a userTag that doesn't
+          name the requester for the digital-twin agentSlug. */}
       <div className="mt-8">
         <MemoryTab agentSlug="digital-twin" userTag={`user:${userId}`} canDelete={true} />
       </div>

@@ -356,15 +356,15 @@ export function MemoryTab({ agentSlug, canDelete = false, userTag }: Props) {
   // When MemoryTab is used in a per-user context (userTag set, e.g. on the
   // Digital Twin page), the bank-level enable/disable toggle is the WRONG
   // surface to expose:
-  //   - It controls the agent bank globally — toggling off would disable
-  //     memory collection for every user in the digital-twin bank, not
-  //     just the current user.
+  //   - It controls the digital-twin agent's memory flag — toggling off
+  //     would disable memory collection for every user's twin, not just the
+  //     current user.
   //   - The per-user opt-in is `users.digitalTwinEnabled`, surfaced by the
   //     DigitalTwinSection banner that sits above this component on the
   //     Digital Twin page.
   // So we suppress the toggle row entirely when userTag is set, and assume
-  // memory is "always on" for the personal view (the bank is enabled at the
-  // org level; we don't show its state per-user).
+  // memory is "always on" for the personal view (the twin agent's memory flag
+  // is set at the org level; we don't show its state per-user).
   const isPerUserView = Boolean(userTag);
   const effectiveMemoryOn = isPerUserView ? true : memoryOn;
 

@@ -129,7 +129,7 @@ export async function adminEnableDigitalTwin(input: {
   await cancelDigitalTwinBackfill(input.userId);
   await writeBackfillState(input.userId, state, { digitalTwinEnabled: true, digitalTwinEnabledAt: now });
 
-  await ensureTwinBank();
+  await ensureTwinBank(input.userId);
   await ensureDefaultFiles(TWIN_AGENT_SLUG, input.userId).catch((error) => {
     log.warn("Failed to seed default Digital Twin files during admin enable", {
       userId: input.userId,
@@ -169,6 +169,6 @@ export async function adminStartDigitalTwinBackfill(input: {
   const state = buildBackfillState(window, new Date());
   await cancelDigitalTwinBackfill(input.userId);
   await writeBackfillState(input.userId, state);
-  await ensureTwinBank();
+  await ensureTwinBank(input.userId);
   return { backfillJobIds: await enqueueBackfillForAllSources(input.userId, window) };
 }

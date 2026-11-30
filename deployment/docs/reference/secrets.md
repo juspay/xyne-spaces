@@ -79,7 +79,7 @@ The y-sweet tag is the `appVersion` of `helm-charts/charts/xyne-ysweet/Chart.yam
 | `transcription_agent_api_key` | 32+ | backend to transcription agent | `xyne-transcription-agent-secrets` |
 | `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend and claw-auth | backend and claw-auth Secrets |
 | `litellm_api_key` | optional | claw's model access | `xyne-claw-secrets` |
-| `hindsight_api_key` | optional | claw's key to the Hindsight API | `xyne-claw-secrets` |
+| `hindsight_api_key` | optional; when set, Hindsight rejects calls without it | the key claw and claw-auth send to the Hindsight API | `xyne-claw-secrets`, `xyne-claw-auth-secrets`, `hindsight-secrets` |
 | `hindsight_llm_api_key` | required with `enable_hindsight` | Hindsight's own LLM key | `hindsight-secrets` in the `hindsight` namespace |
 
 ## Kubernetes Secrets written by `02-platform`
@@ -92,13 +92,13 @@ All in the install namespace, labelled `app.kubernetes.io/managed-by: terraform`
 | `xyne-backend-secrets` | `DATABASE_URL`, `COMMON_DATABASE_URL`, `DATABASE_READ_REPLICA_POOL_URL`, `ZERO_UPSTREAM_DB`, `REDIS_URL`, `REDIS_PASSWORD`, `JWT_SECRET`, `ZERO_AUTH_SECRET`, `ENCRYPTION_KEY`, `CLAW_DELEGATION_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `Y_SWEET_SERVER_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `CALL_E2EE_MASTER_KEY` (required by the backend, so the chart mounts it as a non-optional key), `CALL_E2EE_MASTER_KEY_VERSION`, `CALL_E2EE_PREVIOUS_MASTER_KEYS` | always |
 | `xyne-zero-secrets` | `ZERO_UPSTREAM_DB`, `ZERO_CVR_DB`, `ZERO_CHANGE_DB`, `ZERO_AUTH_SECRET`, `ZERO_ADMIN_PASSWORD` | always |
 | `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY`, `HINDSIGHT_API_KEY`, `REDIS_PASSWORD` | always |
-| `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY`, `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `REDIS_PASSWORD` | always |
+| `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY`, `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `HINDSIGHT_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `REDIS_PASSWORD` | always |
 | `xyne-ysweet-secrets` | `Y_SWEET_AUTH`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | always |
 | `xyne-transcription-agent-secrets` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY` | always |
 | `xyne-pg-app` (`kubernetes.io/basic-auth`) | `username`, `password` | `postgres_mode = "incluster"` |
 | `xyne-redis-auth` | `password` | `redis_mode = "incluster"` |
 | `xyne-minio-root` | `rootUser`, `rootPassword` | `storage_mode = "incluster"` |
-| `hindsight-secrets` (namespace `hindsight`) | `HINDSIGHT_API_LLM_API_KEY` | `enable_hindsight` with a key set |
+| `hindsight-secrets` (namespace `hindsight`) | `HINDSIGHT_API_LLM_API_KEY`; with `hindsight_api_key` set, also `HINDSIGHT_API_TENANT_EXTENSION` and `HINDSIGHT_API_TENANT_API_KEY` | `enable_hindsight` with a key set |
 
 `terraform -chdir=deployment/terraform/stacks/<cloud>/02-platform output secret_names` lists the
 ones created in the install namespace for an environment.
@@ -158,6 +158,7 @@ restarts exactly the apps that read it.
 | `storage_credentials` | both stages | restart MinIO in `incluster` mode |
 | `livekit_api_key`, `livekit_api_secret` | both stages | on GCP and Azure restart the LiveKit groups ([calls](../features/calls.md#changing-the-configuration-or-the-keys)); AWS replaces them itself |
 | `hindsight_llm_api_key` | `--only platform` | `kubectl -n hindsight rollout restart deploy/hindsight-api` |
+| `hindsight_api_key` | `--only platform` | restart `hindsight-api` as above; claw and claw-auth restart on the Secret change |
 | `CALL_E2EE_MASTER_KEY` | `--only platform` | see below: bump the version and keep the old key until its calls end |
 
 Some rotations have consequences beyond a restart: a new `zero_auth_secret` or `jwt_secret` signs

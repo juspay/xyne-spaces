@@ -10,8 +10,8 @@ vi.mock("xyne-claw-shared", async (orig) => ({
   ...(await orig<typeof import("xyne-claw-shared")>()),
   getMemoryProvider: () => provider,
 }));
+vi.mock("../db.js", () => ({ prisma: { user: { findUnique: vi.fn(async () => ({ orgId: "org1" })) } } }));
 
-import { bankIdForAgent, DIGITAL_TWIN_BANK_ID } from "xyne-claw-shared";
 import {
   ensureTwinBank,
   listUserTwinMemories,
@@ -26,18 +26,14 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("twin bank id", () => {
-  it("is the digital-twin agent's bank", () => {
-    expect(DIGITAL_TWIN_BANK_ID).toBe(bankIdForAgent("digital-twin"));
-    expect(DIGITAL_TWIN_BANK_ID).toBe("xyne-digital-twin");
-  });
-});
+/** The user's own bank, in their org. */
+const USER_BANK = "org:org1:user:u1";
 
 describe("ensureTwinBank", () => {
   it("enables observations and registers the verbatim-import strategy", async () => {
     provider.ensureBank.mockResolvedValue(undefined);
-    await ensureTwinBank();
-    expect(provider.ensureBank).toHaveBeenCalledWith(DIGITAL_TWIN_BANK_ID, {
+    await ensureTwinBank("u1");
+    expect(provider.ensureBank).toHaveBeenCalledWith(USER_BANK, {
       enableObservations: true,
       retainStrategies: {
         [VERBATIM_IMPORT_STRATEGY]: { retain_extraction_mode: "chunks", retain_chunk_size: 8_000 },
@@ -47,7 +43,7 @@ describe("ensureTwinBank", () => {
 
   it("swallows a provider failure (best-effort)", async () => {
     provider.ensureBank.mockRejectedValue(new Error("boom"));
-    await expect(ensureTwinBank()).resolves.toBeUndefined();
+    await expect(ensureTwinBank("u1")).resolves.toBeUndefined();
   });
 });
 
@@ -72,7 +68,7 @@ describe("retainTwinMemory", () => {
     provider.retain.mockResolvedValue([{ id: "m1" }]);
     const id = await retainTwinMemory({ ...base, pipelineEventId: "evt1" });
     expect(id).toBe("m1");
-    expect(provider.retain).toHaveBeenCalledWith(DIGITAL_TWIN_BANK_ID, [
+    expect(provider.retain).toHaveBeenCalledWith(USER_BANK, [
       {
         content: "Writes short replies",
         tags: ["user:u1", "subsystem:style", "scope:user", "pipeline:evt1"],
@@ -124,7 +120,7 @@ describe("listUserTwinMemories", () => {
       ],
     });
     const out = await listUserTwinMemories("u1", 500);
-    expect(provider.listMemories).toHaveBeenCalledWith(DIGITAL_TWIN_BANK_ID, { tags: ["user:u1"], limit: 500 });
+    expect(provider.listMemories).toHaveBeenCalledWith(USER_BANK, { tags: ["user:u1"], limit: 500 });
     expect(out.map((m) => m.id)).toEqual(["a"]);
   });
 });

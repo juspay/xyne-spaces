@@ -102,6 +102,7 @@ locals {
       CLAW_SERVICE_PRIVATE_KEY      = var.app_secrets.claw_auth_signing_private_key
       SPACES_DELEGATION_PUBLIC_KEYS = jsonencode({ "spaces-1" = var.app_secrets.spaces_signing_public_key })
       CLAW_RUNTIME_PUBLIC_KEYS      = jsonencode({ "runtime-1" = var.app_secrets.claw_runtime_signing_public_key })
+      HINDSIGHT_API_KEY             = var.app_secrets.hindsight_api_key
       GOOGLE_CLIENT_ID              = var.app_secrets.google_client_id
       GOOGLE_CLIENT_SECRET          = var.app_secrets.google_client_secret
       REDIS_PASSWORD                = local.redis_auth

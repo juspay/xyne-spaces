@@ -37,6 +37,7 @@ import {
   stripPlatformConfigKeys,
   isAgentInvocableBy,
   SDLC_AGENT_SLUG,
+  type MemoryScope,
 } from "xyne-claw-shared";
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
@@ -1583,6 +1584,13 @@ export async function prepareRun(
       ...(agent.modelId ? { modelId: agent.modelId } : {}),
       agentConfig: mergedAgentConfig,
       agentSlug,
+      // The ids the runtime builds memory bank ids from: the agent's org and
+      // id, plus the user's own org, which holds their personal bank.
+      memoryScope: {
+        orgId: agent.orgId,
+        agentId: agent.id,
+        ...(resolved.orgId ? { userOrgId: resolved.orgId } : {}),
+      } satisfies MemoryScope,
       channelId: effectiveChannelId,
       ...(projectId ? { projectId } : {}),
       ...(projectName ? { projectName } : {}),

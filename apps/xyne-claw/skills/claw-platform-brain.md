@@ -203,7 +203,8 @@ still apply on every call — the allowlist, then the caller's live Spaces acces
 ## 8. Memory
 
 Engine: **Hindsight** (vector + fact-extraction; multi-strategy recall). Each agent
-has its own **bank** (`bankIdForAgent`); the Digital Twin keeps a **per-user** bank.
+has its own **bank** (`org:<orgId>:agent:<agentId>`); the Digital Twin keeps a
+**per-user** bank in the user's org (`org:<orgId>:user:<userId>`).
 
 - **Recall** (read): the `memory-search` tool (query + optional subsystem, budgeted
   `low|mid|high`, token-capped). Tag-gated: `user:<id>` (twin), `subsystem:<name>` or

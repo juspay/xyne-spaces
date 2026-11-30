@@ -16,8 +16,9 @@ With neither, memory is off.
 ## Deploy it
 
 `enable_hindsight = true` in `02-platform.tfvars` installs the upstream `vectorize-io/hindsight`
-chart (v0.10.1) in its own `hindsight` namespace. It brings its own pgvector Postgres, separate
-from the install's database.
+chart (v1.2.3) in its own `hindsight` namespace. It brings its own pgvector Postgres, separate
+from the install's database. The first start runs the database migrations before the API
+listens; the startup probe allows 10 minutes.
 
 Hindsight needs an LLM to extract facts, and `hindsight-api` exits at start without a key. In
 `02-platform.secrets.tfvars`, inside `app_secrets`:
@@ -40,12 +41,15 @@ addon_values = {
 }
 ```
 
-Any OpenAI-compatible gateway works with provider `openai`. `02-platform` writes the key to
-`hindsight-secrets` in the `hindsight` namespace, and the doctor fails while it is missing.
+Any OpenAI-compatible gateway works with provider `openai`, as long as it accepts
+`response_format` with a strict JSON schema, which reflect uses. If yours does not, set
+`HINDSIGHT_API_LLM_PROVIDER: litellm` and `HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_IN_PROMPT: "true"`.
+`02-platform` writes the key to `hindsight-secrets` in the `hindsight` namespace, and the doctor
+fails while it is missing.
 
 | Optional | Where |
 |---|---|
-| `hindsight_api_key`, the key claw presents to the Hindsight API | `app_secrets`; leave empty when the API needs no auth |
+| `hindsight_api_key`: Hindsight then accepts only calls that send it, and claw and claw-auth send it | `app_secrets`; empty leaves the API open inside the cluster |
 | an external Postgres instead of the bundled one | `addon_values["hindsight"]`: `postgresql.enabled: false`, `postgresql.external.*` |
 | the bundled database's password | the chart default is the literal `hindsight`; change it through the same values |
 

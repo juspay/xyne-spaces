@@ -132,24 +132,15 @@ export const SANDBOX_PREVIEW = {
   baseUrl: process.env["SANDBOX_PREVIEW_BASE_URL"] ?? "",
 } as const;
 
-// Hindsight long-term memory.
-//
-// When HINDSIGHT_URL is set, xyne-claw prefetches relevant memories at the
-// start of each session (injected as PromptInjection items) and queues
-// completed sessions for nightly retain (written to data/memory-queue/).
-//
-// The nightly cron in xyne-claw-auth reads the queue at 2 AM IST, calls
-// hindsight.retain() for each session, and routes new memories through the
-// agent's configured memoryApprovalStrategy (HUMAN_ONLY | EVALS_ONLY |
-// EVALS_THEN_HUMAN). Leave HINDSIGHT_URL empty to disable memory entirely.
+// Hindsight long-term memory. Agents with memoryEnabled get the memory-search
+// tool (the twin also gets memory-write); claw-auth's nightly cron curates
+// sessions into agent banks. Leave HINDSIGHT_URL (and MEMORY_PROVIDER) empty
+// to disable memory entirely.
 export const HINDSIGHT = {
   url: process.env["HINDSIGHT_URL"] ?? "",
   tenant: process.env["HINDSIGHT_TENANT"] ?? "default",
   apiKey: process.env["HINDSIGHT_API_KEY"] ?? "",
-  // Mirror claw-auth's gate (memoryCronService.ts): MEMORY_PROVIDER alone also
-  // enables memory (e.g. MEMORY_PROVIDER=stub in dev). Previously only
-  // HINDSIGHT_URL counted here, so a deployment configured via MEMORY_PROVIDER
-  // could retain memories through claw-auth while every memory-search call on
-  // this pod returned "not configured" — a silent split-brain.
+  // MEMORY_PROVIDER alone also enables memory (e.g. MEMORY_PROVIDER=stub in
+  // dev), matching claw-auth's gate in memoryCronService.ts.
   enabled: Boolean(process.env["HINDSIGHT_URL"] || process.env["MEMORY_PROVIDER"]),
 } as const;

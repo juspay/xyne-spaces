@@ -26,7 +26,10 @@ vi.mock("../db.js", () => ({
   },
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => m.logger, createTraceId: () => "trace" }));
-vi.mock("xyne-claw-shared", () => ({ DIGITAL_TWIN_BANK_ID: "twin-bank", getMemoryProvider: () => m.memory }));
+vi.mock("xyne-claw-shared", () => ({ getMemoryProvider: () => m.memory }));
+vi.mock("../services/memoryBanks.js", () => ({
+  userMemoryBankId: async (userId: string) => `org:o1:user:${userId}`,
+}));
 vi.mock("../middleware/require-auth.js", () => ({ requireUserAuth: (_q: unknown, _s: unknown, next: () => void) => next() }));
 vi.mock("../queue/digital-twin-backfill-queue.js", () => ({
   cancelDigitalTwinBackfill: vi.fn(),
@@ -847,6 +850,16 @@ describe("digital twin router", () => {
         await flush();
       });
 
+      it("clears only the bank of the user's current org", async () => {
+        m.memory["clearAll"] = vi.fn().mockResolvedValue(4);
+        m.candidate.deleteMany.mockResolvedValue({ count: 0 });
+        await run("post", "/memories/delete", { body: {} }, "del-org");
+        await flush();
+        expect(m.memory["clearAll"]).toHaveBeenCalledTimes(1);
+        expect(m.memory["clearAll"]).toHaveBeenCalledWith("org:o1:user:del-org");
+        delete m.memory["clearAll"];
+      });
+
       it("deletes a created-date range and validates it up front", async () => {
         m.listUserTwinMemories.mockResolvedValue([]);
         m.candidate.deleteMany.mockResolvedValue({ count: 1 });
@@ -890,7 +903,7 @@ describe("digital twin router", () => {
 
       it("deletes in the background, dedupes and releases the lock", async () => {
         vi.mocked(disableTwin).mockResolvedValue(3 as never);
-        m.memory["deleteByTag"] = vi.fn().mockResolvedValue(5);
+        m.memory["clearAll"] = vi.fn().mockResolvedValue(5);
         m.candidate.deleteMany.mockResolvedValue({ count: 2 });
         let r = await run("post", "/disable", { body: { deleteMemories: true } }, "dis-del");
         expect(r.status).toHaveBeenCalledWith(202);
@@ -901,7 +914,7 @@ describe("digital twin router", () => {
           data: { disabled: true, deleting: true, cancelledJobs: 3, message: "Delete already running" },
         });
         await flush();
-        expect(m.memory["deleteByTag"]).toHaveBeenCalledWith("twin-bank", "user:dis-del");
+        expect(m.memory["clearAll"]).toHaveBeenCalledWith("org:o1:user:dis-del");
         expect(m.candidate.deleteMany).toHaveBeenCalledWith({ where: { userId: "dis-del" } });
         expect(m.logger.info).toHaveBeenCalledWith("[digital-twin] disable-delete complete", {
           userId: "dis-del",
@@ -915,11 +928,11 @@ describe("digital twin router", () => {
 
       it("keeps going when the hindsight delete fails, and logs a crash of the row delete", async () => {
         vi.mocked(disableTwin).mockResolvedValue(0 as never);
-        m.memory["deleteByTag"] = vi.fn().mockRejectedValue(new Error("hs down"));
+        m.memory["clearAll"] = vi.fn().mockRejectedValue(new Error("hs down"));
         m.candidate.deleteMany.mockRejectedValue(new Error("db down"));
         await run("post", "/disable", { body: { deleteMemories: true } }, "dis-fail");
         await flush();
-        expect(m.logger.warn).toHaveBeenCalledWith("[digital-twin] hindsight delete-by-tag failed on disable", {
+        expect(m.logger.warn).toHaveBeenCalledWith("[digital-twin] hindsight clear failed on disable", {
           userId: "dis-fail",
           err: "hs down",
         });

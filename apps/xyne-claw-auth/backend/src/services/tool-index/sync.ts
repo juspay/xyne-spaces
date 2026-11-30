@@ -84,7 +84,10 @@ function isCurrent(stored: string[] | undefined, blob: ToolBlob): boolean {
   return stored.length === desired.size && stored.every((tag) => desired.has(tag));
 }
 
-/** Retires every entry for one tool. Retain appends, so this runs before a rewrite. */
+/**
+ * Retires the listed entries for one tool. Retain appends, so a rewrite calls
+ * this after writing the new entry, with the entries listed before that write.
+ */
 async function sweepTool(bankId: string, entries: MemoryRecord[], slug: string): Promise<number> {
   const provider = memory();
   const doomed = entries.filter((m) => readToolTag(m.tags) === slug);
@@ -125,12 +128,14 @@ export async function syncToolsToIndex(slugs?: string[]): Promise<ToolSyncOutcom
       continue;
     }
     try {
-      outcome.removed += await sweepTool(bankId, entries, row.slug);
+      // New entry first, then retire the old ones (listed before the write): a
+      // failed write leaves the old entry instead of none.
       await provider.retain(
         bankId,
         [{ content: blob.content, tags: blob.tags, metadata: blob.metadata, timestamp: row.updatedAt.toISOString() }],
         { waitForIndex: true },
       );
+      outcome.removed += await sweepTool(bankId, entries, row.slug);
       outcome.written += 1;
     } catch (e) {
       outcome.failed += 1;

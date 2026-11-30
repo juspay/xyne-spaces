@@ -4,8 +4,10 @@
  * can search via the memory-search tool. Recall itself lives in memory-search.ts.
  */
 
-import { bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
+import type { MemoryScope } from "xyne-claw-shared";
 import { HINDSIGHT } from "./config.js";
+import { runMemoryBankId } from "./memory-bank.js";
 
 import { createLogger } from "./logger.js";
 const log = createLogger("memory");
@@ -17,18 +19,20 @@ export interface SubsystemSummary {
 }
 
 /**
- * List the subsystem taxonomy of the Digital Twin's memory bank, counted only
- * over memories tagged `userTag` (e.g. "user:abc123"). CRITICAL: the twin bank
- * holds every opted-in user's personal memories, distinguished only by that
- * tag. Without the filter the hint would aggregate per-subsystem counts across
- * ALL users — a privacy leak (one user could infer that another exists and
- * roughly what they've populated).
+ * List the subsystem taxonomy of the user's personal bank, counted only over
+ * memories tagged `user:<userId>` — the bank is the user's own; the tag check
+ * is defence in depth.
  */
-export async function listSubsystemTaxonomy(agentSlug: string, userTag: string): Promise<SubsystemSummary[]> {
+export async function listSubsystemTaxonomy(
+  agentSlug: string,
+  userId: string,
+  memoryScope?: MemoryScope,
+): Promise<SubsystemSummary[]> {
   if (!HINDSIGHT.enabled) return [];
+  const userTag = `user:${userId}`;
   try {
     const provider = getMemoryProvider();
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = runMemoryBankId(memoryScope, agentSlug, userId);
     const page = await provider.listMemories(bankId, { limit: 200 });
     const acc = new Map<string, { count: number; sample: string }>();
     for (const m of page.memories) {

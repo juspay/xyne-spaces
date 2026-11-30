@@ -83,6 +83,11 @@ secretEnv:
   CLAW_RUNTIME_PUBLIC_KEYS:
     name: xyne-claw-auth-secrets
     key: CLAW_RUNTIME_PUBLIC_KEYS
+  # Sent to Hindsight as a bearer token when set.
+  HINDSIGHT_API_KEY:
+    name: xyne-claw-auth-secrets
+    key: HINDSIGHT_API_KEY
+    optional: true
   REDIS_PASSWORD:
     name: xyne-claw-auth-secrets
     key: REDIS_PASSWORD
