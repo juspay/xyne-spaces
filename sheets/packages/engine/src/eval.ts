@@ -302,6 +302,33 @@ export function evaluate(node: Node | null, ctx: EvalContext, fns: FnRegistry): 
   }
 }
 
+/** Largest array a single formula may fill into the grid. */
+export const MAX_SPILL = 1_000_000
+
+/**
+ * Evaluate a formula for a cell that may fill its neighbours: never throws.
+ * A computed array (anything but a plain reference to a range) larger than one
+ * cell comes back as `array`, to be laid out from the formula's cell; a range
+ * reference keeps its implicit intersection, as it always had.
+ */
+export function evaluateFormula(node: Node, ctx: EvalContext, fns: FnRegistry): { value: Scalar; array?: Scalar[][] } {
+  try {
+    const v = evaluate(node, ctx, fns)
+    if (v instanceof Matrix && !v.origin && (v.rows > 1 || v.cols > 1)) {
+      if (v.rows * v.cols > MAX_SPILL) return { value: err('#NUM!', 'Array too large') }
+      const array = v.toArray()
+      for (const row of array) for (let c = 0; c < row.length; c++) if (typeof row[c] === 'number' && !isFinite(row[c] as number)) row[c] = err('#NUM!')
+      return { value: array[0]![0] ?? null, array }
+    }
+    const one = scalar(v, ctx)
+    return { value: one === null ? 0 : typeof one === 'number' && !isFinite(one) ? err('#NUM!') : one }
+  } catch (e) {
+    if (e instanceof EvalError) return { value: e.value }
+    if (e instanceof RangeError) return { value: err('#ERROR!', 'Formula too deeply nested') }
+    throw e
+  }
+}
+
 /** Evaluate a formula for a cell: never throws, always yields one scalar. */
 export function evaluateCell(node: Node, ctx: EvalContext, fns: FnRegistry): Scalar {
   try {

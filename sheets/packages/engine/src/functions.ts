@@ -1,6 +1,7 @@
 import { err, formatValue, isError, jsDateToSerial, partsToSerial, serialToParts, type Scalar } from '@ysheet/core'
 import {
   EvalError,
+  MAX_SPILL,
   Matrix,
   clean,
   compare,
@@ -467,6 +468,90 @@ export function createFunctions(): FnRegistry {
   lazy('COLUMN', position('col'))
   def('ROWS', 1, 1, (a) => matrix(a[0]).rows)
   def('COLUMNS', 1, 1, (a) => matrix(a[0]).cols)
+  // --- arrays: these return more than one value, which the engine lays out from the formula's cell
+  def('ARRAYFORMULA', 1, 1, (a) => (a[0] instanceof Matrix ? Matrix.of(a[0].toArray()) : a[0]!))
+  def('SEQUENCE', 1, 4, (a) => {
+    const rows = Math.trunc(num(a[0]))
+    const cols = Math.trunc(num(a[1], 1))
+    const start = num(a[2], 1)
+    const step = num(a[3], 1)
+    if (rows < 1 || cols < 1 || rows * cols > MAX_SPILL) raise('#NUM!')
+    const out: Scalar[][] = []
+    for (let r = 0; r < rows; r++) {
+      const line: Scalar[] = []
+      for (let c = 0; c < cols; c++) line.push(clean(start + (r * cols + c) * step))
+      out.push(line)
+    }
+    return Matrix.of(out)
+  })
+  def('TRANSPOSE', 1, 1, (a) => {
+    const m = matrix(a[0])
+    const data = m.toArray()
+    return Matrix.of(Array.from({ length: m.cols }, (_, c) => data.map((row) => row[c] ?? null)))
+  })
+  def('FILTER', 2, 3, (a) => {
+    const m = matrix(a[0])
+    const include = matrix(a[1])
+    const keep = (v: Scalar): boolean => {
+      if (isError(v)) throw new EvalError(v)
+      if (v === null) return false
+      if (typeof v === 'string') return raise('#VALUE!')
+      return typeof v === 'boolean' ? v : v !== 0
+    }
+    const data = m.toArray()
+    let out: Scalar[][] = []
+    // The include vector says which rows to keep, or (when it lies along the top) which columns.
+    if (include.cols === 1 && include.rows === m.rows) out = data.filter((_, r) => keep(include.get(r, 0)))
+    else if (include.rows === 1 && include.cols === m.cols) {
+      const cols: number[] = []
+      for (let c = 0; c < m.cols; c++) if (keep(include.get(0, c))) cols.push(c)
+      if (cols.length > 0) out = data.map((row) => cols.map((c) => row[c] ?? null))
+    } else raise('#VALUE!')
+    if (out.length === 0) return a[2] !== undefined ? a[2] : raise('#N/A')
+    return Matrix.of(out)
+  })
+  def('SORT', 1, 4, (a) => {
+    const m = matrix(a[0])
+    const data = m.toArray()
+    const col = Math.trunc(num(a[1], 1))
+    if (col < 1 || col > m.cols) raise('#VALUE!')
+    // 1 or TRUE sorts ascending; -1, 0 or FALSE descending.
+    const ascending = num(a[2], 1) > 0
+    const rank = (v: Scalar) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3)
+    const order = data.map((_, i) => i)
+    order.sort((x, y) => {
+      const p = data[x]![col - 1] ?? null
+      const q = data[y]![col - 1] ?? null
+      // Blanks go last whichever way the rest is sorted.
+      if (p === null || q === null) return p === q ? x - y : p === null ? 1 : -1
+      const rp = rank(p)
+      let d = rp - rank(q)
+      if (d === 0 && rp !== 3) d = compare(p, q)
+      return (ascending ? d : -d) || x - y
+    })
+    return Matrix.of(order.map((i) => data[i]!))
+  })
+  const uniqueKey = (v: Scalar): string => (v === null ? 'e' : typeof v === 'number' ? `n${v}` : typeof v === 'string' ? `s${v.toLowerCase()}` : typeof v === 'boolean' ? `b${v}` : `x${v.error}`)
+  def('UNIQUE', 1, 3, (a) => {
+    const seen = new Set<string>()
+    const out: Scalar[][] = []
+    for (const row of matrix(a[0]).toArray()) {
+      const k = row.map(uniqueKey).join('\u0001')
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push(row)
+    }
+    return Matrix.of(out)
+  })
+  def('COUNTUNIQUE', 1, INF, (a) => {
+    const seen = new Set<string>()
+    for (const v of a)
+      eachScalar(v, (x) => {
+        if (isError(x)) throw new EvalError(x)
+        if (x !== null) seen.add(uniqueKey(x))
+      })
+    return seen.size
+  })
   def('INDEX', 2, 3, (a) => {
     const m = matrix(a[0])
     let r = num(a[1], 0)

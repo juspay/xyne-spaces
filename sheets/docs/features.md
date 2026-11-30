@@ -17,11 +17,12 @@ Google's current documentation. The ysheet side was checked against the code on 
 
 ## Where the architecture breaks
 
-Read this first. These seven are the only places where adding Google Sheets features forces a design change.
+Read this first. These were the seven places where adding Google Sheets features forces a design change.
+The first is done; six remain.
 
 | # | What breaks | Features that need it | Why |
 |---|---|---|---|
-| 1 | **A formula can only produce one value** | `ARRAYFORMULA`, `FILTER`, `SORT`, `UNIQUE`, `QUERY`, `SEQUENCE`, `TRANSPOSE`, `SPLIT`, `LAMBDA` helpers, array literals | Both engines already compute matrices internally and have a `#SPILL!` error, but the result of a cell is reduced to a scalar. Spilling needs the engine to write into neighbouring cells, detect blocked ranges, and tell the kernel those cells are derived. Both engines, the wrapper's binary protocol and the kernel change together. |
+| 1 | ~~A formula can only produce one value~~ **Done** | `ARRAYFORMULA`, `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE`, `TRANSPOSE`, array arithmetic. Still to write on top of it: `QUERY`, `SPLIT`, `LAMBDA` helpers | Solved inside the engines, with no change to `CalcEngine`: a formula whose result is an array fills the cells below and to the right, readers of those cells recalculate in further rounds, and two arrays that want one cell are settled by position so every replica agrees. The kernel tracks the filled cells as content that nobody stored. |
 | 2 | **Formulas are synchronous and computed on every replica** | `IMPORTRANGE`, `IMPORTDATA`/`XML`/`HTML`/`FEED`, `GOOGLEFINANCE`, `GOOGLETRANSLATE`, `IMAGE`, AI functions, custom functions | `CalcEngine.recalc()` returns at once and has no way to call out. If each replica fetched for itself, two people would see different values. Needs a pending state, a host-supplied function registry, and a decision to store fetched results in the document so replicas agree. |
 | 3 | **Nothing can refuse a write** | Protected ranges and sheets, per-range edit rights, comment-only access | `hooks.guard` only stops edits made through the local `Workbook`. Any client holding a write token can change any key in the `Y.Doc`. Real enforcement means the server validates updates against the schema, which it cannot do if frames are encrypted. Whole-document read-only is enforceable today through the host's token. |
 | 4 | **Rows and columns cannot move** | Drag to reorder rows or columns | Order is a Yjs array of ids and Yjs has no move. Delete and re-insert creates a duplicate id under concurrency. Kernel change. |
@@ -118,7 +119,7 @@ Three things to decide before building it:
 
 | Feature | Verdict | Notes |
 |---|---|---|
-| About 113 functions: maths, statistics, text, date, lookup, logical | Built | in both engines |
+| About 120 functions: maths, statistics, text, date, lookup, logical, arrays | Built | in both engines |
 | Cross-sheet references | Built | by sheet id, so a rename rewrites nothing |
 | Absolute and relative references | Built | |
 | Incremental recalculation, cycle detection | Built | |
@@ -126,7 +127,8 @@ Three things to decide before building it:
 | The other 400 or so functions that return one value | Fits | written twice, once per engine |
 | Named ranges | Built | typed into the name box: a new name names the selection, a known one jumps to it |
 | Named functions | Fits | on top of names |
-| Array formulas and spilling functions | Breaks | #1 |
+| Array formulas: `ARRAYFORMULA`, `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE`, `TRANSPOSE`, array arithmetic, `#SPILL!` | Built | in both engines. A plain range reference (`=A1:A3`) keeps its implicit intersection; wrap it in `ARRAYFORMULA` to fill |
+| `QUERY`, `SPLIT`, `FLATTEN`, `LAMBDA`, `MAP`, `BYROW` | Fits | array functions on top of the above, written in both engines |
 | `INDIRECT`, `OFFSET` | Breaks | dependencies known only at run time; with #1 |
 | Tables and structured references | Bends | engine parsing plus a tables slice |
 | External data functions | Breaks | #2 |
@@ -203,4 +205,4 @@ Three things to decide before building it:
 3. Row visibility in the engine, then filters, hidden rows and grouping.
 4. Conditional formatting.
 5. Data validation with dropdowns and checkboxes.
-6. Array results (#1). It is the largest single change and unlocks the most functions.
+6. ~~Array results (#1).~~ Done.

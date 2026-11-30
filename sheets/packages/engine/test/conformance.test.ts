@@ -252,4 +252,140 @@ describe.each(ENGINES)('%s engine', (_name, make) => {
       expect(s.get('C1')).toBe(5)
     })
   })
+  describe('formulas that return an array', () => {
+    const grid = (t: { get(a1: string): Scalar }, cells: string[]) => cells.map((c) => t.get(c))
+
+    it('fill the cells below and to the right, and other formulas can read those cells', () => {
+      const t = sheet({ A1: '=SEQUENCE(3,2)', D1: '=SUM(A1:B3)', D2: '=B3*10' })
+      expect(grid(t, ['A1', 'B1', 'A2', 'B2', 'A3', 'B3'])).toEqual([1, 2, 3, 4, 5, 6])
+      expect(t.get('D1')).toBe(21)
+      expect(t.get('D2')).toBe(60)
+      expect(t.get('A4')).toBeNull()
+    })
+
+    it('report the filled cells as changed, and again when they change or go', () => {
+      const t = sheet({ A1: 2, C1: '=SEQUENCE(A1)' })
+      t.set('A1', 3)
+      const grew = t.engine.recalc().map((c) => `${c.row},${c.col}`)
+      expect(grew).toContain('2,2') // C3 appeared
+      t.set('A1', 1)
+      const shrank = t.engine.recalc().map((c) => `${c.row},${c.col}`)
+      expect(shrank).toEqual(expect.arrayContaining(['1,2', '2,2']))
+      expect(grid(t, ['C1', 'C2', 'C3'])).toEqual([1, null, null])
+    })
+
+    it('follow their inputs: an edit upstream moves through the array into its readers', () => {
+      const t = sheet({ A1: 10, A2: 20, A3: 30, C1: '=A1:A3*2', E1: '=SUM(C1:C3)', E2: '=C3+1' })
+      expect(grid(t, ['C1', 'C2', 'C3', 'E1', 'E2'])).toEqual([20, 40, 60, 120, 61])
+      t.set('A3', 5)
+      t.engine.recalc()
+      expect(grid(t, ['C3', 'E1', 'E2'])).toEqual([10, 70, 11])
+    })
+
+    it('show #SPILL! when something is in the way, and fill in once it is cleared', () => {
+      const t = sheet({ A1: '=SEQUENCE(3)', A2: 'in the way' })
+      expect(t.get('A1')).toMatchObject({ error: '#SPILL!' })
+      expect(grid(t, ['A2', 'A3'])).toEqual(['in the way', null])
+      t.set('A2', null)
+      t.engine.recalc()
+      expect(grid(t, ['A1', 'A2', 'A3'])).toEqual([1, 2, 3])
+      // Typing over a filled cell blocks the array again.
+      t.set('A3', 99)
+      t.engine.recalc()
+      expect(grid(t, ['A1', 'A2', 'A3'])).toEqual([{ error: '#SPILL!' }, null, 99].map((v) => (v && typeof v === 'object' ? expect.objectContaining(v) : v)))
+    })
+
+    it('give back their cells when the formula is replaced or removed', () => {
+      const t = sheet({ A1: '=SEQUENCE(2,2)', D1: '=COUNTA(A1:B2)' })
+      expect(t.get('D1')).toBe(4)
+      t.set('A1', 7)
+      t.engine.recalc()
+      expect(grid(t, ['A1', 'B1', 'A2', 'B2', 'D1'])).toEqual([7, null, null, null, 1])
+      t.set('A1', '=SEQUENCE(2,2)')
+      t.engine.recalc()
+      t.set('A1', null)
+      t.engine.recalc()
+      expect(grid(t, ['A1', 'B1', 'A2', 'B2', 'D1'])).toEqual([null, null, null, null, 0])
+    })
+
+    it('settle two arrays that want the same cell by position, whichever is entered first', () => {
+      for (const order of [['A1', 'B1'], ['B1', 'A1']]) {
+        const cells: Record<string, string> = { A1: '=SEQUENCE(1,3)', B1: '=SEQUENCE(3)' }
+        const t = sheet({ [order[0]!]: cells[order[0]!]! })
+        t.set(order[1]!, cells[order[1]!]!)
+        t.engine.recalc()
+        // B1 holds a formula of its own, so the array from A1 cannot cross it; the one from B1 fits.
+        expect(t.get('A1')).toMatchObject({ error: '#SPILL!' })
+        expect(grid(t, ['B1', 'B2', 'B3'])).toEqual([1, 2, 3])
+      }
+      for (const order of [['A2', 'B1'], ['B1', 'A2']]) {
+        // Two arrays crossing at B2: the one nearer the top-left (B1, going down) keeps the cell.
+        const cells: Record<string, string> = { A2: '=SEQUENCE(1,3)', B1: '=SEQUENCE(3)' }
+        const t = sheet({ [order[0]!]: cells[order[0]!]! })
+        t.set(order[1]!, cells[order[1]!]!)
+        t.engine.recalc()
+        expect(grid(t, ['B1', 'B2', 'B3'])).toEqual([1, 2, 3])
+        expect(t.get('A2')).toMatchObject({ error: '#SPILL!' })
+        expect(t.get('C2')).toBeNull()
+        // Remove the winner: the other one fills in.
+        t.set('B1', null)
+        t.engine.recalc()
+        expect(grid(t, ['A2', 'B2', 'C2', 'B3'])).toEqual([1, 2, 3, null])
+      }
+    })
+
+    it('leave a plain range reference alone: it still picks the value on its own row', () => {
+      const t = sheet({ A1: 10, A2: 20, A3: 30, C2: '=A1:A3', D5: '=A1:A3' })
+      expect(t.get('C2')).toBe(20)
+      expect(t.get('C3')).toBeNull()
+      expect(t.get('D5')).toBe(10)
+      expect(sheet({ A1: 10, A2: 20, C1: '=ARRAYFORMULA(A1:A2)' }).get('C2')).toBe(20)
+    })
+
+    it('SEQUENCE, TRANSPOSE and array arithmetic', () => {
+      expect(grid(sheet({ A1: '=SEQUENCE(2,3,10,5)' }), ['A1', 'B1', 'C1', 'A2', 'B2', 'C2'])).toEqual([10, 15, 20, 25, 30, 35])
+      expect(grid(sheet({ A1: '=TRANSPOSE({1,2,3})' }), ['A1', 'A2', 'A3', 'B1'])).toEqual([1, 2, 3, null])
+      expect(grid(sheet({ A1: '=SEQUENCE(3)^2' }), ['A1', 'A2', 'A3'])).toEqual([1, 4, 9])
+      expect(calc('SEQUENCE(0)')).toMatchObject({ error: '#NUM!' })
+      expect(calc('SUM(SEQUENCE(100))')).toBe(5050)
+      expect(calc('SEQUENCE(1)')).toBe(1)
+    })
+
+    it('FILTER keeps the rows that pass, or the columns when the condition lies along the top', () => {
+      const data = { A1: 'a', B1: 5, A2: 'b', B2: 12, A3: 'c', B3: 20 }
+      const t = sheet({ ...data, D1: '=FILTER(A1:B3,B1:B3>10)' })
+      expect(grid(t, ['D1', 'E1', 'D2', 'E2', 'D3'])).toEqual(['b', 12, 'c', 20, null])
+      expect(grid(sheet({ ...data, D1: '=FILTER(A1:B3,{FALSE,TRUE})' }), ['D1', 'D2', 'D3', 'E1'])).toEqual([5, 12, 20, null])
+      expect(calc('FILTER(A1:B3,B1:B3>100)', data)).toMatchObject({ error: '#N/A' })
+      expect(calc('FILTER(A1:B3,B1:B3>100,"none")', data)).toBe('none')
+      expect(calc('FILTER(A1:B3,B1:B2>1)', data)).toMatchObject({ error: '#VALUE!' })
+      expect(calc('SUM(FILTER(B1:B3,A1:A3<>"b"))', data)).toBe(25)
+    })
+
+    it('SORT orders rows by a column, numbers before text, blanks last, ties in their original order', () => {
+      const data = { A1: 'pear', B1: 3, A2: 'Apple', B2: 1, A3: 'fig', B3: 3, A5: 'kiwi', B5: 2 }
+      const col = (formula: string, cells: string[]) => grid(sheet({ ...data, D1: '=' + formula }), cells)
+      expect(col('SORT(A1:B5)', ['D1', 'D2', 'D3', 'D4', 'D5'])).toEqual(['Apple', 'fig', 'kiwi', 'pear', 0].slice(0, 4).concat([null as never]))
+      expect(col('SORT(A1:B5,2)', ['D1', 'D2', 'D3', 'D4'])).toEqual(['Apple', 'kiwi', 'pear', 'fig'])
+      expect(col('SORT(A1:B5,2,-1)', ['D1', 'D2', 'D3', 'D4', 'D5'])).toEqual(['pear', 'fig', 'kiwi', 'Apple', null])
+      expect(col('SORT(A1:B5,2,FALSE)', ['E1', 'E2'])).toEqual([3, 3])
+      expect(col('SORT({3;"b";1;"a";TRUE})', ['D1', 'D2', 'D3', 'D4', 'D5'])).toEqual([1, 3, 'a', 'b', true])
+      expect(calc('SORT(A1:B5,3)', data)).toMatchObject({ error: '#VALUE!' })
+    })
+
+    it('UNIQUE keeps the first of each row, ignoring case; COUNTUNIQUE counts distinct values', () => {
+      const data = { A1: 'x', A2: 'X', A3: 'y', A4: 1, A5: 1, B1: 1, B2: 1, B3: 1, B4: 1, B5: 2 }
+      expect(grid(sheet({ ...data, D1: '=UNIQUE(A1:A5)' }), ['D1', 'D2', 'D3', 'D4'])).toEqual(['x', 'y', 1, null])
+      expect(grid(sheet({ ...data, D1: '=UNIQUE(A1:B5)' }), ['D1', 'E1', 'D2', 'D3', 'E3', 'D4', 'E4', 'D5'])).toEqual(['x', 1, 'y', 1, 1, 1, 2, null])
+      expect(calc('COUNTUNIQUE(A1:A5)', data)).toBe(3)
+      expect(calc('COUNTUNIQUE(1,1,"a","A",TRUE)')).toBe(3)
+      expect(calc('ROWS(UNIQUE(A1:A5))', data)).toBe(3)
+    })
+
+    it('an array that reads itself settles instead of looping forever', () => {
+      const t = sheet({ A1: '=SEQUENCE(COUNTA(A2:A9)+2)' })
+      // Each round makes it one longer until it would leave the counted range; it must stop either way.
+      expect(typeof t.get('A1') === 'number' || t.get('A1') !== null).toBe(true)
+    })
+  })
 })
