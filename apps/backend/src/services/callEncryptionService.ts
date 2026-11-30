@@ -101,12 +101,48 @@ class CallEncryptionService {
   /**
    * Encryption state for a call being created, decided once when its row is written
    * (every creator in callRepository, the automation transaction and the Zero mutator
-   * call this). HEADLESS recordings stay clear: their only participants are the
-   * recorder and the agent, neither of which holds a key. Rows written before this
-   * shipped have no state and run unencrypted, so in-flight calls survive a deploy.
+   * call this). Rows written before this shipped have no state and run unencrypted, so
+   * in-flight calls survive a deploy.
+   *
+   * A HEADLESS recording is encrypted only when its client says it joins encrypted
+   * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
+   * would publish plaintext into it) and the call can be recorded encrypted, since recording
+   * is all a HEADLESS call is for. Its other participants hold the key already: the agent
+   * (sealed to its job) and egress (the recording template, see canRecordEncryptedCalls).
    */
-  stateForNewCall(params: { callType: CallType }): CallEncryptionState | undefined {
-    return params.callType === CallType.HEADLESS ? undefined : { enabled: true };
+  stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
+    if (params.callType !== CallType.HEADLESS) return { enabled: true };
+    return params.clientSupportsEncryption === true && this.canRecordEncryptedCalls() ? { enabled: true } : undefined;
+  }
+
+  /**
+   * Whether egress can record the end-to-end encrypted calls created now. The recording
+   * template gets a call's key only from the encryption service, through the Xyne egress (its
+   * pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION): the backend
+   * never hands one out. So calls must be keyed by the service and the template configured.
+   */
+  canRecordEncryptedCalls(): boolean {
+    return (
+      Boolean(config.callRecording.templateUrl) &&
+      config.livekit.e2eeKeySource === 'encryption-service' &&
+      config.callRecording.segmentEncryption
+    );
+  }
+
+  /** Same, for one call: a call keeps the key source it was activated with. */
+  canRecordCall(call: Pick<Call, 'externalId' | 'metadata' | 'status'>): boolean {
+    if (!this.isCallEncrypted(call)) return true;
+    return (
+      Boolean(config.callRecording.templateUrl) &&
+      this.isServiceKeyed(call) &&
+      config.callRecording.segmentEncryption
+    );
+  }
+
+  /** An encrypted call keyed by the encryption service (the backend never holds its key). */
+  isServiceKeyed(call: Pick<Call, 'metadata'>): boolean {
+    const state = encryptionStateOf(call);
+    return state?.enabled === true && state.keyVersion === SERVICE_KEY_VERSION;
   }
 
   /**
@@ -162,6 +198,34 @@ class CallEncryptionService {
       }
     }
     return this.credentials(call, keyVersion, authToken);
+  }
+
+  /**
+   * The key of a call keyed by the encryption service, for the Xyne egress recording it:
+   * the service re-encrypts the call key to egress's pinned `recording` client key (version
+   * `clientVersion`, PROXY_RECORDING_CLIENT_KEYS), the same way the transcription agent gets
+   * its key, and the backend only relays the result. Egress opens it and hands it to the
+   * recording template. Null for any other call (unencrypted, or a key the backend derives).
+   */
+  async recordingClientCallKey(
+    call: Pick<Call, 'externalId' | 'metadata' | 'workspaceId'>,
+    clientVersion: number,
+  ): Promise<string | null> {
+    if (!this.isServiceKeyed(call)) return null;
+    const roomName = call.externalId;
+    try {
+      const provider = getEncryptionProvider();
+      const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
+      const { body } = await provider.transformResponse(
+        { encryptedKey: wrappedKey },
+        { proxyClient: { role: 'recording', version: clientVersion } },
+      );
+      if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
+      return body.encryptedKey;
+    } catch (error) {
+      logger.error(`[${roomName}] e2ee_key_unavailable | recipient=recording, client_version=${clientVersion}`, error);
+      throw error;
+    }
   }
 
   /** Same, for a call whose row is being written in the same request (not activated yet). */

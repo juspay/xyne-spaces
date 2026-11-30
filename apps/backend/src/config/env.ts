@@ -280,6 +280,21 @@ const envSchema = Joi.object({
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
   CALL_RECORDING_ENABLED: Joi.boolean().default(false),
+  // Page LiveKit egress opens to record an end-to-end encrypted call: the dashboard's
+  // recording-template.html, as egress reaches it. Empty = encrypted calls can't be recorded.
+  CALL_RECORDING_TEMPLATE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  // The Xyne egress is deployed (needed to record any end-to-end encrypted call): egress is the
+  // recording's `recording` client. It gets the call key from the encryption service (calls must
+  // be keyed by it, CALL_E2EE_KEY_SOURCE=encryption-service) and seals every object with the
+  // recording's storage key; the stitch worker is its `stitch` client. Off = encrypted calls
+  // can't be recorded.
+  CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
+  // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
+  // there holds its public half): "<version>:<hex private scalar>".
+  CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
+  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // "<version>:<base64 uncompressed P-256 point>", comma separated.
+  CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
@@ -1215,6 +1230,10 @@ export const config = {
   callRecording: {
     enabled: envVars.CALL_RECORDING_ENABLED,
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
+    templateUrl: envVars.CALL_RECORDING_TEMPLATE_URL as string,
+    segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
+    stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
+    proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,

@@ -26,6 +26,8 @@ import type {
   YSweetSocketKey,
   YSweetDocKey,
   SealYSweetDocKeyInput,
+  RecordingStorageKey,
+  SealRecordingStorageKeyInput,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -137,6 +139,10 @@ const provider: EncryptionProvider = {
 
   async sealYSweetDocKey(_input: SealYSweetDocKeyInput): Promise<YSweetDocKey> {
     return unsupported('sealYSweetDocKey');
+  },
+
+  async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {
+    return unsupported('sealRecordingStorageKey');
   },
 
 

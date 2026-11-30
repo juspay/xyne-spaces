@@ -236,14 +236,13 @@ class WorkerService {
       }
 
       // HLS → MP4 stitch worker. Queue-based and CPU/disk-heavy (ffmpeg), so it
-      // is isolated behind its own flag: deploy a dedicated stitch node by enabling
-      // ONLY ENABLE_STITCH_WORKER. The API never consumes (enqueue is producer-only).
-      // Disabled (not yet brought up)
-      // if (appConfig.enableStitchWorker) {
-      //   logger.info('Starting recording stitch worker...');
-      //   const { stitchWorker } = await import('@/workers/stitchWorker');
-      //   stitchWorker.start();
-      // }
+      // is isolated behind its own flag (off by default): only a worker deployment that sets
+      // ENABLE_STITCH_WORKER consumes. The API never consumes (enqueue is producer-only).
+      if (appConfig.enableStitchWorker) {
+        logger.info('Starting recording stitch worker...');
+        const { stitchWorker } = await import('@/workers/stitchWorker');
+        stitchWorker.start();
+      }
 
       // Ozonetel call-recording transcription consumer. Holds a Bull job for up to ~45 min
       // while the Python agent works, so it runs only on pods with this flag set.
