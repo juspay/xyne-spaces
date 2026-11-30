@@ -1546,6 +1546,20 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
+    // Did the user pick a specific SERVER-SIDE model in the composer?
+    //
+    // The composer can pin two different kinds of thing, and they pull in
+    // opposite directions:
+    //   provider "local-harness" -> run on my own machine  (harnessPinned)
+    //   provider litellm/spaces  -> run server-side on THIS model
+    //
+    // The second one has to block the local-harness fallback below. A harness
+    // run replaces the model with whatever that device provides, so without
+    // this flag the user picks a model, a device happens to be online, and
+    // they silently get a different model with no error.
+    //
+    // Mutually exclusive by construction: serverPinned requires !harnessPinned,
+    // so an explicit harness pin still wins.
     const serverPinned =
       !harnessPinned &&
       (providerOverride?.provider === "litellm" || providerOverride?.provider === "spaces") &&
@@ -2227,6 +2241,9 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 
     const localTarget = harnessBlocked
       ? undefined
+      // `&& !workspaceRun` is the one exemption: a turn attached to a local
+      // folder has nowhere else to run, so it keeps the harness even with a
+      // server pin. Mirrors the same rule in run-stream.ts.
       : pinnedHarnessTarget ?? (serverPinned && !workspaceRun
         ? undefined
         : await resolveLocalHarnessTarget({
