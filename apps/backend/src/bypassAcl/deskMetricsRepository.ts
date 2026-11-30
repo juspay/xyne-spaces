@@ -20,6 +20,7 @@ import { logger } from '@/utils/logger';
 import { rawQuery } from './base';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { decryptQueryResult } from '@/zero/encryption-interceptor';
 
 /**
  * Text form of a form_entity_values row's non-text scalar column: option/ticket/doc ids as
@@ -707,7 +708,8 @@ export class DeskMetricsRepository {
   }
 
   /**
-   * Text form of a custom field value.
+   * Text form of a custom field value. Text values may be ciphertext here (raw SQL skips the
+   * Prisma decryption), so results are decrypted after the query and never grouped on.
    */
   private customFieldValueSql(): Prisma.Sql {
     return Prisma.sql`COALESCE(
@@ -737,6 +739,7 @@ export class DeskMetricsRepository {
           EXISTS (
             SELECT 1 FROM "public"."form_entity_value_items" fevi WHERE fevi."valueId" = fev.id
           ) AS multi_value,
+          fev."textHash" AS text_hash,
           ${this.customFieldValueSql()} AS field_value
         FROM "public"."form_entity_values" fev
         LEFT JOIN "public"."global_fields" gf ON gf.id = fev."fieldId"
@@ -752,6 +755,7 @@ export class DeskMetricsRepository {
    * deduped_cf with array fields expanded element-by-element, so "Issues"
    * yields Cab/Auto/Other rather than one row per literal combination. Shared
    * by discovery and breakdown so their value counts can never disagree.
+   * `value_key` is what equal values share: the hash for text, the value itself otherwise.
    */
   private expandedFieldValuesCte(): Prisma.Sql {
     return Prisma.sql`
@@ -760,7 +764,9 @@ export class DeskMetricsRepository {
           d.ticket_id,
           d.field_name,
           d.multi_value,
-          CASE WHEN d.multi_value THEN el.item ELSE d.field_value END AS value
+          CASE WHEN d.multi_value THEN el.item ELSE d.field_value END AS value,
+          CASE WHEN d.multi_value THEN el.item ELSE COALESCE(d.text_hash, d.field_value) END
+            AS value_key
         FROM deduped_cf d
         LEFT JOIN "public"."form_entity_value_items" el
           ON d.multi_value AND el."valueId" = d.value_id
@@ -789,7 +795,7 @@ export class DeskMetricsRepository {
           bool_or(multi_value) AS multi_value,
           COUNT(DISTINCT ticket_id) FILTER (WHERE value IS NOT NULL AND value <> '')::int
             AS tickets_with_value,
-          COUNT(DISTINCT value)::int AS distinct_values
+          COUNT(DISTINCT value_key)::int AS distinct_values
         FROM expanded_cf
         WHERE field_name IS NOT NULL
         GROUP BY field_name
@@ -822,24 +828,28 @@ export class DeskMetricsRepository {
         ${this.expandedFieldValuesCte()}
         SELECT field_name, multi_value, value, tickets
         FROM (
-          SELECT field_name, bool_or(multi_value) AS multi_value, value,
+          SELECT field_name, bool_or(multi_value) AS multi_value, MIN(value) AS value,
                  COUNT(DISTINCT ticket_id)::int AS tickets,
                  ROW_NUMBER() OVER (
                    PARTITION BY field_name
-                   ORDER BY COUNT(DISTINCT ticket_id) DESC, value ASC
+                   ORDER BY COUNT(DISTINCT ticket_id) DESC, value_key ASC
                  ) AS rn
           FROM expanded_cf
           WHERE field_name IN (${Prisma.join(fields)})
             AND value IS NOT NULL AND value <> ''
-          GROUP BY field_name, value
+          GROUP BY field_name, value_key
         ) ranked
         WHERE rn <= ${MAX_BREAKDOWN_VALUES_PER_FIELD + 1}
         ORDER BY field_name ASC, tickets DESC, value ASC
       `
     );
 
+    const decryptedRows = await decryptQueryResult(rows, {
+      queryName: 'deskMetrics.customFieldBreakdown',
+    });
+
     const byField = new Map<string, DeskMetricsCustomFieldBreakdown>();
-    for (const r of rows) {
+    for (const r of decryptedRows) {
       const entry: DeskMetricsCustomFieldBreakdown = byField.get(r.field_name) ?? {
         field: r.field_name,
         multiValue: r.multi_value,
@@ -1065,7 +1075,11 @@ export class DeskMetricsRepository {
         ORDER BY c.created_at DESC${limitSql}
       `
     );
-    return rows.map((r) => {
+    const customFields = await decryptQueryResult(
+      rows.map((r) => r.custom_fields),
+      { queryName: 'deskMetrics.ticketRows' }
+    );
+    return rows.map((r, index) => {
       const rawScore = r.csat_value?.score;
       const score = typeof rawScore === 'string' ? Number(rawScore) : rawScore;
       const rtSeconds = r.rt_seconds !== null && r.rt_seconds >= 0 ? r.rt_seconds : null;
@@ -1100,7 +1114,7 @@ export class DeskMetricsRepository {
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: r.csat_value?.rating ?? null,
-        customFields: r.custom_fields ?? null,
+        customFields: customFields[index] ?? null,
         tags: r.ticket_tags ?? null,
       };
     });
