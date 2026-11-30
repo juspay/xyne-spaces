@@ -25,7 +25,12 @@ import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository, MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
 import { emailService } from '@/services/emailService';
-import { updateSourceSyncCursorLocked } from '@/bypassAcl/emailFetchServices';
+import {
+  type ExportResumeCursor,
+  parkWindow,
+  readParkedWindow,
+  removeParkedWindow,
+} from './resumeCursor';
 import { websocketService } from '@/services/websocketService';
 import { backdateConversationToMessage } from '@/integrations/core/backdateConversation';
 import {
@@ -59,15 +64,8 @@ import { AppDeskExportError, AppDeskExportThrottledError } from './errors';
 import { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 
 const TAG = '[AppDeskRefetch]';
-const MAX_PAGES = 500;
-// Per-page timeout comes from the install's fetch config; this overall
-// wall-clock budget is sized under the Bull lock, so a hung app can't stall the
-// shared refetch processor.
-const EXPORT_WALL_CLOCK_MS = 8 * 60_000;
 // The summary's errors tail is display-only; the true count goes to totalErrors.
 const MAX_SUMMARY_ERRORS = 100;
-// Upper bound on concurrently parked resume cursors (see ExportResumeCursor).
-const MAX_RESUME_WINDOWS = 5;
 // How many threads ingest concurrently within one page. Shares the knob the
 // Gmail range refetch uses — same kind of dial (ingest fan-out), so one env
 // var tunes both. Floored at 1 so a misconfigured 0 can't stall the loop.
@@ -77,6 +75,9 @@ const ingestBatchSize = (): number => Math.max(1, config.emailFetch.batchSize);
 // the job would have Bull replay every earlier page straight back into the
 // limit the app just reported.
 const MAX_THROTTLE_RETRIES = 5;
+// Longest single throttle wait honored. A Retry-After past this ends the run as
+// resumable instead of sleeping away one of the pod's few email-fetch slots.
+const MAX_THROTTLE_WAIT_MS = 5 * 60_000;
 const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_TIMEOUT_MS = 30_000;
@@ -127,33 +128,6 @@ function groupPageByThread(messages: AppDeskExportMessage[]): AppDeskExportMessa
       : group,
   );
 }
-
-/** A source's parked-cursor map; a missing or unreadable value reads as empty. */
-function parseCursorMap(raw: string | null): ResumeCursorMap {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as ResumeCursorMap;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-interface ExportResumeCursor {
-  /** Opaque export cursor identifying the next unfetched page. */
-  cursor: string;
-  /** Pages ingested in this window across all resumed runs (log-only). */
-  pageCount: number;
-  /** Epoch ms when the cursor was parked — eviction ordering. */
-  parkedAt: number;
-  /** Which pagination mode produced `cursor`. */
-  mode?: 'cursor' | 'offset';
-}
-
-type ResumeCursorMap = Record<string, ExportResumeCursor>;
-
-/** Key under which a window's cursor is parked in the cursor map. */
-const windowKey = (startDate: string, endDate: string): string => `${startDate}|${endDate}`;
 
 interface IngestContext {
   source: ExternalSource;
@@ -340,7 +314,7 @@ export class AppDeskRefetch extends BaseRefetch {
       }
     };
 
-    // A previous run stopped on one of the budgets below: resume THIS window
+    // A previous run stopped mid-window (throttled, failed, killed): resume THIS window
     // from its parked cursor. Other windows' parked cursors are left alone.
     const offsetMode = fetchConfig.pagination === 'offset';
     const resume = this.readResumeCursor(
@@ -365,16 +339,17 @@ export class AppDeskRefetch extends BaseRefetch {
     if (!Number.isInteger(offset) || offset < 0) offset = 0;
     let pageCount = 0;
     let capped = false;
-    const deadline = Date.now() + EXPORT_WALL_CLOCK_MS;
 
     const windowStart = options.startDate;
     const windowEnd = options.endDate;
-    const parkProgress = async (): Promise<void> => {
-      const parkedCursor = offsetMode ? String(offset) : cursor;
+    const saveProgress = async (): Promise<void> => {
+      // Still at the first page: nothing to resume from.
+      const parkedCursor = offsetMode ? (offset > 0 ? String(offset) : undefined) : cursor;
       if (!parkedCursor) return;
       await this.persistResumeCursor(source.id, windowStart, windowEnd, {
         cursor: parkedCursor,
         pageCount: (resume?.pageCount ?? 0) + pageCount,
+        messageCount: (resume?.messageCount ?? 0) + processed + skipped,
         parkedAt: Date.now(),
         mode: offsetMode ? 'offset' : 'cursor',
       });
@@ -385,28 +360,17 @@ export class AppDeskRefetch extends BaseRefetch {
       // Within a page, order is only guaranteed per thread (see
       // groupPageByThread); separate threads ingest concurrently.
       for (;;) {
-        if (Date.now() > deadline) {
-          const msg = `export budget ${EXPORT_WALL_CLOCK_MS}ms exceeded after ${pageCount} pages — stopping before the Bull lock expires`;
-          logger.warn(`${TAG} ${msg}`, { sourceId: source.id, channelId });
-          recordError(msg);
-          capped = true;
-          break;
-        }
-
         let page: AppDeskExportPage;
         try {
           page = await this.fetchPage(
             fetchConfig,
             signingSecret,
             buildVars(cursor, offset),
-            deadline,
             installedApp.webhookUrl,
           );
         } catch (error) {
-          // Throttled beyond what this run can wait out. Stop cleanly rather
-          // than throwing: a failed job is silent to the user and Bull would
-          // retry into the same limit seconds later. Reported as partial, so
-          // the notification tells them to rerun.
+          // Throttled beyond what this run will wait out. Stop cleanly rather
+          // than throwing: Bull would retry into the same limit seconds later.
           if (error instanceof AppDeskExportThrottledError) {
             logger.warn(`${TAG} ${error.message}`, { sourceId: source.id, channelId, pageCount });
             recordError(error.message);
@@ -483,30 +447,24 @@ export class AppDeskRefetch extends BaseRefetch {
             capped = true;
             break;
           }
-          // Moving cursor first keeps both loop exits below pointing at the
-          // first unfetched page, which is what the parked cursor must store.
           cursor = page.nextCursor;
         }
-        if (pageCount >= MAX_PAGES) {
-          const msg = `hard page cap ${MAX_PAGES} hit mid-export — nothing after this page ingested`;
-          logger.warn(`${TAG} ${msg}`, { sourceId: source.id, startDate: options.startDate, endDate: options.endDate });
-          recordError(msg);
-          capped = true;
-          break;
-        }
+        // Saved after every page, pointing at the first unfetched one: a run
+        await saveProgress();
       }
     } catch (error) {
-      await parkProgress();
+      // One more try for a page whose save failed; normally already stored.
+      await saveProgress();
       throw error;
     } finally {
       await this.flushChannelSideEffects(channelId, newTickets, processed);
     }
 
-    // Budget exhausted mid-window → park this window's cursor so its next
+    // Budget exhausted mid-window → save this window's cursor so its next
     // fetch resumes instead of restarting at page one. A finished window
     // retires only its own entry.
     if (capped) {
-      await parkProgress();
+      await saveProgress();
     } else {
       await this.clearResumeCursor(source.id, options.startDate, options.endDate);
     }
@@ -568,16 +526,14 @@ export class AppDeskRefetch extends BaseRefetch {
    *
    * 429/503 back off in place, honoring `Retry-After`. Every other non-2xx and
    * any transport error throws — 5xx and transport are retryable by the
-   * caller's job retry, other 4xx are permanent. Backoff sleeps are charged
-   * against `deadline`: a wait the run budget cannot absorb raises
-   * AppDeskExportThrottledError so the export stops cleanly instead of
-   * sleeping through the Bull lock.
+   * caller's job retry, other 4xx are permanent. Past MAX_THROTTLE_RETRIES, or
+   * when asked to wait longer than MAX_THROTTLE_WAIT_MS, it raises
+   * AppDeskExportThrottledError so the export stops cleanly.
    */
   private async fetchPage(
     fetchConfig: AppFetchConfig,
     signingSecret: string,
     vars: AppFetchVariables,
-    deadline: number,
     ownWebhookUrl: string | null,
   ): Promise<AppDeskExportPage> {
     for (let attempt = 0; ; attempt += 1) {
@@ -589,16 +545,7 @@ export class AppDeskRefetch extends BaseRefetch {
 
       let response: Response;
       try {
-        // Clamped to what is left of the run budget: timeoutMs may be up to
-        // 10 minutes, which on a late page would outlive the Bull lock. The job
-        // would then be marked stalled and re-run while this one is still
-        // ingesting, giving two concurrent exports over the same window.
-        const remainingMs = deadline - Date.now();
-        response = await dispatchAppFetch(
-          request,
-          Math.max(1_000, Math.min(fetchConfig.timeoutMs, remainingMs)),
-          { ownWebhookUrl },
-        );
+        response = await dispatchAppFetch(request, fetchConfig.timeoutMs, { ownWebhookUrl });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         throw new AppDeskExportError(`${TAG} export request failed: ${msg}`);
@@ -608,11 +555,10 @@ export class AppDeskRefetch extends BaseRefetch {
         const waitMs =
           parseRetryAfterMs(response.headers.get('Retry-After')) ??
           THROTTLE_BACKOFF_BASE_MS * 2 ** attempt;
-        const remainingMs = deadline - Date.now();
-        if (attempt >= MAX_THROTTLE_RETRIES || waitMs >= remainingMs) {
+        if (attempt >= MAX_THROTTLE_RETRIES || waitMs > MAX_THROTTLE_WAIT_MS) {
           throw new AppDeskExportThrottledError(
             `${TAG} export throttled (${response.status}) after ${attempt + 1} attempt(s); ` +
-              `asked to wait ${waitMs}ms with ${Math.max(0, remainingMs)}ms of run budget left`,
+              `asked to wait ${waitMs}ms (max ${MAX_THROTTLE_WAIT_MS}ms)`,
             waitMs,
           );
         }
@@ -662,88 +608,50 @@ export class AppDeskRefetch extends BaseRefetch {
     endDate: string,
     expectedMode: 'cursor' | 'offset',
   ): ExportResumeCursor | null {
-    const raw = source.lastSyncCursor;
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as ResumeCursorMap;
-      const entry = parsed?.[windowKey(startDate, endDate)];
-      if (!entry?.cursor) return null;
-      if (entry.mode !== expectedMode) {
-        logger.info(`${TAG} discarding a resume cursor parked under a different pagination mode`, {
-          sourceId: source.id,
-          parkedMode: entry.mode ?? 'unknown',
-          expectedMode,
-        });
-        return null;
-      }
-      return {
-        cursor: entry.cursor,
-        pageCount: entry.pageCount ?? 0,
-        parkedAt: entry.parkedAt ?? 0,
-        mode: entry.mode,
-      };
-    } catch {
+    const entry = readParkedWindow(source, startDate, endDate);
+    if (!entry) return null;
+    if (entry.mode !== expectedMode) {
+      logger.info(`${TAG} discarding a resume cursor parked under a different pagination mode`, {
+        sourceId: source.id,
+        parkedMode: entry.mode ?? 'unknown',
+        expectedMode,
+      });
       return null;
     }
+    return entry;
   }
 
   // Both writes are best-effort: losing the cursor only means the next run
   // restarts the window, and per-message dedup absorbs the overlap. Each one is
-  // a read-modify-write under a row lock (updateSourceSyncCursorLocked), so two
-  // windows of one source parking or clearing at the same moment — e.g. on two
-  // worker pods — merge into the map instead of overwriting each other.
+  // a read-modify-write under a row lock (see resumeCursor.ts), so two windows
+  // of one source parking or clearing at the same moment — e.g. on two worker
+  // pods — merge into the map instead of overwriting each other.
   private async persistResumeCursor(
     sourceId: string,
     startDate: string,
     endDate: string,
     resume: ExportResumeCursor,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
-      let parkedWindows = 0;
-      await updateSourceSyncCursorLocked(sourceId, current => {
-        const map = parseCursorMap(current);
-        map[windowKey(startDate, endDate)] = resume;
-        while (Object.keys(map).length > MAX_RESUME_WINDOWS) {
-          let oldestKey = '';
-          let oldestParkedAt = Infinity;
-          for (const [key, entry] of Object.entries(map)) {
-            if (entry.parkedAt < oldestParkedAt) {
-              oldestParkedAt = entry.parkedAt;
-              oldestKey = key;
-            }
-          }
-          // A malformed entry (no parkedAt) must not wedge the loop — evict
-          // anything rather than spin on a delete that never matches.
-          if (!oldestKey) oldestKey = Object.keys(map)[0];
-          delete map[oldestKey];
-        }
-        parkedWindows = Object.keys(map).length;
-        return JSON.stringify(map);
-      });
-      logger.info(`${TAG} [CURSOR_PARKED] export budget exhausted mid-window`, {
+      const parkedWindows = await parkWindow(sourceId, startDate, endDate, resume);
+      logger.debug(`${TAG} [CURSOR_PARKED] export progress saved`, {
         sourceId,
         startDate,
         endDate,
         pagesIngested: resume.pageCount,
         parkedWindows,
       });
+      return true;
     } catch (error) {
       logger.warn(`${TAG} failed to park resume cursor`, { sourceId, error });
+      return false;
     }
   }
 
   private async clearResumeCursor(sourceId: string, startDate: string, endDate: string): Promise<void> {
     try {
-      let cleared = false;
-      await updateSourceSyncCursorLocked(sourceId, current => {
-        const map = parseCursorMap(current);
-        const key = windowKey(startDate, endDate);
-        if (!(key in map)) return undefined;
-        delete map[key];
-        cleared = true;
-        return Object.keys(map).length > 0 ? JSON.stringify(map) : null;
-      });
-      if (cleared) logger.info(`${TAG} [CURSOR_CLEARED] window export completed`, { sourceId });
+      const cleared = await removeParkedWindow(sourceId, startDate, endDate);
+      if (cleared) logger.info(`${TAG} [CURSOR_CLEARED] window progress cleared`, { sourceId });
     } catch (error) {
       logger.warn(`${TAG} failed to clear resume cursor`, { sourceId, error });
     }
@@ -824,6 +732,7 @@ export class AppDeskRefetch extends BaseRefetch {
         emailType: EmailType.DEFAULT,
         receivedAt,
         deferChannelSideEffects: true,
+        ingestOrigin: 'backfill',
         ...(uploadedFiles.length > 0 && { uploadedFiles }),
       });
       await this.applyFormFieldsToThread(ctx, message, threadEmail.conversationId);
@@ -865,6 +774,7 @@ export class AppDeskRefetch extends BaseRefetch {
       receivedAt,
       boardId: ctx.boardId,
       deferChannelSideEffects: true,
+      ingestOrigin: 'backfill',
       ...(uploadedFiles.length > 0 && { uploadedFiles }),
       ...(scopeFieldValues && { scopeFieldValues }),
     });
