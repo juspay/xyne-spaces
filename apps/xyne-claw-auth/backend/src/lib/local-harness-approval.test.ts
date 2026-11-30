@@ -152,4 +152,35 @@ describe("resumeLocalHarnessRunForAction", () => {
     expect(String(body["context"])).toContain("prior");
     expect(String(body["context"])).toContain("XYNE-42 created");
   });
+
+  it("keeps a folder run waiting instead of moving it to the server when no device is online", async () => {
+    state.devices = [];
+    state.run = makeRun({
+      envelope: { conversationId: "conv-1", agentName: "Assistant", systemPrompt: "be helpful", workspace: { path: "/repo", name: "repo" } },
+    } as never);
+    const { resumeLocalHarnessRunForAction } = await import("./local-harness-approval.js");
+    const outcome = await resumeLocalHarnessRunForAction({
+      userId: "user-1", signature: "sig-1", tool: "run-command", approved: true, resultText: "Approved.",
+    });
+
+    expect(outcome).toMatchObject({ handled: true, deviceOffline: true });
+    expect(state.fetchBodies).toHaveLength(0);
+    expect(state.dispatchArgs).toHaveLength(0);
+    expect(state.finished).toEqual([]);
+  });
+
+  it("closes a declined folder run without a server fallback when no device is online", async () => {
+    state.devices = [];
+    state.run = makeRun({
+      envelope: { conversationId: "conv-1", agentName: "Assistant", systemPrompt: "be helpful", workspace: { path: "/repo", name: "repo" } },
+    } as never);
+    const { resumeLocalHarnessRunForAction } = await import("./local-harness-approval.js");
+    const outcome = await resumeLocalHarnessRunForAction({
+      userId: "user-1", signature: "sig-1", tool: "run-command", approved: false, resultText: "no",
+    });
+
+    expect(outcome).toMatchObject({ handled: true, deviceOffline: true });
+    expect(state.fetchBodies).toHaveLength(0);
+    expect(state.finished).toEqual(["run-1"]);
+  });
 });

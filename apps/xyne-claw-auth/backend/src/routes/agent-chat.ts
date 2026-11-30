@@ -4418,14 +4418,32 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 
     const { CLI_PERMISSION_SERVER_TYPE } = await import("../lib/local-harness.js");
     if (harnessRun && action.serverType === CLI_PERMISSION_SERVER_TYPE) {
-      persistResolution("approved");
-      await resumeLocalHarnessRunForAction({
+      const outcome = await resumeLocalHarnessRunForAction({
         userId: callerUserId,
         signature: action.signature,
         tool: action.tool,
         approved: true,
         resultText: "Approved.",
+      }).catch((err: unknown) => {
+        log.error(`[agent-chat] CLI approval resume failed: ${errMsg(err)}`);
+        return null;
       });
+      if (!outcome) {
+        res.status(502).json({ success: false, error: "Couldn't continue the run. Send your message again." });
+        return;
+      }
+      if (!outcome.handled) {
+        res.status(409).json({ success: false, error: "This approval is no longer waiting." });
+        return;
+      }
+      if (outcome.deviceOffline) {
+        res.status(409).json({
+          success: false,
+          error: "Open the Xyne desktop app on the computer with this folder, then approve again.",
+        });
+        return;
+      }
+      persistResolution("approved");
       res.json({ success: true, data: { content: "Approved" } });
       return;
     }

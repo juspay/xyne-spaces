@@ -88,6 +88,26 @@ describe('ensureWorktree', () => {
     expect(git('rev-parse', 'fix/named')).toBe(git('rev-parse', 'feature/x'));
   });
 
+  it('starts from a remote that is not named origin', async () => {
+    const { ensureWorktree } = await import('./workspace');
+    const upstream = mkdtempSync(join(tmpdir(), 'xyne-upstream-'));
+    try {
+      execFileSync('git', ['clone', '-q', '--bare', repo, upstream]);
+      git('remote', 'add', 'upstream', upstream);
+      execFileSync('git', ['--git-dir', upstream, 'update-ref', 'refs/heads/main', git('rev-parse', 'main')]);
+      writeFileSync(join(repo, 'a.txt'), 'local only\n');
+      git('commit', '-q', '-am', 'local only');
+      const made = await ensureWorktree(repo, 'chat-upstream', { baseBranch: 'main', startFromRemote: true });
+      if (!made.ok) throw new Error(made.message);
+      expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: made.path, encoding: 'utf8' }).trim()).toBe(
+        git('rev-parse', 'upstream/main'),
+      );
+      expect(git('rev-parse', 'upstream/main')).not.toBe(git('rev-parse', 'main'));
+    } finally {
+      rmSync(upstream, { recursive: true, force: true });
+    }
+  });
+
   it('explains when the folder is not a git repository', async () => {
     const { ensureWorktree } = await import('./workspace');
     const plain = mkdtempSync(join(tmpdir(), 'xyne-plain-'));
@@ -123,13 +143,34 @@ describe('worktree actions', () => {
     expect(git('branch', '--list', 'xyne/actions')).toContain('xyne/actions');
   });
 
-  it('runs the repo worktree setup script in a new worktree', async () => {
+  it('runs the repo worktree setup script only when allowed', async () => {
     const { ensureWorktree } = await import('./workspace');
     const { mkdirSync, existsSync } = await import('fs');
     mkdirSync(join(repo, '.xyne'), { recursive: true });
     writeFileSync(join(repo, '.xyne', 'worktree-setup.sh'), 'echo ready > setup-ran.txt\n');
-    const made = await ensureWorktree(repo, 'chat-setup');
+
+    const skipped = await ensureWorktree(repo, 'chat-ask');
+    if (!skipped.ok) throw new Error(skipped.message);
+    expect(existsSync(join(skipped.path, 'setup-ran.txt'))).toBe(false);
+    expect(skipped.setupSkipped).toMatch(/\.xyne\/worktree-setup\.sh$/);
+
+    const made = await ensureWorktree(repo, 'chat-setup', { runSetup: true });
     if (!made.ok) throw new Error(made.message);
     expect(existsSync(join(made.path, 'setup-ran.txt'))).toBe(true);
+    expect(made.setupSkipped).toBeUndefined();
+  });
+
+  it('prefers the setup script committed on the branch', async () => {
+    const { ensureWorktree } = await import('./workspace');
+    const { mkdirSync, existsSync } = await import('fs');
+    mkdirSync(join(repo, '.xyne'), { recursive: true });
+    writeFileSync(join(repo, '.xyne', 'worktree-setup.sh'), 'echo branch > from-branch.txt\n');
+    git('add', '-f', '.xyne/worktree-setup.sh');
+    git('commit', '-q', '-m', 'setup');
+    writeFileSync(join(repo, '.xyne', 'worktree-setup.sh'), 'echo local > from-local.txt\n');
+    const made = await ensureWorktree(repo, 'chat-branch-setup', { runSetup: true });
+    if (!made.ok) throw new Error(made.message);
+    expect(existsSync(join(made.path, 'from-branch.txt'))).toBe(true);
+    expect(existsSync(join(made.path, 'from-local.txt'))).toBe(false);
   });
 });

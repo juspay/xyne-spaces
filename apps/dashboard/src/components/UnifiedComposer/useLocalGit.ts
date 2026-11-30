@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ComposerGitRef, ComposerProject } from './ComposerContextPickers';
 
 /** Whether this window can read local folders (the desktop app with the local harness). */
@@ -51,10 +51,12 @@ export function useGitBranches(folderPath: string | null): {
   reload: () => void;
 } {
   const [state, setState] = useState<{
+    path: string | null;
     status: GitBranchesStatus;
     refs: ComposerGitRef[];
     current: string | null;
   }>({
+    path: null,
     status: 'idle',
     refs: [],
     current: null,
@@ -64,18 +66,25 @@ export function useGitBranches(folderPath: string | null): {
   useEffect(() => {
     const listBranches = window.electronAPI?.localHarness?.listBranches;
     if (!folderPath || typeof listBranches !== 'function') {
-      setState({ status: 'idle', refs: [], current: null });
+      setState({ path: null, status: 'idle', refs: [], current: null });
       return undefined;
     }
     let cancelled = false;
-    setState(prev => ({ ...prev, status: 'loading' }));
+    setState(prev =>
+      prev.path === folderPath
+        ? { ...prev, status: 'loading' }
+        : { path: folderPath, status: 'loading', refs: [], current: null },
+    );
     listBranches(folderPath)
       .then(result => {
         if (cancelled) return;
-        if (!result) setState({ status: 'not-attached', refs: [], current: null });
-        else if (!result.isRepo) setState({ status: 'not-repo', refs: [], current: null });
-        else
+        if (!result)
+          setState({ path: folderPath, status: 'not-attached', refs: [], current: null });
+        else if (!result.isRepo) {
+          setState({ path: folderPath, status: 'not-repo', refs: [], current: null });
+        } else
           setState({
+            path: folderPath,
             status: 'ready',
             current: result.current,
             refs: result.branches.map(b => ({
@@ -88,12 +97,16 @@ export function useGitBranches(folderPath: string | null): {
           });
       })
       .catch(() => {
-        if (!cancelled) setState({ status: 'error', refs: [], current: null });
+        if (!cancelled) setState({ path: folderPath, status: 'error', refs: [], current: null });
       });
     return (): void => {
       cancelled = true;
     };
   }, [folderPath, nonce]);
 
-  return { ...state, reload: () => setNonce(n => n + 1) };
+  const reload = useCallback(() => setNonce(n => n + 1), []);
+  if (state.path !== folderPath) {
+    return { status: folderPath ? 'loading' : 'idle', refs: [], current: null, reload };
+  }
+  return { status: state.status, refs: state.refs, current: state.current, reload };
 }

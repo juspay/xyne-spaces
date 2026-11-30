@@ -300,6 +300,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   const attachedFolders = useAttachedFolders();
   const folderGit = useGitBranches(localFolder?.path ?? null);
   const folderBranch = folderGit.current ?? localFolder?.branch ?? null;
+  const reloadGit = folderGit.reload;
   const localModels = useMemo(
     () =>
       modelsArePreviousAgent
@@ -355,6 +356,15 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     },
     [],
   );
+  const [lockedWorktreeBranch, setLockedWorktreeBranch] = useState<string | null>(null);
+  const seededFolder = seed.localFolders[0];
+  const seededWorktreeBranch =
+    seededFolder?.workspaceMode === 'worktree' ? (seededFolder.worktreeBranch ?? null) : null;
+  useEffect(() => {
+    if (lastUserMessage && seededWorktreeBranch) {
+      setLockedWorktreeBranch(prev => prev ?? seededWorktreeBranch);
+    }
+  }, [lastUserMessage, seededWorktreeBranch]);
   const setWorkspaceMode = useCallback(
     (mode: ComposerWorkspaceMode): void => {
       updateLocalFolder(
@@ -362,18 +372,25 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           ? {
               workspaceMode: 'worktree',
               worktreeBranch:
-                localFolder?.worktreeBranch ?? `xyne/${crypto.randomUUID().slice(0, 8)}`,
+                localFolder?.worktreeBranch ??
+                lockedWorktreeBranch ??
+                `xyne/${crypto.randomUUID().slice(0, 8)}`,
             }
-          : {
-              workspaceMode: undefined,
-              baseBranch: undefined,
-              worktreeBranch: undefined,
-              startFromRemote: undefined,
-            },
+          : { workspaceMode: undefined },
       );
     },
-    [updateLocalFolder, localFolder?.worktreeBranch],
+    [updateLocalFolder, localFolder?.worktreeBranch, lockedWorktreeBranch],
   );
+  const worktreeLocked =
+    worktreeMode &&
+    lockedWorktreeBranch !== null &&
+    lockedWorktreeBranch === localFolder?.worktreeBranch;
+  const explainWorktreeLock = useCallback((): void => {
+    toast.error(
+      `This chat already works on ${lockedWorktreeBranch ?? 'its own branch'}. Start a new chat for another branch.`,
+      { duration: 5000 },
+    );
+  }, [lockedWorktreeBranch]);
   const fetchedFolderRef = useRef<string | null>(null);
   useEffect(() => {
     const path = localFolder?.path;
@@ -382,10 +399,10 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     fetchedFolderRef.current = path;
     void fetchRemotes(path)
       .then(fetched => {
-        if (fetched) folderGit.reload();
+        if (fetched) reloadGit();
       })
       .catch(() => undefined);
-  }, [localFolder?.path, folderGit]);
+  }, [localFolder?.path, reloadGit]);
   const [worktreeStatus, setWorktreeStatus] = useState<ComposerWorktreeStatus | null>(null);
   const [worktreeBusy, setWorktreeBusy] = useState(false);
   const worktreeFolderPath = localFolder?.path ?? null;
@@ -623,6 +640,8 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       buildContext(),
       trigger,
     );
+    const sentWorktreeBranch = worktreeMode ? (localFolder?.worktreeBranch ?? null) : null;
+    if (sentWorktreeBranch) setLockedWorktreeBranch(prev => prev ?? sentWorktreeBranch);
     setValue('');
     setAttachments([]);
     setDismissedStudioIntent(null);
@@ -715,6 +734,12 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           apps: next.apps ?? [],
           localFolders: next.localFolders,
         });
+        const restoredFolder = next.localFolders[0];
+        setLockedWorktreeBranch(
+          restoredFolder?.workspaceMode === 'worktree'
+            ? (restoredFolder.worktreeBranch ?? null)
+            : null,
+        );
         setCollections(next.collections);
         setFileScopes(next.fileScopes);
         setFolderScopes(next.folderScopes);
@@ -1073,17 +1098,20 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                         : folderGit.refs
                     }
                     onChange={branch => {
-                      if (worktreeMode) {
+                      if (worktreeLocked) {
+                        if (branch !== localFolder.worktreeBranch) explainWorktreeLock();
+                      } else if (worktreeMode) {
                         updateLocalFolder({ baseBranch: branch });
                       } else if (branch !== folderBranch) {
                         void switchFolderBranch(branch);
                       }
                     }}
                     onCreate={branch => {
-                      if (worktreeMode) updateLocalFolder({ worktreeBranch: branch });
+                      if (worktreeLocked) explainWorktreeLock();
+                      else if (worktreeMode) updateLocalFolder({ worktreeBranch: branch });
                       else void switchFolderBranch(branch, true);
                     }}
-                    showStartFromRemote={worktreeMode}
+                    showStartFromRemote={worktreeMode && !worktreeLocked}
                     startFromRemote={Boolean(localFolder.startFromRemote)}
                     onStartFromRemoteChange={value => updateLocalFolder({ startFromRemote: value })}
                     status={
@@ -1096,7 +1124,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                       from {localFolder.baseBranch ?? folderBranch}
                     </span>
                   )}
-                  {worktreeMode && localFolder.worktreeBranch && lastUserMessage && (
+                  {worktreeLocked && (
                     <ComposerWorktreeMenu
                       status={worktreeStatus}
                       busy={worktreeBusy}

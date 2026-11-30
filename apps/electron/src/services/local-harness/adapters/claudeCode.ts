@@ -14,7 +14,7 @@ const MCP_TOOL_TIMEOUT_MS = 600000;
 const SANDBOX_TOOLS = 'Read,Write,Edit,Glob,Grep';
 const WORKSPACE_TOOLS = 'Bash,Read,Write,Edit,Glob,Grep';
 
-const ALLOW_RULE = /^[A-Za-z][A-Za-z0-9_]{0,63}(\([^\n]{1,2000}\))?$/;
+const ALLOW_RULE = /^[A-Za-z][A-Za-z0-9_]{0,63}(\([^\n*]{1,2000}\))?$/;
 
 export function safeAllowRules(rules: unknown): string[] {
   if (!Array.isArray(rules)) return [];

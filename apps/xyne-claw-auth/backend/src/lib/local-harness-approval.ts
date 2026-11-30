@@ -13,6 +13,7 @@ export interface LocalHarnessResumeOutcome {
   runId?: string;
   sessionId?: string;
   fellBackToServer?: boolean;
+  deviceOffline?: boolean;
 }
 
 export function continuationTask(args: { tool: string; approved: boolean; resultText: string }): string {
@@ -169,6 +170,12 @@ export async function resumeLocalHarnessRunForAction(args: {
     ? await localHarnessRepository.listOnlineDevicesForProvider(run.userId, provider).catch(() => [])
     : [];
   const device = devices[0];
+
+  if ((!provider || !device) && envelope.workspace) {
+    if (!args.approved) await localHarnessRepository.finishAwaitingApproval(run.id).catch(() => {});
+    log.info(`[local-harness] folder run=${run.id} not resumed: no desktop app online`);
+    return { handled: true, runId: run.id, deviceOffline: true };
+  }
 
   await localHarnessRepository.finishAwaitingApproval(run.id).catch(() => {});
 

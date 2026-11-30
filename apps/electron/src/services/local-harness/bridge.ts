@@ -650,6 +650,7 @@ export class LocalHarnessBridge {
       const sandbox = envelope.localSandbox ?? null;
       const workspace = envelope.workspace ?? null;
       let attachedPath = workspace ? await this.resolveAllowedWorkspace(workspace) : null;
+      let skippedSetupScript: string | null = null;
       if (workspace && !attachedPath) {
         await this.reportResult(envelope.runId, token, {
           status: 'failed',
@@ -663,12 +664,14 @@ export class LocalHarnessBridge {
           ...(workspace.baseBranch ? { baseBranch: workspace.baseBranch } : {}),
           ...(workspace.worktreeBranch ? { branch: workspace.worktreeBranch } : {}),
           ...(workspace.startFromRemote ? { startFromRemote: true } : {}),
+          runSetup: envelope.permissionMode === 'auto' || envelope.permissionMode === 'full-access',
         });
         if (!worktree.ok) {
           await this.reportResult(envelope.runId, token, { status: 'failed', text: '', error: worktree.message });
           return;
         }
         attachedPath = worktree.path;
+        if (worktree.setupSkipped) skippedSetupScript = worktree.setupSkipped;
       }
 
       const workspaceDir = attachedPath
@@ -731,6 +734,11 @@ export class LocalHarnessBridge {
           path: attachedPath,
           ...(liveBranch ? { branch: liveBranch } : {}),
         })}`;
+        if (skippedSetupScript) {
+          systemPrompt =
+            `${systemPrompt}\n\nThis worktree is new and its setup script \`${skippedSetupScript}\` has not run. ` +
+            'If the task needs dependencies or generated files, run it with `sh` first (the user may be asked to approve).';
+        }
       }
       if (sandbox) systemPrompt = buildSandboxPrompt(systemPrompt, sandbox, workspaceDir);
       const runEnvelope = systemPrompt === envelope.systemPrompt ? envelope : { ...envelope, systemPrompt };

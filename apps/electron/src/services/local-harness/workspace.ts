@@ -71,10 +71,19 @@ async function refExists(cwd: string, ref: string): Promise<boolean> {
 }
 
 const GIT_WORKTREE_TIMEOUT_MS = 120000;
+
+async function remoteForBranch(repoRoot: string, branch: string): Promise<string | null> {
+  const configured = await runGit(repoRoot, ['config', '--get', `branch.${branch}.remote`], GIT_META_TIMEOUT_MS);
+  const name = configured.ok ? configured.stdout.trim() : '';
+  if (name && name !== '.') return name;
+  const remotes = await runGit(repoRoot, ['remote'], GIT_META_TIMEOUT_MS);
+  const list = remotes.ok ? remotes.stdout.split('\n').map((r) => r.trim()).filter(Boolean) : [];
+  return list.includes('origin') ? 'origin' : (list[0] ?? null);
+}
 export const WORKTREE_ROOT = join('.xyne', 'worktrees');
 
 export type WorktreeResult =
-  | { ok: true; path: string; branch: string; created: boolean }
+  | { ok: true; path: string; branch: string; created: boolean; setupSkipped?: string }
   | { ok: false; message: string };
 
 async function excludeWorktreeRoot(repoRoot: string): Promise<void> {
@@ -90,7 +99,7 @@ async function excludeWorktreeRoot(repoRoot: string): Promise<void> {
 export async function ensureWorktree(
   folder: string,
   id: string,
-  options: { baseBranch?: string; branch?: string; startFromRemote?: boolean } = {},
+  options: { baseBranch?: string; branch?: string; startFromRemote?: boolean; runSetup?: boolean } = {},
 ): Promise<WorktreeResult> {
   if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) return { ok: false, message: 'This chat has no usable id for a worktree.' };
   const top = await runGit(folder, ['rev-parse', '--show-toplevel'], GIT_META_TIMEOUT_MS);
@@ -112,9 +121,12 @@ export async function ensureWorktree(
     const head = await runGit(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
     base = head.ok ? head.stdout.trim() : 'HEAD';
   }
-  if (options.startFromRemote && !base.startsWith('origin/')) {
-    await runGit(repoRoot, ['fetch', 'origin', base], GIT_WORKTREE_TIMEOUT_MS, NO_PROMPT_ENV);
-    if (await refExists(repoRoot, `refs/remotes/origin/${base}`)) base = `origin/${base}`;
+  if (options.startFromRemote && !(await refExists(repoRoot, `refs/remotes/${base}`))) {
+    const remote = await remoteForBranch(repoRoot, base);
+    if (remote) {
+      await runGit(repoRoot, ['fetch', remote, base], GIT_WORKTREE_TIMEOUT_MS, NO_PROMPT_ENV);
+      if (await refExists(repoRoot, `refs/remotes/${remote}/${base}`)) base = `${remote}/${base}`;
+    }
   }
   await excludeWorktreeRoot(repoRoot);
   const exists = await refExists(repoRoot, `refs/heads/${branch}`);
@@ -125,38 +137,40 @@ export async function ensureWorktree(
     return { ok: false, message: detail ? `Couldn't create the worktree: ${detail}` : "Couldn't create the worktree." };
   }
   log.info(`[LocalHarness] created worktree ${path} on ${branch} from ${base}`);
-  await runWorktreeSetup(repoRoot, path);
+  const script = await findWorktreeSetupScript(repoRoot, path);
+  if (script && !options.runSetup) return { ok: true, path, branch, created: true, setupSkipped: script };
+  if (script) await runWorktreeSetup(script, repoRoot, path);
   return { ok: true, path, branch, created: true };
 }
 
 const WORKTREE_SETUP_TIMEOUT_MS = 10 * 60 * 1000;
 export const WORKTREE_SETUP_SCRIPT = join('.xyne', 'worktree-setup.sh');
 
-function runWorktreeSetup(repoRoot: string, worktreePath: string): Promise<void> {
-  const script = join(repoRoot, WORKTREE_SETUP_SCRIPT);
-  return fsp
-    .access(script)
-    .then(
-      () =>
-        new Promise<void>((done) => {
-          execFile(
-            'sh',
-            [script],
-            {
-              cwd: worktreePath,
-              timeout: WORKTREE_SETUP_TIMEOUT_MS,
-              maxBuffer: GIT_MAX_BUFFER,
-              env: { ...process.env, ...NO_PROMPT_ENV, XYNE_REPO_ROOT: repoRoot, XYNE_WORKTREE: worktreePath },
-            },
-            (err) => {
-              if (err) log.warn(`[LocalHarness] worktree setup failed in ${worktreePath}: ${err.message}`);
-              else log.info(`[LocalHarness] worktree setup ran in ${worktreePath}`);
-              done();
-            },
-          );
-        }),
-    )
-    .catch(() => undefined);
+async function findWorktreeSetupScript(repoRoot: string, worktreePath: string): Promise<string | null> {
+  for (const candidate of [join(worktreePath, WORKTREE_SETUP_SCRIPT), join(repoRoot, WORKTREE_SETUP_SCRIPT)]) {
+    if (await fsp.access(candidate).then(() => true, () => false)) return candidate;
+  }
+  return null;
+}
+
+function runWorktreeSetup(script: string, repoRoot: string, worktreePath: string): Promise<void> {
+  return new Promise<void>((done) => {
+    execFile(
+      'sh',
+      [script],
+      {
+        cwd: worktreePath,
+        timeout: WORKTREE_SETUP_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER,
+        env: { ...process.env, ...NO_PROMPT_ENV, XYNE_REPO_ROOT: repoRoot, XYNE_WORKTREE: worktreePath },
+      },
+      (err) => {
+        if (err) log.warn(`[LocalHarness] worktree setup failed in ${worktreePath}: ${err.message}`);
+        else log.info(`[LocalHarness] worktree setup ran in ${worktreePath}`);
+        done();
+      },
+    );
+  });
 }
 
 export type WorktreeAction = 'status' | 'commit' | 'discard' | 'remove';
