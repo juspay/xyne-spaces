@@ -5,7 +5,6 @@ import { ttsLimiter, webhookLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
-import { workspaceScopedRoute } from '@/database/tenant/context';
 import { aclMiddleware } from '@/middleware/acl';
 import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
@@ -59,7 +58,6 @@ import migrationRoutes from '@/migration';
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
 import userRoutes from '@/routes/users';
-import notificationRoutes from '@/routes/notifications';
 import draftRoutes from '@/routes/draftAttachments';
 import callRoutes from '@/routes/calls';
 import calendarSyncRoutes from '@/routes/calendarSync';
@@ -68,14 +66,12 @@ import driveOAuthRoutes from '@/routes/driveOAuth';
 import userContactsRoutes from '@/routes/userContacts';
 import calendarWatchRoutes from '@/routes/calendarWatch';
 import calendarWebhookRoutes from '@/routes/calendarWebhooks';
-import callLobbyRoutes from '@/routes/callLobby';
 import csatRoutes from '@/routes/csat';
 import ttsRoutes from '@/routes/tts';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import transcriptionAgentRoutes from '@/routes/transcriptionAgent';
 import livekitWebhookRoutes from '@/routes/livekitWebhook';
 import zeroRoutes from '@/routes/zero';
-import encryptionRoutes from '@/routes/encryption';
 import encryptionManifestRoutes from '@/routes/encryptionManifest';
 import transitRoutes from '@/routes/transit';
 import userGroupRoutes from '@/routes/userGroups';
@@ -84,15 +80,8 @@ import draftAttachmentRoutes from '@/routes/draftAttachments';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
-import linkPreviewRoutes from '@/routes/linkPreview';
 import projectRoutes from '@/routes/projects';
 import boardRoutes from '@/routes/boards';
-import boardConfigCopyRoutes from '@/routes/boardConfigCopy';
-import auditLogRoutes from '@/routes/auditLogs';
-import recordingPointerBackfillRoutes from '@/routes/recordingPointerBackfill';
-import formEntityValueBackfillRoutes from '@/routes/formEntityValueBackfill';
-import sdlcRepoCredentialBackfillRoutes from '@/routes/sdlcRepoCredentialBackfill';
-import searchMetricsRoutes from '@/routes/searchMetrics';
 import searchFeedbackRoutes from '@/routes/searchFeedback';
 import knowledgeRoutes from '@/routes/knowledge';
 // Disabled (LLM)
@@ -108,8 +97,6 @@ import { dashboardClawRouter } from '@/routes/dashboardClaw';
 // import summarizeRoutes from '@/routes/summarize';
 import xyneAIRoutes from '@/routes/xyneAI';
 import lotusCacConfigRoutes from '@/routes/lotusCacConfig';
-import ticketMigrationRoutes from '@/routes/ticketMigration';
-import gmailWatchRenewalRoutes from '@/routes/gmailWatchRenewal';
 import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
 // import aiRoutes from '@/routes/aiRoutes';
@@ -122,7 +109,6 @@ import pythonQueryRoutes from '@/routes/pythonQuery';
 import formsRoutes from '@/routes/forms';
 import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
 import emailRoutes from '@/routes/email';
-import emailDemergeRoutes from '@/routes/emailDemerge';
 // Disabled (LLM)
 // import emailClassificationRoutes from '@/routes/emailClassification';
 // Disabled (LLM)
@@ -168,9 +154,7 @@ import teamIntelligenceRoutes from '@/team-intelligence/routes';
 // import teamIntelligenceDashboardRoutes from '@/routes/teamIntelligenceDashboard';
 // import teamIntelligenceTeamDashboardRoutes from '@/routes/teamIntelligenceTeamDashboard';
 // import teamIntelligenceUserDashboardRoutes from '@/routes/teamIntelligenceUserDashboard';
-import mettleEmployeeDetailsRoutes from '@/routes/mettleEmployeeDetailsRoutes';
 import memoryRoutes from '@/routes/memory';
-import queueManagementRoutes from '@/routes/clearqueueManagement';
 import { initializeBotRegistry } from '@/bots/registry';
 import { unifiedBotUserService, botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
@@ -219,7 +203,6 @@ import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import internalRoutes from '@/routes/internal';
 import userDeactivationRoutes from '@/routes/userDeactivation';
-import merchantRoutes from '@/routes/merchants';
 import formFieldValuesRoutes from '@/routes/formFieldValues';
 import officeConversionRoutes from '@/routes/officeConversion';
 import sdlcRoutes from '@/routes/sdlc';
@@ -344,7 +327,6 @@ export class App {
 
     this.app.use('/api/health', healthRoutes);
     this.app.use('/api/email', emailRoutes);
-    this.app.use('/api/email', emailDemergeRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
     // Disabled (LLM)
@@ -380,10 +362,8 @@ export class App {
     // this.app.use('/api/team-intelligence-dashboard/user', authMiddleware.authenticate, aclMiddleware.checkAccess, teamIntelligenceUserDashboardRoutes);
 
     // Mettle employee details route (JWT auth - fetch employee information)
-    this.app.use('/api/mettle/employee', authMiddleware.authenticate, mettleEmployeeDetailsRoutes);
 
     // External call lobby — PUBLIC, no auth middleware
-    this.app.use('/api/call-lobby', callLobbyRoutes);
 
     // CSAT satisfaction survey — PUBLIC, no auth middleware, but requires a signed per-ticket token
     this.app.use('/api/csat', csatRoutes);
@@ -400,18 +380,11 @@ export class App {
     registerPrivateBackfillRoutes(this.app);
 
     // Ticket migration route (admin-only)
-    this.app.use('/api/admin/migrate-tickets-xyneid', workspaceScopedRoute, ticketMigrationRoutes);
-    this.app.use('/api/admin/gmail-watch-renewal', workspaceScopedRoute, gmailWatchRenewalRoutes);
-    this.app.use('/api/admin/board-config-copy', workspaceScopedRoute, boardConfigCopyRoutes);
-    this.app.use('/api/audit-logs', workspaceScopedRoute, auditLogRoutes);
     // No workspaceScopedRoute: the controller opens its own runAsSystem scope, since
     // this one-off repair links summary canvases across every workspace. The
     // '-backfill' path suffix also puts it behind backfillMountGuard above.
-    this.app.use('/api/admin/recording-pointer-backfill', recordingPointerBackfillRoutes);
     // Copies custom-field values written before the typed columns existed; spans every workspace
     // (runs as the system actor), and the '-backfill' suffix puts it behind backfillMountGuard.
-    this.app.use('/api/admin/form-entity-value-backfill', formEntityValueBackfillRoutes);
-    this.app.use('/api/admin/sdlc-repo-credential-backfill', sdlcRepoCredentialBackfillRoutes);
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
     // so it opens its own runAsSystem scope rather than taking workspaceScopedRoute.
 
@@ -453,7 +426,6 @@ export class App {
     //   agentToolsMappingRoutes
     // );
     this.app.use('/api/analytics', authMiddleware.authenticate, analyticsRoutes);
-    this.app.use('/api/queues', authMiddleware.authenticate, queueManagementRoutes);
 
     // Chat routes (auth only, no ACL for now)
 
@@ -471,7 +443,6 @@ export class App {
     this.app.use('/api/user-groups', authMiddleware.authenticate, userGroupRoutes); // User groups (teams)
     this.app.use('/api/forms', authMiddleware.authenticate, formsRoutes); // Forms routes
     this.app.use('/api/zero', zeroRoutes);
-    this.app.use('/api/encryption', authMiddleware.authenticate, encryptionRoutes);
     this.app.use('/api/encryption-manifest', authMiddleware.authenticate, encryptionManifestRoutes);
     this.app.use('/api/transit', authMiddleware.authenticate, transitRoutes);
 
@@ -745,8 +716,6 @@ export class App {
     this.app.use('/internal/ysweet/storage-key', requireYSweetServerToken, ysweetStorageKeyRouter);
     this.app.use('/api', authMiddleware.authenticate, attachmentRoutes); // Attachment routes (file streaming)
     this.app.use('/api', authMiddleware.authenticate, draftAttachmentRoutes); // Draft attachment upload routes
-    this.app.use('/api/link-preview', authMiddleware.authenticate, linkPreviewRoutes); // Link preview routes
-    this.app.use('/api/search-metrics', authMiddleware.authenticate, searchMetricsRoutes); // Search metrics routes (POST /api/search-metrics/...)
     this.app.use('/api/search-feedback', authMiddleware.authenticate, searchFeedbackRoutes); // Search feedback routes (POST /api/search-feedback)
 
     // User management routes - admin operations with ACL protection
@@ -829,7 +798,6 @@ export class App {
     this.app.use('/api/automations', authMiddleware.authenticate, automationRoutes);
 
     // Collections routes
-    this.app.use('/api/merchants', authMiddleware.authenticate, merchantRoutes);
     this.app.use('/api/form-field-values', authMiddleware.authenticate, formFieldValuesRoutes);
 
     // Office document (pptx, docx, ...) -> PDF conversion, via LibreOffice.
@@ -852,7 +820,6 @@ export class App {
     this.app.use('/api/users', authMiddleware.authenticate, userRoutes);
     this.app.use('/api/user-groups', authMiddleware.authenticate, userGroupRoutes); // User groups (teams)
     this.app.use('/api/user-assignment-state', userAssignmentStateRoutes); // User assignment state routes (auth handled in route file)
-    this.app.use('/api/notifications', notificationRoutes); // Notification routes
 
     //Draft routes
     this.app.use('/api/drafts', authMiddleware.authenticate, draftRoutes);

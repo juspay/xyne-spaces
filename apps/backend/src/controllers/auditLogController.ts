@@ -1,9 +1,9 @@
-import { Request, Response } from 'express';
 import { z } from 'zod';
-import { ApiResponse } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { AuditEntityType, type AuditLogPage } from '@xyne/shared';
+import { AccessType, AuditEntityType, api, type AuditLogPage } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
+import { resourceAccess } from '@/framework/dashboardAccess';
 
 const TAG = '[AuditLogController]';
 
@@ -31,22 +31,26 @@ const decodeCursor = (value: string): { createdAt: number; id: string } | null =
   }
 };
 
+/**
+ * ANALYTICS admins, individual grants only (was `authorize('ANALYTICS', AccessType.ADMIN, false)`:
+ * its `allowGroupAccess = false` changes no decision or answer, so resourceAccess is the same check).
+ */
+const analyticsAdmin = { analyticsAdmin: resourceAccess('ANALYTICS', AccessType.ADMIN) };
+
 export class AuditLogController {
   /**
    * Keyset-paginated audit feed for one entity context, newest first.
    * The keyset (createdAt, id) rides along as an opaque base64url cursor.
    */
-  static async list(req: Request, res: Response): Promise<void> {
-    const workspaceId = req.user?.workspaceId;
+  static list = controller(api.auditLogs.list, { checks: analyticsAdmin, workspaceScoped: true }, async (input) => {
+    const workspaceId = input.user?.workspaceId;
     if (!workspaceId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
-    const parsed = querySchema.safeParse(req.query);
+    const parsed = querySchema.safeParse(input.query);
     if (!parsed.success) {
-      res.status(400).json({ success: false, error: parsed.error.issues[0]?.message ?? 'Invalid query' });
-      return;
+      throw new ContractError(400, { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid query' });
     }
 
     const { entityType, entityId } = parsed.data;
@@ -56,8 +60,7 @@ export class AuditLogController {
     if (parsed.data.cursor) {
       cursor = decodeCursor(parsed.data.cursor);
       if (!cursor) {
-        res.status(400).json({ success: false, error: 'Invalid cursor' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Invalid cursor' });
       }
     }
 
@@ -86,8 +89,8 @@ export class AuditLogController {
       const page = hasMore ? rows.slice(0, limit) : rows;
       const last = page[page.length - 1];
 
-      const body: ApiResponse<AuditLogPage> = {
-        success: true,
+      const body = {
+        success: true as const,
         timestamp: new Date().toISOString(),
         data: {
           logs: page.map(log => ({
@@ -117,9 +120,9 @@ export class AuditLogController {
           })),
           nextCursor: last && hasMore ? encodeCursor(last.createdAt.getTime(), last.id) : null,
           hasMore,
-        },
+        } satisfies AuditLogPage,
       };
-      res.json(body);
+      return body;
     } catch (error) {
       logger.error(`${TAG} failed to list audit logs`, {
         workspaceId,
@@ -127,7 +130,7 @@ export class AuditLogController {
         entityId,
         error: error instanceof Error ? error.message : error,
       });
-      res.status(500).json({ success: false, error: 'Failed to fetch audit logs' });
+      throw new ContractError(500, { success: false, error: 'Failed to fetch audit logs' });
     }
-  }
+  });
 }

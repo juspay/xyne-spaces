@@ -20,7 +20,8 @@ import { createOwnerInvitation, syncAllBotUsersForNewWorkspace } from '@/bypassA
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
-import { ProjectType, WorkspaceRole, OrgRole } from '@xyne/shared';
+import { api, ProjectType, WorkspaceRole, OrgRole } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { isOrganizationPolicyError, organizationDomainService } from '@/services/organizationDomainService';
 import { CacConfigService } from '@/services/cacConfigService';
@@ -362,21 +363,19 @@ export class InvitationController {
    * Accept an invitation — identity is taken from the oauth_token cookie
    * (set by OAuth handlers after login), NOT from a session JWT.
    */
-  acceptInvitation = async (req: Request, res: Response): Promise<void> => {
+  acceptInvitation = controller(api.invitations.accept, async (input) => {
     try {
-      const { id } = req.params;
+      const { id } = input.params;
 
       if (!id) {
-        res.status(400).json({ error: 'Invitation ID is required' });
-        return;
+        throw new ContractError(400, { error: 'Invitation ID is required' });
       }
 
       // Read identity from the httpOnly xyne_pending_auth cookie.
       // Supports both signed-JWT (new email/OAuth flows) and legacy JSON shapes.
-      const pendingAuthRaw = req.cookies?.[PENDING_AUTH_COOKIE] as string | undefined;
+      const pendingAuthRaw = input.cookies[PENDING_AUTH_COOKIE];
       if (!pendingAuthRaw) {
-        res.status(401).json({ error: 'Not authenticated. Please login first.' });
-        return;
+        throw new ContractError(401, { error: 'Not authenticated. Please login first.' });
       }
 
       let oauthUser: { email: string; googleId?: string; providerUserId?: string; name: string; picture?: string };
@@ -396,20 +395,17 @@ export class InvitationController {
         };
         provider = decoded.provider || 'GOOGLE';
       } catch {
-        res.status(401).json({ error: 'Invalid authentication session. Please login again.' });
-        return;
+        throw new ContractError(401, { error: 'Invalid authentication session. Please login again.' });
       }
 
       if (!isEmailDomainAllowed(oauthUser.email)) {
-        res.status(403).json({ error: EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE });
-        return;
+        throw new ContractError(403, { error: EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE });
       }
 
       // Support both Google (googleId), Microsoft and Email (providerUserId)
       const providerUserId = oauthUser.googleId || oauthUser.providerUserId;
       if (!providerUserId) {
-        res.status(401).json({ error: 'Invalid user data. Please login again.' });
-        return;
+        throw new ContractError(401, { error: 'Invalid user data. Please login again.' });
       }
 
       // Normalize auth provider
@@ -423,16 +419,14 @@ export class InvitationController {
       // Fetch invitation to verify email before accepting
       const invitation = await invitationService.getInvitationByInvitationId(id);
       if (!invitation) {
-        res.status(404).json({ error: 'Invitation not found' });
-        return;
+        throw new ContractError(404, { error: 'Invitation not found' });
       }
 
       if (invitation.email.toLowerCase() !== oauthUser.email.toLowerCase()) {
         // Do not echo the invited address: the caller only holds the link token.
-        res.status(403).json({
+        throw new ContractError(403, {
           error: `This invitation was sent to a different email address. You are logged in as ${oauthUser.email}.`,
         });
-        return;
       }
 
       const { redirectPath } = await invitationService.acceptInvitation({
@@ -446,33 +440,32 @@ export class InvitationController {
         },
       });
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         workspaceId: invitation.workspaceId,
         email: oauthUser.email,
         name: oauthUser.name,
         picture: oauthUser.picture ?? '',
         redirectPath,
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[InvitationController] Failed to accept invitation:', error);
 
       if (isOrganizationPolicyError(error)) {
-        res.status(error.statusCode).json({
+        throw new ContractError(error.statusCode, {
           error: error.message,
           code: error.code,
         });
-        return;
       }
 
       if (error instanceof Error) {
-        res.status(400).json({ error: error.message });
-        return;
+        throw new ContractError(400, { error: error.message });
       }
 
-      res.status(500).json({ error: 'Failed to accept invitation' });
+      throw new ContractError(500, { error: 'Failed to accept invitation' });
     }
-  };
+  });
   /**
    * POST /api/invitations/provision-org
    * Admin action: create a new org + workspace, add an owner by email, and send them an invitation.

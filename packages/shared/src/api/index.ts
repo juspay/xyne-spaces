@@ -23,6 +23,17 @@ import { voiceInput } from './voice-input/index.js';
 import { ticketReports } from './ticket-reports/index.js';
 import { bots } from './bots/index.js';
 import { notionMigration } from './notion-migration/index.js';
+import { callLobby } from './call-lobby/index.js';
+import { queues } from './queues/index.js';
+import { admin } from './admin/index.js';
+import { auditLogs } from './audit-logs/index.js';
+import { transit } from './transit/index.js';
+import { encryption } from './encryption/index.js';
+import { mettle } from './mettle/index.js';
+import { invitations } from './invitations/index.js';
+import { linkPreview } from './link-preview/index.js';
+import { searchMetrics } from './search-metrics/index.js';
+import { merchants } from './merchants/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -55,6 +66,17 @@ export const api = route('', {
   ticketReports,
   bots,
   notionMigration,
+  callLobby,
+  queues,
+  admin,
+  auditLogs,
+  transit,
+  encryption,
+  mettle,
+  invitations,
+  linkPreview,
+  searchMetrics,
+  merchants,
 });
 
 /**
@@ -127,4 +149,28 @@ export const auth = defineAuth(api, {
     job: 'session',
     approve: 'session',
   },
+  callLobby: {
+    resolveInternal: 'public',
+    info: 'public',
+    request: 'public',
+    status: 'public',
+    join: 'public',
+    rejoin: 'public',
+    sendMessage: 'public',
+    messages: 'public',
+    participants: 'public',
+    recordingState: 'public',
+  },
+  queues: 'session',
+  admin: 'session',
+  auditLogs: 'session',
+  transit: 'session',
+  encryption: 'session',
+  mettle: 'session',
+  invitations: {
+    accept: 'public',
+  },
+  linkPreview: 'session',
+  searchMetrics: 'session',
+  merchants: 'session',
 });

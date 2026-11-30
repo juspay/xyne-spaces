@@ -1,28 +1,30 @@
-import { Router, type Request, type Response } from 'express';
+import { api } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
+import { ContractError, controller } from '@/framework/api';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 
-const router = Router();
+/** Encryption administration on the typed framework: same answers as the Express handler it replaces. */
+
 const prisma = DatabaseClient.getInstance();
 
-router.post('/workspaces/backfill-provision', async (req: Request, res: Response) => {
-  if (!req.user) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return;
+/** POST /encryption/workspaces/backfill-provision: org owner/admin provisions every workspace of the org. */
+export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.backfillProvision, async (input) => {
+  const user = input.user;
+  if (!user) {
+    throw new ContractError(401, { error: 'Unauthorized' });
   }
 
-  const canProvisionOrganization = req.user.orgRole === 'OWNER' || req.user.orgRole === 'ADMIN';
+  const canProvisionOrganization = user.orgRole === 'OWNER' || user.orgRole === 'ADMIN';
   if (!canProvisionOrganization) {
-    res.status(403).json({ error: 'Forbidden', message: `Organization administrator access required` });
-    return;
+    throw new ContractError(403, { error: 'Forbidden', message: `Organization administrator access required` });
   }
 
   try {
     const currentWorkspaces = await prisma.workspace.findMany({
       where: {
-        id: req.user.workspaceId,
-        users: { some: { id: req.user.id } },
+        id: user.workspaceId,
+        users: { some: { id: user.id } },
       },
       select: {
         id: true,
@@ -30,8 +32,7 @@ router.post('/workspaces/backfill-provision', async (req: Request, res: Response
       },
     });
     if (currentWorkspaces.length === 0) {
-      res.status(403).json({ error: 'Forbidden', message: 'Workspace access not found' });
-      return;
+      throw new ContractError(403, { error: 'Forbidden', message: 'Workspace access not found' });
     }
 
     const currentWorkspace = currentWorkspaces[0];
@@ -48,21 +49,20 @@ router.post('/workspaces/backfill-provision', async (req: Request, res: Response
       }))
     )));
 
-    res.json({
+    return {
       ok: results.every((result) => result.ok),
       results,
-    });
+    };
   } catch (err) {
+    if (err instanceof ContractError) throw err;
     logger.error('Failed to provision workspace encryption', {
-      userId: req.user.id,
-      workspaceId: req.user.workspaceId,
+      userId: user.id,
+      workspaceId: user.workspaceId,
       error: err instanceof Error ? err.message : String(err),
     });
-    res.status(502).json({
+    throw new ContractError(502, {
       error: 'Encryption service unavailable',
       message: 'Failed to provision workspace encryption',
     });
   }
 });
-
-export default router;

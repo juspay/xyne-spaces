@@ -16,7 +16,6 @@ router.post('/:id/approve', authMiddleware.authenticate, invitationController.ap
 router.post('/:id/reject', authMiddleware.authenticate, invitationController.rejectInvitation);
 // Admin: provision a new org + workspace + owner invitation in one shot
 router.post('/provision-org', requireOrgCreationEnabled, authMiddleware.authenticate, authMiddleware.requireAdminOrOwner, invitationController.provisionOrg,);
-// Unified accept — handles OAuth or email+password
-router.post('/:id/accept', invitationController.acceptInvitation);
+// Typed route: POST /:id/accept moved to src/api (contract in @xyne/shared, api.invitations.accept).
 
 export default router;

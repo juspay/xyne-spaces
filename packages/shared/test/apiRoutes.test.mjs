@@ -375,7 +375,7 @@ test('the API table is a tree of routers: paths compose from the folders', () =>
   assert.equal(api.channels.tagsConfig.get.key, 'GET /channels/:channelId/tags-config');
   assert.equal(api.messages.reactions.bulk.key, 'POST /messages/reactions/bulk');
   assert.equal(api.organizations.list.key, 'GET /organizations');
-  assert.equal(routeContracts(api).length, 217);
+  assert.equal(routeContracts(api).length, 252);
 });
 
 test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', () => {

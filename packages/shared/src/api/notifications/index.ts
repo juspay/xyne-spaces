@@ -1,11 +1,30 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
-// ─── Notifications (/notifications/...): dashboard login. Subscriptions, unread counts, ───
-// ─── read and dismiss marks, and preferences. The list of notifications (titles and ──────
-// ─── message text) is not here. Nothing encrypted. ──────────────────────────────────────
+// ─── Notifications (/notifications/...): dashboard login. The list, subscriptions, unread ───
+// ─── counts, read and dismiss marks, and preferences. Nothing encrypted. ─────────────────
 
 const success = z.object({ success: z.literal(true) });
+const dateish = z.union([z.date(), z.string()]);
+
+/** A notification row (workflow.notifications), whole. */
+const notification = z.object({
+  workspaceId: z.string(),
+  id: z.string(),
+  userId: z.string(),
+  type: z.string(),
+  status: z.string(),
+  deliveryMethods: z.array(z.string()),
+  metadata: z.unknown().nullable(),
+  relatedEntityType: z.string().nullable(),
+  relatedEntityId: z.string().nullable(),
+  actionUrl: z.string().nullable(),
+  expiresAt: dateish.nullable(),
+  readAt: dateish.nullable(),
+  dismissedAt: dateish.nullable(),
+  createdAt: dateish,
+  updatedAt: dateish,
+});
 
 const MIN_FCM_TOKEN_LENGTH = 100;
 
@@ -31,6 +50,16 @@ const NOTIFICATION_TYPES = [
 
 /** `/notifications`: subscriptions, counts, marks, preferences (literal paths before `/:id/...`). Key order is the mount order. */
 export const notifications = route('/notifications', {
+  /** The caller's notifications, newest first, a page at a time; the handler reads `page`, `limit` and `status` itself. */
+  list: {
+    method: 'GET',
+    path: '',
+    query: z.object({ page: z.unknown().optional(), limit: z.unknown().optional(), status: z.unknown().optional() }),
+    response: z.object({
+      notifications: z.array(notification),
+      pagination: z.object({ page: z.number(), limit: z.number(), total: z.number(), pages: z.number() }),
+    }),
+  },
   subscribe: {
     method: 'POST',
     path: '/subscribe',

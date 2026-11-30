@@ -438,7 +438,7 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     protocol: req.protocol };
 }
 
-function runAccess(checks: AccessChecks): RequestHandler {
+function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHandler {
   return async function accessMiddleware(req, res, next) {
     const state = checked.get(req);
     try {
@@ -446,6 +446,14 @@ function runAccess(checks: AccessChecks): RequestHandler {
       if (state) state.access = results;
     } catch (error) {
       if (error instanceof ContractError) {
+        // A refusal's own cookies and headers go with it, as a controller's do (respond).
+        try {
+          applyCookies(res, contract, error.cookies ?? []);
+        } catch (cookieError) {
+          next(cookieError);
+          return;
+        }
+        if (error.headers) res.set(error.headers);
         res.status(error.status).json(error.body);
         return;
       }
@@ -688,7 +696,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
     ...(impl.upload ? [impl.upload] : []),
     validate(contract, impl.invalidRequest),
-    ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks)] : []),
+    ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
     ...encryptionSteps(contract, encryption, auth),
     respond(contract, impl),
     // Last: an error any step passes on (anything not a ContractError) is answered here, in the
