@@ -37,7 +37,6 @@ Small additions, each needed by several features, so worth doing before the feat
 |---|---|---|
 | **Per-feature XLSX reading and writing** | charts, notes, conditional formatting, validation, filters, real pivot objects | `FileCodec.write` gets one snapshot. Feature data travels in `extras`, which only the JSON codec keeps. `xlsx` may import only `core`, so a slice cannot hand it code. Notes and pivot definitions are already lost on `.xlsx` export. |
 | **Row visibility in the engine** | filters, hidden rows, grouping, `SUBTOTAL` | `Sizes.override` can hide rows on screen, but the engine cannot know a row is hidden, so `SUBTOTAL` cannot skip it. `CalcEngine` needs one method. |
-| **Pixel-to-cell lookup for floating objects** | charts, images, drawings, slicers | `GridGeometry` has `rectOf(range)` only. Dragging a chart to a new anchor cell needs the reverse (`indexAt` exists in `render.ts` but is not on the contract). |
 | **A stable user id from the host** | threaded comments, mentions, assignment, edit attribution | `Presence` carries a display name and a colour only. |
 | **A blob store from the host** | images, drawings, chart images | Binary data must not go in the `Y.Doc`. |
 | **A document locale** | `;` argument separators, decimal commas, date order, currency default | The lexer in `core` and in Rust assume one locale. |
@@ -45,7 +44,8 @@ Small additions, each needed by several features, so worth doing before the feat
 
 ## Charts
 
-Charts fit. Nothing in the kernel, the shell or the engines changes.
+Charts are built as the `charts/` slice. Nothing in the kernel, the shell or the engines changed; the one addition
+was `cellAt` on `GridGeometry`, so a dragged chart can find the cell it lands on.
 
 | Part | Where it lands | Seam |
 |---|---|---|
@@ -152,7 +152,7 @@ Three things to decide before building it:
 | Protected ranges and sheets | Breaks | #3. A warning-only version fits |
 | Remove duplicates, trim whitespace, split text to columns, randomise range | Fits | commands |
 | Column statistics | Fits | `panel` |
-| Charts | Fits | see above |
+| Charts: column, bar, line, area, pie, scatter; stacked; drag and resize | Built | `charts/` slice. Not written to `.xlsx` yet |
 | Sparklines (`SPARKLINE`) | Bends | a function whose result is drawn; `paint` plus an engine value |
 | Connected data (BigQuery, connected sheets) | Host | |
 

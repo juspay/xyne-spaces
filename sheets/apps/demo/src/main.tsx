@@ -4,6 +4,7 @@ import * as Y from 'yjs'
 import { Engine } from '@ysheet/engine'
 import { Formatting, Merges, Sizes, View } from '@ysheet/model'
 import { Pivots } from '@ysheet/pivot/model'
+import { Charts } from '@ysheet/charts/model'
 import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@ysheet/sheets'
 import { instantiateWasmEngine, wasmUrl } from '@ysheet/engine-wasm'
 import type { CalcEngine } from '@ysheet/core'
@@ -53,12 +54,12 @@ async function boot() {
   presence.setUser(identity())
   // For debugging and for the end-to-end tests.
   Object.assign(window, {
-    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots) },
+    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts) },
   })
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Spreadsheet workbook={wb} presence={presence} title={docId} features={features} status={<Status connection={connection} />} />
+      <Spreadsheet workbook={wb} presence={presence} title={docId} features={features} readOnly={url.searchParams.get('readonly') === '1'} status={<Status connection={connection} />} />
     </StrictMode>,
   )
 }

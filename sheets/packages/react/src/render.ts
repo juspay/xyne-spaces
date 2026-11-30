@@ -72,6 +72,8 @@ export type Painter = (g: CanvasRenderingContext2D, view: PaneView) => void
 /** Where cells are in the scrolling content, for features that float elements over the grid. */
 export interface GridGeometry {
   rectOf(range: RangePos): { left: number; top: number; width: number; height: number }
+  /** The cell under a point given in the same content coordinates `rectOf` answers in. */
+  cellAt(left: number, top: number): { row: number; col: number }
 }
 
 export function gridGeometry(wb: Workbook, sheetId: string): GridGeometry {
@@ -85,6 +87,11 @@ export function gridGeometry(wb: Workbook, sheetId: string): GridGeometry {
       const left = headerWidth(rows.length - 1) + (cols[range.c1] ?? 0)
       const top = HEADER_H + (rows[range.r1] ?? 0)
       return { left, top, width: (cols[c2] ?? 0) - (cols[range.c1] ?? 0), height: (rows[r2] ?? 0) - (rows[range.r1] ?? 0) }
+    },
+    cellAt(left, top) {
+      const rows = sizes.offsets(sheetId, 'rows')
+      const cols = sizes.offsets(sheetId, 'cols')
+      return { row: indexAt(rows, top - HEADER_H), col: indexAt(cols, left - headerWidth(rows.length - 1)) }
     },
   }
 }

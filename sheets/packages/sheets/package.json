@@ -12,7 +12,8 @@
     "@ysheet/pivot": "*",
     "@ysheet/react": "*",
     "@ysheet/xlsx": "*",
-    "@ysheet/notes": "*"
+    "@ysheet/notes": "*",
+    "@ysheet/charts": "*"
   },
   "peerDependencies": {
     "react": "^18 || ^19",
