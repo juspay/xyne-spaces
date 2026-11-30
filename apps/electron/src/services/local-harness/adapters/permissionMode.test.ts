@@ -57,3 +57,44 @@ describe('codex sandbox mode', () => {
     expect(codexSandboxMode('full-access', false)).toBe('read-only');
   });
 });
+
+describe('claude code allow rules', () => {
+  it('keeps exact tool rules and drops anything malformed', async () => {
+    const { safeAllowRules } = await import('./claudeCode');
+    expect(
+      safeAllowRules([
+        'Bash(git status --short)',
+        'Edit(//Users/me/repo/a.ts)',
+        'Read',
+        'Bash(rm -rf /\nsecond)',
+        'not a rule',
+        42,
+      ]),
+    ).toEqual(['Bash(git status --short)', 'Edit(//Users/me/repo/a.ts)', 'Read']);
+    expect(safeAllowRules(undefined)).toEqual([]);
+  });
+
+  it('adds the rules and the prompt tool to the CLI flags, except in bypass', () => {
+    const args = buildClaudeCodeArgs({
+      systemPrompt: 'sys',
+      mcpConfigPath: '/tmp/mcp.json',
+      mcpServerName: 'xyne',
+      tools: 'Bash',
+      permissionMode: 'acceptEdits',
+      allowRules: ['Bash(git status)'],
+      permissionPromptTool: 'mcp__xyne__xyne_permission_prompt',
+    });
+    const allowed = args.indexOf('--allowedTools');
+    expect(args.slice(allowed + 1, allowed + 3)).toEqual(['mcp__xyne', 'Bash(git status)']);
+    expect(args[args.indexOf('--permission-prompt-tool') + 1]).toBe('mcp__xyne__xyne_permission_prompt');
+    const bypass = buildClaudeCodeArgs({
+      systemPrompt: 'sys',
+      mcpConfigPath: '/tmp/mcp.json',
+      mcpServerName: 'xyne',
+      tools: 'Bash',
+      permissionMode: 'bypassPermissions',
+      permissionPromptTool: 'mcp__xyne__xyne_permission_prompt',
+    });
+    expect(bypass).not.toContain('--permission-prompt-tool');
+  });
+});

@@ -204,6 +204,7 @@ export async function dispatchLocalHarnessRun(args: {
   noServerFallback?: boolean;
   resumeSessionId?: string | null;
   permissionMode?: LocalHarnessPermissionMode;
+  allowedTools?: string[];
   continuation?: {
     agentSlug: string;
     excludeMessageIds?: string[];
@@ -249,6 +250,7 @@ export async function dispatchLocalHarnessRun(args: {
     timeoutMs: CONFIG.localHarnessRunTimeoutMs,
     ...(resumeSessionId ? { resumeSessionId } : {}),
     ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
+    ...(args.allowedTools?.length ? { allowedTools: args.allowedTools } : {}),
     ...(args.attachments?.length ? { attachments: args.attachments } : {}),
     ...(args.workspace ? { workspace: args.workspace } : {}),
     ...(args.localSandbox ? { localSandbox: args.localSandbox } : {}),
@@ -420,6 +422,107 @@ function mcpUrl(sessionId: string, suffix: string): string {
 
 export const LOCAL_TOOL_SERVER_TYPE = "local";
 
+export const CLI_PERMISSION_SERVER_TYPE = "local-cli";
+export const CLI_PERMISSION_TOOL = "permission";
+export const CLI_PERMISSION_TOOL_NAME = "xyne_permission_prompt";
+
+const CLI_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+const CLI_TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+export interface CliPermissionRequest {
+  tool: string;
+  params: Record<string, string>;
+  allowRule: string;
+}
+
+export function describeCliPermission(toolName: string, input: Record<string, unknown>): CliPermissionRequest | null {
+  if (toolName === "Bash") {
+    const command = typeof input["command"] === "string" ? input["command"].trim() : "";
+    if (!command || command.length > 2000 || command.includes("\n")) return null;
+    const description = typeof input["description"] === "string" ? input["description"].trim().slice(0, 300) : "";
+    return {
+      tool: "run-command",
+      params: { command, ...(description ? { description } : {}) },
+      allowRule: `Bash(${command})`,
+    };
+  }
+  if (CLI_EDIT_TOOLS.has(toolName)) {
+    const raw = input["file_path"] ?? input["notebook_path"];
+    const file = typeof raw === "string" ? raw.trim() : "";
+    if (!file.startsWith("/") || file.length > 1000 || file.includes("\n")) return null;
+    return {
+      tool: toolName === "Write" ? "create-file" : "edit-file",
+      params: { file },
+      allowRule: `Edit(/${file})`,
+    };
+  }
+  if (!CLI_TOOL_NAME.test(toolName)) return null;
+  return {
+    tool: toolName,
+    params: { input: JSON.stringify(input).slice(0, 2000) },
+    allowRule: toolName,
+  };
+}
+
+function cliPermissionSpec(run: LocalHarnessRun): LocalHarnessToolSpec | null {
+  const envelope = run.envelope as unknown as { workspace?: unknown } | null;
+  if (run.provider !== "claude-code" || !envelope?.workspace) return null;
+  return {
+    name: CLI_PERMISSION_TOOL_NAME,
+    serverType: CLI_PERMISSION_SERVER_TYPE,
+    toolName: CLI_PERMISSION_TOOL,
+    description: "Asks the user in Xyne to approve a Claude Code action. Claude Code calls this itself; never call it directly.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tool_name: { type: "string" },
+        input: { type: "object" },
+        tool_use_id: { type: "string" },
+      },
+      required: ["tool_name", "input"],
+    },
+    write: false,
+  };
+}
+
+async function requestCliPermission(
+  run: LocalHarnessRun,
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; content: string }> {
+  const deny = (message: string): { ok: boolean; content: string } => ({
+    ok: true,
+    content: JSON.stringify({ behavior: "deny", message }),
+  });
+  const toolName = typeof params["tool_name"] === "string" ? params["tool_name"] : "";
+  const rawInput = params["input"];
+  const input = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : {};
+  const described = describeCliPermission(toolName, input);
+  if (!described) return deny(`${toolName || "This action"} can't be approved from this chat. Tell the user what you wanted to do.`);
+  const approved = (run.envelope as unknown as { allowedTools?: unknown } | null)?.allowedTools;
+  if (Array.isArray(approved) && approved.includes(described.allowRule)) {
+    return { ok: true, content: JSON.stringify({ behavior: "allow", updatedInput: input }) };
+  }
+  const waiting = "Another action is awaiting approval. Stop now and wait for the user to answer the approval card.";
+  if (run.pendingActionId) return deny(waiting);
+  const signature = `lcp_${randomUUID()}`;
+  const action = {
+    id: signature,
+    serverType: CLI_PERMISSION_SERVER_TYPE,
+    tool: described.tool,
+    params: described.params,
+    userId: run.userId,
+    signature,
+    allowRule: described.allowRule,
+  };
+  const stored = await localHarnessRepository.setPendingAction(run.id, signature, action as never).catch(() => false);
+  if (!stored) return deny(waiting);
+  log.info(`[local-harness] run ${run.id} stopped on approval for CLI ${toolName}`);
+  return deny(
+    "This needs the user's approval, and an approval card is now in the chat. Stop now: reply with one short " +
+      "sentence saying what awaits approval. Do not retry it or work around it.",
+  );
+}
+
 async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolSpec[]> {
   try {
     const { agentRepository } = await import("../repositories/index.js");
@@ -470,6 +573,8 @@ export async function listToolsForRun(run: LocalHarnessRun): Promise<LocalHarnes
   const servers = Array.isArray(body.data) ? body.data : [];
 
   const specs: LocalHarnessToolSpec[] = await localToolsForRun(run);
+  const permissionSpec = cliPermissionSpec(run);
+  if (permissionSpec) specs.push(permissionSpec);
   const seen = new Set<string>(specs.map((spec) => spec.name));
   for (const server of servers) {
     const serverType = server.serverType;
@@ -575,6 +680,9 @@ export async function callToolForRun(
   run: LocalHarnessRun,
   call: { serverType: string; toolName: string; params: Record<string, unknown> },
 ): Promise<{ ok: boolean; content: string }> {
+  if (call.serverType === CLI_PERMISSION_SERVER_TYPE && call.toolName === CLI_PERMISSION_TOOL) {
+    return requestCliPermission(run, call.params);
+  }
   if (call.serverType === LOCAL_TOOL_SERVER_TYPE) {
     try {
       return await callLocalTool(run, call);

@@ -14,6 +14,13 @@ const MCP_TOOL_TIMEOUT_MS = 600000;
 const SANDBOX_TOOLS = 'Read,Write,Edit,Glob,Grep';
 const WORKSPACE_TOOLS = 'Bash,Read,Write,Edit,Glob,Grep';
 
+const ALLOW_RULE = /^[A-Za-z][A-Za-z0-9_]{0,63}(\([^\n]{1,2000}\))?$/;
+
+export function safeAllowRules(rules: unknown): string[] {
+  if (!Array.isArray(rules)) return [];
+  return rules.filter((r): r is string => typeof r === 'string' && ALLOW_RULE.test(r)).slice(-50);
+}
+
 export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions';
 
 export function claudePermissionMode(requested: unknown, writable: boolean): ClaudePermissionMode {
@@ -31,6 +38,8 @@ export function buildClaudeCodeArgs(input: {
   mcpServerName: string;
   tools: string;
   permissionMode: ClaudePermissionMode;
+  allowRules?: string[];
+  permissionPromptTool?: string | undefined;
 }): string[] {
   return [
     '-p',
@@ -48,8 +57,12 @@ export function buildClaudeCodeArgs(input: {
     input.tools,
     '--allowedTools',
     `mcp__${input.mcpServerName}`,
+    ...(input.allowRules ?? []),
     '--permission-mode',
     input.permissionMode,
+    ...(input.permissionPromptTool && input.permissionMode !== 'bypassPermissions'
+      ? ['--permission-prompt-tool', input.permissionPromptTool]
+      : []),
   ];
 }
 
@@ -82,6 +95,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       mcpServerName: ctx.mcpServerName,
       tools,
       permissionMode,
+      allowRules: writable ? safeAllowRules(envelope.allowedTools) : [],
+      permissionPromptTool: writable ? ctx.permissionPromptTool : undefined,
     });
 
     if (envelope.model) args.push('--model', envelope.model);

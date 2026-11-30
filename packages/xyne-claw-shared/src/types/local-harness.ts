@@ -139,6 +139,7 @@ export interface LocalHarnessRunEnvelope {
   timeoutMs: number;
   resumeSessionId?: string | null;
   permissionMode?: LocalHarnessPermissionMode;
+  allowedTools?: string[];
   attachments?: Array<{
     id: string;
     fileName: string;

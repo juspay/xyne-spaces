@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../db.js", () => ({ prisma: {} }));
+vi.mock("../redis.js", () => ({ redisService: {} }));
+
+const { describeCliPermission } = await import("./local-harness.js");
+const { cliContinuationTask, cliPermissionSummary, nextAllowedTools } = await import("./local-harness-approval.js");
+
+describe("describeCliPermission", () => {
+  it("turns a shell command into a run-command card with an exact rule", () => {
+    expect(describeCliPermission("Bash", { command: " git status --short ", description: "Show changes" })).toEqual({
+      tool: "run-command",
+      params: { command: "git status --short", description: "Show changes" },
+      allowRule: "Bash(git status --short)",
+    });
+  });
+
+  it("turns file edits into an absolute-path edit rule", () => {
+    expect(describeCliPermission("Write", { file_path: "/Users/me/repo/a.ts" })).toEqual({
+      tool: "create-file",
+      params: { file: "/Users/me/repo/a.ts" },
+      allowRule: "Edit(//Users/me/repo/a.ts)",
+    });
+    expect(describeCliPermission("Edit", { file_path: "/Users/me/repo/a.ts" })?.tool).toBe("edit-file");
+  });
+
+  it("refuses requests it can't describe safely", () => {
+    expect(describeCliPermission("Bash", { command: "echo a\necho b" })).toBeNull();
+    expect(describeCliPermission("Edit", { file_path: "relative.ts" })).toBeNull();
+    expect(describeCliPermission("bad name!", {})).toBeNull();
+  });
+});
+
+describe("cli approval continuation", () => {
+  it("names what was approved or declined", () => {
+    const summary = cliPermissionSummary({ command: "git status" });
+    expect(summary).toBe("running `git status`");
+    expect(cliContinuationTask({ approved: true, summary })).toMatch(/^The user approved running `git status`/);
+    expect(cliContinuationTask({ approved: false, summary })).toMatch(/^The user declined/);
+  });
+
+  it("keeps earlier approvals and adds the new rule once", () => {
+    expect(nextAllowedTools(["Bash(ls)"], "Bash(git status)")).toEqual(["Bash(ls)", "Bash(git status)"]);
+    expect(nextAllowedTools(["Bash(ls)"], "Bash(ls)")).toEqual(["Bash(ls)"]);
+    expect(nextAllowedTools(undefined, null)).toBeUndefined();
+  });
+});

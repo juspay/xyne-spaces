@@ -68,6 +68,11 @@ import {
 
 const MCP_SERVER_NAME = 'xyne';
 
+function permissionPromptToolName(tools: LocalHarnessToolSpec[]): string | null {
+  const spec = tools.find((t) => t.serverType === 'local-cli' && t.toolName === 'permission');
+  return spec && /^[A-Za-z0-9_-]{1,64}$/.test(spec.name) ? spec.name : null;
+}
+
 class StaleDevicePairingError extends Error {}
 
 const POLL_ERROR_BACKOFF_MS = 5000;
@@ -664,6 +669,9 @@ export class LocalHarnessBridge {
         mcpConfig: facade.mcpConfig(MCP_SERVER_NAME),
         mcpServerName: MCP_SERVER_NAME,
         ...(resumeSessionId ? { resumeSessionId } : {}),
+        ...(permissionPromptToolName(prefetched)
+          ? { permissionPromptTool: `mcp__${MCP_SERVER_NAME}__${permissionPromptToolName(prefetched)}` }
+          : {}),
         onProgress: (event) => {
           void this.reportProgress(envelope.runId, token, event);
         },

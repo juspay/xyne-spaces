@@ -39,6 +39,7 @@ vi.mock("../repositories/localHarnessRepository.js", () => ({
 }));
 
 vi.mock("./local-harness.js", () => ({
+  CLI_PERMISSION_SERVER_TYPE: "local-cli",
   isLocalHarnessProvider: (v: unknown) => v === "codex-cli" || v === "claude-code",
   readServerFallback: vi.fn(async () => state.fallbackBody),
   dispatchLocalHarnessRun: vi.fn(async (args: Record<string, unknown>) => {

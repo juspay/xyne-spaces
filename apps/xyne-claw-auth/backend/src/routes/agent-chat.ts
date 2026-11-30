@@ -4408,6 +4408,20 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
       return;
     }
 
+    const { CLI_PERMISSION_SERVER_TYPE } = await import("../lib/local-harness.js");
+    if (harnessRun && action.serverType === CLI_PERMISSION_SERVER_TYPE) {
+      persistResolution("approved");
+      await resumeLocalHarnessRunForAction({
+        userId: callerUserId,
+        signature: action.signature,
+        tool: action.tool,
+        approved: true,
+        resultText: "Approved.",
+      });
+      res.json({ success: true, data: { content: "Approved" } });
+      return;
+    }
+
     // Signed in when a subagent's credential queued the write. Clients that
     // rebuild the action from its four base fields (the Xyne AI sidebar, via
     // Spaces) drop it, so fall back to the copy this run stored. That is safe
