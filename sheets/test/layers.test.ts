@@ -36,15 +36,18 @@ const ALLOWED: Record<string, string[]> = {
   'validation/compute': ['@ysheet/core'],
   'validation/model': ['@ysheet/core', '@ysheet/model'],
   'validation/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
+  'comments/compute': [],
+  'comments/model': ['@ysheet/model'],
+  'comments/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   'charts/compute': ['@ysheet/core'],
   'charts/model': ['@ysheet/core', '@ysheet/model'],
   'charts/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   // The one place that knows the whole parts list.
-  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', '@ysheet/filter', '@ysheet/condfmt', '@ysheet/validation', 'yjs'],
+  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', '@ysheet/filter', '@ysheet/condfmt', '@ysheet/validation', '@ysheet/comments', 'yjs'],
 }
 
 /** Packages that are feature slices: `model.ts` and `ui.tsx` get separate rules, everything else is "compute". */
-const SLICES = new Set(['pivot', 'notes', 'charts', 'filter', 'condfmt', 'validation'])
+const SLICES = new Set(['pivot', 'notes', 'charts', 'filter', 'condfmt', 'validation', 'comments'])
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -88,7 +91,7 @@ describe('layering', () => {
 
   it('the kernel does not mention any feature by name', () => {
     const kernel = readFileSync(join(root, 'model/src/workbook.ts'), 'utf8').toLowerCase()
-    for (const word of ['pivot', 'note', 'merge', 'frozen', 'clipboard', 'xlsx', 'react', 'chart', 'condition', 'dropdown']) {
+    for (const word of ['pivot', 'note', 'merge', 'frozen', 'clipboard', 'xlsx', 'react', 'chart', 'condition', 'dropdown', 'comment', 'thread']) {
       expect(kernel.includes(word), `workbook.ts mentions "${word}"`).toBe(false)
     }
   })

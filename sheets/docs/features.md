@@ -37,7 +37,7 @@ Small additions, each needed by several features, so worth doing before the feat
 | Seam to add | Needed by | Today |
 |---|---|---|
 | **Per-feature XLSX reading and writing** | charts, notes, conditional formatting, validation, filters, real pivot objects | `FileCodec.write` gets one snapshot. Feature data travels in `extras`, which only the JSON codec keeps. `xlsx` may import only `core`, so a slice cannot hand it code. Notes and pivot definitions are already lost on `.xlsx` export. |
-| **A stable user id from the host** | threaded comments, mentions, assignment, edit attribution | `Presence` carries a display name and a colour only. |
+| ~~A stable user id from the host~~ **Done** | threaded comments, mentions, assignment, edit attribution | `<Spreadsheet user={{ id, name }}>`; features read `ctx.user`. |
 | **A blob store from the host** | images, drawings, chart images | Binary data must not go in the `Y.Doc`. |
 | **A document locale** | `;` argument separators, decimal commas, date order, currency default | The lexer in `core` and in Rust assume one locale. |
 | **A screen-reader view of the grid** | accessibility | The grid is one canvas. |
@@ -179,7 +179,8 @@ Three things to decide before building it:
 | Collaborator cursors and selections | Built | |
 | Offline editing, sync on reconnect | Built | |
 | Notes on cells | Built | not written to `.xlsx` |
-| Threaded comments, resolve, mentions, assignment | Bends | slice like notes, plus a user id from the host |
+| Threaded comments: reply, resolve, reopen, delete, a panel of all threads | Built | `comments/` slice. The host passes `user` to `<Spreadsheet>` |
+| Mentions, assignment | Bends | need the host's list of people |
 | Notifications and email | Host | |
 | Sharing, roles (viewer, commenter, editor) | Host | whole-document read-only works through `readOnly` and the token |
 | Per-range permissions | Breaks | #3 |
