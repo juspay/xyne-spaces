@@ -1,0 +1,298 @@
+# ysheet
+
+A local-first, collaborative spreadsheet: formula engine, XLSX parser, Yjs data model and a canvas grid.
+Self-contained in this folder; the only thing it takes from Y-Sweet is the sync transport.
+
+```bash
+cd sheets
+npm install
+npm run dev          # http://localhost:5199 — local-only (IndexedDB + cross-tab sync)
+npm test             # 163 unit tests (both engines, plus the layering rules)
+npm run e2e          # 31 Playwright tests; E2E_ENGINE=ts to run them on the TypeScript engine (first time: npx playwright install chromium-headless-shell)
+```
+
+With a Y-Sweet server (the published one, or juspay/y-sweet):
+
+```bash
+npx y-sweet@latest serve --port 8787            # or the juspay/y-sweet server: cargo run -p y-sweet -- serve --port 8787
+YSWEET_URL=http://127.0.0.1:8787 npm run dev
+SERVER_APP_URL=http://localhost:5199 npm run e2e -- server   # sync + offline/reconnect through the server
+```
+
+With the juspay/y-sweet server in authenticated mode, also set `YSWEET_TOKEN` (the server token) and point the server's
+`Y_SWEET_BACKEND_URL` at the dev app: it serves a stand-in `/api/ysweet/validate`. Verified modes: open, and auth with
+single-use socket tickets plus backend validation. Encrypted socket frames are not verified, because the Y-Sweet JS client
+does not implement them; that lives in the host application's provider, which the spreadsheet never sees.
+
+## What is Rust and what is TypeScript
+
+Rust does one job: calculating formulas. Everything else is TypeScript. One interface, `CalcEngine`, sits between them.
+
+```mermaid
+flowchart LR
+  subgraph ts["TypeScript (runs as JavaScript)"]
+    ui["UI shell and features"]
+    model["Kernel and modules on Yjs<br/>edits, undo, presence, sync"]
+    files["XLSX and CSV parser"]
+    pivot["Pivot table computation"]
+    wrap["WASM wrapper<br/>batches edits, mirrors values"]
+    tsengine["TypeScript formula engine<br/>fallback and test oracle"]
+  end
+  subgraph rust["Rust (compiled to WebAssembly)"]
+    calc["Formula engine<br/>lexer, parser, 113 functions<br/>dependency graph, recalculation"]
+  end
+  ui --> model
+  files --> model
+  pivot --> model
+  model -- "CalcEngine" --> wrap
+  model -. "CalcEngine, if WASM fails to load" .-> tsengine
+  wrap -- "one binary batch per edit" --> calc
+```
+
+| Part | Language | Lines | Runs when |
+|---|---|---|---|
+| Formula engine (`crates/engine`) | Rust | 4,103 | Every recalculation (default) |
+| WASM wrapper (`engine-wasm`) | TypeScript | 376 | Every recalculation |
+| Formula engine (`engine`) | TypeScript | 1,446 | Only as fallback, or with `?engine=ts` |
+| Kernel and modules (`model`) | TypeScript | 1,675 | Every edit |
+| UI shell and built-in features (`react`) | TypeScript | 1,697 | Every frame and interaction |
+| XLSX and CSV (`xlsx`) | TypeScript | 1,408 | Import and export only |
+| Contracts, formats, lexer (`core`) | TypeScript | 1,238 | Everywhere |
+| Pivot tables (`pivot`) | TypeScript | 725 | When a pivot's source changes |
+| Notes (`notes`) | TypeScript | 124 | When a note changes |
+| Standard assembly (`sheets`) | TypeScript | 42 | At start-up |
+
+Tests: 163 of 163 unit tests and 32 of 32 browser tests pass (one browser test needs a Y-Sweet server and is skipped without one).
+
+## Layers and contracts
+
+Every layer sits behind a contract, and each can be replaced without touching the others.
+`test/layers.test.ts` enforces the import rules below, so a boundary cannot erode by accident.
+
+```mermaid
+flowchart TB
+  subgraph contracts["core: contracts and shared vocabulary"]
+    CE["CalcEngine"]
+    FC["FileCodec"]
+    WS["WorkbookSnapshot"]
+  end
+  subgraph replaceable["replaceable implementations"]
+    ets["engine<br/>(TypeScript)"]
+    ewasm["engine-wasm<br/>(Rust)"]
+    xlsx["xlsx<br/>(.xlsx, .csv)"]
+  end
+  subgraph kernel["model: kernel + modules on Yjs"]
+    wb["Workbook<br/>sheets, cells, recalculation, hooks"]
+    mods["modules: Formatting, Sizes, View,<br/>Merges, Names, Clipboard"]
+  end
+  subgraph shell["react: UI shell"]
+    grid["Grid, formula bar, tabs"]
+    uif["UiFeature contract<br/>+ built-in features"]
+  end
+  subgraph slices["feature slices (one folder each)"]
+    pivot["pivot<br/>compute · model · ui"]
+    notes["notes<br/>model · ui"]
+  end
+  preset["sheets: the standard assembly"]
+  host["host app: Y.Doc, provider, auth"]
+  ets -. implements .-> CE
+  ewasm -. implements .-> CE
+  xlsx -. implements .-> FC
+  wb --> CE
+  mods --> wb
+  grid --> wb
+  uif --> grid
+  pivot --> wb
+  pivot --> uif
+  notes --> wb
+  notes --> uif
+  preset --> slices
+  preset --> shell
+  preset --> xlsx
+  host --> preset
+  host --> replaceable
+```
+
+| To replace… | Implement | Then pass it to | Nothing else changes in |
+|---|---|---|---|
+| The formula engine | `CalcEngine` (core) | `createWorkbook(doc, { engine })` | model, UI, files, features |
+| A file format | `FileCodec` (core) | `standardFeatures(codecs)` | model, engine, UI shell |
+| Sync / persistence | any Yjs provider | the `Y.Doc` you hand in | everything in `sheets/` |
+| The UI | your own components over `Workbook` and its modules | — | model, engine, files |
+| One feature's UI | `UiFeature` (react) | `<Spreadsheet features={[…]}>` | the shell, other features |
+| One feature's data | a module class | `workbook.use(Module)` | the kernel, other modules |
+
+Not replaceable without real work: Yjs itself. The model is written against it, and the UI talks to `Workbook` directly.
+
+| Package | May import | Never sees |
+|---|---|---|
+| `core` | nothing | — |
+| `engine`, `engine-wasm` | core | Yjs, DOM, files |
+| `xlsx` | core, fflate | Yjs, engine, DOM |
+| `model` | core, yjs | any engine, any file format, DOM |
+| `react` | core, model, react | any engine, any file format, pivots, notes |
+| `pivot`, `notes` | compute: core · model half: model · ui half: react shell | each other |
+| `sheets` | everything above except engines | — |
+
+## Where each Excel feature goes
+
+The feature set of a spreadsheet is known in advance, so the seams are placed where those features land.
+A feature is one folder with a model half and a UI half; the kernel and shell never learn its name.
+
+| Seam | What it is for | Used today by |
+|---|---|---|
+| `workbook.shared(name)` | a feature's own synced, undoable storage | every module |
+| `hooks.recalc` + `claim` / `release` | output computed from other cells, readable by formulas | pivot tables |
+| `hooks.guard` | refuse an edit, with a reason | (tested; no shipped feature yet) |
+| `hooks.input` | react to what was typed | formatting (`12%` → percent) |
+| `hooks.deleteAxis` / `removeSheet` / `clear` | clean up when rows, columns or sheets go | formatting, sizes, merges, notes, pivots |
+| `Formatting.decorate` | style computed rather than stored | pivot headers |
+| `Sizes.override` | hide or resize rows by rule | (tested; no shipped feature yet) |
+| `SnapshotParts` | take part in import/export | pivots, notes |
+| `UiFeature.toolbar` / `menu` / `panel` / `shortcut` | controls | formatting, structure, sort, freeze, merge, pivot, files, notes |
+| `UiFeature.paint` | draw on the canvas | notes (corner marker) |
+| `UiFeature.layer` | float elements over cells | notes (popover) |
+
+| Excel feature | Lands in | Seams it needs | Status |
+|---|---|---|---|
+| Formatting, number formats | model module + UI feature | shared, input | built |
+| Merge, freeze, sort, resize | model modules + UI features | shared, deleteAxis | built |
+| Defined names | model module | shared (structural) | built (no UI) |
+| Pivot tables | `pivot/` slice | recalc, claim, decorate, snapshot, panel | built |
+| Notes / comments | `notes/` slice | shared, paint, layer, snapshot | built |
+| Conditional formatting | new slice | recalc, decorate, panel, snapshot | seams ready |
+| Data validation | new slice | guard, layer (dropdown), snapshot | seams ready |
+| Protected ranges | new slice | guard | seams ready |
+| Filters, hidden rows, outline groups | new slice | override, toolbar | seams ready |
+| Charts, images, shapes | new slice | recalc, layer, snapshot | seams ready |
+| Find and replace, hyperlinks | new slice | panel, paint | seams ready |
+| New file format (.ods …) | new codec | `FileCodec` | seam ready |
+| More functions | both engines | — | two places: `engine/functions.ts` and `crates/engine/functions.rs` |
+| Dynamic arrays (spill), `INDIRECT`, tables | engines, then kernel | `CalcEngine` must return arrays | **needs a contract change** |
+| Drag to reorder rows | kernel | — | **kernel change** |
+
+Two honest exceptions to "one folder": a new function must be written in both engines (the differential
+test catches a mismatch), and a feature that Excel files should carry needs its own reading and writing code in `xlsx`.
+
+## The one idea that matters: share identity, derive position
+
+`=SUM(A1:A3)` is a claim about positions, and positions are what concurrent edits disagree about.
+So the shared document never stores a position.
+
+```mermaid
+flowchart TB
+  subgraph shared["Shared in the Y.Doc (intent)"]
+    rows["rows: [r7, r2, r9, …]<br/>cols: [c1, c4, …]"]
+    cells["cells: { 'r2:c1' → 5,<br/>'r9:c4' → SUM(⟨r7,c1⟩:⟨r9,c1⟩) }"]
+    fmt["fmt: { 'r2:c1|bold' → true,<br/>'r2:c1|fill' → '#ff0' }"]
+  end
+  subgraph local["Derived on each replica (never synced)"]
+    index["id → index maps"]
+    a1["A1 text: =SUM(A1:A3)"]
+    values["computed values"]
+    style["style objects"]
+  end
+  rows --> index
+  cells --> a1
+  index --> a1
+  a1 --> values
+  fmt --> style
+```
+
+| Concurrent edits | Result |
+|---|---|
+| A inserts a row above; B writes `=A1+A2` | B's formula follows the cells it meant: `=A2+A3` on both |
+| A deletes rows 1–2; B types in row 5 | B's text lands in the same row, now row 3 |
+| A bolds a cell; B fills and edits it | all three survive (one register per attribute; content separate) |
+| A and B both type in one cell | last writer wins, same winner everywhere |
+| A and B both open a brand-new document | one `Sheet1`, not two (the seed uses fixed ids) |
+| A renames a sheet | no formula is rewritten; they hold the sheet id |
+
+Undo is per person (`Y.UndoManager` scoped to local edits), and cursors are published as ids so they stay on their cell.
+
+## Derived features: pivot tables
+
+A pivot table follows the same rule as everything else: its *definition* is shared (source range, fields, aggregations — all as ids), its *output* is computed on each replica and laid over the grid inside the engine, so formulas can read it.
+
+```mermaid
+flowchart LR
+  def["pivot definition<br/>(in the Y.Doc)"] --> compute["computePivot()<br/>pure function, @ysheet/pivot"]
+  src["source cells<br/>(engine values)"] --> compute
+  compute --> overlay["output overlay<br/>(engine cells, not stored)"]
+  overlay --> formulas["formulas that read it"]
+```
+
+Only pivots whose source range was touched by a recalculation are recomputed.
+
+## What happens on an edit
+
+```mermaid
+sequenceDiagram
+  participant UI as Grid
+  participant M as Workbook (model)
+  participant Y as Y.Doc
+  participant E as Engine (Rust/WASM)
+  participant S as Y-Sweet
+  UI->>M: setCellInput("B1", "=SUM(A1:A2)")
+  M->>Y: cells['r1:c2'] = anchored formula (one transaction)
+  Y-->>S: update (binary diff)
+  Y->>M: change event
+  M->>E: setCell(row, col, "SUM(A1:A2)")
+  E->>E: flood dirty set → topological order → evaluate
+  E-->>M: cells whose value changed
+  M-->>UI: repaint visible cells
+  S-->>Y: someone else's update → same path from "change event"
+```
+
+Recalculation is incremental: only cells downstream of the edit run, each once, in dependency order (Kahn's algorithm, no recursion).
+A range is one shared node, so `SUM(A1:A10000)` costs one edge. What cannot be ordered is a cycle and shows `#CYCLE!`.
+
+## Performance: TypeScript engine vs Rust/WebAssembly engine
+
+Both implement `CalcEngine` (in `core`) and pass the same conformance suite plus a 2,600-formula differential test.
+The app uses Rust by default; `?engine=ts` selects TypeScript. Measured through the interface, so the cost of crossing
+into WebAssembly is included (`npm run bench -w @ysheet/engine-wasm`, M-series laptop):
+
+| Workload | TypeScript | Rust/WASM | Speed-up |
+|---|---|---|---|
+| Load 1M formulas + 250k numbers, first recalculation | 6.3 s | 1.7 s | 3.7× |
+| Change 250k inputs under 1M formulas | 3.1 s | 0.98 s | 3.2× |
+| Load 200k numbers + 200k formulas | 1.36 s | 0.88 s | 1.5× |
+| Edit one input under `SUM`/`SUMIF`/`VLOOKUP` over 200k rows | 111 ms | 9 ms | 12× |
+| Edit the head of a 100k-long formula chain | 81 ms | 23 ms | 3.5× |
+| 20k running sums `SUM(A$1:An)`, load + recalculate | 41 s | 4.5 s | 9× |
+| Edit one input in the 1M-formula sheet | 0.1 ms | 0.1 ms | same |
+
+The `.wasm` file is 306 KB. The JS↔WASM boundary is crossed once per batch of edits, never per cell: edits are buffered
+into one binary command buffer, and values are mirrored on the JS side so rendering never calls into WebAssembly.
+
+What is still slow in both: running sums (each `SUM(A$1:An)` re-reads its whole range). The fix is algorithmic —
+decompose a range into a smaller range plus one row, as HyperFormula does — not a faster language.
+
+Next for scale, in order: range decomposition; run the engine in a Web Worker; stop reloading the engine on row/column edits.
+
+Rebuild the engine after changing `crates/engine`: `npm run build -w @ysheet/engine-wasm` (Rust with the
+`wasm32-unknown-unknown` target; no other tools). The built `.wasm` is checked in so JS-only work needs no Rust.
+
+## Known limits
+
+- No dynamic-array spill, charts, conditional formatting or data validation.
+- Pivot tables export to `.xlsx` as their computed values, not as Excel pivot objects.
+- `INDIRECT` / `OFFSET` and structured table references are not implemented.
+- Hidden rows round-trip through files but are not rendered. Merged cells that straddle a freeze line are drawn in one pane only.
+- Rows and columns cannot be dragged to reorder (the reader already tolerates the duplicate ids a move would create).
+- Deleted rows leave tombstones in the Yjs document; very long-lived sheets will want periodic compaction.
+- XLSX output is verified against openpyxl, not against Excel itself.
+
+## Embedding
+
+```tsx
+import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@ysheet/sheets'
+
+const doc = new Y.Doc()
+const provider = createYjsProvider(doc, docId, authEndpoint, { offlineSupport: true }) // @y-sweet/client
+const engine = (await instantiateWasmEngine(fetch(wasmUrl)))()                          // or new Engine()
+const wb = createWorkbook(doc, { engine })
+// once synced:  initBlank(wb)
+<Spreadsheet workbook={wb} features={standardFeatures()} presence={new Presence(wb, provider.awareness)} />
+```

@@ -1,0 +1,58 @@
+import type { ReactNode } from 'react'
+import type { RangePos } from '@ysheet/core'
+import type { Workbook } from '@ysheet/model'
+import type { Selection } from './Grid'
+import type { GridGeometry, PaneView } from './render'
+
+/** What a UI feature can see and do. A fresh one is built for every render. */
+export interface FeatureContext {
+  wb: Workbook
+  sheetId: string
+  selection: Selection
+  /** The selection as a rectangle. */
+  range: RangePos
+  active: { row: number; col: number }
+  readOnly: boolean
+  /** Name used for exported files. */
+  title: string
+  select(selection: Selection): void
+  showSheet(sheetId: string): void
+  focusGrid(): void
+  /** Show (or with null, dismiss) an error banner. */
+  report(message: string | null): void
+}
+
+export interface MenuItem {
+  label: string
+  run(): void
+}
+
+/**
+ * A pluggable piece of the spreadsheet UI. The shell (grid, formula bar,
+ * sheet tabs) knows nothing about any particular feature; it only renders
+ * what the features in its list contribute. Adding, removing or replacing a
+ * feature is editing that list.
+ */
+export interface UiFeature {
+  id: string
+  /** Controls for the toolbar, in list order. */
+  toolbar?(ctx: FeatureContext): ReactNode
+  /** Controls pinned to the right end of the toolbar. */
+  toolbarEnd?(ctx: FeatureContext): ReactNode
+  /** Entries for the grid's right-click menu. */
+  menu?(ctx: FeatureContext): MenuItem[]
+  /** A side panel; the first feature that returns one wins. */
+  panel?(ctx: FeatureContext): ReactNode | null
+  /** Ctrl/Cmd shortcuts (lower-case key). Return true when handled. */
+  shortcut?(key: string, shift: boolean, ctx: FeatureContext): boolean
+  /**
+   * Draw on the grid's canvas: cell markers, data bars, icons. Called once per
+   * visible pane after its cells are painted; draw only inside `view`.
+   */
+  paint?(g: CanvasRenderingContext2D, view: PaneView, ctx: FeatureContext): void
+  /**
+   * Elements floated over the cells and scrolling with them: charts, images,
+   * popovers, in-cell dropdowns. Position them with `geo.rectOf(range)`.
+   */
+  layer?(ctx: FeatureContext, geo: GridGeometry): ReactNode
+}

@@ -1,0 +1,86 @@
+import { colToLetters } from '@ysheet/core'
+import { Clipboard, Merges, View } from '@ysheet/model'
+import type { UiFeature } from '../feature'
+import { cellSelection } from '../Grid'
+
+const plural = (n: number, one: string) => (n === 1 ? one : `${n} ${one}s`)
+
+/** Insert and delete rows and columns, clear contents. */
+export const structureFeature: UiFeature = {
+  id: 'structure',
+  menu({ wb, sheetId, range, selection, readOnly, select }) {
+    if (readOnly) return []
+    const nR = range.r2 - range.r1 + 1
+    const nC = range.c2 - range.c1 + 1
+    return [
+      { label: `Insert ${plural(nR, 'row')} above`, run: () => wb.insertRows(sheetId, range.r1, nR) },
+      { label: `Insert ${plural(nR, 'row')} below`, run: () => wb.insertRows(sheetId, range.r2 + 1, nR) },
+      { label: `Insert ${plural(nC, 'column')} left`, run: () => wb.insertCols(sheetId, range.c1, nC) },
+      { label: `Insert ${plural(nC, 'column')} right`, run: () => wb.insertCols(sheetId, range.c2 + 1, nC) },
+      {
+        label: `Delete ${plural(nR, 'row')}`,
+        run: () => (wb.deleteRows(sheetId, range.r1, nR), select(cellSelection(Math.min(range.r1, wb.rowCount(sheetId) - 1), selection.active.col))),
+      },
+      {
+        label: `Delete ${plural(nC, 'column')}`,
+        run: () => (wb.deleteCols(sheetId, range.c1, nC), select(cellSelection(selection.active.row, Math.min(range.c1, wb.colCount(sheetId) - 1)))),
+      },
+      { label: 'Clear contents', run: () => wb.clearRange(sheetId, range) },
+    ]
+  },
+}
+
+/** Sort the selected rows by the active column; from a single cell, sort the whole table under its header row. */
+export const sortFeature: UiFeature = {
+  id: 'sort',
+  menu({ wb, sheetId, range, selection, readOnly }) {
+    if (readOnly) return []
+    const sort = (ascending: boolean) => {
+      const used = wb.usedRange(sheetId)
+      const single = range.r1 === range.r2 && range.c1 === range.c2
+      const target = single ? { r1: 1, c1: 0, r2: used.rows - 1, c2: used.cols - 1 } : { ...range, r2: Math.min(range.r2, used.rows - 1) }
+      if (target.r2 > target.r1) wb.use(Clipboard).sort(sheetId, target, selection.active.col, ascending)
+    }
+    return [
+      { label: 'Sort A → Z', run: () => sort(true) },
+      { label: 'Sort Z → A', run: () => sort(false) },
+    ]
+  },
+}
+
+export const freezeFeature: UiFeature = {
+  id: 'freeze',
+  menu({ wb, sheetId, range, readOnly }) {
+    if (readOnly) return []
+    const view = wb.use(View)
+    const frozen = view.frozen(sheetId)
+    return [
+      { label: `Freeze up to row ${range.r2 + 1}`, run: () => view.setFrozen(sheetId, range.r2 + 1, frozen.cols) },
+      { label: `Freeze up to column ${colToLetters(range.c2)}`, run: () => view.setFrozen(sheetId, frozen.rows, range.c2 + 1) },
+      ...(frozen.rows || frozen.cols ? [{ label: 'Unfreeze panes', run: () => view.setFrozen(sheetId, 0, 0) }] : []),
+    ]
+  },
+}
+
+export const mergeFeature: UiFeature = {
+  id: 'merge',
+  toolbar({ wb, sheetId, range, readOnly, focusGrid }) {
+    return (
+      <button
+        title="Merge / unmerge cells"
+        aria-label="Merge cells"
+        disabled={readOnly}
+        onClick={() => {
+          const merges = wb.use(Merges)
+          const single = range.r1 === range.r2 && range.c1 === range.c2
+          const touching = merges.list(sheetId).some((m) => m.r1 <= range.r2 && range.r1 <= m.r2 && m.c1 <= range.c2 && range.c1 <= m.c2)
+          if (touching) merges.unmerge(sheetId, range)
+          else if (!single) merges.merge(sheetId, range)
+          focusGrid()
+        }}
+      >
+        ⊞
+      </button>
+    )
+  },
+}

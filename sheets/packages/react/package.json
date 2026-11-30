@@ -1,0 +1,19 @@
+{
+  "name": "@ysheet/react",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ysheet/core": "*",
+    "@ysheet/model": "*"
+  },
+  "peerDependencies": {
+    "react": "^18 || ^19",
+    "react-dom": "^18 || ^19",
+    "yjs": "^13.6.0",
+    "y-protocols": "^1.0.5"
+  }
+}

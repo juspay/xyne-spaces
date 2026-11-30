@@ -1,0 +1,85 @@
+import { StrictMode, useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import * as Y from 'yjs'
+import { Engine } from '@ysheet/engine'
+import { Formatting, Merges, Sizes, View } from '@ysheet/model'
+import { Pivots } from '@ysheet/pivot/model'
+import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@ysheet/sheets'
+import { instantiateWasmEngine, wasmUrl } from '@ysheet/engine-wasm'
+import type { CalcEngine } from '@ysheet/core'
+import { connect, type Connection, type ConnectionState } from './connect'
+
+const COLORS = ['#d93025', '#e37400', '#188038', '#1967d2', '#9334e6', '#c5221f', '#007b83', '#b06000']
+const ANIMALS = ['Otter', 'Heron', 'Lynx', 'Finch', 'Bison', 'Koala', 'Gecko', 'Raven', 'Tapir', 'Wren']
+
+function identity() {
+  const saved = sessionStorage.getItem('ysheet:user')
+  if (saved) return JSON.parse(saved) as { name: string; color: string }
+  const n = Math.floor(Math.random() * 1e6)
+  const user = { name: ANIMALS[n % ANIMALS.length]!, color: COLORS[n % COLORS.length]! }
+  sessionStorage.setItem('ysheet:user', JSON.stringify(user))
+  return user
+}
+
+async function boot() {
+  // The document id lives in the URL, so sharing the link shares the sheet.
+  const url = new URL(location.href)
+  let docId = url.searchParams.get('doc')
+  if (!docId || !/^[A-Za-z0-9_-]{1,100}$/.test(docId)) {
+    docId = Math.random().toString(36).slice(2, 12)
+    url.searchParams.set('doc', docId)
+    history.replaceState(null, '', url)
+  }
+
+  // The Rust/WebAssembly engine is the default. "?engine=ts" forces the TypeScript one, which is
+  // also the fallback if the module cannot be loaded.
+  let engine: CalcEngine = new Engine()
+  let engineName = 'ts'
+  if (url.searchParams.get('engine') !== 'ts') {
+    try {
+      engine = (await instantiateWasmEngine(fetch(wasmUrl)))()
+      engineName = 'wasm'
+    } catch (e) {
+      console.warn('WebAssembly engine unavailable; using the TypeScript engine.', e)
+    }
+  }
+
+  const doc = new Y.Doc()
+  const wb = createWorkbook(doc, { engine })
+  const connection = await connect(doc, docId)
+  initBlank(wb)
+  const features = standardFeatures()
+  const presence = new Presence(wb, connection.awareness)
+  presence.setUser(identity())
+  // For debugging and for the end-to-end tests.
+  Object.assign(window, {
+    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots) },
+  })
+
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Spreadsheet workbook={wb} presence={presence} title={docId} features={features} status={<Status connection={connection} />} />
+    </StrictMode>,
+  )
+}
+
+const LABEL: Record<ConnectionState, [color: string, text: string, hint: string]> = {
+  local: ['#5b6470', 'Local only', 'No server configured. Saved in this browser and shared between its tabs.'],
+  connecting: ['#e37400', 'Connecting…', 'Edits are kept locally and will sync.'],
+  connected: ['#188038', 'Synced', 'Connected to Y-Sweet.'],
+  offline: ['#d93025', 'Offline', 'Edits are saved on this device and will sync when the connection returns.'],
+}
+
+function Status({ connection }: { connection: Connection }) {
+  const [state, setState] = useState(connection.state())
+  useEffect(() => connection.onState(setState), [connection])
+  const [color, text, hint] = LABEL[state]
+  return (
+    <span data-ysheet="status" title={hint} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#5b6470', whiteSpace: 'nowrap' }}>
+      <span style={{ width: 8, height: 8, borderRadius: 4, background: color }} />
+      {text}
+    </span>
+  )
+}
+
+void boot()

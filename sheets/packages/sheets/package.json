@@ -1,0 +1,21 @@
+{
+  "name": "@ysheet/sheets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ysheet/core": "*",
+    "@ysheet/model": "*",
+    "@ysheet/pivot": "*",
+    "@ysheet/react": "*",
+    "@ysheet/xlsx": "*",
+    "@ysheet/notes": "*"
+  },
+  "peerDependencies": {
+    "react": "^18 || ^19",
+    "yjs": "^13.6.0"
+  }
+}

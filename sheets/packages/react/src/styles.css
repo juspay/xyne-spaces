@@ -1,0 +1,304 @@
+.ysheet {
+  --ys-border: #d0d4da;
+  --ys-bar: #f6f7f9;
+  --ys-text: #1f2328;
+  --ys-muted: #5b6470;
+  --ys-accent: #1a73e8;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--ys-text);
+  background: #fff;
+  font: 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+.ysheet *,
+.ysheet *::before {
+  box-sizing: border-box;
+}
+.ys-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--ys-muted);
+}
+
+.ys-toolbar,
+.ys-formula,
+.ys-footer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  background: var(--ys-bar);
+  border-bottom: 1px solid var(--ys-border);
+  flex: none;
+}
+.ys-footer {
+  border-bottom: 0;
+  border-top: 1px solid var(--ys-border);
+  padding: 0 8px 0 0;
+  gap: 10px;
+  min-height: 30px;
+}
+.ys-grow {
+  flex: 1;
+}
+.ys-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--ys-border);
+}
+
+.ysheet button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ys-toolbar button {
+  min-width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+.ysheet button:hover:not(:disabled) {
+  background: #e7eaee;
+}
+.ysheet button[aria-pressed='true'] {
+  background: #dfe9fb;
+  color: var(--ys-accent);
+}
+.ysheet button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ysheet button:focus-visible,
+.ysheet input:focus-visible,
+.ysheet select:focus-visible {
+  outline: 2px solid var(--ys-accent);
+  outline-offset: -1px;
+}
+.ysheet button.ys-text {
+  padding: 0 10px;
+  height: 26px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ys-toolbar select {
+  height: 28px;
+  font: inherit;
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+  background: #fff;
+  max-width: 130px;
+}
+
+.ys-color {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ys-color:hover {
+  background: #e7eaee;
+}
+.ys-color span {
+  font-weight: 700;
+  line-height: 15px;
+  border-bottom: 3px solid;
+}
+.ys-color .ys-swatch {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ys-border);
+  border-radius: 3px;
+}
+.ys-color input {
+  position: absolute;
+  inset: 0;
+  /* A colour input has an intrinsic size; without these it spills over the next button. */
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ys-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  background: #fde8e6;
+  color: #8c1d18;
+  border-bottom: 1px solid #f5c2be;
+}
+
+.ys-formula {
+  gap: 6px;
+}
+.ys-namebox {
+  width: 90px;
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  text-align: center;
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+}
+.ys-fx {
+  color: var(--ys-muted);
+  font-style: italic;
+  padding: 0 2px;
+}
+.ys-formula-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+}
+
+.ys-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ys-grid {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ys-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ys-scroller {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+  touch-action: pan-x pan-y;
+}
+.ys-spacer {
+  pointer-events: none;
+}
+.ys-editor {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 3px 4px 0;
+  font: inherit;
+  line-height: 18px;
+  color: var(--ys-text);
+  background: #fff;
+  border: 2px solid var(--ys-accent);
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.ys-menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 190px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--ys-border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.ys-menu button {
+  text-align: left;
+  padding: 6px 10px;
+}
+
+.ys-tabs {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  min-width: 0;
+}
+.ys-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 14px;
+  height: 30px;
+  white-space: nowrap;
+  color: var(--ys-muted);
+  border-right: 1px solid var(--ys-border);
+  cursor: pointer;
+  user-select: none;
+}
+.ys-tab[aria-selected='true'] {
+  background: #fff;
+  color: var(--ys-accent);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--ys-accent);
+}
+.ysheet .ys-tab-close {
+  padding: 0 4px;
+  line-height: 16px;
+  color: var(--ys-muted);
+}
+.ys-tab-rename {
+  width: 110px;
+  margin: 3px;
+  padding: 0 6px;
+  font: inherit;
+  border: 1px solid var(--ys-accent);
+  border-radius: 4px;
+}
+.ysheet .ys-tab-add {
+  width: 30px;
+  font-size: 16px;
+}
+.ys-summary {
+  color: var(--ys-muted);
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+.ys-peers {
+  display: flex;
+  gap: 4px;
+}
+.ys-peer {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ys-group {
+  display: contents;
+}

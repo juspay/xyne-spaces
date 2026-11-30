@@ -1,0 +1,11 @@
+import './styles.css'
+
+// Shell
+export { Spreadsheet, gridFeatures, type SpreadsheetProps } from './Spreadsheet'
+export { Grid, cellSelection, selectionRange, type GridHandle, type Selection, type EditState } from './Grid'
+// Feature contract and the built-in features
+export type { FeatureContext, MenuItem, UiFeature } from './feature'
+export type { GridGeometry, PaneView } from './render'
+export { formattingFeature } from './features/formatting'
+export { freezeFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
+export { filesFeature } from './features/files'
