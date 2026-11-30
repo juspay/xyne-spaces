@@ -869,8 +869,8 @@ export class CallController {
       stage = 'pending_call_record';
       const callOrigin = conversationId ? CallOrigin.CONVERSATION : CallOrigin.CHANNEL;
       const callWorkspaceId = channel.workspaceId ?? req.user!.workspaceId!;
-      // Pinned now, not at activation: this response hands out the key, so every later joiner
-      // must get the same one.
+      // Pinned now, not at activation: this response hands out the key, and a master key
+      // rotation before the first join must not give later joiners a different one.
       const e2eeState = callEncryptionService.stateAtActivation(
         callEncryptionService.stateForNewCall({ callType: callType as CallType }),
       );
