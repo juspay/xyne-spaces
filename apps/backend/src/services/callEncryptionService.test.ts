@@ -11,7 +11,7 @@ const livekit = {
 const generateKey = jest.fn();
 const transformResponse = jest.fn();
 
-const callRecording = { templateUrl: '' };
+const callRecording = { templateUrl: '', segmentEncryption: false };
 
 jest.mock('@/config/env', () => ({ config: { livekit, callRecording } }));
 jest.mock('@/utils/logger', () => ({
@@ -77,11 +77,14 @@ describe('callEncryptionService key ring', () => {
       // Older recorders publish plaintext: they keep unencrypted recordings.
       expect(headless(false)).toBeUndefined();
       expect(headless()).toBeUndefined();
-      // A key held only by the encryption service never reaches the recording template.
+      // A key held by the encryption service reaches the template only through the Xyne egress.
       livekit.e2eeKeySource = 'encryption-service';
       expect(headless(true)).toBeUndefined();
+      callRecording.segmentEncryption = true;
+      expect(headless(true)).toEqual({ enabled: true });
     } finally {
       callRecording.templateUrl = '';
+      callRecording.segmentEncryption = false;
       livekit.e2eeKeySource = 'derived';
     }
   });
@@ -131,6 +134,35 @@ describe('callEncryptionService with keys from the encryption service', () => {
     livekit.e2eeKeySource = 'encryption-service';
     generateKey.mockResolvedValue({ wrappedKey: 'ENC:v1|dek-1|wrapped' });
     transformResponse.mockResolvedValue({ body: { encryptedKey: 'ENC:v1|tk-1|abc' } });
+  });
+
+  it("encrypts the recording egress's key to its pinned recording key, naming only the version", async () => {
+    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
+    await expect(callEncryptionService.recordingClientCallKey(serviceKeyed, 4)).resolves.toBe('ENC:v1|tk-1|abc');
+    expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'recording', version: 4 } });
+    // A key the backend derives (or no encryption) never goes through the service.
+    await expect(callEncryptionService.recordingClientCallKey(row('ACTIVE', { enabled: true, keyVersion: 1 }), 4)).resolves.toBeNull();
+    await expect(callEncryptionService.recordingClientCallKey(row('ACTIVE'), 4)).resolves.toBeNull();
+    transformResponse.mockResolvedValueOnce({ body: { encryptedKey: 'ENC:v1|dek-1|wrapped' } });
+    await expect(callEncryptionService.recordingClientCallKey(serviceKeyed, 4)).rejects.toThrow(/re-encrypted/);
+  });
+
+  it('records a service-keyed call only with the template and the Xyne egress', () => {
+    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
+    const derived = row('ACTIVE', { enabled: true, keyVersion: 1 });
+    try {
+      expect(callEncryptionService.canRecordCall(row('ACTIVE'))).toBe(true);
+      expect(callEncryptionService.canRecordCall(derived)).toBe(false);
+      callRecording.templateUrl = 'https://dashboard.example/recording/template.html';
+      expect(callEncryptionService.canRecordCall(derived)).toBe(true);
+      expect(callEncryptionService.canRecordCall(serviceKeyed)).toBe(false);
+      callRecording.segmentEncryption = true;
+      expect(callEncryptionService.canRecordCall(serviceKeyed)).toBe(true);
+    } finally {
+      callRecording.templateUrl = '';
+      callRecording.segmentEncryption = false;
+    }
   });
 
   it('pins the service version at activation and on a first join', async () => {

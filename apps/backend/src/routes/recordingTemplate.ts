@@ -9,6 +9,8 @@ const router = Router();
  * itself with the LiveKit recorder token egress hands the page, verified in the controller.
  */
 router.post('/call-key', express.json({ limit: '16kb' }), recordingTemplateController.callKey);
+// The Xyne egress fork asks for the key of a call keyed by the encryption service, for the template.
+router.post('/egress-call-key', express.json({ limit: '16kb' }), recordingTemplateController.egressCallKey);
 // The Xyne egress fork asks whether to encrypt an egress's uploads, and with which key.
 router.post('/egress-storage-key', express.json({ limit: '16kb' }), recordingTemplateController.egressStorageKey);
 

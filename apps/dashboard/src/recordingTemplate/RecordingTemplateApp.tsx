@@ -46,9 +46,34 @@ async function fetchCallKey(
   return data;
 }
 
+declare global {
+  interface Window {
+    /**
+     * Set by the Xyne egress before this page's scripts run, for a call keyed by the encryption
+     * service: the `{"callId","key"}` the service encrypted to egress's pinned recording key,
+     * opened by egress. The backend never holds that key, so it can't answer call-key for it.
+     */
+    __xyneRecordingCall?: { roomName: string; encryptedKey: string };
+  }
+}
+
+/**
+ * The call key: handed over by egress for a call keyed by the encryption service, otherwise
+ * from the backend (a key it derives). openCallKey still checks a handed-over key is this call's.
+ */
+async function callKey(
+  token: string,
+): Promise<{ roomName: string; credentials: CallEncryptionCredentials }> {
+  const handed = window.__xyneRecordingCall;
+  if (handed) {
+    return { roomName: handed.roomName, credentials: { encryptedKey: handed.encryptedKey } };
+  }
+  return fetchCallKey(token);
+}
+
 /** Join the call with its key, so every track egress records is decrypted. */
 async function joinEncrypted(params: EgressParams): Promise<Room> {
-  const { roomName, credentials } = await fetchCallKey(params.token);
+  const { roomName, credentials } = await callKey(params.token);
   const encryption = createRoomEncryptionOptions();
   // Egress records at one fixed size: take every track at full quality.
   const room = new Room({ adaptiveStream: false, dynacast: false, encryption });

@@ -15,6 +15,13 @@ const egressKeyBodySchema = z.object({
   keyVersion: z.number().int().positive(),
 });
 
+const egressCallKeyBodySchema = z.object({
+  /** A LiveKit token the egress signed itself: recorder grant, its room. */
+  token: z.string().min(1).max(8192),
+  /** Version of the egress's pinned key in the encryption service (PROXY_RECORDING_CLIENT_KEYS). */
+  keyVersion: z.number().int().positive(),
+});
+
 const callKeyBodySchema = z.object({
   /** The access token LiveKit egress gives the template page (its `token` query parameter). */
   token: z.string().min(1).max(8192),
@@ -75,6 +82,58 @@ export class RecordingTemplateController {
       res.json({ success: true, roomName: room, credentials: { key } });
     } catch (error) {
       logger.error(`[RecordingTemplate] call_key_failed | room=${room}`, error);
+      res.status(500).json({ success: false, error: 'Failed to load the call key' });
+    }
+  };
+
+  /**
+   * POST /api/recording-template/egress-call-key
+   * Asked by the Xyne egress fork before it opens the recording template: the key of a call
+   * keyed by the encryption service, which the backend never holds. As for the transcription
+   * agent, the service re-encrypts it to the egress's pinned `recording` key and this route only
+   * relays it; egress opens it and hands it to the template. Any other call answers
+   * `{encrypted:false}` (a key the backend derives the template fetches from call-key itself).
+   */
+  egressCallKey = async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'no-store');
+    const parsed = egressCallKeyBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: 'token and keyVersion are required' });
+      return;
+    }
+
+    let room: string;
+    try {
+      const claims = await this.verifier.verify(parsed.data.token);
+      if (claims.video?.recorder !== true || !claims.video.room) throw new Error('not a recorder token');
+      room = claims.video.room;
+    } catch (error) {
+      logger.warn(
+        `[RecordingTemplate] egress_call_key_refused | reason=invalid_token, error=${(error as Error).message}`
+      );
+      res.status(403).json({ success: false, error: 'Not a recorder of this call' });
+      return;
+    }
+
+    try {
+      const call = await repositories.calls.findByExternalId(room);
+      if (!call || !callEncryptionService.isServiceKeyed(call)) {
+        res.json({ encrypted: false });
+        return;
+      }
+      const recording = await repositories.callRecordings.findActiveByCallId(call.id);
+      if (!recording) {
+        logger.warn(`[RecordingTemplate] egress_call_key_refused | room=${room}, reason=not_recording`);
+        res.status(404).json({ success: false, error: 'No encrypted recording in progress for this call' });
+        return;
+      }
+      const encryptedKey = await callEncryptionService.recordingClientCallKey(call, parsed.data.keyVersion);
+      logger.info(
+        `[RecordingTemplate] call_key_released | room=${room}, recording=${recording.id}, source=service`
+      );
+      res.json({ encrypted: true, encryptedKey });
+    } catch (error) {
+      logger.error(`[RecordingTemplate] egress_call_key_failed | room=${room}`, error);
       res.status(500).json({ success: false, error: 'Failed to load the call key' });
     }
   };
