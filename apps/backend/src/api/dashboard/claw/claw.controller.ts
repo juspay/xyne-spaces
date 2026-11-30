@@ -1,4 +1,4 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
+import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -19,6 +19,7 @@ import { executeQueryPlan } from '@/services/dynamicDashboard/queryEngine';
 import { tableKey } from '@/services/dynamicDashboard/tableKeys';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
+import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Dashboard-ai Claw tools (/dashboard/claw/...) ──────────────────────────────
 // Each MCP tool on the xyne-dashboard server calls one of these routes; the answer's `text` is
@@ -197,7 +198,7 @@ export const getTableSchema = controller(api.dashboard.claw.getTableSchema, { in
 
 /**
  * An emit tool: validates the tool call (and any query plan against the live source), then
- * applies it. Also the untyped drill-result route's (controllers/dashboardClawController).
+ * applies it.
  */
 export async function runEmitTool(
   tool: EmitTool,
@@ -339,7 +340,41 @@ export const removeComponent = controller(api.dashboard.claw.removeComponent, { 
   runEmitTool('remove_component', clawContext(user), body),
 );
 
-/** POST /dashboard/claw/set-meta */
-export const setMeta = controller(api.dashboard.claw.setMeta, { invalidRequest }, async ({ body, user }) =>
-  runEmitTool('set_dashboard_meta', clawContext(user), body),
+/** POST /dashboard/claw/drill-result: validated only, not saved (the client renders it from the args). */
+export const dashboardDrillResult = controller(api.dashboard.claw.drillResult, { invalidRequest }, async ({ body, user }) =>
+  runEmitTool('drill_result', clawContext(user), body),
+);
+
+/**
+ * The description as it is stored, opened at the write boundary (unwrapForWrite,
+ * dashboards.description): workspace-DEK ciphertext when claw's call came through the transit
+ * proxy, else plaintext.
+ */
+function storedDescription(description: UnreadableString): string {
+  return (unwrapForWrite('dashboards', { description }) as { description: string }).description;
+}
+
+/**
+ * POST /dashboard/claw/set-meta: the title in `args`, the description top level and encrypted.
+ * A description in `args` is refused, so it never arrives in plaintext past the transit proxy.
+ */
+export const setMeta = controller(
+  api.dashboard.claw.setMeta,
+  {
+    invalidRequest,
+    // The description is stored under the caller's workspace DEK.
+    encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId },
+  },
+  async ({ body, user }) => {
+    const ctx = clawContext(user);
+    if ('description' in body.args) {
+      throw dashboardClawRefusal(400, 'Invalid request: args.description: send description at the top level, not in args');
+    }
+    const description = body.description === undefined ? undefined : storedDescription(body.description);
+    return runEmitTool('set_dashboard_meta', ctx, {
+      dataSourceId: body.dataSourceId,
+      draftId: body.draftId,
+      args: { ...body.args, ...(description !== undefined ? { description } : {}) },
+    });
+  },
 );

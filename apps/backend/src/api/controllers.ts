@@ -125,7 +125,12 @@ export const email = new EmailController();
 export const testAuthController = new TestAuthController();
 
 export const testFixturesController = new TestFixturesController();
-export { addComponent, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
+export { addComponent, dashboardDrillResult, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
 export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.controller';
-export { clawAttachmentsFromConversation, clawBoardFields } from '@/api/tickets/claw/claw.controller';
-export { clawQueryIntent } from '@/api/vespa-search/claw/claw.controller';
+export { clawAttachmentsFromConversation, clawBoardFields, clawUpdateTicket } from '@/api/tickets/claw/claw.controller';
+export { clawQueryIntent, clawSearch } from '@/api/vespa-search/claw/claw.controller';
+export { clawReply } from '@/api/conversations/claw/claw.controller';
+export { runClawQuery } from '@/api/query/claw/claw.controller';
+export { clawMemorySearch } from '@/api/memory/claw/claw.controller';
+export { clawCreateCanvas } from '@/api/canvas/claw/claw.controller';
+export { clawCallTranscript } from '@/api/calls/claw/claw.controller';

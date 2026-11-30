@@ -189,6 +189,24 @@ const parseJsonObject = <T extends Record<string, unknown>>(value: unknown): T |
 
 // Export search handler function
 export const searchHandler = async (req: Request, res: Response): Promise<void> => {
+  const { status, body } = await searchVespa({
+    query: req.query as Record<string, any>,
+    user: (req as any).user,
+    userAgent: req.get('User-Agent') || '',
+  });
+  res.status(status).json(body);
+};
+
+/**
+ * The search itself, from the checked query (GET /vespaSearch, the SDK's GET /search through
+ * searchHandler, and the typed GET /vespaSearch/claw). The answer is returned, never written:
+ * refusals as their status and body.
+ */
+export async function searchVespa(input: {
+  query: Record<string, any>;
+  user: { id?: string; email?: string; workspaceId?: string } | undefined;
+  userAgent: string;
+}): Promise<{ status: number; body: any }> {
   try {
     const {
       q,
@@ -259,23 +277,21 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
       orderBy,             // 'newest' | 'oldest' | 'relevance' — Vespa ORDER BY timestamp
       view,                // xyne-apps view: 'installed' | 'org' | 'marketplace'
       // Note: subApp was moved up to be with other frontend filters
-    } = req.query;
+    } = input.query;
 
     // Joi validateQuery (convert: true) coerces includeDebugInfo to a boolean,
     // so normalize before comparing
     const wantDebugInfo = String(includeDebugInfo) === 'true';
     const wantExcludeArchived = String(excludeArchived) === 'true';
 
-    const userId = (req as any).user?.id;
-    const userEmail = (req as any).user?.email;
-    const workspaceId = (req as any).user?.workspaceId;
+    const userId = input.user?.id;
+    const userEmail = input.user?.email;
+    const workspaceId = input.user?.workspaceId;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      return { status: 401, body: { success: false, error: 'Unauthorized' } };
     }
     if (!workspaceId) {
-      res.status(403).json({ success: false, error: 'Forbidden: workspace context required' });
-      return;
+      return { status: 403, body: { success: false, error: 'Forbidden: workspace context required' } };
     }
 
     // ── Chunk-level KB drill-in (additive, opt-in) ─────────────────────────
@@ -299,11 +315,10 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
       const fileIdsCsv = toCommaSeparatedValues(fileId);
       const targetDocId = Array.isArray(fileIdsCsv) ? fileIdsCsv[0] : undefined;
       if (!targetDocId) {
-        res.status(400).json({
+        return { status: 400, body: {
           success: false,
           error: 'includeChunkLevel=true requires a fileId (Vespa docId)',
-        });
-        return;
+        } };
       }
       const wantQuery = typeof q === 'string' && q.trim().length > 0;
       const limitParsed = Math.min(
@@ -359,8 +374,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
             }
           }
           if (!allowed) {
-            res.status(403).json({ success: false, error: 'Forbidden' });
-            return;
+            return { status: 403, body: { success: false, error: 'Forbidden' } };
           }
           const rawChunks: unknown =
             (Array.isArray(fields.chunks) && fields.chunks) ||
@@ -376,7 +390,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
           });
           const total = allChunks.length;
           if (total === 0) {
-            res.json({
+            return { status: 200, body: {
               success: true,
               data: {
                 mode: 'chunks',
@@ -389,15 +403,13 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
                 has_more: false,
                 chunks: [],
               },
-            });
-            return;
+            } };
           }
           if (startIdx >= total) {
-            res.status(400).json({
+            return { status: 400, body: {
               success: false,
               error: `startChunkIndex ${startIdx} is past the end of the document (total chunks: ${total}).`,
-            });
-            return;
+            } };
           }
           const end = Math.min(startIdx + limitParsed, total);
           const slice = allChunks.slice(startIdx, end);
@@ -420,7 +432,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
               ...(meta?.block_labels ? { block_labels: meta.block_labels } : {}),
             };
           });
-          res.json({
+          return { status: 200, body: {
             success: true,
             data: {
               mode: 'chunks',
@@ -433,8 +445,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
               has_more: end < total,
               chunks,
             },
-          });
-          return;
+          } };
         }
 
         // With-query: semantic search scoped to one docId. Reuse the existing
@@ -572,7 +583,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
           }
         }
 
-        res.json({
+        return { status: 200, body: {
           success: true,
           data: {
             mode: 'within-doc',
@@ -585,22 +596,19 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
               ? { debug: { payloads: (searchOpts as any).__debug } }
               : {}),
           },
-        });
-        return;
+        } };
       } catch (err: any) {
         logger.error(`includeChunkLevel error for fileId=${targetDocId}:`, err);
-        res.status(500).json({
+        return { status: 500, body: {
           success: false,
           error: err?.message ?? 'chunk-level fetch failed',
-        });
-        return;
+        } };
       }
     }
 
     // Allow empty query if filterOnly is true
     if (!q && filterOnly !== 'true') {
-      res.status(400).json({ success: false, error: 'Query parameter "q" is required' });
-      return;
+      return { status: 400, body: { success: false, error: 'Query parameter "q" is required' } };
     }
 
     // xyne-apps catalog search — dedicated `app` schema. No per-user ACL (route is
@@ -627,8 +635,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
         limit: limit ? Number(limit) : 50,
         offset: offset ? Number(offset) : 0,
       });
-      res.json({ success: true, results, total });
-      return;
+      return { status: 200, body: { success: true, results, total } };
     }
 
     // Ticket tags search — uses Vespa grouping to get distinct tag values.
@@ -645,14 +652,13 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
           limit: limit ? Number(limit) : 100,
         },
       );
-      res.json({
+      return { status: 200, body: {
         success: true,
         data: {
           tags: tagResults,
           total,
         },
-      });
-      return;
+      } };
     }
 
     // Partial match on one gram field (e.g. ticket titles for the link pickers): just the matching doc ids.
@@ -676,8 +682,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
         },
         limit: limit ? Number(limit) : 20,
       });
-      res.json({ success: true, data: { ids } });
-      return;
+      return { status: 200, body: { success: true, data: { ids } } };
     }
 
     const isFilterOnlyDynamicFieldSearch =
@@ -721,7 +726,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
     // Network Conditions override for testing Cmd+K rank profiles.
     // `unified` selects the named unified profile; the legacy `search<N>`
     // convention selects default_native_<N>, with search50 as personalized.
-    const userAgent = req.get('User-Agent') || '';
+    const userAgent = input.userAgent;
     const isUnifiedProfile = userAgent.trim().toLowerCase() === RankProfile.unifiedRank;
     const numericProfileToken = userAgent.includes('search')
       ? userAgent.match(/(\d+)$/)?.[1]
@@ -1081,7 +1086,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
         })
       );
 
-      res.json({
+      return { status: 200, body: {
         success: true,
         data: {
           grouped: true,
@@ -1091,7 +1096,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
           limit: effectiveLimit,
           ...(wantDebugInfo ? { debug: { payloads: capturedDebug } } : {}),
         }
-      });
+      } };
     } else {
       // Return flat results (backward compatible)
       // flat results will have matchFeatures returned by vespa.
@@ -1103,7 +1108,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
         wantExcludeArchived,
       );
 
-      res.json({
+      return { status: 200, body: {
         success: true,
         data: {
           grouped: false,
@@ -1113,20 +1118,19 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
           limit: effectiveLimit,
           ...(wantDebugInfo ? { debug: { payloads: capturedDebug } } : {}),
         }
-      });
+      } };
     }
   } catch (error: any) {
     if (error instanceof ValidationError) {
-      res.status(400).json({ success: false, error: error.message });
-      return;
+      return { status: 400, body: { success: false, error: error.message } };
     }
     logger.error('Search error:', error);
-    res.status(500).json({
+    return { status: 500, body: {
       success: false,
       error: error.message || 'Internal server error'
-    });
+    } };
   }
-};
+}
 
 // Export vespa service and client for other uses
 export { vespaService };

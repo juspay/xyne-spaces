@@ -86,7 +86,6 @@ import ysweetRoutes, { ysweetStorageKeyRouter, ysweetValidateRouter } from '@/ro
 import canvasRoutes from '@/routes/canvas';
 import internalCanvasRoutes from '@/routes/internalCanvas';
 import { dashboardRouter } from '@/routes/dashboard';
-import pythonQueryRoutes from '@/routes/pythonQuery';
 import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
 import emailRoutes from '@/routes/email';
 // Disabled (LLM)
@@ -279,8 +278,6 @@ export class App {
     this.app.use('/api/automation-webhooks', webhookLimiter, automationWebhookRoutes);
 
 
-    // Claw MCP route (user + app auth)
-    this.app.use('/api/query/claw', authenticateUserOrApp, pythonQueryRoutes);
 
     // Commit analysis routes (auth and ACL required)
 

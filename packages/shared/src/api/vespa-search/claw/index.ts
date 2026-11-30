@@ -2,11 +2,24 @@ import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
 // ── cmd+K search for the Claw MCP (/vespaSearch/claw) ──
-// Only the intent classifier is moved: search itself carries content (gateway) and /schema
-// answers text/plain, which a typed route cannot send.
+// /schema is not moved: it answers text/plain, which a typed route cannot send.
 
 /** `/vespaSearch/claw`. Key order is the mount order. */
 export const claw = route('/claw', {
+  /**
+   * The search (searchVespa, shared with the dashboard's GET /vespaSearch and the SDK's GET /search).
+   * The query is checked by the backend (the Joi vespaSearchQuerySchema, then the filter checks).
+   * The answer has several shapes (flat or grouped hits, a document's chunks, hits within a
+   * document, apps, ticket tags), so it is open past `success`. Hits carry stored-encrypted
+   * content under their own names (`context`, `title`, `snippet`, chunk `text`): through the
+   * transit proxy those are sealed and the answer re-encrypted for it.
+   */
+  search: {
+    method: 'GET',
+    path: '',
+    query: z.record(z.string(), z.unknown()),
+    response: z.looseObject({ success: z.literal(true) }),
+  },
   intent: {
     method: 'GET',
     path: '/intent',

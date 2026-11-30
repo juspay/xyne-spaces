@@ -1,8 +1,12 @@
 import { api } from '@xyne/shared';
 import type { z } from 'zod';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type SealPath } from '@/framework/api';
+import { checkSearchFilters } from '@/middleware/validation';
+import { AppError } from '@/middleware/errorHandler';
 import { cacContextOf } from '@/services/cacConfigService';
 import { classifyQueryIntent } from '@/services/queryIntent';
+import { searchVespa } from '@/services/vespaSearch';
+import { vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
 
 // ─── cmd+K search for the Claw MCP (/vespaSearch/claw/...) ──────────────────────
 
@@ -27,4 +31,53 @@ export const clawQueryIntent = controller(api.vespaSearch.claw.intent, { invalid
     cac: cacContextOf(user, headers),
   });
   return { success: true as const, data: intent };
+});
+
+/** An AppError (or any refusal the old middlewares passed to next()), answered in errorHandler's shape. */
+function appErrorAnswer(error: AppError): ContractError {
+  return new ContractError(error.statusCode, { success: false, error: error.message, timestamp: new Date().toISOString() });
+}
+
+/** The hit fields that carry stored-encrypted content (message, ticket, canvas, file text) under their own names. */
+const hitText = (prefix: readonly string[]): SealPath[] => [
+  [...prefix, 'title'],
+  [...prefix, 'subtitle'],
+  [...prefix, 'context'],
+  [...prefix, 'chunks', '[]', 'text'],
+];
+
+/** Every place an answer of the search can hold hit text: flat, grouped, apps, a document's chunks, hits within it. */
+const SEARCH_SEAL: SealPath[] = [
+  ...hitText(['data', 'results', '[]']),
+  ...hitText(['data', 'groups', '[]', 'results', '[]']),
+  ...hitText(['results', '[]']),
+  ['data', 'title'],
+  ['data', 'chunks', '[]', 'text'],
+  ['data', 'hits', '[]', 'snippet'],
+];
+
+/**
+ * GET /vespaSearch/claw: the search, with the same checks in the same order as the dashboard's
+ * GET /vespaSearch (the Joi query schema, the filter checks, then searchVespa). Through the
+ * transit proxy the hit text is sealed and the answer re-encrypted for it.
+ */
+export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswer: { seal: SEARCH_SEAL } }, async ({ query, user, headers }) => {
+  const { error, value } = vespaSearchQuerySchema.validate(query, { stripUnknown: true, convert: true });
+  if (error) {
+    throw appErrorAnswer(new AppError(`Query validation error: ${error.details.map((detail) => detail.message).join(', ')}`, 400));
+  }
+  const filters = await checkSearchFilters(value);
+  if (filters.kind === 'answer') return filters.body as { success: true };
+  if (filters.kind === 'error') {
+    if (filters.error instanceof AppError) throw appErrorAnswer(filters.error);
+    throw filters.error;
+  }
+  const userAgent = headers['user-agent'];
+  const { status, body } = await searchVespa({
+    query: value,
+    user,
+    userAgent: (Array.isArray(userAgent) ? userAgent[0] : userAgent) ?? '',
+  });
+  if (status >= 400) throw new ContractError(status, body);
+  return body as { success: true };
 });

@@ -2081,44 +2081,12 @@ export class CallController {
     }
 
     try {
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (!call) {
-        logger.warn(`[${callId}] download_transcript_call_not_found | user_id=${userId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
+      const loaded = await this.loadTranscript(userId, callId);
+      if (!loaded.ok) {
+        res.status(loaded.status).json(loaded.body);
         return;
       }
-
-      if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
-        res.status(403).json({ success: false, error: 'You do not have access to this call' });
-        return;
-      }
-
-      if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      logger.info(`[${callId}] download_transcript_call_found | call_status=${call.status}, created_by=${call.createdByUserId}`);
-
-      const transcriptPath = call.transcript;
-
-      if (!transcriptPath || typeof transcriptPath !== 'string') {
-        logger.warn(`[${callId}] download_transcript_invalid_path | path=${transcriptPath}`);
-        res.status(404).json({ success: false, error: 'Transcript not available for this call' });
-        return;
-      }
-
-      const normalizedPath = normalizeStoragePath(transcriptPath);
-      const transcriptBuffer = await transcriptService.downloadFormattedTranscript(callId, normalizedPath);
-
-      if (!transcriptBuffer) {
-        logger.warn(`[${callId}] download_transcript_not_available | path=${normalizedPath}`);
-        res.status(404).json({ success: false, error: 'Transcript not available for this call' });
-        return;
-      }
-
-      logger.info(`[${callId}] download_transcript_buffer_received | buffer_size=${transcriptBuffer.length} bytes`);
+      const transcriptBuffer = loaded.buffer;
 
       const fileName = `call_transcript_${callId}_${new Date().toISOString().split('T')[0]}.txt`;
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -2135,6 +2103,52 @@ export class CallController {
       res.status(500).json({ success: false, error: 'Failed to download transcript' });
     }
   };
+
+  /**
+   * A call's formatted transcript for a user who may read it (GET /calls/:callId/download-transcript,
+   * as a text file, and the typed GET /calls/claw/:callId/download-transcript, as JSON). Refusals
+   * are returned with their status and body.
+   */
+  async loadTranscript(
+    userId: string,
+    callId: string,
+  ): Promise<{ ok: true; buffer: Buffer } | { ok: false; status: number; body: { success: false; error: string } }> {
+    const call = await repositories.calls.findByExternalId(callId);
+
+    if (!call) {
+      logger.warn(`[${callId}] download_transcript_call_not_found | user_id=${userId}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Call not found' } };
+    }
+
+    if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
+      return { ok: false, status: 403, body: { success: false, error: 'You do not have access to this call' } };
+    }
+
+    if (!(await this.assertCanViewCallRecordings(callId, userId))) {
+      return { ok: false, status: 403, body: { success: false, error: 'Access denied' } };
+    }
+
+    logger.info(`[${callId}] download_transcript_call_found | call_status=${call.status}, created_by=${call.createdByUserId}`);
+
+    const transcriptPath = call.transcript;
+
+    if (!transcriptPath || typeof transcriptPath !== 'string') {
+      logger.warn(`[${callId}] download_transcript_invalid_path | path=${transcriptPath}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Transcript not available for this call' } };
+    }
+
+    const normalizedPath = normalizeStoragePath(transcriptPath);
+    const transcriptBuffer = await transcriptService.downloadFormattedTranscript(callId, normalizedPath);
+
+    if (!transcriptBuffer) {
+      logger.warn(`[${callId}] download_transcript_not_available | path=${normalizedPath}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Transcript not available for this call' } };
+    }
+
+    logger.info(`[${callId}] download_transcript_buffer_received | buffer_size=${transcriptBuffer.length} bytes`);
+
+    return { ok: true, buffer: transcriptBuffer };
+  }
 
   // POST /api/calls/:callId/translate-transcript — only ever the main transcript.
   // 'original' returns it as-is, synchronously (no LLM). Any other language is async:

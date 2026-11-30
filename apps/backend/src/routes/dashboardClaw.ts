@@ -6,5 +6,4 @@ import { dashboardClawController as ctrl } from '@/controllers/dashboardClawCont
 // authenticateUserOrApp in app.ts. The other tools are typed routes
 // (api.dashboard.claw).
 export const dashboardClawRouter = Router()
-  .post('/run-query', ctrl.runQuery)
-  .post('/drill-result', ctrl.drillResult);
+  .post('/run-query', ctrl.runQuery);

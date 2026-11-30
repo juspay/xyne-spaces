@@ -1,9 +1,10 @@
 import { route } from '../../../enc-contracts/api-route.js';
+import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 
 // ── Dashboard-ai Claw tools (/dashboard/claw): schema reads and dashboard writes ──
-// Called by the xyne-dashboard MCP server; `text` is what the model reads. run-query and
-// drill-result are not moved.
+// Called by the xyne-dashboard MCP server; `text` is what the model reads. run-query is not
+// moved (it answers rows: content).
 
 const dataSourceId = z.string().min(1);
 
@@ -34,5 +35,25 @@ export const claw = route('/claw', {
   addComponent: { method: 'POST', path: '/add-component', body: emitBody, response: emitAnswer },
   updateComponent: { method: 'POST', path: '/update-component', body: emitBody, response: emitAnswer },
   removeComponent: { method: 'POST', path: '/remove-component', body: emitBody, response: emitAnswer },
-  setMeta: { method: 'POST', path: '/set-meta', body: emitBody, response: emitAnswer },
+  /** Validated only, never saved: the client renders the drill result from the tool call's args. */
+  drillResult: { method: 'POST', path: '/drill-result', body: emitBody, response: emitAnswer },
+  /**
+   * The dashboard's title (in `args`) and description. `description` is top level and encrypted
+   * (stored in dashboards.description, encrypted at rest; the dashboard UI's dashboard.upsert
+   * sends it encrypted too): the transit proxy encrypts top-level strings only, so it cannot
+   * stay in `args`. `focusedComponentId` is listed so the proxy leaves it plain.
+   */
+  setMeta: {
+    method: 'POST',
+    path: '/set-meta',
+    body: z.object({
+      dataSourceId,
+      draftId: z.string().min(1),
+      focusedComponentId: z.string().nullable().optional(),
+      args: z.record(z.string(), z.unknown()),
+      description: unreadableString().optional(),
+    }),
+    sourceToDerived: { description: {} },
+    response: emitAnswer,
+  },
 });

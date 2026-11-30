@@ -133,13 +133,18 @@ function readTool(
   };
 }
 
-/** Emit tool: wraps the model's args into { dataSourceId, draftId, focusedComponentId, args }. */
+/**
+ * Emit tool: wraps the model's args into { dataSourceId, draftId, focusedComponentId, args }.
+ * `topLevel` args are sent beside `args` instead of in it: the fields Spaces stores encrypted,
+ * which the transit proxy can encrypt only at the top level of the body (set-meta's description).
+ */
 function emitTool(
   name: string,
   description: string,
   route: string,
   argProps: Record<string, unknown>,
   required?: string[],
+  topLevel: readonly string[] = [],
 ): ToolDef {
   return {
     name,
@@ -151,10 +156,17 @@ function emitTool(
     },
     async handler(params) {
       const { dataSourceId, draftId, focusedComponentId, ...args } = params;
+      const lifted: Record<string, unknown> = {};
+      for (const field of topLevel) {
+        if (field in args) {
+          lifted[field] = args[field];
+          delete args[field];
+        }
+      }
       try {
         const data = (await spacesFetch(route, {
           method: "POST",
-          body: JSON.stringify({ dataSourceId, draftId, focusedComponentId, args }),
+          body: JSON.stringify({ dataSourceId, draftId, focusedComponentId, args, ...lifted }),
         })) as { text?: string; id?: string };
         return ok(data.text ?? `Applied ${name}.`);
       } catch (e) {
@@ -201,6 +213,9 @@ export const tools: ToolDef[] = [
       title: { type: "string", minLength: 1 },
       description: { type: "string" },
     },
+    undefined,
+    // Stored encrypted (dashboards.description): sent top level, where the transit proxy encrypts it.
+    ["description"],
   ),
   emitTool(
     "add_component",

@@ -4,27 +4,19 @@ import {
   clawContext,
   formatIssues,
   requireDataSource,
-  runEmitTool,
 } from '@/api/dashboard/claw/claw.controller';
 import { ContractError } from '@/framework/api';
 import { executeQueryPlan } from '@/services/dynamicDashboard/queryEngine';
 
-// Tool endpoints for the dashboard-ai Claw agent that are not on the typed
-// framework yet: run-query answers rows (encrypted content), and drill-result
-// moves with it. The schema reads and the other emit tools are typed routes
-// (api/dashboard/claw/claw.controller.ts), whose helpers these use.
+// The tool endpoint for the dashboard-ai Claw agent that is not on the typed
+// framework yet: run-query answers rows (encrypted content). The other tools
+// are typed routes (api/dashboard/claw/claw.controller.ts), whose helpers this uses.
 
 const MAX_EXPLORATION_ROWS = 50;
 
 const runQueryBody = z.object({
   dataSourceId: z.string().min(1),
   queryPlan: z.record(z.string(), z.unknown()),
-});
-
-const emitBody = z.object({
-  dataSourceId: z.string().min(1),
-  draftId: z.string().min(1),
-  args: z.record(z.string(), z.unknown()),
 });
 
 /** A refusal (ContractError) answered as the typed routes answer it; anything else rethrown. */
@@ -71,19 +63,6 @@ export class DashboardClawController {
     }
   };
 
-  drillResult = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const ctx = clawContext(req.user);
-      const parsed = emitBody.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ text: `Invalid request: ${formatIssues(parsed.error.issues)}` });
-        return;
-      }
-      res.json(await runEmitTool('drill_result', ctx, parsed.data));
-    } catch (error) {
-      answerRefusal(res, error);
-    }
-  };
 }
 
 export const dashboardClawController = new DashboardClawController();

@@ -32,7 +32,7 @@ import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import {
   interact,
   search,
-  spacesFetchText,
+  spacesFetch,
   type SpacesAuthContext,
 } from "../mcp/servers/xyne-spaces-client.js";
 import { loadEffectiveCredentials } from "../lib/credentials-loader.js";
@@ -423,11 +423,13 @@ async function fetchTranscriptText(
   userId: string,
 ): Promise<string> {
   try {
-    const text = await spacesFetchText(
+    // JSON `{ transcript }`, which the transit proxy can open (see xyne-spaces-tools.ts).
+    const { transcript } = (await spacesFetch(
       `/api/calls/claw/${encodeURIComponent(externalId)}/download-transcript`,
+      undefined,
       auth,
-    );
-    return text.trim();
+    )) as { transcript: string };
+    return transcript.trim();
   } catch (err) {
     const msg = errMsg(err);
     // 403/404 are ordinary — not shared with this user, or not transcribed yet.

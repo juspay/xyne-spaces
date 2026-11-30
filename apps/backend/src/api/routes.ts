@@ -51,7 +51,13 @@ import {
   clawAgents,
   clawAttachmentsFromConversation,
   clawBoardFields,
+  clawCallTranscript,
+  clawCreateCanvas,
+  clawMemorySearch,
   clawQueryIntent,
+  clawReply,
+  clawSearch,
+  clawUpdateTicket,
   ClearqueueManagementController,
   collectionController,
   configureAppWebhook,
@@ -100,6 +106,7 @@ import {
   currentProvider,
   customEmojiController,
   customerHistory,
+  dashboardDrillResult,
   dashboards,
   dataDeletionStatus,
   dates,
@@ -305,6 +312,7 @@ import {
   resources,
   revokeGuestAccess,
   revokeIncomingWebhook,
+  runClawQuery,
   saveConfig,
   saveCustomInstruction,
   saveSettings,
@@ -837,6 +845,7 @@ export const routes = implement(api, {
       updateComponent,
       removeComponent,
       setMeta,
+      drillResult: dashboardDrillResult,
     },
     datasource: {
       list: dashboards.dataSourcesList,
@@ -1103,6 +1112,9 @@ export const routes = implement(api, {
     driveImportStatus: collectionController.getDriveImportStatus,
   },
   calls: {
+    claw: {
+      transcript: clawCallTranscript,
+    },
     admin: group({ workspaceScoped: true }, {
       listCalls: callAdminController.listCalls,
       listSeries: callAdminController.listSeries,
@@ -1206,11 +1218,33 @@ export const routes = implement(api, {
     claw: {
       boardFields: clawBoardFields,
       attachmentsFromConversation: clawAttachmentsFromConversation,
+      update: clawUpdateTicket,
     },
   },
   vespaSearch: {
     claw: {
+      search: clawSearch,
       intent: clawQueryIntent,
+    },
+  },
+  conversations: {
+    claw: {
+      reply: clawReply,
+    },
+  },
+  query: {
+    claw: {
+      run: runClawQuery,
+    },
+  },
+  memory: {
+    claw: {
+      search: clawMemorySearch,
+    },
+  },
+  canvas: {
+    claw: {
+      create: clawCreateCanvas,
     },
   },
 });

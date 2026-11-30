@@ -1342,101 +1342,8 @@ export class TicketController {
      */
   updateTicket = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const ticketId = req.params.ticketId;
-      if (!ticketId) {
-        res.status(400).json({ error: 'ticketId is required (path param)' });
-        return;
-      }
-
-      const { assigneeId, stage, groupId, title, description, priority, status, eta, tags } = req.body ?? {};
-      // Custom form-field values, keyed by field name. Accept `formFields`
-      // (preferred) or the legacy `dynamicFields` alias used by the apps API.
-      const rawFormFields = (req.body?.formFields ?? req.body?.dynamicFields) as unknown;
-      let formFields: Record<string, unknown> | undefined;
-      if (rawFormFields !== undefined && rawFormFields !== null) {
-        if (
-          typeof rawFormFields !== 'object' ||
-          Array.isArray(rawFormFields)
-        ) {
-          res.status(400).json({ error: 'formFields must be an object keyed by field name' });
-          return;
-        }
-        formFields = rawFormFields as Record<string, unknown>;
-      }
-      const hasFormFields = !!formFields && Object.keys(formFields).length > 0;
-
-      const hasScalarUpdate =
-        !!assigneeId || !!stage || !!groupId || !!title || !!description ||
-        !!priority || !!status || !!eta || tags !== undefined;
-
-      if (!hasScalarUpdate && !hasFormFields) {
-        res.status(400).json({
-          error: 'At least one update field is required (assigneeId, stage, groupId, title, description, priority, status, eta, tags, or formFields)',
-        });
-        return;
-      }
-
-      if (tags !== undefined && (!Array.isArray(tags) || tags.some((t: unknown) => typeof t !== 'string'))) {
-        res.status(400).json({ error: 'tags must be an array of strings' });
-        return;
-      }
-
-      // Resolve + validate custom form-field values BEFORE mutating scalar
-      // fields so an invalid formFields payload fails the whole request
-      // instead of leaving a half-applied update. Custom fields are persisted
-      // through the shared ticketCustomFieldService — the same engine the apps
-      // ticket API uses — keeping normalization, USER-reference validation,
-      // versioning, and activity logging single-sourced.
-      let customFieldValues: CustomFieldWritePayload | undefined;
-      if (hasFormFields) {
-        const ticket = await prisma.ticket.findUnique({
-          where: { id: ticketId },
-          select: { boardId: true, workspaceId: true },
-        });
-        if (!ticket) {
-          res.status(404).json({ error: 'Ticket not found' });
-          return;
-        }
-        const fieldWorkspaceId = ticket.workspaceId ?? req.user?.workspaceId;
-        if (!fieldWorkspaceId) {
-          res.status(400).json({ error: 'Unable to resolve workspace for custom field validation' });
-          return;
-        }
-        const partialResult = await buildPartialCustomFieldWritePayload(
-          ticket.boardId,
-          fieldWorkspaceId,
-          formFields,
-          { requireAllRequiredFields: false },
-        );
-        if (partialResult.validationErrors.length > 0) {
-          res.status(400).json({
-            error: 'Custom field validation error',
-            code: 'VALIDATION_ERROR',
-            details: partialResult.validationErrors,
-          });
-          return;
-        }
-        customFieldValues = partialResult.customFieldValues;
-      }
-
-      const updates = hasScalarUpdate
-        ? await ticketService.updateTicket(ticketId, userId, {
-            assigneeId, stage, groupId, title, description, priority, status, eta, tags,
-          })
-        : [];
-
-      if (customFieldValues) {
-        await syncCustomFieldValues(ticketId, customFieldValues, userId);
-        updates.push('customFields');
-      }
-
-      res.status(200).json({ success: true, updated: updates });
+      const outcome = await this.applyTicketUpdate(req.user, req.params.ticketId, req.body ?? {});
+      res.status(outcome.status).json(outcome.body);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       logger.error('[TicketController] Error updating ticket:', {
@@ -1451,6 +1358,104 @@ export class TicketController {
       });
     }
   };
+
+  /**
+   * A ticket's update, from the request body (PATCH /tickets/:ticketId, and the typed
+   * PATCH /tickets/claw/:ticketId). `description` is plaintext or workspace-DEK ciphertext and is
+   * stored as given. The answer is returned, never written: refusals as their status and body.
+   */
+  async applyTicketUpdate(
+    user: AuthenticatedUser | undefined,
+    ticketId: string | undefined,
+    body: Record<string, any>,
+  ): Promise<{ status: number; body: unknown }> {
+    const userId = user?.id;
+    if (!userId) {
+      return { status: 401, body: { error: 'User not authenticated' } };
+    }
+
+    if (!ticketId) {
+      return { status: 400, body: { error: 'ticketId is required (path param)' } };
+    }
+
+    const { assigneeId, stage, groupId, title, description, priority, status, eta, tags } = body;
+    // Custom form-field values, keyed by field name. Accept `formFields`
+    // (preferred) or the legacy `dynamicFields` alias used by the apps API.
+    const rawFormFields = (body.formFields ?? body.dynamicFields) as unknown;
+    let formFields: Record<string, unknown> | undefined;
+    if (rawFormFields !== undefined && rawFormFields !== null) {
+      if (
+        typeof rawFormFields !== 'object' ||
+        Array.isArray(rawFormFields)
+      ) {
+        return { status: 400, body: { error: 'formFields must be an object keyed by field name' } };
+      }
+      formFields = rawFormFields as Record<string, unknown>;
+    }
+    const hasFormFields = !!formFields && Object.keys(formFields).length > 0;
+
+    const hasScalarUpdate =
+      !!assigneeId || !!stage || !!groupId || !!title || !!description ||
+      !!priority || !!status || !!eta || tags !== undefined;
+
+    if (!hasScalarUpdate && !hasFormFields) {
+      return { status: 400, body: {
+        error: 'At least one update field is required (assigneeId, stage, groupId, title, description, priority, status, eta, tags, or formFields)',
+      } };
+    }
+
+    if (tags !== undefined && (!Array.isArray(tags) || tags.some((t: unknown) => typeof t !== 'string'))) {
+      return { status: 400, body: { error: 'tags must be an array of strings' } };
+    }
+
+    // Resolve + validate custom form-field values BEFORE mutating scalar
+    // fields so an invalid formFields payload fails the whole request
+    // instead of leaving a half-applied update. Custom fields are persisted
+    // through the shared ticketCustomFieldService — the same engine the apps
+    // ticket API uses — keeping normalization, USER-reference validation,
+    // versioning, and activity logging single-sourced.
+    let customFieldValues: CustomFieldWritePayload | undefined;
+    if (hasFormFields) {
+      const ticket = await prisma.ticket.findUnique({
+        where: { id: ticketId },
+        select: { boardId: true, workspaceId: true },
+      });
+      if (!ticket) {
+        return { status: 404, body: { error: 'Ticket not found' } };
+      }
+      const fieldWorkspaceId = ticket.workspaceId ?? user?.workspaceId;
+      if (!fieldWorkspaceId) {
+        return { status: 400, body: { error: 'Unable to resolve workspace for custom field validation' } };
+      }
+      const partialResult = await buildPartialCustomFieldWritePayload(
+        ticket.boardId,
+        fieldWorkspaceId,
+        formFields,
+        { requireAllRequiredFields: false },
+      );
+      if (partialResult.validationErrors.length > 0) {
+        return { status: 400, body: {
+          error: 'Custom field validation error',
+          code: 'VALIDATION_ERROR',
+          details: partialResult.validationErrors,
+        } };
+      }
+      customFieldValues = partialResult.customFieldValues;
+    }
+
+    const updates = hasScalarUpdate
+      ? await ticketService.updateTicket(ticketId, userId, {
+          assigneeId, stage, groupId, title, description, priority, status, eta, tags,
+        })
+      : [];
+
+    if (customFieldValues) {
+      await syncCustomFieldValues(ticketId, customFieldValues, userId);
+      updates.push('customFields');
+    }
+
+    return { status: 200, body: { success: true, updated: updates } };
+  }
 
 
 

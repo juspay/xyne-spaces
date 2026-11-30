@@ -70,6 +70,10 @@ import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
 import { tickets } from './tickets/index.js';
 import { vespaSearch } from './vespa-search/index.js';
+import { conversations } from './conversations/index.js';
+import { query } from './query/index.js';
+import { memory } from './memory/index.js';
+import { canvas } from './canvas/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -149,6 +153,10 @@ export const api = route('', {
   merchants,
   tickets,
   vespaSearch,
+  conversations,
+  query,
+  memory,
+  canvas,
 });
 
 /**
@@ -384,7 +392,7 @@ export const auth = defineAuth(api, {
   analyticsQuery: 'session',
   xyneAi: 'session',
   collections: 'session',
-  calls: 'session',
+  calls: { claw: 'user-or-app', admin: 'session' },
   attachments: 'session',
   voiceInput: 'session',
   ticketReports: 'session',
@@ -418,4 +426,8 @@ export const auth = defineAuth(api, {
   merchants: 'session',
   tickets: { claw: 'user-or-app' },
   vespaSearch: { claw: 'user-or-app' },
+  conversations: { claw: 'user-or-app' },
+  query: { claw: 'user-or-app' },
+  memory: { claw: 'user-or-app' },
+  canvas: { claw: 'user-or-app' },
 });
