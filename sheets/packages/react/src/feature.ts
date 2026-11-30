@@ -37,6 +37,20 @@ export interface MenuItem {
   run(): void
 }
 
+/** An entry in the menu bar across the top. */
+export interface Command extends MenuItem {
+  /** The menu it is listed under: File, Edit, View, Insert, Format or Data. Any other name becomes a new menu. */
+  menu: string
+  disabled?: boolean
+  /** A keyboard shortcut to show beside the label, such as "Ctrl+B". Display only. */
+  hint?: string
+  /** Shown with a tick: the command is a switch and it is on. */
+  checked?: boolean
+}
+
+/** List right-click entries in the menu bar as well. */
+export const inMenu = (menu: string, items: MenuItem[]): Command[] => items.map((item) => ({ ...item, menu }))
+
 /**
  * A pluggable piece of the spreadsheet UI. The shell (grid, formula bar,
  * sheet tabs) knows nothing about any particular feature; it only renders
@@ -47,8 +61,10 @@ export interface UiFeature {
   id: string
   /** Controls for the toolbar, in list order. */
   toolbar?(ctx: FeatureContext): ReactNode
-  /** Controls pinned to the right end of the toolbar. */
+  /** Controls pinned to the right of the title row, above the toolbar. */
   toolbarEnd?(ctx: FeatureContext): ReactNode
+  /** Entries for the menu bar. */
+  commands?(ctx: FeatureContext): Command[]
   /** Entries for the grid's right-click menu. */
   menu?(ctx: FeatureContext): MenuItem[]
   /** A side panel; the first feature that returns one wins. */

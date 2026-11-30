@@ -13,7 +13,7 @@ const pixel = (page: Page, x: number, y: number) =>
 
 async function openPanel(page: Page) {
   await page.getByRole('button', { name: 'Data validation' }).click()
-  const panel = page.getByLabel('Data validation', { exact: true })
+  const panel = page.getByRole('complementary', { name: 'Data validation' })
   await expect(panel).toBeVisible()
   return panel
 }

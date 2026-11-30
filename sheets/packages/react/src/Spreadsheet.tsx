@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { colToLetters, formatA1, formatA1Range, formatGeneral, isError, parseA1Range, quoteSheetName, type Scalar } from '@ysheet/core'
 import { Names, type Presence, type Workbook } from '@ysheet/model'
-import type { FeatureContext, UiFeature } from './feature'
+import type { Command, FeatureContext, UiFeature } from './feature'
+import { Icon } from './icons'
 import { formattingFeature } from './features/formatting'
 import { findFeature } from './features/find'
 import { cleanupFeature, freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
@@ -101,27 +102,53 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
   const peers = presence?.peers() ?? []
   const barText = edit ? edit.text : wb.getInput(activeId, row, col)
 
+  // The menu bar: the shell's own two commands, then whatever the features list, grouped by menu.
+  const commands: Command[] = [
+    { menu: 'Edit', label: 'Undo', hint: 'Ctrl+Z', disabled: readOnly || !wb.canUndo, run: () => wb.undo() },
+    { menu: 'Edit', label: 'Redo', hint: 'Ctrl+Y', disabled: readOnly || !wb.canRedo, run: () => wb.redo() },
+    ...features.flatMap((f) => f.commands?.(ctx) ?? []),
+  ]
+  const menus = [...new Set([...MENU_ORDER, ...commands.map((c) => c.menu)])]
+    .map((name) => ({ name, items: commands.filter((c) => c.menu === name) }))
+    .filter((m) => m.items.length > 0)
+    .map((m) => ({ ...m, items: m.items.map((c) => ({ ...c, run: () => (c.run(), grid.current?.focus()) })) }))
+
   if (!activeId) return <div className="ysheet ys-empty">This workbook has no sheets yet.</div>
 
   return (
     <div className="ysheet">
-      <div className="ys-toolbar" role="toolbar" aria-label="Formatting">
-        <button title="Undo (Ctrl+Z)" aria-label="Undo" disabled={readOnly || !wb.canUndo} onClick={() => (wb.undo(), grid.current?.focus())}>
-          <ArrowIcon />
-        </button>
-        <button title="Redo (Ctrl+Y)" aria-label="Redo" disabled={readOnly || !wb.canRedo} onClick={() => (wb.redo(), grid.current?.focus())}>
-          <ArrowIcon flip />
-        </button>
-        {features.map((f) => {
-          const node = f.toolbar?.(ctx)
-          return node ? (
-            <span className="ys-group" key={f.id}>
-              <span className="ys-sep" />
-              {node}
-            </span>
-          ) : null
-        })}
+      <div className="ys-header">
+        <span className="ys-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 26 26">
+            <rect x="3" y="2" width="20" height="22" rx="3" fill="currentColor" />
+            <path d="M7.5 9h11v9h-11zM7.5 13.5h11M13 9v9" fill="none" stroke="#fff" strokeWidth="1.5" />
+          </svg>
+        </span>
+        <div className="ys-header-main">
+          <div className="ys-title" title={title}>
+            {title}
+          </div>
+          <MenuBar menus={menus} />
+        </div>
         <span className="ys-grow" />
+        {peers.length > 0 && (
+          <span className="ys-peers" aria-label="Collaborators">
+            {peers.map((p) => (
+              <span
+                key={p.clientId}
+                className="ys-peer"
+                style={{ background: p.user.color }}
+                title={`${p.user.name} — ${wb.sheetName(p.sheetId) ?? ''}!${formatA1(p.active.row, p.active.col)}`}
+                onClick={() => {
+                  if (wb.sheetIds.includes(p.sheetId)) setSheetId(p.sheetId)
+                  setSelections((all) => ({ ...all, [p.sheetId]: cellSelection(p.active.row, p.active.col) }))
+                }}
+              >
+                {p.user.name.slice(0, 1).toUpperCase()}
+              </span>
+            ))}
+          </span>
+        )}
         {features.map((f) => {
           const node = f.toolbarEnd?.(ctx)
           return node ? (
@@ -130,6 +157,26 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
             </span>
           ) : null
         })}
+      </div>
+
+      <div className="ys-toolbar-row">
+      <div className="ys-toolbar" role="toolbar" aria-label="Formatting">
+        <button title="Undo (Ctrl+Z)" aria-label="Undo" disabled={readOnly || !wb.canUndo} onClick={() => (wb.undo(), grid.current?.focus())}>
+          <Icon name="undo" />
+        </button>
+        <button title="Redo (Ctrl+Y)" aria-label="Redo" disabled={readOnly || !wb.canRedo} onClick={() => (wb.redo(), grid.current?.focus())}>
+          <Icon name="redo" />
+        </button>
+        <span className="ys-sep" />
+        {features.map((f) => {
+          const node = f.toolbar?.(ctx)
+          return node ? (
+            <span className="ys-group" key={f.id}>
+              {node}
+            </span>
+          ) : null
+        })}
+      </div>
       </div>
 
       {error && (
@@ -271,24 +318,6 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
           </button>
         )}
         {summary && <span className="ys-summary">{summary}</span>}
-        {peers.length > 0 && (
-          <span className="ys-peers" aria-label="Collaborators">
-            {peers.map((p) => (
-              <span
-                key={p.clientId}
-                className="ys-peer"
-                style={{ background: p.user.color }}
-                title={`${p.user.name} — ${wb.sheetName(p.sheetId) ?? ''}!${formatA1(p.active.row, p.active.col)}`}
-                onClick={() => {
-                  if (wb.sheetIds.includes(p.sheetId)) setSheetId(p.sheetId)
-                  setSelections((all) => ({ ...all, [p.sheetId]: cellSelection(p.active.row, p.active.col) }))
-                }}
-              >
-                {p.user.name.slice(0, 1).toUpperCase()}
-              </span>
-            ))}
-          </span>
-        )}
         {status}
       </div>
     </div>
@@ -315,10 +344,38 @@ function NameBox({ value, onJump }: { value: string; onJump(text: string): boole
   )
 }
 
-function ArrowIcon({ flip }: { flip?: boolean }) {
+const MENU_ORDER = ['File', 'Edit', 'View', 'Insert', 'Format', 'Data']
+
+/** The row of menus under the title. Only the open menu's items are in the document. */
+function MenuBar({ menus }: { menus: { name: string; items: Command[] }[] }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent) => !bar.current?.contains(e.target as Node) && setOpen(null)
+    document.addEventListener('mousedown', away)
+    return () => document.removeEventListener('mousedown', away)
+  }, [open])
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" style={flip ? { transform: 'scaleX(-1)' } : undefined}>
-      <path d="M6.5 3 3 6.5 6.5 10M3.3 6.5H9a4 4 0 0 1 0 8H6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <div className="ys-menubar" ref={bar} onKeyDown={(e) => e.key === 'Escape' && setOpen(null)}>
+      {menus.map((m) => (
+        <span className="ys-menubar-slot" key={m.name}>
+          <button className="ys-menubar-button" aria-haspopup="menu" aria-expanded={open === m.name} onClick={() => setOpen(open === m.name ? null : m.name)} onMouseEnter={() => open && setOpen(m.name)}>
+            {m.name}
+          </button>
+          {open === m.name && (
+            <div className="ys-menubar-list" role="menu" aria-label={m.name}>
+              {m.items.map((c, i) => (
+                <button key={i} role="menuitem" disabled={c.disabled} onClick={() => (setOpen(null), c.run())}>
+                  <span className="ys-menubar-tick">{c.checked ? '✓' : ''}</span>
+                  <span className="ys-menubar-label">{c.label}</span>
+                  {c.hint && <span className="ys-menubar-hint">{c.hint}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </span>
+      ))}
+    </div>
   )
 }

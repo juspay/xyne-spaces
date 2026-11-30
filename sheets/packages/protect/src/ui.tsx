@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { formatA1Range, parseA1Range } from '@ysheet/core'
-import type { FeatureContext, UiFeature } from '@ysheet/react'
+import { type FeatureContext, type UiFeature, Icon } from '@ysheet/react'
 import { mayEdit } from './index'
 import { Protection } from './model'
 import './protect.css'
@@ -83,10 +83,14 @@ export const protectFeature: UiFeature = {
     wb.use(Protection).setUser(user.id)
     const [open, setOpen] = state('protect.open', false)
     return (
-      <button className="ys-text" aria-pressed={open} onClick={() => setOpen(!open)} title="Protect ranges from accidental edits">
-        Protect
+      <button aria-label="Protect" aria-pressed={open} onClick={() => setOpen(!open)} title="Protect ranges from accidental edits">
+        <Icon name="lock" />
       </button>
     )
+  },
+  commands({ state }) {
+    const [open, setOpen] = state('protect.open', false)
+    return [{ menu: 'Data', label: 'Protected ranges', checked: open, run: () => setOpen(!open) }]
   },
   panel(ctx) {
     const [open, setOpen] = ctx.state('protect.open', false)

@@ -1,6 +1,7 @@
 import { colToLetters } from '@ysheet/core'
 import { Clipboard, Hidden, Merges, View } from '@ysheet/model'
-import type { UiFeature } from '../feature'
+import { inMenu, type FeatureContext, type UiFeature } from '../feature'
+import { Icon } from '../icons'
 import { cellSelection } from '../Grid'
 
 const plural = (n: number, one: string) => (n === 1 ? one : `${n} ${one}s`)
@@ -8,6 +9,10 @@ const plural = (n: number, one: string) => (n === 1 ? one : `${n} ${one}s`)
 /** Insert and delete rows and columns, clear contents. */
 export const structureFeature: UiFeature = {
   id: 'structure',
+  commands(ctx) {
+    const items = this.menu!(ctx)
+    return [...inMenu('Insert', items.filter((i) => i.label.startsWith('Insert'))), ...inMenu('Edit', items.filter((i) => !i.label.startsWith('Insert')))]
+  },
   menu({ wb, sheetId, range, selection, readOnly, select }) {
     if (readOnly) return []
     const nR = range.r2 - range.r1 + 1
@@ -33,6 +38,9 @@ export const structureFeature: UiFeature = {
 /** Hide rows and columns, and bring back the hidden ones next to or inside the selection. */
 export const hideFeature: UiFeature = {
   id: 'hide',
+  commands(ctx) {
+    return inMenu('View', this.menu!(ctx))
+  },
   menu({ wb, sheetId, range, readOnly }) {
     if (readOnly) return []
     const hidden = wb.use(Hidden)
@@ -63,6 +71,9 @@ export const hideFeature: UiFeature = {
 /** Sort the selected rows by the active column; from a single cell, sort the whole table under its header row. */
 export const sortFeature: UiFeature = {
   id: 'sort',
+  commands(ctx) {
+    return inMenu('Data', this.menu!(ctx))
+  },
   menu({ wb, sheetId, range, selection, readOnly }) {
     if (readOnly) return []
     const sort = (ascending: boolean) => {
@@ -80,6 +91,9 @@ export const sortFeature: UiFeature = {
 
 export const freezeFeature: UiFeature = {
   id: 'freeze',
+  commands(ctx) {
+    return inMenu('View', this.menu!(ctx))
+  },
   menu({ wb, sheetId, range, readOnly }) {
     if (readOnly) return []
     const view = wb.use(View)
@@ -92,32 +106,32 @@ export const freezeFeature: UiFeature = {
   },
 }
 
+function toggleMerge({ wb, sheetId, range }: FeatureContext) {
+  const merges = wb.use(Merges)
+  const single = range.r1 === range.r2 && range.c1 === range.c2
+  const touching = merges.list(sheetId).some((m) => m.r1 <= range.r2 && range.r1 <= m.r2 && m.c1 <= range.c2 && range.c1 <= m.c2)
+  if (touching) merges.unmerge(sheetId, range)
+  else if (!single) merges.merge(sheetId, range)
+}
+
 export const mergeFeature: UiFeature = {
   id: 'merge',
-  toolbar({ wb, sheetId, range, readOnly, focusGrid }) {
+  toolbar(ctx) {
     return (
-      <button
-        title="Merge / unmerge cells"
-        aria-label="Merge cells"
-        disabled={readOnly}
-        onClick={() => {
-          const merges = wb.use(Merges)
-          const single = range.r1 === range.r2 && range.c1 === range.c2
-          const touching = merges.list(sheetId).some((m) => m.r1 <= range.r2 && range.r1 <= m.r2 && m.c1 <= range.c2 && range.c1 <= m.c2)
-          if (touching) merges.unmerge(sheetId, range)
-          else if (!single) merges.merge(sheetId, range)
-          focusGrid()
-        }}
-      >
-        ⊞
+      <button title="Merge / unmerge cells" aria-label="Merge cells" disabled={ctx.readOnly} onClick={() => (toggleMerge(ctx), ctx.focusGrid())}>
+        <Icon name="merge" />
       </button>
     )
   },
+  commands: (ctx) => [{ menu: 'Format', label: 'Merge or unmerge cells', disabled: ctx.readOnly, run: () => toggleMerge(ctx) }],
 }
 
 /** Tidy data: drop repeated rows, strip stray spaces. */
 export const cleanupFeature: UiFeature = {
   id: 'cleanup',
+  commands(ctx) {
+    return inMenu('Data', this.menu!(ctx))
+  },
   menu({ wb, sheetId, range, readOnly, report }) {
     if (readOnly) return []
     const clip = wb.use(Clipboard)

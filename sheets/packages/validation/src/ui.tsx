@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CONDITION_NAMES, CONDITION_OPS, conditionOperands, formatA1Range, parseA1Range, type Condition, type ConditionOp, type RangePos } from '@ysheet/core'
 import type { Workbook } from '@ysheet/model'
-import type { GridGeometry, UiFeature } from '@ysheet/react'
+import { type GridGeometry, type UiFeature, Icon } from '@ysheet/react'
 import { parseItems, type Rule } from './index'
 import { Validations, type ValidationInfo } from './model'
 import './validation.css'
@@ -257,10 +257,14 @@ export const validationFeature: UiFeature = {
   toolbar({ state }) {
     const [open, setOpen] = state('validation.open', false)
     return (
-      <button className="ys-text" aria-pressed={open} onClick={() => setOpen(!open)} title="Restrict what cells may hold: dropdowns, tick boxes, conditions">
-        Data validation
+      <button aria-label="Data validation" aria-pressed={open} onClick={() => setOpen(!open)} title="Restrict what cells may hold: dropdowns, tick boxes, conditions">
+        <Icon name="validation" />
       </button>
     )
+  },
+  commands({ state }) {
+    const [open, setOpen] = state('validation.open', false)
+    return [{ menu: 'Data', label: 'Data validation', checked: open, run: () => setOpen(!open) }]
   },
   panel({ wb, sheetId, range, readOnly, state }) {
     const [open, setOpen] = state('validation.open', false)

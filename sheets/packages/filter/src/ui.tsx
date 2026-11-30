@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CONDITION_NAMES, formatValue } from '@ysheet/core'
 import { Clipboard, Formatting, type Workbook } from '@ysheet/model'
-import type { GridGeometry, UiFeature } from '@ysheet/react'
+import { type GridGeometry, type UiFeature, type FeatureContext, Icon } from '@ysheet/react'
 import { FILTER_OPS, isActive, operands, type Criterion, type FilterOp } from './index'
 import { Filters, type FilterInfo } from './model'
 import './filter.css'
@@ -141,27 +141,30 @@ function FilterLayer({ wb, filter, geo, readOnly }: { wb: Workbook; filter: Filt
 }
 
 /** Filters: a toolbar toggle, a button in every header cell of the filtered range, and its menu. */
+/** Turn the filter on over the selection (from a single cell, the whole used area), or off. */
+function toggleFilter({ wb, sheetId, range, report }: FeatureContext) {
+  const filters = wb.use(Filters)
+  if (filters.get(sheetId) !== undefined) return filters.remove(sheetId)
+  const single = range.r1 === range.r2 && range.c1 === range.c2
+  const used = wb.usedRange(sheetId)
+  const target = single
+    ? { r1: 0, c1: 0, r2: Math.max(0, used.rows - 1), c2: Math.max(0, used.cols - 1) }
+    : { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
+  if (used.rows === 0 || used.cols === 0) return report('There is nothing to filter yet. Type a header row and some data first.')
+  report(null)
+  filters.set(sheetId, target)
+}
+
 export const filterFeature: UiFeature = {
   id: 'filter',
-  toolbar({ wb, sheetId, range, readOnly, report }) {
-    const filters = wb.use(Filters)
-    const on = filters.get(sheetId) !== undefined
-    const toggle = () => {
-      if (on) return filters.remove(sheetId)
-      const single = range.r1 === range.r2 && range.c1 === range.c2
-      const used = wb.usedRange(sheetId)
-      const target = single
-        ? { r1: 0, c1: 0, r2: Math.max(0, used.rows - 1), c2: Math.max(0, used.cols - 1) }
-        : { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
-      if (used.rows === 0 || used.cols === 0) return report('There is nothing to filter yet. Type a header row and some data first.')
-      report(null)
-      filters.set(sheetId, target)
-    }
-    const counts = filters.counts(sheetId)
+  toolbar(ctx) {
+    const filters = ctx.wb.use(Filters)
+    const on = filters.get(ctx.sheetId) !== undefined
+    const counts = filters.counts(ctx.sheetId)
     return (
       <>
-        <button className="ys-text" aria-pressed={on} disabled={readOnly} onClick={toggle} title={on ? 'Remove the filter' : 'Filter the selected data by its header row'}>
-          Filter
+        <button aria-label="Filter" aria-pressed={on} disabled={ctx.readOnly} onClick={() => toggleFilter(ctx)} title={on ? 'Remove the filter' : 'Filter the selected data by its header row'}>
+          <Icon name="filter" />
         </button>
         {counts && counts.shown < counts.total && (
           <span className="ys-filter-status" aria-label="Filter status">
@@ -171,6 +174,7 @@ export const filterFeature: UiFeature = {
       </>
     )
   },
+  commands: (ctx) => [{ menu: 'Data', label: ctx.wb.use(Filters).get(ctx.sheetId) ? 'Remove filter' : 'Create a filter', disabled: ctx.readOnly, run: () => toggleFilter(ctx) }],
   paint(g, view, { wb }) {
     const f = wb.use(Filters).get(view.sheetId)
     if (!f || f.range.r1 < view.rows[0] || f.range.r1 > view.rows[1]) return

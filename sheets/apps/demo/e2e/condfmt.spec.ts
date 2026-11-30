@@ -31,7 +31,7 @@ test('a rule from the panel paints the cells that pass, and repaints when values
   await seed(page)
   await goto(page, 'B2:B5')
   await page.getByRole('button', { name: 'Conditional formatting' }).click()
-  const panel = page.getByLabel('Conditional formatting', { exact: true })
+  const panel = page.getByRole('complementary', { name: 'Conditional formatting' })
   await expect(panel).toBeVisible()
   // The form starts on the selection.
   await expect(panel.getByLabel('Apply to range')).toHaveValue('B2:B5')
@@ -62,7 +62,7 @@ test('rule kinds, validation messages, editing, ordering and deleting', async ({
   await seed(page)
   await goto(page, 'A2:B5')
   await page.getByRole('button', { name: 'Conditional formatting' }).click()
-  const panel = page.getByLabel('Conditional formatting', { exact: true })
+  const panel = page.getByRole('complementary', { name: 'Conditional formatting' })
   const rules = panel.getByRole('list', { name: 'Rules' }).getByRole('listitem')
 
   // A rule with nothing to apply is refused with a reason.
@@ -147,7 +147,7 @@ test('rules sync to a collaborator and stay on their cells when rows move', asyn
   })
   await expect.poll(() => pixel(other, 'B4')).toEqual(GREEN)
   await other.getByRole('button', { name: 'Conditional formatting' }).click()
-  await expect(other.getByLabel('Conditional formatting', { exact: true }).getByRole('list', { name: 'Rules' }).getByRole('listitem')).toHaveText([/Greater than 30.*B2:B5/])
+  await expect(other.getByRole('complementary', { name: 'Conditional formatting' }).getByRole('list', { name: 'Rules' }).getByRole('listitem')).toHaveText([/Greater than 30.*B2:B5/])
 
   // The collaborator inserts two rows above; the rule follows on both sides.
   await other.evaluate(() => {
@@ -156,7 +156,7 @@ test('rules sync to a collaborator and stay on their cells when rows move', asyn
   })
   await expect.poll(() => pixel(page, 'B6')).toEqual(GREEN)
   expect(await pixel(page, 'B4')).toEqual(WHITE)
-  await expect(other.getByLabel('Conditional formatting', { exact: true })).toContainText('B4:B7')
+  await expect(other.getByRole('complementary', { name: 'Conditional formatting' })).toContainText('B4:B7')
 
   // And an edit on one side repaints the other.
   await enter(page, 'B4', '500')

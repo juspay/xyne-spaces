@@ -61,7 +61,7 @@ test('a comment thread: started from the menu, replied to, resolved, reopened an
 
   // The panel lists resolved threads on request, and jumps to their cell.
   await page.getByRole('button', { name: 'Comments', exact: true }).click()
-  const panel = page.getByLabel('Comments', { exact: true })
+  const panel = page.getByRole('complementary', { name: 'Comments' })
   await expect(panel).toContainText('No open comments')
   await panel.getByLabel(/Show resolved/).check()
   await expect(panel.getByRole('region', { name: 'Comment thread on B2' })).toContainText('Resolved')
