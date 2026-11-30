@@ -50,6 +50,24 @@ export type SealYSweetDocKeyInput = {
   wrappedKey?: string;
 };
 
+/**
+ * The storage key of what the transcription agent writes for a call: `wrappedKey` to store
+ * beside the object, and `grant`, the key for the agent's pinned key alone (derived with the
+ * proxy lane's server key `keyVersion`).
+ */
+export type CallStorageKey = {
+  wrappedKey: string;
+  grant: string;
+  keyVersion: number;
+};
+
+export type SealCallStorageKeyInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  proxyClient: { role: 'transcription'; version: number };
+};
+
 export type EncryptBatchItem = {
   value: string;
   entityId: string;
@@ -275,6 +293,12 @@ export interface EncryptionProvider {
    * belong to the workspace.
    */
   sealYSweetDocKey(input: SealYSweetDocKeyInput): Promise<YSweetDocKey>;
+  /**
+   * A call's storage key for the transcription agent, which encrypts what it writes to the
+   * bucket itself: one key per call under the workspace's storage key, created on the first
+   * request. The backend relaying `grant` can read neither the key nor what the agent writes.
+   */
+  sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
   /**
    * Chunks of a file into its workspace storage container: plaintext chunks (server-side
    * files), or the caller's transit container chunks (`sourceHeader`), which the encryption

@@ -8,9 +8,16 @@ from google.auth import load_credentials_from_file
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.cloud import storage
 from config import get_logger
-from .storage_base import StorageBucket, BlobWriter
+from google.api_core.exceptions import NotFound
+from .storage_base import StorageBucket, BlobWriter, ObjectKey, ObjectKeyError
 
 logger = get_logger(__name__)
+
+# Custom metadata SafeStorageService reads: `enc-v` 1 is a GCS customer-supplied key (CSEK),
+# wrapped in `enc-wdek` under the workspace's storage key.
+META_VERSION = "enc-v"
+META_WRAPPED_KEY = "enc-wdek"
+CSEK_VERSION = "1"
 
 
 class GCSBlobWriter(BlobWriter):
@@ -30,27 +37,55 @@ class GCSBlobWriter(BlobWriter):
 
 
 class GCSStorageBucket(StorageBucket):
-    """GCS implementation of StorageBucket."""
+    """GCS implementation of StorageBucket.
 
-    def __init__(self, bucket: storage.Bucket):
+    With an object key (`with_object_key`), every object it writes is encrypted with that key
+    (CSEK) and carries `enc-v`/`enc-wdek`, as SafeStorageService reads it; an object encrypted
+    with that key reads back, any other encrypted object raises ObjectKeyError. Without one it
+    reads and writes plaintext, as before.
+    """
+
+    def __init__(self, bucket: storage.Bucket, object_key: Optional[ObjectKey] = None):
         self._bucket = bucket
+        self._object_key = object_key
+
+    def with_object_key(self, object_key: ObjectKey) -> "GCSStorageBucket":
+        return GCSStorageBucket(self._bucket, object_key)
 
     @property
     def name(self) -> str:
         return self._bucket.name
 
+    def _blob(self, filename: str) -> storage.Blob:
+        if self._object_key is None:
+            return self._bucket.blob(filename)
+        blob = self._bucket.blob(filename, encryption_key=self._object_key.key)
+        blob.metadata = {META_VERSION: CSEK_VERSION, META_WRAPPED_KEY: self._object_key.wrapped_key}
+        return blob
+
     def blob_exists(self, filename: str) -> bool:
         return self._bucket.blob(filename).exists()
 
     def download_as_bytes(self, filename: str) -> bytes:
-        return self._bucket.blob(filename).download_as_string()
+        # Metadata reads need no key; it says how the object is encrypted.
+        current = self._bucket.get_blob(filename)
+        if current is None:
+            raise NotFound(f"gs://{self._bucket.name}/{filename}")
+        metadata = current.metadata or {}
+        version = metadata.get(META_VERSION)
+        if version is None:
+            return current.download_as_bytes()
+        if version != CSEK_VERSION:
+            raise ObjectKeyError(f"{filename} is stored as enc-v {version}, which the agent cannot read")
+        if self._object_key is None or metadata.get(META_WRAPPED_KEY) != self._object_key.wrapped_key:
+            raise ObjectKeyError(f"{filename} is encrypted with a key this call does not have")
+        return self._blob(filename).download_as_bytes()
 
     def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
-        self._bucket.blob(filename).upload_from_string(content, content_type=content_type)
+        self._blob(filename).upload_from_string(content, content_type=content_type)
 
     def open_writer(self, filename: str, content_type: str) -> BlobWriter:
-        blob = self._bucket.blob(filename)
-        writer = blob.open("w", content_type=content_type)
+        writer = self._blob(filename).open("w", content_type=content_type)
         return GCSBlobWriter(writer)
 
 

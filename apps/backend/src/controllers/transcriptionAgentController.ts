@@ -12,6 +12,8 @@ import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { config } from '@/config/env';
+import { getEncryptionProvider } from '@/services/encryption';
 import { TicketController } from './ticketController';
 // import { CallController } from './callController';
 
@@ -199,6 +201,65 @@ class TranscriptionAgentController {
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       res.status(500).json({ success: false, error: 'Failed to open call session' });
+    }
+  };
+
+  /**
+   * POST /api/transcriptionAgent/:callId/storage-key
+   * The key the agent encrypts the call's transcript objects with, as y-sweet does its docs:
+   * a GCS customer-supplied key, stored as `enc-v: 1` and `enc-wdek: wrappedKey`, which is how
+   * SafeStorageService reads it back. One key per call from the encryption service, relayed
+   * as a `grant` only the agent's pinned transit key opens: the backend reads neither the key
+   * nor the transcript. Asked with the dispatch and public key of the job's /session, so only
+   * the job that claimed this call's dispatch gets its key; never for a call that isn't running.
+   * `{ encrypt: false }` while storage encryption is off, and the agent writes as before.
+   */
+  storageKey = async (req: Request, res: Response): Promise<void> => {
+    const { callId } = req.params;
+    res.set('Cache-Control', 'no-store');
+
+    const parsed = callSessionBodySchema.safeParse(req.body);
+    if (!callId || !parsed.success) {
+      res.status(400).json({ success: false, error: 'callId, publicKey and dispatchId are required' });
+      return;
+    }
+
+    try {
+      const provider = config.fileStorage.provider;
+      if (!config.enc.enableStorageEncryption || provider === 's3' || provider === 'azure') {
+        res.json({ success: true, encrypt: false });
+        return;
+      }
+
+      const call = await repositories.calls.findByExternalId(callId);
+      if (!call) {
+        res.status(404).json({ success: false, error: 'Call not found' });
+        return;
+      }
+      if (!SESSION_CALL_STATUSES.has(call.status as CallStatus)) {
+        logger.warn(`[${callId}] agent_storage_key_refused | reason=call_status, status=${call.status}`);
+        res.status(409).json({ success: false, error: 'Call is not running' });
+        return;
+      }
+
+      const { dispatchId, publicKey } = parsed.data;
+      const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
+      if (claim !== 'claimed_by_caller') {
+        logger.warn(`[${callId}] agent_storage_key_refused | reason=dispatch_${claim}, dispatch_id=${dispatchId}`);
+        res.status(403).json({ success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` });
+        return;
+      }
+
+      const { wrappedKey, grant, keyVersion } = await getEncryptionProvider().sealCallStorageKey({
+        workspaceId: call.workspaceId,
+        callId,
+        proxyClient: { role: 'transcription', version: config.livekit.e2eeTranscriptionKeyVersion },
+      });
+      logger.info(`[${callId}] agent_storage_key_issued | key_version=${keyVersion}, dispatch_id=${dispatchId}`);
+      res.json({ success: true, encrypt: true, wrappedKey, grant, keyVersion });
+    } catch (error) {
+      logger.error(`[${callId}] agent_storage_key_failed`, error);
+      res.status(500).json({ success: false, error: 'Failed to get storage key' });
     }
   };
 

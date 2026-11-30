@@ -37,6 +37,9 @@ class CallSessionError(Exception):
 class CallSession:
     # The call key as the clients receive it (base64 text), or None for an unencrypted call.
     call_key: Optional[str]
+    # This job's X25519 public key (base64) as /session claimed the dispatch with: later
+    # call-scoped requests (the transcript storage key) send it again to prove they are this job.
+    job_public_key: str = ""
 
     def __repr__(self) -> str:  # keep the key out of any accidental log line
         return f"CallSession(encrypted={self.call_key is not None})"
@@ -80,7 +83,8 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
     url = f"{backend_url}/api/transcriptionAgent/{room_name}/session"
     headers = {"x-api-key": api_key, "Content-Type": "application/json"}
     # The backend gives each dispatch it created exactly one session.
-    body = {"publicKey": base64.b64encode(public_key).decode("ascii"), "dispatchId": dispatch_id}
+    job_public_key = base64.b64encode(public_key).decode("ascii")
+    body = {"publicKey": job_public_key, "dispatchId": dispatch_id}
 
     last_error = "no attempt"
     for attempt in range(_MAX_ATTEMPTS):
@@ -92,11 +96,11 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                     if response.status == 200:
                         data = await response.json()
                         if not data.get("encrypted"):
-                            return CallSession(call_key=None)
+                            return CallSession(call_key=None, job_public_key=job_public_key)
                         if data.get("encryptedKey"):
                             transit = await asyncio.to_thread(agent_transit)  # first use: one KMS call
-                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]))
-                        return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
+                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]), job_public_key=job_public_key)
+                        return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]), job_public_key=job_public_key)
                     reason = ""
                     if response.status == 403:
                         try:

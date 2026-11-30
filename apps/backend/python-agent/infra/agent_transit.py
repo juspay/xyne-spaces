@@ -5,6 +5,8 @@ encrypts each service-issued call key to it; the backend only relays the ciphert
 Same scheme as the transit proxies (encryption-rust `transit_keys.rs`):
 ECDH(P-256) -> HKDF-SHA256(salt = clientPoint || serverPoint, info "transit/v1") -> AES-256-GCM,
 as `ENC:v1|tk-<server version>|base64(iv(12) || ciphertext || tag(16))`.
+A call's transcript storage key comes as a grant under a sibling key of the same exchange
+(info "call-storage/v1" || callId), so the transit decrypt route never opens it.
 
 Env, as for the transit proxies:
   AGENT_TRANSIT_CLIENT_KEY   `<version>:<64 hex P-256 scalar>`. In production a KMS-encrypted
@@ -15,9 +17,11 @@ Env, as for the transit proxies:
 """
 import base64
 import binascii
+import hashlib
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Mapping, Optional
@@ -31,6 +35,9 @@ KMS_CIPHERTEXT_DIR = Path("/etc/secrets/kms")
 _CLIENT_KEY_ENV = "AGENT_TRANSIT_CLIENT_KEY"
 _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
+# Must match CALL_STORAGE_INFO in encryption-rust transit_keys.rs.
+_CALL_STORAGE_INFO = b"call-storage/v1"
+_STORAGE_KEY_LENGTH = 32
 _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
 _TAG_LENGTH = 16
@@ -53,6 +60,21 @@ class AgentTransit:
     _private_key: ec.EllipticCurvePrivateKey = field(repr=False)
     _server_points: Dict[int, bytes] = field(repr=False)
 
+    def _derive(self, server_point: bytes, info: bytes) -> bytes:
+        server_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), server_point)
+        shared = self._private_key.exchange(ec.ECDH(), server_key)
+        # The agent's own point is only the salt's first half: derived, never configured.
+        salt = _point(self._private_key) + server_point
+        return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=info).derive(shared)
+
+    def _decrypt(self, key: bytes, raw: bytes) -> bytes:
+        if len(raw) < _IV_LENGTH + _TAG_LENGTH:
+            raise AgentTransitError("ciphertext too short")
+        try:
+            return AESGCM(key).decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], None)
+        except Exception:  # noqa: BLE001 - InvalidTag; never echo key material
+            raise AgentTransitError("ciphertext does not open with the agent key") from None
+
     def open(self, value: str) -> str:
         match = _FIELD.match(value)
         if not match:
@@ -61,17 +83,38 @@ class AgentTransit:
         if server_point is None:
             raise AgentTransitError(f"server key tk-{match.group(1)} is not pinned")
         raw = base64.b64decode(match.group(2))
-        if len(raw) < _IV_LENGTH + _TAG_LENGTH:
-            raise AgentTransitError("ciphertext too short")
-        server_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), server_point)
-        shared = self._private_key.exchange(ec.ECDH(), server_key)
-        # The agent's own point is only the salt's first half: derived, never configured.
-        salt = _point(self._private_key) + server_point
-        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_DERIVE_INFO).derive(shared)
+        return self._decrypt(self._derive(server_point, _DERIVE_INFO), raw).decode("utf-8")
+
+    def open_call_storage_grant(self, call_id: str, grant: str, wrapped_key: str, key_version: int) -> bytes:
+        """The call's storage key from a `{"k", "call", "wk", "exp"}` grant (encryption-rust
+        `call_storage_key_grant`), refused for another call, another wrapped key, or once expired."""
+        server_point = self._server_points.get(key_version)
+        if server_point is None:
+            raise AgentTransitError(f"server key tk-{key_version} is not pinned")
         try:
-            return AESGCM(key).decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], None).decode("utf-8")
-        except Exception:  # noqa: BLE001 - InvalidTag; never echo key material
-            raise AgentTransitError("ciphertext does not open with the agent key") from None
+            raw = base64.b64decode(grant, validate=True)
+        except (binascii.Error, ValueError):
+            raise AgentTransitError("grant is not base64") from None
+        plain = self._decrypt(self._derive(server_point, _CALL_STORAGE_INFO + call_id.encode("utf-8")), raw)
+        try:
+            payload = json.loads(plain)
+        except json.JSONDecodeError:
+            raise AgentTransitError("grant payload is not JSON") from None
+        if not isinstance(payload, dict) or payload.get("call") != call_id:
+            raise AgentTransitError("grant is for another call")
+        wk = base64.b64encode(hashlib.sha256(wrapped_key.encode("utf-8")).digest()).decode("ascii")
+        if payload.get("wk") != wk:
+            raise AgentTransitError("grant is for another wrapped key")
+        exp = payload.get("exp")
+        if not isinstance(exp, (int, float)) or exp <= time.time() * 1000:
+            raise AgentTransitError("grant has expired")
+        try:
+            key = base64.b64decode(payload.get("k") or "", validate=True)
+        except (binascii.Error, ValueError):
+            key = b""
+        if len(key) != _STORAGE_KEY_LENGTH:
+            raise AgentTransitError("grant has no 32-byte key")
+        return key
 
     def open_call_key(self, room_name: str, encrypted_key: str) -> str:
         """The call key from a service-issued `{"callId", "key"}`, refused for any other room."""

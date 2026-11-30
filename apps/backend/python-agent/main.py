@@ -21,6 +21,8 @@ from transcription import (
 )
 from infra import WebhookNotifier, GCSBucketProvider, S3BucketProvider
 from infra.call_session import CallSessionError, fetch_call_session
+from infra.gcs import GCSStorageBucket
+from infra.transcript_key import TranscriptKeyError, fetch_transcript_key
 from history import ConversationStore
 from ai import AISessionManager
 from orchestration import CleanupManager, ParticipantTracker, RoomLifecycle
@@ -244,6 +246,21 @@ async def entrypoint(ctx: JobContext):
             logger.info(f"gcs_bucket_initialized | bucket={config.gcs_bucket_name}, project={config.gcs_project_id}")
         else:
             logger.warning(f"gcs_bucket_not_available | project={config.gcs_project_id}, bucket={config.gcs_bucket_name}, fallback=local")
+        # With storage encryption on, transcripts are written encrypted with the call's key
+        # (GCS CSEK, as y-sweet does its docs), never in plaintext: no key, no join.
+        if isinstance(bucket, GCSStorageBucket):
+            try:
+                transcript_key = await fetch_transcript_key(
+                    config.backend_url, config.transcription_agent_api_key, call_id,
+                    ctx.job.dispatch_id, call_session.job_public_key,
+                )
+            except TranscriptKeyError as e:
+                logger.error(f"transcript_key_unavailable | error={e}, action=not_joining")
+                ctx.shutdown(reason="transcript_key_unavailable")
+                return
+            if transcript_key is not None:
+                bucket = bucket.with_object_key(transcript_key)
+            logger.info(f"transcript_storage_encryption | encrypted={transcript_key is not None}")
 
     # Initialize transcription storage (GCS with buffer, or local fallback)
     use_buffer = bucket is not None  # Always buffer when GCS is available

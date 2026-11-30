@@ -4,7 +4,20 @@ Supports both GCS and S3 backends.
 """
 import abc
 import io
+from dataclasses import dataclass, field
 from typing import Optional
+
+
+@dataclass(frozen=True)
+class ObjectKey:
+    """A customer-supplied key the agent encrypts its objects with, and its wrapped form, which
+    is stored beside each object (`enc-wdek`) so the backend can unwrap it. Never log `key`."""
+    key: bytes = field(repr=False)
+    wrapped_key: str = field(repr=False)
+
+
+class ObjectKeyError(Exception):
+    """An encrypted object this agent has no key for (another key, or another format)."""
 
 
 class BlobWriter(abc.ABC):
