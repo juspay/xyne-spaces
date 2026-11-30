@@ -47,6 +47,16 @@ funcs! {
     Vlookup "VLOOKUP" 3 4, Hlookup "HLOOKUP" 3 4, Xlookup "XLOOKUP" 3 6,
     Arrayformula "ARRAYFORMULA" 1 1, Sequence "SEQUENCE" 1 4, Transpose "TRANSPOSE" 1 1, Filter "FILTER" 2 3,
     Sort "SORT" 1 4, Unique "UNIQUE" 1 3, Countunique "COUNTUNIQUE" 1 -1,
+    Sin "SIN" 1 1, Cos "COS" 1 1, Tan "TAN" 1 1, Atan "ATAN" 1 1, Sinh "SINH" 1 1, Cosh "COSH" 1 1, Tanh "TANH" 1 1,
+    Radians "RADIANS" 1 1, Degrees "DEGREES" 1 1, Asin "ASIN" 1 1, Acos "ACOS" 1 1, Atan2 "ATAN2" 2 2,
+    Quotient "QUOTIENT" 2 2, Gcd "GCD" 1 -1, Lcm "LCM" 1 -1, Fact "FACT" 1 1, Combin "COMBIN" 2 2, Mround "MROUND" 2 2,
+    Even "EVEN" 1 1, Odd "ODD" 1 1, Sumsq "SUMSQ" 1 -1, Iseven "ISEVEN" 1 1, Isodd "ISODD" 1 1,
+    Mode "MODE" 1 -1, ModeSngl "MODE.SNGL" 1 -1, Rank "RANK" 2 3, RankEq "RANK.EQ" 2 3,
+    Percentile "PERCENTILE" 2 2, PercentileInc "PERCENTILE.INC" 2 2, Quartile "QUARTILE" 2 2, QuartileInc "QUARTILE.INC" 2 2,
+    Avedev "AVEDEV" 1 -1, Geomean "GEOMEAN" 1 -1,
+    Char "CHAR" 1 1, Code "CODE" 1 1, Unichar "UNICHAR" 1 1, Unicode "UNICODE" 1 1, Clean "CLEAN" 1 1, Join "JOIN" 2 -1, Split "SPLIT" 2 4,
+    Weeknum "WEEKNUM" 1 2, Isoweeknum "ISOWEEKNUM" 1 1, Networkdays "NETWORKDAYS" 2 3, Workday "WORKDAY" 2 3,
+    Pmt "PMT" 3 5, Fv "FV" 3 5, Pv "PV" 3 5, Npv "NPV" 2 -1,
     Now "NOW" -1 -1, Today "TODAY" -1 -1, Date "DATE" 3 3, Time "TIME" 3 3, Year "YEAR" 1 1, Month "MONTH" 1 1,
     Day "DAY" 1 1, Hour "HOUR" 1 1, Minute "MINUTE" 1 1, Second "SECOND" 1 1, Weekday "WEEKDAY" 1 2, Days "DAYS" 2 2,
     Edate "EDATE" 2 2, Eomonth "EOMONTH" 2 2, Datedif "DATEDIF" 3 3,
@@ -1373,9 +1383,397 @@ fn eager(f: Func, a: &[Value], ctx: &Ctx) -> R<Value> {
         Func::Istext => b(arg_scalar(a, 0, ctx).kind() == 1),
         Func::Isnontext => b(arg_scalar(a, 0, ctx).kind() != 1),
         Func::Islogical => b(arg_scalar(a, 0, ctx).kind() == 2),
+        // --- trigonometry
+        Func::Sin => n(clean(num(a, 0, ctx)?.sin())?),
+        Func::Cos => n(clean(num(a, 0, ctx)?.cos())?),
+        Func::Tan => n(clean(num(a, 0, ctx)?.tan())?),
+        Func::Atan => n(clean(num(a, 0, ctx)?.atan())?),
+        Func::Sinh => n(clean(num(a, 0, ctx)?.sinh())?),
+        Func::Cosh => n(clean(num(a, 0, ctx)?.cosh())?),
+        Func::Tanh => n(clean(num(a, 0, ctx)?.tanh())?),
+        Func::Radians => n(clean(num(a, 0, ctx)? * std::f64::consts::PI / 180.0)?),
+        Func::Degrees => n(clean(num(a, 0, ctx)? * 180.0 / std::f64::consts::PI)?),
+        Func::Asin | Func::Acos => {
+            let x = num(a, 0, ctx)?;
+            if !(-1.0..=1.0).contains(&x) {
+                return Err(E::Num);
+            }
+            n(clean(if f == Func::Asin { x.asin() } else { x.acos() })?)
+        }
+        // Excel's argument order: the x coordinate first.
+        Func::Atan2 => {
+            let x = num(a, 0, ctx)?;
+            let y = num(a, 1, ctx)?;
+            if x == 0.0 && y == 0.0 {
+                return Err(E::Div0);
+            }
+            n(clean(y.atan2(x))?)
+        }
+
+        // --- more arithmetic
+        Func::Quotient => {
+            let d = num(a, 1, ctx)?;
+            if d == 0.0 {
+                return Err(E::Div0);
+            }
+            n((num(a, 0, ctx)? / d).trunc())
+        }
+        Func::Gcd | Func::Lcm => {
+            let mut xs = numbers(a, ctx)?;
+            for x in xs.iter_mut() {
+                if *x < 0.0 || *x > 9007199254740992.0 {
+                    return Err(E::Num);
+                }
+                *x = x.trunc();
+            }
+            if f == Func::Gcd {
+                n(xs.iter().fold(0.0, |g, &x| gcd2(g, x)))
+            } else {
+                n(clean(xs.iter().fold(1.0, |l, &x| if l == 0.0 || x == 0.0 { 0.0 } else { l / gcd2(l, x) * x }))?)
+            }
+        }
+        Func::Fact => {
+            let k = num(a, 0, ctx)?.trunc();
+            if !(0.0..=170.0).contains(&k) {
+                return Err(E::Num);
+            }
+            let mut out = 1.0;
+            let mut i = 2.0;
+            while i <= k {
+                out *= i;
+                i += 1.0;
+            }
+            n(out)
+        }
+        Func::Combin => {
+            let total = num(a, 0, ctx)?.trunc();
+            let mut k = num(a, 1, ctx)?.trunc();
+            if total < 0.0 || k < 0.0 || k > total {
+                return Err(E::Num);
+            }
+            if total - k < k {
+                k = total - k;
+            }
+            if k > 1_000_000.0 {
+                return Err(E::Num);
+            }
+            let mut c = 1.0;
+            let mut i = 1.0;
+            while i <= k {
+                c = c * (total - k + i) / i;
+                i += 1.0;
+            }
+            n(clean(js_round(c))?)
+        }
+        Func::Mround => {
+            let x = num(a, 0, ctx)?;
+            let m = num(a, 1, ctx)?;
+            if m == 0.0 {
+                return n(0.0);
+            }
+            if x != 0.0 && (x < 0.0) != (m < 0.0) {
+                return Err(E::Num);
+            }
+            n(clean(js_round(x / m) * m)?)
+        }
+        Func::Even => {
+            let x = num(a, 0, ctx)?;
+            let r = (x.abs() / 2.0).ceil() * 2.0;
+            n(if x < 0.0 { -r } else { r })
+        }
+        Func::Odd => {
+            let x = num(a, 0, ctx)?;
+            let mut r = x.abs().ceil();
+            if r % 2.0 == 0.0 {
+                r += 1.0;
+            }
+            n(if x < 0.0 { -r } else { r })
+        }
+        Func::Sumsq => {
+            let xs: Vec<f64> = numbers(a, ctx)?.iter().map(|x| x * x).collect();
+            n(sum(&xs)?)
+        }
+        Func::Iseven => b(num(a, 0, ctx)?.trunc() % 2.0 == 0.0),
+        Func::Isodd => b((num(a, 0, ctx)?.trunc() % 2.0).abs() == 1.0),
+
+        // --- more statistics
+        Func::Mode | Func::ModeSngl => {
+            let xs = numbers(a, ctx)?;
+            let mut count: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+            let mut most = 1;
+            for x in &xs {
+                let c = count.entry((x + 0.0).to_bits()).or_insert(0);
+                *c += 1;
+                most = most.max(*c);
+            }
+            if most < 2 {
+                return Err(E::NA);
+            }
+            // The first value, in the order given, among those that occur most often.
+            n(*xs.iter().find(|x| count[&(*x + 0.0).to_bits()] == most).unwrap())
+        }
+        Func::Rank | Func::RankEq => {
+            let x = num(a, 0, ctx)?;
+            let xs = numbers(&a[1..2], ctx)?;
+            let ascending = num_or(a, 2, 0.0, ctx)? != 0.0;
+            if !xs.contains(&x) {
+                return Err(E::NA);
+            }
+            n(xs.iter().filter(|&&v| if ascending { v < x } else { v > x }).count() as f64 + 1.0)
+        }
+        Func::Percentile | Func::PercentileInc => n(percentile(numbers(&a[..1], ctx)?, num(a, 1, ctx)?)?),
+        Func::Quartile | Func::QuartileInc => {
+            let q = num(a, 1, ctx)?.trunc();
+            if !(0.0..=4.0).contains(&q) {
+                return Err(E::Num);
+            }
+            n(percentile(numbers(&a[..1], ctx)?, q / 4.0)?)
+        }
+        Func::Avedev => {
+            let xs = numbers(a, ctx)?;
+            if xs.is_empty() {
+                return Err(E::Num);
+            }
+            let mean = sum(&xs)? / xs.len() as f64;
+            let dev: Vec<f64> = xs.iter().map(|x| (x - mean).abs()).collect();
+            n(clean(sum(&dev)? / xs.len() as f64)?)
+        }
+        Func::Geomean => {
+            let xs = numbers(a, ctx)?;
+            if xs.is_empty() || xs.iter().any(|&x| x <= 0.0) {
+                return Err(E::Num);
+            }
+            let logs: Vec<f64> = xs.iter().map(|x| x.ln()).collect();
+            n(clean((sum(&logs)? / xs.len() as f64).exp())?)
+        }
+
+        // --- more text
+        Func::Char => {
+            let k = num(a, 0, ctx)?.trunc();
+            if !(1.0..=255.0).contains(&k) {
+                return Err(E::Value);
+            }
+            t(char::from_u32(k as u32).map(String::from).unwrap_or_default())
+        }
+        Func::Code => match text(a, 0, ctx)?.encode_utf16().next() {
+            Some(unit) => n(unit as f64),
+            None => Err(E::Value),
+        },
+        Func::Unichar => {
+            let k = num(a, 0, ctx)?.trunc();
+            if !(1.0..=1_114_111.0).contains(&k) {
+                return Err(E::Value);
+            }
+            match char::from_u32(k as u32) {
+                Some(ch) => t(String::from(ch)),
+                None => Err(E::Value), // a surrogate is not a character
+            }
+        }
+        Func::Unicode => match text(a, 0, ctx)?.chars().next() {
+            Some(ch) => n(ch as u32 as f64),
+            None => Err(E::Value),
+        },
+        Func::Clean => t(text(a, 0, ctx)?.chars().filter(|ch| (*ch as u32) >= 32).collect::<String>()),
+        Func::Join => {
+            let sep = text(a, 0, ctx)?;
+            let mut parts: Vec<Rc<str>> = Vec::new();
+            for v in &a[1..] {
+                match v {
+                    Value::M(m) => {
+                        for row in m.to_array(eng) {
+                            for x in row {
+                                parts.push(to_text(&x)?);
+                            }
+                        }
+                    }
+                    Value::S(x) => parts.push(to_text(x)?),
+                }
+            }
+            let all: Vec<&str> = parts.iter().map(|p| &**p).collect();
+            t(all.join(&sep))
+        }
+        Func::Split => {
+            let src = text(a, 0, ctx)?;
+            let delimiter = text(a, 1, ctx)?;
+            if delimiter.is_empty() {
+                return Err(E::Value);
+            }
+            let mut parts: Vec<String> = if boolean(a, 2, true, ctx)? {
+                // Every character of the delimiter separates on its own.
+                let mut out = vec![String::new()];
+                for ch in src.chars() {
+                    if delimiter.contains(ch) {
+                        out.push(String::new());
+                    } else {
+                        out.last_mut().unwrap().push(ch);
+                    }
+                }
+                out
+            } else {
+                src.split(&*delimiter).map(String::from).collect()
+            };
+            if boolean(a, 3, true, ctx)? {
+                parts.retain(|p| !p.is_empty());
+            }
+            if parts.is_empty() {
+                return Err(E::Value);
+            }
+            let row = parts.into_iter().map(|p| parse_number(&p).map_or_else(|| Scalar::str(&p), Scalar::Num)).collect();
+            Ok(Value::M(Matrix::of(vec![row])))
+        }
+
+        // --- more dates
+        Func::Weeknum => {
+            let day = date_serial(a, 0, ctx)?.floor();
+            let kind = num_or(a, 1, 1.0, ctx)?;
+            if kind != 1.0 && kind != 2.0 {
+                return Err(E::Num);
+            }
+            let jan1 = jan1_of(day, d1904);
+            let wd = serial_to_parts(jan1, d1904).weekday;
+            n(((day - jan1 + if kind == 2.0 { (wd + 6.0) % 7.0 } else { wd }) / 7.0).floor() + 1.0)
+        }
+        Func::Isoweeknum => {
+            let day = date_serial(a, 0, ctx)?.floor();
+            // The ISO week of a date is the week of its Thursday.
+            let thursday = day - ((serial_to_parts(day, d1904).weekday + 6.0) % 7.0) + 3.0;
+            if thursday < 0.0 {
+                return Err(E::Num);
+            }
+            n(((thursday - jan1_of(thursday, d1904)) / 7.0).floor() + 1.0)
+        }
+        Func::Networkdays => {
+            let start = date_serial(a, 0, ctx)?.floor();
+            let end = date_serial(a, 1, ctx)?.floor();
+            let off = days_off(a, 2, ctx)?;
+            let mut count = 0.0;
+            let mut d = start.min(end);
+            while d <= start.max(end) {
+                if is_workday(d, &off, d1904) {
+                    count += 1.0;
+                }
+                d += 1.0;
+            }
+            n(if start <= end { count } else { -count })
+        }
+        Func::Workday => {
+            let mut day = date_serial(a, 0, ctx)?.floor();
+            let mut left = num(a, 1, ctx)?.trunc();
+            let off = days_off(a, 2, ctx)?;
+            if left.abs() > 1_000_000.0 {
+                return Err(E::Num);
+            }
+            let step = if left < 0.0 { -1.0 } else { 1.0 };
+            while left != 0.0 {
+                day += step;
+                if !(0.0..=2_958_465.0).contains(&day) {
+                    return Err(E::Num);
+                }
+                if is_workday(day, &off, d1904) {
+                    left -= step;
+                }
+            }
+            n(day)
+        }
+
+        // --- loans and investments
+        Func::Pmt => {
+            let rate = num(a, 0, ctx)?;
+            let nper = num(a, 1, ctx)?;
+            let pv = num(a, 2, ctx)?;
+            let fv = num_or(a, 3, 0.0, ctx)?;
+            let due = if num_or(a, 4, 0.0, ctx)? != 0.0 { 1.0 } else { 0.0 };
+            if nper == 0.0 {
+                return Err(E::Num);
+            }
+            if rate == 0.0 {
+                return n(clean(-(pv + fv) / nper)?);
+            }
+            let g = js_pow(1.0 + rate, nper);
+            n(clean((-rate * (pv * g + fv)) / ((g - 1.0) * (1.0 + rate * due)))?)
+        }
+        Func::Fv => {
+            let rate = num(a, 0, ctx)?;
+            let nper = num(a, 1, ctx)?;
+            let pmt = num(a, 2, ctx)?;
+            let pv = num_or(a, 3, 0.0, ctx)?;
+            let due = if num_or(a, 4, 0.0, ctx)? != 0.0 { 1.0 } else { 0.0 };
+            if rate == 0.0 {
+                return n(clean(-(pv + pmt * nper))?);
+            }
+            let g = js_pow(1.0 + rate, nper);
+            n(clean(-(pv * g + (pmt * (1.0 + rate * due) * (g - 1.0)) / rate))?)
+        }
+        Func::Pv => {
+            let rate = num(a, 0, ctx)?;
+            let nper = num(a, 1, ctx)?;
+            let pmt = num(a, 2, ctx)?;
+            let fv = num_or(a, 3, 0.0, ctx)?;
+            let due = if num_or(a, 4, 0.0, ctx)? != 0.0 { 1.0 } else { 0.0 };
+            if rate == 0.0 {
+                return n(clean(-(fv + pmt * nper))?);
+            }
+            let g = js_pow(1.0 + rate, nper);
+            n(clean(-(fv + (pmt * (1.0 + rate * due) * (g - 1.0)) / rate) / g)?)
+        }
+        Func::Npv => {
+            let rate = num(a, 0, ctx)?;
+            if rate == -1.0 {
+                return Err(E::Div0);
+            }
+            let mut total = 0.0;
+            for (i, v) in numbers(&a[1..], ctx)?.iter().enumerate() {
+                total += v / js_pow(1.0 + rate, i as f64 + 1.0);
+            }
+            n(clean(total)?)
+        }
         Func::Na => s(Scalar::Err(E::NA)),
         Func::If | Func::Ifs | Func::Iferror | Func::Ifna | Func::Switch | Func::Choose | Func::Iserror | Func::Iserr | Func::Isna => Err(E::Error),
     }
+}
+
+fn gcd2(mut x: f64, mut y: f64) -> f64 {
+    while y != 0.0 {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    x
+}
+
+/// Linear interpolation between the two values either side of the k-th fraction of the sorted list.
+fn percentile(mut xs: Vec<f64>, k: f64) -> R<f64> {
+    if xs.is_empty() || !(0.0..=1.0).contains(&k) {
+        return Err(E::Num);
+    }
+    xs.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+    let pos = k * (xs.len() - 1) as f64;
+    let lo = pos.floor() as usize;
+    let hi = (lo + 1).min(xs.len() - 1);
+    clean(xs[lo] + (pos - lo as f64) * (xs[hi] - xs[lo]))
+}
+
+fn jan1_of(day: f64, d1904: bool) -> f64 {
+    parts_to_serial(serial_to_parts(day, d1904).year, 1.0, 1.0, 0.0, 0.0, 0.0, d1904)
+}
+
+/// The days named in an optional holidays argument.
+fn days_off(a: &[Value], i: usize, ctx: &Ctx) -> R<std::collections::HashSet<u64>> {
+    let mut out = std::collections::HashSet::new();
+    match a.get(i) {
+        None | Some(Value::S(Scalar::Empty)) => {}
+        Some(_) => {
+            for x in numbers(&a[i..i + 1], ctx)? {
+                out.insert(x.floor().to_bits());
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn is_workday(day: f64, off: &std::collections::HashSet<u64>, d1904: bool) -> bool {
+    let wd = serial_to_parts(day, d1904).weekday;
+    wd != 0.0 && wd != 6.0 && !off.contains(&day.to_bits())
 }
 
 fn date_serial(a: &[Value], i: usize, ctx: &Ctx) -> R<f64> {
