@@ -10,6 +10,7 @@ import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
 import { findSandboxKeys, normalizeRepoUrl, resolveSandboxProfile } from "./repo-url.js";
+// asks claw-auth for a sandbox's signed repo list
 import { gitScopeForProfile } from "./git-scope-signer.js";
 import {
   cleanupSdlcGitCredentialMaterial,
@@ -58,6 +59,7 @@ function withRepoSetupSingleFlight(tool: ToolDefinition, profileKey: string): To
     async execute(params, context) {
       const chatKey = context ? storeKeyFromContext(context) : undefined;
       if (!chatKey) return run(params, context);
+      // one key per chat AND profile (\u0000 is only a separator between the two)
       const key = `${chatKey}\u0000${profileKey}`;
       const inflight = REPO_SETUP_INFLIGHT.get(key);
       if (inflight) return inflight;
@@ -406,6 +408,7 @@ function rememberSession(
     if (storeKey) SESSION_TEMPLATE.set(storeKey, template);
     SESSION_TEMPLATE.set(session.id, template);
   }
+  // remember which profile this sandbox was made for, by chat key and by sandbox id
   if (profile) {
     if (storeKey) SESSION_PROFILE.set(storeKey, profile);
     SESSION_PROFILE.set(session.id, profile);
@@ -414,6 +417,7 @@ function rememberSession(
 
 /** The profile key a cached session was created for; undefined when it has none. */
 function sessionProfile(session: Session, storeKey?: string): string | undefined {
+  // look up by chat key first, then by sandbox id
   return (storeKey ? SESSION_PROFILE.get(storeKey) : undefined) ?? SESSION_PROFILE.get(session.id);
 }
 
@@ -423,10 +427,14 @@ function sessionProfile(session: Session, storeKey?: string): string | undefined
  * (runtime service proof + this run's session token).
  */
 function gitScopeOptions(context: ToolExecutionContext, profile: string) {
+  // kata-sdk calls this hook right before it creates the claim
   return {
     gitScope: gitScopeForProfile(profile, {
+      // where claw-auth lives: run config, then env, then the in-cluster default
       authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
+      // signs the call as the runtime
       serviceAuth: context.serviceAuth,
+      // this run's session id and token, so claw-auth can look up what this run may use
       runSessionId: context.sessionId,
       sessionToken: context.sessionToken,
     }),
@@ -476,6 +484,7 @@ function evictSession(session: Session, storeKey?: string): void {
     SESSION_CREATED_AT.delete(storeKey);
     SESSION_OWNER.delete(storeKey);
     SESSION_TEMPLATE.delete(storeKey);
+    // forget the sandbox's profile along with its other records
     SESSION_PROFILE.delete(storeKey);
   }
   SESSION_STORE.delete(session.id);
@@ -865,6 +874,7 @@ function makeClient(config: Record<string, string>, templateOverride?: string): 
  * when no pin is set (callers then fall back to an explicit param / the default).
  */
 async function pinnedTemplateForContext(context: ToolExecutionContext): Promise<string | undefined> {
+  // just the template of the pinned profile (the key is not needed here)
   return (await pinnedProfileForContext(context))?.template;
 }
 
@@ -872,7 +882,9 @@ async function pinnedTemplateForContext(context: ToolExecutionContext): Promise<
 async function pinnedProfileForContext(context: ToolExecutionContext): Promise<{ key: string; template: string } | undefined> {
   const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
   if (!pinnedRepo) return undefined;
+  // the pinned repo name is the profile key; find its template in this run's profiles
   const template = (await runRepoConfigs(context))[pinnedRepo]?.template;
+  // keep the key too: it is the profile the signed list is asked for
   return template ? { key: pinnedRepo, template } : undefined;
 }
 
@@ -1001,6 +1013,7 @@ export const sandboxCreate: ToolDefinition = {
     if (byRepo && "error" in byRepo) return byRepo.error;
     // A repo-matched profile, then a UI-pinned sandbox repo, win over whatever template the LLM passed —
     // a pinned agent must always get its own sandbox, never the legacy kata one.
+    // only look at the pin when no repo profile matched
     const pinned = byRepo ? undefined : await pinnedProfileForContext(context);
     // The profile this sandbox is for (repo match, else the pin). None → a plain
     // sandbox with no git scope.
@@ -1039,8 +1052,11 @@ export const sandboxCreate: ToolDefinition = {
         timeoutMs,
         idleTimeoutMs,
         ...(template ? { template } : {}),
+        // a sandbox for a profile asks claw-auth for the signed list and puts it on the claim.
+        // no profile = no list. if claw-auth cannot sign, createSession throws and no sandbox is made.
         ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
       });
+      // remember the profile next to the template, so a different profile later gets a new sandbox
       rememberSession(storeKey, session, template, ownerFromContext(context), profileKey);
       await reportExperimentSandboxCreated(
         context,
@@ -1193,6 +1209,7 @@ export const sandboxRun: ToolDefinition = {
     try {
       const byRepo = await repoProfileFor(params, context);
       if (byRepo && "error" in byRepo) return byRepo.error;
+      // same profile choice as sandbox-create: repo match first, else the pin
       const pinned = byRepo ? undefined : await pinnedProfileForContext(context);
       const profileKey = byRepo?.key ?? pinned?.key;
       const pinnedTemplate = byRepo?.config.template ?? pinned?.template;
@@ -1203,6 +1220,7 @@ export const sandboxRun: ToolDefinition = {
       const client = makeClient(context.config, oneShotTemplate);
       const result = await client.exec(cmd, {
         timeoutMs,
+        // the one-shot sandbox gets its profile's signed list too
         ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
       });
       return redactAndStringify({
@@ -2005,13 +2023,16 @@ async function configureGitIdentity(
 
 /** git's last non-empty stderr line, redacted and capped, for an error message. */
 function lastStderrLine(stderr: string | null | undefined): string {
+  // git's last non-empty error line usually says why it failed
   const lines = (stderr ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const last = lines[lines.length - 1] ?? "";
+  // cap the length and hide any secrets before it goes into a message
   return redactSecrets(last.length > 300 ? `${last.slice(0, 300)}…` : last);
 }
 
 /** The setup tool's answer when a fetch/checkout job ended non-zero (e.g. the git-gateway refused it). */
 function fetchRefusedError(what: string, branch: string, status: JobStatus, sessionId: string): string {
+  // a clear error: which repo and branch, git's exit code and last line, and that setup did not finish
   const detail = lastStderrLine(status.stderr);
   return redactSecrets(
     `Error: The ${what} could not be fetched: git exited ${status.exitCode} while fetching/checking out ${branch}` +
@@ -2098,8 +2119,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           timeoutMs: noRepoDuration,
           idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
           template: config.template,
+          // this sandbox gets the signed list for this tool's profile
           ...gitScopeOptions(context, profileKey),
         });
+        // remember the profile so only this profile reuses the sandbox
         rememberSession(storeKey, session, config.template, ownerFromContext(context), profileKey);
         await reportExperimentSandboxCreated(context, session, config.template);
         return JSON.stringify({ sessionId: session.id, status: "ready", template: config.template, ports: config.ports || {} });
@@ -2142,6 +2165,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               if (status.done) {
                 done = true;
                 if (status.exitCode !== null && status.exitCode !== 0) {
+                  // git refused (for example the repo is not on this sandbox's signed list):
+                  // stop setup with a clear error instead of carrying on
                   return fetchRefusedError(`auxiliary repository ${aux.name}`, branch, status, session.id);
                 }
                 log.push(`Aux ${aux.name}: on ${branch}`);
@@ -2153,6 +2178,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
           }
         }
+        // no aux fetch was refused (other problems were only logged)
         return null;
       };
 
@@ -2202,6 +2228,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                 `git fetch origin ${baseBranch} && git checkout -B ${baseBranch} FETCH_HEAD && git checkout -B ${branchName}; fi)`,
               );
               const deadline = Date.now() + 30_000;
+              // keep the job's final status so we can look at git's exit code
               let finished: JobStatus | undefined;
               while (Date.now() < deadline) {
                 await new Promise((r) => setTimeout(r, 1_000));
@@ -2211,9 +2238,12 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                   break;
                 }
               }
+              // git ended with an error (for example the fetch was refused): fail setup with a
+              // clear error instead of saying the checkout worked
               if (finished && finished.exitCode !== null && finished.exitCode !== 0) {
                 return fetchRefusedError(`repository ${normalizeRepoUrl(config.repoUrl ?? "") ?? config.name}`, branchName, finished, cached.id);
               }
+              // not finished within 30s: say so, instead of claiming it was checked out
               log.push(
                 finished
                   ? `Checked out ${branchName} on existing session.`
@@ -2225,6 +2255,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             // Re-run aux branch checkouts even on reuse: caller may have
             // passed a different auxBranches map this turn. Idempotent if
             // already on the requested branches.
+            // if an auxiliary repo's fetch was refused, stop setup with that error
             const auxRefused = await checkoutAuxBranches(cached);
             if (auxRefused) return auxRefused;
             // Refresh git identity on reuse too — the userEmail/userName in
@@ -2243,6 +2274,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           if (!isRepoTemplate) {
             log.push(`Cached session ${cached.id} is on the wrong template — discarding and creating a fresh repo-template VM.`);
           } else if (!isSameProfile) {
+            // the cached sandbox's list was signed for another profile, so it cannot be used here
             log.push(`Cached session ${cached.id} was created for another profile — creating a new sandbox for ${profileKey}.`);
           } else {
             log.push(`Cached session ${cached.id} is dead — recreating.`);
@@ -2264,8 +2296,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
         template: claimTemplate,
         readyTimeoutMs: config.readyTimeoutMs || 10 * 60 * 1000,
+        // the new sandbox gets the signed list for this tool's profile
         ...gitScopeOptions(context, profileKey),
       });
+      // remember the profile so only this profile reuses the sandbox
       rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey);
       await reportExperimentSandboxCreated(context, session, claimTemplate);
       log.push(`Session created: ${session.id}`);
@@ -2281,6 +2315,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         }
         throw new Error(`${label} timed out after ${timeoutMs / 1000}s`);
       };
+      // for the other jobs: wait, and throw an error on a non-zero exit
       const pollUntilDone = async (jobId: string, label: string, timeoutMs: number) => {
         const status = await pollUntilFinished(jobId, label, timeoutMs);
         if (status.exitCode !== null && status.exitCode !== 0) {
@@ -2389,8 +2424,11 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             `git checkout -B ${branchName} FETCH_HEAD; else ` +
             `git fetch origin ${baseBranch} && git checkout -B ${baseBranch} FETCH_HEAD && git checkout -B ${branchName}; fi)`,
           );
+          // wait for the fetch to finish, then look at git's exit code ourselves
           const fetchLabel = `git fetch+checkout ${branchName}`;
           const fetched = await pollUntilFinished(branchJobId, fetchLabel, 60_000);
+          // non-zero exit: git refused the fetch (for example the repo is not on the signed
+          // list), so setup fails with a clear error naming the repo
           if (fetched.exitCode !== null && fetched.exitCode !== 0) {
             return fetchRefusedError(`repository ${normalizeRepoUrl(config.repoUrl ?? "") ?? config.name}`, branchName, fetched, session.id);
           }
@@ -2518,6 +2556,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // prebake clones these alongside the primary; here we just refresh
       // them to the agent's requested branch. No-op when config has no
       // auxRepos (xyne-spaces and any other single-repo template).
+      // if an auxiliary repo's fetch was refused, stop setup with that error
       const auxRefused = await checkoutAuxBranches(session);
       if (auxRefused) return auxRefused;
 
@@ -2670,6 +2709,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       });
     },
   };
+  // only one setup at a time per chat and profile
   return withRepoSetupSingleFlight(tool, profileKey);
 }
 
@@ -2819,6 +2859,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
       ...gitScopeOptions(context, SBX_GIT.profileKey),
     });
     // No owner → shared across conversations; mark it so ownership checks pass.
+    // remember its profile, so it is reused only for that profile
     rememberSession(key, session, SBX_GIT.template, undefined, SBX_GIT.profileKey);
     bindCaller(session);
     SHARED_SESSIONS.add(session.id);
@@ -2914,6 +2955,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
     if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
       try {
+        // the pinned repo name is the profile key the signed list is asked for
         return await makeRepoSetupTool(profile, pinnedRepo!).execute(
           sessionDurationMs ? { sessionDurationMs } : {},
           context,
@@ -2978,6 +3020,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     };
 
     // Create a temporary tool using the factory and execute it
+    // repoName is this profile's key, so the sandbox gets that profile's signed list
     const repoTool = makeRepoSetupTool(writeConfig, repoName);
     let result: string;
     try {

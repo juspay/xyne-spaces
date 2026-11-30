@@ -256,6 +256,7 @@ export interface SbxGitConfig {
 export const SBX_GIT: SbxGitConfig = {
   template: "sbx-git-template",
   sharedSessionKey: "sbx-git:shared",
+  // the profile name sent to claw-auth when the shared read-only sandbox is created
   profileKey: "sbx-git",
   sessionTimeoutMs: 24 * 60 * 60 * 1000, // 24h; kept warm/refreshed by a cron
   // Repos cloned to /workspace/<repo> in the shared pod's prebake. MUST stay in

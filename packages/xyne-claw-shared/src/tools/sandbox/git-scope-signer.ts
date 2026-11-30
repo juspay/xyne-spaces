@@ -1,4 +1,27 @@
 /**
+ *
+ * Human explanation of this file :
+ *
+ * a sandbox has no git keys. all its git traffic goes through git-gateway, and
+ * git-gateway only lets it fetch/push the repos on the sandbox's signed list.
+ * this file gets that signed list for one sandbox, before the sandbox is created.
+ *
+ * gitScopeSignerUrl -> builds the claw-auth address to ask for the list
+ * checkGitScopeToken -> looks inside the token claw-auth sent back and makes sure
+ *                       it is well-formed and made for this exact sandbox claim
+ * requestGitScope -> calls claw-auth, checks the answer, returns the token
+ * gitScopeForProfile -> wraps requestGitScope in the shape kata-sdk's createSession
+ *                       expects (its `gitScope` option), for one profile
+ *
+ * Why this is required : the token is put on the SandboxClaim as the annotation
+ * xyne.ai/git-scope in the same create call, and git-gateway reads the list from
+ * there. if claw-auth cannot give a good token, requestGitScope throws and the
+ * sandbox for that profile is not created at all.
+ *
+ * one list per sandbox: the runtime may only create and delete claims (rbac.yaml),
+ * so the list on a claim cannot be swapped later.
+ */
+/**
  * Runtime side of the git scope: ask claw-auth (the signer) for the signed list
  * of repositories one SandboxClaim may use, and check the answer before it goes
  * on the claim. The runtime has no public key, so it cannot check the
@@ -21,6 +44,7 @@ import { isCanonicalGitScopeRepo } from "../../git-scope/repos.js";
 
 /** The claw-auth route, for one run session. */
 export function gitScopeSignerUrl(authUrl: string, runSessionId: string): string {
+  // drop trailing slashes from the base url, and escape the session id so it is safe inside the path
   return `${authUrl.trim().replace(/\/+$/, "")}/claw/api/v1/sessions/${encodeURIComponent(runSessionId)}/git-scope`;
 }
 const SIGNER_TIMEOUT_MS = 10_000;
@@ -52,23 +76,30 @@ const HEADER_KEYS = ["alg", "typ", "kid"];
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
+  // true only for a plain object (not null, not an array)
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function hasExactlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  // same number of keys and every expected key present = nothing missing and nothing extra
   return Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
 }
 
 function decodeSegment(segment: string | undefined): Buffer | null {
+  // only url-safe base64 characters are allowed (no padding, no + or /)
   if (segment === undefined || !B64URL_RE.test(segment)) return null;
+  // decode, then encode again: if the text does not come back the same, it was not
+  // written the one standard way, so it is rejected
   const bytes = Buffer.from(segment, "base64url");
   return bytes.toString("base64url") === segment ? bytes : null;
 }
 
 function decodeJson(segment: string | undefined): Record<string, unknown> | null {
+  // base64url text -> bytes first
   const bytes = decodeSegment(segment);
   if (!bytes) return null;
   try {
+    // bytes -> json; text that is not json, or json that is not an object, is rejected
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     return isRecord(value) ? value : null;
   } catch {
@@ -82,26 +113,36 @@ function decodeJson(segment: string | undefined): Record<string, unknown> | null
  * problem, or null when the token is acceptable. Never repeats a token value.
  */
 export function checkGitScopeToken(token: unknown, expected: GitScopeSignRequest): string | null {
+  // it must be a non-empty string and not too long
   if (typeof token !== "string" || token.length === 0) return "no token";
   if (token.length > GIT_SCOPE_MAX_TOKEN_LENGTH) return `token is longer than ${GIT_SCOPE_MAX_TOKEN_LENGTH} characters`;
+  // a token is three parts joined by dots: header.payload.signature
   const parts = token.split(".");
   if (parts.length !== 3) return "token is not three base64url parts";
+  // header: exactly alg, typ and kid (the signing key's id), and it must say it is a git scope token
   const header = decodeJson(parts[0]);
   if (!header || !hasExactlyKeys(header, HEADER_KEYS)) return "token header is malformed";
   if (header["alg"] !== GIT_SCOPE_ALG || header["typ"] !== GIT_SCOPE_TYP) return "token is not a git scope (alg/typ)";
   if (typeof header["kid"] !== "string" || header["kid"].length === 0) return "token header has no kid";
+  // signature: we have no public key here, so we only check its size (64 bytes), not that it is genuine
   const signature = decodeSegment(parts[2]);
   if (!signature || signature.length !== 64) return "token signature is not 64 bytes";
+  // payload: exactly the expected fields, in a version we understand
   const payload = decodeJson(parts[1]);
   if (!payload || !hasExactlyKeys(payload, PAYLOAD_KEYS)) return "token payload is malformed";
   if (payload["v"] !== GIT_SCOPE_VERSION) return "token payload has an unsupported version";
+  // the token must be for this exact claim: same claim name, namespace, template,
+  // profile, and an end time equal to the claim's end time
   if (payload["claim"] !== expected.claimName) return "token is for another claim";
   if (payload["ns"] !== expected.namespace) return "token is for another namespace";
   if (payload["tpl"] !== expected.template) return "token is for another template";
   if (payload["profile"] !== expected.profile) return "token is for another profile";
   if (payload["exp"] !== expected.endTime) return "token end time is not the claim's end time";
+  // iat (when it was signed, unix seconds) must be a whole number before the end time
   const iat = payload["iat"];
   if (typeof iat !== "number" || !Number.isSafeInteger(iat) || iat < 0 || iat >= expected.endTime) return "token iat is invalid";
+  // repos: a list of { repo, access }; each repo written in its standard form,
+  // access "rw" (read and write) or "r" (read only), and no repo listed twice
   const repos = payload["repos"];
   if (!Array.isArray(repos)) return "token repos is not an array";
   const seen = new Set<string>();
@@ -112,6 +153,7 @@ export function checkGitScopeToken(token: unknown, expected: GitScopeSignRequest
     if (seen.has(entry["repo"])) return "token lists a repository twice";
     seen.add(entry["repo"]);
   }
+  // nothing wrong found
   return null;
 }
 
@@ -133,16 +175,21 @@ export interface RequestGitScopeOptions {
 
 /** Ask claw-auth for one claim's list and check it. Throws GitScopeSignerError on any failure. */
 export async function requestGitScope(options: RequestGitScopeOptions): Promise<string> {
+  // every failure becomes the same kind of error, naming claw-auth and the profile
   const { request, transport } = options;
   const fail = (why: string) =>
     new GitScopeSignerError(`The git-scope signer (claw-auth) ${why}; the sandbox for profile "${request.profile}" was not created.`);
+  // all four pieces are needed to call claw-auth; if one is missing we stop here
   const authUrl = transport.authUrl?.trim();
   if (!authUrl || !transport.serviceAuth || !transport.runSessionId || !transport.sessionToken) {
     throw fail("cannot be asked from this run (no claw-auth URL, service signer or run session token)");
   }
+  // the address for this run's session; tests may pass their own fetch, else the real one is used
   const url = gitScopeSignerUrl(authUrl, transport.runSessionId);
   const doFetch = options.fetchImpl ?? fetch;
 
+  // call claw-auth: the service proof says "this is the runtime", the bearer token says
+  // "for this run". the body is the claim we want a list for. give up after the timeout.
   let response: Response;
   try {
     response = await doFetch(url, {
@@ -162,6 +209,7 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
     throw fail(`could not be reached (${timedOut ? "timed out" : "network error"})`);
   }
 
+  // read the body as json; a body that is not json is kept as undefined
   let body: unknown;
   try {
     body = await response.json();
@@ -175,10 +223,13 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
     const reason = text && !LOOKS_STALE_RE.test(text) ? `: ${text}` : "";
     throw fail(`refused the request (HTTP ${response.status}${reason})`);
   }
+  // a success must come with a json body
   if (body === undefined) throw fail("returned a response that is not JSON");
+  // take the token out of the body and check it is made for this claim before we use it
   const token = isRecord(body) ? body["token"] : undefined;
   const problem = checkGitScopeToken(token, request);
   if (problem) throw fail(`returned an unusable list: ${problem}`);
+  // safe to return: the check above proved it is a non-empty string
   return token as string;
 }
 
@@ -188,6 +239,8 @@ export function gitScopeForProfile(
   transport: GitScopeSignerTransport,
   extra: Omit<RequestGitScopeOptions, "transport" | "request"> = {},
 ): (claim: GitScopeClaim) => Promise<string> {
+  // kata-sdk calls this once, with the claim's name, namespace, template and end time;
+  // we add the profile and ask claw-auth
   return (claim) =>
     requestGitScope({
       ...extra,
@@ -197,6 +250,7 @@ export function gitScopeForProfile(
         claimName: claim.claimName,
         namespace: claim.namespace,
         template: claim.template,
+        // claw-auth wants unix seconds, kata-sdk gives a Date
         endTime: Math.floor(claim.endTime.getTime() / 1000),
       },
     });
