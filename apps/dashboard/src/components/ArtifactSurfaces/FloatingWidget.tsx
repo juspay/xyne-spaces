@@ -198,7 +198,7 @@ export const FloatingWidget = ({
   const toolbar = (
     <div
       className={cn(
-        'absolute inset-x-0 flex items-center gap-1 rounded-md border border-border bg-popover px-1 text-popover-foreground shadow-sm',
+        'absolute inset-x-0 flex items-center gap-1 rounded-md border border-border bg-popover px-1 text-popover-foreground shadow-xs',
         'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100',
         drag && 'opacity-100',
       )}
@@ -335,7 +335,7 @@ export const FloatingWidget = ({
   return (
     <div
       ref={frameRef}
-      className='group fixed z-[44]'
+      className='group fixed z-44'
       style={{ ...APP_NO_DRAG_STYLE, ...position, width: size.width, height: size.height }}
       data-testid='artifact-widget'
     >

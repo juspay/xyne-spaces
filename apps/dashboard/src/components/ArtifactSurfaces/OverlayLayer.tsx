@@ -91,7 +91,7 @@ export const OverlayLayer = ({ appId }: { appId: string }): ReactElement | null 
 
   return (
     <div
-      className='pointer-events-none fixed inset-0 z-[45] overflow-hidden'
+      className='pointer-events-none fixed inset-0 z-45 overflow-hidden'
       style={{ opacity: OVERLAY_MAX_OPACITY }}
       aria-hidden='true'
       inert

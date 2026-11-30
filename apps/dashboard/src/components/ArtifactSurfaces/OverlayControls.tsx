@@ -28,7 +28,7 @@ const TRACK = 'ARTIFACT_SURFACES';
  * Above everything, dialogs and Cmd+K included: the controls must stay reachable
  * whatever an overlay paints.
  */
-const CONTROL_Z = 'z-[10002]';
+const CONTROL_Z = 'z-10002';
 
 /**
  * A newly chosen overlay runs as a preview. Unless the viewer keeps it, it
@@ -60,7 +60,8 @@ export const OverlayConfirm = ({ appId }: { appId: string }): ReactElement => {
       aria-labelledby='overlay-confirm-title'
       aria-describedby='overlay-confirm-description'
       style={APP_NO_DRAG_STYLE}
-      className={`fixed left-1/2 top-4 ${CONTROL_Z} flex w-[min(420px,calc(100vw-32px))] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl`}
+      data-above-dialogs
+      className={`pointer-events-auto fixed left-1/2 top-4 ${CONTROL_Z} flex w-[min(420px,calc(100vw-32px))] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl`}
     >
       <div className='min-w-0 flex-1'>
         <p id='overlay-confirm-title' className='truncate text-sm font-medium'>
@@ -112,7 +113,11 @@ export const OverlayControl = ({
   const title = app?.title ?? 'Overlay';
 
   return (
-    <div className={`fixed bottom-4 left-4 ${CONTROL_Z}`} style={APP_NO_DRAG_STYLE}>
+    <div
+      className={`pointer-events-auto fixed bottom-4 left-4 ${CONTROL_Z}`}
+      style={APP_NO_DRAG_STYLE}
+      data-above-dialogs
+    >
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
