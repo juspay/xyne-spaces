@@ -140,7 +140,7 @@
             },
             {
               "type": "chore",
-              "release": false
+              "release": "patch"
             },
             {
               "type": null,
@@ -165,42 +165,6 @@
               "header"
             ]
           }
-        }
-      ],
-      [
-        "@semantic-release/npm",
-        {
-          "npmPublish": false,
-          "pkgRoot": "apps/dashboard"
-        }
-      ],
-      [
-        "@semantic-release/npm",
-        {
-          "npmPublish": false,
-          "pkgRoot": "apps/backend"
-        }
-      ],
-      [
-        "@semantic-release/npm",
-        {
-          "npmPublish": false
-        }
-      ],
-      "@semantic-release/changelog",
-      [
-        "@semantic-release/git",
-        {
-          "assets": [
-            "package.json",
-            "apps/dashboard/package.json",
-            "apps/backend/package.json",
-            "CHANGELOG.md"
-          ],
-          "message": "chore(release): ${nextRelease.version} [skip ci]",
-          "gitArgs": [
-            "--no-verify"
-          ]
         }
       ]
     ]

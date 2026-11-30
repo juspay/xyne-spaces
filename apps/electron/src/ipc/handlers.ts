@@ -29,7 +29,7 @@ import { setupMTLSIpcHandlers } from './mtls-handlers';
 import { setupSpacesMcpIpcHandlers } from './spaces-mcp-handlers';
 import { setupTransitKeyIpcHandlers } from './transit-key-handlers';
 import { config, ENABLE_LOCAL_HARNESS, FIRST_PARTY_HOSTS, isFirstPartyHostname } from '../app/config';
-import { performHardReload } from '../services/version-checker';
+import { performHardReload } from '../services/hard-reload';
 import { Logger, errorLogger } from '../services/logger/Logger';
 import ElectronEvent from '../services/logger/electron-events';
 import { normalizeExternalUrl } from '../utils/validation';
@@ -640,7 +640,7 @@ export function setupIpcHandlers(): void {
     }
   });
 
-  // App update handler - triggers hard reload when user clicks update button
+  // Server-pushed reload (dashboard performHardReload): clears the HTTP cache, then reloads.
   ipcMain.on('apply-app-update', () => {
     void performHardReload();
   });

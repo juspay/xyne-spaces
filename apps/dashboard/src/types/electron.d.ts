@@ -262,13 +262,6 @@ export interface ElectronAPI {
     permissionError: 'denied' | null;
   }>;
   getBundleVersion: () => Promise<string | null>;
-  onAppUpdateAvailable: (
-    callback: (data: {
-      currentVersion: string;
-      latestVersion: string;
-      loadType: 'manual' | 'auto';
-    }) => void,
-  ) => () => void;
   applyAppUpdate: () => void;
   requestAllMediaPermissions: () => Promise<{ microphone: boolean; camera: boolean }>;
   ipcSend?: (channel: string, ...args: unknown[]) => void;

@@ -34,6 +34,12 @@ RUN pnpm --filter xyne-spaces-backend exec prisma generate
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard
 
+# The release version CI assigned to this build. It is written into the app's
+# package.json here, after the install layer, so a new version doesn't
+# invalidate the dependency cache. version.json and __APP_VERSION__ read it.
+ARG APP_VERSION=
+RUN if [ -n "$APP_VERSION" ]; then cd apps/dashboard && npm pkg set version="$APP_VERSION"; fi
+
 # logger.ts imports the version from the repo-root package.json (../../../package.json)
 COPY package.json /package.json
 
