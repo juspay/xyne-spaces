@@ -9,6 +9,7 @@ import { ConditionalFormats } from '@ysheet/condfmt/model'
 import { Filters } from '@ysheet/filter/model'
 import { Notes } from '@ysheet/notes/model'
 import { Pivots } from '@ysheet/pivot/model'
+import { Protection } from '@ysheet/protect/model'
 import { createWorkbook } from '@ysheet/sheets'
 import { Validations } from '@ysheet/validation/model'
 
@@ -54,6 +55,7 @@ const MODULES: Entry[] = [
       wb.use(Comments).reply(id, { id: 'u2', name: 'Bo' }, 'yes', 2000)
     },
   },
+  { map: 'ysheet.protect', populate: (wb, s) => void wb.use(Protection).add(s, { r1: 6, c1: 3, r2: 7, c2: 4 }, 'totals', []) },
   { map: 'ysheet.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
 ]
 /** Top-level types that belong to the kernel. */

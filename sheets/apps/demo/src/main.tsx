@@ -6,6 +6,7 @@ import { Formatting, Hidden, Merges, Sizes, View } from '@ysheet/model'
 import { Pivots } from '@ysheet/pivot/model'
 import { Charts } from '@ysheet/charts/model'
 import { Comments } from '@ysheet/comments/model'
+import { Protection } from '@ysheet/protect/model'
 import { Filters } from '@ysheet/filter/model'
 import { ConditionalFormats } from '@ysheet/condfmt/model'
 import { Validations } from '@ysheet/validation/model'
@@ -59,7 +60,7 @@ async function boot() {
   presence.setUser(me)
   // For debugging and for the end-to-end tests.
   Object.assign(window, {
-    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts), filters: wb.use(Filters), hidden: wb.use(Hidden), condfmt: wb.use(ConditionalFormats), validation: wb.use(Validations), comments: wb.use(Comments) },
+    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts), filters: wb.use(Filters), hidden: wb.use(Hidden), condfmt: wb.use(ConditionalFormats), validation: wb.use(Validations), comments: wb.use(Comments), protection: wb.use(Protection) },
   })
 
   createRoot(document.getElementById('root')!).render(

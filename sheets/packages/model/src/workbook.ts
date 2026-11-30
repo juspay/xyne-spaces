@@ -583,28 +583,39 @@ export class Workbook implements AxisLookup {
     return rejected
   }
 
-  /** Remove the content of every cell in the range. */
-  clearRange(sheetId: string, range: RangePos): void {
+  /**
+   * Remove the content of every cell in the range. Guards are asked about each
+   * cell that holds something, as for any other edit; returns those they refused.
+   */
+  clearRange(sheetId: string, range: RangePos): Rejection[] {
+    const rejected: Rejection[] = []
     this.batch(() => {
       const s = this.need(sheetId)
       const cells = this.cells(s)
       const { r1, c1, r2, c2 } = this.clip(sheetId, range)
+      const drop = (key: string, row: number, col: number) => {
+        let reason: string | void = undefined
+        for (const fn of this.hooks.guard) if ((reason = fn(sheetId, row, col, { value: null }))) break
+        if (reason) rejected.push({ row, col, reason })
+        else cells.delete(key)
+      }
       // For large selections it is cheaper to walk what exists than every position.
       if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size * 2) {
         for (const key of [...cells.keys()]) {
           const [r, c] = splitCellKey(key)
           const row = s.rowIndex.get(r)
           const col = s.colIndex.get(c)
-          if (row !== undefined && col !== undefined && row >= r1 && row <= r2 && col >= c1 && col <= c2) cells.delete(key)
+          if (row !== undefined && col !== undefined && row >= r1 && row <= r2 && col >= c1 && col <= c2) drop(key, row, col)
         }
         return
       }
       for (let r = r1; r <= r2; r++)
         for (let c = c1; c <= c2; c++) {
           const key = cellKey(s.rowIds[r]!, s.colIds[c]!)
-          if (cells.has(key)) cells.delete(key)
+          if (cells.has(key)) drop(key, r, c)
         }
     })
+    return rejected
   }
 
   // ---------- rows & columns ----------

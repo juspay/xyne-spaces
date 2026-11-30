@@ -17,7 +17,8 @@
     "@ysheet/filter": "*",
     "@ysheet/condfmt": "*",
     "@ysheet/validation": "*",
-    "@ysheet/comments": "*"
+    "@ysheet/comments": "*",
+    "@ysheet/protect": "*"
   },
   "peerDependencies": {
     "react": "^18 || ^19",
