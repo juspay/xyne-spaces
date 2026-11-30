@@ -24,8 +24,16 @@ describe("describeCliPermission", () => {
     expect(describeCliPermission("Edit", { file_path: "/Users/me/repo/a.ts" })?.tool).toBe("edit-file");
   });
 
+  it("puts multi-line commands on a card too", () => {
+    expect(describeCliPermission("Bash", { command: "cat > a.txt <<'EOF'\nhi\nEOF" })).toEqual({
+      tool: "run-command",
+      params: { command: "cat > a.txt <<'EOF'\nhi\nEOF" },
+      allowRule: "Bash(cat > a.txt <<'EOF'\nhi\nEOF)",
+    });
+  });
+
   it("refuses requests it can't describe safely", () => {
-    expect(describeCliPermission("Bash", { command: "echo a\necho b" })).toBeNull();
+    expect(describeCliPermission("Bash", { command: "x".repeat(4001) })).toBeNull();
     expect(describeCliPermission("Edit", { file_path: "relative.ts" })).toBeNull();
     expect(describeCliPermission("bad name!", {})).toBeNull();
   });
@@ -76,7 +84,7 @@ describe("localFeatureGapMessage", () => {
     expect(
       localFeatureGapMessage(
         { provider: "claude-code", device: device() as never },
-        { workspace: { mode: undefined }, permissionMode: "auto-accept-edits" },
+        { workspace: {}, permissionMode: "auto-accept-edits" },
       ),
     ).toBeNull();
   });

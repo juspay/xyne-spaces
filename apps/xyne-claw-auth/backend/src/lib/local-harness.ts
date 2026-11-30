@@ -459,7 +459,7 @@ export interface CliPermissionRequest {
 export function describeCliPermission(toolName: string, input: Record<string, unknown>): CliPermissionRequest | null {
   if (toolName === "Bash") {
     const command = typeof input["command"] === "string" ? input["command"].trim() : "";
-    if (!command || command.length > 2000 || command.includes("\n")) return null;
+    if (!command || command.length > 4000) return null;
     const description = typeof input["description"] === "string" ? input["description"].trim().slice(0, 300) : "";
     return {
       tool: "run-command",
