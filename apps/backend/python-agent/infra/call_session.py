@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from livekit import rtc
 
 from config.logging import get_logger
-from infra.agent_transit import AgentTransitError, agent_transit
+from infra.agent_transit import AgentTransit, AgentTransitError, agent_transit
 
 logger = get_logger(__name__)
 
@@ -34,12 +34,25 @@ class CallSessionError(Exception):
 
 
 @dataclass(frozen=True)
+class TranscriptKey:
+    """The call's transcript storage key: `key` encrypts the object (GCS CSEK), `wrapped_key` is
+    stored beside it so the backend's readers can unwrap it through the encryption service."""
+    key: bytes
+    wrapped_key: str
+
+    def __repr__(self) -> str:
+        return "TranscriptKey(<redacted>)"
+
+
+@dataclass(frozen=True)
 class CallSession:
     # The call key as the clients receive it (base64 text), or None for an unencrypted call.
     call_key: Optional[str]
+    # Set when the backend encrypts what it stores: the transcript must be written under it.
+    transcript_key: Optional[TranscriptKey] = None
 
     def __repr__(self) -> str:  # keep the key out of any accidental log line
-        return f"CallSession(encrypted={self.call_key is not None})"
+        return f"CallSession(encrypted={self.call_key is not None}, transcript_encrypted={self.transcript_key is not None})"
 
     def encryption_options(self) -> Optional[rtc.E2EEOptions]:
         if self.call_key is None:
@@ -52,6 +65,16 @@ class CallSession:
                 ratchet_window_size=0,
             )
         )
+
+
+def _transcript_key(room_name: str, transit: Optional[AgentTransit], transit_error: str, storage_key: Optional[dict]) -> Optional[TranscriptKey]:
+    if not storage_key:
+        return None
+    if transit is None:
+        raise CallSessionError(transit_error)
+    wrapped_key = storage_key["wrappedKey"]
+    key = transit.open_call_storage_grant(room_name, storage_key["grant"], wrapped_key, int(storage_key["keyVersion"]))
+    return TranscriptKey(key=key, wrapped_key=wrapped_key)
 
 
 def _unseal(room_name: str, private_key: X25519PrivateKey, sealed: dict) -> str:
@@ -102,13 +125,16 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                 ) as response:
                     if response.status == 200:
                         data = await response.json()
+                        transcript_key = _transcript_key(room_name, transit, transit_error, data.get("storageKey"))
                         if not data.get("encrypted"):
-                            return CallSession(call_key=None)
+                            return CallSession(call_key=None, transcript_key=transcript_key)
                         if data.get("encryptedKey"):
                             if transit is None:
                                 raise CallSessionError(transit_error)
-                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]))
-                        return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
+                            call_key = transit.open_call_key(room_name, data["encryptedKey"])
+                        else:
+                            call_key = _unseal(room_name, private_key, data["sealedKey"])
+                        return CallSession(call_key=call_key, transcript_key=transcript_key)
                     reason = ""
                     if response.status == 403:
                         try:

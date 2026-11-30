@@ -156,7 +156,10 @@ async def entrypoint(ctx: JobContext):
         logger.error(f"call_session_unavailable | error={e}, action=not_joining")
         ctx.shutdown(reason="call_session_unavailable")
         return
-    logger.info(f"call_session_ready | encrypted={call_session.call_key is not None}")
+    logger.info(
+        f"call_session_ready | encrypted={call_session.call_key is not None}, "
+        f"transcript_encrypted={call_session.transcript_key is not None}"
+    )
 
     # Initialize conversation store (Redis-backed, without OpenAI client yet)
     conversation_store = None
@@ -246,6 +249,16 @@ async def entrypoint(ctx: JobContext):
             logger.info(f"gcs_bucket_initialized | bucket={config.gcs_bucket_name}, project={config.gcs_project_id}")
         else:
             logger.warning(f"gcs_bucket_not_available | project={config.gcs_project_id}, bucket={config.gcs_bucket_name}, fallback=local")
+
+    # The backend encrypts what it stores: write the transcript under the call's storage key.
+    transcript_key = call_session.transcript_key
+    if bucket is not None and transcript_key is not None:
+        keyed_bucket = bucket.with_object_key(transcript_key.key, transcript_key.wrapped_key)
+        if keyed_bucket is None:
+            logger.error(f"transcript_key_unsupported | storage_provider={config.storage_provider}, action=write_plaintext")
+        else:
+            bucket = keyed_bucket
+            logger.info("transcript_encryption_enabled | mode=csek")
 
     # Initialize transcription storage (GCS with buffer, or local fallback)
     use_buffer = bucket is not None  # Always buffer when GCS is available

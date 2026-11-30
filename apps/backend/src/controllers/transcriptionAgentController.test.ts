@@ -2,6 +2,7 @@ const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
 const sealKeyForAgent = jest.fn();
+const transcriptStorageKeyForAgent = jest.fn();
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId } } }));
@@ -15,7 +16,7 @@ jest.mock('@/services/noteTakerTranscriptService', () => ({ noteTakerTranscriptS
 jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch } }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
-  callEncryptionService: { credentialsForAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
+  callEncryptionService: { credentialsForAgent, sealKeyForAgent, transcriptStorageKeyForAgent, isUsableAgentPublicKey: () => true },
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
@@ -41,6 +42,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
+  transcriptStorageKeyForAgent.mockResolvedValue(undefined);
 });
 
 describe('POST /transcriptionAgent/:callId/session', () => {
@@ -66,6 +68,31 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     const res = await session(body);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(credentialsForAgent).not.toHaveBeenCalled();
+    expect(transcriptStorageKeyForAgent).not.toHaveBeenCalled();
+  });
+
+  it('adds the transcript storage key for the agent version it named', async () => {
+    const storageKey = { wrappedKey: 'ENC:v1|sk|w', grant: 'g', keyVersion: 3 };
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    transcriptStorageKeyForAgent.mockResolvedValue(storageKey);
+    const res = await session(body);
+    expect(transcriptStorageKeyForAgent).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'room-1' }), 2);
+    expect(res.json).toHaveBeenCalledWith({ success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', storageKey });
+  });
+
+  it('adds the transcript storage key to an unencrypted call too', async () => {
+    const storageKey = { wrappedKey: 'w', grant: 'g', keyVersion: 3 };
+    credentialsForAgent.mockResolvedValue(undefined);
+    transcriptStorageKeyForAgent.mockResolvedValue(storageKey);
+    const res = await session(body);
+    expect(res.json).toHaveBeenCalledWith({ success: true, encrypted: false, storageKey });
+  });
+
+  it('fails the session when the storage key cannot be issued, so nothing is written in clear', async () => {
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    transcriptStorageKeyForAgent.mockRejectedValue(new Error('service down'));
+    const res = await session(body);
+    expect(res.status).toHaveBeenCalledWith(500);
   });
 
   it('rejects a transit key version that is not a positive integer', async () => {

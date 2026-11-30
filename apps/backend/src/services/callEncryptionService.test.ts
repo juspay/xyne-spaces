@@ -10,14 +10,17 @@ const livekit = {
 
 const generateKey = jest.fn();
 const transformResponse = jest.fn();
+const sealCallStorageKey = jest.fn();
+const enc = { enableStorageEncryption: false };
+const fileStorage: { provider: string } = { provider: 'gcs' };
 
 const callRecording = { templateUrl: '', segmentEncryption: false };
 
-jest.mock('@/config/env', () => ({ config: { livekit, callRecording } }));
+jest.mock('@/config/env', () => ({ config: { livekit, callRecording, enc, fileStorage } }));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
-jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ generateKey, transformResponse }) }));
+jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ generateKey, transformResponse, sealCallStorageKey }) }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', ENDED: 'ENDED', CANCELLED: 'CANCELLED' },
@@ -225,6 +228,30 @@ describe('callEncryptionService with keys from the encryption service', () => {
   it('fails the join when the service cannot generate the key', async () => {
     generateKey.mockRejectedValue(new Error('unavailable'));
     await expect(callEncryptionService.credentialsForJoin(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, user)).rejects.toThrow('unavailable');
+  });
+});
+
+describe('callEncryptionService.transcriptStorageKeyForAgent', () => {
+  const call = { externalId: 'room-1', workspaceId: 'ws-1' };
+  afterEach(() => {
+    enc.enableStorageEncryption = false;
+    fileStorage.provider = 'gcs';
+  });
+
+  it("seals the call's storage key to the agent version it names when storage is encrypted", async () => {
+    enc.enableStorageEncryption = true;
+    sealCallStorageKey.mockResolvedValue({ wrappedKey: 'w', grant: 'g', keyVersion: 1 });
+    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, 2)).resolves.toEqual({ wrappedKey: 'w', grant: 'g', keyVersion: 1 });
+    expect(sealCallStorageKey).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'transcription', version: 2 } });
+  });
+
+  it('issues nothing when storage is not encrypted, the bucket is not GCS, or the agent has no transit key', async () => {
+    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, 2)).resolves.toBeUndefined();
+    enc.enableStorageEncryption = true;
+    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, undefined)).resolves.toBeUndefined();
+    fileStorage.provider = 's3';
+    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, 2)).resolves.toBeUndefined();
+    expect(sealCallStorageKey).not.toHaveBeenCalled();
   });
 });
 

@@ -29,11 +29,21 @@ class GCSBlobWriter(BlobWriter):
         self._writer.close()
 
 
+# Object metadata the backend's SafeStorageService reads: a GCS CSEK object whose key the
+# encryption service unwraps from `enc-wdek`.
+_META_VERSION = "enc-v"
+_META_WRAPPED_KEY = "enc-wdek"
+_CSEK_VERSION = "1"
+
+
 class GCSStorageBucket(StorageBucket):
     """GCS implementation of StorageBucket."""
 
     def __init__(self, bucket: storage.Bucket):
         self._bucket = bucket
+
+    def with_object_key(self, key: bytes, wrapped_key: str) -> StorageBucket:
+        return KeyedGCSStorageBucket(self._bucket, key, wrapped_key)
 
     @property
     def name(self) -> str:
@@ -52,6 +62,40 @@ class GCSStorageBucket(StorageBucket):
         blob = self._bucket.blob(filename)
         writer = blob.open("w", content_type=content_type)
         return GCSBlobWriter(writer)
+
+
+class KeyedGCSStorageBucket(GCSStorageBucket):
+    """Writes every object with a customer-supplied key (CSEK) and the metadata that lets the
+    backend unwrap it. Reads an existing object with the key only if it was written with one, so
+    a rejoin still appends to a transcript written in clear before encryption was turned on."""
+
+    def __init__(self, bucket: storage.Bucket, key: bytes, wrapped_key: str):
+        super().__init__(bucket)
+        self._key = key
+        self._metadata = {_META_VERSION: _CSEK_VERSION, _META_WRAPPED_KEY: wrapped_key}
+
+    def __repr__(self) -> str:
+        return f"KeyedGCSStorageBucket({self._bucket.name})"
+
+    def _keyed_blob(self, filename: str) -> storage.Blob:
+        blob = self._bucket.blob(filename, encryption_key=self._key)
+        blob.metadata = dict(self._metadata)
+        return blob
+
+    def download_as_bytes(self, filename: str) -> bytes:
+        existing = self._bucket.get_blob(filename)  # metadata needs no key
+        if existing is None:
+            return self._bucket.blob(filename).download_as_bytes()  # raises NotFound as before
+        # Same test as the backend's SafeStorageService: written in clear unless tagged CSEK.
+        if (existing.metadata or {}).get(_META_VERSION) != _CSEK_VERSION:
+            return existing.download_as_bytes()
+        return self._bucket.blob(filename, encryption_key=self._key).download_as_bytes()
+
+    def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
+        self._keyed_blob(filename).upload_from_string(content, content_type=content_type)
+
+    def open_writer(self, filename: str, content_type: str) -> BlobWriter:
+        return GCSBlobWriter(self._keyed_blob(filename).open("w", content_type=content_type))
 
 
 class GCSBucketProvider:

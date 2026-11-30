@@ -4,7 +4,7 @@ import { CallStatus, CallType, type CallEncryptionCredentials } from '@xyne/shar
 import { config } from '@/config/env';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
 import { getEncryptionProvider } from '@/services/encryption';
-import type { TransitCaller } from '@/services/encryption/types';
+import type { CallStorageKey, TransitCaller } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 
 /**
@@ -208,6 +208,28 @@ class CallEncryptionService {
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
     return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agentKeyVersion });
+  }
+
+  /**
+   * The key the agent encrypts the call's transcript with, when the backend encrypts what it
+   * stores (GCS only, like SafeStorageService). Sealed to the agent's pinned key, so the
+   * backend never holds it; readers unwrap `wrappedKey` from the object's metadata.
+   */
+  async transcriptStorageKeyForAgent(
+    call: Pick<Call, 'externalId' | 'workspaceId'>,
+    agentKeyVersion: number | undefined,
+  ): Promise<CallStorageKey | undefined> {
+    const provider = config.fileStorage.provider;
+    if (!config.enc.enableStorageEncryption || provider === 's3' || provider === 'azure') return undefined;
+    if (agentKeyVersion === undefined) {
+      logger.warn(`[${call.externalId}] agent_transcript_key_unavailable | reason=no_agent_transit_key`);
+      return undefined;
+    }
+    return getEncryptionProvider().sealCallStorageKey({
+      workspaceId: call.workspaceId,
+      callId: call.externalId,
+      proxyClient: { role: 'transcription', version: agentKeyVersion },
+    });
   }
 
   private async keyVersionForJoin(

@@ -47,3 +47,8 @@ class StorageBucket(abc.ABC):
     def open_writer(self, filename: str, content_type: str) -> BlobWriter:
         """Open a streaming writer for the given file."""
         ...
+
+    def with_object_key(self, key: bytes, wrapped_key: str) -> Optional["StorageBucket"]:
+        """This bucket, writing every object encrypted under `key` with `wrapped_key` beside it.
+        None when the provider can't (only GCS can, as only GCS buckets are decrypted on read)."""
+        return None

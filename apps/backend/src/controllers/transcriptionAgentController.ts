@@ -179,21 +179,27 @@ class TranscriptionAgentController {
         return;
       }
 
-      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+      const [encryption, storageKey] = await Promise.all([
+        callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion),
+        callEncryptionService.transcriptStorageKeyForAgent(call, transitKeyVersion),
+      ]);
+      // The agent encrypts the transcript it writes with this key; absent, it writes plaintext.
+      const transcript = storageKey ? { storageKey } : {};
+      const logTranscript = `transcript_encrypted=${storageKey !== undefined}`;
       if (!encryption) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
-        res.json({ success: true, encrypted: false });
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, ${logTranscript}, dispatch_id=${dispatchId}`);
+        res.json({ success: true, encrypted: false, ...transcript });
         return;
       }
 
       if (encryption.encryptedKey) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, dispatch_id=${dispatchId}`);
-        res.json({ success: true, encrypted: true, encryptedKey: encryption.encryptedKey });
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, ${logTranscript}, dispatch_id=${dispatchId}`);
+        res.json({ success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...transcript });
         return;
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
-      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
-      res.json({ success: true, encrypted: true, sealedKey });
+      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, ${logTranscript}, dispatch_id=${dispatchId}`);
+      res.json({ success: true, encrypted: true, sealedKey, ...transcript });
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       res.status(500).json({ success: false, error: 'Failed to open call session' });
