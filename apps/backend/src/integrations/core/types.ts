@@ -27,6 +27,7 @@ export enum ExternalSourcePlatform {
   APP_STORE = 'app-store-reviews',
   INSTAGRAM = 'instagram',
   FACEBOOK = 'facebook',
+  X = 'x',
 }
 
 export interface IngestionOptions {
@@ -159,6 +160,8 @@ export interface PostprocessContext {
   entityId: string;
   sourceId: string;
   normalizedData: NormalizedData;
+  /** True when this message created the conversation (unset on the duplicate path). */
+  isNew?: boolean;
 }
 
 /**
