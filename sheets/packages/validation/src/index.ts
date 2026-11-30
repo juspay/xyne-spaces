@@ -1,4 +1,4 @@
-import { testCondition, type Condition, type Scalar } from '@ysheet/core'
+import { testCondition, type Condition, type Scalar } from '@xyne-sheets/core'
 
 /**
  * Data validation computation: pure functions that say whether a value is

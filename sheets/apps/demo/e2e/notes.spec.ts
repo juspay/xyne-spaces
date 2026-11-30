@@ -14,7 +14,7 @@ test('a note: added from the menu, typed in a popover, marked on the cell, synce
   await note.fill('check with finance')
 
   // Typing in the note must not leak into the grid.
-  expect(await page.evaluate(() => (window as any).__ysheet.wb.getValue((window as any).__ysheet.wb.sheetIds[0], 1, 1))).toBeNull()
+  expect(await page.evaluate(() => (window as any).__xyneSheets.wb.getValue((window as any).__xyneSheets.wb.sheetIds[0], 1, 1))).toBeNull()
 
   // The cell carries an orange corner marker, painted on the canvas.
   const marker = () =>
@@ -28,7 +28,7 @@ test('a note: added from the menu, typed in a popover, marked on the cell, synce
 
   // The collaborator sees it on the same cell, even after a row is inserted above.
   await other.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 1)
   })
   await goto(other, 'B3')

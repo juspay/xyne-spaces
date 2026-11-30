@@ -1,5 +1,5 @@
-import { colToLetters, formatValueEx, isError, type CellStyle, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, Merges, Sizes, View, type Peer, type Workbook } from '@ysheet/model'
+import { colToLetters, formatValueEx, isError, type CellStyle, type RangePos, type Scalar } from '@xyne-sheets/core'
+import { Formatting, Merges, Sizes, View, type Peer, type Workbook } from '@xyne-sheets/model'
 
 /**
  * Canvas renderer. One function paints one frame from scratch, drawing only

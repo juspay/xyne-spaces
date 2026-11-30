@@ -7,7 +7,7 @@ import {
   type CellStyle,
   type SheetSnapshot,
   type WorkbookSnapshot,
-} from '@ysheet/core'
+} from '@xyne-sheets/core'
 
 /** Pick the delimiter that splits the first record into the most fields. */
 function detectDelimiter(text: string): string {

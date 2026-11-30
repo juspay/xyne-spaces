@@ -1,12 +1,12 @@
-import { formatValue, normRange, type CellAddress, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, Sizes, SnapshotParts, shrinkSpan, sheetKey, splitSheetKey, type Workbook } from '@ysheet/model'
+import { formatValue, normRange, type CellAddress, type RangePos, type Scalar } from '@xyne-sheets/core'
+import { Formatting, Sizes, SnapshotParts, shrinkSpan, sheetKey, splitSheetKey, type Workbook } from '@xyne-sheets/model'
 import { distinct, isActive, passes, type Criterion, type DistinctValue } from './index'
 
 /**
  * A filter on a sheet: a range whose first row is a header, and a criterion
  * per column. Rows that fail any criterion take no room on screen.
  *
- * Storage: `ysheet.filters`.
+ * Storage: `xyne-sheets.filters`.
  *   sheetId/range        ids of two opposite corners of the filtered range
  *   sheetId/c/colId      that column's criterion
  * One key per column, so two people filtering different columns both count.
@@ -41,7 +41,7 @@ export class Filters {
 
   constructor(private readonly wb: Workbook) {
     this.sizes = wb.use(Sizes)
-    this.map = wb.shared<unknown>('ysheet.filters', {
+    this.map = wb.shared<unknown>('xyne-sheets.filters', {
       onChange: (_keys, { rebuilt }) => {
         // After a reload everything was worked out again already.
         if (!rebuilt) this.refresh(null)

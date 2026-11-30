@@ -21,7 +21,7 @@ const pixel = (page: Page, address: string) =>
   }, address)
 
 const styleOf = (page: Page, row: number, col: number) =>
-  page.evaluate(([row, col]) => (window as any).__ysheet.fmt.getStyle((window as any).__ysheet.wb.sheetIds[0], row, col) ?? {}, [row, col] as const)
+  page.evaluate(([row, col]) => (window as any).__xyneSheets.fmt.getStyle((window as any).__xyneSheets.wb.sheetIds[0], row, col) ?? {}, [row, col] as const)
 
 const GREEN = [183, 225, 205] // #b7e1cd, the default rule fill
 const WHITE = [255, 255, 255]
@@ -54,7 +54,7 @@ test('a rule from the panel paints the cells that pass, and repaints when values
   await enter(page, 'B3', '1')
   await expect.poll(() => pixel(page, 'B3')).toEqual(WHITE)
   // The cell's own formatting is untouched: the fill is laid over it, not stored.
-  expect(await page.evaluate(() => (window as any).__ysheet.fmt.baseStyle((window as any).__ysheet.wb.sheetIds[0], 1, 1) ?? null)).toBeNull()
+  expect(await page.evaluate(() => (window as any).__xyneSheets.fmt.baseStyle((window as any).__xyneSheets.wb.sheetIds[0], 1, 1) ?? null)).toBeNull()
 })
 
 test('rule kinds, validation messages, editing, ordering and deleting', async ({ page }) => {
@@ -124,7 +124,7 @@ test('rule kinds, validation messages, editing, ordering and deleting', async ({
   // Delete it; undo brings it back.
   await panel.getByRole('button', { name: 'Delete rule 1' }).click()
   await expect(rules).toHaveCount(2)
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.keyboard.press(`${mod}+z`)
   await expect(rules).toHaveCount(3)
 
@@ -142,7 +142,7 @@ test('rules sync to a collaborator and stay on their cells when rows move', asyn
   await goto(page, 'F12')
   await goto(other, 'F12')
   await page.evaluate(() => {
-    const { wb, condfmt } = (window as any).__ysheet
+    const { wb, condfmt } = (window as any).__xyneSheets
     condfmt.add(wb.sheetIds[0], { r1: 1, c1: 1, r2: 4, c2: 1 }, { kind: 'cell', condition: { op: 'gt', a: '30' }, style: { fill: '#b7e1cd' } })
   })
   await expect.poll(() => pixel(other, 'B4')).toEqual(GREEN)
@@ -151,7 +151,7 @@ test('rules sync to a collaborator and stay on their cells when rows move', asyn
 
   // The collaborator inserts two rows above; the rule follows on both sides.
   await other.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 2)
   })
   await expect.poll(() => pixel(page, 'B6')).toEqual(GREEN)

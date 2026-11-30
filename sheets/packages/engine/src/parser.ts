@@ -1,4 +1,4 @@
-import { FormulaSyntaxError, tokenize, type ErrorCode, type RefPoint, type Token } from '@ysheet/core'
+import { FormulaSyntaxError, tokenize, type ErrorCode, type RefPoint, type Token } from '@xyne-sheets/core'
 
 /** Formula syntax tree. References are positional (zero-based). */
 export type Node =

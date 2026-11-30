@@ -10,9 +10,9 @@ async function scene(browser, name, seed, after) {
   if (only && !name.includes(only)) return
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
   const page = await context.newPage()
-  await page.addInitScript(() => sessionStorage.setItem('ysheet:user', JSON.stringify({ name: 'Otter', color: '#1967d2' })))
+  await page.addInitScript(() => sessionStorage.setItem('xyne-sheets:user', JSON.stringify({ name: 'Otter', color: '#1967d2' })))
   await page.goto(`${BASE}/?doc=shot${Date.now().toString(36)}`)
-  await page.locator('[data-ysheet="grid"]').waitFor()
+  await page.locator('[data-xyne-sheets="grid"]').waitFor()
   await page.evaluate(seed)
   if (after) await after(page)
   await page.waitForTimeout(400)
@@ -21,7 +21,7 @@ async function scene(browser, name, seed, after) {
 }
 
 const goto = async (page, address) => {
-  const box = page.locator('[data-ysheet="name-box"]')
+  const box = page.locator('[data-xyne-sheets="name-box"]')
   await box.click()
   await box.fill(address)
   await box.press('Enter')
@@ -34,7 +34,7 @@ const goto = async (page, address) => {
     browser,
     '6-charts',
     () => {
-      const { wb, fmt, charts, sizes } = window.__ysheet
+      const { wb, fmt, charts, sizes } = window.__xyneSheets
       const s = wb.sheetIds[0]
       const rows = [
         ['Month', 'Revenue', 'Costs'],
@@ -67,7 +67,7 @@ const goto = async (page, address) => {
     browser,
     '7-filter-and-conditional-formatting',
     () => {
-      const { wb, fmt, filters, condfmt } = window.__ysheet
+      const { wb, fmt, filters, condfmt } = window.__xyneSheets
       const s = wb.sheetIds[0]
       const rows = [
         ['Region', 'Product', 'Units', 'Revenue', 'Growth'],
@@ -110,7 +110,7 @@ const goto = async (page, address) => {
     browser,
     '8-validation-and-comments',
     () => {
-      const { wb, fmt, validation, comments, sizes } = window.__ysheet
+      const { wb, fmt, validation, comments, sizes } = window.__xyneSheets
       const s = wb.sheetIds[0]
       const rows = [
         ['Task', 'Owner', 'Status', 'Done', 'Hours'],
@@ -145,12 +145,12 @@ const goto = async (page, address) => {
     if (only && !'sales'.includes(only)) return
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
     const page = await context.newPage()
-    await page.addInitScript(() => sessionStorage.getItem('ysheet:user') || sessionStorage.setItem('ysheet:user', JSON.stringify({ name: 'Otter', color: '#1967d2' })))
+    await page.addInitScript(() => sessionStorage.getItem('xyne-sheets:user') || sessionStorage.setItem('xyne-sheets:user', JSON.stringify({ name: 'Otter', color: '#1967d2' })))
     const doc = `shot${Date.now().toString(36)}s`
     await page.goto(`${BASE}/?doc=${doc}`)
-    await page.locator('[data-ysheet="grid"]').waitFor()
+    await page.locator('[data-xyne-sheets="grid"]').waitFor()
     await page.evaluate(() => {
-      const { wb, fmt, sizes, view } = window.__ysheet
+      const { wb, fmt, sizes, view } = window.__xyneSheets
       const s = wb.sheetIds[0]
       wb.renameSheet(s, 'Sales')
       const regions = ['North', 'West', 'West', 'East', 'East', 'South', 'South', 'North', 'North']
@@ -195,14 +195,14 @@ const goto = async (page, address) => {
 
     // A second person, in another tab of the same browser.
     const other = await context.newPage()
-    await other.addInitScript(() => sessionStorage.setItem('ysheet:user', JSON.stringify({ name: 'Arjun', color: '#d93025' })))
+    await other.addInitScript(() => sessionStorage.setItem('xyne-sheets:user', JSON.stringify({ name: 'Arjun', color: '#d93025' })))
     await other.goto(`${BASE}/?doc=${doc}`)
-    await other.locator('[data-ysheet="grid"]').waitFor()
+    await other.locator('[data-xyne-sheets="grid"]').waitFor()
     await goto(other, 'B5:C8')
     await page.bringToFront()
     await goto(page, 'A2')
     await goto(page, 'G12')
-    const grid = await page.locator('[data-ysheet="grid"]').boundingBox()
+    const grid = await page.locator('[data-xyne-sheets="grid"]').boundingBox()
     const x = grid.x + 50 + 110 + 500 + 50
     const y = grid.y + 24 + 11 * 24 + 12
     await page.mouse.click(x, y, { button: 'right' })
@@ -219,7 +219,7 @@ const goto = async (page, address) => {
     await panel.getByLabel('Add to Columns').selectOption({ label: 'Product' })
     await panel.getByLabel('Add to Values').selectOption({ label: 'Revenue' })
     await page.evaluate(() => {
-      const { wb, fmt } = window.__ysheet
+      const { wb, fmt } = window.__xyneSheets
       const s = wb.sheetIds[wb.sheetIds.length - 1]
       fmt.setStyle(s, { r1: 1, c1: 1, r2: 5, c2: 5 }, { numFmt: '$#,##0' })
     })

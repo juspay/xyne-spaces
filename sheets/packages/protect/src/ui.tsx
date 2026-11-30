@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { formatA1Range, parseA1Range } from '@ysheet/core'
-import { type FeatureContext, type UiFeature, Icon } from '@ysheet/react'
+import { formatA1Range, parseA1Range } from '@xyne-sheets/core'
+import { type FeatureContext, type UiFeature, Icon } from '@xyne-sheets/react'
 import { mayEdit } from './index'
 import { Protection } from './model'
 import './protect.css'

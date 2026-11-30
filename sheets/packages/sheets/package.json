@@ -1,5 +1,5 @@
 {
-  "name": "@ysheet/sheets",
+  "name": "@xyne-sheets/sheets",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,18 +7,18 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ysheet/core": "*",
-    "@ysheet/model": "*",
-    "@ysheet/pivot": "*",
-    "@ysheet/react": "*",
-    "@ysheet/xlsx": "*",
-    "@ysheet/notes": "*",
-    "@ysheet/charts": "*",
-    "@ysheet/filter": "*",
-    "@ysheet/condfmt": "*",
-    "@ysheet/validation": "*",
-    "@ysheet/comments": "*",
-    "@ysheet/protect": "*"
+    "@xyne-sheets/core": "*",
+    "@xyne-sheets/model": "*",
+    "@xyne-sheets/pivot": "*",
+    "@xyne-sheets/react": "*",
+    "@xyne-sheets/xlsx": "*",
+    "@xyne-sheets/notes": "*",
+    "@xyne-sheets/charts": "*",
+    "@xyne-sheets/filter": "*",
+    "@xyne-sheets/condfmt": "*",
+    "@xyne-sheets/validation": "*",
+    "@xyne-sheets/comments": "*",
+    "@xyne-sheets/protect": "*"
   },
   "peerDependencies": {
     "react": "^18 || ^19",

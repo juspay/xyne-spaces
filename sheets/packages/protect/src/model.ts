@@ -1,11 +1,11 @@
-import { normRange, type RangePos } from '@ysheet/core'
-import { SnapshotParts, posKey, shrinkSpan, sheetKey, splitSheetKey, type Workbook } from '@ysheet/model'
+import { normRange, type RangePos } from '@xyne-sheets/core'
+import { SnapshotParts, posKey, shrinkSpan, sheetKey, splitSheetKey, type Workbook } from '@xyne-sheets/model'
 import { mayEdit, refusal } from './index'
 
 /**
  * Protected ranges: cells only some people are meant to edit.
  *
- * Storage: `ysheet.protect`, keyed `sheetId/id`: the ids of two opposite
+ * Storage: `xyne-sheets.protect`, keyed `sheetId/id`: the ids of two opposite
  * corners, a description, and the ids of the people who may edit.
  *
  * This is a courtesy, not a lock. It stops an edit made through this
@@ -44,7 +44,7 @@ export class Protection {
   private userId: string | undefined
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<Stored>('ysheet.protect', {
+    this.map = wb.shared<Stored>('xyne-sheets.protect', {
       onChange: () => {
         this.index.clear()
         return 'format'

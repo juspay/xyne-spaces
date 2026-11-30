@@ -11,7 +11,7 @@ async function seed(page: Page) {
 
 const chartInfo = (page: Page) =>
   page.evaluate(() => {
-    const { charts } = (window as any).__ysheet
+    const { charts } = (window as any).__xyneSheets
     return charts.list().map((c: any) => ({ ...c, data: charts.data(c.id) }))
   })
 
@@ -77,7 +77,7 @@ test('the chart editor: type, title, layout and delete, each undoable', async ({
   await editor.getByLabel('Chart title').fill('Sales by month')
   await expect(chart.locator('.ys-chart-title')).toHaveText('Sales by month')
   // Typing in the title must not leak into the grid.
-  expect(await page.evaluate(() => (window as any).__ysheet.wb.getInput((window as any).__ysheet.wb.sheetIds[0], 0, 0))).toBe('Month')
+  expect(await page.evaluate(() => (window as any).__xyneSheets.wb.getInput((window as any).__xyneSheets.wb.sheetIds[0], 0, 0))).toBe('Month')
 
   // Without the header row, the names are plotted as a (blank) first category.
   await editor.getByLabel('Header row').uncheck()
@@ -86,7 +86,7 @@ test('the chart editor: type, title, layout and delete, each undoable', async ({
 
   await editor.getByRole('button', { name: 'Delete chart' }).click()
   await expect(chart).toHaveCount(0)
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.keyboard.press(`${mod}+z`)
   await expect(chart).toHaveCount(1)
   await expect(chart.locator('.ys-chart-title')).toHaveText('Sales by month')
@@ -120,7 +120,7 @@ test('a chart can be dragged to another cell and resized, and stays with that ce
   // Insert a row above: the chart moves down with the cell it hangs from, and keeps its data.
   const top = (await chart.boundingBox())!.y
   await page.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 1)
   })
   await expect.poll(async () => Math.round((await chart.boundingBox())!.y - top)).toBe(24)
@@ -150,7 +150,7 @@ test('a chart syncs to a collaborator and follows their edits', async ({ context
   await page.locator('.ys-chart').click()
   await page.getByLabel('Chart type').selectOption('area')
   await other.evaluate(() => {
-    const { charts } = (window as any).__ysheet
+    const { charts } = (window as any).__xyneSheets
     charts.update(charts.list()[0].id, { title: 'From the other side' })
   })
   await expect(page.locator('.ys-chart-title')).toHaveText('From the other side')

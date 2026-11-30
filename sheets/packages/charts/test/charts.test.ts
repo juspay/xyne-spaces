@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { jsonCodec, type Scalar } from '@ysheet/core'
-import { Engine } from '@ysheet/engine'
-import { Workbook, loadSnapshot, toSnapshot } from '@ysheet/model'
+import { jsonCodec, type Scalar } from '@xyne-sheets/core'
+import { Engine } from '@xyne-sheets/engine'
+import { Workbook, loadSnapshot, toSnapshot } from '@xyne-sheets/model'
 import { chartData, detectLayout, niceScale, shortNumber } from '../src'
 import { Charts } from '../src/model'
 

@@ -1,4 +1,4 @@
-import { MAX_COLS, MAX_ROWS, err, formatGeneral, isError, type CellError, type ErrorCode, type Scalar } from '@ysheet/core'
+import { MAX_COLS, MAX_ROWS, err, formatGeneral, isError, type CellError, type ErrorCode, type Scalar } from '@xyne-sheets/core'
 import type { BinaryOp, Node } from './parser'
 
 /** Thrown to unwind evaluation with a spreadsheet error; caught per cell and by IFERROR. */

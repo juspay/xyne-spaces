@@ -1,5 +1,5 @@
 {
-  "name": "ysheet-monorepo",
+  "name": "xyne-sheets-monorepo",
   "private": true,
   "type": "module",
   "description": "Local-first collaborative spreadsheet: formula engine, XLSX parser, Yjs model, React grid.",
@@ -11,9 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dev": "npm run dev -w @ysheet/demo",
-    "build": "npm run build -w @ysheet/demo",
-    "e2e": "npm run e2e -w @ysheet/demo",
+    "dev": "npm run dev -w @xyne-sheets/demo",
+    "build": "npm run build -w @xyne-sheets/demo",
+    "e2e": "npm run e2e -w @xyne-sheets/demo",
     "notices": "node scripts/third-party-notices.mjs"
   },
   "devDependencies": {

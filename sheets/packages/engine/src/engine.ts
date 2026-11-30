@@ -1,4 +1,4 @@
-import { FormulaSyntaxError, MAX_COLS, MAX_ROWS, err, scalarEquals, type CalcEngine, type CellAddress, type CellInput, type RangePos, type Scalar } from '@ysheet/core'
+import { FormulaSyntaxError, MAX_COLS, MAX_ROWS, err, scalarEquals, type CalcEngine, type CellAddress, type CellInput, type RangePos, type Scalar } from '@xyne-sheets/core'
 import { evaluateCell, evaluateFormula, type EvalContext, type FnRegistry, type SheetView } from './eval'
 import { createFunctions } from './functions'
 import { parseFormula, type Node } from './parser'

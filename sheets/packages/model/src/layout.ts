@@ -1,4 +1,4 @@
-import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, normRange, type RangePos } from '@ysheet/core'
+import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, normRange, type RangePos } from '@xyne-sheets/core'
 import { sheetKey, splitSheetKey } from './schema'
 import type { Axis, Workbook } from './workbook'
 
@@ -7,7 +7,7 @@ export type SizeOverride = (sheetId: string, axis: Axis, id: string) => number |
 
 /**
  * Row heights and column widths.
- * Storage: `ysheet.sizes`, keyed `sheetId/r/rowId` and `sheetId/c/colId`.
+ * Storage: `xyne-sheets.sizes`, keyed `sheetId/r/rowId` and `sheetId/c/colId`.
  */
 export class Sizes {
   private readonly map
@@ -15,7 +15,7 @@ export class Sizes {
   private readonly overrides: { fn: SizeOverride; active: () => boolean }[] = []
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<number>('ysheet.sizes', {
+    this.map = wb.shared<number>('xyne-sheets.sizes', {
       onChange: () => {
         this.cache.clear()
         return 'layout'
@@ -110,14 +110,14 @@ export class Sizes {
 /**
  * Rows and columns hidden by hand. They stay in the sheet and in formulas;
  * they just take no room on screen.
- * Storage: `ysheet.hidden`, keyed `sheetId/r/rowId` and `sheetId/c/colId`.
+ * Storage: `xyne-sheets.hidden`, keyed `sheetId/r/rowId` and `sheetId/c/colId`.
  */
 export class Hidden {
   private readonly map
 
   constructor(private readonly wb: Workbook) {
     const sizes = wb.use(Sizes)
-    this.map = wb.shared<boolean>('ysheet.hidden', {
+    this.map = wb.shared<boolean>('xyne-sheets.hidden', {
       onChange: (keys, { rebuilt }) => {
         sizes.invalidate()
         // The engine is told too, for functions that leave hidden rows out. After a reload it was told everything already.
@@ -198,13 +198,13 @@ export class Hidden {
 
 /**
  * Frozen panes.
- * Storage: `ysheet.view`, keyed `sheetId/frozenRows` and `sheetId/frozenCols`.
+ * Storage: `xyne-sheets.view`, keyed `sheetId/frozenRows` and `sheetId/frozenCols`.
  */
 export class View {
   private readonly map
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<number>('ysheet.view', { onChange: () => 'layout' })
+    this.map = wb.shared<number>('xyne-sheets.view', { onChange: () => 'layout' })
     const drop = (sheetId: string | null) => {
       for (const k of [...this.map.keys()]) if (sheetId === null || splitSheetKey(k)[0] === sheetId) this.map.delete(k)
     }
@@ -228,13 +228,13 @@ type StoredMerge = [rowId1: string, colId1: string, rowId2: string, colId2: stri
 
 /**
  * Merged cells.
- * Storage: `ysheet.merges`, keyed `sheetId/mergeId`, holding the ids of two opposite corners.
+ * Storage: `xyne-sheets.merges`, keyed `sheetId/mergeId`, holding the ids of two opposite corners.
  */
 export class Merges {
   private readonly map
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<StoredMerge>('ysheet.merges', { onChange: () => 'layout' })
+    this.map = wb.shared<StoredMerge>('xyne-sheets.merges', { onChange: () => 'layout' })
     wb.hooks.deleteAxis.add((sheetId, axis, doomed) => {
       this.each(sheetId, (k, m) => {
         if (axis === 'rows' ? doomed.has(m[0]) || doomed.has(m[2]) : doomed.has(m[1]) || doomed.has(m[3])) this.map.delete(k)

@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import { MAX_COLS, MAX_ROWS, parseInput, valueToInput, type CalcEngine, type CellAddress, type ParsedInput, type RangePos, type Scalar } from '@ysheet/core'
+import { MAX_COLS, MAX_ROWS, parseInput, valueToInput, type CalcEngine, type CellAddress, type ParsedInput, type RangePos, type Scalar } from '@xyne-sheets/core'
 import { anchorFormula, renderFormula, type AxisLookup, type StoredEnd, type StoredFormula } from './anchor'
 import { KERNEL_TYPES, cellKey, posCol, posKey, posRow, splitCellKey, type StoredCell } from './schema'
 

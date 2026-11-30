@@ -60,10 +60,10 @@ export async function connect(doc: Y.Doc, docId: string): Promise<Connection> {
 
   // Local-only: IndexedDB for persistence, BroadcastChannel so tabs of this browser collaborate.
   const awareness = new Awareness(doc)
-  const persistence = new IndexeddbPersistence(`ysheet:${docId}`, doc)
+  const persistence = new IndexeddbPersistence(`xyne-sheets:${docId}`, doc)
   await persistence.whenSynced
   const remote = { transport: 'broadcast' }
-  const channel = new BroadcastChannel(`ysheet:${docId}`)
+  const channel = new BroadcastChannel(`xyne-sheets:${docId}`)
   doc.on('update', (update: Uint8Array, origin: unknown) => {
     if (origin !== remote) channel.postMessage({ t: 'doc', u: update })
   })

@@ -1,5 +1,5 @@
-import { colToLetters } from '@ysheet/core'
-import { Clipboard, Hidden, Merges, View } from '@ysheet/model'
+import { colToLetters } from '@xyne-sheets/core'
+import { Clipboard, Hidden, Merges, View } from '@xyne-sheets/model'
 import { inMenu, type FeatureContext, type UiFeature } from '../feature'
 import { Icon } from '../icons'
 import { cellSelection } from '../Grid'

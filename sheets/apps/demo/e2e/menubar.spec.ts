@@ -16,7 +16,7 @@ test('the menu bar runs the same commands as the toolbar and the right-click men
   await page.getByRole('menuitem', { name: 'Bold' }).click()
   expect((await style(page, 'A1')).bold).toBe(true)
   await expect(page.getByRole('menu')).toHaveCount(0)
-  await expect(page.locator('[data-ysheet="grid"]')).toBeFocused()
+  await expect(page.locator('[data-xyne-sheets="grid"]')).toBeFocused()
   await menu(page, 'Format').click()
   await expect(page.getByRole('menuitem', { name: 'Bold' })).toContainText('✓')
 
@@ -47,14 +47,14 @@ test('the menu bar runs the same commands as the toolbar and the right-click men
   await expect(page.getByRole('complementary', { name: 'Data validation' })).toBeVisible()
   await menu(page, 'File').click()
   await expect(page.getByRole('menuitem', { name: 'Import' })).toBeVisible()
-  await page.locator('[data-ysheet="formula-input"]').click()
+  await page.locator('[data-xyne-sheets="formula-input"]').click()
   await expect(page.getByRole('menu')).toHaveCount(0)
 })
 
 test('a read-only viewer finds the editing commands disabled', async ({ page }) => {
   const doc = await open(page)
   await page.goto(`/?doc=${doc}&readonly=1${process.env.E2E_ENGINE === 'ts' ? '&engine=ts' : ''}`)
-  await page.locator('[data-ysheet="grid"]').waitFor()
+  await page.locator('[data-xyne-sheets="grid"]').waitFor()
   await menu(page, 'Format').click()
   await expect(page.getByRole('menuitem', { name: 'Bold' })).toBeDisabled()
   await menu(page, 'Insert').click()

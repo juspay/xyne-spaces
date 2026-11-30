@@ -1,4 +1,4 @@
-import type { FileCodec } from '@ysheet/core'
+import type { FileCodec } from '@xyne-sheets/core'
 import { readCsv, writeCsv } from './csv'
 import { readXlsx } from './read'
 import { writeXlsx } from './write'

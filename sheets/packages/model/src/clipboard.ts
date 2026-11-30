@@ -1,4 +1,4 @@
-import { MAX_COLS, MAX_ROWS, shiftFormula, type CellStyle, type RangePos, type Scalar } from '@ysheet/core'
+import { MAX_COLS, MAX_ROWS, shiftFormula, type CellStyle, type RangePos, type Scalar } from '@xyne-sheets/core'
 import { Formatting } from './formatting'
 import type { CellEdit, Workbook } from './workbook'
 

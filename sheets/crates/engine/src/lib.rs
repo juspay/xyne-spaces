@@ -1,4 +1,4 @@
-//! ysheet calculation engine.
+//! xyne-sheets calculation engine.
 //!
 //! The crate is plain Rust (`Engine`) with a small C ABI on top for
 //! WebAssembly. Calls across the boundary are batched: the host encodes many

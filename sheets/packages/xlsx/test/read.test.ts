@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
-import type { CellSnapshot, SheetSnapshot, WorkbookSnapshot } from '@ysheet/core'
+import type { CellSnapshot, SheetSnapshot, WorkbookSnapshot } from '@xyne-sheets/core'
 import { readXlsx, XlsxError } from '../src'
 
 const MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'

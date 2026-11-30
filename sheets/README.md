@@ -1,4 +1,4 @@
-# ysheet
+# xyne-sheets
 
 A local-first, collaborative spreadsheet: formula engine, XLSX parser, Yjs data model and a canvas grid.
 Self-contained in this folder; the only thing it takes from Y-Sweet is the sync transport.
@@ -90,7 +90,7 @@ Only needed if you edit `crates/engine`. Install Rust with the `wasm32-unknown-u
 (`rustup target add wasm32-unknown-unknown`), then:
 
 ```bash
-npm run build -w @ysheet/engine-wasm     # recompiles and replaces the checked-in .wasm
+npm run build -w @xyne-sheets/engine-wasm     # recompiles and replaces the checked-in .wasm
 npm test                                 # the conformance and differential tests compare it with the TypeScript engine
 ```
 
@@ -329,7 +329,7 @@ A pivot table follows the same rule as everything else: its *definition* is shar
 
 ```mermaid
 flowchart LR
-  def["pivot definition<br/>(in the Y.Doc)"] --> compute["computePivot()<br/>pure function, @ysheet/pivot"]
+  def["pivot definition<br/>(in the Y.Doc)"] --> compute["computePivot()<br/>pure function, @xyne-sheets/pivot"]
   src["source cells<br/>(engine values)"] --> compute
   compute --> overlay["output overlay<br/>(engine cells, not stored)"]
   overlay --> formulas["formulas that read it"]
@@ -366,7 +366,7 @@ A range is one shared node, so `SUM(A1:A10000)` costs one edge. What cannot be o
 
 Both implement `CalcEngine` (in `core`) and pass the same conformance suite plus a 2,600-formula differential test.
 The app uses Rust by default; `?engine=ts` selects TypeScript. Measured through the interface, so the cost of crossing
-into WebAssembly is included (`npm run bench -w @ysheet/engine-wasm`, M-series laptop):
+into WebAssembly is included (`npm run bench -w @xyne-sheets/engine-wasm`, M-series laptop):
 
 | Workload | TypeScript | Rust/WASM | Speed-up |
 |---|---|---|---|
@@ -386,7 +386,7 @@ decompose a range into a smaller range plus one row, as HyperFormula does — no
 
 Next for scale, in order: range decomposition; run the engine in a Web Worker; stop reloading the engine on row/column edits.
 
-Rebuild the engine after changing `crates/engine`: `npm run build -w @ysheet/engine-wasm` (Rust with the
+Rebuild the engine after changing `crates/engine`: `npm run build -w @xyne-sheets/engine-wasm` (Rust with the
 `wasm32-unknown-unknown` target; no other tools). The built `.wasm` is checked in so JS-only work needs no Rust.
 
 ## Known limits
@@ -416,7 +416,7 @@ whenever dependencies change.
 ## Embedding
 
 ```tsx
-import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@ysheet/sheets'
+import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@xyne-sheets/sheets'
 
 const doc = new Y.Doc()
 const provider = createYjsProvider(doc, docId, authEndpoint, { offlineSupport: true }) // @y-sweet/client

@@ -1,4 +1,4 @@
-import type { BorderEdge, CellStyle } from '@ysheet/core'
+import type { BorderEdge, CellStyle } from '@xyne-sheets/core'
 import { escapeXml, parseXml, xmlBool, type Attrs } from './xml'
 
 /** Number formats that exist by id alone (ECMA-376 18.8.30); ids 5-8 and 37-44 use the en-US forms. */

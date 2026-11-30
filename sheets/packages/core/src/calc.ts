@@ -5,8 +5,8 @@ import type { Scalar } from './values'
  *
  * The model describes sheets positionally and asks for a recalculation; it
  * never looks inside. Two implementations exist: the TypeScript engine
- * (`@ysheet/engine`) and the Rust engine compiled to WebAssembly
- * (`@ysheet/engine-wasm`). Both must pass the same conformance suite.
+ * (`@xyne-sheets/engine`) and the Rust engine compiled to WebAssembly
+ * (`@xyne-sheets/engine-wasm`). Both must pass the same conformance suite.
  */
 export interface CellInput {
   value?: Scalar

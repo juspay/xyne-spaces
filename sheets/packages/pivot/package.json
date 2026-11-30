@@ -1,5 +1,5 @@
 {
-  "name": "@ysheet/pivot",
+  "name": "@xyne-sheets/pivot",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,14 +9,14 @@
     "./ui": "./src/ui.tsx"
   },
   "dependencies": {
-    "@ysheet/core": "*",
-    "@ysheet/model": "*",
-    "@ysheet/react": "*"
+    "@xyne-sheets/core": "*",
+    "@xyne-sheets/model": "*",
+    "@xyne-sheets/react": "*"
   },
   "peerDependencies": {
     "react": "^18 || ^19"
   },
   "devDependencies": {
-    "@ysheet/engine": "*"
+    "@xyne-sheets/engine": "*"
   }
 }

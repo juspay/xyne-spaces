@@ -1,11 +1,11 @@
-import { CONDITION_NAMES, conditionOperands, formatValue, normRange, type Condition, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, SnapshotParts, posCol, posKey, posRow, shrinkSpan, sheetKey, splitSheetKey, type Workbook } from '@ysheet/model'
+import { CONDITION_NAMES, conditionOperands, formatValue, normRange, type Condition, type RangePos, type Scalar } from '@xyne-sheets/core'
+import { Formatting, SnapshotParts, posCol, posKey, posRow, shrinkSpan, sheetKey, splitSheetKey, type Workbook } from '@xyne-sheets/model'
 import { allowed, explain, type Rule } from './index'
 
 /**
  * Data validation: rules about what a range of cells may hold.
  *
- * Storage: `ysheet.validation`, keyed `sheetId/ruleId`: the ids of two
+ * Storage: `xyne-sheets.validation`, keyed `sheetId/ruleId`: the ids of two
  * opposite corners of the range, the rule, and whether a failing entry is
  * refused or only marked. Where two rules cover a cell, the later one counts.
  *
@@ -58,7 +58,7 @@ export class Validations {
   private readonly lists = new Map<string, string[]>()
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<Stored>('ysheet.validation', {
+    this.map = wb.shared<Stored>('xyne-sheets.validation', {
       onChange: () => {
         this.forget(true)
         return 'format'

@@ -59,7 +59,7 @@
   border-radius: 3px;
   font-size: 11px;
 }
-.ysheet .ys-cf-rule {
+.xyne-sheets .ys-cf-rule {
   flex: 1;
   min-width: 0;
   height: auto;
@@ -124,13 +124,13 @@
   margin: 0;
   color: #c5221f;
 }
-.ysheet .ys-cf-form button {
+.xyne-sheets .ys-cf-form button {
   height: 28px;
   padding: 0 12px;
   border: 1px solid #d0d4da;
   background: #fff;
 }
-.ysheet .ys-cf-form button.ys-cf-primary {
+.xyne-sheets .ys-cf-form button.ys-cf-primary {
   color: #fff;
   background: #1a73e8;
   border-color: #1a73e8;

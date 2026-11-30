@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { WorkbookSnapshot } from '@ysheet/core'
+import type { WorkbookSnapshot } from '@xyne-sheets/core'
 import { readCsv, writeCsv } from '../src'
 
 const values = (wb: WorkbookSnapshot) => {

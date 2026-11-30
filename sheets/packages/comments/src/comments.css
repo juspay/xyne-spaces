@@ -65,7 +65,7 @@
   flex: 1;
   color: #5b6470;
 }
-.ysheet .ys-thread-meta button {
+.xyne-sheets .ys-thread-meta button {
   width: 18px;
   height: 18px;
   padding: 0;
@@ -94,18 +94,18 @@
   gap: 6px;
   margin-top: 6px;
 }
-.ysheet .ys-thread-actions button {
+.xyne-sheets .ys-thread-actions button {
   height: 26px;
   padding: 0 10px;
   background: #fff;
   border: 1px solid #d0d4da;
 }
-.ysheet .ys-thread-actions button.ys-thread-primary {
+.xyne-sheets .ys-thread-actions button.ys-thread-primary {
   color: #fff;
   background: #1a73e8;
   border-color: #1a73e8;
 }
-.ysheet .ys-thread-actions button.ys-thread-danger {
+.xyne-sheets .ys-thread-actions button.ys-thread-danger {
   margin-left: auto;
   color: #c5221f;
   border-color: transparent;
@@ -141,7 +141,7 @@
 .ys-comments-item .ys-thread {
   box-shadow: none;
 }
-.ysheet .ys-comments-jump {
+.xyne-sheets .ys-comments-jump {
   height: 20px;
   margin-bottom: 4px;
   padding: 0 6px;

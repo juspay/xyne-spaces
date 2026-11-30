@@ -1,4 +1,4 @@
-import { err, formatGeneral, isError, type Scalar } from '@ysheet/core'
+import { err, formatGeneral, isError, type Scalar } from '@xyne-sheets/core'
 
 /**
  * Pivot tables as a pure function: a table of records in, a table of

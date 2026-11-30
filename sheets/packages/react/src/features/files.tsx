@@ -1,7 +1,7 @@
 import { useRef } from 'react'
-import type { FileCodec } from '@ysheet/core'
+import type { FileCodec } from '@xyne-sheets/core'
 import { Icon } from '../icons'
-import { loadSnapshot, toSnapshot } from '@ysheet/model'
+import { loadSnapshot, toSnapshot } from '@xyne-sheets/model'
 import type { FeatureContext, UiFeature } from '../feature'
 
 /**
@@ -57,7 +57,7 @@ function FileButtons({ ctx, codecs, picker }: { ctx: FeatureContext; codecs: Fil
         ref={input}
         type="file"
         hidden
-        data-ysheet="file-input"
+        data-xyne-sheets="file-input"
         accept={codecs.filter((c) => c.read).flatMap((c) => c.extensions).join(',')}
         onChange={(e) => {
           const file = e.target.files?.[0]

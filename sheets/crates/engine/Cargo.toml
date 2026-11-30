@@ -1,8 +1,8 @@
 [package]
-name = "ysheet_engine"
+name = "xyne_sheets_engine"
 version = "0.1.0"
 edition = "2021"
-description = "Spreadsheet calculation engine; the WebAssembly implementation of ysheet's CalcEngine."
+description = "Spreadsheet calculation engine; the WebAssembly implementation of the xyne-sheets CalcEngine."
 publish = false
 
 [lib]

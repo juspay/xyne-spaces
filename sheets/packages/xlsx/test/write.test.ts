@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strFromU8, unzipSync } from 'fflate'
 import { afterAll, describe, expect, it } from 'vitest'
-import type { CellSnapshot, SheetSnapshot, WorkbookSnapshot } from '@ysheet/core'
+import type { CellSnapshot, SheetSnapshot, WorkbookSnapshot } from '@xyne-sheets/core'
 import { readXlsx, writeXlsx } from '../src'
 import { addFutureFunctionPrefixes } from '../src/write'
 
@@ -137,7 +137,7 @@ describe('writeXlsx', () => {
 
 // ---------- cross-check against an independent implementation, when one is installed ----------
 
-const dir = mkdtempSync(join(tmpdir(), 'ysheet-xlsx-'))
+const dir = mkdtempSync(join(tmpdir(), 'xyne-sheets-xlsx-'))
 // Runs in the empty temp directory; the only files it touches are ones this test wrote.
 const py = (script: string, ...args: string[]) =>
   execFileSync('python3', ['-c', script, ...args], { encoding: 'utf8', cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })

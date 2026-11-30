@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseA1, type Scalar } from '@ysheet/core'
+import { parseA1, type Scalar } from '@xyne-sheets/core'
 import { Engine } from '../src'
 
 function sheet(cells: Record<string, string | number | boolean>, engine = new Engine(), id = 's1', name = 'Sheet1') {

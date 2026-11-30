@@ -1,4 +1,4 @@
-import { err, formatValue, isError, jsDateToSerial, partsToSerial, serialToParts, type Scalar } from '@ysheet/core'
+import { err, formatValue, isError, jsDateToSerial, partsToSerial, serialToParts, type Scalar } from '@xyne-sheets/core'
 import {
   EvalError,
   MAX_SPILL,

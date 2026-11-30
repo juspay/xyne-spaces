@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 546" width="960" height="546" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title id="t">ysheet architecture</title>
+  <title id="t">xyne-sheets architecture</title>
   <desc id="d">The host application mounts the UI shell. The UI calls the Workbook kernel, which reads and writes a Y.Doc and asks a formula engine to recalculate through the CalcEngine contract. A Rust engine compiled to WebAssembly and a TypeScript engine both implement that contract. File formats implement the FileCodec contract. A Yjs provider keeps the Y.Doc in step with IndexedDB and a Y-Sweet server, which relays to other browsers.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

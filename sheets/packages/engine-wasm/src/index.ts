@@ -1,4 +1,4 @@
-import { ERROR_CODES, MAX_COLS, isError, type CalcEngine, type CellAddress, type CellInput, type Scalar } from '@ysheet/core'
+import { ERROR_CODES, MAX_COLS, isError, type CalcEngine, type CellAddress, type CellInput, type Scalar } from '@xyne-sheets/core'
 
 /**
  * The Rust calculation engine (`crates/engine`), compiled to WebAssembly,
@@ -358,7 +358,7 @@ const imports = {
 }
 
 /** Location of the compiled module, for `fetch(wasmUrl)` in a bundled app. */
-export const wasmUrl = new URL('../pkg/ysheet_engine.wasm', import.meta.url)
+export const wasmUrl = new URL('../pkg/xyne_sheets_engine.wasm', import.meta.url)
 
 /**
  * Compile the module and return a factory. One compiled module serves any

@@ -1,5 +1,5 @@
-import type { CellStyle } from '@ysheet/core'
-import { Formatting, type BorderChoice, type StylePatch } from '@ysheet/model'
+import type { CellStyle } from '@xyne-sheets/core'
+import { Formatting, type BorderChoice, type StylePatch } from '@xyne-sheets/model'
 import type { FeatureContext, UiFeature } from '../feature'
 import { Icon } from '../icons'
 

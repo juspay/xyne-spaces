@@ -1,5 +1,5 @@
 {
-  "name": "@ysheet/react",
+  "name": "@xyne-sheets/react",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,8 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ysheet/core": "*",
-    "@ysheet/model": "*"
+    "@xyne-sheets/core": "*",
+    "@xyne-sheets/model": "*"
   },
   "peerDependencies": {
     "react": "^18 || ^19",

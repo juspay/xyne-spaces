@@ -13,7 +13,7 @@ async function seed(page: Page) {
 /** 1-based numbers of the rows that take room on screen, among the first `n`. */
 const visibleRows = (page: Page, n = 6) =>
   page.evaluate((n) => {
-    const { wb, sizes } = (window as any).__ysheet
+    const { wb, sizes } = (window as any).__xyneSheets
     const out: number[] = []
     for (let r = 0; r < n; r++) if (sizes.rowHeight(wb.sheetIds[0], r) > 0) out.push(r + 1)
     return out
@@ -57,7 +57,7 @@ test('filtering by values, by a condition, and clearing', async ({ page }) => {
   // Turning the filter off shows everything; undo brings the filter back as it was.
   await page.getByRole('button', { name: 'Filter', exact: true }).click()
   expect(await visibleRows(page)).toEqual([1, 2, 3, 4, 5, 6])
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.keyboard.press(`${mod}+z`)
   expect(await visibleRows(page)).toEqual([1, 2, 4, 6])
 })
@@ -67,7 +67,7 @@ test('a filtered sheet: the cursor skips hidden rows, copy takes only what is sh
   await seed(page)
   await page.getByRole('button', { name: 'Filter', exact: true }).click()
   await page.evaluate(() => {
-    const { wb, filters } = (window as any).__ysheet
+    const { wb, filters } = (window as any).__xyneSheets
     filters.setCriterion(wb.sheetIds[0], 0, { hide: ['s:west'] })
   })
   expect(await visibleRows(page)).toEqual([1, 2, 4, 6])
@@ -121,12 +121,12 @@ test('sorting from the filter menu, and a filter synced to a collaborator', asyn
 
   // Two people filter different columns at once; both criteria hold.
   await page.evaluate(() => {
-    const { wb, filters } = (window as any).__ysheet
+    const { wb, filters } = (window as any).__xyneSheets
     filters.setCriterion(wb.sheetIds[0], 1, null)
     filters.setCriterion(wb.sheetIds[0], 0, { hide: ['s:east'] })
   })
   await other.evaluate(() => {
-    const { wb, filters } = (window as any).__ysheet
+    const { wb, filters } = (window as any).__xyneSheets
     filters.setCriterion(wb.sheetIds[0], 2, { op: 'lt', a: '10' })
   })
   await expect.poll(() => visibleRows(page)).toEqual([1, 3, 6])
@@ -165,9 +165,9 @@ test('hiding and unhiding rows and columns from the menu', async ({ page }) => {
   await goto(page, 'A1')
   await page.keyboard.press('ArrowRight')
   await expect(nameBox(page)).toHaveValue('C1')
-  expect(await page.evaluate(() => (window as any).__ysheet.hidden.list((window as any).__ysheet.wb.sheetIds[0], 'cols'))).toEqual([1])
+  expect(await page.evaluate(() => (window as any).__xyneSheets.hidden.list((window as any).__xyneSheets.wb.sheetIds[0], 'cols'))).toEqual([1])
   await page.keyboard.press(`${mod}+z`)
-  expect(await page.evaluate(() => (window as any).__ysheet.hidden.list((window as any).__ysheet.wb.sheetIds[0], 'cols'))).toEqual([])
+  expect(await page.evaluate(() => (window as any).__xyneSheets.hidden.list((window as any).__xyneSheets.wb.sheetIds[0], 'cols'))).toEqual([])
 })
 
 test('SUBTOTAL totals only the rows a filter leaves on screen', async ({ page }) => {
@@ -188,7 +188,7 @@ test('SUBTOTAL totals only the rows a filter leaves on screen', async ({ page })
   // Rows hidden by hand: the plain code still counts them, the 100-series does not.
   await enter(page, 'E3', '=SUBTOTAL(109,C2:C5)')
   await page.evaluate(() => {
-    const { wb, hidden } = (window as any).__ysheet
+    const { wb, hidden } = (window as any).__xyneSheets
     hidden.set(wb.sheetIds[0], 'rows', 4, 1, true) // row 5: 14
   })
   await expect.poll(() => value(page, 'E3')).toBe(10)

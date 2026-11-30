@@ -3,7 +3,7 @@ import type { Workbook } from './workbook'
 
 /**
  * Defined names ("TaxRate" -> Sheet1!$B$2).
- * Storage: `ysheet.names`, name -> anchored formula plus the sheet unqualified references belong to.
+ * Storage: `xyne-sheets.names`, name -> anchored formula plus the sheet unqualified references belong to.
  */
 export class Names {
   private readonly map
@@ -11,7 +11,7 @@ export class Names {
 
   constructor(private readonly wb: Workbook) {
     // A name can appear in any formula, so a change reloads the engine.
-    this.map = wb.shared<{ f: StoredFormula; h: string }>('ysheet.names', { structural: true })
+    this.map = wb.shared<{ f: StoredFormula; h: string }>('xyne-sheets.names', { structural: true })
     wb.hooks.load.add(() => this.load())
     wb.hooks.clear.add(() => {
       for (const k of [...this.map.keys()]) this.map.delete(k)

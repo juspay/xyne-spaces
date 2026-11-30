@@ -19,8 +19,8 @@ test('two separate browsers sync through Y-Sweet and reconnect after going offli
   const b = await (await browser.newContext()).newPage()
   for (const p of [a, b]) {
     await p.goto(`${app}/?doc=${doc}`)
-    await p.locator('[data-ysheet="grid"]').waitFor()
-    await expect(p.locator('[data-ysheet="status"]')).toHaveText('Synced')
+    await p.locator('[data-xyne-sheets="grid"]').waitFor()
+    await expect(p.locator('[data-xyne-sheets="status"]')).toHaveText('Synced')
   }
   await expect(a.getByRole('tab')).toHaveCount(1)
 
@@ -33,7 +33,7 @@ test('two separate browsers sync through Y-Sweet and reconnect after going offli
   // Offline edits on both sides merge when the connection returns.
   await a.context().setOffline(true)
   await a.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 1)
     wb.setCellInput(wb.sheetIds[0], 0, 0, 'offline title')
   })
@@ -48,7 +48,7 @@ test('two separate browsers sync through Y-Sweet and reconnect after going offli
   // A third browser arriving later gets the full state from the server.
   const c = await (await browser.newContext()).newPage()
   await c.goto(`${app}/?doc=${doc}`)
-  await c.locator('[data-ysheet="grid"]').waitFor()
+  await c.locator('[data-xyne-sheets="grid"]').waitFor()
   await expect.poll(() => value(c, 'C2')).toBe(20)
   await expect(c.getByRole('tab')).toHaveCount(1)
 })

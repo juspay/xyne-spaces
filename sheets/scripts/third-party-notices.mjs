@@ -8,7 +8,7 @@ import { join } from 'node:path'
 const root = new URL('..', import.meta.url).pathname
 const paths = execSync('npm ls --omit=dev --all --parseable', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
   .split('\n')
-  .filter((p) => p.includes('/node_modules/') && !p.includes('/node_modules/@ysheet/'))
+  .filter((p) => p.includes('/node_modules/') && !p.includes('/node_modules/@xyne-sheets/'))
 
 // Type-only packages are never shipped to anyone.
 const TYPES_ONLY = /^(@types\/|undici-types$)/

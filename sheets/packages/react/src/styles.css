@@ -1,4 +1,4 @@
-.ysheet {
+.xyne-sheets {
   --ys-border: #d0d4da;
   --ys-bar: #f9fbfd;
   --ys-tools: #f0f4f9;
@@ -16,8 +16,8 @@
   background: #fff;
   font: 13px 'Google Sans', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
 }
-.ysheet *,
-.ysheet *::before {
+.xyne-sheets *,
+.xyne-sheets *::before {
   box-sizing: border-box;
 }
 .ys-empty {
@@ -68,13 +68,13 @@
 .ys-menubar-slot {
   position: relative;
 }
-.ysheet button.ys-menubar-button {
+.xyne-sheets button.ys-menubar-button {
   height: 24px;
   padding: 0 7px;
   font-size: 14px;
   border: 0;
 }
-.ysheet button.ys-menubar-button[aria-expanded='true'] {
+.xyne-sheets button.ys-menubar-button[aria-expanded='true'] {
   background: var(--ys-hover);
 }
 .ys-menubar-list {
@@ -90,7 +90,7 @@
   border-radius: 4px;
   box-shadow: 0 2px 6px 2px rgba(60, 64, 67, 0.15), 0 1px 2px rgba(60, 64, 67, 0.3);
 }
-.ysheet .ys-menubar-list button {
+.xyne-sheets .ys-menubar-list button {
   display: flex;
   align-items: center;
   width: 100%;
@@ -116,7 +116,7 @@
   color: var(--ys-muted);
   font-size: 13px;
 }
-.ysheet button.ys-pill {
+.xyne-sheets button.ys-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -128,12 +128,12 @@
   font-weight: 500;
   white-space: nowrap;
 }
-.ysheet button.ys-pill-primary {
+.xyne-sheets button.ys-pill-primary {
   background: #c2e7ff;
   border-color: #c2e7ff;
   color: #001d35;
 }
-.ysheet button.ys-pill-primary:hover:not(:disabled) {
+.xyne-sheets button.ys-pill-primary:hover:not(:disabled) {
   background: #b0dcf7;
 }
 
@@ -143,7 +143,7 @@
   background: var(--ys-bar);
   flex: none;
 }
-.ysheet .ys-toolbar {
+.xyne-sheets .ys-toolbar {
   flex-wrap: wrap;
   row-gap: 2px;
   gap: 1px;
@@ -172,7 +172,7 @@
 .ys-pick:hover {
   background: var(--ys-hover);
 }
-.ysheet .ys-toolbar .ys-pick select {
+.xyne-sheets .ys-toolbar .ys-pick select {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -181,7 +181,7 @@
   opacity: 0;
   cursor: pointer;
 }
-.ysheet button.ys-badged {
+.xyne-sheets button.ys-badged {
   position: relative;
 }
 .ys-badge {
@@ -218,7 +218,7 @@
   background: var(--ys-border);
 }
 
-.ysheet button {
+.xyne-sheets button {
   font: inherit;
   color: inherit;
   background: none;
@@ -234,24 +234,24 @@
   justify-content: center;
   font-size: 14px;
 }
-.ysheet button:hover:not(:disabled) {
+.xyne-sheets button:hover:not(:disabled) {
   background: var(--ys-hover);
 }
-.ysheet button[aria-pressed='true'] {
+.xyne-sheets button[aria-pressed='true'] {
   background: var(--ys-on);
   color: #041e49;
 }
-.ysheet button:disabled {
+.xyne-sheets button:disabled {
   opacity: 0.4;
   cursor: default;
 }
-.ysheet button:focus-visible,
-.ysheet input:focus-visible,
-.ysheet select:focus-visible {
+.xyne-sheets button:focus-visible,
+.xyne-sheets input:focus-visible,
+.xyne-sheets select:focus-visible {
   outline: 2px solid var(--ys-accent);
   outline-offset: -1px;
 }
-.ysheet button.ys-text {
+.xyne-sheets button.ys-text {
   padding: 0 10px;
   height: 26px;
   font-size: 13px;
@@ -319,7 +319,7 @@
   border-bottom: 1px solid #f5c2be;
 }
 
-.ysheet .ys-formula {
+.xyne-sheets .ys-formula {
   gap: 0;
   padding: 0;
   height: 30px;
@@ -441,7 +441,7 @@
   font-weight: 600;
   box-shadow: inset 0 -2px 0 var(--ys-accent);
 }
-.ysheet .ys-tab-close {
+.xyne-sheets .ys-tab-close {
   padding: 0 4px;
   line-height: 16px;
   color: var(--ys-muted);
@@ -454,7 +454,7 @@
   border: 1px solid var(--ys-accent);
   border-radius: 4px;
 }
-.ysheet .ys-tab-add {
+.xyne-sheets .ys-tab-add {
   width: 30px;
   font-size: 16px;
 }
@@ -527,7 +527,7 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.ysheet .ys-find-row button {
+.xyne-sheets .ys-find-row button {
   height: 28px;
   padding: 0 10px;
   background: #fff;

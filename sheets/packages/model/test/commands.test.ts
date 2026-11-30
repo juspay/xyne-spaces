@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { parseA1, type Scalar } from '@ysheet/core'
-import { Engine } from '@ysheet/engine'
+import { parseA1, type Scalar } from '@xyne-sheets/core'
+import { Engine } from '@xyne-sheets/engine'
 import { Clipboard, Formatting, Workbook, findCells, loadSnapshot, replaceCells } from '../src'
 
 function make(rows: string[][]) {

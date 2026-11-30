@@ -18,7 +18,7 @@ test('exporting to .xlsx and importing it back preserves the workbook', async ({
   expect(download.suggestedFilename()).toMatch(/\.xlsx$/)
 
   await open(page) // a fresh, empty document
-  await page.locator('[data-ysheet="file-input"]').setInputFiles({ name: 'book.xlsx', mimeType: 'application/octet-stream', buffer: readFileSync(path) })
+  await page.locator('[data-xyne-sheets="file-input"]').setInputFiles({ name: 'book.xlsx', mimeType: 'application/octet-stream', buffer: readFileSync(path) })
   await expect(page.getByRole('tab')).toHaveCount(2)
   expect(await value(page, 'A1')).toBe('Item')
   expect(await style(page, 'A1')).toMatchObject({ bold: true })
@@ -31,7 +31,7 @@ test('exporting to .xlsx and importing it back preserves the workbook', async ({
 
 test('importing a CSV file', async ({ page }) => {
   await open(page)
-  await page.locator('[data-ysheet="file-input"]').setInputFiles({ name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from('name,age\n"Lee, Ann",41\nBo,7\n') })
+  await page.locator('[data-xyne-sheets="file-input"]').setInputFiles({ name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from('name,age\n"Lee, Ann",41\nBo,7\n') })
   await expect(page.getByRole('tab', { selected: true })).toContainText('people')
   expect(await value(page, 'A2')).toBe('Lee, Ann')
   expect(await value(page, 'B3')).toBe(7)
@@ -40,7 +40,7 @@ test('importing a CSV file', async ({ page }) => {
 test('a file that is not a spreadsheet reports an error and changes nothing', async ({ page }) => {
   await open(page)
   await enter(page, 'A1', 'safe')
-  await page.locator('[data-ysheet="file-input"]').setInputFiles({ name: 'broken.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a zip') })
+  await page.locator('[data-xyne-sheets="file-input"]').setInputFiles({ name: 'broken.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a zip') })
   await expect(page.getByRole('alert')).toContainText('Could not open broken.xlsx')
   expect(await value(page, 'A1')).toBe('safe')
 })
@@ -51,7 +51,7 @@ test('edits survive a reload (local-first persistence)', async ({ page }) => {
   await enter(page, 'A2', '=LEN(A1)')
   await page.waitForTimeout(300) // let IndexedDB flush
   await page.reload()
-  await page.locator('[data-ysheet="grid"]').waitFor()
+  await page.locator('[data-xyne-sheets="grid"]').waitFor()
   expect(page.url()).toContain(doc)
   expect(await value(page, 'A1')).toBe('persisted')
   expect(await value(page, 'A2')).toBe(9)
@@ -74,7 +74,7 @@ test('two people editing the same document', async ({ context, page }) => {
 
   // A row inserted by one moves the other's formula, and still only one sheet exists.
   await page.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 1)
   })
   await expect.poll(() => input(other, 'B2')).toBe('=A2*3')
@@ -82,7 +82,7 @@ test('two people editing the same document', async ({ context, page }) => {
   await expect(other.getByRole('tab')).toHaveCount(1)
 
   // Undo is per person: the first user's undo does not remove the second user's formula.
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.getByRole('button', { name: 'Undo' }).click() // undoes the row insert
   await expect.poll(() => input(other, 'B1')).toBe('=A1*3')
 })
@@ -90,7 +90,7 @@ test('two people editing the same document', async ({ context, page }) => {
 test('stays responsive with 50,000 cells', async ({ page }) => {
   await open(page)
   const timings = await page.evaluate(async () => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     const s = wb.sheetIds[0]
     const edits = []
     for (let r = 0; r < 10000; r++) {
@@ -103,7 +103,7 @@ test('stays responsive with 50,000 cells', async ({ page }) => {
     wb.setCellInput(s, 0, 0, '2') // dirties a 10,000-long dependency chain
     const edit = performance.now() - t
     const frames: number[] = []
-    const el = document.querySelector('[data-ysheet="grid"]') as HTMLElement
+    const el = document.querySelector('[data-xyne-sheets="grid"]') as HTMLElement
     for (let i = 0; i < 30; i++) {
       const start = performance.now()
       el.scrollTop += 600

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { jsonCodec, parseA1, type Scalar } from '@ysheet/core'
+import { jsonCodec, parseA1, type Scalar } from '@xyne-sheets/core'
 import { ENGINES } from '../../engine/test/engines'
 import { Clipboard, Workbook, findCells, loadSnapshot, toSnapshot } from '../src'
 
