@@ -712,6 +712,15 @@ const electronAPI = {
       current: string | null;
       branches: Array<{ name: string; current: boolean; isDefault: boolean; worktree: boolean; remote: boolean }>;
     } | null> => ipcRenderer.invoke('local-harness:list-branches', folderPath),
+    switchBranch: (
+      folderPath: string,
+      branch: string,
+      options?: { create?: boolean; base?: string },
+    ): Promise<
+      | { ok: true; current: string }
+      | { ok: false; reason: 'dirty' | 'invalid' | 'failed'; message: string }
+      | null
+    > => ipcRenderer.invoke('local-harness:switch-branch', folderPath, branch, options ?? {}),
     onPageToolRequest: (
       callback: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
     ) => {

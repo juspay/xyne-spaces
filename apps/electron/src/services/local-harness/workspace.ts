@@ -20,18 +20,75 @@ export interface LocalWorkspaceEntry {
   addedAt: string;
 }
 
-function runGit(cwd: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stdout: string }> {
+function runGit(
+  cwd: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolvePromise) => {
     execFile(
       'git',
       args,
       { cwd, timeout: timeoutMs, maxBuffer: GIT_MAX_BUFFER, shell: false, windowsHide: true },
-      (err, stdout) => {
+      (err, stdout, stderr) => {
         const text = typeof stdout === 'string' ? stdout : String(stdout ?? '');
-        resolvePromise({ ok: !err, stdout: text });
+        const errText = typeof stderr === 'string' ? stderr : String(stderr ?? '');
+        resolvePromise({ ok: !err, stdout: text, stderr: errText });
       },
     );
   });
+}
+
+const GIT_SWITCH_TIMEOUT_MS = 30000;
+const GIT_BRANCH_NAME = /^(?![-/.])[A-Za-z0-9._/-]{1,200}$/;
+
+export function isValidBranchName(name: string): boolean {
+  return GIT_BRANCH_NAME.test(name) && !name.includes('..') && !name.endsWith('/') && !name.endsWith('.lock');
+}
+
+export type SwitchBranchResult =
+  | { ok: true; current: string }
+  | { ok: false; reason: 'dirty' | 'invalid' | 'failed'; message: string };
+
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+  return (await runGit(cwd, ['rev-parse', '--verify', '--quiet', ref], GIT_META_TIMEOUT_MS)).ok;
+}
+
+export async function switchGitBranch(
+  cwd: string,
+  branch: string,
+  options: { create?: boolean; base?: string } = {},
+): Promise<SwitchBranchResult> {
+  if (!isValidBranchName(branch) || (options.base !== undefined && !isValidBranchName(options.base))) {
+    return { ok: false, reason: 'invalid', message: 'That branch name is not valid.' };
+  }
+  const status = await runGit(cwd, ['status', '--porcelain', '--untracked-files=no'], GIT_META_TIMEOUT_MS);
+  if (!status.ok) return { ok: false, reason: 'failed', message: "Couldn't read this folder's git status." };
+  if (status.stdout.trim()) {
+    return {
+      ok: false,
+      reason: 'dirty',
+      message: 'This folder has uncommitted changes. Commit them first, or use New worktree.',
+    };
+  }
+  let args: string[];
+  if (options.create) {
+    args = ['switch', '-c', branch, ...(options.base ? [options.base] : [])];
+  } else if (await refExists(cwd, `refs/heads/${branch}`)) {
+    args = ['switch', branch];
+  } else if (await refExists(cwd, `refs/remotes/${branch}`)) {
+    const local = branch.slice(branch.indexOf('/') + 1);
+    args = (await refExists(cwd, `refs/heads/${local}`)) ? ['switch', local] : ['switch', '--track', branch];
+  } else {
+    args = ['switch', branch];
+  }
+  const switched = await runGit(cwd, args, GIT_SWITCH_TIMEOUT_MS);
+  if (!switched.ok) {
+    const detail = switched.stderr.trim().split('\n')[0]?.replace(/^(fatal|error):\s*/, '') ?? '';
+    return { ok: false, reason: 'failed', message: detail || "Couldn't switch branches." };
+  }
+  const head = await runGit(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
+  return { ok: true, current: head.stdout.trim() || branch };
 }
 
 export function isPathInside(parent: string, candidate: string): boolean {

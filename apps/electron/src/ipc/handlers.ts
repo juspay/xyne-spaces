@@ -1087,6 +1087,19 @@ export function setupIpcHandlers(): void {
     if (typeof folderPath !== 'string' || !folderPath) return null;
     return localHarnessBridge.listBranches(folderPath);
   });
+
+  ipcMain.handle(
+    'local-harness:switch-branch',
+    async (event, folderPath: unknown, branch: unknown, options: unknown) => {
+      requireLocalHarness(event);
+      if (typeof folderPath !== 'string' || !folderPath || typeof branch !== 'string' || !branch) return null;
+      const opts = options && typeof options === 'object' ? (options as Record<string, unknown>) : {};
+      return localHarnessBridge.switchBranch(folderPath, branch, {
+        ...(opts['create'] === true ? { create: true } : {}),
+        ...(typeof opts['base'] === 'string' && opts['base'] ? { base: opts['base'] } : {}),
+      });
+    },
+  );
 }
 
 async function xyneCookieHeader(): Promise<string> {

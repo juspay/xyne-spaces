@@ -53,6 +53,8 @@ import {
   isRejectedWorkspacePath,
   listGitBranches,
   readGitMetadata,
+  switchGitBranch,
+  type SwitchBranchResult,
   realPathOrNull,
   type LocalGitBranches,
   type LocalWorkspaceEntry,
@@ -205,6 +207,18 @@ export class LocalHarnessBridge {
 
     const meta = await readGitMetadata(realPath);
     return { path: realPath, name, ...meta };
+  }
+
+  async switchBranch(
+    candidate: string,
+    branch: string,
+    options: { create?: boolean; base?: string },
+  ): Promise<SwitchBranchResult | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    const result = await switchGitBranch(allowed, branch, options);
+    log.info(`[LocalHarness] switch branch → ${branch}${options.create ? ' (new)' : ''}: ${result.ok ? 'ok' : result.reason}`);
+    return result;
   }
 
   /** Branches of an attached folder. Null when the folder was never attached on this device. */
@@ -652,9 +666,11 @@ export class LocalHarnessBridge {
           '.';
       }
       if (attachedPath) {
+        const liveBranch = (await readGitMetadata(attachedPath)).branch;
         systemPrompt = `${systemPrompt}\n\n${buildWorkspacePromptSection({
           ...workspace!,
           path: attachedPath,
+          ...(liveBranch ? { branch: liveBranch } : {}),
         })}`;
       }
       if (sandbox) systemPrompt = buildSandboxPrompt(systemPrompt, sandbox, workspaceDir);

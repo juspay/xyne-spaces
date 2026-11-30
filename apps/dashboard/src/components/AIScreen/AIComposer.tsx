@@ -49,7 +49,7 @@ import { buddy } from '../Assistant/buddy';
 import { tryBuddy } from '../Assistant/buddy/tryBuddy';
 import { AIComposerBox } from './AIComposerBox';
 import {
-  ComposerBranchLabel,
+  ComposerBranchPicker,
   ComposerFolderPicker,
   hasLocalGit,
   harnessLabel,
@@ -326,6 +326,36 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     }));
   }, []);
   const folderPicker = useLocalFolderPicker(setLocalFolder);
+  const [switchingBranch, setSwitchingBranch] = useState(false);
+  const localFolderPathForSwitch = localFolder?.path ?? null;
+  const reloadFolderGit = folderGit.reload;
+  const switchFolderBranch = useCallback(
+    async (branch: string, create = false): Promise<void> => {
+      const switchBranch = window.electronAPI?.localHarness?.switchBranch;
+      if (!switchBranch || !localFolderPathForSwitch) return;
+      if (pending) {
+        toast.error('Wait for the reply to finish before switching branches.');
+        return;
+      }
+      setSwitchingBranch(true);
+      try {
+        const result = await switchBranch(
+          localFolderPathForSwitch,
+          branch,
+          create ? { create: true } : {},
+        );
+        if (!result) toast.error('This folder is not attached on this device. Pick it again.');
+        else if (!result.ok) toast.error(result.message, { duration: 5000 });
+        else toast.success(`Switched to ${result.current}`);
+      } catch {
+        toast.error('Couldn’t switch branches.');
+      } finally {
+        setSwitchingBranch(false);
+        reloadFolderGit();
+      }
+    },
+    [localFolderPathForSwitch, pending, reloadFolderGit],
+  );
   const currentBranch = folderGit.current;
   useEffect(() => {
     if (!currentBranch) return;
@@ -908,7 +938,21 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                     className='pointer-events-none mx-0.5 h-3.5 w-px select-none bg-border'
                     aria-hidden
                   />
-                  <ComposerBranchLabel branch={folderBranch} />
+                  <ComposerBranchPicker
+                    value={folderBranch}
+                    refs={folderGit.refs}
+                    onChange={branch => {
+                      if (branch !== folderBranch) void switchFolderBranch(branch);
+                    }}
+                    onCreate={branch => void switchFolderBranch(branch, true)}
+                    showStartFromRemote={false}
+                    startFromRemote={false}
+                    onStartFromRemoteChange={() => undefined}
+                    status={
+                      switchingBranch || folderGit.status === 'idle' ? 'loading' : folderGit.status
+                    }
+                    onRetry={folderGit.reload}
+                  />
                 </>
               )}
               {folderRunsOn && (
