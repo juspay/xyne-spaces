@@ -34,6 +34,9 @@ export class Filters {
   private readonly map
   /** sheetId -> ids of the rows filtered out. */
   private readonly out = new Map<string, Set<string>>()
+  /** sheetId -> row indexes the engine has been told are filtered out. */
+  private readonly told = new Map<string, Set<number>>()
+  private telling = false
   private readonly sizes
 
   constructor(private readonly wb: Workbook) {
@@ -49,6 +52,8 @@ export class Filters {
       (sheetId, axis, id) => (axis === 'rows' && this.out.get(sheetId)?.has(id) ? 0 : undefined),
       () => this.out.size > 0,
     )
+    // A reload empties the engine, so it has forgotten which rows are filtered out.
+    wb.hooks.load.add(() => this.told.clear())
     wb.hooks.recalc.add((changed) => {
       this.refresh(changed)
       return []
@@ -146,6 +151,39 @@ export class Filters {
       else this.out.delete(sheetId)
     }
     if (moved) this.sizes.invalidate()
+    this.tellEngine()
+  }
+
+  /**
+   * Functions like SUBTOTAL leave filtered rows out, so the engine has to know
+   * which they are. Only the difference from what it was last told is sent.
+   */
+  private tellEngine(): void {
+    if (this.telling) return
+    let changed = false
+    for (const sheetId of new Set([...this.out.keys(), ...this.told.keys()])) {
+      if (!this.wb.hasSheet(sheetId)) {
+        this.told.delete(sheetId)
+        continue
+      }
+      const want = new Set<number>()
+      for (const id of this.out.get(sheetId) ?? []) {
+        const row = this.wb.rowIndex(sheetId, id)
+        if (row !== undefined) want.add(row)
+      }
+      const had = this.told.get(sheetId) ?? new Set<number>()
+      for (const row of had) if (!want.has(row)) (this.wb.engine.setRowHidden(sheetId, row, 1, false), (changed = true))
+      for (const row of want) if (!had.has(row)) (this.wb.engine.setRowHidden(sheetId, row, 1, true), (changed = true))
+      if (want.size > 0) this.told.set(sheetId, want)
+      else this.told.delete(sheetId)
+    }
+    if (!changed) return
+    this.telling = true
+    try {
+      this.wb.recalculate()
+    } finally {
+      this.telling = false
+    }
   }
 
   private text(fmt: Formatting, sheetId: string, row: number, col: number, v: Scalar): string {

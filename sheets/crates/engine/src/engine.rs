@@ -10,7 +10,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 use crate::eval::{evaluate_cell, evaluate_formula, Ctx};
-use crate::functions::is_volatile;
+use crate::functions::{is_volatile, watches_visibility};
 use crate::lexer::{MAX_COLS, MAX_ROWS};
 use crate::parser::{parse, Node};
 use crate::value::*;
@@ -98,10 +98,21 @@ pub struct Sheet {
     pub live: usize,
     pub max_row: u32,
     pub max_col: u32,
+    /// Rows that are hidden: bit 0 by hand, bit 1 by a filter.
+    hidden: FxMap<u32, u8>,
     removed: bool,
 }
 
 impl Sheet {
+    /// 0 when the row is shown; bit 0 set when hidden by hand, bit 1 when filtered out.
+    #[inline]
+    pub fn row_state(&self, row: u32) -> u8 {
+        if self.hidden.is_empty() {
+            0
+        } else {
+            self.hidden.get(&row).copied().unwrap_or(0)
+        }
+    }
     #[inline]
     pub fn value_ref(&self, row: u32, col: u32) -> Option<&Scalar> {
         self.index.get(&key(row, col)).and_then(|&i| self.slots[i as usize].as_ref()).map(|c| &c.value)
@@ -267,6 +278,8 @@ pub struct Engine {
     name_readers: HashMap<String, FxSet<CellRef>>,
     dirty: FxSet<CellRef>,
     volatile: FxSet<CellRef>,
+    /// Formulas whose result depends on which rows are hidden.
+    watchers: FxSet<CellRef>,
     /// Cells removed since the last recalc, reported so views can clear them.
     removed: Vec<CellRef>,
     /// Array formulas that could not lay out their result. They try again whenever room may have appeared.
@@ -324,7 +337,7 @@ impl Engine {
             if self.sheets.len() <= handle as usize {
                 self.sheets.resize_with(handle as usize + 1, || None);
             }
-            self.sheets[handle as usize] = Some(Sheet { name: name.to_string(), lower, slots: Vec::new(), index: FxMap::default(), live: 0, max_row: 0, max_col: 0, removed: false });
+            self.sheets[handle as usize] = Some(Sheet { name: name.to_string(), lower, slots: Vec::new(), index: FxMap::default(), live: 0, max_row: 0, max_col: 0, hidden: FxMap::default(), removed: false });
         }
         self.by_name[lower as usize] = Some(handle);
         // Formulas written against this name before it existed now resolve.
@@ -359,12 +372,14 @@ impl Engine {
             self.unlink(c);
             self.dirty.remove(&c);
             self.volatile.remove(&c);
+            self.watchers.remove(&c);
             self.blocked.remove(&c);
             self.removed.push(c);
         }
         let sh = self.sheets[handle as usize].as_mut().unwrap();
         sh.slots.clear();
         sh.index.clear();
+        sh.hidden.clear();
         sh.live = 0;
         sh.max_row = 0;
         sh.max_col = 0;
@@ -428,6 +443,7 @@ impl Engine {
             }
             self.unlink(c);
             self.volatile.remove(&c);
+            self.watchers.remove(&c);
             self.release(c);
             self.sheets[handle as usize].as_mut().unwrap().remove(k);
             self.dirty.insert(c); // still propagates to readers
@@ -443,6 +459,7 @@ impl Engine {
         if exists {
             self.unlink(c);
             self.volatile.remove(&c);
+            self.watchers.remove(&c);
             self.release(c);
         } else {
             let sh = self.sheets[handle as usize].as_mut().unwrap();
@@ -475,6 +492,27 @@ impl Engine {
             CellIn::Empty => {}
         }
         self.dirty.insert(c);
+    }
+
+    /// Say that a row is hidden or shown again: by hand (layer 0) or by a filter (layer 1).
+    pub fn set_row_hidden(&mut self, handle: u32, row: u32, layer: u8, hidden: bool) {
+        if self.live_sheet(handle).is_none() || layer > 1 {
+            return;
+        }
+        let sh = self.sheets[handle as usize].as_mut().unwrap();
+        let before = sh.hidden.get(&row).copied().unwrap_or(0);
+        let after = if hidden { before | (1 << layer) } else { before & !(1 << layer) };
+        if after == before {
+            return;
+        }
+        if after == 0 {
+            sh.hidden.remove(&row);
+        } else {
+            sh.hidden.insert(row, after);
+        }
+        for &c in self.watchers.iter() {
+            self.dirty.insert(c);
+        }
     }
 
     pub fn get_value(&self, handle: u32, row: u32, col: u32) -> Scalar {
@@ -528,11 +566,18 @@ impl Engine {
         let own = sh.lower;
         let Some(ast) = sh.cell(k).and_then(|cell| cell.ast.clone()) else {
             self.volatile.remove(&c);
+            self.watchers.remove(&c);
             return;
         };
         let mut links: Vec<Link> = Vec::new();
         let mut is_volatile_cell = false;
-        collect(&ast, 0, own, &self.names, &mut links, &mut is_volatile_cell);
+        let mut watches = false;
+        collect(&ast, 0, own, &self.names, &mut links, &mut is_volatile_cell, &mut watches);
+        if watches {
+            self.watchers.insert(c);
+        } else {
+            self.watchers.remove(&c);
+        }
         for link in &links {
             match link {
                 Link::Cell(name, ck) => match self.deps[*name as usize].cells.get_mut(ck) {
@@ -848,7 +893,7 @@ impl Engine {
 }
 
 /// Walk a formula, recording what it reads. Names are transparent: the cell also reads whatever they refer to.
-fn collect(node: &Node, depth: u32, own: u32, names: &HashMap<String, Rc<Node>>, out: &mut Vec<Link>, volatile: &mut bool) {
+fn collect(node: &Node, depth: u32, own: u32, names: &HashMap<String, Rc<Node>>, out: &mut Vec<Link>, volatile: &mut bool, watches: &mut bool) {
     match node {
         Node::Cell { sheet, row, col } => out.push(Link::Cell(sheet.unwrap_or(own), key(*row, *col))),
         Node::Range { sheet, r1, c1, r2, c2 } => out.push(Link::Range(sheet.unwrap_or(own), (*r1, *c1, *r2, *c2))),
@@ -856,7 +901,7 @@ fn collect(node: &Node, depth: u32, own: u32, names: &HashMap<String, Rc<Node>>,
             out.push(Link::Name(name.clone()));
             if depth < 8 {
                 if let Some(def) = names.get(&**name) {
-                    collect(def, depth + 1, own, names, out, volatile);
+                    collect(def, depth + 1, own, names, out, volatile, watches);
                 }
             }
         }
@@ -864,18 +909,21 @@ fn collect(node: &Node, depth: u32, own: u32, names: &HashMap<String, Rc<Node>>,
             if f.map_or(false, is_volatile) {
                 *volatile = true;
             }
+            if f.map_or(false, watches_visibility) {
+                *watches = true;
+            }
             for a in args.iter().flatten() {
-                collect(a, depth, own, names, out, volatile);
+                collect(a, depth, own, names, out, volatile, watches);
             }
         }
-        Node::Neg(x) | Node::Plus(x) | Node::Percent(x) => collect(x, depth, own, names, out, volatile),
+        Node::Neg(x) | Node::Plus(x) | Node::Percent(x) => collect(x, depth, own, names, out, volatile, watches),
         Node::Binary(_, l, r) => {
-            collect(l, depth, own, names, out, volatile);
-            collect(r, depth, own, names, out, volatile);
+            collect(l, depth, own, names, out, volatile, watches);
+            collect(r, depth, own, names, out, volatile, watches);
         }
         Node::Array(rows) => {
             for n in rows.iter().flatten() {
-                collect(n, depth, own, names, out, volatile);
+                collect(n, depth, own, names, out, volatile, watches);
             }
         }
         _ => {}

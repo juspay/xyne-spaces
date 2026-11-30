@@ -25,6 +25,8 @@ export class Matrix {
     readonly each: (cb: (v: Scalar, r: number, c: number) => void) => void,
     /** Set when the matrix is a sheet range: its absolute top-left corner. */
     readonly origin?: { row: number; col: number },
+    /** Set when the matrix is a sheet range: whether a row of it is hidden (bit 0 by hand, bit 1 by a filter). */
+    readonly rowState?: (r: number) => number,
   ) {}
 
   static of(data: Scalar[][]): Matrix {
@@ -60,6 +62,8 @@ export interface SheetView {
   readonly size: number
   valueAt(row: number, col: number): Scalar
   forEachCell(cb: (row: number, col: number, value: Scalar) => void): void
+  /** 0 when the row is shown; bit 0 set when hidden by hand, bit 1 when filtered out. */
+  rowState(row: number): number
 }
 
 export interface EvalContext {
@@ -80,6 +84,8 @@ export interface FnSpec {
   fn?: FnImpl
   lazy?: LazyFnImpl
   volatile?: boolean
+  /** The result depends on which rows are hidden, so it is recalculated when that changes. */
+  visibility?: boolean
 }
 export type FnRegistry = Map<string, FnSpec>
 
@@ -252,6 +258,7 @@ function rangeMatrix(sheet: SheetView, r1: number, c1: number, r2: number, c2: n
       }
     },
     { row: r1, col: c1 },
+    (r) => sheet.rowState(r1 + r),
   )
 }
 

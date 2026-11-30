@@ -31,6 +31,7 @@ const OP_SET_NAME = 4
 const OP_REMOVE_NAME = 5
 const OP_DATE1904 = 6
 const OP_SELECT = 7
+const OP_ROW_HIDDEN = 8
 const OP_EMPTY = 10
 const OP_NUM = 11
 const OP_BOOL = 12
@@ -209,6 +210,21 @@ export class WasmEngine implements CalcEngine {
       w.u8(code < 0 ? ERROR_CODES.length - 1 : code)
     }
     mirror.set(k, v)
+  }
+
+  setRowHidden(sheetId: string, row: number, layer: 0 | 1, hidden: boolean): void {
+    const h = this.handles.get(sheetId)
+    if (h === undefined) return
+    const w = this.w
+    if (h !== this.selected) {
+      w.u8(OP_SELECT)
+      w.u32(h)
+      this.selected = h
+    }
+    w.u8(OP_ROW_HIDDEN)
+    w.u32(row)
+    w.u8(layer)
+    w.u8(hidden ? 1 : 0)
   }
 
   getValue(sheetId: string, row: number, col: number): Scalar {

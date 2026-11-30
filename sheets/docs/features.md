@@ -37,7 +37,6 @@ Small additions, each needed by several features, so worth doing before the feat
 | Seam to add | Needed by | Today |
 |---|---|---|
 | **Per-feature XLSX reading and writing** | charts, notes, conditional formatting, validation, filters, real pivot objects | `FileCodec.write` gets one snapshot. Feature data travels in `extras`, which only the JSON codec keeps. `xlsx` may import only `core`, so a slice cannot hand it code. Notes and pivot definitions are already lost on `.xlsx` export. |
-| **Row visibility in the engine** | filters, hidden rows, grouping, `SUBTOTAL` | `Sizes.override` can hide rows on screen, but the engine cannot know a row is hidden, so `SUBTOTAL` cannot skip it. `CalcEngine` needs one method. |
 | **A stable user id from the host** | threaded comments, mentions, assignment, edit attribution | `Presence` carries a display name and a colour only. |
 | **A blob store from the host** | images, drawings, chart images | Binary data must not go in the `Y.Doc`. |
 | **A document locale** | `;` argument separators, decimal commas, date order, currency default | The lexer in `core` and in Rust assume one locale. |
@@ -145,11 +144,11 @@ Three things to decide before building it:
 | Freeze rows and columns | Built | |
 | Pivot tables: rows, columns, values, filters, grand totals | Built | |
 | Pivot calculated fields, grouping, sorting | Fits | inside `pivot/` |
-| Filter: by values, by condition, sort from the menu | Built | `filter/` slice. Copy and the cursor skip filtered rows. `SUBTOTAL` still needs row visibility in the engine |
+| Filter: by values, by condition, sort from the menu | Built | `filter/` slice. Copy and the cursor skip filtered rows; `SUBTOTAL` totals only what is shown |
 | Filter views (private to one person) | Fits | local state, after filters |
 | Slicers | Fits | after filters |
 | Hide rows and columns | Built | `Hidden` module; read from and written to `.xlsx` |
-| Group rows and columns (outline) | Bends | same seam as filters |
+| Group rows and columns (outline) | Fits | a slice over `Sizes.override` and `setRowHidden`, as filters are |
 | Data validation: conditions, reject or warn | Built | `validation/` slice. A guard cannot stop a remote edit, so cells that break their rule are marked |
 | Protected ranges and sheets | Breaks | #3. A warning-only version fits |
 | Remove duplicate rows, trim whitespace | Built | context menu |

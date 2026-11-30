@@ -114,6 +114,7 @@ export class Workbook implements AxisLookup {
   private listeners = new Set<(e: ChangeEvent) => void>()
   private idCounter = 0
   private destroyed = false
+  private recalcDepth = 0
 
   constructor(doc: Y.Doc, options: { engine: CalcEngine }) {
     this.doc = doc
@@ -248,6 +249,25 @@ export class Workbook implements AxisLookup {
     for (const fn of this.hooks.load) fn()
     this.trackFilled(this.engine.recalc())
     for (const fn of this.hooks.recalc) this.trackFilled(fn(null))
+  }
+
+  /**
+   * Recalculate after telling the engine something that is not cell content:
+   * which rows are hidden, say. Runs the same hooks and announces the change
+   * like any other. A module may call this from inside one of those hooks;
+   * the depth is bounded so two modules cannot keep each other going.
+   */
+  recalculate(): void {
+    if (this.recalcDepth >= 4) return
+    this.recalcDepth++
+    try {
+      let cells = this.engine.recalc()
+      for (const fn of this.hooks.recalc) cells = cells.concat(fn(cells))
+      this.trackFilled(cells)
+      if (cells.length > 0) this.emit({ kind: 'cells', local: true, cells })
+    } finally {
+      this.recalcDepth--
+    }
   }
 
   /**

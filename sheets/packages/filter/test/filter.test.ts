@@ -218,3 +218,64 @@ describe('rows and columns hidden by hand', () => {
     expect(other.sizes.colWidth(other.wb.sheetIds[0]!, 0)).toBe(0)
   })
 })
+describe('SUBTOTAL over a filtered and hidden range', () => {
+  const totals = (t: ReturnType<typeof seeded>) => [t.wb.getValue(t.s, 8, 2), t.wb.getValue(t.s, 9, 2), t.wb.getValue(t.s, 10, 2)]
+  function withTotals() {
+    const t = seeded()
+    t.wb.setCells(t.s, [
+      { row: 8, col: 2, input: '=SUBTOTAL(9,C2:C6)' },
+      { row: 9, col: 2, input: '=SUBTOTAL(109,C2:C6)' },
+      { row: 10, col: 2, input: '=SUM(C2:C6)' },
+    ])
+    return t
+  }
+
+  it('follows the filter: the total is of the rows on screen', () => {
+    const t = withTotals()
+    expect(totals(t)).toEqual([32, 32, 32]) // 3 + 5 + 2 + 14 + 8
+    t.filters.setCriterion(t.s, 0, { hide: ['s:west'] })
+    expect(totals(t)).toEqual([13, 13, 32]) // East 3, East 2, North 8
+    t.filters.setCriterion(t.s, 0, null)
+    expect(totals(t)).toEqual([32, 32, 32])
+    t.filters.setCriterion(t.s, 2, { op: 'gt', a: '4' })
+    expect(totals(t)).toEqual([27, 27, 32])
+    t.filters.remove(t.s)
+    expect(totals(t)).toEqual([32, 32, 32])
+    t.wb.undo()
+    expect(totals(t)).toEqual([27, 27, 32])
+  })
+
+  it('re-totals when an edit moves a row in or out of the filter', () => {
+    const t = withTotals()
+    t.filters.setCriterion(t.s, 0, { hide: ['s:west'] })
+    t.wb.setCellInput(t.s, 2, 0, 'East') // was West, qty 5
+    expect(totals(t)).toEqual([18, 18, 32])
+  })
+
+  it('counts rows hidden by hand in the plain code and leaves them out of the 100-series', () => {
+    const t = withTotals()
+    t.wb.use(Hidden).set(t.s, 'rows', 1, 2, true) // rows 2 and 3: qty 3 and 5
+    expect(totals(t)).toEqual([32, 24, 32])
+    t.filters.setCriterion(t.s, 0, { hide: ['s:north'] }) // also filter out the formula row (8)
+    expect(totals(t)).toEqual([24, 16, 32])
+    t.wb.use(Hidden).set(t.s, 'rows', 0, 20, false)
+    expect(totals(t)).toEqual([24, 24, 32])
+  })
+
+  it('keeps the right rows out after rows are inserted above the filter', () => {
+    const t = withTotals()
+    t.filters.setCriterion(t.s, 0, { hide: ['s:west'] })
+    t.wb.use(Hidden).set(t.s, 'rows', 1, 1, true)
+    t.wb.insertRows(t.s, 0, 3)
+    expect([t.wb.getValue(t.s, 11, 2), t.wb.getValue(t.s, 12, 2), t.wb.getValue(t.s, 13, 2)]).toEqual([13, 10, 32])
+  })
+
+  it('gives the same totals on a second replica, which works the hidden rows out itself', () => {
+    const { a, b, sync, s } = pair()
+    a.wb.setCellInput(s, 8, 2, '=SUBTOTAL(109,C2:C6)')
+    a.filters.setCriterion(s, 0, { hide: ['s:west'] })
+    b.wb.use(Hidden).set(s, 'rows', 1, 1, true)
+    sync()
+    for (const side of [a, b]) expect(side.wb.getValue(s, 8, 2)).toBe(10) // East 2 and North 8
+  })
+})
