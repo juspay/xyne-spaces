@@ -1,3 +1,31 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * Starting an agent run. Everything that runs an agent — the chat window, the
+ * /ai screen, artifact apps, the public API, scheduled jobs — ends up here.
+ *
+ * The pipeline :
+ *
+ *   startRun          -> the whole thing, start to finish
+ *     prepareRun      -> work out the agent, the user, the model, the context
+ *     persistRunStart -> write the AgentRun row BEFORE dispatching
+ *     dispatchRun     -> hand the work to the claw runtime
+ *
+ * startRunInProcess is the entry point for callers inside this service. It is
+ * a plain function call. Before it existed, our own code started runs by
+ * making an HTTP request to our own /run endpoint — a loopback, which cost a
+ * socket and a full middleware pass, and meant identity had to be re-derived
+ * from a request we had just built ourselves. Callers now pass identity in as
+ * an argument (`authenticatedUserId`, `headerOrgId`) and it is never read back
+ * out of the body.
+ *
+ * Why the row is written before dispatch : if we wrote it after, a run that
+ * failed during dispatch would leave nothing behind and the user would see a
+ * turn that silently never happened.
+ *
+ */
+
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { scopeReplyFormat } from "./reply-format-scope.js";
 import { randomUUID } from "crypto";

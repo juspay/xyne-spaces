@@ -1,3 +1,31 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * Working out WHO a Spaces request is from, and gathering the credentials a
+ * run will need later to call back into Spaces.
+ *
+ * resolveSpacesActor          -> the acting user+org, or 401
+ * resolveSpacesAuthFromRequest-> credentials the run uses to read Spaces data
+ * extractSpacesWorkspaceId    -> which workspace this request is in
+ * extractSpacesUserToken      -> the user's Spaces JWT, wherever it is hiding
+ * extractSpacesSessionId      -> the session id, same
+ *
+ * Why the extract* helpers look over-complicated : the same value can arrive
+ * several ways depending on how old the caller is, so each one walks a
+ * precedence list. The rule that matters is which source wins.
+ *
+ * For the workspace id :
+ *   x-spaces-workspace-id  <- VERIFIED. requireAuth derived it from the
+ *                             session, so it wins over everything.
+ *   x-workspace-id         <- client-supplied convenience
+ *   xyne_last_workspace    <- cookie fallback
+ *
+ * The verified header must win, because the other two are things a client can
+ * simply type. The same reasoning applies to the user id.
+ *
+ */
+
 import type { Request } from "express";
 import { CONFIG } from "../../config.js";
 import { getWorkspaceIdForUser } from "../../lib/spaces-db.js";

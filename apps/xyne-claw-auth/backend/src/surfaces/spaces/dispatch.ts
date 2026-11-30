@@ -1,3 +1,30 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * Starting a run on behalf of a Spaces user. This is the single door the
+ * Spaces surface goes through, so the checks below happen once rather than
+ * being repeated in every route.
+ *
+ * dispatchSpacesRun does three things, in order, and the order matters :
+ *
+ *   1. authorize  -> may this user invoke this agent at all?
+ *   2. reject     -> is the body trying to carry identity? (it must not)
+ *   3. dispatch   -> hand off to the shared run layer, in-process
+ *
+ * The important design point : identity is passed as an ARGUMENT
+ * (authenticatedUserId / headerOrgId), not left in the body for the run layer
+ * to find. Before this module the surfaces called our own HTTP endpoint and
+ * identity travelled in the JSON, which meant the receiving side had to trust
+ * what the caller said about itself. Now the caller proves it.
+ *
+ * "In-process" means a direct function call, not an HTTP request to ourselves.
+ * The old loopback cost a real socket, re-ran the whole middleware stack, and
+ * re-derived identity from the request — which is exactly what we wanted to
+ * stop doing.
+ *
+ */
+
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { startRunInProcess } from "../../lib/start-run.js";
 import { createLogger } from "../../logger.js";
