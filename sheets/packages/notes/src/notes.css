@@ -1,0 +1,15 @@
+.ys-note {
+  position: absolute;
+  z-index: 3;
+  width: 180px;
+  height: 80px;
+  padding: 6px 8px;
+  font: inherit;
+  color: #3c2e00;
+  background: #fff8dc;
+  border: 1px solid #e3c770;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  resize: none;
+  outline: none;
+}
