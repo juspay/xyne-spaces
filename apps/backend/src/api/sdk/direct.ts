@@ -858,6 +858,23 @@ const ROUTES: readonly DirectRoute[] = [
     }),
     guards: [canvasChannelGuard],
   },
+  /*
+   * A canvas's content as Markdown. The content lives in the realtime document,
+   * not in the canvas row, so this is the only way to read or replace it over
+   * the API. The controller checks view access for a read and edit access for a
+   * write.
+   */
+  {
+    method: 'get',
+    path: '/canvases/:canvasId/markdown',
+    controller: canvasController.readCanvas,
+  },
+  {
+    method: 'patch',
+    path: '/canvases/:canvasId/markdown',
+    controller: canvasController.updateCanvas,
+    body: z.object({ markdown: z.string().min(1) }),
+  },
   {
     method: 'post',
     path: '/canvases/upload',
