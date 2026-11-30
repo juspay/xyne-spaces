@@ -144,7 +144,9 @@ test('after three resyncs in a row the message is delivered as it is; a whole ap
     assert.equal(ws.closed, 1, `attempt ${attempt}`);
   }
   const fourth = await connect(encrypted);
-  assert.deepEqual(fourth.seen, [encrypted]);
+  const delivered = JSON.parse(encrypted);
+  delivered[1].rowsPatch[0].value.__tableName = 'form_entity_values';
+  assert.deepEqual(fourth.seen.map(data => JSON.parse(data)), [delivered]);
   assert.equal(fourth.ws.closed, undefined);
 
   source = () => ring;
@@ -285,6 +287,32 @@ test("the proxy's __tableName tag is dropped from every row", async () => {
   ws.receive(JSON.stringify(['pokePart', { rowsPatch: [message[1].rowsPatch[1]] }]));
   await settle();
   assert.deepEqual(seen, [{ name: 'general' }]);
+});
+
+test('a row left with ciphertext keeps its __tableName tag so useQuery can still decrypt it', async () => {
+  const ring = await keyring();
+  const bad = 'ENC:v1|tk-1|bm90LXJlYWwtY2lwaGVydGV4dC1ieXRlcw==';
+  const message = ['pokePart', { rowsPatch: [
+    { op: 'put', tableName: 'messages', value: { id: 'm1', content: bad, __tableName: 'messages' } },
+    { op: 'put', tableName: 'messages', value: { id: 'm2', content: bad } },
+    { op: 'put', tableName: 'messages', value: { id: 'm3', content: await encryptField('ok', ring), __tableName: 'messages' } },
+  ] }];
+  const out = await decryptPokeMessage(message, ring, FIELDS);
+  assert.deepEqual(out[1].rowsPatch[0].value, { id: 'm1', content: bad, __tableName: 'messages' });
+  assert.deepEqual(out[1].rowsPatch[1].value, { id: 'm2', content: bad, __tableName: 'messages' });
+  assert.deepEqual(out[1].rowsPatch[2].value, { id: 'm3', content: 'ok' });
+
+  // Delivered as it is once the resyncs run out: the tag is still there.
+  const Socket = createDecryptingWebSocket(FakeSocket, () => null, fields);
+  const frame = JSON.stringify(['pokePart', { rowsPatch: [message[1].rowsPatch[0]] }]);
+  let last;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const ws = new Socket(SYNC_URL);
+    ws.addEventListener('message', event => { last = JSON.parse(event.data); });
+    ws.receive(frame);
+    await settle();
+  }
+  assert.equal(last[1].rowsPatch[0].value.__tableName, 'messages');
 });
 
 test('a field whose first decrypt attempt fails is retried', async () => {

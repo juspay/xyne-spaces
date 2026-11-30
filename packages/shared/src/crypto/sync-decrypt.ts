@@ -31,7 +31,10 @@ export type SyncEncryptedFields = Readonly<
 >;
 type EncryptedFieldsSource = () => SyncEncryptedFields;
 
-/** Set by the proxy on every row it rewrote; not a column. */
+/**
+ * Set by the proxy on every row it rewrote; not a column. Dropped from rows that are fully
+ * decrypted here and kept on rows that still hold ciphertext, which `useQuery` decrypts by it.
+ */
 const TABLE_NAME_KEY = '__tableName';
 
 interface DecryptPlan {
@@ -106,30 +109,35 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null, pla
       if (fields.length === 0 && !tagged) return patch;
 
       const decrypted = { ...row };
-      if (tagged) {
+      let rowFailed = keyring ? 0 : fields.length;
+      if (keyring) {
+        await Promise.all(
+          fields.map(async ([field, value]) => {
+            try {
+              decrypted[field] = await decryptValue(value as string, keyring);
+              changed = true;
+            } catch (error) {
+              rowFailed += 1;
+              getCryptoLogger().warn(LogEvent.ENCRYPTION_WS_MESSAGE_DECRYPT, {
+                outcome: 'failed',
+                table: String(op.tableName ?? 'unknown'),
+                field,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }),
+        );
+      }
+      failed += rowFailed;
+      if (rowFailed > 0 && typeof op.tableName === 'string') {
+        if (decrypted[TABLE_NAME_KEY] !== op.tableName) {
+          decrypted[TABLE_NAME_KEY] = op.tableName;
+          changed = true;
+        }
+      } else if (tagged) {
         delete decrypted[TABLE_NAME_KEY];
         changed = true;
       }
-      if (!keyring) {
-        failed += fields.length;
-        return { ...op, [key]: decrypted };
-      }
-      await Promise.all(
-        fields.map(async ([field, value]) => {
-          try {
-            decrypted[field] = await decryptValue(value as string, keyring);
-            changed = true;
-          } catch (error) {
-            failed += 1;
-            getCryptoLogger().warn(LogEvent.ENCRYPTION_WS_MESSAGE_DECRYPT, {
-              outcome: 'failed',
-              table: String(op.tableName ?? 'unknown'),
-              field,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }),
-      );
       return { ...op, [key]: decrypted };
     }),
   );
