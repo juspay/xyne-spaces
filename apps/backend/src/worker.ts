@@ -573,6 +573,10 @@ class WorkerService {
 
       await gmailPubSubPullWorker.shutdown();
 
+      if (appConfig.enableXStreamWorker) {
+        await xStreamSupervisor.stop();
+      }
+
       if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         await meetTranscriptQueue.close();

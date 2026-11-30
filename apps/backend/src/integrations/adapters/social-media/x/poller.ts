@@ -3,12 +3,13 @@
  * desk's manual sync. Everything polled maps to the same externalIds as the stream, so overlap
  * with streamed items is deduplicated by ingest.
  *
- * Budgets (X limits per user, per 15 min): mentions 450, DM events 15 — so every run is capped and
- * reports whether it covered its whole window; an incomplete run must not advance the cursor.
+ * Budgets (X limits per user, per 15 min): mentions 300, DM events 15 — so every run is capped and
+ * reports whether it covered its whole window; an incomplete run must not advance the cursor. Pages
+ * are only followed while the window is not covered, so a normal run reads one.
  */
 import type { ExternalSource } from '@prisma/client';
 import { logger } from '@/utils/logger';
-import { xApiClient, type XApiClient } from './client';
+import { isXCreditsDepleted, XApiError, xApiClient, type XApiClient } from './client';
 import { fromPolledDms, fromPolledPosts } from './normalizer';
 import { parseXCredentials, xchatAccountFor, xTokenService, type XTokenService } from './tokenService';
 import type { XInboundItem, XPost, XUser } from './types';
@@ -17,9 +18,10 @@ import { xchatService, type XChatService } from './xchat';
 const TAG = '[XPoller]';
 
 export const X_POLL_LIMITS = {
-  mentionPages: 5, // × 100
-  dmPages: 2, // × 100; DM events allow 15 calls / 15 min per user
-  chatConversations: 30, // one events call each
+  mentionPages: 8, // × 100: X serves no more than the 800 most recent mentions
+  dmPages: 8, // × 100; DM events allow 15 calls / 15 min per user
+  chatConversations: 30, // at least one events call each
+  chatEventPages: 4, // × 50, per conversation
   /** Consecutive conversations with nothing in the window before the scan stops. */
   chatQuietStop: 3,
 } as const;
@@ -39,9 +41,11 @@ export interface XPollResult {
   complete: boolean;
   /** Parts that errored: worth retrying (only these), unlike a cap. */
   failedParts?: XPollPart[];
-  /** The first part error, so a caller can tell e.g. "out of credits" from a network blip. */
-  firstError?: unknown;
+  /** Why parts failed: the error that says most about when to retry (see retryRelevantError). */
+  error?: unknown;
 }
+
+type XChatEvent = NonNullable<Awaited<ReturnType<XApiClient['getChatEvents']>>['data']>[number];
 
 const inWindow = (at: Date, w: XPollWindow) => at >= w.start && (!w.end || at <= w.end);
 
@@ -60,8 +64,17 @@ export const sortOldestFirst = (items: XInboundItem[]): XInboundItem[] =>
   [...items].sort((a, b) => xItemTime(a) - xItemTime(b));
 
 /** The poll part that reads this kind of item, so a failed ingest retries only that part. */
-export const xPollPartOf = (item: XInboundItem): XPollPart =>
-  item.kind === 'post' ? 'mentions' : item.kind === 'dm' ? 'dms' : 'chats';
+export function xPollPartOf(item: XInboundItem): XPollPart {
+  if (item.kind === 'post') return 'mentions';
+  // Polled XChat messages arrive decrypted, as DMs marked 'xchat'; streamed ones as kind 'xchat'.
+  return item.kind === 'dm' && item.channel !== 'xchat' ? 'dms' : 'chats';
+}
+
+/** Of several part errors: out of credits first, then the longest wait X asked for, else the first. */
+function retryRelevantError(failures: unknown[]): unknown {
+  const wait = (e: unknown) => (e instanceof XApiError ? (e.retryAfterMs ?? 0) : 0);
+  return failures.find(isXCreditsDepleted) ?? [...failures].sort((a, b) => wait(b) - wait(a))[0];
+}
 
 /**
  * `end_time` for the mentions query, so only the window's posts are read (and billed). X rejects an
@@ -106,12 +119,12 @@ export class XPoller {
       logger.warn(`${TAG} Poll part failed`, { sourceId: source.id, part: parts[i], error: String(outcome.reason) });
     });
     // Nothing worked at all: surface it rather than report an empty, "successful" sync.
-    if (done.length === 0) throw failures[0];
+    if (done.length === 0) throw retryRelevantError(failures);
     const result: XPollResult = {
       items: sortOldestFirst(done.flatMap((p) => p.items)),
       complete: failedParts.length === 0 && done.every((p) => p.complete),
       failedParts,
-      ...(failures.length > 0 && { firstError: failures[0] }),
+      ...(failures.length > 0 && { error: retryRelevantError(failures) }),
     };
     logger.info(`${TAG} Polled`, {
       sourceId: source.id,
@@ -182,25 +195,26 @@ export class XPoller {
     let truncated = false;
     for (const conversation of conversations.data ?? []) {
       if (conversation.type !== 'direct') continue;
-      const page = await this.tokens.withUserToken(source, (t) => this.client.getChatEvents(t, conversation.id, { maxResults: 50 }));
-      const fresh = (page.data ?? []).filter(
+      const { events, keyEvents, covered } = await this.chatEvents(source, conversation.id, window);
+      if (!covered) truncated = true;
+      const fresh = events.filter(
         (e) => e.encoded_event && e.sender_id !== xUserId && e.created_at && inWindow(new Date(e.created_at), window),
       );
-      // One page per conversation: if it is entirely inside the window and X has more, older
-      // messages in the window were not read.
-      const events = page.data ?? [];
-      const oldest = events[events.length - 1]?.created_at;
-      if (page.meta?.next_token && oldest && new Date(oldest) >= window.start) truncated = true;
-      if (fresh.length === 0) {
+      // Conversations come most recently active first. One whose newest event is before the window
+      // is quiet; one with only newer events (a late retry reads a past window) says nothing about
+      // the conversations after it.
+      const newest = events[0]?.created_at;
+      if (!newest || new Date(newest) < window.start) {
         if (++quiet >= X_POLL_LIMITS.chatQuietStop) {
-          reachedEnd = true; // assumes most-recent-first ordering (observed, not documented)
+          reachedEnd = true;
           break;
         }
         continue;
       }
       quiet = 0;
+      if (fresh.length === 0) continue;
       const { messages } = await this.xchat.decrypt(account, [
-        ...(page.meta?.conversation_key_events ?? []),
+        ...keyEvents,
         ...fresh.map((e) => e.encoded_event as string),
       ]);
       items.push(
@@ -216,6 +230,24 @@ export class XPoller {
       );
     }
     return { items, complete: reachedEnd && !truncated };
+  }
+
+  /** A conversation's events, newest first, back to the window start (or the page cap: not covered). */
+  private async chatEvents(source: ExternalSource, conversationId: string, window: XPollWindow) {
+    const events: XChatEvent[] = [];
+    const keyEvents = new Set<string>();
+    let token: string | undefined;
+    for (let i = 0; i < X_POLL_LIMITS.chatEventPages; i++) {
+      const page = await this.tokens.withUserToken(source, (t) =>
+        this.client.getChatEvents(t, conversationId, { maxResults: 50, paginationToken: token }),
+      );
+      events.push(...(page.data ?? []));
+      page.meta?.conversation_key_events?.forEach((e) => keyEvents.add(e));
+      token = page.meta?.next_token;
+      const oldest = events[events.length - 1]?.created_at;
+      if (!token || (oldest && new Date(oldest) < window.start)) return { events, keyEvents, covered: true };
+    }
+    return { events, keyEvents, covered: false };
   }
 }
 

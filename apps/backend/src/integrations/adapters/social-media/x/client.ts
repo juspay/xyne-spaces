@@ -271,7 +271,7 @@ export class XApiClient {
     });
   }
 
-  /** The account's XChat conversations. Ordering is assumed most-recent-first (not documented). */
+  /** The account's XChat conversations, most recently active first. */
   listChatConversations(userToken: string, opts: { maxResults?: number; paginationToken?: string } = {}) {
     return this.request<{
       data?: Array<{ id: string; type?: string; participant_ids?: string[] }>;

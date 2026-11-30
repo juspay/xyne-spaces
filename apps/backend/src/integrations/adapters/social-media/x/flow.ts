@@ -1,5 +1,6 @@
 import type { ExternalSource } from '@prisma/client';
 import { BaseFlow } from '@/integrations/core/baseFlow';
+import { SourceBusyError } from '@/integrations/core/errors';
 import type { IngestionOptions } from '@/integrations/core/types';
 import { xPoller, type XPoller, type XPollWindow } from './poller';
 import { isXGapRepairRunning, X_REPAIR_RUNNING_MESSAGE } from './repairFlag';
@@ -37,7 +38,7 @@ export function xPollWindow(source: ExternalSource, options: IngestionOptions | 
  * (While the stream runs it saves the cursor itself; see streamWorker.)
  */
 export function xCursorAdvance(
-  source: Pick<ExternalSource, 'lastSyncCursor'>,
+  source: Pick<ExternalSource, 'lastSyncCursor' | 'createdAt'>,
   window: XPollWindow,
   complete: boolean,
   syncStartedAt: Date,
@@ -45,10 +46,9 @@ export function xCursorAdvance(
   if (!complete) return false;
   if (window.end && window.end.getTime() < syncStartedAt.getTime() - X_SYNC_OVERLAP_MS) return false;
   const cursor = source.lastSyncCursor ? Date.parse(source.lastSyncCursor) : Number.NaN;
-  // No cursor yet: the run started at or after connect time (xPollWindow never reads earlier), so
-  // nothing before it is owed.
-  if (!Number.isFinite(cursor)) return true;
-  const covered = Math.max(cursor, syncStartedAt.getTime() - X_MAX_CURSOR_LOOKBACK_MS);
+  // No cursor yet: everything since the account was connected is owed.
+  const coveredTo = Number.isFinite(cursor) ? cursor : source.createdAt.getTime();
+  const covered = Math.max(coveredTo, syncStartedAt.getTime() - X_MAX_CURSOR_LOOKBACK_MS);
   return window.start.getTime() <= covered;
 }
 
@@ -68,7 +68,7 @@ export class XFlow extends BaseFlow {
     if (!source) throw new Error('X source is required for polling');
     // A gap repair is reading this account right now: a parallel manual fetch would only read the
     // same data again. (The reverse is allowed: a repair never waits for a manual fetch.)
-    if (await isXGapRepairRunning(source.id)) throw new Error(X_REPAIR_RUNNING_MESSAGE);
+    if (await isXGapRepairRunning(source.id)) throw new SourceBusyError(X_REPAIR_RUNNING_MESSAGE);
     const window = xPollWindow(source, options);
     const { items, complete } = await this.poller.poll(source, window);
     this.coverage.set(source.id, xCursorAdvance(source, window, complete, new Date()));

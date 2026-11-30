@@ -112,7 +112,7 @@ export function transformXInbound(
       type: EmailType.DEFAULT,
       skipBlockingCheck: true,
       // Readable text replaces a placeholder stored earlier under the same id; without this ingest
-      // would see a duplicate and keep the placeholder forever (see storedAsPlaceholder).
+      // would see a duplicate and keep the placeholder forever (see storedState).
       ...(opts.replacesPlaceholder && { updateExisting: true }),
     },
     metadata: {
