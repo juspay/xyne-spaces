@@ -77,7 +77,11 @@ const bootstrapScript = `
 (function () { 
   try { 
     window.nativeCallSupported = false; 
-    window.__lotusCanvasHost = { version: 2 }; 
+    window.__lotusCanvasHost = { version: 2 };
+    // The dashboard's "open in desktop app" handoff does not detect this WebView and would
+    // navigate the page to the desktop app's custom scheme. Mark the handoff as already
+    // attempted so it stays on the page. Remove once the dashboard skips the handoff itself.
+    try { sessionStorage.setItem('xyne:deeplinkAttempted', 'true'); } catch (_) {}
     window.addEventListener('error', function () {}); 
     window.addEventListener('unhandledrejection', function () {}); 
   } catch (_) {} 

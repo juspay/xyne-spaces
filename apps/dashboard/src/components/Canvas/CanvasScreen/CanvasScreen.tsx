@@ -464,10 +464,6 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
         isSameSelectedCanvasState(previous, canvas) ? previous : canvas,
       );
 
-      if (canvas.id !== lastCanvasId) {
-        setLastCanvasId(canvas.id);
-      }
-
       const isNewCanvas = initializedCanvasIdRef.current !== canvas.id;
       if (isNewCanvas) {
         setCurrentTitle(canvas.title);
@@ -503,9 +499,15 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
     adminChannelIds,
     queryClient,
     queueTitleAutoFocus,
-    lastCanvasId,
-    setLastCanvasId,
   ]);
+
+  // Remember the last canvas for the /chat/canvas page only. Embedded instances
+  // (e.g. several canvases in a stream) must not write it, or they fight over one value.
+  const selectedCanvasId = selectedCanvas?.id;
+  useEffect(() => {
+    if (!isOnChatCanvasPage || !selectedCanvasId) return;
+    setLastCanvasId(selectedCanvasId);
+  }, [isOnChatCanvasPage, selectedCanvasId, setLastCanvasId]);
 
   useEffect(() => {
     if (
