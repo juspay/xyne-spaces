@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Engine } from '../../engine/src/index.ts'
 import { instantiateWasmEngineSync } from '../src/index.ts'
 
-const makeWasm = instantiateWasmEngineSync(readFileSync(fileURLToPath(new URL('../pkg/ysheet_engine.wasm', import.meta.url))))
+const makeWasm = instantiateWasmEngineSync(readFileSync(fileURLToPath(new URL('../pkg/xyne_sheets_engine.wasm', import.meta.url))))
 const ENGINES = { ts: () => new Engine(), wasm: () => makeWasm() }
 
 const ms = (fn) => {

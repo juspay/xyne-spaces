@@ -73,7 +73,7 @@ test('mouse: click selects, drag selects a range, double-click edits', async ({ 
   await page.mouse.up()
   await expect(nameBox(page)).toHaveValue('C3:E6')
   await page.mouse.dblclick(c3.x, c3.y)
-  await expect(page.locator('[data-ysheet="cell-editor"]')).toBeFocused()
+  await expect(page.locator('[data-xyne-sheets="cell-editor"]')).toBeFocused()
   await page.keyboard.type('hi')
   await page.keyboard.press('Enter')
   expect(await value(page, 'C3')).toBe('hi')

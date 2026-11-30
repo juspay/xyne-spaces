@@ -1,4 +1,4 @@
-import type { BorderEdge, CellStyle, RangePos } from '@ysheet/core'
+import type { BorderEdge, CellStyle, RangePos } from '@xyne-sheets/core'
 import { cellKey, sheetKey, splitCellKey, splitSheetKey } from './schema'
 import type { Workbook } from './workbook'
 
@@ -13,7 +13,7 @@ export type StyleDecorator = (sheetId: string, row: number, col: number) => Cell
 /**
  * Cell formatting.
  *
- * Storage: one entry per (cell, attribute) in `ysheet.fmt`, keyed
+ * Storage: one entry per (cell, attribute) in `xyne-sheets.fmt`, keyed
  * `sheetId/rowId:colId|attribute`. Because each attribute is its own
  * register, one person bolding a cell while another colours it keeps both,
  * and neither disturbs the cell's content.
@@ -26,7 +26,7 @@ export class Formatting {
   private readonly overlays: StyleDecorator[] = []
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<unknown>('ysheet.fmt', {
+    this.map = wb.shared<unknown>('xyne-sheets.fmt', {
       onChange: (keys) => {
         for (const k of keys) this.apply(k, this.map.get(k))
         return 'format'

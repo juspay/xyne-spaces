@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { jsonCodec } from '@ysheet/core'
-import { Engine } from '@ysheet/engine'
-import { Formatting, Hidden, Merges, Names, Sizes, View, loadSnapshot, toSnapshot, type Workbook } from '@ysheet/model'
-import { Charts } from '@ysheet/charts/model'
-import { Comments } from '@ysheet/comments/model'
-import { ConditionalFormats } from '@ysheet/condfmt/model'
-import { Filters } from '@ysheet/filter/model'
-import { Notes } from '@ysheet/notes/model'
-import { Pivots } from '@ysheet/pivot/model'
-import { Protection } from '@ysheet/protect/model'
-import { createWorkbook } from '@ysheet/sheets'
-import { Validations } from '@ysheet/validation/model'
+import { jsonCodec } from '@xyne-sheets/core'
+import { Engine } from '@xyne-sheets/engine'
+import { Formatting, Hidden, Merges, Names, Sizes, View, loadSnapshot, toSnapshot, type Workbook } from '@xyne-sheets/model'
+import { Charts } from '@xyne-sheets/charts/model'
+import { Comments } from '@xyne-sheets/comments/model'
+import { ConditionalFormats } from '@xyne-sheets/condfmt/model'
+import { Filters } from '@xyne-sheets/filter/model'
+import { Notes } from '@xyne-sheets/notes/model'
+import { Pivots } from '@xyne-sheets/pivot/model'
+import { Protection } from '@xyne-sheets/protect/model'
+import { createWorkbook } from '@xyne-sheets/sheets'
+import { Validations } from '@xyne-sheets/validation/model'
 
 /**
  * Rules every module has to follow, checked for all of them at once.
@@ -31,37 +31,37 @@ interface Entry {
 }
 
 const MODULES: Entry[] = [
-  { map: 'ysheet.fmt', populate: (wb, s) => wb.use(Formatting).setStyle(s, { r1: 2, c1: 1, r2: 2, c2: 1 }, { bold: true, fill: '#ffeeaa' }) },
-  { map: 'ysheet.sizes', populate: (wb, s) => (wb.use(Sizes).setColWidth(s, 1, 140), wb.use(Sizes).setRowHeight(s, 2, 40)) },
-  { map: 'ysheet.hidden', populate: (wb, s) => (wb.use(Hidden).set(s, 'rows', 4, 2, true), wb.use(Hidden).set(s, 'cols', 3, 1, true)) },
-  { map: 'ysheet.view', populate: (wb, s) => wb.use(View).setFrozen(s, 1, 1) },
-  { map: 'ysheet.merges', populate: (wb, s) => wb.use(Merges).merge(s, { r1: 6, c1: 0, r2: 7, c2: 1 }) },
-  { map: 'ysheet.names', populate: (wb, s) => void wb.use(Names).set('Total', 'SUM(B2:B4)', s) },
-  { map: 'ysheet.notes', populate: (wb, s) => wb.use(Notes).set(s, 3, 1, 'check') },
-  { map: 'ysheet.pivots', populate: (wb, s) => void wb.use(Pivots).add(s, 0, 8, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { rows: [wb.colId(s, 0)!], values: [{ field: wb.colId(s, 1)!, agg: 'sum' }] }) },
-  { map: 'ysheet.filters', populate: (wb, s) => (wb.use(Filters).set(s, { r1: 0, c1: 0, r2: 3, c2: 1 }), wb.use(Filters).setCriterion(s, 0, { hide: ['s:y'] })) },
+  { map: 'xyne-sheets.fmt', populate: (wb, s) => wb.use(Formatting).setStyle(s, { r1: 2, c1: 1, r2: 2, c2: 1 }, { bold: true, fill: '#ffeeaa' }) },
+  { map: 'xyne-sheets.sizes', populate: (wb, s) => (wb.use(Sizes).setColWidth(s, 1, 140), wb.use(Sizes).setRowHeight(s, 2, 40)) },
+  { map: 'xyne-sheets.hidden', populate: (wb, s) => (wb.use(Hidden).set(s, 'rows', 4, 2, true), wb.use(Hidden).set(s, 'cols', 3, 1, true)) },
+  { map: 'xyne-sheets.view', populate: (wb, s) => wb.use(View).setFrozen(s, 1, 1) },
+  { map: 'xyne-sheets.merges', populate: (wb, s) => wb.use(Merges).merge(s, { r1: 6, c1: 0, r2: 7, c2: 1 }) },
+  { map: 'xyne-sheets.names', populate: (wb, s) => void wb.use(Names).set('Total', 'SUM(B2:B4)', s) },
+  { map: 'xyne-sheets.notes', populate: (wb, s) => wb.use(Notes).set(s, 3, 1, 'check') },
+  { map: 'xyne-sheets.pivots', populate: (wb, s) => void wb.use(Pivots).add(s, 0, 8, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { rows: [wb.colId(s, 0)!], values: [{ field: wb.colId(s, 1)!, agg: 'sum' }] }) },
+  { map: 'xyne-sheets.filters', populate: (wb, s) => (wb.use(Filters).set(s, { r1: 0, c1: 0, r2: 3, c2: 1 }), wb.use(Filters).setCriterion(s, 0, { hide: ['s:y'] })) },
   {
-    map: 'ysheet.condfmt',
+    map: 'xyne-sheets.condfmt',
     populate: (wb, s) => (void wb.use(ConditionalFormats).add(s, { r1: 1, c1: 1, r2: 3, c2: 1 }, { kind: 'cell', condition: { op: 'gt', a: '1' }, style: { fill: '#b7e1cd' } }), void wb.use(ConditionalFormats).add(s, { r1: 1, c1: 0, r2: 3, c2: 1 }, { kind: 'formula', formula: '$B2>=2', style: { bold: true } })),
   },
   {
-    map: 'ysheet.validation',
+    map: 'xyne-sheets.validation',
     populate: (wb, s) => (void wb.use(Validations).add(s, { r1: 1, c1: 0, r2: 3, c2: 0 }, { kind: 'list', items: ['x', 'y'] }), void wb.use(Validations).add(s, { r1: 5, c1: 2, r2: 6, c2: 2 }, { kind: 'range', source: { sheetId: s, range: { r1: 1, c1: 0, r2: 3, c2: 0 } } }, false)),
   },
   {
-    map: 'ysheet.comments',
+    map: 'xyne-sheets.comments',
     populate: (wb, s) => {
       const id = wb.use(Comments).add(s, 2, 0, { id: 'u1', name: 'Ann' }, 'is this right?', 1000)!
       wb.use(Comments).reply(id, { id: 'u2', name: 'Bo' }, 'yes', 2000)
     },
   },
-  { map: 'ysheet.protect', populate: (wb, s) => void wb.use(Protection).add(s, { r1: 6, c1: 3, r2: 7, c2: 4 }, 'totals', []) },
-  { map: 'ysheet.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
+  { map: 'xyne-sheets.protect', populate: (wb, s) => void wb.use(Protection).add(s, { r1: 6, c1: 3, r2: 7, c2: 4 }, 'totals', []) },
+  { map: 'xyne-sheets.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
 ]
 /** Top-level types that belong to the kernel. */
-const KERNEL = ['ysheet.sheets', 'ysheet.order', 'ysheet.meta']
+const KERNEL = ['xyne-sheets.sheets', 'xyne-sheets.order', 'xyne-sheets.meta']
 /** Module maps that hold nothing per sheet, so removing a sheet leaves them alone. */
-const NOT_PER_SHEET = new Set<string>(['ysheet.names']) // names belong to the workbook; one that pointed at a removed sheet reads #REF!
+const NOT_PER_SHEET = new Set<string>(['xyne-sheets.names']) // names belong to the workbook; one that pointed at a removed sheet reads #REF!
 
 function make(doc = new Y.Doc()) {
   return createWorkbook(doc, { engine: new Engine() })
@@ -80,7 +80,7 @@ const snap = (wb: Workbook) => JSON.parse(JSON.stringify(toSnapshot(wb)))
 const size = (wb: Workbook, name: string) => wb.doc.getMap(name).size
 
 describe('every module', () => {
-  it('is listed here, and stores its data in one top-level map named ysheet.*', () => {
+  it('is listed here, and stores its data in one top-level map named xyne-sheets.*', () => {
     const { wb } = populated()
     const names = [...wb.doc.share.keys()].sort()
     expect(names).toEqual([...KERNEL, ...MODULES.map((m) => m.map)].sort())

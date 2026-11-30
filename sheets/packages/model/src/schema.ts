@@ -1,4 +1,4 @@
-import { MAX_COLS, type Scalar } from '@ysheet/core'
+import { MAX_COLS, type Scalar } from '@xyne-sheets/core'
 import type { StoredFormula } from './anchor'
 
 /**
@@ -10,12 +10,12 @@ import type { StoredFormula } from './anchor'
  * one copy silently discarded. So each module owns one flat top-level map and
  * prefixes its keys with the sheet id.
  *
- *   ysheet.order   Array<sheetId>
- *   ysheet.sheets  Map<sheetId, Map{ name, rows: Array<rowId>, cols: Array<colId>, cells: Map<cellKey, StoredCell> }>
- *   ysheet.meta    Map{ date1904 }
- *   ysheet.<mod>   Map<`${sheetId}/...`, ...>      one per module (fmt, sizes, view, merges, names, pivots)
+ *   xyne-sheets.order   Array<sheetId>
+ *   xyne-sheets.sheets  Map<sheetId, Map{ name, rows: Array<rowId>, cols: Array<colId>, cells: Map<cellKey, StoredCell> }>
+ *   xyne-sheets.meta    Map{ date1904 }
+ *   xyne-sheets.<mod>   Map<`${sheetId}/...`, ...>      one per module (fmt, sizes, view, merges, names, pivots)
  */
-export const KERNEL_TYPES = { sheets: 'ysheet.sheets', order: 'ysheet.order', meta: 'ysheet.meta' } as const
+export const KERNEL_TYPES = { sheets: 'xyne-sheets.sheets', order: 'xyne-sheets.order', meta: 'xyne-sheets.meta' } as const
 
 /** What is stored for a cell: a literal or an anchored formula. */
 export type StoredCell = { v: Scalar } | { f: StoredFormula }

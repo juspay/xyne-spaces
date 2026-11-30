@@ -1,4 +1,4 @@
-import { normRange, type RangePos } from '@ysheet/core'
+import { normRange, type RangePos } from '@xyne-sheets/core'
 import type { Workbook } from './workbook'
 
 /** The subset of y-protocols' Awareness this package relies on. */

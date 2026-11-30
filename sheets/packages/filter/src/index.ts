@@ -1,4 +1,4 @@
-import { CONDITION_OPS, conditionOperands, isError, testCondition, type ConditionOp, type Scalar } from '@ysheet/core'
+import { CONDITION_OPS, conditionOperands, isError, testCondition, type ConditionOp, type Scalar } from '@xyne-sheets/core'
 
 /**
  * Filter computation: pure functions that decide whether a row's value passes

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
-import { colToLetters, formatA1, formatA1Range, formatGeneral, isError, parseA1Range, quoteSheetName, type Scalar } from '@ysheet/core'
-import { Names, type Presence, type Workbook } from '@ysheet/model'
+import { colToLetters, formatA1, formatA1Range, formatGeneral, isError, parseA1Range, quoteSheetName, type Scalar } from '@xyne-sheets/core'
+import { Names, type Presence, type Workbook } from '@xyne-sheets/model'
 import type { Command, FeatureContext, UiFeature } from './feature'
 import { Icon } from './icons'
 import { formattingFeature } from './features/formatting'
@@ -113,10 +113,10 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
     .filter((m) => m.items.length > 0)
     .map((m) => ({ ...m, items: m.items.map((c) => ({ ...c, run: () => (c.run(), grid.current?.focus()) })) }))
 
-  if (!activeId) return <div className="ysheet ys-empty">This workbook has no sheets yet.</div>
+  if (!activeId) return <div className="xyne-sheets ys-empty">This workbook has no sheets yet.</div>
 
   return (
-    <div className="ysheet">
+    <div className="xyne-sheets">
       <div className="ys-header">
         <span className="ys-logo" aria-hidden="true">
           <svg width="26" height="26" viewBox="0 0 26 26">
@@ -228,7 +228,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
         <span className="ys-fx">fx</span>
         <input
           className="ys-formula-input"
-          data-ysheet="formula-input"
+          data-xyne-sheets="formula-input"
           aria-label="Formula bar"
           spellCheck={false}
           readOnly={readOnly || derived}
@@ -329,7 +329,7 @@ function NameBox({ value, onJump }: { value: string; onJump(text: string): boole
   return (
     <input
       className="ys-namebox"
-      data-ysheet="name-box"
+      data-xyne-sheets="name-box"
       aria-label="Cell address"
       spellCheck={false}
       value={draft ?? value}

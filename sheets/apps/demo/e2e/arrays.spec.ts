@@ -13,7 +13,7 @@ test('an array formula fills its neighbours, follows its data, and is blocked by
   expect(await input(page, 'D1')).toBe('=SORT(A2:B4)')
   await goto(page, 'D2')
   await expect(formulaBar(page)).toHaveValue('Fig')
-  expect(await page.evaluate(() => (window as any).__ysheet.wb.isFilled((window as any).__ysheet.wb.sheetIds[0], 1, 3))).toBe(true)
+  expect(await page.evaluate(() => (window as any).__xyneSheets.wb.isFilled((window as any).__xyneSheets.wb.sheetIds[0], 1, 3))).toBe(true)
 
   // Change the data: the array re-sorts.
   await enter(page, 'A2', 'Zucchini')
@@ -49,8 +49,8 @@ test('an array formula syncs as a formula: the collaborator computes the same ce
   // Nothing was stored for the filled cells on either side.
   const stored = (p: typeof page) =>
     p.evaluate(() => {
-      const { wb } = (window as any).__ysheet
-      return wb.doc.getMap('ysheet.sheets').get(wb.sheetIds[0]).get('cells').size
+      const { wb } = (window as any).__xyneSheets
+      return wb.doc.getMap('xyne-sheets.sheets').get(wb.sheetIds[0]).get('cells').size
     })
   expect(await stored(page)).toBe(1)
   expect(await stored(other)).toBe(1)

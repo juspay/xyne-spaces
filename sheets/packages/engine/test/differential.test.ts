@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isError, type CalcEngine, type CellInput, type Scalar } from '@ysheet/core'
+import { isError, type CalcEngine, type CellInput, type Scalar } from '@xyne-sheets/core'
 import { ENGINES } from './engines'
 
 /**

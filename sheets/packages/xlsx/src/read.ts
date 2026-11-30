@@ -13,7 +13,7 @@ import {
   type Scalar,
   type SheetSnapshot,
   type WorkbookSnapshot,
-} from '@ysheet/core'
+} from '@xyne-sheets/core'
 import { strFromU8, unzipSync } from 'fflate'
 import { parseStyles, parseTheme } from './styles'
 import { decodeOoxmlEscapes, parseXml, xmlBool, type Attrs } from './xml'

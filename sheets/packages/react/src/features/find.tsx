@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { findCells, replaceCells, type FindMatch, type FindOptions, type Workbook } from '@ysheet/model'
+import { findCells, replaceCells, type FindMatch, type FindOptions, type Workbook } from '@xyne-sheets/model'
 import type { FeatureContext, UiFeature } from '../feature'
 import { Icon } from '../icons'
 import { cellSelection } from '../Grid'

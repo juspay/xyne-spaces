@@ -1,8 +1,8 @@
-# Feature list: Google Sheets against ysheet
+# Feature list: Google Sheets against xyne-sheets
 
-Every Google Sheets feature area, what ysheet has today, and what building the rest would do to the architecture.
+Every Google Sheets feature area, what xyne-sheets has today, and what building the rest would do to the architecture.
 The Google Sheets side is written from general knowledge of the product, not checked line by line against
-Google's current documentation. The ysheet side was checked against the code on `feat/sheets`.
+Google's current documentation. The xyne-sheets side was checked against the code on `feat/sheets`.
 
 ## How to read the verdict
 
@@ -49,7 +49,7 @@ was `cellAt` on `GridGeometry`, so a dragged chart can find the cell it lands on
 
 | Part | Where it lands | Seam |
 |---|---|---|
-| Chart definition: type, source ranges, anchor cell, size, title, axes, colours | a `charts/` slice, `model.ts`, in its own map `ysheet.charts` | `workbook.shared` |
+| Chart definition: type, source ranges, anchor cell, size, title, axes, colours | a `charts/` slice, `model.ts`, in its own map `xyne-sheets.charts` | `workbook.shared` |
 | Source ranges and the anchor stored as row and column ids, so a chart follows its data and its place when rows are inserted | same | `rowId` / `colId`, as notes and pivots do |
 | Redraw when the source values change, and only then | same | `hooks.recalc`, the rule pivots use |
 | Clean up when rows, columns or a sheet are deleted | same | `hooks.deleteAxis`, `removeSheet`, `clear` |

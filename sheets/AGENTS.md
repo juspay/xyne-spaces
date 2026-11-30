@@ -1,4 +1,4 @@
-# Working on ysheet
+# Working on xyne-sheets
 
 Read this before changing anything under `sheets/`. It says where each kind of change belongs and which rules
 must not be broken. `README.md` has the diagrams, benchmarks and run instructions; this file is the short version
@@ -79,8 +79,8 @@ say so, and explain why no seam fits.
 
 - The two engines must agree. Any change to formula behaviour is made in both, in the same commit.
   `packages/engine/test/{conformance,differential}.test.ts` run on both and fail on a mismatch.
-- `packages/engine-wasm/pkg/ysheet_engine.wasm` is checked in. After editing `crates/engine`, run
-  `npm run build -w @ysheet/engine-wasm` and commit the new `.wasm`; otherwise the tests run the old binary.
+- `packages/engine-wasm/pkg/xyne_sheets_engine.wasm` is checked in. After editing `crates/engine`, run
+  `npm run build -w @xyne-sheets/engine-wasm` and commit the new `.wasm`; otherwise the tests run the old binary.
 - The opcodes in `packages/engine-wasm/src/index.ts` and `crates/engine/src/lib.rs` must match.
 - Do not cross into WebAssembly per cell. Edits go in one command buffer and values come back in one buffer.
   `getValue` is called for every visible cell on every frame and must stay a map lookup.
@@ -99,7 +99,7 @@ say so, and explain why no seam fits.
 
 - The top bar is a title row with a menu bar, then one strip of icon buttons. A feature that adds a toolbar
   button also lists the same action in `commands`, under File, Edit, View, Insert, Format or Data, and both call
-  one function. Toolbar buttons are icons (`<Icon name="…" />` from `@ysheet/react`) with an `aria-label`;
+  one function. Toolbar buttons are icons (`<Icon name="…" />` from `@xyne-sheets/react`) with an `aria-label`;
   add a new icon to `packages/react/src/icons.tsx`, do not import an icon library.
 - The grid is a canvas, not DOM cells. Do not add per-cell React elements; use `paint` for marks inside cells and
   `layer` for floating elements.
@@ -108,7 +108,7 @@ say so, and explain why no seam fits.
 - Interface state a feature needs across renders (is its panel open, what is being edited) goes through
   `ctx.state(key, initial)`. It is local to one browser and never saved.
 - Formatting that is computed from a rule is registered with `Formatting.decorate(fn, { over: true })`. Never
-  write a rule's result into `ysheet.fmt`: the rule is what is shared, not its output.
+  write a rule's result into `xyne-sheets.fmt`: the rule is what is shared, not its output.
 
 ## Before you say it is done
 
@@ -122,7 +122,7 @@ npm run e2e          # browser tests; first time: npx playwright install chromiu
 - A change to shared data needs a test with **two documents that edit concurrently and then sync**, not only a
   single-document test. `packages/model/test/model.test.ts` has the pattern.
 - The dev server uses port 5199 and does not pick another one if it is taken.
-- In the browser, `window.__ysheet` exposes the workbook, document and modules for debugging.
+- In the browser, `window.__xyneSheets` exposes the workbook, document and modules for debugging.
 
 ## Known gaps, so you do not rediscover them
 

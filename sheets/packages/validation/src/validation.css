@@ -48,7 +48,7 @@
   border-style: dashed;
   padding: 8px;
 }
-.ysheet .ys-dv-rule {
+.xyne-sheets .ys-dv-rule {
   flex: 1;
   min-width: 0;
   height: auto;
@@ -118,19 +118,19 @@
   margin: 0;
   color: #c5221f;
 }
-.ysheet .ys-dv-form button {
+.xyne-sheets .ys-dv-form button {
   height: 28px;
   padding: 0 12px;
   border: 1px solid #d0d4da;
   background: #fff;
 }
-.ysheet .ys-dv-form button.ys-dv-primary {
+.xyne-sheets .ys-dv-form button.ys-dv-primary {
   color: #fff;
   background: #1a73e8;
   border-color: #1a73e8;
 }
-.ysheet .ys-dv-box,
-.ysheet .ys-dv-arrow {
+.xyne-sheets .ys-dv-box,
+.xyne-sheets .ys-dv-arrow {
   position: absolute;
   z-index: 2;
   width: 18px;
@@ -141,14 +141,14 @@
   border-radius: 3px;
   cursor: pointer;
 }
-.ysheet .ys-dv-box:disabled,
-.ysheet .ys-dv-arrow:disabled {
+.xyne-sheets .ys-dv-box:disabled,
+.xyne-sheets .ys-dv-arrow:disabled {
   cursor: default;
 }
-.ysheet .ys-dv-box:hover:not(:disabled),
-.ysheet .ys-dv-arrow:hover:not(:disabled),
-.ysheet .ys-dv-box:focus-visible,
-.ysheet .ys-dv-arrow:focus-visible {
+.xyne-sheets .ys-dv-box:hover:not(:disabled),
+.xyne-sheets .ys-dv-arrow:hover:not(:disabled),
+.xyne-sheets .ys-dv-box:focus-visible,
+.xyne-sheets .ys-dv-arrow:focus-visible {
   background: rgba(26, 115, 232, 0.16);
   outline: none;
   box-shadow: none;
@@ -167,7 +167,7 @@
   border-radius: 4px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
 }
-.ysheet .ys-dv-options button {
+.xyne-sheets .ys-dv-options button {
   display: block;
   width: 100%;
   height: 26px;

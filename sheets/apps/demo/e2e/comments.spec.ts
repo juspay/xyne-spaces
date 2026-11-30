@@ -3,7 +3,7 @@ import { cellPoint, enter, goto, mod, nameBox, open, value } from './helpers'
 
 const threads = (page: Page) =>
   page.evaluate(() => {
-    const { wb, comments } = (window as any).__ysheet
+    const { wb, comments } = (window as any).__xyneSheets
     return comments.list(wb.sheetIds[0]).map((t: any) => ({ row: t.row, col: t.col, resolved: t.resolved, texts: t.replies.map((r: any) => r.text), authors: t.replies.map((r: any) => r.author.name) }))
   })
 
@@ -76,7 +76,7 @@ test('a comment thread: started from the menu, replied to, resolved, reopened an
   await expect(inPanel.getByRole('listitem')).toHaveCount(1)
   await inPanel.getByRole('button', { name: 'Delete thread' }).click()
   expect(await threads(page)).toEqual([])
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.keyboard.press(`${mod}+z`)
   expect((await threads(page))[0].texts).toEqual(['Is this total right?'])
 })
@@ -85,7 +85,7 @@ test('comments sync between people, carry their names, and follow the cell when 
   const doc = await open(page)
   const other = await context.newPage()
   await open(other, doc)
-  const names = await Promise.all([page, other].map((p) => p.evaluate(() => JSON.parse(sessionStorage.getItem('ysheet:user')!).name)))
+  const names = await Promise.all([page, other].map((p) => p.evaluate(() => JSON.parse(sessionStorage.getItem('xyne-sheets:user')!).name)))
 
   await goto(page, 'C3')
   await page.keyboard.press(`${mod}+Shift+m`)
@@ -108,7 +108,7 @@ test('comments sync between people, carry their names, and follow the cell when 
 
   // Insert rows above on one side: the thread is on C5 for both.
   await other.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 2)
   })
   await expect.poll(async () => (await threads(page))[0].row).toBe(4)
@@ -119,12 +119,12 @@ test('comments sync between people, carry their names, and follow the cell when 
 test('a read-only viewer can read comments but not add, reply or resolve', async ({ context, page }) => {
   const doc = await open(page)
   await page.evaluate(() => {
-    const { wb, comments } = (window as any).__ysheet
+    const { wb, comments } = (window as any).__xyneSheets
     comments.add(wb.sheetIds[0], 0, 0, { id: 'x', name: 'Xi' }, 'read me')
   })
   const viewer = await context.newPage()
   await viewer.goto(`/?doc=${doc}&readonly=1${process.env.E2E_ENGINE === 'ts' ? '&engine=ts' : ''}`)
-  await viewer.locator('[data-ysheet="grid"]').waitFor()
+  await viewer.locator('[data-xyne-sheets="grid"]').waitFor()
   const thread = viewer.getByRole('region', { name: 'Comment thread on A1' })
   await expect(thread).toContainText('read me')
   await expect(thread.getByLabel('Reply')).toHaveCount(0)

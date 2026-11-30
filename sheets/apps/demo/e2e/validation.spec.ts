@@ -41,7 +41,7 @@ test('a dropdown: created in the panel, picked from the list, and a wrong entry 
   await options.getByRole('button', { name: 'In progress' }).click()
   expect(await value(page, 'A2')).toBe('In progress')
   await expect(options).toBeHidden()
-  await expect(page.locator('[data-ysheet="grid"]')).toBeFocused()
+  await expect(page.locator('[data-xyne-sheets="grid"]')).toBeFocused()
 
   // Reopen: the current item is marked; Clear empties the cell.
   await page.getByRole('button', { name: 'Open dropdown' }).click()
@@ -91,7 +91,7 @@ test('tick boxes: one click toggles, the word is hidden, formulas count them', a
   await page.getByRole('checkbox', { name: 'Tick box B2' }).click()
   expect(await value(page, 'B2')).toBe(false)
   // Undo is one step per click.
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.keyboard.press(`${mod}+z`)
   expect(await value(page, 'B2')).toBe(true)
 
@@ -132,7 +132,7 @@ test('a condition rule, a lenient rule that only marks, and editing and deleting
   // A formula is let in (its value is not known when typed) and marked when it breaks the rule.
   await enter(page, 'C4', '=C1*2')
   expect(await value(page, 'C4')).toBe(100)
-  expect(await page.evaluate(() => (window as any).__ysheet.validation.isInvalid((window as any).__ysheet.wb.sheetIds[0], 3, 2))).toBe(true)
+  expect(await page.evaluate(() => (window as any).__xyneSheets.validation.isInvalid((window as any).__xyneSheets.wb.sheetIds[0], 3, 2))).toBe(true)
 
   // Delete the rule: nothing is refused or marked any more; undo restores it.
   await panel.getByRole('button', { name: 'Delete validation rule 1' }).click()
@@ -148,7 +148,7 @@ test('validation rules sync, and an entry made before the rule arrived is marked
   const other = await context.newPage()
   await open(other, doc)
   await page.evaluate(() => {
-    const { wb, validation } = (window as any).__ysheet
+    const { wb, validation } = (window as any).__xyneSheets
     const s = wb.sheetIds[0]
     wb.setCells(s, ['Red', 'Green'].map((input, row) => ({ row, col: 5, input })))
     validation.add(s, { r1: 0, c1: 0, r2: 4, c2: 0 }, { kind: 'range', source: { sheetId: s, range: { r1: 0, c1: 5, r2: 3, c2: 5 } } })
@@ -170,7 +170,7 @@ test('validation rules sync, and an entry made before the rule arrived is marked
 
   // An entry that is no longer in the list is marked on both sides.
   await enter(page, 'F2', 'Teal')
-  await expect.poll(() => other.evaluate(() => (window as any).__ysheet.validation.isInvalid((window as any).__ysheet.wb.sheetIds[0], 0, 0))).toBe(true)
-  expect(await page.evaluate(() => (window as any).__ysheet.validation.isInvalid((window as any).__ysheet.wb.sheetIds[0], 0, 0))).toBe(true)
+  await expect.poll(() => other.evaluate(() => (window as any).__xyneSheets.validation.isInvalid((window as any).__xyneSheets.wb.sheetIds[0], 0, 0))).toBe(true)
+  expect(await page.evaluate(() => (window as any).__xyneSheets.validation.isInvalid((window as any).__xyneSheets.wb.sheetIds[0], 0, 0))).toBe(true)
   expect(await value(other, 'A1')).toBe('Green')
 })

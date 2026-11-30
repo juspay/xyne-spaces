@@ -6,7 +6,7 @@ import {
   type CellSnapshot,
   type SheetSnapshot,
   type WorkbookSnapshot,
-} from '@ysheet/core'
+} from '@xyne-sheets/core'
 import { strToU8, zipSync } from 'fflate'
 import { buildStyles } from './styles'
 import { encodeOoxmlEscapes, escapeXml } from './xml'

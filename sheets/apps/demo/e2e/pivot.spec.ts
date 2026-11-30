@@ -4,7 +4,7 @@ import { enter, goto, mod, open, value } from './helpers'
 const grid = (page: import('@playwright/test').Page, h: number, w: number) =>
   page.evaluate(
     ([h, w]) => {
-      const { wb } = (window as any).__ysheet
+      const { wb } = (window as any).__xyneSheets
       const s = wb.sheetIds[wb.sheetIds.length - 1]
       return Array.from({ length: h! }, (_, r) => Array.from({ length: w! }, (_, c) => wb.getValue(s, r, c)))
     },
@@ -62,7 +62,7 @@ test('a pivot table syncs to a collaborator', async ({ context, page }) => {
   const other = await context.newPage()
   await open(other, doc)
   await page.evaluate(() => {
-    const { wb, pivots } = (window as any).__ysheet
+    const { wb, pivots } = (window as any).__xyneSheets
     const s = wb.sheetIds[0]
     wb.setCells(s, [['k', 'v'], ['x', '1'], ['y', '2'], ['x', '4']].flatMap((line, row) => line.map((input, col) => ({ row, col, input }))))
     pivots.add(s, 0, 4, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { rows: [wb.colId(s, 0)], values: [{ field: wb.colId(s, 1), agg: 'sum' }] })

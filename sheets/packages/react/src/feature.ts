@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import type { RangePos } from '@ysheet/core'
-import type { Workbook } from '@ysheet/model'
+import type { RangePos } from '@xyne-sheets/core'
+import type { Workbook } from '@xyne-sheets/model'
 import type { Selection } from './Grid'
 import type { GridGeometry, PaneView } from './render'
 

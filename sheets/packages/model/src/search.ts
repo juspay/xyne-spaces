@@ -1,4 +1,4 @@
-import { formatValue, type Scalar } from '@ysheet/core'
+import { formatValue, type Scalar } from '@xyne-sheets/core'
 import { Formatting } from './formatting'
 import type { CellEdit, Rejection, Workbook } from './workbook'
 

@@ -60,7 +60,7 @@ test('protecting from the context menu follows the cells when rows are inserted'
   await open(page)
   await enter(page, 'A1', 'x')
   await page.evaluate(() => {
-    const { wb, protection } = (window as any).__ysheet
+    const { wb, protection } = (window as any).__xyneSheets
     protection.add(wb.sheetIds[0], { r1: 0, c1: 0, r2: 0, c2: 0 }, 'header', ['someone-else'])
     wb.insertRows(wb.sheetIds[0], 0, 2)
   })

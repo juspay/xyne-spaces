@@ -1,10 +1,10 @@
-import { SnapshotParts, sheetKey, splitSheetKey, type Workbook } from '@ysheet/model'
+import { SnapshotParts, sheetKey, splitSheetKey, type Workbook } from '@xyne-sheets/model'
 import { orderReplies, type Author, type Reply } from './index'
 
 /**
  * Comment threads on cells: a first comment and the replies to it.
  *
- * Storage: `ysheet.comments`, one entry per piece of a thread, so two people
+ * Storage: `xyne-sheets.comments`, one entry per piece of a thread, so two people
  * replying at once both keep their reply:
  *
  *   sheetId/threadId|at          ids of the row and column of the cell
@@ -50,7 +50,7 @@ export class Comments {
   private cache: Map<string, Thread[]> | null = null
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<unknown>('ysheet.comments', {
+    this.map = wb.shared<unknown>('xyne-sheets.comments', {
       onChange: () => {
         this.cache = null
         return 'format'

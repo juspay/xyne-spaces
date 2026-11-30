@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, forwardRef, type CSSProperties } from 'react'
-import { formatA1, formatValue, normRange, type RangePos } from '@ysheet/core'
-import { Clipboard, Formatting, Sizes, View, type CellEdit, type ClipData, type Presence, type Workbook } from '@ysheet/model'
+import { formatA1, formatValue, normRange, type RangePos } from '@xyne-sheets/core'
+import { Clipboard, Formatting, Sizes, View, type CellEdit, type ClipData, type Presence, type Workbook } from '@xyne-sheets/model'
 import type { MenuItem } from './feature'
 import { FONT, HEADER_H, LIGHT, drawFrame, headerWidth, indexAt, type Painter } from './render'
 import type { ReactNode } from 'react'
@@ -250,7 +250,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
   useEffect(() => {
     const el = editorRef.current
     if (!el || !editingCell) return
-    if (document.activeElement?.getAttribute('data-ysheet') === 'formula-input') return
+    if (document.activeElement?.getAttribute('data-xyne-sheets') === 'formula-input') return
     el.focus({ preventScroll: true })
     el.setSelectionRange(el.value.length, el.value.length)
   }, [editingCell])
@@ -570,7 +570,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
       <div
         ref={scrollerRef}
         className="ys-scroller"
-        data-ysheet="grid"
+        data-xyne-sheets="grid"
         tabIndex={0}
         style={{ cursor }}
         onScroll={paint}
@@ -596,7 +596,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
           <textarea
             ref={editorRef}
             className="ys-editor"
-            data-ysheet="cell-editor"
+            data-xyne-sheets="cell-editor"
             style={editorStyle}
             value={edit.text}
             spellCheck={false}

@@ -1,4 +1,4 @@
-import { inMenu, type UiFeature } from '@ysheet/react'
+import { inMenu, type UiFeature } from '@xyne-sheets/react'
 import { Notes } from './model'
 import './notes.css'
 

@@ -1,11 +1,11 @@
-import { MAX_COLS, MAX_ROWS, normRange, scalarEquals, type CellAddress, type CellStyle, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, SnapshotParts, posCol, posKey, posRow, type Workbook } from '@ysheet/model'
+import { MAX_COLS, MAX_ROWS, normRange, scalarEquals, type CellAddress, type CellStyle, type RangePos, type Scalar } from '@xyne-sheets/core'
+import { Formatting, SnapshotParts, posCol, posKey, posRow, type Workbook } from '@xyne-sheets/model'
 import { computePivot, distinctValues, type Aggregation, type PivotSpec } from './compute'
 
 /**
  * Pivot tables in a workbook.
  *
- * Storage: `ysheet.pivots`, pivot id -> definition. Like formulas, a
+ * Storage: `xyne-sheets.pivots`, pivot id -> definition. Like formulas, a
  * definition holds only ids (source corners, anchor cell, field columns), so
  * it survives inserted rows, moved columns and renamed sheets. The output is
  * never stored: each replica computes it and lays it over the grid as derived
@@ -71,7 +71,7 @@ export class Pivots {
   private state = new Map<string, State>()
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<StoredPivot>('ysheet.pivots', {
+    this.map = wb.shared<StoredPivot>('xyne-sheets.pivots', {
       onChange: (_keys, { rebuilt }) => {
         // After a reload every pivot was recomputed already.
         if (!rebuilt) this.refresh(null)

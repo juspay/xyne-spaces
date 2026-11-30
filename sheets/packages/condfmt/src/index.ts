@@ -1,4 +1,4 @@
-import { isError, testCondition, type CellStyle, type Condition, type Scalar } from '@ysheet/core'
+import { isError, testCondition, type CellStyle, type Condition, type Scalar } from '@xyne-sheets/core'
 
 /**
  * Conditional formatting computation: pure functions from a block of values

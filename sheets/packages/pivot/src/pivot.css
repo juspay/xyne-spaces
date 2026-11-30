@@ -42,7 +42,7 @@
   border-radius: 6px;
 }
 .ys-chip > span,
-.ysheet .ys-chip-main {
+.xyne-sheets .ys-chip-main {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -77,7 +77,7 @@
   align-items: center;
   gap: 6px;
 }
-.ysheet button.ys-danger {
+.xyne-sheets button.ys-danger {
   color: #c5221f;
   align-self: flex-start;
 }

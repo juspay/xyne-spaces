@@ -55,7 +55,7 @@
   color: #5b6470;
   border-style: dashed;
 }
-.ysheet .ys-protect-jump {
+.xyne-sheets .ys-protect-jump {
   flex: 1;
   min-width: 0;
   height: auto;
@@ -92,7 +92,7 @@
 .ys-protect-problem {
   color: #c5221f;
 }
-.ysheet .ys-protect-primary {
+.xyne-sheets .ys-protect-primary {
   align-self: flex-start;
   height: 28px;
   padding: 0 12px;

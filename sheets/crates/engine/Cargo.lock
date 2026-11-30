@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "ysheet_engine"
+name = "xyne_sheets_engine"
 version = "0.1.0"

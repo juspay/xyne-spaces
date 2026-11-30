@@ -1,4 +1,4 @@
-import { isError, type Scalar } from '@ysheet/core'
+import { isError, type Scalar } from '@xyne-sheets/core'
 
 /**
  * Chart computation: pure functions from a block of cell values to what a

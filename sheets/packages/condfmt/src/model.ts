@@ -1,11 +1,11 @@
-import { formatValue, normRange, shiftFormula, type CellStyle, type Condition, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, SnapshotParts, anchorFormula, posKey, renderFormula, shrinkSpan, sheetKey, splitSheetKey, type StoredFormula, type Workbook } from '@ysheet/model'
+import { formatValue, normRange, shiftFormula, type CellStyle, type Condition, type RangePos, type Scalar } from '@xyne-sheets/core'
+import { Formatting, SnapshotParts, anchorFormula, posKey, renderFormula, shrinkSpan, sheetKey, splitSheetKey, type StoredFormula, type Workbook } from '@xyne-sheets/model'
 import { applyRule, type Rule, type RuleStyle } from './index'
 
 /**
  * Conditional formatting rules.
  *
- * Storage: `ysheet.condfmt`, keyed `sheetId/ruleId`: the ids of two opposite
+ * Storage: `xyne-sheets.condfmt`, keyed `sheetId/ruleId`: the ids of two opposite
  * corners of the range, the rule, and its place in the order. A formula rule
  * is stored anchored to ids like any other formula, so it keeps pointing at
  * the same cells when rows are inserted.
@@ -48,7 +48,7 @@ export class ConditionalFormats {
   private readonly cache = new Map<string, Map<number, CellStyle>>()
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<Stored>('ysheet.condfmt', {
+    this.map = wb.shared<Stored>('xyne-sheets.condfmt', {
       onChange: () => {
         this.cache.clear()
         return 'format'

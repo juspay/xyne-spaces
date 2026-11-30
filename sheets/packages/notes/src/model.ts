@@ -1,9 +1,9 @@
-import { SnapshotParts, cellKey, sheetKey, splitCellKey, splitSheetKey, type Workbook } from '@ysheet/model'
+import { SnapshotParts, cellKey, sheetKey, splitCellKey, splitSheetKey, type Workbook } from '@xyne-sheets/model'
 
 /**
  * Cell notes (Excel's "comments"): a piece of text attached to a cell.
  *
- * Storage: `ysheet.notes`, keyed `sheetId/rowId:colId` -> text. Keyed by id,
+ * Storage: `xyne-sheets.notes`, keyed `sheetId/rowId:colId` -> text. Keyed by id,
  * so a note stays on its cell when rows or columns are inserted around it.
  *
  * This whole feature lives in this package: nothing in the kernel, the shell
@@ -13,7 +13,7 @@ export class Notes {
   private readonly map
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<string>('ysheet.notes', { onChange: () => 'format' })
+    this.map = wb.shared<string>('xyne-sheets.notes', { onChange: () => 'format' })
     wb.hooks.deleteAxis.add((sheetId, axis, doomed) => {
       const part = axis === 'rows' ? 0 : 1
       for (const k of [...this.map.keys()]) {

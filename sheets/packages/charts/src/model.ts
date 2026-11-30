@@ -1,11 +1,11 @@
-import { formatValue, normRange, type CellAddress, type RangePos, type Scalar } from '@ysheet/core'
-import { Formatting, SnapshotParts, nextSurvivor, shrinkSpan, type Axis, type Workbook } from '@ysheet/model'
+import { formatValue, normRange, type CellAddress, type RangePos, type Scalar } from '@xyne-sheets/core'
+import { Formatting, SnapshotParts, nextSurvivor, shrinkSpan, type Axis, type Workbook } from '@xyne-sheets/model'
 import { CHART_TYPES, chartData, detectLayout, type ChartData, type ChartLayout, type ChartType } from './index'
 
 /**
  * Charts in a workbook.
  *
- * Storage: `ysheet.charts`, one entry per (chart, attribute), keyed
+ * Storage: `xyne-sheets.charts`, one entry per (chart, attribute), keyed
  * `chartId|attribute`. Separate attributes mean one person can move a chart
  * while another changes its type and both edits survive.
  *
@@ -83,7 +83,7 @@ export class Charts {
   private readonly cache = new Map<string, ChartData>()
 
   constructor(private readonly wb: Workbook) {
-    this.map = wb.shared<unknown>('ysheet.charts', {
+    this.map = wb.shared<unknown>('xyne-sheets.charts', {
       onChange: (keys) => {
         for (const k of keys) this.cache.delete(idOf(k))
         return 'layout'

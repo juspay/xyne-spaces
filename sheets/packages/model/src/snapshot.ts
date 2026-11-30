@@ -1,4 +1,4 @@
-import { emptyWorkbook, type CellSnapshot, type CellStyle, type SheetSnapshot, type WorkbookSnapshot } from '@ysheet/core'
+import { emptyWorkbook, type CellSnapshot, type CellStyle, type SheetSnapshot, type WorkbookSnapshot } from '@xyne-sheets/core'
 import { Formatting } from './formatting'
 import { Hidden, Merges, Sizes, View } from './layout'
 import { Names } from './names'

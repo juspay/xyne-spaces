@@ -14,39 +14,39 @@ const ALLOWED: Record<string, string[]> = {
   // Contracts and shared vocabulary. Depends on nothing.
   core: [],
   // Replaceable layers: each sees only the contracts.
-  engine: ['@ysheet/core'],
-  'engine-wasm': ['@ysheet/core'],
-  xlsx: ['@ysheet/core', 'fflate'],
+  engine: ['@xyne-sheets/core'],
+  'engine-wasm': ['@xyne-sheets/core'],
+  xlsx: ['@xyne-sheets/core', 'fflate'],
   // The collaborative kernel and its modules. No engine, no file format, no DOM.
-  model: ['@ysheet/core', 'yjs'],
+  model: ['@xyne-sheets/core', 'yjs'],
   // The UI shell. No engine, no file format, no optional feature.
-  react: ['@ysheet/core', '@ysheet/model', 'react'],
+  react: ['@xyne-sheets/core', '@xyne-sheets/model', 'react'],
   // Feature slices: compute sees core, model sees the kernel, ui sees the shell.
-  'pivot/compute': ['@ysheet/core'],
-  'pivot/model': ['@ysheet/core', '@ysheet/model'],
-  'pivot/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
-  'notes/model': ['@ysheet/model'],
-  'notes/ui': ['@ysheet/react', 'react'],
-  'filter/compute': ['@ysheet/core'],
-  'filter/model': ['@ysheet/core', '@ysheet/model'],
-  'filter/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
-  'condfmt/compute': ['@ysheet/core'],
-  'condfmt/model': ['@ysheet/core', '@ysheet/model'],
-  'condfmt/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
-  'validation/compute': ['@ysheet/core'],
-  'validation/model': ['@ysheet/core', '@ysheet/model'],
-  'validation/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
+  'pivot/compute': ['@xyne-sheets/core'],
+  'pivot/model': ['@xyne-sheets/core', '@xyne-sheets/model'],
+  'pivot/ui': ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', 'react'],
+  'notes/model': ['@xyne-sheets/model'],
+  'notes/ui': ['@xyne-sheets/react', 'react'],
+  'filter/compute': ['@xyne-sheets/core'],
+  'filter/model': ['@xyne-sheets/core', '@xyne-sheets/model'],
+  'filter/ui': ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', 'react'],
+  'condfmt/compute': ['@xyne-sheets/core'],
+  'condfmt/model': ['@xyne-sheets/core', '@xyne-sheets/model'],
+  'condfmt/ui': ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', 'react'],
+  'validation/compute': ['@xyne-sheets/core'],
+  'validation/model': ['@xyne-sheets/core', '@xyne-sheets/model'],
+  'validation/ui': ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', 'react'],
   'comments/compute': [],
-  'comments/model': ['@ysheet/model'],
-  'comments/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
+  'comments/model': ['@xyne-sheets/model'],
+  'comments/ui': ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', 'react'],
   'protect/compute': [],
-  'protect/model': ['@ysheet/core', '@ysheet/model'],
-  'protect/ui': ['@ysheet/core', '@ysheet/react', 'react'],
-  'charts/compute': ['@ysheet/core'],
-  'charts/model': ['@ysheet/core', '@ysheet/model'],
-  'charts/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
+  'protect/model': ['@xyne-sheets/core', '@xyne-sheets/model'],
+  'protect/ui': ['@xyne-sheets/core', '@xyne-sheets/react', 'react'],
+  'charts/compute': ['@xyne-sheets/core'],
+  'charts/model': ['@xyne-sheets/core', '@xyne-sheets/model'],
+  'charts/ui': ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', 'react'],
   // The one place that knows the whole parts list.
-  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', '@ysheet/filter', '@ysheet/condfmt', '@ysheet/validation', '@ysheet/comments', '@ysheet/protect', 'yjs'],
+  sheets: ['@xyne-sheets/core', '@xyne-sheets/model', '@xyne-sheets/react', '@xyne-sheets/xlsx', '@xyne-sheets/pivot', '@xyne-sheets/notes', '@xyne-sheets/charts', '@xyne-sheets/filter', '@xyne-sheets/condfmt', '@xyne-sheets/validation', '@xyne-sheets/comments', '@xyne-sheets/protect', 'yjs'],
 }
 
 /** Packages that are feature slices: `model.ts` and `ui.tsx` get separate rules, everything else is "compute". */
@@ -83,7 +83,7 @@ describe('layering', () => {
           continue
         }
         for (const spec of imports(file)) {
-          // "@ysheet/pivot/model" is governed by the package it reaches into.
+          // "@xyne-sheets/pivot/model" is governed by the package it reaches into.
           const target = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!
           if (!rule.includes(target)) violations.push(`${file.replace(root + '/', '')} imports ${spec}`)
         }

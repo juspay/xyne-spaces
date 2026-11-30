@@ -69,7 +69,7 @@ test('find: Ctrl+F opens it, Next and Previous walk the matches, options narrow 
   // Escape closes the panel and gives the grid back the keyboard.
   await panel.getByLabel('Find', { exact: true }).press('Escape')
   await expect(panel).toBeHidden()
-  await expect(page.locator('[data-ysheet="grid"]')).toBeFocused()
+  await expect(page.locator('[data-xyne-sheets="grid"]')).toBeFocused()
   // The canvas repaints on the next frame, so wait for it rather than sample at once.
   await expect.poll(() => tint('B2')).toEqual([255, 255, 255])
 })
@@ -94,7 +94,7 @@ test('replace: one at a time, all at once, inside formulas only when asked, undo
   expect([await value(page, 'B2'), await value(page, 'A4')]).toEqual(['green Plum', 'Plum'])
 
   // One undo for "replace all".
-  await page.locator('[data-ysheet="grid"]').focus()
+  await page.locator('[data-xyne-sheets="grid"]').focus()
   await page.keyboard.press(`${mod}+z`)
   expect([await value(page, 'B2'), await value(page, 'A4'), await value(page, 'A2')]).toEqual(['green apple', 'APPLE', 'Plum'])
 
@@ -172,7 +172,7 @@ test('named ranges from the name box: define, use in a formula, jump back', asyn
   await expect(nameBox(page)).toHaveValue('B2:B3')
   // The name follows its cells when a row is inserted above.
   await page.evaluate(() => {
-    const { wb } = (window as any).__ysheet
+    const { wb } = (window as any).__xyneSheets
     wb.insertRows(wb.sheetIds[0], 0, 1)
   })
   expect(await value(page, 'D2')).toBe(42)

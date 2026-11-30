@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseA1, type CalcEngine, type Scalar } from '@ysheet/core'
+import { parseA1, type CalcEngine, type Scalar } from '@xyne-sheets/core'
 import { ENGINES } from './engines'
 
 /**

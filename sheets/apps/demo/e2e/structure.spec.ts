@@ -91,7 +91,7 @@ test('dragging a column border resizes it', async ({ page }) => {
   await page.mouse.move(b1.left + 60, b1.box.y + 12, { steps: 4 })
   await page.mouse.up()
   const width = await page.evaluate(() => {
-    const { wb, sizes } = (window as any).__ysheet
+    const { wb, sizes } = (window as any).__xyneSheets
     return sizes.colWidth(wb.sheetIds[0], 0)
   })
   expect(width).toBe(160)
@@ -120,7 +120,7 @@ test('merging cells', async ({ page }) => {
   await open(page)
   await goto(page, 'A1:C2')
   await page.getByRole('button', { name: 'Merge cells' }).click()
-  const merges = () => page.evaluate(() => (window as any).__ysheet.merges.list((window as any).__ysheet.wb.sheetIds[0]))
+  const merges = () => page.evaluate(() => (window as any).__xyneSheets.merges.list((window as any).__xyneSheets.wb.sheetIds[0]))
   expect(await merges()).toEqual([{ r1: 0, c1: 0, r2: 1, c2: 2 }])
   await page.getByRole('button', { name: 'Merge cells' }).click()
   expect(await merges()).toEqual([])
@@ -130,7 +130,7 @@ test('a large sheet scrolls and grows', async ({ page }) => {
   await open(page)
   await enter(page, 'Z1000', 'far')
   expect(await value(page, 'Z1000')).toBe('far')
-  const scrollTop = await page.locator('[data-ysheet="grid"]').evaluate((el) => el.scrollTop)
+  const scrollTop = await page.locator('[data-xyne-sheets="grid"]').evaluate((el) => el.scrollTop)
   expect(scrollTop).toBeGreaterThan(20000)
   await page.getByRole('button', { name: '+ 1000 rows' }).click()
   await enter(page, 'A2000', 'further')
@@ -152,7 +152,7 @@ test('frozen rows and columns stay put while the rest scrolls', async ({ page })
   await page.mouse.click(a1.x, a1.y, { button: 'right' })
   await page.getByRole('menuitem', { name: 'Freeze up to column A' }).click()
 
-  await page.locator('[data-ysheet="grid"]').evaluate((el) => el.scrollTo(300, 24 * 30))
+  await page.locator('[data-xyne-sheets="grid"]').evaluate((el) => el.scrollTo(300, 24 * 30))
   // The frozen corner still answers as A1; the cell beside and below it is far into the sheet.
   await page.mouse.click(a1.x, a1.y)
   await expect(nameBox(page)).toHaveValue('A1')
@@ -170,11 +170,11 @@ test('frozen rows and columns stay put while the rest scrolls', async ({ page })
   expect(headerInk).toBeGreaterThan(20)
   // Keyboard navigation scrolls a cell out from under the frozen band.
   await goto(page, 'C20')
-  const scrollTop = await page.locator('[data-ysheet="grid"]').evaluate((el) => el.scrollTop)
+  const scrollTop = await page.locator('[data-xyne-sheets="grid"]').evaluate((el) => el.scrollTop)
   expect(scrollTop).toBeLessThanOrEqual(24 * 18)
   await page.mouse.click(a1.x, a1.y, { button: 'right' })
   await page.getByRole('menuitem', { name: 'Unfreeze panes' }).click()
-  expect(await page.evaluate(() => (window as any).__ysheet.view.frozen((window as any).__ysheet.wb.sheetIds[0]))).toEqual({ rows: 0, cols: 0 })
+  expect(await page.evaluate(() => (window as any).__xyneSheets.view.frozen((window as any).__xyneSheets.wb.sheetIds[0]))).toEqual({ rows: 0, cols: 0 })
 })
 
 test('sorting a table from the context menu', async ({ page }) => {

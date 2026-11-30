@@ -1,5 +1,5 @@
 {
-  "name": "@ysheet/model",
+  "name": "@xyne-sheets/model",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,13 +8,13 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ysheet/core": "*"
+    "@xyne-sheets/core": "*"
   },
   "peerDependencies": {
     "yjs": "^13.6.0",
     "y-protocols": "^1.0.5"
   },
   "devDependencies": {
-    "@ysheet/engine": "*"
+    "@xyne-sheets/engine": "*"
   }
 }
