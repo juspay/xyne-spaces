@@ -7,6 +7,7 @@ import { Pivots } from '@ysheet/pivot/model'
 import { Charts } from '@ysheet/charts/model'
 import { Filters } from '@ysheet/filter/model'
 import { ConditionalFormats } from '@ysheet/condfmt/model'
+import { Validations } from '@ysheet/validation/model'
 import { Presence, Spreadsheet, createWorkbook, initBlank, standardFeatures } from '@ysheet/sheets'
 import { instantiateWasmEngine, wasmUrl } from '@ysheet/engine-wasm'
 import type { CalcEngine } from '@ysheet/core'
@@ -56,7 +57,7 @@ async function boot() {
   presence.setUser(identity())
   // For debugging and for the end-to-end tests.
   Object.assign(window, {
-    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts), filters: wb.use(Filters), hidden: wb.use(Hidden), condfmt: wb.use(ConditionalFormats) },
+    __ysheet: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts), filters: wb.use(Filters), hidden: wb.use(Hidden), condfmt: wb.use(ConditionalFormats), validation: wb.use(Validations) },
   })
 
   createRoot(document.getElementById('root')!).render(

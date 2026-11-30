@@ -25,7 +25,8 @@
     "@y-sweet/client": "^0.9.1",
     "@ysheet/charts": "*",
     "@ysheet/filter": "*",
-    "@ysheet/condfmt": "*"
+    "@ysheet/condfmt": "*",
+    "@ysheet/validation": "*"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

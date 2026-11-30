@@ -87,8 +87,8 @@ Three things to decide before building it:
 | Smart fill, autocomplete from the column | Fits | |
 | Drag to reorder rows or columns | Breaks | #4 |
 | Rich text within a cell | Breaks | #5 |
-| Checkboxes | Fits | validation slice, drawn in `layer` |
-| Dropdown lists and chips | Fits | validation slice |
+| Tick boxes | Built | `validation/` slice: drawn on the canvas, one click toggles |
+| Dropdown lists, typed or read from a range | Built | `validation/` slice. Chips (coloured pills) are not built |
 | Smart chips (people, files, dates, places) | Breaks | #5, plus host data |
 | Hyperlinks | Fits | whole-cell links; links inside text are #5 |
 | Images over cells, drawings | Bends | `layer` + blob store |
@@ -148,7 +148,7 @@ Three things to decide before building it:
 | Slicers | Fits | after filters |
 | Hide rows and columns | Built | `Hidden` module; read from and written to `.xlsx` |
 | Group rows and columns (outline) | Bends | same seam as filters |
-| Data validation | Fits | `hooks.guard` + `layer`. A guard cannot stop a remote edit, so invalid cells must also be marked |
+| Data validation: conditions, reject or warn | Built | `validation/` slice. A guard cannot stop a remote edit, so cells that break their rule are marked |
 | Protected ranges and sheets | Breaks | #3. A warning-only version fits |
 | Remove duplicates, trim whitespace, split text to columns, randomise range | Fits | commands |
 | Column statistics | Fits | `panel` |
