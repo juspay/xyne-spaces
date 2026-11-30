@@ -9,7 +9,7 @@ import {
 import { apiPost } from './apiClient';
 import { buildAuthenticatedHeaders } from './authToken';
 
-const FLOW_ACTION_PATH = '/apps/flow/action';
+const FLOW_ACTION_PATH = '/flow/action';
 
 export type ExecuteFlowActionInput = {
   actionId: string;
@@ -21,7 +21,7 @@ export type ExecuteFlowActionInput = {
 };
 
 /**
- * POST /apps/flow/action — same wire contract as dashboard `flowActionService.execute`.
+ * POST /flow/action — same wire contract as dashboard `flowActionService.execute`.
  * Transport owns auth + JSON; this function only builds the ActionRequest and
  * validates the AppActionResponse.
  */

@@ -1,5 +1,5 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
+import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus, reveal, type UnreadableString } from '@xyne/shared';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -19,9 +19,19 @@ import { readAgentProgress, type AgentProgressEntry } from './agentProgressServi
 import {
   containsServerCiphertext,
   transformPayloadForClient,
-  TRANSIT_KEY_COOKIE,
   type TransitCaller,
 } from '@/services/encryption';
+
+/**
+ * The socket exit, as unwrapForWrite (zero/unreadableTransaction.ts) is the database write's:
+ * an UnreadableString a socket event carries (an ephemeral bot message, never stored) as the
+ * value it holds, right before the event is published. It goes through Redis to the sockets,
+ * where emitPerRecipient re-encrypts storage ciphertext for each recipient's transit key.
+ * scripts/validate-unreadable-boundaries.sh lists this file.
+ */
+export function openForSocket(value: UnreadableString): string {
+  return reveal(value);
+}
 
 
 interface AuthenticatedSocket extends Socket {
@@ -36,11 +46,9 @@ interface AuthenticatedSocket extends Socket {
    * its session registered, which the encryption service looks up from the token's `sid`.
    */
   authToken?: string;
-  /** The client's transit public key from its `xk` cookie, for a session that registered none. */
-  transitKey?: string | null;
 }
 
-type TransitKeyedSocket = Socket & { user?: { sid?: string }; authToken?: string; transitKey?: string | null };
+type TransitKeyedSocket = Socket & { authToken?: string };
 
 // interface JoinSessionData {
 //   sessionId: string; // This will be channelId or conversationId
@@ -218,7 +226,6 @@ class WebSocketService {
             (socket as any).userName = req.user.displayName || req.user.name;
             (socket as any).user = req.user;
             (socket as any).authToken = req.authToken;
-            (socket as any).transitKey = cookies[TRANSIT_KEY_COOKIE];
 
             logger.info(`WebSocket authenticated: ${req.user.email} (${req.user.id})`);
             logger.info(`Socket ${socket.id} assigned user: ${req.user.name} (${req.user.email})`);
@@ -1382,10 +1389,20 @@ class WebSocketService {
         return;
       }
 
-      this.io?.to(`user:${userId}`).emit(event.type, {
-        ...event.data,
-        timestamp: event.timestamp,
-      });
+      const roomName = `user:${userId}`;
+      const payload = { ...event.data, timestamp: event.timestamp };
+
+      // Storage ciphertext (an ephemeral message's content from a transit-proxied app, stored
+      // under the workspace DEK and never decrypted on the server) is re-encrypted per socket
+      // for that tab's transit key, as broadcastToSession does; a socket without one gets nothing.
+      if (this.io && this.requiresRecipientTransform(payload)) {
+        const socketIds = Array.from(this.io.sockets.adapter.rooms.get(roomName) ?? []);
+        await this.emitPerRecipient(socketIds, event.type, payload, (recipientPayload) => recipientPayload);
+        logger.info(`✅ [USER-EVENT] Broadcasted ${event.type} per recipient to room ${roomName}`);
+        return;
+      }
+
+      this.io?.to(roomName).emit(event.type, payload);
 
       logger.info(`✅ [USER-EVENT] Broadcasted ${event.type} to room user:${userId}`);
     } catch (error) {
@@ -1584,23 +1601,9 @@ class WebSocketService {
   }
 
   /**
-   * A transit key registered after the socket connected (`POST /api/transit/register`):
-   * this pod's sockets of that session use it at once; sockets on other pods read it from
-   * the encryption service at their next recheck.
-   */
-  setSessionTransitKey(sessionId: string, transitKey: string): void {
-    if (!this.io) return;
-    for (const socket of this.io.sockets.sockets.values()) {
-      const keyed = socket as TransitKeyedSocket;
-      if (keyed.user?.sid === sessionId) keyed.transitKey = transitKey;
-    }
-  }
-
-  /**
-   * Storage ciphertext to transit ciphertext per recipient socket, for the transit public
-   * key the socket connected with (its `xk` cookie) or, failing that, the one its session
-   * registered. One encryption-service call per recipient, run concurrently, so a busy room
-   * costs N calls per message. A socket with no key, or whose transform fails, gets
+   * Storage ciphertext to transit ciphertext per recipient socket, for the transit key its
+   * session registered. One encryption-service call per recipient, run concurrently, so a busy
+   * room costs N calls per message. A socket with no key, or whose transform fails, gets
    * nothing: sending the payload as-is would leak storage ciphertext it cannot (and must
    * not) decrypt.
    */
@@ -1620,11 +1623,8 @@ class WebSocketService {
           // The handshake token outlives its expiry on an open socket (nothing re-authenticates
           // it), so the encryption service checks its signature only: the socket keeps
           // receiving pushes as it did before, for the session it authenticated as.
-          const caller: TransitCaller = {
-            ...(socket.authToken ? { authToken: socket.authToken, allowExpiredAuthToken: true } : {}),
-            ...(socket.transitKey ? { clientKey: socket.transitKey } : {}),
-          };
-          if (!caller.authToken && !caller.clientKey) {
+          const caller: TransitCaller = socket.authToken ? { authToken: socket.authToken, allowExpiredAuthToken: true } : {};
+          if (!caller.authToken) {
             logger.warn(`[WS-ENC] Socket ${socketId} has no transit key; not sending ${event} with storage ciphertext`);
             return;
           }

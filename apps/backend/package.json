@@ -12,7 +12,7 @@
     "#zero-internal/sql": "./node_modules/@rocicorp/zero/out/z2s/src/sql.js"
   },
   "scripts": {
-    "prebuild": "bash ../../scripts/validate-no-acl-bypass.sh",
+    "prebuild": "bash ../../scripts/validate-no-acl-bypass.sh && bash ../../scripts/validate-unreadable-boundaries.sh",
     "build": "tsc && tsc-alias -p tsconfig.alias.json --resolve-full-paths",
     "build:watch": "tsc -w",
     "start": "tsx dist/main.js",
@@ -88,6 +88,7 @@
     "@types/node-rsa": "1.1.4",
     "@types/unzipper": "0.10.11",
     "@types/yauzl": "2.10.3",
+    "@xdevplatform/chat-xdk-server": "0.7.6",
     "@xyne/cache": "workspace:*",
     "@xyne/connector-sdk": "0.1.6",
     "@xyne/secrets-vault": "workspace:*",
@@ -126,6 +127,7 @@
     "js-yaml": "4.3.2",
     "jsonwebtoken": "9.0.3",
     "jszip": "3.10.1",
+    "juicebox-sdk": "0.3.7",
     "jwks-rsa": "3.2.2",
     "livekit-server-sdk": "2.17.0",
     "marked": "17.0.6",
@@ -140,6 +142,7 @@
     "nodemailer": "10.3.1",
     "p-limit": "3.1.0",
     "partial-json": "0.1.7",
+    "path-to-regexp": "0.1.13",
     "pdf-lib": "1.17.1",
     "pdf-parse": "2.4.5",
     "pdfjs-dist": "6.2.108",

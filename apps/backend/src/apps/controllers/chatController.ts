@@ -3,19 +3,21 @@ import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { findOrCreateConversation, updateConversation, deleteConversationMessage, getChannelHistory, getConversationReplies } from '../core/conversationUtils';
 import { repositories } from '@/database/repositories';
-import { resolveSlackMentions } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
-import { SlackBlockKitParser } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitParser';
-import { SlackAttachment } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitTypes';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
-import { MessageType, type DerivedFacts } from '@xyne/shared';
-import { validateFlowDefinition, formatValidationErrors, MESSAGE_DELIVERY, flowFallbackLabel } from '@xyne/shared';
+import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
+import { ContractError } from '@/framework/api';
+import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
-import { ContentFormat } from '../types';
+import { checkBotMessageDelete } from '../core/botMessageDelete';
+import { buildBotMarkdown, buildBotMessage, forStorage, storedContentFacts } from '../core/botMessageContent';
+import { openForSocket } from '@/services/websocketService';
+import { ContentFormat, type ChatActionResponse } from '../types';
 import { updateAppActionStatus } from '@/utils/appActionMarkdownUtils';
-import { sanitizeMessageContent, isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
+import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
 import { redisService } from '@/services/redisService';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { isPrCheckActionableUrl, runPrCheckAction } from '../core/prCheckAction';
 
 const ChatActionBodySchema = z.object({
   text: z.string().optional(), // plain text or Slack BlockKit — processed through parser
@@ -36,100 +38,13 @@ const ChatActionBodySchema = z.object({
   contentFormat: z.nativeEnum(ContentFormat).optional(),
 });
 
-const PostMessageBodySchema = ChatActionBodySchema.extend({
-  channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
-  channelName: z.string().min(1, 'Channel name is required').trim().optional(),
-  conversationId: z.string().trim().optional(),
-  // Flow-based UI support — v2 only
-  flow: z.object({
-    version: z.literal('2.0'),
-    screenId: z.string().optional(),
-    title: z.string().optional(),
-    components: z.array(z.record(z.string(), z.any())).optional(),
-    data: z.record(z.string(), z.unknown()).optional(),
-    state: z.object({
-      values: z.record(z.string(), z.unknown()),
-      touched: z.record(z.string(), z.boolean()),
-      errors: z.record(z.string(), z.string()),
-      submitting: z.boolean(),
-      submitted: z.boolean(),
-      history: z.array(z.string()),
-      loadingComponentIds: z.array(z.string()).optional(),
-    }),
-  }).optional(),
-}).refine(
-  data => !!data.text || !!data.markdownText || !!data.flow || (data.attachments && data.attachments.length > 0),
-  { message: 'Either text, markdownText, flow, or attachments is required', path: ['text'] }
-).refine(
-  data => !!data.channelId || !!data.channelName || !!data.conversationId,
-  { message: 'Either channelId, channelName, or conversationId is required', path: ['channelId'] }
+// The internal S2S postAsUser route's body: the bot route's (api.apps.chat.postMessage in
+// @xyne/shared) plus the `userId` it posts as.
+const PostMessageBodySchema = refineAppsChatPostMessage(
+  z.object({ ...appsChatPostMessageFields, userId: ChatActionBodySchema.shape.userId }),
 );
-
-/**
- * chat.postEphemeral's body — postMessage's fields plus `user` (the single
- * recipient) and `messageDelivery`.
- *
- * Built from ChatActionBodySchema rather than PostMessageBodySchema because the
- * latter is a ZodEffects (it ends in .refine) and has no .extend. The channel /
- * flow fields are therefore repeated here rather than shared, which also keeps
- * postMessage's own schema untouched by this feature.
- */
-const EphemeralFlowInputSchema = z.object({
-  version: z.literal('2.0'),
-  screenId: z.string().optional(),
-  title: z.string().optional(),
-  components: z.array(z.record(z.string(), z.any())).optional(),
-  data: z.record(z.string(), z.unknown()).optional(),
-  state: z.object({
-    values: z.record(z.string(), z.unknown()),
-    touched: z.record(z.string(), z.boolean()),
-    errors: z.record(z.string(), z.string()),
-    submitting: z.boolean(),
-    submitted: z.boolean(),
-    history: z.array(z.string()),
-    loadingComponentIds: z.array(z.string()).optional(),
-  }),
-});
-
-const PostEphemeralBodySchema = ChatActionBodySchema.extend({
-  channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
-  channelName: z.string().min(1, 'Channel name is required').trim().optional(),
-  conversationId: z.string().trim().optional(),
-  user: z.string().min(1, 'user is required').trim(),
-  messageDelivery: z.enum(MESSAGE_DELIVERY).default('EPHEMERAL'),
-  flow: EphemeralFlowInputSchema.optional(),
-}).refine(
-  data => !!data.text || !!data.markdownText || !!data.flow || (data.attachments && data.attachments.length > 0),
-  { message: 'Either text, markdownText, flow, or attachments is required', path: ['text'] }
-).refine(
-  data => !!data.channelId || !!data.channelName || !!data.conversationId,
-  { message: 'Either channelId, channelName, or conversationId is required', path: ['channelId'] }
-).refine(
-  // A popup renders a screen; there is nothing to show without one. Rejecting
-  // here gives the app a 400 it can act on — otherwise it gets a 201 and the
-  // recipient gets an empty dialog, with no error anywhere to explain it.
-  data => data.messageDelivery !== 'OPENSCREEN' || !!data.flow,
-  { message: 'flow is required when messageDelivery is OPENSCREEN', path: ['flow'] }
-);
-
-const UpdateMessageBodySchema = ChatActionBodySchema.extend({
-  messageId: z.string().min(1, 'Message ID is required').trim(),
-  channelId: z.string().optional(),
-  channelName: z.string().trim().optional(),
-  flowJSON: z.record(z.string(), z.unknown()).optional(),
-}).refine(
-  data => !!data.text || !!data.markdownText || !!data.flowJSON || (data.attachments && data.attachments.length > 0),
-  { message: 'Either text, markdownText, flowJSON, or attachments is required', path: ['text'] }
-);
-
-const DeleteMessageBodySchema = z.object({
-  messageId: z.string().min(1, 'Message ID is required').trim(),
-  channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
-  channelName: z.string().min(1, 'Channel name is required').trim().optional(),
-}).refine(
-  data => !!data.channelId || !!data.channelName,
-  { message: 'Either channelId or channelName is required', path: ['channelId'] }
-);
+/** postMessage's encrypted fields and their facts (from the route contract's one body schema). */
+const postMessageRequest = requestContractOf(api.apps.chat.postMessage) as RequestContract;
 
 const ChannelHistoryQuerySchema = z.object({
   channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
@@ -142,22 +57,6 @@ const ChannelHistoryQuerySchema = z.object({
   { message: 'Either channelId, channelName, or conversationId is required', path: ['channelId'] }
 );
 
-/**
- * Ephemeral agent progress signal — no DB write, just Redis pub/sub.
- * Published by xyne-claw-auth while an agent is running. Consumed by the dashboard
- * to render <AgentSpinner /> inline (same transport as the typing indicator).
- */
-const AgentProgressBodySchema = z.object({
-  conversationId: z.string().min(1).trim(),
-  channelId: z.string().min(1).trim().optional(),
-  agentSlug: z.string().min(1).trim().optional(),
-  agentName: z.string().min(1).trim().optional(),
-  toolLabel: z.string().optional(),
-  status: z.enum(['working', 'done']).default('working'),
-  triggeredByUserId: z.string().min(1).trim().optional(), // human who started the run — gates the Stop button
-  sessionId: z.string().min(1).trim().optional(),         // run id — scopes done-suppression so a straggler from a finished run can't resurrect the spinner
-});
-
 const ConversationRepliesQuerySchema = z.object({
   channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
   channelName: z.string().min(1, 'Channel name is required').trim().optional(),
@@ -169,6 +68,40 @@ const ConversationRepliesQuerySchema = z.object({
 const ConversationAttachmentsQuerySchema = z.object({
   conversationId: z.string().min(1, 'Conversation ID is required').trim(),
 });
+
+// The checked body. Plain or ciphertext: the typed route hands over its fields branded as
+// ciphertext (RouteBody), the internal postAsUser route plain ones; both are strings here.
+
+type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage> & { userId?: string };
+type AppsChatUpdateMessageBody = RouteBody<typeof api.apps.chat.updateMessage>;
+type AppsChatPostEphemeralBody = RouteBody<typeof api.apps.chat.postEphemeral>;
+type AppsChatPostEphemeralResponse = z.output<typeof appsChatPostEphemeralResponseSchema>;
+type AppsChatDeleteMessageBody = z.output<typeof appsChatDeleteMessageBodySchema>;
+type AppsChatAgentProgressBody = z.output<typeof appsChatAgentProgressBodySchema>;
+type AppsChatAgentProgressResponse = z.output<typeof appsChatAgentProgressResponseSchema>;
+
+/**
+ * postMessage's and updateMessage's error answers, as they have always been: ContractError
+ * passes through, a "not found" message is a 404, a "required" one a 400, anything else a 500.
+ */
+function toChatContractError(error: unknown, logMessage: string): ContractError {
+  if (error instanceof ContractError) return error;
+  logger.error(logMessage, error);
+  if (error instanceof Error) {
+    if (error.message.includes('not found')) {
+      return new ContractError(404, { error: error.message, code: 'NOT_FOUND' });
+    }
+    if (error.message.includes('required')) {
+      return new ContractError(400, { error: error.message, code: 'VALIDATION_ERROR' });
+    }
+  }
+  return new ContractError(500, { error: 'Internal server error' });
+}
+
+function chatErrorAnswer(error: unknown, logMessage: string): { status: number; body: unknown } {
+  const answer = toChatContractError(error, logMessage);
+  return { status: answer.status, body: answer.body };
+}
 
 export class ChatController {
   /**
@@ -193,45 +126,6 @@ export class ChatController {
     }
   };
 
-  private blockKitParser: SlackBlockKitParser;
-
-  constructor() {
-    this.blockKitParser = new SlackBlockKitParser();
-  }
-
-  /**
-   * Helper function to resolve Slack mentions and parse content with BlockKit parser
-   * Follows the same pattern as transformer.ts
-   */
-  private async processMessageContent(
-    text?: string,
-    attachments?: SlackAttachment[],
-    workspaceId?: string,
-  ): Promise<string> {
-    const botOauthToken = config.slackBotToken;
-    let resolvedText = text;
-    let resolvedAttachments = attachments;
-
-    // Resolve mentions in text if text exists
-    if (resolvedText) {
-      resolvedText = await resolveSlackMentions(resolvedText, botOauthToken, false, workspaceId);
-    }
-
-    // Resolve mentions in attachments if attachments exist
-    if (resolvedAttachments && resolvedAttachments.length > 0) {
-      const attachmentsJson = JSON.stringify(resolvedAttachments);
-      const resolvedJson = await resolveSlackMentions(attachmentsJson, botOauthToken, true, workspaceId);
-      resolvedAttachments = JSON.parse(resolvedJson);
-    }
-
-    // Parse with Block Kit parser (same as transformer.ts)
-    return this.blockKitParser.parse({
-      text: resolvedText,
-      attachments: resolvedAttachments,
-    });
-  }
-
-
   /**
    * Post a message to a channel or conversation
    * POST /api/external-event/chat/postMessage
@@ -250,18 +144,71 @@ export class ChatController {
    * - flow: object - v2 Flow UI definition
    */
   postMessage = async (req: Request, res: Response): Promise<void> => {
+    // Only the internal S2S /api/internal/postAsUser route still calls this; bots' postMessage is
+    // the typed route (apps/routes/chat.ts), which calls sendMessage directly.
+    const bodyResult = PostMessageBodySchema.safeParse(req.body);
+    if (!bodyResult.success) {
+      res.status(400).json({
+        error: `Validation error`,
+        code: 'VALIDATION_ERROR',
+        details: bodyResult.error.issues
+      });
+      return;
+    }
     try {
-      const bodyResult = PostMessageBodySchema.safeParse(req.body);
-
-      if (!bodyResult.success) {
-        res.status(400).json({
-          error: `Validation error`,
-          code: 'VALIDATION_ERROR',
-          details: bodyResult.error.issues
-        });
-        return;
+      // As the typed route's framework does: the encrypted fields keep their value as sent (the
+      // parse wrapped them), their facts are derived from it, then they are made unreadable.
+      const sent = req.body as Record<string, unknown>;
+      const checked = { ...(bodyResult.data as Record<string, unknown>) };
+      for (const field of postMessageRequest.unreadableFields) {
+        if (field in sent) checked[field] = sent[field];
       }
+      const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest));
+      const result = await this.sendMessage({
+        body: makeUnreadable(postMessageRequest, checked) as AppsChatPostMessageBody,
+        markdownFacts: derived?.fields.markdownText,
+        textFacts: derived?.fields.text,
+        // App-token callers post as the authenticated bot user; the S2S postAsUser
+        // route has no req.user and passes the human user's id in the body.
+        senderUserId: req.user?.id ?? bodyResult.data.userId,
+        workspaceId: req.user?.workspaceId,
+        resolvedChannelId: req._resolvedChannelId,
+        // Verified token appId for app callers; the S2S postAsUser route may pass it in the body.
+        appId: (req as any).auth?.appId ?? (req.body as Record<string, unknown>).appId,
+        isPostAsUser: !!(req as Request & { isPostAsUser?: boolean }).isPostAsUser,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      const answer = chatErrorAnswer(error, 'Error posting message:');
+      res.status(answer.status).json(answer.body);
+    }
+  };
 
+  /**
+   * Post a message to a channel or conversation: what POST /api/apps/chat/postMessage (and the
+   * internal S2S postAsUser route) run once the body is checked. Throws ContractError for the
+   * answers that are not the 201.
+   *
+   * The posting user is taken from the app token (req.user); only the internal
+   * S2S postAsUser route passes userId in the body.
+   *
+   * Body: channelId or channelName or conversationId; text (plain text or Slack BlockKit) or
+   * markdownText or flow (v2 Flow UI) or attachments; uploadedFiles; metadata.
+   */
+  sendMessage = async (input: {
+    body: AppsChatPostMessageBody;
+    senderUserId: string | undefined;
+    workspaceId: string | undefined;
+    /** A `channelId` that named a user, already turned into the bot's DM channel by validateChannelAccessForPostWithDm. */
+    resolvedChannelId: string | undefined;
+    appId: unknown;
+    /** Facts the encryption service extracted from the encrypted `markdownText`. */
+    markdownFacts?: FieldFacts;
+    /** Facts the encryption service extracted from the encrypted `text` (Slack mentions, content facts). */
+    textFacts?: FieldFacts;
+    isPostAsUser: boolean;
+  }): Promise<ChatActionResponse> => {
+    try {
       const {
         channelId,
         channelName,
@@ -270,36 +217,37 @@ export class ChatController {
         flow,
         conversationId,
         attachments,
-        userId,
         uploadedFiles,
         metadata,
         contentFormat,
-      } = bodyResult.data;
+      } = input.body;
 
-      // App-token callers post as the authenticated bot user; the S2S postAsUser
-      // route has no req.user and passes the human user's id in the body.
-      const senderUserId = req.user?.id ?? userId;
+      const senderUserId = input.senderUserId;
       if (!senderUserId) {
-        res.status(400).json({ error: 'userId is required', code: 'VALIDATION_ERROR' });
-        return;
+        throw new ContractError(400, { error: 'userId is required', code: 'VALIDATION_ERROR' });
       }
 
       // A `channelId` that names a user was turned into the bot's DM channel by
       // validateChannelAccessForPostWithDm; the internal S2S postAsUser route
       // skips that middleware and resolves here as before.
       const resolvedChannelId =
-        req._resolvedChannelId ?? (await resolveChannelId(channelId, conversationId, channelName));
+        input.resolvedChannelId ?? (await resolveChannelId(channelId, conversationId, channelName));
+
+      // The workspace whose key the content is stored under: the bot's; the internal postAsUser
+      // route has no bot, so its channel's.
+      const workspaceId =
+        input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
 
       let content: string;
+      /** Facts of `content`, for the insert side effects (they never parse it). */
+      let contentFacts: FieldFacts | undefined;
       let isMarkdown = !!markdownText || contentFormat === ContentFormat.MARKDOWN;
 
       if (flow) {
         const flowId = crypto.randomUUID();
-        // Verified token appId for app callers; the S2S postAsUser route may pass it in the body.
-        const appId = (req as any).auth?.appId ?? (req.body as Record<string, unknown>).appId;
+        const appId = input.appId;
         if (appId !== undefined && !isAlphanumericId(appId)) {
-          res.status(400).json({ error: 'Invalid appId', code: 'VALIDATION_ERROR' });
-          return;
+          throw new ContractError(400, { error: 'Invalid appId', code: 'VALIDATION_ERROR' });
         }
         const flowJSON = {
           version: '2.0' as const,
@@ -316,12 +264,11 @@ export class ChatController {
         // Validate against the strict schema before storing
         const flowResult = validateFlowDefinition(flowJSON);
         if (!flowResult.success) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'Invalid flowJSON',
             code: 'VALIDATION_ERROR',
             details: formatValidationErrors(flowResult),
           });
-          return;
         }
 
         const escapedJSON = JSON.stringify(flowResult.data).replace(/"/g, '&quot;');
@@ -329,22 +276,24 @@ export class ChatController {
         // isn't rendered). Prefer flow.data.fallbackText, then the flow title,
         // else a generic label — never worse than the old hardcoded "Flow JSON".
         const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowResult.data));
-        content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
+        content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
         isMarkdown = false;
       } else if (markdownText) {
-        content = sanitizeMessageContent(markdownText);
+        content = forStorage(await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId));
+        contentFacts = input.markdownFacts;
       } else if (contentFormat === ContentFormat.MARKDOWN) {
-        content = sanitizeMessageContent(text || '');
+        content = text ? forStorage(await buildBotMarkdown(text, input.textFacts, workspaceId)) : '';
+        contentFacts = input.textFacts;
       } else {
-          content = await this.processMessageContent(text, attachments, req.user?.workspaceId);
+        // Built from Slack-format text: its facts are the built content's, as for a stored value.
+        content = forStorage(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId }));
+        contentFacts = await storedContentFacts(content, workspaceId);
       }
 
-      // Through the transit proxy `markdownText` arrives encrypted, so the content stored is
-      // ciphertext; the encryption service extracted its facts (appsChatPostMessageClient). The
-      // insert side effects read them as the message content's facts, as for conversations.send.
-      // Only when the content is markdownText: a flow message's content is the flow, not it.
-      const markdownFacts = !flow && markdownText ? req.derived?.fields.markdownText : undefined;
-      const derived: DerivedFacts | undefined = markdownFacts ? { version: 2, fields: { content: markdownFacts } } : undefined;
+      // The insert side effects read these facts as the message content's, as for
+      // conversations.send (encrypted or not, they never parse the content). Never for a flow:
+      // its content is the flow.
+      const derived: DerivedFacts | undefined = contentFacts ? { version: 2, fields: { content: contentFacts } } : undefined;
 
       // Messages posted via the internal /api/internal/postAsUser route are authored
       // on behalf of a real human user (Digital Twin approvals), so they must be
@@ -352,11 +301,9 @@ export class ChatController {
       // Xyne bot avatar/name instead of the user's profile picture. Every other
       // (app-token) caller stays BOT. Gated on the trusted S2S route marker so an
       // app token can never forge a message that appears to come from a human.
-      const messageType = (req as Request & { isPostAsUser?: boolean }).isPostAsUser
-        ? MessageType.USER
-        : MessageType.BOT;
+      const messageType = input.isPostAsUser ? MessageType.USER : MessageType.BOT;
 
-      const result = await findOrCreateConversation(
+      return await findOrCreateConversation(
         resolvedChannelId,
         senderUserId,
         content,
@@ -367,36 +314,16 @@ export class ChatController {
         { ...(isMarkdown && { contentFormat: ContentFormat.MARKDOWN }), ...metadata },
         derived,
       );
-
-      res.status(201).json(result);
     } catch (error) {
-      logger.error('Error posting message:', error);
-
-      if (error instanceof Error) {
-        if (error.message.includes('not found')) {
-          res.status(404).json({
-            error: error.message,
-            code: 'NOT_FOUND',
-          });
-          return;
-        }
-        if (error.message.includes('required')) {
-          res.status(400).json({
-            error: error.message,
-            code: 'VALIDATION_ERROR',
-          });
-          return;
-        }
-      }
-
-      res.status(500).json({ error: 'Internal server error' });
+      throw toChatContractError(error, 'Error posting message:');
     }
   };
 
   /**
    * Post an ephemeral message — relayed to a single user over their user room and
-   * never written to the messages table.
-   * POST /api/apps/chat/postEphemeral
+   * never written to the messages table. What POST /api/apps/chat/postEphemeral (typed route,
+   * apps/routes/chat.ts) runs once the body is checked; throws ContractError for the answers
+   * that are not the 201.
    *
    * Same body as postMessage plus:
    * - user: string            — recipient's Xyne user id
@@ -414,56 +341,54 @@ export class ChatController {
    * The minting and relaying live in core/ephemeralDelivery so this and the Slack
    * adapter's chat.postEphemeral cannot drift apart on authorization.
    */
-  postEphemeral = async (req: Request, res: Response): Promise<void> => {
+  sendEphemeral = async (input: {
+    body: AppsChatPostEphemeralBody;
+    sender: { id: string; name: string } | undefined;
+    workspaceId: string | undefined;
+    /** Verified token appId (authenticateApp): safe to sign into the flow's capability. */
+    appId: string | undefined;
+    /** Facts the encryption service extracted from the encrypted `markdownText` (emoji shortcodes). */
+    markdownFacts?: FieldFacts;
+    /** Facts the encryption service extracted from the encrypted `text` (Slack mentions). */
+    textFacts?: FieldFacts;
+  }): Promise<AppsChatPostEphemeralResponse> => {
     try {
-      const bodyResult = PostEphemeralBodySchema.safeParse(req.body);
-
-      if (!bodyResult.success) {
-        res.status(400).json({
-          error: `Validation error`,
-          code: 'VALIDATION_ERROR',
-          details: bodyResult.error.issues,
-        });
-        return;
-      }
-
       const {
         channelId, channelName, conversationId, user, messageDelivery,
         text, markdownText, flow, attachments, metadata, contentFormat,
-      } = bodyResult.data;
+      } = input.body;
 
-      const sender = req.user;
+      const sender = input.sender;
       if (!sender) {
-        res.status(400).json({ error: 'userId is required', code: 'VALIDATION_ERROR' });
-        return;
+        throw new ContractError(400, { error: 'userId is required', code: 'VALIDATION_ERROR' });
       }
 
       const targetUser = await repositories.users.findById(user);
       if (!targetUser) {
-        res.status(404).json({ error: `User not found: ${user}`, code: 'NOT_FOUND' });
-        return;
+        throw new ContractError(404, { error: `User not found: ${user}`, code: 'NOT_FOUND' });
       }
 
       const resolvedChannelId = await resolveChannelId(channelId, conversationId, channelName);
 
-      // Verified token appId — authenticateApp sets req.auth from the validated
-      // token, so this is safe to sign into a capability.
-      const appId = (req as any).auth?.appId ?? (req.body as Record<string, unknown>).appId;
+      const appId = input.appId;
       if (flow && (typeof appId !== 'string' || !appId)) {
-        res.status(400).json({ error: 'Invalid appId', code: 'VALIDATION_ERROR' });
-        return;
+        throw new ContractError(400, { error: 'Invalid appId', code: 'VALIDATION_ERROR' });
       }
 
       let content: string | undefined;
       const isMarkdown = !!markdownText || contentFormat === ContentFormat.MARKDOWN;
 
       if (!flow) {
+        // Through the ingress proxy the result is workspace-DEK ciphertext: delivery re-encrypts
+        // it per recipient socket, and the browser decrypts it.
+        const workspaceId = input.workspaceId ?? config.defaultWorkspaceId;
+        // Never stored: opened only as it is sent to the recipient's sockets (openForSocket).
         if (markdownText) {
-          content = sanitizeMessageContent(markdownText);
+          content = openForSocket(await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId));
         } else if (contentFormat === ContentFormat.MARKDOWN) {
-          content = sanitizeMessageContent(text || '');
+          content = text ? openForSocket(await buildBotMarkdown(text, input.textFacts, workspaceId)) : '';
         } else {
-          content = await this.processMessageContent(text, attachments, req.user?.workspaceId);
+          content = openForSocket(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId }));
         }
       }
 
@@ -495,21 +420,19 @@ export class ChatController {
 
       if (!result.ok) {
         if (result.reason === 'not_in_channel') {
-          res.status(403).json({
+          throw new ContractError(403, {
             error: 'Recipient is not a participant of this channel',
             code: 'USER_NOT_IN_CHANNEL',
           });
-          return;
         }
-        res.status(400).json({
+        throw new ContractError(400, {
           error: result.reason === 'invalid_app' ? 'Invalid appId' : 'Invalid flowJSON',
           code: 'VALIDATION_ERROR',
           ...(result.details && { details: result.details }),
         });
-        return;
       }
 
-      res.status(201).json({
+      return {
         messageId: result.messageId,
         channelId: resolvedChannelId,
         conversationId: conversationId ?? null,
@@ -518,161 +441,122 @@ export class ChatController {
         ephemeral: true,
         // Broadcast, not delivered: an offline recipient silently misses it.
         delivery: 'best-effort',
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error posting ephemeral message:', error);
-
       if (error instanceof Error && error.message.includes('not found')) {
-        res.status(404).json({ error: error.message, code: 'NOT_FOUND' });
-        return;
+        throw new ContractError(404, { error: error.message, code: 'NOT_FOUND' });
       }
-
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
   };
 
   /**
-   * Update a message in a conversation
-   * POST /api/external-event/chat/updateMessage
+   * Update a message in a conversation: what POST /api/apps/chat/updateMessage runs once the
+   * body is checked. Throws ContractError for the answers that are not the 200.
    */
-  updateMessage = async (req: Request, res: Response): Promise<void> => {
+  editMessage = async (input: {
+    body: AppsChatUpdateMessageBody;
+    workspaceId: string | undefined;
+    appId: unknown;
+    /** Facts the encryption service extracted from the encrypted `markdownText` (emoji shortcodes). */
+    markdownFacts?: FieldFacts;
+    /** Facts the encryption service extracted from the encrypted `text` (Slack mentions). */
+    textFacts?: FieldFacts;
+  }): Promise<ChatActionResponse> => {
     try {
-      const bodyResult = UpdateMessageBodySchema.safeParse(req.body);
-
-      if (!bodyResult.success) {
-        res.status(400).json({
-          error: `Validation error`,
-          code: 'VALIDATION_ERROR',
-          details: bodyResult.error.issues
-        });
-        return;
-      }
-
-      const { messageId, text, markdownText, flowJSON, attachments } = bodyResult.data;
+      const { messageId, text, markdownText, flowJSON, attachments } = input.body;
 
       let content: string;
 
       if (flowJSON) {
         const flowResult = validateFlowDefinition(flowJSON);
         if (!flowResult.success) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'Invalid flowJSON',
             code: 'VALIDATION_ERROR',
             details: formatValidationErrors(flowResult),
           });
-          return;
         }
-        const appId = (req as any).auth?.appId ?? (req.body as Record<string, unknown>).appId;
+        const appId = input.appId;
         if (appId !== undefined && !isAlphanumericId(appId)) {
-          res.status(400).json({ error: 'Invalid appId', code: 'VALIDATION_ERROR' });
-          return;
+          throw new ContractError(400, { error: 'Invalid appId', code: 'VALIDATION_ERROR' });
         }
         const flowId = (flowResult.data.screenId) ?? crypto.randomUUID();
         const escapedJSON = JSON.stringify(flowResult.data).replace(/"/g, '&quot;');
-        // Inner text = notification/preview fallback (see postMessage above).
+        // Inner text = notification/preview fallback (see sendMessage above).
         const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowResult.data));
-        content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
+        content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
       } else if (markdownText) {
-        content = sanitizeMessageContent(markdownText);
+        content = forStorage(await buildBotMarkdown(markdownText, input.markdownFacts, input.workspaceId ?? config.defaultWorkspaceId));
       } else {
-          content = await this.processMessageContent(text, attachments, req.user?.workspaceId);
+        content = forStorage(
+          await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId: input.workspaceId ?? config.defaultWorkspaceId }),
+        );
       }
 
-      const result = await updateConversation(messageId, content);
-
-      res.status(200).json(result);
+      return await updateConversation(messageId, content);
     } catch (error) {
-      logger.error('Error updating message:', error);
-
-      if (error instanceof Error) {
-        if (error.message.includes('not found')) {
-          res.status(404).json({
-            error: error.message,
-            code: 'NOT_FOUND',
-          });
-          return;
-        }
-        if (error.message.includes('required')) {
-          res.status(400).json({
-            error: error.message,
-            code: 'VALIDATION_ERROR',
-          });
-          return;
-        }
-      }
-
-      res.status(500).json({ error: 'Internal server error' });
+      throw toChatContractError(error, 'Error updating message:');
     }
   };
 
-
   /**
-   * Delete an app-authored bot message.
-   * POST /api/external-event/chat/deleteMessage
+   * Delete an app-authored bot message: what POST /api/apps/chat/deleteMessage (typed route,
+   * apps/routes/chat.ts) runs once the body is checked. Only the app's own BOT messages, in
+   * the channel the body names. Throws ContractError for the answers that are not the 200.
    */
-  deleteMessage = async (req: Request, res: Response): Promise<void> => {
+  removeMessage = async (input: {
+    body: AppsChatDeleteMessageBody;
+    /** The bot user of the app token (authenticateApp). */
+    userId: string | undefined;
+  }): Promise<ChatActionResponse> => {
     try {
-      const bodyResult = DeleteMessageBodySchema.safeParse(req.body);
-      if (!bodyResult.success) {
-        res.status(400).json({ error: 'Validation error', code: 'VALIDATION_ERROR', details: bodyResult.error.issues });
-        return;
-      }
-
-      const { messageId, channelId, channelName } = bodyResult.data;
-      const userId = req.user?.id;
+      const { messageId, channelId, channelName } = input.body;
+      const userId = input.userId;
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized', code: 'UNAUTHORIZED' });
       }
 
       const resolvedChannelId = await resolveChannelId(channelId, undefined, channelName);
-      const message = await repositories.messages.findById(messageId);
-      if (!message) {
-        res.status(404).json({ error: 'Message not found', code: 'NOT_FOUND' });
-        return;
+      // The same check as the Slack-compatible chat.delete (core/botMessageDelete).
+      const check = await checkBotMessageDelete(messageId, resolvedChannelId, userId);
+      if (!check.ok) {
+        if (check.reason === 'not_own') {
+          throw new ContractError(403, { error: 'You can only delete bot messages posted by this app', code: 'FORBIDDEN' });
+        }
+        throw new ContractError(404, { error: 'Message not found', code: 'NOT_FOUND' });
       }
 
-      const conversation = await repositories.conversations.findById(message.conversationId);
-      if (!conversation || conversation.channelId !== resolvedChannelId) {
-        res.status(404).json({ error: 'Message not found', code: 'NOT_FOUND' });
-        return;
-      }
-
-      if (message.senderId !== userId || message.msgType !== MessageType.BOT) {
-        res.status(403).json({ error: 'You can only delete bot messages posted by this app', code: 'FORBIDDEN' });
-        return;
-      }
-
-      const result = await deleteConversationMessage(messageId, userId);
-      res.status(200).json(result);
+      return await deleteConversationMessage(messageId, userId);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error deleting message:', error);
       if (error instanceof Error && error.message.includes('not found')) {
-        res.status(404).json({ error: error.message, code: 'NOT_FOUND' });
-        return;
+        throw new ContractError(404, { error: error.message, code: 'NOT_FOUND' });
       }
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
   };
 
   /**
-   * Publish an ephemeral agent progress signal (no DB write).
-   * POST /api/apps/chat/agentProgress
+   * Publish an ephemeral agent progress signal (no DB write): what POST
+   * /api/apps/chat/agentProgress (typed route) runs once the body is checked.
    *
-   * Body: { conversationId, channelId?, agentSlug?, toolLabel?, status }
-   * The agent's spacesAppUserId comes from the app token (req.user) — it must be a channel participant.
+   * The agent's spacesAppUserId comes from the app token — it must be a channel participant
+   * (the route's channel access check).
    * Delivery: Redis pub/sub on `session:{channelId}:messages` — same channel as typing indicator,
    * so the dashboard WebSocket already subscribes. msgType=SYSTEM so it does not persist.
    */
-  agentProgress = async (req: Request, res: Response): Promise<void> => {
+  publishAgentProgress = async (input: {
+    body: AppsChatAgentProgressBody;
+    /** The agent's spacesAppUserId, from the verified app token. */
+    userId: string;
+  }): Promise<AppsChatAgentProgressResponse> => {
     try {
-      const parsed = AgentProgressBodySchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'Validation error', code: 'VALIDATION_ERROR', details: parsed.error.issues });
-        return;
-      }
-      const { conversationId, channelId, agentSlug, agentName, toolLabel, status, triggeredByUserId, sessionId } = parsed.data;
-      const userId = req.user!.id; // agent's spacesAppUserId from the verified app token
+      const { conversationId, channelId, agentSlug, agentName, toolLabel, status, triggeredByUserId, sessionId } = input.body;
+      const userId = input.userId;
 
       // Resolve channelId if only conversationId was given — dashboard subscribes on channel.
       const resolvedChannelId = await resolveChannelId(channelId, conversationId);
@@ -691,8 +575,7 @@ export class ChatController {
       const doneSessionTtlSeconds = 120;
 
       if (status !== 'done' && doneSessionKey && (await redisService.get(doneSessionKey))) {
-        res.status(200).json({ success: true, suppressed: true });
-        return;
+        return { success: true, suppressed: true };
       }
 
       // Tool-label updates from the runner don't carry all presentation metadata;
@@ -748,10 +631,10 @@ export class ChatController {
       };
       await redisService.broadcastMessageToSession(resolvedChannelId, event);
 
-      res.status(200).json({ success: true });
+      return { success: true };
     } catch (error) {
       logger.error('[agentProgress] publish error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
   };
 
@@ -876,46 +759,25 @@ export class ChatController {
     // Acknowledge immediately so the frontend isn't blocked
     res.status(200).json({ success: true });
 
-    // Forward to the external URL server-side (no CORS issues)
-    // callerUserId is derived from the authenticated session (XYNE-12145)
-    // `actionableUrl` is caller-supplied, so it is dispatched via `safeWebhookFetch`,
-    // which validates the destination and pins the connection to it (rebinding-safe).
-    // The first-party internal callback (same origin as backendUrl, authenticated
-    // with the S2S key) is exempt so it works even when backendUrl is a private/dev host.
+    // "Run PR Check" buttons are handled in-process. Any other `actionableUrl` is
+    // caller-supplied, so it is forwarded via `safeWebhookFetch`, which validates
+    // the destination and pins the connection to it (rebinding-safe).
+    // callerUserId is derived from the authenticated session (XYNE-12145).
     try {
-      const isInternalSpacesCallback = (() => {
-        try {
-          return new URL(actionableUrl).origin === new URL(config.backendUrl).origin;
-        } catch {
-          return false;
+      if (isPrCheckActionableUrl(actionableUrl)) {
+        await runPrCheckAction({ context: context as Record<string, unknown>, callerUserId });
+      } else {
+        const callbackRes = await safeWebhookFetch(actionableUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actionId, context, messageId, conversationId, callerUserId }),
+          redirect: 'manual', // don't follow 3xx redirects
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!callbackRes.ok) {
+          const text = await callbackRes.text().catch(() => '');
+          logger.error(`[dispatchAction] Callback failed ${callbackRes.status}: ${text.slice(0, 300)}`);
         }
-      })();
-
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (isInternalSpacesCallback) {
-        const s2sKey = config.internalS2sKey;
-        if (s2sKey) {
-          headers['x-s2s-key'] = s2sKey;
-        } else {
-          logger.error('[dispatchAction] INTERNAL_S2S_KEY is missing; internal callback cannot be authenticated');
-        }
-      }
-
-      const callbackInit: RequestInit = {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ actionId, context, messageId, conversationId, callerUserId }),
-        redirect: 'manual', // don't follow 3xx redirects
-        signal: AbortSignal.timeout(30_000),
-      };
-      // Internal S2S callbacks are trusted-config hosts (kept on the plain client);
-      // external targets are caller-supplied, so validate + pin (rebinding-safe).
-      const callbackRes = isInternalSpacesCallback
-        ? await fetch(actionableUrl, callbackInit)
-        : await safeWebhookFetch(actionableUrl, callbackInit);
-      if (!callbackRes.ok) {
-        const text = await callbackRes.text().catch(() => '');
-        logger.error(`[dispatchAction] Callback failed ${callbackRes.status}: ${text.slice(0, 300)}`);
       }
     } catch (err) {
       logger.error('[dispatchAction] Error calling actionableUrl:', err);

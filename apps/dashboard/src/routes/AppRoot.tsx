@@ -11,6 +11,7 @@ import ProtectedRoute from '../components/Auth/ProtectedRoute';
 import { useActivityTracker } from '../hooks/useActivityTracker';
 import HomeScreen from './HomeScreen';
 import SlackMigration from '../pages/SlackMigration';
+import NotionMigration from '../pages/NotionMigration';
 import AuthScreen from './AuthScreen/AuthScreen';
 import TermsOfServiceScreen from './TermsOfServiceScreen/TermsOfServiceScreen';
 import PrivacyPolicyScreen from './PrivacyPolicyScreen/PrivacyPolicyScreen';
@@ -79,6 +80,7 @@ import { SlashCommandArtifactBanner } from '../components/Chat/SlashCommandArtif
 import { SlashCommandArtifactSideEffectProvider } from '../components/Chat/SlashCommandArtifactSideEffects';
 import { CallFromRecentsHandler } from '../components/CallFromRecentsHandler/CallFromRecentsHandler';
 import { CloudAgentFloatingHost } from '../components/xyne-desk/CloudAgentDock/CloudAgentDock';
+import { ArtifactSurfacesHost } from '../components/ArtifactSurfaces';
 import { usePlatform } from '../hooks/usePlatform';
 import { useIsInPanelWebview } from '../hooks/useIsInPanelWebview';
 import { roomActor } from '../machines/roomMachine';
@@ -308,7 +310,7 @@ const AIOnboardingTrigger = ({ isOnboarding }: { isOnboarding: boolean }): null 
 const XyneAISidebarZIndexShell = ({ children }: { children: ReactNode }): ReactElement => {
   const { state: aiOnboarding } = useAIOnboarding();
   return (
-    <div className={aiOnboarding.isActive ? 'h-full relative z-[56]' : 'h-full relative'}>
+    <div className={aiOnboarding.isActive ? 'h-full relative z-56' : 'h-full relative'}>
       {children}
     </div>
   );
@@ -933,6 +935,9 @@ const AppRoot = (): ReactElement => {
                         <SosAlertBanner />
                         <CallFromRecentsHandler />
                         <CloudAgentFloatingHost />
+                        {/* Overlay and widget apps: here, beside the routes, so they keep
+                            running as the viewer moves between pages. */}
+                        <ArtifactSurfacesHost />
                         <BrowserPanelHandler />
                         {/* The browser's pages: here, where they never move, so
                               docking or undocking the browser doesn't reload them. */}
@@ -2002,6 +2007,14 @@ export const router = createBrowserRouter([
                     element: (
                       <ToolbarProtectedRoute path='/migrations/slack'>
                         <SlackMigration />
+                      </ToolbarProtectedRoute>
+                    ),
+                  },
+                  {
+                    path: 'notion',
+                    element: (
+                      <ToolbarProtectedRoute path='/migrations/notion'>
+                        <NotionMigration />
                       </ToolbarProtectedRoute>
                     ),
                   },

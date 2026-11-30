@@ -36,6 +36,11 @@ export const EXTRACTORS = [
   'forwardedOptionalTextLength',
   'forwardedHasOptionalText',
   'rawLength',
+  'parentAnchorType',
+  'slackMentionUserIds',
+  'slackMentionGroupIds',
+  'slackMentionChannels',
+  'emojiShortcodes',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -78,6 +83,8 @@ export interface ExtractorOutput {
    * where `textLength` (visible characters) would let mostly-markup text through.
    */
   rawLength: number;
+  /** What a conversation's `parent_message_md` anchors: a thread reply or a sub-ticket; null when there is none. */
+  parentAnchorType: 'THREAD_REPLY' | 'SUBTICKET' | null;
   /** The message carries FlowJSON (a card, a plan, a slash-command artifact). */
   flowJsonPresent: boolean;
   /** Forwarded message: the original message id; null when the content is not a forward. */
@@ -121,6 +128,22 @@ export interface ExtractorOutput {
   forwardedOptionalTextLength: number;
   /** Forwarded message: it carries optional text. */
   forwardedHasOptionalText: boolean;
+  /**
+   * Slack-format text (bots on the Slack-compatible or native Xyne Apps API): the Slack user ids
+   * it mentions, `<@U…>`, each once (findSlackMentionIds). The backend looks them up and the
+   * compose template botMessageContent turns them into Xyne mention spans.
+   */
+  slackMentionUserIds: string[];
+  /** Slack-format text: the Slack user group ids it mentions, `<!subteam^S…>`, each once. */
+  slackMentionGroupIds: string[];
+  /** Slack-format text: the channels it mentions, `<#C…|name>`, each once, with the link's name if any. */
+  slackMentionChannels: { id: string; name?: string }[];
+  /**
+   * Custom emoji shortcode names (`:party:` → `party`) in the text, each once, outside markup
+   * (collectShortcodeNames). The backend looks them up and the bot message templates turn them
+   * into inline images, as conversationService does for plaintext.
+   */
+  emojiShortcodes: string[];
 }
 
 /**
@@ -175,6 +198,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   textLength: z.number().int().nonnegative().optional(),
   textIsEmpty: z.boolean().optional(),
   rawLength: z.number().int().nonnegative().optional(),
+  parentAnchorType: z.enum(['THREAD_REPLY', 'SUBTICKET']).nullable().optional(),
   flowJsonPresent: z.boolean().optional(),
   forwardedMessageId: z.string().nullable().optional(),
   forwardedConversationId: z.string().nullable().optional(),
@@ -190,6 +214,10 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   forwardedOptionalTextGroupIds: z.array(z.string()).optional(),
   forwardedOptionalTextLength: z.number().optional(),
   forwardedHasOptionalText: z.boolean().optional(),
+  slackMentionUserIds: z.array(z.string()).optional(),
+  slackMentionGroupIds: z.array(z.string()).optional(),
+  slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
+  emojiShortcodes: z.array(z.string()).optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

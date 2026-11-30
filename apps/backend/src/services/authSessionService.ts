@@ -114,8 +114,11 @@ export class MissingDeviceKeyError extends Error {
 }
 
 /** Sanitized device key from the request, or undefined when the client sent none. */
-export const getDeviceKey = (req: Request): string | undefined => {
-  const raw = req.headers[DEVICE_KEY_HEADER];
+export const getDeviceKey = (req: Request): string | undefined => deviceKeyFromHeaders(req.headers);
+
+/** The same, from a header set (typed routes get the headers, never the request). */
+export const deviceKeyFromHeaders = (headers: Request['headers']): string | undefined => {
+  const raw = headers[DEVICE_KEY_HEADER];
   const deviceKey = typeof raw === 'string' ? raw.trim() : undefined;
   if (!deviceKey || deviceKey.length > MAX_DEVICE_KEY_LENGTH) return undefined;
   return deviceKey;
@@ -158,7 +161,7 @@ const mintToken = (): { token: string; tokenHash: string } => {
 };
 
 /**
- * Cookie flags for the device-bound cookies (`xs`, `xk`). Native mobile cookies follow the
+ * Cookie flags for the device-bound cookie (`xs`). Native mobile cookies follow the
  * existing mobile-exchange convention (sameSite none + secure); everything else matches the
  * login-workspace cookies.
  */

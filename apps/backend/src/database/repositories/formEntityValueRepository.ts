@@ -70,7 +70,6 @@ const RECORD_SELECT = {
   dateValue: true,
   boolValue: true,
   plainValue: true,
-  actualFieldValue: true,
   items: { select: { item: true }, orderBy: { item: 'asc' } },
 } satisfies Prisma.FormEntityValuesSelect;
 
@@ -111,7 +110,7 @@ function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string
   const { dateValue, ...columns } = typed.columns;
   return {
     data: {
-      // Dual write: clients that still read actualFieldValue keep seeing current values.
+      // Dual write: kept so a rollback to code that reads actualFieldValue still sees current values.
       actualFieldValue:
         value === null || value === undefined ? Prisma.DbNull : (value as Prisma.InputJsonValue),
       ...columns,
@@ -305,6 +304,82 @@ export async function upsertFormEntityValue(
     ...itemOperations(client, existing, stored.items),
   ]);
   return existing;
+}
+
+const ownsTransaction = (client: Client): boolean =>
+  typeof (client as { $transaction?: unknown }).$transaction === 'function';
+
+const isUniqueViolation = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+// One read-then-write pass of upsertFormEntityValues.
+async function writeFormEntityValues(
+  client: Client,
+  inputs: readonly (NewFormEntityValue & { contextId: string; version: number })[]
+): Promise<WrittenFormEntityValue[]> {
+  if (inputs.length === 0) return [];
+  // The reads come first: the array form of $transaction only takes statements.
+  const existingRows = await Promise.all(
+    inputs.map((input) =>
+      client.formEntityValues.findUnique({
+        where: {
+          entityId_entityType_fieldId_contextId_version: {
+            entityId: input.entityId,
+            entityType: input.entityType,
+            fieldId: input.fieldId,
+            contextId: input.contextId,
+            version: input.version,
+          },
+        },
+        select: { id: true, workspaceId: true },
+      })
+    )
+  );
+  const written: WrittenFormEntityValue[] = [];
+  const operations: Operation[] = [];
+  inputs.forEach((input, index) => {
+    const existing = existingRows[index];
+    if (existing) {
+      const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+      operations.push(
+        client.formEntityValues.update({
+          where: { id: existing.id },
+          data: { ...stored.data, ...(input.updatedAt && { updatedAt: input.updatedAt }) },
+          select: { id: true },
+        }),
+        ...itemOperations(client, existing, stored.items)
+      );
+      written.push(existing);
+      return;
+    }
+    const { stored, data } = newRowData(input, input.id ?? randomUUID());
+    const row = { id: data.id, workspaceId: data.workspaceId };
+    operations.push(
+      client.formEntityValues.create({ data, select: { id: true } }),
+      ...itemOperations(client, row, stored.items, true)
+    );
+    written.push(row);
+  });
+  await runTogether(client, operations);
+  return written;
+}
+
+/**
+ * upsertFormEntityValue for several values in one transaction: either every value is written or
+ * none is. Each key may appear only once.
+ */
+export async function upsertFormEntityValues(
+  client: Client,
+  inputs: readonly (NewFormEntityValue & { contextId: string; version: number })[]
+): Promise<WrittenFormEntityValue[]> {
+  try {
+    return await writeFormEntityValues(client, inputs);
+  } catch (error) {
+    // Another writer added one of these rows between the reads and the batch, so the batch rolled
+    // back whole. When the batch is its own transaction, read again and write over that row once.
+    if (!isUniqueViolation(error) || !ownsTransaction(client)) throw error;
+    return writeFormEntityValues(client, inputs);
+  }
 }
 
 /** Replaces the value of an existing row. */

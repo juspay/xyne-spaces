@@ -39,7 +39,6 @@ import {
   type SupportKanbanPageBaseArgs,
   useSupportKanbanTicketsPage,
 } from '../../../routes/SupportScreen/useSupportKanbanTicketsPage';
-import type { DynamicFieldFilterEntry } from '../../../utils/board/dynamicFieldFilters';
 import { TicketCard } from '../TicketCard/TicketCard';
 import {
   DropdownMenu,
@@ -576,7 +575,6 @@ const DeskPaginatedStageList: React.FC<{
   columnKey: string;
   pageArgs: SupportKanbanPageBaseArgs;
   otherStageNames?: string[] | undefined;
-  dynamicFieldEntries?: DynamicFieldFilterEntry[] | undefined;
   onPageComplete?: ((pageArgs: SupportKanbanPageBaseArgs) => void) | undefined;
   expectedCount?: number | undefined;
   onTicketsChange?: ((columnKey: string, tickets: Ticket[]) => void) | undefined;
@@ -591,7 +589,6 @@ const DeskPaginatedStageList: React.FC<{
   columnKey,
   pageArgs,
   otherStageNames,
-  dynamicFieldEntries,
   onPageComplete,
   expectedCount,
   ...listProps
@@ -600,7 +597,6 @@ const DeskPaginatedStageList: React.FC<{
     ...pageArgs,
     stage: stage.name,
     ...(otherStageNames ? { otherStageNames } : {}),
-    ...(dynamicFieldEntries ? { dynamicFieldEntries } : {}),
     ...(expectedCount !== undefined ? { expectedCount } : {}),
   });
 
@@ -667,7 +663,6 @@ interface KanbanColumnsProps {
   };
   deskPaginationConfig?: {
     pageArgs: SupportKanbanPageBaseArgs;
-    dynamicFieldEntries?: DynamicFieldFilterEntry[] | undefined;
     onPageComplete?: (pageArgs: SupportKanbanPageBaseArgs) => void;
   };
   allKnownTickets?: Ticket[];
@@ -803,7 +798,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
     <div
       ref={reorder.stripRef}
       className={cn(
-        'flex gap-1 sm:gap-4 p-2 sm:p-3 h-full bg-background overflow-x-auto min-w-screen',
+        'flex gap-1 sm:gap-4 p-2 sm:p-3 h-full bg-background overflow-x-auto',
         containerClassName,
       )}
     >
@@ -832,7 +827,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
               <div
                 data-column-socket
                 aria-hidden
-                className='pointer-events-none absolute inset-0 rounded-lg border-[1.5px] border-dashed border-foreground/15 bg-foreground/[0.02] opacity-0'
+                className='pointer-events-none absolute inset-0 rounded-lg border-[1.5px] border-dashed border-foreground/15 bg-foreground/2 opacity-0'
               />
               <div
                 onPointerDown={event => reorder.startPress(stage.id, event)}
@@ -930,7 +925,6 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
                     otherStageNames={
                       stage.id === stages[0]?.id ? stages.slice(1).map(s => s.name) : undefined
                     }
-                    dynamicFieldEntries={deskPaginationConfig.dynamicFieldEntries}
                     onPageComplete={deskPaginationConfig.onPageComplete}
                     {...(serverStageCount !== undefined ? { expectedCount: serverStageCount } : {})}
                     {...(onTicketsChange !== undefined ? { onTicketsChange } : {})}

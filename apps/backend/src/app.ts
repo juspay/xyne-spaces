@@ -1,19 +1,11 @@
 import express, { Application, Request, Response } from 'express';
 import { createServer, Server as HttpServer } from 'http';
-import cors from 'cors';
-import helmet from 'helmet';
-import compression from 'compression';
-import cookieParser from 'cookie-parser';
 import { ttsLimiter, webhookLimiter } from '@/middleware/rateLimiters';
-import morgan from 'morgan';
 
 import { config } from '@/config/env';
-import { logger, stream } from '@/utils/logger';
+import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
-import { requestLogger } from '@/middleware/requestLogger';
-import { tenantScopeMiddleware, workspaceScopedRoute } from '@/database/tenant/context';
-import { clientFileEncryption } from '@/middleware/clientFileEncryption';
-import { redactSensitiveUrl } from '@/utils/redact';
+import { workspaceScopedRoute } from '@/database/tenant/context';
 import { aclMiddleware } from '@/middleware/acl';
 import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
@@ -40,13 +32,10 @@ import microsoftDeskAuthRoutes from '@/integrations/routes/microsoft-desk-auth';
 import conversationRoutes from '@/routes/conversations';
 // Disabled (LLM)
 // import threadTypeVocabularyRoutes from '@/routes/threadTypeVocabulary';
-import conversationLabelRoutes from '@/routes/conversationLabels';
 // Disabled (LLM)
 // import radarExecutionRoutes from '@/routes/radarExecution';
-import organizationRoutes from '@/routes/organizations';
 import invitationRoutes from '@/routes/invitations';
 import joinRequestRoutes, { legacyJoinRequestRouter } from '@/routes/joinRequests';
-import reactionRoutes from '@/routes/reactionRoutes';
 import userAssignmentStateRoutes from '@/routes/userAssignmentState';
 import { UserManagementController } from '@/controllers/userManagementController';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
@@ -54,7 +43,6 @@ import { configSyncService } from '@/services/configSyncService';
 import { websocketService } from '@/services/websocketService';
 import { redisService } from '@/services/redisService';
 import { superpositionClient } from '@/services/superpositionClient';
-import { metricsMiddleware } from '@/middleware/metricsMiddleware';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
@@ -65,6 +53,7 @@ import appDeskRoutes from '@/integrations/routes/app-desk';
 import socialMediaRoutes from './integrations/routes/social-media.js';
 import ozonetelIntegrationRoutes from '@/integrations/routes/ozonetel';
 import slackUserAuthRoutes from '@/integrations/routes/slack-user-auth';
+import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
@@ -87,11 +76,12 @@ import ttsRoutes from '@/routes/tts';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import transcriptionAgentRoutes from '@/routes/transcriptionAgent';
 import livekitWebhookRoutes from '@/routes/livekitWebhook';
+import recordingTemplateRoutes from '@/routes/recordingTemplate';
 import zeroRoutes from '@/routes/zero';
-import userHeaderOverridesRoutes from '@/routes/userHeaderOverrides';
 import encryptionRoutes from '@/routes/encryption';
 import encryptionManifestRoutes from '@/routes/encryptionManifest';
 import transitRoutes from '@/routes/transit';
+import flowRoutes from '@/routes/flow';
 import userGroupRoutes from '@/routes/userGroups';
 import attachmentRoutes from '@/routes/attachments';
 import draftAttachmentRoutes from '@/routes/draftAttachments';
@@ -102,7 +92,6 @@ import linkPreviewRoutes from '@/routes/linkPreview';
 import projectRoutes from '@/routes/projects';
 import ticketReportRoutes from '@/routes/ticketReports';
 import boardRoutes from '@/routes/boards';
-import subTicketRoutes from '@/routes/subTickets';
 import boardConfigCopyRoutes from '@/routes/boardConfigCopy';
 import auditLogRoutes from '@/routes/auditLogs';
 import recordingPointerBackfillRoutes from '@/routes/recordingPointerBackfill';
@@ -123,7 +112,6 @@ import { dashboardClawRouter } from '@/routes/dashboardClaw';
 // Disabled (LLM)
 // import summarizeRoutes from '@/routes/summarize';
 import xyneAIRoutes from '@/routes/xyneAI';
-import cacConfigRoutes from '@/routes/cacConfig';
 import lotusCacConfigRoutes from '@/routes/lotusCacConfig';
 import ticketMigrationRoutes from '@/routes/ticketMigration';
 import gmailWatchRenewalRoutes from '@/routes/gmailWatchRenewal';
@@ -142,7 +130,6 @@ import emailRoutes from '@/routes/email';
 import emailDemergeRoutes from '@/routes/emailDemerge';
 // Disabled (LLM)
 // import emailClassificationRoutes from '@/routes/emailClassification';
-import deskTagsConfigRoutes from '@/routes/deskTagsConfig';
 // Disabled (LLM)
 // import priorityClassificationRoutes from '@/routes/priorityClassificationRoutes';
 import deskMetricsRoutes from '@/routes/deskMetricsRoutes';
@@ -175,7 +162,6 @@ import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCa
 import automationWebhookRoutes from '@/automations/routes/webhook-trigger.handler';
 import activityLogRoutes from '@/routes/activityLog';
 import userActivityRoutes from '@/routes/userActivity';
-import activityAliasesRoutes from '@/routes/activityAliases';
 import commitAnalysisRoutes from '@/routes/commitAnalysis';
 import meetCallbackRoutes from '@/routes/meetCallback';
 import samRoutes from '@/routes/sam';
@@ -226,6 +212,9 @@ import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegist
 import emojiRoutes from '@/routes/emojis';
 import { appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
+import { createApp } from '@/framework/createApp';
+import { mountApi } from '@/framework/api';
+import { routes } from '@/api/routes';
 import transitProxyInternalRoutes from '@/routes/transitProxyInternal';
 import { ChatController } from '@/apps/controllers/chatController';
 import { ReactionController } from '@/controllers/reactionController';
@@ -245,6 +234,7 @@ import clawInternalRoutes from '@/routes/clawInternal';
 import sdlcVcsInternalRoutes from '@/routes/sdlcVcsInternal';
 import sdlcAgentInternalRoutes from '@/routes/sdlcAgentInternal';
 import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
+import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired';
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
 import sdkSsoRoutes from '@/routes/sdk-sso';
 import { authenticateSdk } from '@/middleware/sdkAuth';
@@ -263,70 +253,14 @@ export class App {
   public httpServer: HttpServer;
 
   constructor() {
-    this.app = express();
+    // createApp installs the contract gate, what every request gets (security headers, CORS,
+    // logging, tenant scope...) and the typed routes; this file only adds the untyped routes.
+    this.app = createApp();
+    // Every typed route, once: the router tree of src/api over the API table (@xyne/shared).
+    mountApi(routes);
     this.httpServer = createServer(this.app);
-    this.initializeMiddlewares();
     this.initializeRoutes();
     this.initializeErrorHandling();
-  }
-
-  private initializeMiddlewares(): void {
-    // Security middleware
-    this.app.use(helmet());
-
-    // Cookie parser (must be before routes that use cookies)
-    this.app.use(cookieParser());
-
-    // CORS
-    this.app.use(
-      cors({
-        origin: config.cors.origin,
-        credentials: true,
-      })
-    );
-
-    // Rate limiting
-    // const limiter = rateLimit({
-    //   windowMs: config.rateLimit.windowMs,
-    //   max: config.rateLimit.max,
-    //   message: {
-    //     success: false,
-    //     error: 'Too many requests from this IP, please try again later.',
-    //     timestamp: new Date().toISOString(),
-    //   },
-    // });
-    // this.app.use(limiter);
-
-    // Compression - skip SSE endpoints to allow streaming
-    this.app.use(
-      compression({
-        filter: (req, res) => {
-          // Don't compress SSE responses - they need to stream immediately
-          if (req.headers.accept === 'text/event-stream') {
-            return false;
-          }
-          // Use default compression filter for other requests
-          return compression.filter(req, res);
-        },
-      })
-    );
-
-    this.app.use(metricsMiddleware);
-
-    // Logging
-    if (config.env !== 'test') {
-      morgan.token('url', req =>
-        redactSensitiveUrl((req as { originalUrl?: string; url?: string }).originalUrl ?? (req as { url?: string }).url),
-      );
-      this.app.use(morgan('combined', { stream }));
-    }
-    this.app.use(requestLogger);
-
-    // Open a request-backed tenant scope for every route, once, here. Auth-agnostic:
-    // resolves req.user lazily at DB-call time so the workspaceId stamper can read it.
-    this.app.use(tenantScopeMiddleware);
-    // Marks requests whose files travel as transit containers (every route but PLAINTEXT_FILE_ROUTES).
-    this.app.use(clientFileEncryption);
   }
 
   private initializeRoutes(): void {
@@ -346,8 +280,9 @@ export class App {
     this.app.use('/api/integrations/slack-desk', slackDeskRoutes);
     this.app.use('/api/integrations/app-desk', appDeskRoutes);
     this.app.use('/api/integrations/social-media', socialMediaRoutes);
-    this.app.use('/api/integrations/ozonetel', authMiddleware.authenticate, ozonetelIntegrationRoutes);
     this.app.use('/api/integrations/slack-user', slackUserAuthRoutes);
+    // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
+    this.app.use('/api/notion-migration', notionMigrationRoutes);
 
     // Migration routes (body parsing handled in route file). Only mounted when
     // MIGRATION_ROUTES_ENABLED=true; otherwise these paths fall through to 404.
@@ -369,6 +304,9 @@ export class App {
 
     // LiveKit webhook routes (MUST be before body parser for raw body signature verification)
     this.app.use('/api/livekit', livekitWebhookRoutes);
+    // The page egress opens to record an encrypted call; authenticated by egress's LiveKit
+    // recorder token, not a session, so it sits before the session-bound body middlewares.
+    this.app.use('/api/recording-template', webhookLimiter, recordingTemplateRoutes);
     this.app.use('/api/workflows-v2', workflowsPublicRouter);
 
     // Body parsing for all other routes (10mb limit)
@@ -377,6 +315,13 @@ export class App {
     // Request-body decryption needs the auth session (JWT sid), so the auth middlewares run
     // it after authenticating instead of it being mounted here.
     this.app.use(encryptResponseBodyMiddleware);
+
+    // Retired SDK API versions (v1: @xyne/spaces-sdk 0.1.x, v2: 0.2.x) answer 503 whether or
+    // not the SDK API is enabled, and before authentication, so an old client always gets the
+    // upgrade message rather than a 404 or a 401.
+    for (const version of RETIRED_SDK_VERSIONS) {
+      this.app.use(`/api/sdk/${version}`, createSdkRetiredRouter(version));
+    }
 
     // Public SDK API. Uses the same cookie-based auth as the dashboard via
     // authMiddleware.authenticate. When disabled, nothing is mounted here
@@ -411,7 +356,6 @@ export class App {
     this.app.use('/api/email', emailDemergeRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
-    this.app.use('/api/channels/:channelId/tags-config', authMiddleware.authenticate, deskTagsConfigRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/priority-classification', authMiddleware.authenticate, priorityClassificationRoutes);
     this.app.use('/api/channels/:channelId/metrics', authMiddleware.authenticate, deskMetricsRoutes);
@@ -453,7 +397,7 @@ export class App {
     // CSAT satisfaction survey — PUBLIC, no auth middleware, but requires a signed per-ticket token
     this.app.use('/api/csat', csatRoutes);
 
-    this.app.use('/api/transcriptionAgent', verifyTranscriptionAgent, transcriptionAgentRoutes);
+    this.app.use('/internal/transcription-agent', verifyTranscriptionAgent, transcriptionAgentRoutes);
 
     this.app.use('/api/admin', backfillMountGuard);
     this.app.use('/migrate/api/admin', backfillMountGuard);
@@ -530,25 +474,23 @@ export class App {
 
     // New chat schema routes
     this.app.use('/api/integrations/microsoft', microsoftDeskAuthRoutes); // Microsoft email channel OAuth (auth handled per-route)
+    this.app.use('/api/integrations/ozonetel', authMiddleware.authenticate, ozonetelIntegrationRoutes);
     this.app.use('/api/channels', authMiddleware.authenticate, channelRoutes);
     // Claw MCP route (user + app auth) — must be before /api/conversations
     this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
     this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
-    this.app.use('/api/conversation-labels', authMiddleware.authenticate, conversationLabelRoutes);
     // Disabled (LLM)
     // this.app.use('/api/radar', authMiddleware.authenticate, radarExecutionRoutes);
-    this.app.use('/api/organizations', authMiddleware.authenticate, organizationRoutes);
     this.app.use('/api/invitations', invitationRoutes);
     this.app.use('/api/users', authMiddleware.authenticate, userRoutes);
     this.app.use('/api/user-groups', authMiddleware.authenticate, userGroupRoutes); // User groups (teams)
     this.app.use('/api/forms', authMiddleware.authenticate, formsRoutes); // Forms routes
     this.app.use('/api/zero', zeroRoutes);
-    this.app.use('/api/client-events', userHeaderOverridesRoutes); // Common client-command events + header overrides (auth in route file)
     this.app.use('/api/encryption', authMiddleware.authenticate, encryptionRoutes);
     this.app.use('/api/encryption-manifest', authMiddleware.authenticate, encryptionManifestRoutes);
     this.app.use('/api/transit', authMiddleware.authenticate, transitRoutes);
-
-    this.app.use('/api/messages', authMiddleware.authenticate, reactionRoutes);
+    // Flow card actions (user auth). Not under /api/apps, which belongs to bots behind the transit proxy.
+    this.app.use('/api/flow', authMiddleware.authenticate, flowRoutes);
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
     this.app.use('/api/calls/admin', authMiddleware.authenticate, callAdminRoutes);
@@ -565,6 +507,7 @@ export class App {
 
     // App routes
     // With the ingress transit proxy deployed, every /api/apps call must come through it.
+    // (Typed /apps routes get the same check from the framework.)
     this.app.use('/api/apps', requireTransitProxyIngress, appRoutes);
     // Xyne transit proxy only (token pre-check, manifest relay); infra restricts the callers.
     this.app.use('/api/internal/transit-proxy', transitProxyInternalRoutes);
@@ -815,6 +758,8 @@ export class App {
 
     // No user session here — the caller is the y-sweet server itself, gated
     // by the shared Y_SWEET_SERVER_TOKEN instead of authMiddleware.
+    this.app.use('/internal/ysweet/validate', requireYSweetServerToken, ysweetValidateRouter);
+    // Legacy path for y-sweet images older than juspay/y-sweet#11; remove once none are deployed.
     this.app.use('/api/ysweet/validate', requireYSweetServerToken, ysweetValidateRouter);
     this.app.use('/internal/ysweet/storage-key', requireYSweetServerToken, ysweetStorageKeyRouter);
     this.app.use('/api', authMiddleware.authenticate, attachmentRoutes); // Attachment routes (file streaming)
@@ -848,7 +793,6 @@ export class App {
 
     // Board routes (auth and ACL required)
     this.app.use('/api/boards', authMiddleware.authenticate, boardRoutes);
-    this.app.use('/api/sub-tickets', authMiddleware.authenticate, subTicketRoutes);
 
     // Knowledge routes (auth required)
     this.app.use('/api/knowledge', authMiddleware.authenticate, knowledgeRoutes);
@@ -882,7 +826,6 @@ export class App {
     this.app.use('/api/xyne-ai', authMiddleware.authenticate, xyneAIRoutes);
 
     // Generic CAC config routes
-    this.app.use('/api/cac-config', authMiddleware.authenticate, cacConfigRoutes);
 
     this.app.use('/api/lotus-config', authMiddleware.authenticate, lotusCacConfigRoutes);
 
@@ -919,8 +862,6 @@ export class App {
     // User activity routes (auth required)
     this.app.use('/api/user-activity', authMiddleware.authenticate, userActivityRoutes);
 
-    this.app.use('/api/activity-aliases', authMiddleware.authenticate, activityAliasesRoutes);
-
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
@@ -928,11 +869,9 @@ export class App {
     this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
     // Disabled (LLM)
     // this.app.use('/api/thread-type-vocabulary', authMiddleware.authenticate, threadTypeVocabularyRoutes);
-    this.app.use('/api/organizations', authMiddleware.authenticate, organizationRoutes);
     this.app.use('/api/users', authMiddleware.authenticate, userRoutes);
     this.app.use('/api/user-groups', authMiddleware.authenticate, userGroupRoutes); // User groups (teams)
     this.app.use('/api/user-assignment-state', userAssignmentStateRoutes); // User assignment state routes (auth handled in route file)
-    // this.app.use('/api/messages', authMiddleware.authenticate, reactionRoutes); // Reactions routes
     this.app.use('/api/notifications', notificationRoutes); // Notification routes
 
     //Draft routes
@@ -1214,7 +1153,7 @@ export class App {
       logger.warn('Continuing startup without Superposition client...');
     }
 
-    // Y_SWEET_SERVER_TOKEN gates /api/ysweet/validate and /internal/ysweet/storage-key
+    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate and /internal/ysweet/storage-key
     // (requireYSweetServerToken fails closed with 401 if it's empty). A missing
     // token here is silent at request time — every canvas connect, every 10s
     // revalidation poll and every doc storage-key request just 401s — so surface
