@@ -235,6 +235,24 @@ export const chatMessageRepository = {
       include: { attachments: true },
     }),
 
+  /** Does this conversation exist yet, and does the caller own it? `exists` is
+   *  false for an id nobody has written to — a first turn under a
+   *  client-chosen id, which stays allowed. `owned` applies the same alias rule
+   *  as deleteConversation, so a canonical Claw id and its workspace-scoped
+   *  Spaces alias both count as the owner. */
+  conversationOwnership: async (
+    conversationId: string,
+    userIds: string | string[],
+  ): Promise<{ exists: boolean; owned: boolean }> => {
+    const owners = await prisma.chatMessage.findMany({
+      where: { conversationId },
+      select: { userId: true },
+      distinct: ["userId"],
+    });
+    const allowed = new Set(Array.isArray(userIds) ? userIds : [userIds]);
+    return { exists: owners.length > 0, owned: owners.some((row) => allowed.has(row.userId)) };
+  },
+
   /** Messages for ONE agent within a conversation. A thread (conversationId) is
    *  shared across agents (e.g. a host agent AND a mentioned user's digital
    *  twin run with the SAME conversationId but different agentSlug), so the

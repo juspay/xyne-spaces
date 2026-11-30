@@ -1,0 +1,273 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Request, Response } from "express";
+
+const state = vi.hoisted(() => ({
+  requesterId: undefined as string | undefined,
+  orgId: undefined as string | undefined,
+  ownership: { exists: false, owned: false } as { exists: boolean; owned: boolean },
+  ownershipCalls: [] as Array<{ conversationId: string; userIds: string | string[] }>,
+  agent: null as Record<string, unknown> | null,
+  errors: [] as string[],
+}));
+
+vi.mock("../logger.js", () => ({
+  createLogger: () => ({
+    error: (...args: unknown[]) => void state.errors.push(args.map(String).join(" ")),
+    warn: vi.fn(),
+    info: vi.fn(),
+    debug: vi.fn(),
+  }),
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+  loggerContext: { run: <T,>(_c: unknown, fn: () => T) => fn() },
+  createTraceId: () => "trace-test",
+  withLogContext: <T,>(_c: unknown, fn: () => T) => fn(),
+  setLogContext: vi.fn(),
+}));
+
+vi.mock("../config.js", () => ({
+  CONFIG: {
+    xyneClawS2sKey: "s2s-secret",
+    internalUrl: "http://auth.local",
+    xyneClawUrl: "http://claw.local",
+    spacesInternalUrl: "http://spaces.local",
+    spacesBackendUrl: "http://spaces.local",
+    encryptionKey: Buffer.alloc(32, 7),
+    clawSseTransport: false,
+    localHarnessEnabled: false,
+    liveToolCallsEnabled: false,
+    defaultAgentSlug: "assistant",
+  },
+}));
+
+vi.mock("../middleware/require-auth.js", () => ({
+  s2sKeyMatches: (v: unknown) => v === "s2s-secret",
+}));
+
+vi.mock("../middleware/agent-acl.js", () => ({
+  getRequesterId: () => state.requesterId,
+  getOrgId: () => state.orgId,
+  getAgentEditAccess: vi.fn(async () => ({ canEdit: false })),
+  isClawAdmin: vi.fn(async () => false),
+}));
+
+vi.mock("../middleware/pin-user-id-param.js", () => ({
+  matchesAuthenticatedUserId: () => false,
+  getRequesterAliases: () => (state.requesterId ? [state.requesterId] : []),
+}));
+
+vi.mock("../repositories/index.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  agentRepository: {
+    findBySlugVisibleTo: vi.fn(async () => state.agent),
+    findBySlug: vi.fn(async () => state.agent),
+  },
+  chatMessageRepository: {
+    conversationOwnership: vi.fn(async (conversationId: string, userIds: string | string[]) => {
+      state.ownershipCalls.push({ conversationId, userIds });
+      return state.ownership;
+    }),
+    create: vi.fn(async () => ({})),
+    findByConversation: vi.fn(async () => []),
+    findByConversationAndAgent: vi.fn(async () => []),
+    latestLocalFolderContext: vi.fn(async () => null),
+  },
+  agentRunRepository: { start: vi.fn(async () => ({})), findBySessionId: vi.fn(async () => null) },
+  chatAttachmentRepository: { linkToMessage: vi.fn(async () => ({})) },
+  userRoleRepository: { findByUserAndRole: vi.fn(async () => null) },
+  userAgentConfigRepository: { findByUserAndAgent: vi.fn(async () => null) },
+  localHarnessRepository: { findBySessionId: vi.fn(async () => null), cancelRun: vi.fn(async () => false) },
+  localHarnessSessionRepository: { clearForConversation: vi.fn(async () => 0) },
+}));
+
+vi.mock("../db.js", () => ({
+  prisma: {
+    agent: { findUnique: vi.fn(async () => state.agent), findFirst: vi.fn(async () => null) },
+    user: { findUnique: vi.fn(async () => ({ name: "U", email: "u@example.com", orgId: "org-1" })) },
+    agentRun: { findFirst: vi.fn(async () => null) },
+  },
+}));
+
+vi.mock("../redis.js", () => ({
+  redisService: {
+    getConnection: () => ({
+      get: vi.fn(async () => null),
+      set: vi.fn(async () => "OK"),
+      publish: vi.fn(async () => 1),
+      expire: vi.fn(async () => 1),
+      subscribe: vi.fn(async () => undefined),
+      on: vi.fn(),
+    }),
+  },
+}));
+
+vi.mock("../services/storageService.js", () => ({
+  gcsService: { uploadFile: vi.fn(async () => undefined), getSignedUrl: vi.fn(async () => "http://x") },
+}));
+
+const { agentChatRouter } = await import("./agent-chat.js");
+
+type Result = { status: number; body: Record<string, unknown> };
+
+function post(path: string, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    let statusCode = 200;
+    const req = {
+      method: "POST",
+      url: path,
+      originalUrl: `/claw/api/v1/agent-chat${path}`,
+      baseUrl: "/claw/api/v1/agent-chat",
+      headers: { "content-type": "application/json", ...headers },
+      body,
+      params: {},
+      query: {},
+      ip: "127.0.0.1",
+      socket: { remoteAddress: "127.0.0.1" },
+      on: vi.fn(),
+    } as unknown as Request;
+    let settled = false;
+    const settle = (r: Result) => {
+      if (settled) return;
+      settled = true;
+      resolve(r);
+    };
+    const res = {
+      locals: {},
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(payload: Record<string, unknown>) {
+        settle({ status: statusCode, body: payload });
+        return this;
+      },
+      // The chat route commits its success path as an SSE stream, never as
+      // json — treat the header write as the response for assertion purposes.
+      writeHead(code: number) {
+        settle({ status: code, body: {} });
+        return this;
+      },
+      setHeader: vi.fn(),
+      write: vi.fn(),
+      end: vi.fn(),
+      flushHeaders: vi.fn(),
+      on: vi.fn(),
+    } as unknown as Response;
+    (agentChatRouter as unknown as {
+      handle: (r: Request, s: Response, n: (e?: unknown) => void) => void;
+    }).handle(req, res, (err?: unknown) => (err ? reject(err) : resolve({ status: 404, body: {} })));
+  });
+}
+
+beforeEach(() => {
+  state.requesterId = undefined;
+  state.orgId = undefined;
+  state.ownership = { exists: false, owned: false };
+  state.ownershipCalls = [];
+  state.errors = [];
+  state.agent = {
+    id: "agent-id",
+    slug: "pokemon-dex",
+    name: "Pokemon Dex",
+    systemPrompt: "p",
+    modelId: null,
+    config: {},
+    orgId: "org-1",
+    enabled: true,
+    skills: [],
+    spacesAppId: null,
+  };
+});
+
+describe("CA-065 — body userId is only honoured for verified S2S callers", () => {
+  const sites: Array<[string, string, (actingUserId: string) => Record<string, unknown>]> = [
+    ["POST /:slug/chat", "/pokemon-dex/chat", () => ({ message: "hi" })],
+    ["POST /:slug/chat/cancel", "/pokemon-dex/chat/cancel", () => ({ sessionId: "s-1" })],
+    [
+      "POST /:slug/chat/approve-action",
+      "/pokemon-dex/chat/approve-action",
+      (actingUserId) => ({
+        pendingAction: { serverType: "xyne-spaces", tool: "post", userId: actingUserId, signature: "sig" },
+        conversationId: "c-1",
+      }),
+    ],
+  ];
+
+  for (const [label, path, build] of sites) {
+    it(`${label} refuses a body userId with no credential`, async () => {
+      const res = await post(path, { ...build("victim-user"), userId: "victim-user" });
+      expect([400, 401]).toContain(res.status);
+      expect(String(res.body["error"])).toContain("userId");
+    });
+
+    it(`${label} accepts a body userId from a verified S2S caller`, async () => {
+      const res = await post(
+        path,
+        { ...build("svc-acted-user"), userId: "svc-acted-user" },
+        { "x-s2s-key": "s2s-secret" },
+      );
+      expect([400, 401]).not.toContain(res.status);
+    });
+
+    it(`${label} ignores a body userId when a verified identity is present`, async () => {
+      state.requesterId = "real-user";
+      state.orgId = "org-1";
+      const res = await post(path, { ...build("real-user"), userId: "victim-user" });
+      expect([400, 401]).not.toContain(res.status);
+    });
+  }
+
+  it("refuses a body userId when the s2s key is wrong", async () => {
+    const res = await post("/pokemon-dex/chat", { message: "hi", userId: "victim" }, { "x-s2s-key": "wrong" });
+    expect([400, 401]).toContain(res.status);
+  });
+});
+
+describe("CA-061 — conversation ownership on POST /:slug/chat", () => {
+  beforeEach(() => {
+    state.requesterId = "real-user";
+    state.orgId = "org-1";
+  });
+
+  it("rejects a conversationId owned by another user", async () => {
+    state.ownership = { exists: true, owned: false };
+    const res = await post("/pokemon-dex/chat", { message: "hi", conversationId: "someone-elses" });
+    expect(state.errors).toEqual([]);
+    expect(res.status).toBe(403);
+    expect(String(res.body["error"])).toContain("access to this conversation");
+  });
+
+  it("allows a conversationId the caller owns", async () => {
+    state.ownership = { exists: true, owned: true };
+    const res = await post("/pokemon-dex/chat", { message: "hi", conversationId: "mine" });
+    expect(res.status).not.toBe(403);
+  });
+
+  it("allows a brand-new conversationId with no rows (option B)", async () => {
+    state.ownership = { exists: false, owned: false };
+    const res = await post("/pokemon-dex/chat", { message: "hi", conversationId: "fresh-id" });
+    expect(res.status).not.toBe(403);
+  });
+
+  it("does not run an ownership query when no conversationId is supplied", async () => {
+    await post("/pokemon-dex/chat", { message: "hi" });
+    expect(state.ownershipCalls).toHaveLength(0);
+  });
+
+  it("checks ownership against the caller's alias set, not the raw body id", async () => {
+    state.ownership = { exists: true, owned: true };
+    await post("/pokemon-dex/chat", { message: "hi", conversationId: "mine" });
+    expect(state.ownershipCalls).toHaveLength(1);
+    expect(state.ownershipCalls[0]?.userIds).toContain("real-user");
+  });
+});
+
+describe("coverage gaps — behaviour this branch does not fix", () => {
+  // CA-062: attached-context files are dropped on a successful harness run and
+  // the prompt still tells the agent to Read a path that was never written.
+  // Unfixed on this base; the assertion would fail by design.
+  it.skip("CA-062: refuses the harness when resolved contextFiles are present", () => {});
+
+  // CA-063: fixed on fix/xyne-66888-agent-chat-server-pin (PR #3749), not on
+  // this base. Enable once that merges.
+  it.skip("CA-063: skips the harness when the composer pins a litellm model", () => {});
+});

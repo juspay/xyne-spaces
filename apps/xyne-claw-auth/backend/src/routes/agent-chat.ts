@@ -60,7 +60,6 @@ import {
 import { getValidClaudeBearer } from "../lib/claude-oauth-refresh.js";
 import { prisma } from "../db.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
-import { cancelRunRecovery } from "../queue/run-recovery-worker.js";
 import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
@@ -220,6 +219,23 @@ function extractSlideJsonByFilename(toolInvocations: unknown): Map<string, unkno
 
 const router = Router();
 const internalRouter = Router();
+
+function chatUserId(req: Request): string | undefined {
+  const verified = getRequesterId(req);
+  if (verified) return verified;
+  if (!s2sKeyMatches(req.headers["x-s2s-key"])) return undefined;
+  const bodyUserId = (req.body as { userId?: unknown } | undefined)?.userId;
+  return typeof bodyUserId === "string" && bodyUserId ? bodyUserId : undefined;
+}
+
+async function conversationAccessDenied(
+  conversationId: string | undefined,
+  requesterIds: string[],
+): Promise<boolean> {
+  if (!conversationId) return false;
+  const ownership = await chatMessageRepository.conversationOwnership(conversationId, requesterIds);
+  return ownership.exists && !ownership.owned;
+}
 
 // Placeholder shown to an admin viewing another user's run in place of a tool
 // RESULT body. We keep toolName/args/status/timing so the admin can audit WHAT
@@ -842,7 +858,7 @@ router.post(
   ]) as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
     try {
-      const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+      const userId = chatUserId(req);
       if (!userId) {
         res.status(400).json({ success: false, error: "userId or x-user-id header required" });
         return;
@@ -1332,7 +1348,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
       sandboxMode?: "local" | "remote" | "container";
     };
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+    const userId = chatUserId(req);
     const speedOverride: "standard" | "fast" | undefined =
       rawSpeed === "fast" || rawSpeed === "standard" ? rawSpeed : undefined;
     if (rawSpeed !== undefined && !speedOverride) {
@@ -1430,6 +1446,11 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     if (!isAgentInvocableBy(agent.config as Record<string, unknown> | null, userId)) {
       log.warn(`[agent-chat/chat] invocation denied (not whitelisted) slug=${slug} userId=${userId}`);
       res.status(403).json({ success: false, error: `agent "${slug}" is restricted — you don't have access to it` });
+      return;
+    }
+    if (await conversationAccessDenied(existingConvId, [...new Set([userId, ...getRequesterAliases(req)].filter(Boolean))])) {
+      log.warn(`[agent-chat/chat] conversation access denied slug=${slug} userId=${userId} conversationId=${existingConvId}`);
+      res.status(403).json({ success: false, error: "You don't have access to this conversation" });
       return;
     }
     const conversationId = existingConvId ?? `chat-${randomUUID()}`;
@@ -2345,7 +2366,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 // POST /agents/:slug/chat/cancel — cancel an in-flight chat run
 router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+    const userId = chatUserId(req);
     if (!userId) {
       res.status(400).json({ success: false, error: "userId or x-user-id header required" });
       return;
@@ -3318,53 +3339,6 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
 // replay. ACL matches /messages: scoped by agentSlug; non-admins only get events
 // for runs they triggered; tool results are redacted for admins viewing others.
 
-/**
- * Real cancel for an in-flight chat run. The input-bar Stop button previously
- * only aborted the CLIENT fetch — the run kept burning sandbox + LLM server-
- * side by design (req close ≠ cancel). This endpoint kills the run itself:
- * recovery first (so the watchdog can't resurrect it), then the runtime's
- * per-session cancel. Ownership: the AgentRun row must belong to the caller.
- */
-router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
-  try {
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
-    const sessionId = typeof (req.body as { sessionId?: unknown }).sessionId === "string"
-      ? ((req.body as { sessionId: string }).sessionId).trim()
-      : "";
-    if (!userId || !sessionId || sessionId.length > 200) {
-      res.status(400).json({ success: false, error: "userId and sessionId are required" });
-      return;
-    }
-    // run.userId may be keyed by either verified representation of this
-    // caller — match both, and forward the stored owner id (it is the key
-    // the pod's run was dispatched under).
-    const run = await prisma.agentRun.findFirst({
-      where: { sessionId, userId: { in: getRequesterAliases(req) } },
-      select: { sessionId: true, status: true, userId: true },
-    });
-    if (!run) {
-      res.status(404).json({ success: false, error: "Run not found" });
-      return;
-    }
-    await cancelRunRecovery(sessionId).catch(() => {});
-    const cancelRes = await fetch(
-      `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-          "x-user-id": run.userId,
-        },
-      },
-    ).catch(() => null);
-    res.json({ success: true, data: { cancelled: cancelRes?.ok ?? false } });
-  } catch (err) {
-    log.error("[agent-chat] cancel failed", err);
-    res.status(500).json({ success: false, error: "Failed to cancel run" });
-  }
-});
-
 router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   if (!CONFIG.liveToolCallsEnabled) {
     res.status(404).json({ success: false, error: "Live streaming disabled" });
@@ -4323,7 +4297,7 @@ router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: R
  */
 router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>, res: Response) => {
   try {
-    const callerUserId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+    const callerUserId = chatUserId(req);
     if (!callerUserId) {
       res.status(401).json({ success: false, error: "userId or x-user-id header required" });
       return;
