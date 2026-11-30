@@ -20,6 +20,12 @@ export interface FeatureContext {
   focusGrid(): void
   /** Show (or with null, dismiss) an error banner. */
   report(message: string | null): void
+  /**
+   * A piece of this feature's own interface state that the shell keeps: whether its panel is open,
+   * which of its objects is being edited. Not shared and not saved. Setting it redraws the shell,
+   * which is what lets a toolbar button open a panel.
+   */
+  state<T>(key: string, initial: T): [value: T, set: (value: T) => void]
 }
 
 export interface MenuItem {

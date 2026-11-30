@@ -1,12 +1,13 @@
-import { isError, type Scalar } from '@ysheet/core'
+import { CONDITION_OPS, conditionOperands, isError, testCondition, type ConditionOp, type Scalar } from '@ysheet/core'
 
 /**
  * Filter computation: pure functions that decide whether a row's value passes
  * a column's criterion. No workbook, no DOM.
  */
 
-export const FILTER_OPS = ['empty', 'notEmpty', 'contains', 'notContains', 'startsWith', 'endsWith', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'] as const
-export type FilterOp = (typeof FILTER_OPS)[number]
+/** The conditions a column can be filtered by. */
+export const FILTER_OPS = CONDITION_OPS
+export type FilterOp = ConditionOp
 
 /**
  * What one column lets through. Both parts are optional and both must pass:
@@ -21,7 +22,7 @@ export interface Criterion {
 }
 
 /** How many operands a condition takes. */
-export const operands = (op: FilterOp): 0 | 1 | 2 => (op === 'empty' || op === 'notEmpty' ? 0 : op === 'between' ? 2 : 1)
+export const operands = conditionOperands
 
 /** A stable name for a value, so a checklist entry survives reformatting: text is case-insensitive, 1 and 1.0 are one. */
 export function valueKey(v: Scalar): string {
@@ -34,51 +35,10 @@ export function valueKey(v: Scalar): string {
 
 export const isActive = (c: Criterion | undefined): boolean => c !== undefined && ((c.hide?.length ?? 0) > 0 || c.op !== undefined)
 
-const asNumber = (s: string | undefined): number | null => {
-  if (s === undefined || s.trim() === '') return null
-  const n = Number(s.replace(/[,\s$€£₹%]/g, ''))
-  return isFinite(n) ? (s.trim().endsWith('%') ? n / 100 : n) : null
-}
-
 /** Does a value pass? `text` is what the cell displays, used for text conditions. */
 export function passes(v: Scalar, text: string, c: Criterion): boolean {
   if (c.hide?.length && c.hide.includes(valueKey(v))) return false
-  if (c.op === undefined) return true
-  const blank = v === null || v === ''
-  const a = c.a ?? ''
-  const shown = text.toLowerCase()
-  const needle = a.toLowerCase()
-  switch (c.op) {
-    case 'empty':
-      return blank
-    case 'notEmpty':
-      return !blank
-    case 'contains':
-      return shown.includes(needle)
-    case 'notContains':
-      return !shown.includes(needle)
-    case 'startsWith':
-      return shown.startsWith(needle)
-    case 'endsWith':
-      return shown.endsWith(needle)
-    case 'eq':
-    case 'neq': {
-      const n = asNumber(a)
-      const same = typeof v === 'number' && n !== null ? v === n : shown === needle || (typeof v === 'string' && v.toLowerCase() === needle)
-      return c.op === 'eq' ? same : !same
-    }
-    default: {
-      // Ordering conditions compare numbers; anything else does not pass.
-      const n = asNumber(a)
-      if (typeof v !== 'number' || n === null) return false
-      if (c.op === 'gt') return v > n
-      if (c.op === 'gte') return v >= n
-      if (c.op === 'lt') return v < n
-      if (c.op === 'lte') return v <= n
-      const m = asNumber(c.b)
-      return m !== null && v >= Math.min(n, m) && v <= Math.max(n, m)
-    }
-  }
+  return c.op === undefined ? true : testCondition(v, text, { op: c.op, ...(c.a !== undefined ? { a: c.a } : {}), ...(c.b !== undefined ? { b: c.b } : {}) })
 }
 
 export interface DistinctValue {

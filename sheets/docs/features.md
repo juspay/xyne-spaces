@@ -111,7 +111,7 @@ Three things to decide before building it:
 | Custom number format editor | Partly | codes work; no editor |
 | Text rotation, indent | Fits | new style attributes in `core` and the renderer |
 | Alternating colours | Fits | `Formatting.decorate` |
-| Conditional formatting: rules, colour scales, custom formula | Fits | new slice: `recalc`, `decorate`, `panel`. Results must be cached per recalculation, not computed per frame |
+| Conditional formatting: value conditions, custom formula, colour scale, duplicates, top and bottom N | Built | `condfmt/` slice. Laid over the cell's own formatting, never stored. Not written to `.xlsx` yet |
 | Themes | Fits | |
 
 ### Formulas

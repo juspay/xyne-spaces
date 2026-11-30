@@ -24,7 +24,8 @@
     "@ysheet/pivot": "*",
     "@y-sweet/client": "^0.9.1",
     "@ysheet/charts": "*",
-    "@ysheet/filter": "*"
+    "@ysheet/filter": "*",
+    "@ysheet/condfmt": "*"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
