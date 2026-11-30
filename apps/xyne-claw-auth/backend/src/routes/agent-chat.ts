@@ -2097,12 +2097,25 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
 
     const harnessBlockedByCommand = isTaskCommandRun && !localSandboxRequested && !workspaceRun;
-    // dispatchLocalHarnessRun carries `context` as a string and has no
-    // contextFiles parameter, so a harness run cannot receive the files the
-    // prompt prefix tells the agent to Read. Keep those runs on the server,
-    // which forwards contextFiles in the run body. Unresolved context counts
-    // too: items were attached but nothing came back, so the server has to
-    // resolve them instead of the agent silently answering without them.
+    // Can this turn's attached context survive a trip to the harness?
+    //
+    // It cannot carry files. dispatchLocalHarnessRun takes `context` as a
+    // single string and has no contextFiles parameter at all, while the
+    // server path forwards contextFiles properly in the run body.
+    //
+    // That matters more than it sounds, because when context resolves to
+    // files the prompt we send says "Context written to <path>, use the Read
+    // tool". On the harness that file was never written, so the agent is told
+    // to read something that does not exist and answers without it.
+    //
+    // Two shapes are blocked, for the same reason — the agent would answer
+    // from context it cannot actually see:
+    //   files were produced   -> the harness cannot carry them
+    //   nothing came back     -> resolution failed or returned empty, so the
+    //                            server should resolve it, not the device
+    //
+    // Context that resolved to a prefix and no files is fine: a string the
+    // envelope can carry, so those turns still use the harness.
     const contextBlocksHarness =
       attachedContextItems.length > 0 &&
       (resolvedContext.contextFiles.length > 0 || !resolvedContext.promptPrefix);
@@ -2116,6 +2129,9 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       log.info(`[agent-chat] local sandbox requested for conv=${conversationId}: command=/${sandboxCommand}`);
     }
 
+    // Both reasons to stay off the harness, in one flag. It gates the pinned
+    // target too, not just the fallback: a user who explicitly pinned a
+    // harness device still cannot receive context files through it.
     const harnessBlocked = harnessBlockedByCommand || contextBlocksHarness;
     const pinnedHarnessTarget = !harnessBlocked && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch(() => undefined)
