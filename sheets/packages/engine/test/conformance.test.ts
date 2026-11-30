@@ -388,4 +388,93 @@ describe.each(ENGINES)('%s engine', (_name, make) => {
       expect(typeof t.get('A1') === 'number' || t.get('A1') !== null).toBe(true)
     })
   })
+  describe('the wider function library', () => {
+    it('trigonometry', () => {
+      expect(calc('SIN(PI()/2)')).toBe(1)
+      expect(calc('COS(0)')).toBe(1)
+      expect(calc('ROUND(TAN(PI()/4),10)')).toBe(1)
+      expect(calc('ROUND(DEGREES(ATAN2(1,1)),6)')).toBe(45)
+      expect(calc('RADIANS(180)')).toBeCloseTo(Math.PI, 12)
+      expect(calc('ROUND(DEGREES(ACOS(0)),6)')).toBe(90)
+      expect(calc('ASIN(2)')).toMatchObject({ error: '#NUM!' })
+      expect(calc('ATAN2(0,0)')).toMatchObject({ error: '#DIV/0!' })
+      expect(calc('TANH(0)')).toBe(0)
+    })
+
+    it('whole-number arithmetic and rounding', () => {
+      expect(calc('QUOTIENT(-7,2)')).toBe(-3)
+      expect(calc('GCD(12,18,30)')).toBe(6)
+      expect(calc('LCM(4,6)')).toBe(12)
+      expect(calc('FACT(5)')).toBe(120)
+      expect(calc('COMBIN(5,2)')).toBe(10)
+      expect(calc('COMBIN(50,25)')).toBe(126410606437752)
+      expect(calc('MROUND(10,3)')).toBe(9)
+      expect(calc('MROUND(1.3,0.2)')).toBe(1.4)
+      expect(calc('MROUND(10,-3)')).toMatchObject({ error: '#NUM!' })
+      expect([calc('EVEN(1)'), calc('EVEN(-1)'), calc('EVEN(2)'), calc('ODD(2)'), calc('ODD(-2)'), calc('ODD(0)')]).toEqual([2, -2, 2, 3, -3, 1])
+      expect(calc('SUMSQ(3,4)')).toBe(25)
+      expect([calc('ISEVEN(4)'), calc('ISEVEN(3)'), calc('ISODD(-3)'), calc('ISODD(2)')]).toEqual([true, false, true, false])
+    })
+
+    it('statistics', () => {
+      expect(calc('MODE(1,2,2,1)')).toBe(1) // the first of the tied values
+      expect(calc('MODE(1,2,3)')).toMatchObject({ error: '#N/A' })
+      expect(calc('RANK(3,{10,3,7,3})')).toBe(3)
+      expect(calc('RANK(3,{10,3,7,3},1)')).toBe(1)
+      expect(calc('RANK(4,{10,3,7})')).toMatchObject({ error: '#N/A' })
+      expect(calc('PERCENTILE({1,2,3,4},0.5)')).toBe(2.5)
+      expect(calc('PERCENTILE({4,1,3,2},0.25)')).toBe(1.75)
+      expect(calc('QUARTILE({1,2,3,4,5},3)')).toBe(4)
+      expect(calc('AVEDEV(1,2,3,4)')).toBe(1)
+      expect(calc('GEOMEAN(2,8)')).toBe(4)
+      expect(calc('GEOMEAN(0,8)')).toMatchObject({ error: '#NUM!' })
+    })
+
+    it('text', () => {
+      expect(calc('CHAR(65)&CHAR(97)')).toBe('Aa')
+      expect(calc('CODE("Apple")')).toBe(65)
+      expect(calc('UNICODE(UNICHAR(8364))')).toBe(8364)
+      expect(calc('UNICHAR(55296)')).toMatchObject({ error: '#VALUE!' })
+      expect(calc('CLEAN("a"&CHAR(10)&"b")')).toBe('ab')
+      expect(calc('JOIN("-",1,"b",TRUE)')).toBe('1-b-TRUE')
+      expect(calc('JOIN(", ",A1:B2)', { A1: 'a', B1: 'b', A2: 'c', B2: 'd' })).toBe('a, b, c, d')
+    })
+
+    it('SPLIT gives one cell per piece, across', () => {
+      const t = sheet({ A1: 'red, green;blue', B2: '=SPLIT(A1,", ;")', B3: '=SPLIT("1,2,,3",",")', B4: '=SPLIT("a--b","--",FALSE)', B5: '=SPLIT("a,,b",",",TRUE,FALSE)' })
+      expect(['B2', 'C2', 'D2', 'E2'].map((c) => t.get(c))).toEqual(['red', 'green', 'blue', null])
+      // Pieces that look like numbers are numbers, so they can be added up.
+      expect(['B3', 'C3', 'D3'].map((c) => t.get(c))).toEqual([1, 2, 3])
+      expect(['B4', 'C4', 'D4'].map((c) => t.get(c))).toEqual(['a', 'b', null])
+      expect(['B5', 'C5', 'D5'].map((c) => t.get(c))).toEqual(['a', '', 'b'])
+      expect(calc('SUM(SPLIT("1,2,3.5",","))')).toBe(6.5)
+      expect(calc('SPLIT("abc","")')).toMatchObject({ error: '#VALUE!' })
+    })
+
+    it('weeks and working days', () => {
+      // 1 January 2024 was a Monday.
+      expect(calc('WEEKNUM(DATE(2024,1,1))')).toBe(1)
+      expect(calc('WEEKNUM(DATE(2024,1,7))')).toBe(2) // Sunday starts week 2
+      expect(calc('WEEKNUM(DATE(2024,1,7),2)')).toBe(1) // with weeks starting on Monday it is still week 1
+      expect(calc('ISOWEEKNUM(DATE(2021,1,3))')).toBe(53) // belongs to the last ISO week of 2020
+      expect(calc('ISOWEEKNUM(DATE(2024,12,30))')).toBe(1)
+      expect(calc('NETWORKDAYS(DATE(2024,1,1),DATE(2024,1,31))')).toBe(23)
+      expect(calc('NETWORKDAYS(DATE(2024,1,31),DATE(2024,1,1))')).toBe(-23)
+      expect(calc('NETWORKDAYS(DATE(2024,1,1),DATE(2024,1,31),DATE(2024,1,15))')).toBe(22)
+      expect(calc('NETWORKDAYS(DATE(2024,1,6),DATE(2024,1,7))')).toBe(0) // a weekend
+      expect(calc('WORKDAY(DATE(2024,1,5),1)=DATE(2024,1,8)')).toBe(true) // Friday + 1 = Monday
+      expect(calc('WORKDAY(DATE(2024,1,8),-1)=DATE(2024,1,5)')).toBe(true)
+      expect(calc('WORKDAY(DATE(2024,1,5),1,DATE(2024,1,8))=DATE(2024,1,9)')).toBe(true)
+    })
+
+    it('loans and investments', () => {
+      expect(calc('ROUND(PMT(0.05/12,360,200000),2)')).toBe(-1073.64)
+      expect(calc('PMT(0,10,1000)')).toBe(-100)
+      expect(calc('ROUND(FV(0.05,10,-100),2)')).toBe(1257.79)
+      expect(calc('ROUND(PV(0.05,10,-100),2)')).toBe(772.17)
+      expect(calc('ROUND(NPV(0.1,-1000,300,400,500),2)')).toBe(-19.12) // -909.09 + 247.93 + 300.53 + 341.51
+      expect(calc('NPV(-1,1)')).toMatchObject({ error: '#DIV/0!' })
+      expect(calc('PMT(0.1,0,1000)')).toMatchObject({ error: '#NUM!' })
+    })
+  })
 })

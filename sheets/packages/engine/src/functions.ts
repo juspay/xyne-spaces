@@ -677,5 +677,275 @@ export function createFunctions(): FnRegistry {
   lazy('ISNA', errorTest((c) => c === '#N/A'))
   def('NA', 0, 0, () => err('#N/A'))
 
+  // --- trigonometry
+  const unary = (name: string, f: (x: number) => number) => def(name, 1, 1, (a) => clean(f(num(a[0]))))
+  unary('SIN', Math.sin)
+  unary('COS', Math.cos)
+  unary('TAN', Math.tan)
+  unary('ATAN', Math.atan)
+  unary('SINH', Math.sinh)
+  unary('COSH', Math.cosh)
+  unary('TANH', Math.tanh)
+  unary('RADIANS', (x) => (x * Math.PI) / 180)
+  unary('DEGREES', (x) => (x * 180) / Math.PI)
+  def('ASIN', 1, 1, (a) => {
+    const x = num(a[0])
+    return x < -1 || x > 1 ? raise('#NUM!') : clean(Math.asin(x))
+  })
+  def('ACOS', 1, 1, (a) => {
+    const x = num(a[0])
+    return x < -1 || x > 1 ? raise('#NUM!') : clean(Math.acos(x))
+  })
+  // Excel's argument order: the x coordinate first.
+  def('ATAN2', 2, 2, (a) => {
+    const x = num(a[0])
+    const y = num(a[1])
+    if (x === 0 && y === 0) raise('#DIV/0!')
+    return clean(Math.atan2(y, x))
+  })
+
+  // --- more arithmetic
+  def('QUOTIENT', 2, 2, (a) => {
+    const d = num(a[1])
+    if (d === 0) raise('#DIV/0!')
+    return Math.trunc(num(a[0]) / d)
+  })
+  const gcd2 = (x: number, y: number) => {
+    while (y) [x, y] = [y, x % y]
+    return x
+  }
+  const wholes = (a: Value[]) =>
+    numbers(a).map((x) => {
+      if (x < 0 || x > 9007199254740992) raise('#NUM!')
+      return Math.trunc(x)
+    })
+  def('GCD', 1, INF, (a) => wholes(a).reduce(gcd2, 0))
+  def('LCM', 1, INF, (a) => clean(wholes(a).reduce((l, x) => (l === 0 || x === 0 ? 0 : (l / gcd2(l, x)) * x), 1)))
+  def('FACT', 1, 1, (a) => {
+    const n = Math.trunc(num(a[0]))
+    if (n < 0 || n > 170) raise('#NUM!')
+    let f = 1
+    for (let i = 2; i <= n; i++) f *= i
+    return f
+  })
+  def('COMBIN', 2, 2, (a) => {
+    const n = Math.trunc(num(a[0]))
+    let k = Math.trunc(num(a[1]))
+    if (n < 0 || k < 0 || k > n) raise('#NUM!')
+    if (n - k < k) k = n - k
+    if (k > 1_000_000) raise('#NUM!')
+    let c = 1
+    for (let i = 1; i <= k; i++) c = (c * (n - k + i)) / i
+    return clean(Math.round(c))
+  })
+  def('MROUND', 2, 2, (a) => {
+    const x = num(a[0])
+    const m = num(a[1])
+    if (m === 0) return 0
+    if (x !== 0 && x < 0 !== m < 0) raise('#NUM!')
+    return clean(Math.round(x / m) * m)
+  })
+  def('EVEN', 1, 1, (a) => {
+    const x = num(a[0])
+    const r = Math.ceil(Math.abs(x) / 2) * 2
+    return x < 0 ? -r : r
+  })
+  def('ODD', 1, 1, (a) => {
+    const x = num(a[0])
+    let r = Math.ceil(Math.abs(x))
+    if (r % 2 === 0) r += 1
+    return x < 0 ? -r : r
+  })
+  def('SUMSQ', 1, INF, (a) => sum(numbers(a).map((x) => x * x)))
+  def('ISEVEN', 1, 1, (a) => Math.trunc(num(a[0])) % 2 === 0)
+  def('ISODD', 1, 1, (a) => Math.abs(Math.trunc(num(a[0])) % 2) === 1)
+
+  // --- more statistics
+  const mode: FnImpl = (a) => {
+    const xs = numbers(a)
+    const count = new Map<number, number>()
+    let most = 1
+    for (const x of xs) {
+      const n = (count.get(x) ?? 0) + 1
+      count.set(x, n)
+      if (n > most) most = n
+    }
+    // The first value, in the order given, among those that occur most often.
+    return most < 2 ? raise('#N/A') : xs.find((x) => count.get(x) === most)!
+  }
+  def('MODE', 1, INF, mode)
+  def('MODE.SNGL', 1, INF, mode)
+  const rank: FnImpl = (a) => {
+    const x = num(a[0])
+    const xs = numbers([a[1]!])
+    const ascending = num(a[2], 0) !== 0
+    if (!xs.includes(x)) raise('#N/A')
+    return xs.filter((v) => (ascending ? v < x : v > x)).length + 1
+  }
+  def('RANK', 2, 3, rank)
+  def('RANK.EQ', 2, 3, rank)
+  const percentile = (xs: number[], k: number): number => {
+    if (xs.length === 0 || k < 0 || k > 1) raise('#NUM!')
+    xs.sort((p, q) => p - q)
+    const pos = k * (xs.length - 1)
+    const lo = Math.floor(pos)
+    const hi = Math.min(lo + 1, xs.length - 1)
+    return clean(xs[lo]! + (pos - lo) * (xs[hi]! - xs[lo]!))
+  }
+  const percentileFn: FnImpl = (a) => percentile(numbers([a[0]!]), num(a[1]))
+  def('PERCENTILE', 2, 2, percentileFn)
+  def('PERCENTILE.INC', 2, 2, percentileFn)
+  const quartile: FnImpl = (a) => {
+    const q = Math.trunc(num(a[1]))
+    if (q < 0 || q > 4) raise('#NUM!')
+    return percentile(numbers([a[0]!]), q / 4)
+  }
+  def('QUARTILE', 2, 2, quartile)
+  def('QUARTILE.INC', 2, 2, quartile)
+  def('AVEDEV', 1, INF, (a) => {
+    const xs = numbers(a)
+    if (!xs.length) raise('#NUM!')
+    const mean = sum(xs) / xs.length
+    return clean(sum(xs.map((x) => Math.abs(x - mean))) / xs.length)
+  })
+  def('GEOMEAN', 1, INF, (a) => {
+    const xs = numbers(a)
+    if (!xs.length || xs.some((x) => x <= 0)) raise('#NUM!')
+    return clean(Math.exp(sum(xs.map((x) => Math.log(x))) / xs.length))
+  })
+
+  // --- more text
+  def('CHAR', 1, 1, (a) => {
+    const n = Math.trunc(num(a[0]))
+    return n < 1 || n > 255 ? raise('#VALUE!') : String.fromCharCode(n)
+  })
+  def('CODE', 1, 1, (a) => {
+    const s = text(a[0])
+    return s === '' ? raise('#VALUE!') : s.charCodeAt(0)
+  })
+  def('UNICHAR', 1, 1, (a) => {
+    const n = Math.trunc(num(a[0]))
+    return n < 1 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? raise('#VALUE!') : String.fromCodePoint(n)
+  })
+  def('UNICODE', 1, 1, (a) => {
+    const s = text(a[0])
+    return s === '' ? raise('#VALUE!') : s.codePointAt(0)!
+  })
+  // eslint-disable-next-line no-control-regex
+  def('CLEAN', 1, 1, (a) => text(a[0]).replace(/[\x00-\x1f]/g, ''))
+  def('JOIN', 2, INF, (a) => {
+    const parts: string[] = []
+    for (const v of a.slice(1)) {
+      if (v instanceof Matrix) for (const row of v.toArray()) for (const x of row) parts.push(toText(x))
+      else parts.push(toText(v))
+    }
+    return parts.join(text(a[0]))
+  })
+  def('SPLIT', 2, 4, (a) => {
+    const s = text(a[0])
+    const delimiter = text(a[1])
+    if (delimiter === '') raise('#VALUE!')
+    let parts: string[]
+    if (bool(a[2], true)) {
+      // Every character of the delimiter separates on its own.
+      parts = ['']
+      for (const ch of s) {
+        if (delimiter.includes(ch)) parts.push('')
+        else parts[parts.length - 1] += ch
+      }
+    } else parts = s.split(delimiter)
+    if (bool(a[3], true)) parts = parts.filter((p) => p !== '')
+    if (parts.length === 0) raise('#VALUE!')
+    return Matrix.of([parts.map((p) => parseNumber(p) ?? p)])
+  })
+
+  // --- more dates
+  const dayOf = (v: Value | undefined) => Math.floor(dateSerial(v))
+  const weekdayOf = (day: number, ctx: EvalContext) => serialToParts(day, ctx.date1904).weekday
+  const jan1Of = (day: number, ctx: EvalContext) => partsToSerial(serialToParts(day, ctx.date1904).year, 1, 1, 0, 0, 0, ctx.date1904)
+  def('WEEKNUM', 1, 2, (a, ctx) => {
+    const day = dayOf(a[0])
+    const type = num(a[1], 1)
+    if (type !== 1 && type !== 2) raise('#NUM!')
+    const jan1 = jan1Of(day, ctx)
+    const wd = weekdayOf(jan1, ctx)
+    return Math.floor((day - jan1 + (type === 2 ? (wd + 6) % 7 : wd)) / 7) + 1
+  })
+  def('ISOWEEKNUM', 1, 1, (a, ctx) => {
+    const day = dayOf(a[0])
+    // The ISO week of a date is the week of its Thursday.
+    const thursday = day - ((weekdayOf(day, ctx) + 6) % 7) + 3
+    if (thursday < 0) raise('#NUM!')
+    return Math.floor((thursday - jan1Of(thursday, ctx)) / 7) + 1
+  })
+  const daysOff = (v: Value | undefined): Set<number> => {
+    const out = new Set<number>()
+    if (v !== undefined && v !== null) for (const x of numbers([v])) out.add(Math.floor(x))
+    return out
+  }
+  const isWorkday = (day: number, off: Set<number>, ctx: EvalContext) => {
+    const wd = weekdayOf(day, ctx)
+    return wd !== 0 && wd !== 6 && !off.has(day)
+  }
+  def('NETWORKDAYS', 2, 3, (a, ctx) => {
+    const start = dayOf(a[0])
+    const end = dayOf(a[1])
+    const off = daysOff(a[2])
+    let n = 0
+    for (let d = Math.min(start, end); d <= Math.max(start, end); d++) if (isWorkday(d, off, ctx)) n++
+    return start <= end ? n : -n
+  })
+  def('WORKDAY', 2, 3, (a, ctx) => {
+    let day = dayOf(a[0])
+    let left = Math.trunc(num(a[1]))
+    const off = daysOff(a[2])
+    if (Math.abs(left) > 1_000_000) raise('#NUM!')
+    const step = left < 0 ? -1 : 1
+    while (left !== 0) {
+      day += step
+      if (day < 0 || day > MAX_DATE_SERIAL) raise('#NUM!')
+      if (isWorkday(day, off, ctx)) left -= step
+    }
+    return day
+  })
+
+  // --- loans and investments
+  const due = (v: Value | undefined) => (num(v, 0) !== 0 ? 1 : 0)
+  def('PMT', 3, 5, (a) => {
+    const rate = num(a[0])
+    const nper = num(a[1])
+    const pv = num(a[2])
+    const fv = num(a[3], 0)
+    if (nper === 0) raise('#NUM!')
+    if (rate === 0) return clean(-(pv + fv) / nper)
+    const f = Math.pow(1 + rate, nper)
+    return clean((-rate * (pv * f + fv)) / ((f - 1) * (1 + rate * due(a[4]))))
+  })
+  def('FV', 3, 5, (a) => {
+    const rate = num(a[0])
+    const nper = num(a[1])
+    const pmt = num(a[2])
+    const pv = num(a[3], 0)
+    if (rate === 0) return clean(-(pv + pmt * nper))
+    const f = Math.pow(1 + rate, nper)
+    return clean(-(pv * f + (pmt * (1 + rate * due(a[4])) * (f - 1)) / rate))
+  })
+  def('PV', 3, 5, (a) => {
+    const rate = num(a[0])
+    const nper = num(a[1])
+    const pmt = num(a[2])
+    const fv = num(a[3], 0)
+    if (rate === 0) return clean(-(fv + pmt * nper))
+    const f = Math.pow(1 + rate, nper)
+    return clean(-(fv + (pmt * (1 + rate * due(a[4])) * (f - 1)) / rate) / f)
+  })
+  def('NPV', 2, INF, (a) => {
+    const rate = num(a[0])
+    if (rate === -1) raise('#DIV/0!')
+    let total = 0
+    numbers(a.slice(1)).forEach((v, i) => (total += v / Math.pow(1 + rate, i + 1)))
+    return clean(total)
+  })
+
   return reg
 }
