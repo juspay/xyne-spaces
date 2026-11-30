@@ -28,7 +28,7 @@ import { X_CREDITS_RETRY_MS, XStreamLineParser, xReconnectDelayMs, type XStreamF
 import { parseXCredentials } from './tokenService';
 import type { XAppCredentials, XInboundItem } from './types';
 import { xAdapter } from './index';
-import { xItemTime, xPollPartOf, type XPollPart } from './poller';
+import { xItemTime } from './poller';
 import { xchatService } from './xchat';
 import { xGapRepairer, type XEnqueue, type XEnqueueResult, type XGap } from './gapRepair';
 
@@ -65,13 +65,7 @@ export interface XStreamDeps {
   openStream(bearer: string, signal: AbortSignal): Promise<Response>;
   ingest(sourceId: string, item: XInboundItem): Promise<void>;
   /** Repairs `gap` for these accounts; `isStopped` ends a waiting retry once the stream stopped. */
-  onGap(
-    sourceIds: string[],
-    gap: XGap,
-    enqueue: XEnqueue,
-    isStopped: () => boolean,
-    parts?: readonly XPollPart[],
-  ): Promise<void>;
+  onGap(sourceIds: string[], gap: XGap, enqueue: XEnqueue, isStopped: () => boolean): Promise<void>;
   /** The stream was healthy up to `healthyAt`: save the account's cursor (never past a pending gap). */
   saveCursor(sourceId: string, healthyAt: Date): Promise<void>;
   now(): number;
@@ -188,8 +182,7 @@ export class XAppStream {
       if (!this.streamOpen || this.lastHealthyAt === undefined) return;
       const healthyAt = new Date(this.lastHealthyAt);
       // Through the account's queue: saved only once everything received before it was ingested,
-      // so a crash with messages still queued leaves the cursor before them. A message that
-      // failed opened a gap by then (ingestOne), which holds the cursor until it is repaired.
+      // so a crash with messages still queued leaves the cursor before them.
       for (const sourceId of this.group.accounts.values()) {
         this.afterQueued(sourceId, async () => {
           if (this.stopped) return; // another worker owns the account now
@@ -323,9 +316,9 @@ export class XAppStream {
     this.repairGap(sourceIds, { since: undefined, until: new Date(this.deps.now()) });
   }
 
-  private repairGap(sourceIds: string[], gap: XGap, parts?: readonly XPollPart[]): void {
+  private repairGap(sourceIds: string[], gap: XGap): void {
     void this.deps
-      .onGap(sourceIds, gap, (sourceId, item) => this.enqueue(sourceId, item, 'gap-repair'), () => this.stopped, parts)
+      .onGap(sourceIds, gap, (sourceId, item) => this.enqueue(sourceId, item, 'gap-repair'), () => this.stopped)
       .catch((error) => logger.error(`${TAG} Gap repair failed`, { appKey: this.group.appKey, error: String(error) }));
   }
 
@@ -336,14 +329,14 @@ export class XAppStream {
     return this.deps.ingest(sourceId, item).then(
       (): XEnqueueResult => 'ingested',
       (error: unknown): XEnqueueResult => {
-        logger.error(`${TAG} Ingest failed`, { sourceId, origin, error: String(error) });
-        // A streamed message would otherwise be lost once the cursor moves on: repair a gap around
-        // it, which retries it (polling) and holds the cursor until then. A gap-repair item that
-        // fails is retried by its own repair.
-        if (origin !== 'gap-repair') {
-          const at = new Date(xItemTime(item) || this.deps.now());
-          this.repairGap([sourceId], { since: at, until: at }, [xPollPartOf(item)]);
-        }
+        // Our own failure (X's are handled inside ingest), so not retried: a manual fetch covering
+        // `messageAt` reads it again.
+        logger.error(`${TAG} x_ingest_failed`, {
+          sourceId,
+          origin,
+          messageAt: new Date(xItemTime(item) || this.deps.now()).toISOString(),
+          error: String(error),
+        });
         return 'failed';
       },
     );
@@ -455,8 +448,8 @@ export const xStreamDeps: XStreamDeps = {
     fetch(`${X_API_BASE}/2/activity/stream`, { headers: { authorization: `Bearer ${bearer}` }, signal }),
   ingest: ingestXItem,
   // The stream cannot replay on self-serve, so every (re)connect polls what may have been missed.
-  onGap: async (sourceIds, gap, enqueue, isStopped, parts) => {
-    for (const sourceId of sourceIds) xGapRepairer.repair(sourceId, gap, enqueue, isStopped, parts);
+  onGap: async (sourceIds, gap, enqueue, isStopped) => {
+    for (const sourceId of sourceIds) xGapRepairer.repair(sourceId, gap, enqueue, isStopped);
   },
   saveCursor,
   now: () => Date.now(),

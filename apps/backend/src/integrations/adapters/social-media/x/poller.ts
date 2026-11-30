@@ -39,6 +39,8 @@ export interface XPollResult {
   items: XInboundItem[];
   /** False when a cap stopped a run before it reached the window start, or a part failed. */
   complete: boolean;
+  /** A cap stopped a part: reading again would stop there too. */
+  capped?: boolean;
   /** Parts that errored: worth retrying (only these), unlike a cap. */
   failedParts?: XPollPart[];
   /** Why parts failed: the error that says most about when to retry (see retryRelevantError). */
@@ -62,13 +64,6 @@ export function xItemTime(item: XInboundItem): number {
  */
 export const sortOldestFirst = (items: XInboundItem[]): XInboundItem[] =>
   [...items].sort((a, b) => xItemTime(a) - xItemTime(b));
-
-/** The poll part that reads this kind of item, so a failed ingest retries only that part. */
-export function xPollPartOf(item: XInboundItem): XPollPart {
-  if (item.kind === 'post') return 'mentions';
-  // Polled XChat messages arrive decrypted, as DMs marked 'xchat'; streamed ones as kind 'xchat'.
-  return item.kind === 'dm' && item.channel !== 'xchat' ? 'dms' : 'chats';
-}
 
 /** Of several part errors: out of credits first, then the longest wait X asked for, else the first. */
 function retryRelevantError(failures: unknown[]): unknown {
@@ -96,33 +91,41 @@ export class XPoller {
    * Reads `parts` (default: all three) for the window. Each part keeps what it fetched even if
    * another fails (e.g. the DM endpoint's 15-per-15-min limit returns 429); failed parts are
    * reported so a retry can re-run just those. Throws only when every requested part failed.
+   * `chatsRead`: see chats().
    */
-  async poll(source: ExternalSource, window: XPollWindow, parts: readonly XPollPart[] = X_POLL_PARTS): Promise<XPollResult> {
+  async poll(
+    source: ExternalSource,
+    window: XPollWindow,
+    parts: readonly XPollPart[] = X_POLL_PARTS,
+    chatsRead: Set<string> = new Set(),
+  ): Promise<XPollResult> {
     const creds = parseXCredentials(source.credentials);
     const read = (part: XPollPart) =>
       part === 'mentions'
         ? this.mentions(source, creds.xUserId, window)
         : part === 'dms'
           ? this.dms(source, creds.xUserId, window)
-          : this.chats(source, creds.xUserId, window);
+          : this.chats(source, creds.xUserId, window, chatsRead);
     const settled = await Promise.allSettled(parts.map(read));
     const done: XPollResult[] = [];
     const failedParts: XPollPart[] = [];
     const failures: unknown[] = [];
     settled.forEach((outcome, i) => {
-      if (outcome.status === 'fulfilled') {
-        done.push(outcome.value);
-        return;
-      }
+      if (outcome.status === 'fulfilled') done.push(outcome.value);
+      // A part can also fail midway (chats) and keep what it read.
+      const error: unknown = outcome.status === 'rejected' ? outcome.reason : outcome.value.error;
+      if (outcome.status === 'fulfilled' && error === undefined) return;
       failedParts.push(parts[i]);
-      failures.push(outcome.reason);
-      logger.warn(`${TAG} Poll part failed`, { sourceId: source.id, part: parts[i], error: String(outcome.reason) });
+      failures.push(error);
+      logger.warn(`${TAG} Poll part failed`, { sourceId: source.id, part: parts[i], error: String(error) });
     });
     // Nothing worked at all: surface it rather than report an empty, "successful" sync.
-    if (done.length === 0) throw retryRelevantError(failures);
+    if (failedParts.length === parts.length && done.every((p) => p.items.length === 0)) throw retryRelevantError(failures);
+    const capped = done.some((p) => p.capped);
     const result: XPollResult = {
       items: sortOldestFirst(done.flatMap((p) => p.items)),
-      complete: failedParts.length === 0 && done.every((p) => p.complete),
+      complete: failedParts.length === 0 && !capped,
+      capped,
       failedParts,
       ...(failures.length > 0 && { error: retryRelevantError(failures) }),
     };
@@ -158,7 +161,7 @@ export class XPoller {
       users,
       xUserId,
     );
-    return { items, complete: !token };
+    return { items, complete: !token, capped: !!token };
   }
 
   /** Legacy DMs: newest first with no time filter, so page until past the window start. */
@@ -174,15 +177,24 @@ export class XPoller {
       token = res.meta.next_token;
       if (!token || (oldest && new Date(oldest) < window.start)) return { items, complete: true };
     }
-    return { items, complete: false };
+    return { items, complete: false, capped: true };
   }
 
   /**
    * XChat: conversations, then each conversation's newest events. Event timestamps and senders are
    * not encrypted, so only new customer messages (plus the key changes) are decrypted. Skipped
    * when XChat is not enabled for the source — the stream still records those as placeholders.
+   *
+   * X's chat rate limit is per app and undocumented, so a run may be cut off midway: what it read is
+   * kept, and conversations that are done are added to `chatsRead`. A retry of the same window with
+   * the same set skips them, so it gets further each time.
    */
-  private async chats(source: ExternalSource, xUserId: string, window: XPollWindow): Promise<XPollResult> {
+  private async chats(
+    source: ExternalSource,
+    xUserId: string,
+    window: XPollWindow,
+    chatsRead: Set<string>,
+  ): Promise<XPollResult> {
     const account = xchatAccountFor(source, this.tokens);
     if (!account) return { items: [], complete: true };
 
@@ -195,41 +207,49 @@ export class XPoller {
     let truncated = false;
     for (const conversation of conversations.data ?? []) {
       if (conversation.type !== 'direct') continue;
-      const { events, keyEvents, covered } = await this.chatEvents(source, conversation.id, window);
-      if (!covered) truncated = true;
-      const fresh = events.filter(
-        (e) => e.encoded_event && e.sender_id !== xUserId && e.created_at && inWindow(new Date(e.created_at), window),
-      );
-      // Conversations come most recently active first. One whose newest event is before the window
-      // is quiet; one with only newer events (a late retry reads a past window) says nothing about
-      // the conversations after it.
-      const newest = events[0]?.created_at;
-      if (!newest || new Date(newest) < window.start) {
-        if (++quiet >= X_POLL_LIMITS.chatQuietStop) {
-          reachedEnd = true;
-          break;
-        }
+      if (chatsRead.has(conversation.id)) {
+        quiet = 0; // it was active when it was read
         continue;
       }
-      quiet = 0;
-      if (fresh.length === 0) continue;
-      const { messages } = await this.xchat.decrypt(account, [
-        ...keyEvents,
-        ...fresh.map((e) => e.encoded_event as string),
-      ]);
-      items.push(
-        ...messages.map((m) => ({
-          kind: 'dm' as const,
-          id: m.id,
-          conversationId: m.conversationId,
-          senderId: m.senderId,
-          text: m.text,
-          createdAt: m.createdAt,
-          channel: 'xchat' as const,
-        })),
-      );
+      try {
+        const { events, keyEvents, covered } = await this.chatEvents(source, conversation.id, window);
+        const fresh = events.filter(
+          (e) => e.encoded_event && e.sender_id !== xUserId && e.created_at && inWindow(new Date(e.created_at), window),
+        );
+        // Conversations come most recently active first. One whose newest event is before the window
+        // is quiet; one with only newer events (a late retry reads a past window) says nothing about
+        // the conversations after it.
+        const newest = events[0]?.created_at;
+        if (!newest || new Date(newest) < window.start) {
+          if (++quiet >= X_POLL_LIMITS.chatQuietStop) {
+            reachedEnd = true;
+            break;
+          }
+          continue;
+        }
+        quiet = 0;
+        const { messages } = fresh.length
+          ? await this.xchat.decrypt(account, [...keyEvents, ...fresh.map((e) => e.encoded_event as string)])
+          : { messages: [] };
+        if (!covered) truncated = true;
+        chatsRead.add(conversation.id);
+        items.push(
+          ...messages.map((m) => ({
+            kind: 'dm' as const,
+            id: m.id,
+            conversationId: m.conversationId,
+            senderId: m.senderId,
+            text: m.text,
+            createdAt: m.createdAt,
+            channel: 'xchat' as const,
+          })),
+        );
+      } catch (error) {
+        return { items, complete: false, capped: truncated, error };
+      }
     }
-    return { items, complete: reachedEnd && !truncated };
+    const complete = reachedEnd && !truncated;
+    return { items, complete, capped: !complete };
   }
 
   /** A conversation's events, newest first, back to the window start (or the page cap: not covered). */

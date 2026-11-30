@@ -5,9 +5,9 @@
  * it reports the stretch it was down (a "gap"). Each account has a queue of gaps, polled one at a
  * time and at least 2 minutes apart: a poll reads X for exactly that stretch and hands what it
  * finds to the account's ingest queue, so writes stay one at a time (a message both streamed and
- * polled is skipped the second time). A task that fails (a poll part errored, or a message failed
- * to ingest) retries only those parts, with growing delays, until it succeeds or the gap is a day
- * old. The stream also opens a one-message gap when a streamed message fails to ingest.
+ * polled is skipped the second time). A gap is polled at the earliest 15 s after it ended, so X's
+ * read API has caught up. Poll parts that errored are read again with growing delays until the gap
+ * is a day old. A message that fails to ingest is logged, not retried (see streamWorker ingestOne).
  *
  * Bookkeeping, nothing more:
  * - the gaps still unrepaired per account, so the stream never saves the cursor past one
@@ -20,7 +20,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { isXCreditsDepleted, XApiError } from './client';
 import { xPollWindow } from './flow';
-import { X_POLL_PARTS, xPollPartOf, xPoller, type XPollPart } from './poller';
+import { X_POLL_PARTS, xPoller, type XPollPart } from './poller';
 import { redisRepairFlag, type XRepairFlag } from './repairFlag';
 import type { XInboundItem } from './types';
 
@@ -44,7 +44,10 @@ export type XEnqueue = (sourceId: string, item: XInboundItem) => Promise<XEnqueu
  * between an account's polls, so many gaps cannot use up X's limits (DMs: 15 reads / 15 min).
  */
 export const GAP_START_MARGIN_MS = 2 * 60_000;
-/** Read this much after it: clock differences and connection setup, seconds at most. */
+/**
+ * Read this much after it (clock differences and connection setup, seconds at most), and do not
+ * poll before then: X's read API may list a message a little after the stream had it.
+ */
 export const GAP_END_MARGIN_MS = 15_000;
 
 const RETRY_DELAYS_MS = [2, 5, 15, 60].map((m) => m * 60_000);
@@ -53,19 +56,21 @@ const MAX_RETRY_DELAY_MS = 60 * 60_000;
 /** A gap still failing a day later is given up (logged with its span for a manual fetch). */
 const GIVE_UP_AFTER_MS = 24 * 60 * 60_000;
 
+/** What is left to do for a gap. */
+export interface XRepairWork {
+  readonly gap: XGap;
+  /** Still to be read from X. */
+  parts: readonly XPollPart[];
+  /** XChat conversations already read for this gap: a retry continues after them (see XPoller.chats). */
+  readonly chatsRead: Set<string>;
+}
+
 /** One attempt at a gap: done, nothing left to do, or retry these parts. */
-export type XRepairOutcome = 'repaired' | 'abandoned' | { retry: XPollPart[]; error: unknown };
-export type XRepairAttempt = (
-  sourceId: string,
-  gap: XGap,
-  enqueue: XEnqueue,
-  parts: readonly XPollPart[],
-) => Promise<XRepairOutcome>;
+export type XRepairOutcome = 'repaired' | 'abandoned' | { retry: readonly XPollPart[]; error: unknown };
+export type XRepairAttempt = (sourceId: string, work: XRepairWork, enqueue: XEnqueue) => Promise<XRepairOutcome>;
 
 /** One gap to repair. */
-interface RepairTask {
-  readonly gap: XGap;
-  parts: readonly XPollPart[];
+interface RepairTask extends XRepairWork {
   attempt: number;
   readonly enqueue: XEnqueue;
   /** The stream that owns the ingest queue stopped: its successor catches up from the cursor. */
@@ -114,19 +119,32 @@ export class XGapRepairer {
     gap: XGap,
     enqueue: XEnqueue,
     isStopped: () => boolean = () => false,
-    parts: readonly XPollPart[] = X_POLL_PARTS,
   ): void {
     const account = this.accounts.get(sourceId) ?? { queue: [], open: new Set<RepairTask>(), running: false };
     this.accounts.set(sourceId, account);
-    this.add(sourceId, account, { gap: { ...gap }, parts, attempt: 1, enqueue, isStopped });
+    this.add(sourceId, account, {
+      gap: { ...gap },
+      parts: X_POLL_PARTS,
+      chatsRead: new Set(),
+      attempt: 1,
+      enqueue,
+      isStopped,
+    });
   }
 
   private add(sourceId: string, account: AccountRepairs, task: RepairTask): void {
     const queued = account.queue.find((q) => !q.isStopped() && canJoin(q, task));
     if (queued) {
       // E.g. a flapping stream: its gaps are back to back, so they become one.
-      if (queued.gap.since && task.gap.since && task.gap.since < queued.gap.since) queued.gap.since = task.gap.since;
-      if (task.gap.until > queued.gap.until) queued.gap.until = task.gap.until;
+      const { gap } = queued;
+      if (gap.since && task.gap.since && task.gap.since < gap.since) {
+        gap.since = task.gap.since;
+        queued.chatsRead.clear();
+      }
+      if (task.gap.until > gap.until) {
+        gap.until = task.gap.until;
+        queued.chatsRead.clear(); // read for the shorter window only
+      }
       account.open.delete(task);
     } else {
       account.queue.push(task);
@@ -139,6 +157,8 @@ export class XGapRepairer {
   private async run(sourceId: string, account: AccountRepairs): Promise<void> {
     account.running = true;
     for (let task = account.queue.shift(); task; task = account.queue.shift()) {
+      const tooEarly = task.gap.until.getTime() + GAP_END_MARGIN_MS - this.now();
+      if (tooEarly > 0) await this.sleep(tooEarly);
       if (task.isStopped()) {
         account.open.delete(task);
         continue;
@@ -200,14 +220,14 @@ export class XGapRepairer {
   }
 
   /** One attempt, with the manual-fetch flag set. An unexpected throw (e.g. the database) is retried. */
-  private async poll(sourceId: string, { gap, enqueue, parts }: RepairTask): Promise<XRepairOutcome> {
+  private async poll(sourceId: string, task: RepairTask): Promise<XRepairOutcome> {
     await this.flag
       .set(sourceId)
       .catch((error: unknown) => logger.warn(`${TAG} Could not set repair flag`, { sourceId, error: String(error) }));
     try {
-      return await this.attempt(sourceId, gap, enqueue, parts);
+      return await this.attempt(sourceId, task, task.enqueue);
     } catch (error) {
-      return { retry: [...parts], error };
+      return { retry: task.parts, error };
     } finally {
       await this.flag
         .clear(sourceId)
@@ -220,14 +240,12 @@ export class XGapRepairer {
  * One attempt at a gap: polls `parts` for the gap's own span plus the margins (after `until` the
  * live stream is reading, so even a late attempt reads only what was missed; a catch-up starts at
  * the source's cursor, at most 7 days back) and queues what it finds. Parts that failed come back
- * for a retry, and so does the part of a message that failed to ingest (e.g. a database blip); what
- * was already stored is skipped on the retry. A message that keeps failing is given up with the gap.
+ * for a retry.
  */
 export async function repairSourceGap(
   sourceId: string,
-  gap: XGap,
+  { gap, parts, chatsRead }: XRepairWork,
   enqueue: XEnqueue,
-  parts: readonly XPollPart[] = X_POLL_PARTS,
 ): Promise<XRepairOutcome> {
   const source = (await db.externalSource.findUnique({ where: { id: sourceId } })) as ExternalSource | null;
   if (!source?.isActive) return 'abandoned';
@@ -236,16 +254,12 @@ export async function repairSourceGap(
     start: gap.since ? new Date(gap.since.getTime() - GAP_START_MARGIN_MS) : xPollWindow(source, undefined).start,
     end: new Date(gap.until.getTime() + GAP_END_MARGIN_MS),
   };
-  let polled;
-  try {
-    polled = await xPoller.poll(source, window, parts);
-  } catch (error) {
-    return { retry: [...parts], error }; // every requested part failed
-  }
+  const polled = await xPoller.poll(source, window, parts, chatsRead); // throws if every part failed: all are retried
   const results = await Promise.all(polled.items.map((item) => enqueue(sourceId, item)));
   // The stream that owns the queue stopped (e.g. lost its lease): its successor catches up.
   if (results.includes('stopped')) return 'abandoned';
 
+  const failedParts = polled.failedParts ?? [];
   logger.info(`${TAG} Gap polled`, {
     sourceId,
     since: gap.since?.toISOString() ?? 'cursor',
@@ -253,26 +267,18 @@ export async function repairSourceGap(
     parts,
     polled: polled.items.length,
     failedToIngest: results.filter((r) => r === 'failed').length,
-    failedParts: polled.failedParts,
+    failedParts,
   });
-  const failedIngest = polled.items.filter((_, i) => results[i] === 'failed').map(xPollPartOf);
-  const retry = [...new Set([...(polled.failedParts ?? []), ...failedIngest])];
-  if (retry.length) {
-    return {
-      retry,
-      error: polled.error ?? new Error(polled.failedParts?.length ? 'Part of the gap poll failed' : 'A message failed to ingest'),
-    };
-  }
-  if (!polled.complete) {
+  if (polled.capped) {
     // A per-run cap was hit (very busy account, or a long catch-up). Retrying would hit it again,
-    // so the gap counts as done: alert on this, the span's oldest messages may be missing.
+    // so that part counts as done: alert on this, the span's oldest messages may be missing.
     logger.error(`${TAG} x_gap_not_fully_read`, {
       sourceId,
       start: window.start.toISOString(),
       end: window.end.toISOString(),
     });
   }
-  return 'repaired';
+  return failedParts.length ? { retry: failedParts, error: polled.error } : 'repaired';
 }
 
 export const xGapRepairer = new XGapRepairer(repairSourceGap);
