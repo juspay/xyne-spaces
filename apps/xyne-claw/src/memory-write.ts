@@ -12,8 +12,10 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { bankIdForAgent, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, USER_MEMORY_SUBSYSTEMS } from "xyne-claw-shared";
+import { getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, USER_MEMORY_SUBSYSTEMS } from "xyne-claw-shared";
+import type { MemoryScope } from "xyne-claw-shared";
 import { HINDSIGHT } from "./config.js";
+import { runMemoryBankId } from "./memory-bank.js";
 
 import { createLogger } from "./logger.js";
 const log = createLogger("memory-write");
@@ -24,6 +26,7 @@ export function buildMemoryWriteTool(
   agentSlug: string,
   userId: string,
   sessionId: string,
+  memoryScope?: MemoryScope,
 ): ToolDefinition {
   return {
     name: "memory-write",
@@ -82,14 +85,14 @@ export function buildMemoryWriteTool(
 
       try {
         const provider = getMemoryProvider();
-        const bankId = bankIdForAgent(agentSlug);
+        const bankId = runMemoryBankId(memoryScope, agentSlug, userId);
         const out = await provider.retain(bankId, [{
           content: text.slice(0, MAX_TEXT),
           // Same tag shape as the curator's approved memories (memory.ts /
           // digital-twin.ts) so recall + the gate treat it identically; +origin.
           tags: [`user:${userId}`, `subsystem:${subsystem}`, "scope:user", "origin:agent"],
           timestamp: new Date().toISOString(),
-          // REQUIRED on the shared twin bank so observations never mix users.
+          // Observations stay scoped to this user, like the curator's writes.
           observationScopes: [[`user:${userId}`]],
         }]);
         const id = out?.[0]?.id;

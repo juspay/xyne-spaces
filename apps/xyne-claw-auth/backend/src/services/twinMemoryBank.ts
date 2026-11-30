@@ -2,14 +2,15 @@
  * The Digital Twin's Hindsight bank: ensure it exists, tag + retain a fact into
  * it, and list one user's facts back out.
  *
- * The bank (DIGITAL_TWIN_BANK_ID) is separate from the default 'assistant'
- * agent's bank — Twin user memories live in their own namespace, segregated
- * per-user via the `user:<id>` tag. Wiping or recreating Twin data never
- * touches assistant memories and vice versa.
+ * Each user has a bank of their own (`org:<orgId>:user:<userId>`, see
+ * memoryBanks.ts), separate from every agent's bank, so wiping or recreating
+ * Twin data never touches agent memories and vice versa. Facts still carry the
+ * `user:<id>` tag, and reads re-check it as defence in depth.
  */
 
-import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
 import type { MemoryRecord } from "xyne-claw-shared";
+import { userMemoryBankId } from "./memoryBanks.js";
 
 const memory = getMemoryProvider();
 
@@ -34,13 +35,13 @@ const TWIN_RETAIN_STRATEGIES: Record<string, Record<string, unknown>> = {
   },
 };
 
-/** Ensure the twin bank exists AND has observations enabled (Hindsight's
+/** Ensure the user's twin bank exists AND has observations enabled (Hindsight's
  *  evolution/temporal tracking) plus the verbatim-import strategy registered.
  *  Cached per-pod in the provider, so calling before each retain is cheap.
  *  Best-effort — retain still works if it fails. */
-export async function ensureTwinBank(): Promise<void> {
+export async function ensureTwinBank(userId: string): Promise<void> {
   try {
-    await memory.ensureBank(DIGITAL_TWIN_BANK_ID, {
+    await memory.ensureBank(await userMemoryBankId(userId), {
       enableObservations: true,
       retainStrategies: TWIN_RETAIN_STRATEGIES,
     });
@@ -68,8 +69,7 @@ export function pickEventTimestamp(sourceRefs: unknown): string | undefined {
   return bestIso;
 }
 
-/** Observation scope confining consolidation to ONE user's facts (shared bank
- *  safety — observations never mix users). */
+/** Observation scope confining consolidation to ONE user's facts. */
 export function twinObservationScopes(userId: string): string[][] {
   return [[`user:${userId}`]];
 }
@@ -80,12 +80,11 @@ export function subsystemOfTags(tags: readonly string[] | undefined): string | u
 }
 
 /**
- * The user's memories in the twin bank. The bank is shared across all opted-in
- * users, so this is the authoritative re-filter: Hindsight over-matches tag
- * queries, so the `user:<id>` tag is re-checked client-side.
+ * The user's memories in their twin bank. Hindsight over-matches tag queries,
+ * so the `user:<id>` tag is re-checked client-side.
  */
 export async function listUserTwinMemories(userId: string, limit: number): Promise<MemoryRecord[]> {
-  const page = await memory.listMemories(DIGITAL_TWIN_BANK_ID, { tags: [`user:${userId}`], limit });
+  const page = await memory.listMemories(await userMemoryBankId(userId), { tags: [`user:${userId}`], limit });
   return page.memories.filter((m) => (m.tags ?? []).includes(`user:${userId}`));
 }
 
@@ -107,7 +106,7 @@ export async function retainTwinMemory(args: {
 }): Promise<string | null> {
   const { userId, subsystem, content, sourceRefs, pipelineEventId } = args;
   const eventTs = pickEventTimestamp(sourceRefs);
-  const out = await memory.retain(DIGITAL_TWIN_BANK_ID, [{
+  const out = await memory.retain(await userMemoryBankId(userId), [{
     content,
     tags: [
       `user:${userId}`,

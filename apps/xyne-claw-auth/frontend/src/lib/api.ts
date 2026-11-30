@@ -5956,38 +5956,6 @@ export interface MemoryBankMemory {
    *  the constellation graph, so these must survive an export/restore round
    *  trip or restored memories render unconnected. */
   entities?: string[];
-  /** Source-fact count. `> 1` on an observation means it has version history —
-   *  used to show the History affordance without probing the API per memory. */
-  proofCount?: number | null;
-}
-
-/** One prior version of an observation, newest first. */
-export interface MemoryHistoryEntry {
-  previousText: string;
-  previousTags?: string[];
-  previousMentionedAt?: string;
-  changedAt: string;
-  sourceFacts?: Array<{ id: string; text: string }>;
-}
-
-/**
- * Prior versions of one memory. Only derived observations have any; everything
- * else returns []. Fetched on demand — there is no batch endpoint, so this is
- * called when a memory is opened, not for the list.
- */
-export async function getDigitalTwinMemoryHistory(
-  userId: string,
-  hindsightMemoryId: string,
-): Promise<MemoryHistoryEntry[]> {
-  const res = await fetch(
-    `${MEMORY_BASE}/banks/digital-twin/memories/${encodeURIComponent(hindsightMemoryId)}/history` +
-      `?userTag=${encodeURIComponent(`user:${userId}`)}`,
-    { credentials: "include" },
-  );
-  if (!res.ok) throw new Error(`Failed to load history: ${res.status}`);
-  const body = (await res.json()) as { success: boolean; data: MemoryHistoryEntry[] };
-  if (!body.success) throw new Error("Failed to load history");
-  return body.data ?? [];
 }
 
 export interface MemoryBankStats {
@@ -6079,13 +6047,12 @@ const IMPORT_BATCH = 50;
 /**
  * Queue a consolidation run for your own memories.
  *
- * Consolidation is what derives observations from raw facts — and what writes
- * their version history. Hindsight schedules it after every retain, but only
- * once the bank has observations enabled, so facts stored before that stay
- * unconsolidated until something asks. This is that ask.
+ * Consolidation is what derives observations from raw facts. Hindsight
+ * schedules it after every retain, but only once the bank has observations
+ * enabled, so facts stored before that stay unconsolidated until something
+ * asks. This is that ask.
  *
- * Always scoped server-side to the caller: the twin bank is shared, and an
- * unscoped run would consolidate everyone's memories. Returns once the job is
+ * Always scoped server-side to the caller's own bank. Returns once the job is
  * QUEUED, not once it has finished; `deduplicated` means an equivalent job was
  * already pending and this one joined it.
  */

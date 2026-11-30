@@ -175,6 +175,8 @@ import { SERVER, PATHS, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from ".
 import { judgeChainContinuation } from "../chain-judge.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool } from "../memory-search.js";
+import { normalizeMemoryScope } from "../memory-bank.js";
+import type { MemoryScope } from "xyne-claw-shared";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
 import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
@@ -601,7 +603,7 @@ router.post("/run", requireClawAuthService, async (req, res: Response) => {
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryScope: rawMemoryScope,
     senderName,
     channelName,
     mode,
@@ -860,7 +862,7 @@ router.post("/run", requireClawAuthService, async (req, res: Response) => {
       compactBeforeRun,
       fastMode,
       resumedFromHandoff,
-      memoryBankId,
+      normalizeMemoryScope(rawMemoryScope),
       senderName,
       channelName,
       effectiveMode,
@@ -988,7 +990,7 @@ router.post("/run", requireClawAuthService, async (req, res: Response) => {
         // /fast acked but never applied to mention threads (2026-07-15).
         fastMode,
         resumedFromHandoff,
-        memoryBankId,
+        normalizeMemoryScope(rawMemoryScope),
         senderName,
         channelName,
         effectiveMode,
@@ -1563,7 +1565,7 @@ export async function processTask(
   compactBeforeRun?: boolean,
   fastMode?: boolean,
   resumedFromHandoff?: boolean,
-  memoryBankId?: string,
+  memoryScope?: MemoryScope,
   senderName?: string,
   channelName?: string,
   mode?: "plan" | "auto" | "daily_brief",
@@ -1714,7 +1716,7 @@ export async function processTask(
       `Session ${sessionId}: starting for user ${userId}, progressUrl=${progressUrlLabel}`,
     );
 
-    // Bank-id comparison, not raw slug (see isDigitalTwinAgent in xyne-claw-shared).
+    // Normalized slug match (see isDigitalTwinAgent in xyne-claw-shared).
     const isTwinAgent = isDigitalTwinAgent(agentSlug);
     // Digital Twin mention/approval flow: it delivers ONLY via the mandatory
     // twin_deliver tool and NEVER posts to the thread, so the plan tools + primer
@@ -2203,7 +2205,7 @@ export async function processTask(
       agentConfig?.["memoryEnabled"] === true ||
       agentConfig?.["memoryEnabled"] === "true";
     if (agentSlug && memoryEnabled && isTwinAgent) {
-      const taxonomy = await listSubsystemTaxonomy(agentSlug, `user:${userId}`).catch(() => []);
+      const taxonomy = await listSubsystemTaxonomy(agentSlug, userId, memoryScope).catch(() => []);
       if (taxonomy.length > 0) activeInjections.push(buildTaxonomyInjection(taxonomy));
 
       // Digital Twin: the always-loaded persona files (soul.md, …), so the twin
@@ -3167,13 +3169,13 @@ export async function processTask(
     }
 
     if (agentSlug && memoryEnabled) {
-      allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryBankId));
+      allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryScope));
       log("Memory enabled — injected memory-search tool");
       // Deterministic file-memory tools (read/write named files) — twin only,
       // since the file store is per-user (agentSlug + userId).
       if (isTwinAgent) {
         for (const t of buildMemoryFileTools(agentSlug, userId, sessionId)) allTools.push(t);
-        allTools.push(buildMemoryWriteTool(agentSlug, userId, sessionId));
+        allTools.push(buildMemoryWriteTool(agentSlug, userId, sessionId, memoryScope));
         log("Digital Twin — injected read/write memory-file tools + memory-write");
       }
     }

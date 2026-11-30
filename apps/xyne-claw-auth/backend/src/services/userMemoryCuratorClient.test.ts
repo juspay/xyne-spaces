@@ -45,8 +45,10 @@ vi.mock("xyne-claw-shared", async (orig) => ({
   ...(await orig<typeof import("xyne-claw-shared")>()),
   getMemoryProvider: () => h.provider,
 }));
+vi.mock("./memoryBanks.js", () => ({ userMemoryBankId: async (userId: string) => `org:org1:user:${userId}` }));
 
-import { DIGITAL_TWIN_BANK_ID } from "xyne-claw-shared";
+/** The user's own bank. */
+const USER_BANK = "org:org1:user:u1";
 const { curateAndPersistBatch } = await import("./userMemoryCuratorClient.js");
 
 const NOW = new Date("2026-03-03T03:03:03.000Z");
@@ -535,7 +537,7 @@ describe("curateAndPersistBatch: auto approval", () => {
     expect(h.provider.ensureBank).toHaveBeenCalledTimes(1);
     expect(h.provider.retain.mock.calls).toEqual([
       [
-        DIGITAL_TWIN_BANK_ID,
+        USER_BANK,
         [
           {
             content: "high",
@@ -546,7 +548,7 @@ describe("curateAndPersistBatch: auto approval", () => {
         ],
       ],
       [
-        DIGITAL_TWIN_BANK_ID,
+        USER_BANK,
         [
           {
             content: "at both thresholds",
@@ -676,7 +678,7 @@ describe("curateAndPersistBatch: existing memories", () => {
     });
     script(distillOk([]));
     await run();
-    expect(h.provider.listMemories).toHaveBeenCalledWith(DIGITAL_TWIN_BANK_ID, { tags: ["user:u1"], limit: 200 });
+    expect(h.provider.listMemories).toHaveBeenCalledWith(USER_BANK, { tags: ["user:u1"], limit: 200 });
     const existing = [
       { id: "x1", subsystem: "style", text: "Writes short replies" },
       { id: "x2", subsystem: "triage", text: "" },

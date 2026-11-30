@@ -28,6 +28,7 @@ vi.mock("xyne-claw-shared", async (importOriginal) => ({
   ...(await importOriginal<typeof import("xyne-claw-shared")>()),
   getMemoryProvider: () => ({ recall: mocks.recall }),
 }));
+vi.mock("./memoryBanks.js", () => ({ userMemoryBankId: async (userId: string) => `org:o1:user:${userId}` }));
 vi.mock("../mcp/servers/xyne-spaces-client.js", () => ({ interact: mocks.interact }));
 vi.mock("./userMemoryFetcher.js", () => ({ resolveAuthForUser: mocks.resolveAuthForUser }));
 vi.mock("./digitalTwinPipelineEvents.js", () => ({ recordGateEvent: mocks.recordGateEvent }));
@@ -39,7 +40,7 @@ vi.mock("../logger.js", () => ({
 
 import { FAIL_CLOSED, recordTwinSilence, shouldTwinRespond } from "./twinRespondGate.js";
 
-const BANK_ID = "xyne-digital-twin";
+const BANK_ID = "org:o1:user:u1";
 const TRIAGE_QUERY =
   "when the user responds versus ignores messages and @mentions — who and what they engage with vs stay silent on";
 const BROAD_QUERY =

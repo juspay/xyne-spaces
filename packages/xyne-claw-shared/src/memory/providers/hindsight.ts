@@ -20,7 +20,6 @@ import type {
   MemoryGraph,
   MemoryGraphEdge,
   MemoryGraphNode,
-  MemoryHistoryEntry,
   MemoryProvider,
   PaginatedMemories,
   ProviderCapabilities,
@@ -34,6 +33,7 @@ import type {
 } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { HindsightRequestError } from "../errors.js";
 const log = createLogger("hindsight");
 
 export interface HindsightProviderConfig {
@@ -126,6 +126,12 @@ const DEFAULT_TIMEOUT_MS = {
   reflect: timeoutMs("HINDSIGHT_REFLECT_TIMEOUT_MS", 60_000),
 };
 
+/** Releases an unread error body so the connection can be reused. The body is
+ *  never read into memory: errors carry the status code only. */
+function discardBody(res: Response): void {
+  void res.body?.cancel().catch(() => undefined);
+}
+
 export class HindsightProvider implements MemoryProvider {
   readonly name = "hindsight";
   readonly capabilities = CAPABILITIES;
@@ -207,25 +213,6 @@ export class HindsightProvider implements MemoryProvider {
     }
   }
 
-  /**
-   * Tune Hindsight's bank config for fact-quality extraction:
-   *   - enable_observations: OFF by default (the second "observation" pass
-   *     ~2x-duplicates world facts; verified experimentally 2026-07-17). Banks
-   *     that want evolution/temporal tracking (the Digital Twin) pass
-   *     opts.enableObservations=true; observation consolidation is then confined
-   *     per-user via RetainItem.observationScopes so a shared bank can't mix users.
-   *   - retain_extraction_mode="verbose": richer facts per chunk. Safe for
-   *     transcript-sized input; NEVER flip the old blob pipeline to verbose —
-   *     verbose over a small dense blob produced ZERO facts twice in testing.
-   *   - retain_mission: caller-supplied steering (see EnsureBankOpts).
-   *
-   * PERSISTENCE GOTCHA (found 2026-07-17): Hindsight materializes the bank
-   * row lazily on FIRST retain. A config PATCH before that returns 200 and
-   * persists NOTHING — which is why production banks silently ran defaults
-   * for months. So this VERIFIES via GET (overrides must contain what we
-   * set) and, when the bank is unmaterialized, fires a tiny warmup retain to
-   * force materialization, then re-applies. Best-effort — never throws.
-   */
   /** The bank config this caller wants. Also the cache key — see bankCache. */
   private desiredTuning(opts: EnsureBankOpts): Record<string, unknown> {
     const extractionMode = opts.retainExtractionMode;
@@ -251,6 +238,25 @@ export class HindsightProvider implements MemoryProvider {
     };
   }
 
+  /**
+   * Tune Hindsight's bank config for fact-quality extraction:
+   *   - enable_observations: OFF by default (the second "observation" pass
+   *     ~2x-duplicates world facts; verified experimentally 2026-07-17). Banks
+   *     that want evolution/temporal tracking (the Digital Twin) pass
+   *     opts.enableObservations=true; observation consolidation is then confined
+   *     per-user via RetainItem.observationScopes.
+   *   - retain_extraction_mode="verbose": richer facts per chunk. Safe for
+   *     transcript-sized input; NEVER flip the old blob pipeline to verbose —
+   *     verbose over a small dense blob produced ZERO facts twice in testing.
+   *   - retain_mission: caller-supplied steering (see EnsureBankOpts).
+   *
+   * PERSISTENCE GOTCHA (found 2026-07-17): Hindsight materializes the bank
+   * row lazily on FIRST retain. A config PATCH before that returns 200 and
+   * persists NOTHING — which is why production banks silently ran defaults
+   * for months. So this VERIFIES via GET (overrides must contain what we
+   * set) and, when the bank is unmaterialized, fires a tiny warmup retain to
+   * force materialization, then re-applies. Best-effort — never throws.
+   */
   private async applyBankTuning(bankId: string, opts: EnsureBankOpts = {}): Promise<void> {
     const desired = this.desiredTuning(opts);
     try {
@@ -287,7 +293,6 @@ export class HindsightProvider implements MemoryProvider {
     }
   }
 
-  /** True when every desired key is visible in the bank's stored overrides. */
   /** Resolved bank settings and the subset explicitly overridden for this bank.
    *  Lets callers verify a bank is configured the way they asked rather than
    *  assuming the tuning stuck. */
@@ -303,6 +308,7 @@ export class HindsightProvider implements MemoryProvider {
     return { config: data.config ?? {}, overrides: data.overrides ?? {} };
   }
 
+  /** True when every desired key is visible in the bank's stored overrides. */
   private async tuningPersisted(bankId: string, desired: Record<string, unknown>): Promise<boolean> {
     try {
       const res = await fetch(this.bankPath(bankId, "/config"), {
@@ -313,7 +319,7 @@ export class HindsightProvider implements MemoryProvider {
       if (!res.ok) return false;
       const data = (await res.json()) as { overrides?: Record<string, unknown> };
       const ov = data.overrides ?? {};
-      return Object.entries(desired).every(([k, v]) => JSON.stringify(ov[k]) === JSON.stringify(v));
+      return Object.entries(desired).every(([k, v]) => sortedJson(ov[k]) === sortedJson(v));
     } catch {
       return false;
     }
@@ -353,8 +359,8 @@ export class HindsightProvider implements MemoryProvider {
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.retain),
     });
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight retain ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("retain", res.status);
     }
 
     const data = (await res.json()) as HindsightRetainResponse;
@@ -392,8 +398,8 @@ export class HindsightProvider implements MemoryProvider {
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.recall),
     });
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight recall ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("recall", res.status);
     }
 
     const data = (await res.json()) as HindsightRecallResponse;
@@ -438,8 +444,8 @@ export class HindsightProvider implements MemoryProvider {
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
     });
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight list ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("list", res.status);
     }
     // Hindsight returns { items: [...], total, limit, offset } — not `memories`.
     const data = (await res.json()) as {
@@ -477,8 +483,8 @@ export class HindsightProvider implements MemoryProvider {
     });
     if (res.status === 404) return null;
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight get ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("get", res.status);
     }
     const data = (await res.json()) as HindsightListResponse["memories"] extends Array<infer U> ? U : never;
     return mapMemory(data as Record<string, unknown>);
@@ -499,7 +505,9 @@ export class HindsightProvider implements MemoryProvider {
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.delete),
     });
     if (!res.ok && res.status !== 404) {
-      const txt = await res.text().catch(() => "");
+      // Read only to recognise the refusal below; the text never leaves here.
+      const txt = res.status === 400 ? await res.text().catch(() => "") : "";
+      if (res.status !== 400) discardBody(res);
       // Observations are derived from world/experience facts and Hindsight
       // deliberately refuses direct curation. Give callers a stable marker so
       // they can return an actionable response instead of an opaque 500.
@@ -525,7 +533,7 @@ export class HindsightProvider implements MemoryProvider {
             `a build with reversible curation (PR #1976, 2026-06-10) to enable memory deletion.`,
         );
       }
-      throw new Error(`Hindsight invalidate ${res.status}: ${txt.slice(0, 200)}`);
+      throw new HindsightRequestError("invalidate", res.status);
     }
   }
 
@@ -563,8 +571,8 @@ export class HindsightProvider implements MemoryProvider {
         { method: "GET", headers: this.headers, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list) },
       );
       if (!res.ok) {
-        const txt = await res.text().catch(() => "");
-        throw new Error(`Hindsight list ${res.status} during sweepDelete: ${txt.slice(0, 200)}`);
+        discardBody(res);
+        throw new HindsightRequestError("list (sweepDelete)", res.status);
       }
       const data = (await res.json()) as { items?: Array<Record<string, unknown>> };
       const items = data.items ?? [];
@@ -606,8 +614,8 @@ export class HindsightProvider implements MemoryProvider {
     });
     if (!res.ok) {
       if (res.status === 404) return { nodes: [], edges: [] };
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight getEntityGraph ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("getEntityGraph", res.status);
     }
     const data = (await res.json()) as {
       nodes?: Array<{ data?: Record<string, unknown> }>;
@@ -645,55 +653,6 @@ export class HindsightProvider implements MemoryProvider {
   }
 
   /**
-   * Memory graph — nodes are MEMORIES, edges are Hindsight's precomputed
-   * `semantic` / `temporal` / `entity` links. Cytoscape shape ({data:{…}} wrappers)
-   * unwrapped to flat. `entities` + `color` live on node.data; `tags` + `fact_type`
-   * live on table_rows (joined by id here). `tags` are filtered SQL-side by
-   * Hindsight (all_strict), so passing `["user:<id>"]` scopes to one user reliably.
-   */
-  /**
-   * Prior versions of ONE memory, newest first.
-   *
-   * Hindsight's endpoint is `get_observation_history` despite the generic URL:
-   * it returns [] for anything whose fact_type isn't "observation", so raw
-   * world/experience facts always come back empty. There is no batch form —
-   * one call per memory id — which is why callers should only ask for memories
-   * that can actually have history.
-   */
-  async getMemoryHistory(bankId: string, memoryId: string): Promise<MemoryHistoryEntry[]> {
-    if (!this.enabled) return [];
-    const res = await fetch(
-      this.bankPath(bankId, `/memories/${encodeURIComponent(memoryId)}/history`),
-      { method: "GET", headers: this.headers, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list) },
-    );
-    // A memory with no history and a memory that vanished are both "nothing to
-    // show" as far as the UI is concerned — neither is worth an error.
-    if (res.status === 404) return [];
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight getMemoryHistory ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const body = (await res.json()) as unknown;
-    const rows = Array.isArray(body)
-      ? body
-      : ((body as { history?: unknown[] })?.history ?? []);
-    return (rows as Array<Record<string, unknown>>).map((r) => ({
-      previousText: String(r["previous_text"] ?? ""),
-      ...(Array.isArray(r["previous_tags"]) ? { previousTags: r["previous_tags"] as string[] } : {}),
-      ...(r["previous_mentioned_at"] ? { previousMentionedAt: String(r["previous_mentioned_at"]) } : {}),
-      changedAt: String(r["changed_at"] ?? ""),
-      ...(Array.isArray(r["source_facts"])
-        ? {
-            sourceFacts: (r["source_facts"] as Array<Record<string, unknown>>).map((f) => ({
-              id: String(f["id"] ?? ""),
-              text: String(f["text"] ?? ""),
-            })),
-          }
-        : {}),
-    }));
-  }
-
-  /**
    * Queue a consolidation run. Hindsight normally schedules this itself after
    * every retain (gated on the bank's enable_observations +
    * enable_auto_consolidation), so this exists for the cases that gating leaves
@@ -717,8 +676,8 @@ export class HindsightProvider implements MemoryProvider {
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.ensure),
     });
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight consolidate ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("consolidate", res.status);
     }
     const body = (await res.json()) as { operation_id?: string; deduplicated?: boolean };
     return {
@@ -727,6 +686,13 @@ export class HindsightProvider implements MemoryProvider {
     };
   }
 
+  /**
+   * Memory graph — nodes are MEMORIES, edges are Hindsight's precomputed
+   * `semantic` / `temporal` / `entity` links. Cytoscape shape ({data:{…}} wrappers)
+   * unwrapped to flat. `entities` + `color` live on node.data; `tags` + `fact_type`
+   * live on table_rows (joined by id here). `tags` are filtered SQL-side by
+   * Hindsight (all_strict), so passing `["user:<id>"]` scopes to one user reliably.
+   */
   async getMemoryGraph(bankId: string, opts?: { tags?: string[]; limit?: number }): Promise<MemoryGraph> {
     if (!this.enabled) return { nodes: [], edges: [] };
     const params = new URLSearchParams();
@@ -740,8 +706,8 @@ export class HindsightProvider implements MemoryProvider {
     });
     if (!res.ok) {
       if (res.status === 404) return { nodes: [], edges: [] };
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight getMemoryGraph ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("getMemoryGraph", res.status);
     }
     const data = (await res.json()) as {
       nodes?: Array<{ data?: Record<string, unknown> }>;
@@ -802,8 +768,8 @@ export class HindsightProvider implements MemoryProvider {
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.reflect),
     });
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Hindsight reflect ${res.status}: ${txt.slice(0, 200)}`);
+      discardBody(res);
+      throw new HindsightRequestError("reflect", res.status);
     }
     const data = (await res.json()) as HindsightReflectResponse;
     return {
@@ -844,7 +810,6 @@ function mapMemory(m: Record<string, unknown>): Memory {
     ...((m["fact_type"] ?? m["type"]) ? { factType: (m["fact_type"] ?? m["type"]) as string } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(entities.length ? { entities } : {}),
-    ...(typeof m["proof_count"] === "number" ? { proofCount: m["proof_count"] as number } : {}),
   };
 }
 
@@ -867,4 +832,14 @@ function stringValues(raw: Record<string, unknown>): Record<string, string> {
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** JSON with object keys sorted at every level. Bank config comes back from a
+ *  jsonb column, which does not keep the key order it was written with. */
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
 }

@@ -1,6 +1,6 @@
 import { test, expect, vi, beforeEach } from "vitest";
 
-// Mock only the provider; keep bankIdForAgent real (isDigitalTwinAgent needs it).
+// Mock only the provider; keep the bank-id helpers real.
 const recallMock = vi.fn();
 vi.mock("xyne-claw-shared", async (importOriginal) => ({
   ...(await importOriginal<typeof import("xyne-claw-shared")>()),
@@ -15,7 +15,7 @@ beforeEach(() => {
 async function runRecall(agentSlug: string, userId: string, query = "x") {
   const { buildMemorySearchTool } = await import("../src/memory-search.js");
   // sessionId="" → skips the fire-and-forget recall-hit POST.
-  const tool = buildMemorySearchTool(agentSlug, userId, "");
+  const tool = buildMemorySearchTool(agentSlug, userId, "", { orgId: "o1", agentId: "a1", userOrgId: "o1" });
   const res = (await tool.execute("tc", { query })) as { content: Array<{ text: string }> };
   return res.content[0]!.text;
 }

@@ -1,14 +1,7 @@
-import { bankIdForAgentOrg, getMemoryProvider, type MemoryProvider } from "xyne-claw-shared";
+import { agentIndexBankId, getMemoryProvider, type MemoryProvider } from "xyne-claw-shared";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("agent-index-bank");
-
-/**
- * Reserved slug for the per-org index. Routed through `bankIdForAgentOrg` so the
- * bank is org-scoped by construction — tags are a filter one query can forget,
- * a bank id is a boundary nothing can reach across.
- */
-const INDEX_SLUG = "agent-index";
 
 /** Keeps a typical system prompt in a single chunk; longer ones still split. */
 const CHUNK_SIZE = 6_000;
@@ -20,9 +13,12 @@ const WARMUP_TAG = "warmup-tuning";
 
 const bootstrapped = new Set<string>();
 
-export function agentIndexBankId(orgId: string): string {
-  return bankIdForAgentOrg(INDEX_SLUG, orgId);
-}
+/**
+ * One index bank per org (`org:<orgId>:index:agents`), so the index is
+ * org-scoped by construction — tags are a filter one query can forget, a bank
+ * id is a boundary nothing can reach across.
+ */
+export { agentIndexBankId };
 
 export function memory(): MemoryProvider {
   return getMemoryProvider();

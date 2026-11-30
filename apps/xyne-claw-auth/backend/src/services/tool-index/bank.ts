@@ -1,13 +1,7 @@
-import { bankIdForAgent, getMemoryProvider, type MemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider, TOOL_INDEX_BANK_ID, type MemoryProvider } from "xyne-claw-shared";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("tool-index-bank");
-
-/**
- * Reserved slug for the catalog index. Not org-scoped: see the note in
- * `types.ts` — the `tools` table has no `orgId` and is served globally today.
- */
-const INDEX_SLUG = "tool-index";
 
 /** Keeps an ordinary tool document to a single chunk, so one hit means one tool. */
 const CHUNK_SIZE = 6_000;
@@ -18,8 +12,10 @@ const WARMUP_TAG = "warmup-tuning";
 
 let bootstrapped = false;
 
+/** The catalog bank. Not org-scoped: see the note in `types.ts` — the `tools`
+ *  table has no `orgId` and is served globally today. */
 export function toolIndexBankId(): string {
-  return bankIdForAgent(INDEX_SLUG);
+  return TOOL_INDEX_BANK_ID;
 }
 
 export function memory(): MemoryProvider {

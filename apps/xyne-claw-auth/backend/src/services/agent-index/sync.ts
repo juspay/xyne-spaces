@@ -99,10 +99,10 @@ function isCurrent(stored: string[] | undefined, blob: IndexBlob): boolean {
 /**
  * Sync one agent into the index.
  *
- * Retain appends — there is no upsert — so each changed kind is swept before it
- * is rewritten, or every save would stack another copy of the prompt. Unchanged
- * kinds are left alone: most config writes touch one field and re-embedding the
- * persona for each of them is pure waste.
+ * Retain appends — there is no upsert — so each changed kind is rewritten and
+ * its old entries then retired, or every save would stack another copy of the
+ * prompt. Unchanged kinds are left alone: most config writes touch one field
+ * and re-embedding the persona for each of them is pure waste.
  */
 export async function syncAgentToIndex(agentId: string, orgId: string): Promise<SyncOutcome> {
   const row = await prisma.agent.findFirst({ where: { id: agentId, orgId }, select: AGENT_SELECT });
@@ -131,12 +131,15 @@ export async function syncAgentToIndex(agentId: string, orgId: string): Promise<
       skipped.push(blob.kind);
       continue;
     }
-    removed += await sweepKind(bankId, memories, row.slug, blob.kind);
+    // Write the new entry first, then retire the old ones (listed before the
+    // write, so the new entry is never among them). A failed write leaves the
+    // old entry in place instead of none.
     await provider.retain(
       bankId,
       [{ content: blob.content, tags: blob.tags, metadata: blob.metadata, timestamp: row.updatedAt.toISOString() }],
       { waitForIndex: true },
     );
+    removed += await sweepKind(bankId, memories, row.slug, blob.kind);
     written.push(blob.kind);
   }
 

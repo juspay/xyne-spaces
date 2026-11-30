@@ -20,8 +20,9 @@
  * Failures (LLM timeout, bad JSON, missing env) absorbed → return [].
  */
 
-import { bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
-import type { SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
+import type { MemoryScope, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
+import { runMemoryBankId } from "./memory-bank.js";
 import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
 import { chunkTranscript } from "./claude-session-parse.js";
 
@@ -66,11 +67,13 @@ interface KnownSubsystem {
   content: string;
 }
 
-async function getKnownSubsystems(agentSlug: string, bankId?: string): Promise<KnownSubsystem[]> {
+async function getKnownSubsystems(
+  t: SessionTranscriptForCurator,
+  memoryScope?: MemoryScope,
+): Promise<KnownSubsystem[]> {
   try {
     const provider = getMemoryProvider();
-    const resolvedBankId = bankId?.trim() || bankIdForAgent(agentSlug);
-    const page = await provider.listMemories(resolvedBankId, { limit: 200 });
+    const page = await provider.listMemories(runMemoryBankId(memoryScope, t.agentSlug, t.userId), { limit: 200 });
     const out: KnownSubsystem[] = [];
     const seen = new Set<string>();
     for (const m of page.memories) {
@@ -83,7 +86,7 @@ async function getKnownSubsystems(agentSlug: string, bankId?: string): Promise<K
     }
     return out;
   } catch (err) {
-    log.warn(`[curator] Failed to list known subsystems — treating bank as empty agentSlug=${agentSlug}: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[curator] Failed to list known subsystems — treating bank as empty agentSlug=${t.agentSlug}: ${err instanceof Error ? err.message : String(err)}`);
     return [];
   }
 }
@@ -581,8 +584,11 @@ async function proposeSubsystemUpdate(
  *
  * Called by claw's /internal/curator/distill endpoint.
  */
-export async function distillSession(t: SessionTranscriptForCurator, bankId?: string): Promise<SubsystemUpdate[]> {
-  const known = await getKnownSubsystems(t.agentSlug, bankId);
+export async function distillSession(
+  t: SessionTranscriptForCurator,
+  memoryScope?: MemoryScope,
+): Promise<SubsystemUpdate[]> {
+  const known = await getKnownSubsystems(t, memoryScope);
 
   const classification = await classifyTouchedSubsystems(t, known);
   if (classification.existing.length === 0 && classification.newProposals.length === 0) {
@@ -730,14 +736,14 @@ async function extractChunkNotes(
  */
 export async function distillLargeTranscript(
   t: SessionTranscriptForCurator,
-  bankId?: string,
+  memoryScope?: MemoryScope,
 ): Promise<SubsystemUpdate[]> {
   const full = t.transcript ?? `Task: ${t.task}\n\nFinal response:\n${t.result}`;
   const chunks = chunkTranscript(full, CHUNK_CHARS);
 
   // Small enough to distill directly — no map-reduce needed.
   if (chunks.length <= 1) {
-    return distillSession(t, bankId);
+    return distillSession(t, memoryScope);
   }
 
   const usedChunks = chunks.slice(0, MAX_CHUNKS);
@@ -788,5 +794,5 @@ export async function distillLargeTranscript(
     result: t.result,
     toolsUsed: t.toolsUsed,
     transcript: combined,
-  }, bankId);
+  }, memoryScope);
 }

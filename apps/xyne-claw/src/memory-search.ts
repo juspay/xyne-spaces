@@ -7,9 +7,10 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { bankIdForAgent, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
-import type { RecalledMemory } from "xyne-claw-shared";
+import { getMemoryProvider, isDigitalTwinAgent, memoryErrorStatus } from "xyne-claw-shared";
+import type { MemoryScope, RecalledMemory } from "xyne-claw-shared";
 import { HINDSIGHT, SERVER } from "./config.js";
+import { runMemoryBankId } from "./memory-bank.js";
 import { jaccard, wordSet } from "./text-similarity.js";
 
 import { createLogger } from "./logger.js";
@@ -23,15 +24,14 @@ export function buildMemorySearchTool(
   agentSlug: string,
   userId: string,
   sessionId: string,
-  memoryBankId?: string,
+  memoryScope?: MemoryScope,
 ): ToolDefinition {
   // The twin's recall is hard-gated server-side to the caller's `user:` tag and
   // the subsystem param is ignored for it (see execute below) — so only the
   // shared-agent description needs to warn that session-ingested facts carry no
   // subsystem tags (twin facts still do, via user-memory-curator's taxonomy).
-  // Keyed on the bank id (not the raw slug) so sanitization collisions like
-  // "digital--twin" can't reach the twin bank ungated — see isDigitalTwinAgent
-  // in xyne-claw-shared (memory/types.ts).
+  // A normalized slug match, so look-alikes like "digital--twin" can't skip the
+  // twin gating — see isDigitalTwinAgent in xyne-claw-shared (memory/types.ts).
   const isDigitalTwin = isDigitalTwinAgent(agentSlug);
   return {
     name: "memory-search",
@@ -134,9 +134,8 @@ export function buildMemorySearchTool(
       const tags = isDigitalTwin ? [userTag, ...(subTag ? [subTag] : [])] : [subTag || "shared"];
       try {
         const provider = getMemoryProvider();
-        const bankId = isDigitalTwin
-          ? bankIdForAgent(agentSlug)
-          : memoryBankId?.trim() || bankIdForAgent(agentSlug);
+        // The twin reads the user's own bank; other agents their shared bank.
+        const bankId = runMemoryBankId(memoryScope, agentSlug, userId);
         // Over-fetch 2x: session-ingest banks hold many near-copies of the
         // same fact (447 overlapping sessions), and the reranker happily fills
         // the top-N with them. dedupeSimilar below collapses the copies, so we
@@ -156,15 +155,10 @@ export function buildMemorySearchTool(
             ? { preferObservations: true, queryTimestamp: new Date().toISOString() }
             : {}),
         });
-        // AUTHORITATIVE privacy filter for the digital-twin bank — do NOT trust
-        // the provider's tag filter. Hindsight over-matches tag queries
-        // (incident 2026-05-25: returns ALL bank memories regardless of the tag
-        // passed). In the twin bank the `user:` tag is the ONLY thing separating
-        // users, so re-filter in JS by the requester's tag before anything
-        // reaches the model. Mirrors memory.ts:recall — every Memory-tab read
-        // already does this; the agent recall path must too. (Non-twin/shared
-        // banks hold agent knowledge, not personal data — left as provider-filtered
-        // to avoid changing their recall behaviour.)
+        // The bank is the user's own. Re-filter by the requester's tag anyway:
+        // Hindsight's tag filter over-matches, and the bank also holds entries
+        // not written for this user (e.g. the provider's warmup-tuning entry).
+        // Non-twin banks stay provider-filtered.
         const scoped = isDigitalTwin
           ? hits.filter((m) => {
               const t = m.tags ?? [];
@@ -201,10 +195,14 @@ export function buildMemorySearchTool(
           details: { count: trimmed.length },
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        log.warn(`[memory-search] recall failed agent=${agentSlug} sessionId=${sessionId}: ${msg}`);
+        // Status only: the model gets a fixed message, never backend error text.
+        const status = memoryErrorStatus(err);
+        log.warn(
+          `[memory-search] recall failed agent=${agentSlug} sessionId=${sessionId} ` +
+            `status=${status ?? "none"} error=${err instanceof Error ? err.name : typeof err}`,
+        );
         return {
-          content: [{ type: "text" as const, text: `Memory search failed: ${msg}` }],
+          content: [{ type: "text" as const, text: "Memory search failed. Continue without memory." }],
           details: { error: true },
         };
       }

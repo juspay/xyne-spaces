@@ -29,7 +29,7 @@
 import { Router, type Request, type Response } from "express";
 import type { DigitalTwinPipelineEvent, Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
-import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { requireUserAuth } from "../middleware/require-auth.js";
@@ -42,6 +42,7 @@ import {
   curateRecordsInBatches,
 } from "../services/userMemoryCuratorClient.js";
 import { ensureTwinBank, listUserTwinMemories, retainTwinMemory } from "../services/twinMemoryBank.js";
+import { userMemoryBankId } from "../services/memoryBanks.js";
 import {
   TWIN_AGENT_SLUG,
   MAX_FILE_CHARS,
@@ -261,10 +262,9 @@ digitalTwinRouter.get("/status", requireUserAuth, guarded("[digital-twin] /statu
   // Hindsight, matching what the memories tab shows. This differs from
   // approvedCandidates (which counts approved candidate ROWS and inflates:
   // Hindsight dedupes on retain, and re-backfills re-propose the same facts).
-  // MUST use the SAME wide fetch as the memories list route (memory.ts) — the
-  // twin bank is shared across users and Hindsight can't tag-filter server-side,
-  // so we over-fetch then filter in JS. A smaller limit here caps the count and
-  // makes the banner ("from N memories") DISAGREE with the tab ("N memories").
+  // MUST use the SAME wide fetch and `user:<id>` filter as the memories list
+  // route (memory.ts). A smaller limit here caps the count and makes the banner
+  // ("from N memories") DISAGREE with the tab ("N memories").
   let memoryCount = 0;
   if (user.digitalTwinEnabled) {
     try {
@@ -357,7 +357,7 @@ digitalTwinRouter.post("/enable", requireUserAuth, guarded("[digital-twin] /enab
 
   // Enable Hindsight's observation/temporal layer on the twin bank (per-user
   // scoped) so evolution ("stopped A, now on B") and temporal queries work.
-  await ensureTwinBank();
+  await ensureTwinBank(userId);
 
   // Seed the default file-memory structure (soul.md, people.md, …) so the
   // twin has a consistent, always-loaded persona from day one. Idempotent —
@@ -444,7 +444,7 @@ digitalTwinRouter.post("/backfill/resume", requireUserAuth, guarded("[digital-tw
   res.json({ success: true, data: { resumed: jobIds.length, jobIds, sources: resumable.length } });
 }));
 
-// ─── Memory files (Memory v2 — deterministic, file-based persona) ─────────
+// ─── Memory files (deterministic, file-based persona) ─────────
 // Named documents (soul.md, people.md, …) the twin always loads. Up to
 // MAX_LOADED_FILES are injected into the system prompt, each ≤ MAX_FILE_CHARS.
 
@@ -528,6 +528,12 @@ digitalTwinRouter.post("/synthesize", requireUserAuth, withUser(async (req, res,
   });
 }));
 
+/** Clears the user's personal bank in their current org. A bank left in an org
+ *  the user moved away from belongs to that org and is not touched. */
+async function clearUserMemoryBank(userId: string): Promise<number> {
+  return (await memory.clearAll?.(await userMemoryBankId(userId))) ?? 0;
+}
+
 // Manually delete the user's stored twin memories — ALL, or a created-date
 // RANGE. Runs in the background (Hindsight invalidations are slow HTTP calls);
 // responds 202 and the client polls /status (memoryDeleteInProgress + the
@@ -554,12 +560,11 @@ digitalTwinRouter.post("/memories/delete", requireUserAuth, withUser(async (req,
   res.status(202).json({ success: true, data: { deleting: true, mode } });
 
   inBackground(inFlightMemDelete, userId, async () => {
-    const userTag = `user:${userId}`;
     let deleted = 0;
     let candidatesDeleted = 0;
     try {
       if (mode === "all") {
-        deleted = (await memory.deleteByTag?.(DIGITAL_TWIN_BANK_ID, userTag)) ?? 0;
+        deleted = await clearUserMemoryBank(userId);
         candidatesDeleted = (await prisma.userMemoryCandidate.deleteMany({ where: { userId } })).count;
       } else {
         // Range: list the user's memories, keep those whose createdAt is in
@@ -572,10 +577,11 @@ digitalTwinRouter.post("/memories/delete", requireUserAuth, withUser(async (req,
             const t = Date.parse(m.createdAt ?? "");
             return Number.isFinite(t) && t >= fromMs && t <= toMs;
           });
+        const bankId = await userMemoryBankId(userId);
         await mapPool(targets, 8, async (m) => {
           if (!m.id) return;
           try {
-            await memory.deleteMemory(DIGITAL_TWIN_BANK_ID, m.id);
+            await memory.deleteMemory(bankId, m.id);
             deleted += 1;
           } catch (err) {
             logger.warn("[digital-twin] range delete: invalidate failed", {
@@ -637,15 +643,11 @@ digitalTwinRouter.post("/disable", requireUserAuth, guarded("[digital-twin] /dis
     let deletedHindsight = 0;
     let deletedCandidates = 0;
     try {
-      // Delete the user's memories from Hindsight by TAG, not by stored id.
-      // candidate.hindsightMemoryId is always null (async retain returns no
-      // ids — see the digital-twin memory investigation), so the old per-id
-      // delete silently removed nothing. Tag delete reaches every memory the
-      // user has in the shared twin bank.
+      // A Hindsight failure must not stop the candidate rows from being removed.
       try {
-        deletedHindsight = (await memory.deleteByTag?.(DIGITAL_TWIN_BANK_ID, `user:${userId}`)) ?? 0;
+        deletedHindsight = await clearUserMemoryBank(userId);
       } catch (err) {
-        logger.warn("[digital-twin] hindsight delete-by-tag failed on disable", {
+        logger.warn("[digital-twin] hindsight clear failed on disable", {
           userId,
           err: errMsg(err),
         });
@@ -671,12 +673,11 @@ digitalTwinRouter.post("/disable", requireUserAuth, guarded("[digital-twin] /dis
 /**
  * GET /graph — the constellation's REAL relationships from Hindsight's memory-graph
  * API: nodes = memories, edges = `semantic` (embedding) / `temporal` / `entity`
- * (shared entities) links, plus per-memory extracted entities. Scoped to the
- * requesting user's own memories — Hindsight tag-filters SQL-side, and we
- * additionally drop any edge whose endpoint isn't in this user's node set
- * (defense-in-depth on a shared bank). The frontend joins these onto its own
- * memory list (node id === memory id). Returns an empty graph if the provider
- * lacks the API.
+ * (shared entities) links, plus per-memory extracted entities. Reads the
+ * requesting user's own bank, keeps only nodes tagged `user:<id>`, and drops
+ * any edge whose endpoint isn't in that node set. The frontend joins these
+ * onto its own memory list (node id === memory id). Returns an empty graph if
+ * the provider lacks the API.
  */
 digitalTwinRouter.get("/graph", requireUserAuth, guarded("[digital-twin] /graph failed", async (req, res, userId) => {
   if (typeof memory.getMemoryGraph !== "function") {
@@ -684,7 +685,7 @@ digitalTwinRouter.get("/graph", requireUserAuth, guarded("[digital-twin] /graph 
     return;
   }
   const userTag = `user:${userId}`;
-  const graph = await memory.getMemoryGraph(DIGITAL_TWIN_BANK_ID, { tags: [userTag], limit: 2000 });
+  const graph = await memory.getMemoryGraph(await userMemoryBankId(userId), { tags: [userTag], limit: 2000 });
   const nodeIds = new Set<string>();
   const nodes = graph.nodes
     .filter((n) => !n.tags || n.tags.includes(userTag))
@@ -780,7 +781,7 @@ digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guarded(
 
   // Background: retain each candidate to Hindsight, update row status.
   inBackground(inFlightClusterApprovals, lockKey, async () => {
-    await ensureTwinBank();
+    await ensureTwinBank(userId);
     let retained = 0;
     let failed = 0;
     for (const c of candidates) {
@@ -845,7 +846,7 @@ digitalTwinRouter.patch("/candidates/:id", requireUserAuth, guarded("[digital-tw
   if (body.status === "approved" && candidate.status === "pending") {
     const content = typeof body.editedText === "string" ? body.editedText : candidate.text;
     try {
-      await ensureTwinBank();
+      await ensureTwinBank(userId);
       hindsightMemoryId = await retainTwinMemory({
         userId,
         subsystem: candidate.subsystem,

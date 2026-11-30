@@ -29,11 +29,9 @@ const log = createLogger("agent-index-routes");
 export const agentIndexRouter: Router = Router();
 
 /**
- * Kept off the `/memory/banks/:agentSlug/*` routes deliberately. Those carry
- * twin privacy gates keyed on bank id, where a shared bank reached without
- * per-user scoping exposes personal memories. The index bank has no user
- * dimension at all, so it gets its own org-scoped surface rather than a second
- * bank kind threaded through those checks.
+ * Kept off the `/memory/banks/:agentSlug/*` routes deliberately: those resolve
+ * an agent's or a user's bank and carry the per-user twin gates. The index bank
+ * has no user dimension, so it gets its own org-scoped surface.
  */
 
 function requireOrg(req: Request, res: Response): string | null {

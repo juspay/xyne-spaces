@@ -181,7 +181,8 @@ Flag a COLLECTIONS-scope agent with zero grants that clearly needs documents.
 ## 8. Memory
 
 Engine: **Hindsight** (vector + fact-extraction; multi-strategy recall). Each agent
-has its own **bank** (`bankIdForAgent`); the Digital Twin keeps a **per-user** bank.
+has its own **bank** (`org:<orgId>:agent:<agentId>`); the Digital Twin keeps a
+**per-user** bank in the user's org (`org:<orgId>:user:<userId>`).
 
 - **Recall** (read): the `memory-search` tool (query + optional subsystem, budgeted
   `low|mid|high`, token-capped). Tag-gated: `user:<id>` (twin), `subsystem:<name>` or
