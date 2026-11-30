@@ -40,9 +40,22 @@ export const transitBootstrapCache: EncryptionBootstrapCache = {
       // Without it the next offline start fails, as it would have anyway.
     }
   },
+  clear(scopeKey) {
+    try {
+      const raw = lotusStorage.getString(SNAPSHOT_KEY);
+      const stored: unknown = raw ? JSON.parse(raw) : null;
+      if (isStoredSnapshot(stored) && stored.scopeKey === scopeKey)
+        lotusStorage.remove(SNAPSHOT_KEY);
+    } catch {
+      // A snapshot that cannot be read cannot be loaded either.
+    }
+  },
 };
 
-/** On sign-out, so the next user never starts from this one's setup. */
+/**
+ * On sign-out, so the next user never starts from this one's setup, and on sign-in, so a new
+ * session never starts from one saved for an earlier session.
+ */
 export function clearTransitBootstrapSnapshot(): void {
   try {
     lotusStorage.remove(SNAPSHOT_KEY);

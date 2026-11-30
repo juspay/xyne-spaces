@@ -1,4 +1,5 @@
 import { getTransitPlatform } from './transit-platform.js';
+import { TransitHttpError } from './transit.js';
 import type { ClientEncryptionManifest } from '../enc-contracts/manifest.js';
 import { decryptField, isEncryptedField } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';
@@ -73,7 +74,10 @@ export function refreshClientManifest(): Promise<ClientEncryptionManifest | null
     }
 
     if (!response.ok) {
-      throw new Error(`Client encryption manifest request failed with status ${response.status}`);
+      throw new TransitHttpError(
+        `Client encryption manifest request failed with status ${response.status}`,
+        response.status,
+      );
     }
 
     const data = (await response.json()) as { clientManifest?: unknown };

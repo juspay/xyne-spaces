@@ -1,8 +1,9 @@
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   fetchEncryptionConfig,
   fetchTransitServerKeys,
   registerTransitKey,
+  TransitHttpError,
 } from '../crypto/transit.js';
 import type { EncryptionConfig } from '../crypto/transit.js';
 import { TransitKeyring, TransitKeyUnavailableError } from '../crypto/keyring.js';
@@ -30,7 +31,8 @@ export interface EncryptionBootstrapState {
 }
 
 export interface EncryptionBootstrapContextValue extends EncryptionBootstrapState {
-  reset: () => void;
+  /** Sets up again; `newSession` (a new sign-in) goes to the server, never the saved setup. */
+  reset: (options?: { newSession?: boolean }) => void;
   /** While ready from the saved setup, sets up against the server without leaving the ready state. */
   revalidate: () => void;
 }
@@ -68,10 +70,12 @@ export interface EncryptionBootstrapSnapshot {
   manifestRaw: string | null;
 }
 
-/** Where a host keeps the last snapshot, per scope key. Neither call may throw. */
+/** Where a host keeps the last snapshot, per scope key. No call may throw. */
 export interface EncryptionBootstrapCache {
   load(scopeKey: string): EncryptionBootstrapSnapshot | null;
   save(scopeKey: string, snapshot: EncryptionBootstrapSnapshot): void;
+  /** Drops the snapshot kept for `scopeKey`, if that is the one kept. */
+  clear(scopeKey: string): void;
 }
 
 export interface EncryptionBootstrapOptions {
@@ -186,14 +190,15 @@ async function bootstrapFromSnapshot(
  * Sets up from the saved result when there is one this device can use, so the app opens on its
  * cache whatever the network or the server is doing (revalidate then checks with the server).
  * Otherwise sets up against the server and saves the result. A key store failure fails as it is.
- * Exported for tests.
+ * A new session always goes to the server: the server looks the key up by session, and this one
+ * has registered none yet. Exported for tests.
  */
 export async function performEncryptionBootstrap(
   keyStore: TransitKeyStore,
   scopeKey: string,
-  options: Pick<EncryptionBootstrapOptions, 'cache'> = {},
+  options: Pick<EncryptionBootstrapOptions, 'cache'> & { newSession?: boolean } = {},
 ): Promise<EncryptionBootstrapState> {
-  const saved = options.cache?.load(scopeKey);
+  const saved = options.newSession ? null : options.cache?.load(scopeKey);
   const fromSaved = saved ? await bootstrapFromSnapshot(keyStore, saved) : null;
   if (fromSaved) {
     consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_SUCCESS, {
@@ -214,6 +219,27 @@ function logBootstrapFailure(logger: Logger, err: unknown): void {
     storage: err instanceof TransitKeyUnavailableError ? err.storage : undefined,
     error: err instanceof Error ? err.message : String(err),
   });
+}
+
+/** fetch's own failures and timeouts: the request got no answer. */
+const NO_ANSWER = /network request failed|timed? ?out/i;
+
+/**
+ * Whether a failed revalidate may succeed later, so the saved setup is kept meanwhile: no answer
+ * (offline, a timeout, status 0), a 5xx, or the key store (the saved setup has just used the key,
+ * so a failure there is passing: a locked phone, say). Anything else, such as a 401, a refused
+ * registration or a malformed answer, will not succeed on a retry. Exported for tests.
+ */
+export function isPassingBootstrapFailure(err: unknown): boolean {
+  if (err instanceof TransitKeyUnavailableError) return true;
+  if (err instanceof TransitHttpError) return err.status === 0 || err.status >= 500;
+  if (!(err instanceof Error)) return false;
+  return (
+    err instanceof TypeError ||
+    err.name === 'AbortError' ||
+    err.name === 'TimeoutError' ||
+    NO_ANSWER.test(err.message)
+  );
 }
 
 function sameServerKeys(a: TransitServerKeys | null, b: TransitServerKeys | null): boolean {
@@ -239,6 +265,8 @@ export function useEncryptionBootstrapInit(
   const currentScopeKey = useRef(scopeKey);
   const requestVersion = useRef(0);
   const revalidating = useRef(false);
+  // Set by reset({ newSession: true }) for the bootstrap it starts.
+  const newSession = useRef(false);
 
   if (currentScopeKey.current !== scopeKey) {
     currentScopeKey.current = scopeKey;
@@ -247,7 +275,8 @@ export function useEncryptionBootstrapInit(
     clearClientManifest();
   }
 
-  const reset = useCallback(() => {
+  const reset = useCallback((options?: { newSession?: boolean }) => {
+    newSession.current = options?.newSession === true;
     globalFetch = null;
     requestVersion.current += 1;
     decryptionCache.clear();
@@ -265,7 +294,9 @@ export function useEncryptionBootstrapInit(
     if (!globalFetch || globalFetch.scopeKey !== scopeKey) {
       const promise = performEncryptionBootstrap(keyStore.current, scopeKey, {
         cache: cache.current,
+        newSession: newSession.current,
       });
+      newSession.current = false;
       // Once per attempt, however many components wait on it.
       promise.catch((err: unknown) => logBootstrapFailure(logger.current, err));
       globalFetch = { scopeKey, promise };
@@ -296,7 +327,10 @@ export function useEncryptionBootstrapInit(
       });
   }, [bootstrapVersion, scopeKey]);
 
-  const state = scopedState.scopeKey === scopeKey ? scopedState.state : initialState();
+  const state = useMemo(
+    () => (scopedState.scopeKey === scopeKey ? scopedState.state : initialState()),
+    [scopedState, scopeKey],
+  );
 
   // Unlike reset, the state stays ready throughout, so whatever opened on it (Zero) stays open.
   // A keyring for the same key and server keys is kept as is, so nothing downstream re-runs.
@@ -323,9 +357,22 @@ export function useEncryptionBootstrapInit(
         setScopedState({ scopeKey, state: next });
       })
       .catch((err: unknown) => {
-        logger.current.warn(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {
-          message: '[encryptionlog] Could not confirm the saved setup with the server; keeping it',
-          error: err instanceof Error ? err.message : String(err),
+        if (isPassingBootstrapFailure(err)) {
+          logger.current.warn(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {
+            message: '[encryptionlog] Could not confirm the saved setup with the server; keeping it',
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return;
+        }
+        if (currentScopeKey.current !== scopeKey || requestVersion.current !== startedVersion) return;
+        // The server answered and will keep refusing: drop the saved setup, so a retry goes to
+        // the server, and fail as a setup against the server would have.
+        logBootstrapFailure(logger.current, err);
+        cache.current?.clear(scopeKey);
+        globalFetch = null;
+        setScopedState({
+          scopeKey,
+          state: { ...initialState(), error: err instanceof Error ? err : new Error(String(err)) },
         });
       })
       .finally(() => {
@@ -333,7 +380,7 @@ export function useEncryptionBootstrapInit(
       });
   }, [scopeKey]);
 
-  return { ...state, reset, revalidate };
+  return useMemo(() => ({ ...state, reset, revalidate }), [state, reset, revalidate]);
 }
 
 export function resetGlobalEncryptionBootstrap(): void {

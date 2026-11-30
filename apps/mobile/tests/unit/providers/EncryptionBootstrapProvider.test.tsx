@@ -175,6 +175,8 @@ describe('EncryptionBootstrapProvider', () => {
     view.rerender();
 
     expect(mockReset).toHaveBeenCalledTimes(1);
+    // A new session has registered no key yet, so it must not start from the saved setup.
+    expect(mockReset).toHaveBeenCalledWith({ newSession: true });
 
     // The registered generation is process-wide: put it back for the next tests.
     mockGeneration = 1;

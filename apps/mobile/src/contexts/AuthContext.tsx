@@ -1037,6 +1037,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(committedOperation)) {
       return false;
     }
+    // The new session has registered no transit key yet, so the next setup must not start from
+    // a saved one (say, left by a sign-out the app was killed during).
+    clearTransitBootstrapSnapshot();
     commitAuthSession();
     updateCachedAuthSnapshot(nextUser, nextToken);
     setString(USER_ID_KEY, nextUser.user_id);

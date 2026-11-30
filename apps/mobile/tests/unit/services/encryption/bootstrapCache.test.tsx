@@ -1,6 +1,6 @@
 /**
  * The encryption setup snapshot in MMKV: kept for one user and workspace, ignored for any
- * other or when unreadable, and removed on sign-out.
+ * other or when unreadable, and removed on sign-out, on sign-in and when cleared for its scope.
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
@@ -54,6 +54,14 @@ describe('transitBootstrapCache', () => {
   it('is gone after sign-out', () => {
     transitBootstrapCache.save(SCOPE, SNAPSHOT);
     clearTransitBootstrapSnapshot();
+    expect(transitBootstrapCache.load(SCOPE)).toBeNull();
+  });
+
+  it('is gone once cleared for its scope, and kept when cleared for another', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    transitBootstrapCache.clear('["ws2","u1"]');
+    expect(transitBootstrapCache.load(SCOPE)).toEqual(SNAPSHOT);
+    transitBootstrapCache.clear(SCOPE);
     expect(transitBootstrapCache.load(SCOPE)).toBeNull();
   });
 });

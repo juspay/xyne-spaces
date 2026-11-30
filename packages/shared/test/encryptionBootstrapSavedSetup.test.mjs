@@ -10,7 +10,11 @@ import {
 import { decryptField, encryptField } from '../dist/crypto/field-decrypt.js';
 import { clearClientManifest, getClientManifest } from '../dist/crypto/client-manifest.js';
 import { setTransitPlatform } from '../dist/crypto/transit-platform.js';
-import { performEncryptionBootstrap } from '../dist/hooks/useEncryptionBootstrap.js';
+import {
+  isPassingBootstrapFailure,
+  performEncryptionBootstrap,
+} from '../dist/hooks/useEncryptionBootstrap.js';
+import { TransitHttpError } from '../dist/crypto/transit.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const SCOPE = '["ws1","u1"]';
@@ -167,4 +171,61 @@ test('with encryption off, a saved setup is ready without a keyring', async () =
   assert.equal(saved.isReady, true);
   assert.equal(saved.fromSavedSetup, true);
   assert.equal(saved.keyring, null);
+});
+
+test('a new session goes to the server even with a saved setup, and saves what it got', async () => {
+  clearClientManifest();
+  const server = await fakeServer();
+  server.pair = await generateTransitKeyPair();
+  const cache = memoryCache();
+  await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache });
+
+  server.registered = null;
+  server.requests = 0;
+  const fresh = await performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache, newSession: true });
+  assert.equal(fresh.fromSavedSetup, false);
+  assert.equal(server.registered, server.pair.publicKey);
+  assert.ok(server.requests > 0);
+  assert.equal(cache.load(SCOPE)?.publicKey, server.pair.publicKey);
+
+  server.mode = 'offline';
+  await assert.rejects(
+    performEncryptionBootstrap(storeFor(server.pair), SCOPE, { cache, newSession: true }),
+    /Network request failed/,
+  );
+});
+
+test('a failed check keeps the saved setup only when it may succeed later', () => {
+  for (const passing of [
+    new TransitHttpError('no answer', 0),
+    new TransitHttpError('server', 500),
+    new TransitHttpError('gateway', 503),
+    new TypeError('Failed to fetch'),
+    new Error('Network request failed'),
+    new Error('Timed out after 6000ms'),
+    Object.assign(new Error('aborted'), { name: 'AbortError' }),
+    new TransitKeyUnavailableError('keystore', 'Timed out after 6000ms'),
+  ]) {
+    assert.equal(isPassingBootstrapFailure(passing), true, passing.message);
+  }
+  for (const lasting of [
+    new TransitHttpError('unauthorized', 401),
+    new TransitHttpError('forbidden', 403),
+    new TransitHttpError('bad request', 400),
+    new TransitHttpError('rate limited', 429),
+    new Error('Transit server keys response is malformed'),
+    'not an error',
+  ]) {
+    assert.equal(isPassingBootstrapFailure(lasting), false, String(lasting));
+  }
+});
+
+test('refused setup requests fail with their status', async () => {
+  setTransitPlatform({
+    http: { request: async () => ({ ok: false, status: 401, json: async () => ({}) }) },
+  });
+  await assert.rejects(
+    performEncryptionBootstrap(storeFor(await generateTransitKeyPair()), SCOPE, {}),
+    err => err instanceof TransitHttpError && err.status === 401,
+  );
 });

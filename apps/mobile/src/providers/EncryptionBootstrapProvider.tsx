@@ -54,7 +54,9 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
   const { reset } = state;
   useEffect(() => {
     const generation = getAuthSessionGeneration();
-    if (registeredGeneration !== null && registeredGeneration !== generation) reset();
+    if (registeredGeneration !== null && registeredGeneration !== generation) {
+      reset({ newSession: true });
+    }
     registeredGeneration = generation;
   }, [token, reset]);
 

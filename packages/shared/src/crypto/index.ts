@@ -7,6 +7,7 @@ export {
   fetchEncryptionConfig,
   registerTransitKey,
   fetchTransitServerKeys,
+  TransitHttpError,
 } from './transit.js';
 export type { EncryptionConfig } from './transit.js';
 export {
