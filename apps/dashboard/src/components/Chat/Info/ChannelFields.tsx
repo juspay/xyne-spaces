@@ -117,12 +117,12 @@ export function ChannelFields({
     );
     const result = await zero.mutate(
       existing
-        ? mutators.formEntityValue.update({
+        ? mutators.formEntityValue.updateV2({
             formEntityValueId: existing.id,
             ...valueArgs,
             updatedAt: Date.now(),
           })
-        : mutators.formEntityValue.createV2({
+        : mutators.formEntityValue.createV3({
             id: uuidv4(),
             entityId: channelId,
             entityType: FormEntityType.CHANNEL,

@@ -3305,7 +3305,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     formEntityValueId: string,
     newValue: string[],
     isPlaceholder: boolean,
-    fieldType: string | null | undefined,
+    fieldType: FormFieldType,
     formId?: string,
   ): void => {
     const valueArgs = toFormEntityValueArgs(fieldType, newValue);
@@ -3326,7 +3326,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
       // Create a new form entity value record
       fieldMutation = zero.mutate(
-        mutators.formEntityValue.createV2({
+        mutators.formEntityValue.createV3({
           id: uuidv4(),
           entityId: ticketId,
           entityType: FormEntityType.TICKET,
@@ -3340,7 +3340,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     } else {
       // Update existing record
       fieldMutation = zero.mutate(
-        mutators.formEntityValue.update({
+        mutators.formEntityValue.updateV2({
           formEntityValueId,
           ...valueArgs,
           updatedAt: Date.now(),

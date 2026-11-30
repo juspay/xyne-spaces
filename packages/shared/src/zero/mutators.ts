@@ -9644,7 +9644,6 @@ export const mutators = defineMutators({
         entityType: z.nativeEnum(FormEntityType),
         fieldId: z.string(),
         newValue: z.array(z.string()),
-        textValue: z.string().nullable().optional(),
         timestamp: z.number(),
         contextId: z.string().optional(),
         version: z.number().optional(),
@@ -9658,7 +9657,6 @@ export const mutators = defineMutators({
         }
         const write = await writeFormEntityValueCreate(tx, {
           ...args,
-          newValue: newValueOf(args),
           formId: legacyField.formId,
           workspaceId: ctx.workspaceId,
         });
@@ -9666,6 +9664,36 @@ export const mutators = defineMutators({
       },
     ),
     createV2: defineMutator(
+      z.object({
+        id: z.string(),
+        entityId: z.string(),
+        entityType: z.nativeEnum(FormEntityType),
+        fieldId: z.string(),
+        formId: z.string(),
+        newValue: z.array(z.string()),
+        timestamp: z.number(),
+        contextId: z.string().optional(),
+        version: z.number().optional(),
+      }),
+      async ({ tx, ctx, args }) => {
+        const write = await writeFormEntityValueCreate(tx, { ...args, workspaceId: ctx.workspaceId });
+        await assertFormEntityValueWrites(tx, [write]);
+      },
+    ),
+    update: defineMutator(
+      z.object({
+        formEntityValueId: z.string(),
+        newValue: z.array(z.string()),
+        updatedAt: z.number(),
+        expectedValueUpdatedAt: z.number().nullable().optional(),
+      }),
+      async ({ tx, args }) => {
+        const write = await writeFormEntityValueUpdate(tx, args);
+        await assertFormEntityValueWrites(tx, [write]);
+      },
+    ),
+    // createV3 / updateV2 take a STRING field's text in textValue, which the client encrypts on the way to the server.
+    createV3: defineMutator(
       z.object({
         id: z.string(),
         entityId: z.string(),
@@ -9687,7 +9715,7 @@ export const mutators = defineMutators({
         await assertFormEntityValueWrites(tx, [write]);
       },
     ),
-    update: defineMutator(
+    updateV2: defineMutator(
       z.object({
         formEntityValueId: z.string(),
         newValue: z.array(z.string()),

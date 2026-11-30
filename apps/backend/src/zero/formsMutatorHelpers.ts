@@ -133,15 +133,18 @@ export async function assertFieldIsCurrentlyActive(
   }
 }
 
-/** A STRING field's new text as the mutator stores it, without reading it. */
-export type FormEntityText = { textValue: UnreadableString | null; textHash: string | null };
+/**
+ * A STRING field's new text as the mutator stores it, without reading it. Undefined: the mutator takes
+ * text in newValue (older ones). 'none': it takes text in textValue, and none was sent.
+ */
+export type FormEntityText = { textValue: UnreadableString | null; textHash: string | null } | 'none';
 
-/** The text a mutator was sent in `textValue`; undefined when the client sent none (the value is in newValue). */
+/** The text createV3 / updateV2 were sent (null clears it), with the hash derived from it. */
 export const toFormEntityText = (
   textValue: UnreadableString | null | undefined,
   facts: { textHash: string | null } | undefined,
-): FormEntityText | undefined => {
-  if (textValue === undefined) return undefined;
+): FormEntityText => {
+  if (textValue === undefined) return 'none';
   if (!hasText(textValue)) return { textValue: null, textHash: null };
   if (!facts) throw new Error('textValue came without its textHash');
   return facts.textHash === null ? { textValue: null, textHash: null } : { textValue, textHash: facts.textHash };
@@ -492,11 +495,13 @@ const legacyJsonValue = (value: unknown): FormFieldValue => {
 };
 
 const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string, text?: FormEntityText) => {
-  if (text) {
-    if (fieldType !== FormFieldType.STRING) throw new Error('textValue is only for STRING fields');
+  if (text === 'none') {
+    if (fieldType === FormFieldType.STRING) throw new Error('A STRING field is saved with textValue, not newValue');
+  } else if (text) {
+    if (fieldType !== FormFieldType.STRING) throw new Error('Only a STRING field is saved with textValue');
     const { columns, items } = toTypedFormEntityValue(FormFieldType.STRING, null);
-    // Dual write: the same stored text, so actualFieldValue is ciphertext whenever textValue is.
-    return { fields: { ...columns, ...text, actualFieldValue: text.textValue }, items };
+    // No dual write: the text can't be read here, and a copy an older write left must not stay.
+    return { fields: { ...columns, ...text, actualFieldValue: null }, items };
   }
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   assertFormEntityValueFitsType(fieldType, value, typed);

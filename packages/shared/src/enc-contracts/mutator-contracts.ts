@@ -1480,15 +1480,12 @@ export const mutatorContracts = {
   }),
 
   'formEntityValue.create': defineRequestContract({
-    sourceToDerived: { textValue: { textHash: derive.textHash } },
     schema: z.object({
       id: z.string(),
       entityId: z.string(),
       entityType: z.nativeEnum(FormEntityType),
       fieldId: z.string(),
       newValue: z.array(z.string()),
-      // A STRING field's text (null clears it), instead of newValue. Old clients send it in newValue.
-      textValue: unreadableString().nullable().optional(),
       timestamp: z.number(),
       contextId: z.string().optional(),
       version: z.number().optional(),
@@ -1496,6 +1493,21 @@ export const mutatorContracts = {
   }),
 
   'formEntityValue.createV2': defineRequestContract({
+    schema: z.object({
+      id: z.string(),
+      entityId: z.string(),
+      entityType: z.nativeEnum(FormEntityType),
+      fieldId: z.string(),
+      formId: z.string(),
+      newValue: z.array(z.string()),
+      timestamp: z.number(),
+      contextId: z.string().optional(),
+      version: z.number().optional(),
+    }),
+  }),
+
+  /** A STRING field's text (null clears it) is encrypted, so it is in textValue; every other type is in newValue. */
+  'formEntityValue.createV3': defineRequestContract({
     sourceToDerived: { textValue: { textHash: derive.textHash } },
     schema: z.object({
       id: z.string(),
@@ -1504,7 +1516,6 @@ export const mutatorContracts = {
       fieldId: z.string(),
       formId: z.string(),
       newValue: z.array(z.string()),
-      // A STRING field's text (null clears it), instead of newValue. Old clients send it in newValue.
       textValue: unreadableString().nullable().optional(),
       timestamp: z.number(),
       contextId: z.string().optional(),
@@ -1513,11 +1524,20 @@ export const mutatorContracts = {
   }),
 
   'formEntityValue.update': defineRequestContract({
+    schema: z.object({
+      formEntityValueId: z.string(),
+      newValue: z.array(z.string()),
+      updatedAt: z.number(),
+      expectedValueUpdatedAt: z.number().nullable().optional(),
+    }),
+  }),
+
+  /** Values as in createV3. */
+  'formEntityValue.updateV2': defineRequestContract({
     sourceToDerived: { textValue: { textHash: derive.textHash } },
     schema: z.object({
       formEntityValueId: z.string(),
       newValue: z.array(z.string()),
-      // A STRING field's text (null clears it), instead of newValue. Old clients send it in newValue.
       textValue: unreadableString().nullable().optional(),
       updatedAt: z.number(),
       expectedValueUpdatedAt: z.number().nullable().optional(),

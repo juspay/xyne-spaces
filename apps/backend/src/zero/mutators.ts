@@ -12517,7 +12517,7 @@ export function createMutators(
     },
     formEntityValue: {
       create: defineContractMutator('formEntityValue.create',
-        async ({ tx, args, facts }) => {
+        async ({ tx, args }) => {
           // Legacy create path: older clients only know form_fields ids, so resolve formId from the
           // legacy row. Global fields must use createV2.
           const legacyField = await tx.run(zql.form_fields.where('id', args.fieldId).one());
@@ -12526,7 +12526,6 @@ export function createMutators(
           }
           const write = await writeFormEntityValueCreate(tx, {
             ...args,
-            text: toFormEntityText(args.textValue, facts.textValue),
             formId: legacyField.formId,
             workspaceId: authData.workspaceId,
           });
@@ -12534,6 +12533,19 @@ export function createMutators(
         },
       ),
       createV2: defineContractMutator('formEntityValue.createV2',
+        async ({ tx, args }) => {
+          const write = await writeFormEntityValueCreate(tx, { ...args, workspaceId: authData.workspaceId });
+          await assertFormEntityValueWrites(tx, [write]);
+        },
+      ),
+      update: defineContractMutator('formEntityValue.update',
+        async ({ tx, args }) => {
+          const write = await writeFormEntityValueUpdate(tx, args);
+          await assertFormEntityValueWrites(tx, [write]);
+        },
+      ),
+      // createV3 / updateV2 cannot read a STRING field's text (see the contracts).
+      createV3: defineContractMutator('formEntityValue.createV3',
         async ({ tx, args, facts }) => {
           const write = await writeFormEntityValueCreate(tx, {
             ...args,
@@ -12543,7 +12555,7 @@ export function createMutators(
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
-      update: defineContractMutator('formEntityValue.update',
+      updateV2: defineContractMutator('formEntityValue.updateV2',
         async ({ tx, args, facts }) => {
           const write = await writeFormEntityValueUpdate(tx, {
             ...args,
