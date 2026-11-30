@@ -314,6 +314,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
                       disabled={model.disabled ?? false}
                       // An instant agent always runs instant, so speed isn't a choice.
                       showFast={Boolean(fast)}
+                      provider={model.provider ?? null}
                     />
                   )}
                   <ComposerMicButton

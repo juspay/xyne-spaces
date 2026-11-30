@@ -28,7 +28,8 @@ import {
   type ClawAgentModel,
   type ClawAgentModelsResult,
 } from '@/services/clawAgentModelsService';
-import type { ThinkingLevel } from '../Composer/Composer.types';
+import type { ComposerProviderControl, ThinkingLevel } from '../Composer/Composer.types';
+import { ComposerProviderRow } from './ComposerProviderRow';
 import { ACCENT_FILL, EffortSlider, THINKING_LEVELS } from './ComposerEffortPicker';
 
 export { THINKING_LEVELS };
@@ -250,6 +251,7 @@ export function ComposerModelPicker({
   onChange,
   disabled = false,
   showFast = true,
+  provider = null,
 }: {
   agentSlug: string;
   value: ModelChoice;
@@ -258,6 +260,7 @@ export function ComposerModelPicker({
   disabled?: boolean;
   /** False where speed isn't a choice (an instant agent always runs instant). */
   showFast?: boolean;
+  provider?: ComposerProviderControl | null;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -456,6 +459,7 @@ export function ComposerModelPicker({
         </div>
 
         <div className='border-t border-border'>
+          {provider && <ComposerProviderRow provider={provider} />}
           <EffortSlider
             value={value.thinkingLevel}
             onChange={thinkingLevel => onChange({ ...value, thinkingLevel })}
