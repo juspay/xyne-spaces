@@ -102,6 +102,10 @@ export interface SelectedLocalFolder {
   name: string;
   branch?: string;
   remote?: string;
+  workspaceMode?: 'checkout' | 'worktree';
+  baseBranch?: string;
+  worktreeBranch?: string;
+  startFromRemote?: boolean;
 }
 
 export interface ContextSelections {
@@ -287,6 +291,14 @@ export function toAttachedContext(selections: ContextSelections): AttachedContex
         path: folder.path,
         ...(folder.branch ? { branch: folder.branch } : {}),
         ...(folder.remote ? { remote: folder.remote } : {}),
+        ...(folder.workspaceMode === 'worktree'
+          ? {
+              workspaceMode: 'worktree',
+              ...(folder.baseBranch ? { baseBranch: folder.baseBranch } : {}),
+              ...(folder.worktreeBranch ? { worktreeBranch: folder.worktreeBranch } : {}),
+              ...(folder.startFromRemote ? { startFromRemote: true } : {}),
+            }
+          : {}),
       },
     });
   }
@@ -374,11 +386,24 @@ export function attachedContextToSelections(items: AttachedContextItem[]): Reusa
         const path = typeof metadata['path'] === 'string' ? metadata['path'] : item.id;
         const branch = typeof metadata['branch'] === 'string' ? metadata['branch'] : undefined;
         const remote = typeof metadata['remote'] === 'string' ? metadata['remote'] : undefined;
+        const worktree = metadata['workspaceMode'] === 'worktree';
+        const baseBranch =
+          typeof metadata['baseBranch'] === 'string' ? metadata['baseBranch'] : undefined;
+        const worktreeBranch =
+          typeof metadata['worktreeBranch'] === 'string' ? metadata['worktreeBranch'] : undefined;
         result.localFolders.push({
           path,
           name: item.title,
           ...(branch ? { branch } : {}),
           ...(remote ? { remote } : {}),
+          ...(worktree
+            ? {
+                workspaceMode: 'worktree' as const,
+                ...(baseBranch ? { baseBranch } : {}),
+                ...(worktreeBranch ? { worktreeBranch } : {}),
+                ...(metadata['startFromRemote'] === true ? { startFromRemote: true } : {}),
+              }
+            : {}),
         });
         break;
       }

@@ -70,6 +70,10 @@ export interface LocalHarnessWorkspaceSpec {
   path: string;
   name: string;
   branch?: string;
+  mode?: 'checkout' | 'worktree';
+  baseBranch?: string;
+  worktreeBranch?: string;
+  startFromRemote?: boolean;
 }
 
 export interface LocalHarnessWorkspaceDiff {

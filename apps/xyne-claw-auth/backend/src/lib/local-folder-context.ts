@@ -4,13 +4,33 @@ export interface LocalFolderContextItem {
   type: typeof LOCAL_FOLDER_CONTEXT_TYPE;
   id: string;
   title: string;
-  metadata?: { path: string; branch?: string; remote?: string };
+  metadata?: {
+    path: string;
+    branch?: string;
+    remote?: string;
+    workspaceMode?: string;
+    baseBranch?: string;
+    worktreeBranch?: string;
+    startFromRemote?: boolean;
+  };
 }
 
 export interface LocalFolderWorkspace {
   path: string;
   name: string;
   branch?: string;
+  mode?: "checkout" | "worktree";
+  baseBranch?: string;
+  worktreeBranch?: string;
+  startFromRemote?: boolean;
+}
+
+const BRANCH_NAME = /^(?![-/.])[A-Za-z0-9._/-]{1,200}$/;
+
+function branchField(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return BRANCH_NAME.test(trimmed) && !trimmed.includes("..") ? trimmed : undefined;
 }
 
 export function isLocalFolderContextItem(value: unknown): value is LocalFolderContextItem {
@@ -43,7 +63,18 @@ export function toLocalFolderWorkspace(item: LocalFolderContextItem): LocalFolde
     ? item.title.trim()
     : path.split(/[\\/]/).filter(Boolean).pop() ?? path;
   const branch = typeof metadata?.branch === "string" && metadata.branch.trim() ? metadata.branch.trim() : undefined;
-  return { path, name, ...(branch ? { branch } : {}) };
+  if (metadata?.workspaceMode !== "worktree") return { path, name, ...(branch ? { branch } : {}) };
+  const baseBranch = branchField(metadata.baseBranch);
+  const worktreeBranch = branchField(metadata.worktreeBranch);
+  return {
+    path,
+    name,
+    ...(branch ? { branch } : {}),
+    mode: "worktree",
+    ...(baseBranch ? { baseBranch } : {}),
+    ...(worktreeBranch ? { worktreeBranch } : {}),
+    ...(metadata.startFromRemote === true ? { startFromRemote: true } : {}),
+  };
 }
 
 export function localFolderUnavailableMessage(name: string): string {

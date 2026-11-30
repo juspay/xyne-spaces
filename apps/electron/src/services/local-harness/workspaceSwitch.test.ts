@@ -67,3 +67,35 @@ describe('switchGitBranch', () => {
     expect(isValidBranchName('x.lock')).toBe(false);
   });
 });
+
+describe('ensureWorktree', () => {
+  it('creates a worktree for the chat on a new branch and reuses it after', async () => {
+    const { ensureWorktree } = await import('./workspace');
+    const first = await ensureWorktree(repo, 'chat-abc123def456');
+    expect(first.ok && first.created).toBe(true);
+    if (!first.ok) return;
+    expect(first.path).toBe(join(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: repo, encoding: 'utf8' }).trim(), '.xyne', 'worktrees', 'chat-abc123def456'));
+    expect(first.branch).toBe('xyne/abc123def456');
+    expect(git('status', '--porcelain')).toBe('');
+    const again = await ensureWorktree(repo, 'chat-abc123def456');
+    expect(again).toEqual({ ok: true, path: first.path, branch: 'xyne/abc123def456', created: false });
+  });
+
+  it('uses the named branch and base', async () => {
+    const { ensureWorktree } = await import('./workspace');
+    const result = await ensureWorktree(repo, 'chat-2', { branch: 'fix/named', baseBranch: 'feature/x' });
+    expect(result.ok && result.branch).toBe('fix/named');
+    expect(git('rev-parse', 'fix/named')).toBe(git('rev-parse', 'feature/x'));
+  });
+
+  it('explains when the folder is not a git repository', async () => {
+    const { ensureWorktree } = await import('./workspace');
+    const plain = mkdtempSync(join(tmpdir(), 'xyne-plain-'));
+    try {
+      const result = await ensureWorktree(plain, 'chat-3');
+      expect(result.ok).toBe(false);
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});

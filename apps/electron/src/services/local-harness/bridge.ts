@@ -54,6 +54,7 @@ import {
   listGitBranches,
   readGitMetadata,
   switchGitBranch,
+  ensureWorktree,
   type SwitchBranchResult,
   realPathOrNull,
   type LocalGitBranches,
@@ -603,7 +604,7 @@ export class LocalHarnessBridge {
 
       const sandbox = envelope.localSandbox ?? null;
       const workspace = envelope.workspace ?? null;
-      const attachedPath = workspace ? await this.resolveAllowedWorkspace(workspace) : null;
+      let attachedPath = workspace ? await this.resolveAllowedWorkspace(workspace) : null;
       if (workspace && !attachedPath) {
         await this.reportResult(envelope.runId, token, {
           status: 'failed',
@@ -611,6 +612,18 @@ export class LocalHarnessBridge {
           error: `Folder is not attached on this device: ${workspace.path}`,
         });
         return;
+      }
+      if (workspace?.mode === 'worktree' && attachedPath) {
+        const worktree = await ensureWorktree(attachedPath, sanitizeRunDirName(envelope.conversationId), {
+          ...(workspace.baseBranch ? { baseBranch: workspace.baseBranch } : {}),
+          ...(workspace.worktreeBranch ? { branch: workspace.worktreeBranch } : {}),
+          ...(workspace.startFromRemote ? { startFromRemote: true } : {}),
+        });
+        if (!worktree.ok) {
+          await this.reportResult(envelope.runId, token, { status: 'failed', text: '', error: worktree.message });
+          return;
+        }
+        attachedPath = worktree.path;
       }
 
       const workspaceDir = attachedPath

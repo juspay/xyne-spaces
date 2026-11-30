@@ -149,6 +149,10 @@ export interface LocalHarnessRunEnvelope {
     path: string;
     name: string;
     branch?: string;
+    mode?: "checkout" | "worktree";
+    baseBranch?: string;
+    worktreeBranch?: string;
+    startFromRemote?: boolean;
   };
   localSandbox?: {
     command: string;

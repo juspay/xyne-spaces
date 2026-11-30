@@ -1,7 +1,7 @@
 import { execFile } from 'child_process';
 import { promises as fsp } from 'fs';
 import { homedir } from 'os';
-import { isAbsolute, relative, resolve, sep } from 'path';
+import { isAbsolute, join, relative, resolve, sep } from 'path';
 import log from 'electron-log/main';
 import type { LocalHarnessWorkspaceDiff, LocalHarnessWorkspaceSpec } from './contract';
 
@@ -52,6 +52,64 @@ export type SwitchBranchResult =
 
 async function refExists(cwd: string, ref: string): Promise<boolean> {
   return (await runGit(cwd, ['rev-parse', '--verify', '--quiet', ref], GIT_META_TIMEOUT_MS)).ok;
+}
+
+const GIT_WORKTREE_TIMEOUT_MS = 120000;
+export const WORKTREE_ROOT = join('.xyne', 'worktrees');
+
+export type WorktreeResult =
+  | { ok: true; path: string; branch: string; created: boolean }
+  | { ok: false; message: string };
+
+async function excludeWorktreeRoot(repoRoot: string): Promise<void> {
+  const excludePath = await runGit(repoRoot, ['rev-parse', '--git-path', 'info/exclude'], GIT_META_TIMEOUT_MS);
+  if (!excludePath.ok) return;
+  const file = resolve(repoRoot, excludePath.stdout.trim());
+  const current = await fsp.readFile(file, 'utf8').catch(() => '');
+  if (current.split('\n').some((line) => line.trim() === '.xyne/')) return;
+  await fsp.mkdir(resolve(file, '..'), { recursive: true }).catch(() => undefined);
+  await fsp.appendFile(file, `${current && !current.endsWith('\n') ? '\n' : ''}.xyne/\n`).catch(() => undefined);
+}
+
+export async function ensureWorktree(
+  folder: string,
+  id: string,
+  options: { baseBranch?: string; branch?: string; startFromRemote?: boolean } = {},
+): Promise<WorktreeResult> {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) return { ok: false, message: 'This chat has no usable id for a worktree.' };
+  const top = await runGit(folder, ['rev-parse', '--show-toplevel'], GIT_META_TIMEOUT_MS);
+  if (!top.ok || !top.stdout.trim()) {
+    return { ok: false, message: "This folder isn't a git repository, so it can't have a worktree." };
+  }
+  const repoRoot = top.stdout.trim();
+  const path = join(repoRoot, WORKTREE_ROOT, id);
+  if (await isExistingDirectory(path)) {
+    const head = await runGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
+    if (head.ok) return { ok: true, path, branch: head.stdout.trim(), created: false };
+  }
+  const branch = options.branch?.trim() || `xyne/${id.slice(-12)}`;
+  if (!isValidBranchName(branch) || (options.baseBranch && !isValidBranchName(options.baseBranch))) {
+    return { ok: false, message: 'That branch name is not valid.' };
+  }
+  let base = options.baseBranch?.trim() || '';
+  if (!base) {
+    const head = await runGit(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
+    base = head.ok ? head.stdout.trim() : 'HEAD';
+  }
+  if (options.startFromRemote && !base.startsWith('origin/')) {
+    await runGit(repoRoot, ['fetch', 'origin', base], GIT_WORKTREE_TIMEOUT_MS);
+    if (await refExists(repoRoot, `refs/remotes/origin/${base}`)) base = `origin/${base}`;
+  }
+  await excludeWorktreeRoot(repoRoot);
+  const exists = await refExists(repoRoot, `refs/heads/${branch}`);
+  const args = exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, base];
+  const added = await runGit(repoRoot, args, GIT_WORKTREE_TIMEOUT_MS);
+  if (!added.ok) {
+    const detail = added.stderr.trim().split('\n')[0]?.replace(/^(fatal|error):\s*/, '') ?? '';
+    return { ok: false, message: detail ? `Couldn't create the worktree: ${detail}` : "Couldn't create the worktree." };
+  }
+  log.info(`[LocalHarness] created worktree ${path} on ${branch} from ${base}`);
+  return { ok: true, path, branch, created: true };
 }
 
 export async function switchGitBranch(

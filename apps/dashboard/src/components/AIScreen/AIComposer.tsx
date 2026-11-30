@@ -25,6 +25,7 @@ import {
   attachedContextToSelections,
   type ContextSelections,
   type AttachedContextItem,
+  type SelectedLocalFolder,
 } from '../Chat/XyneAISidebar/components/ContextPickerPanel';
 import type { Message, UserTag } from '../Chat/XyneAISidebar/utils/XyneAITypes';
 import { EMPTY_COMPOSER_CONTEXT, type ComposerContext } from './composerContext';
@@ -51,6 +52,8 @@ import { AIComposerBox } from './AIComposerBox';
 import {
   ComposerBranchPicker,
   ComposerFolderPicker,
+  ComposerWorkspacePicker,
+  type ComposerWorkspaceMode,
   hasLocalGit,
   harnessLabel,
   useAttachedFolders,
@@ -326,6 +329,43 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     }));
   }, []);
   const folderPicker = useLocalFolderPicker(setLocalFolder);
+  const worktreeMode = localFolder?.workspaceMode === 'worktree';
+  const updateLocalFolder = useCallback(
+    (patch: {
+      [K in Exclude<keyof SelectedLocalFolder, 'path' | 'name'>]?:
+        | SelectedLocalFolder[K]
+        | undefined;
+    }): void => {
+      setSelections(prev => {
+        const folder = prev.localFolders[0];
+        if (!folder) return prev;
+        const next: SelectedLocalFolder = { ...folder };
+        for (const [key, value] of Object.entries(patch) as Array<
+          [keyof typeof patch, (typeof patch)[keyof typeof patch]]
+        >) {
+          if (value === undefined || value === false) delete next[key];
+          else Object.assign(next, { [key]: value });
+        }
+        return { ...prev, localFolders: [next] };
+      });
+    },
+    [],
+  );
+  const setWorkspaceMode = useCallback(
+    (mode: ComposerWorkspaceMode): void => {
+      updateLocalFolder(
+        mode === 'worktree'
+          ? { workspaceMode: 'worktree' }
+          : {
+              workspaceMode: undefined,
+              baseBranch: undefined,
+              worktreeBranch: undefined,
+              startFromRemote: undefined,
+            },
+      );
+    },
+    [updateLocalFolder],
+  );
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const localFolderPathForSwitch = localFolder?.path ?? null;
   const reloadFolderGit = folderGit.reload;
@@ -932,6 +972,19 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                     : null
                 }
               />
+              {localFolder && (
+                <>
+                  <span
+                    className='pointer-events-none mx-0.5 h-3.5 w-px select-none bg-border'
+                    aria-hidden
+                  />
+                  <ComposerWorkspacePicker
+                    value={worktreeMode ? 'worktree' : 'checkout'}
+                    onChange={setWorkspaceMode}
+                    projectPath={localFolder.path}
+                  />
+                </>
+              )}
               {localFolder && folderBranch && (
                 <>
                   <span
@@ -939,15 +992,30 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                     aria-hidden
                   />
                   <ComposerBranchPicker
-                    value={folderBranch}
-                    refs={folderGit.refs}
+                    value={
+                      worktreeMode
+                        ? (localFolder.worktreeBranch ?? localFolder.baseBranch ?? folderBranch)
+                        : folderBranch
+                    }
+                    refs={
+                      worktreeMode && localFolder.worktreeBranch
+                        ? [{ name: localFolder.worktreeBranch }, ...folderGit.refs]
+                        : folderGit.refs
+                    }
                     onChange={branch => {
-                      if (branch !== folderBranch) void switchFolderBranch(branch);
+                      if (worktreeMode) {
+                        updateLocalFolder({ baseBranch: branch, worktreeBranch: undefined });
+                      } else if (branch !== folderBranch) {
+                        void switchFolderBranch(branch);
+                      }
                     }}
-                    onCreate={branch => void switchFolderBranch(branch, true)}
-                    showStartFromRemote={false}
-                    startFromRemote={false}
-                    onStartFromRemoteChange={() => undefined}
+                    onCreate={branch => {
+                      if (worktreeMode) updateLocalFolder({ worktreeBranch: branch });
+                      else void switchFolderBranch(branch, true);
+                    }}
+                    showStartFromRemote={worktreeMode}
+                    startFromRemote={Boolean(localFolder.startFromRemote)}
+                    onStartFromRemoteChange={value => updateLocalFolder({ startFromRemote: value })}
                     status={
                       switchingBranch || folderGit.status === 'idle' ? 'loading' : folderGit.status
                     }
