@@ -80,6 +80,83 @@ export async function readGitMetadata(cwd: string): Promise<{ branch?: string; r
   return meta;
 }
 
+const GIT_BRANCH_LIST_LIMIT = 200;
+
+export interface LocalGitBranch {
+  name: string;
+  current: boolean;
+  isDefault: boolean;
+  /** Checked out in another worktree of this repository. */
+  worktree: boolean;
+  remote: boolean;
+}
+
+export interface LocalGitBranches {
+  isRepo: boolean;
+  current: string | null;
+  branches: LocalGitBranch[];
+}
+
+/** Local and remote branches of the repository at `cwd`, most recently committed first. Read-only. */
+export async function listGitBranches(cwd: string): Promise<LocalGitBranches> {
+  const inside = await runGit(cwd, ['rev-parse', '--is-inside-work-tree'], GIT_META_TIMEOUT_MS);
+  if (!inside.ok || inside.stdout.trim() !== 'true') return { isRepo: false, current: null, branches: [] };
+
+  const [refsOut, defaultOut, worktreesOut] = await Promise.all([
+    runGit(
+      cwd,
+      [
+        'for-each-ref',
+        '--sort=-committerdate',
+        `--count=${GIT_BRANCH_LIST_LIMIT}`,
+        '--format=%(refname)%09%(refname:short)%09%(HEAD)',
+        'refs/heads',
+        'refs/remotes',
+      ],
+      GIT_META_TIMEOUT_MS,
+    ),
+    runGit(cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], GIT_META_TIMEOUT_MS),
+    runGit(cwd, ['worktree', 'list', '--porcelain'], GIT_META_TIMEOUT_MS),
+  ]);
+
+  // "origin/main" → "main"; repos without a remote HEAD fall back to main/master below.
+  const remoteDefault = defaultOut.ok ? defaultOut.stdout.trim().replace(/^[^/]+\//, '') : '';
+
+  // Branches checked out in a worktree other than the main one (the first entry).
+  const worktreeBranches = new Set<string>();
+  if (worktreesOut.ok) {
+    const blocks = worktreesOut.stdout.trim().split(/\n\n+/).slice(1);
+    for (const block of blocks) {
+      const match = /^branch refs\/heads\/(.+)$/m.exec(block);
+      if (match?.[1]) worktreeBranches.add(match[1]);
+    }
+  }
+
+  const branches: LocalGitBranch[] = [];
+  let current: string | null = null;
+  if (refsOut.ok) {
+    for (const line of refsOut.stdout.split('\n')) {
+      const [fullRef, name, head] = line.split('\t');
+      if (!fullRef || !name || fullRef.endsWith('/HEAD')) continue;
+      const remote = fullRef.startsWith('refs/remotes/');
+      const isCurrent = !remote && head === '*';
+      if (isCurrent) current = name;
+      branches.push({ name, current: isCurrent, isDefault: false, worktree: !remote && worktreeBranches.has(name), remote });
+    }
+  }
+
+  const localNames = new Set(branches.filter((b) => !b.remote).map((b) => b.name));
+  const defaultName =
+    remoteDefault && localNames.has(remoteDefault)
+      ? remoteDefault
+      : ['main', 'master'].find((n) => localNames.has(n)) ?? null;
+  for (const branch of branches) branch.isDefault = !branch.remote && branch.name === defaultName;
+
+  // Current first, then the default, then everything else in commit order.
+  branches.sort((a, b) => Number(b.current) - Number(a.current) || Number(b.isDefault) - Number(a.isDefault));
+  return { isRepo: true, current, branches };
+}
+
 export function buildWorkspacePromptSection(workspace: LocalHarnessWorkspaceSpec): string {
   const branchLine = workspace.branch ? ` (git branch \`${workspace.branch}\`)` : '';
   return [

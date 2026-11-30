@@ -705,6 +705,13 @@ const electronAPI = {
       ipcRenderer.invoke('local-harness:pick-folder'),
     listFolders: (): Promise<Array<{ path: string; name: string }>> =>
       ipcRenderer.invoke('local-harness:list-folders'),
+    listBranches: (
+      folderPath: string,
+    ): Promise<{
+      isRepo: boolean;
+      current: string | null;
+      branches: Array<{ name: string; current: boolean; isDefault: boolean; worktree: boolean; remote: boolean }>;
+    } | null> => ipcRenderer.invoke('local-harness:list-branches', folderPath),
     onPageToolRequest: (
       callback: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
     ) => {

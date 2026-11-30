@@ -51,8 +51,10 @@ import {
   isExistingDirectory,
   isPathInside,
   isRejectedWorkspacePath,
+  listGitBranches,
   readGitMetadata,
   realPathOrNull,
+  type LocalGitBranches,
   type LocalWorkspaceEntry,
 } from './workspace';
 import {
@@ -198,6 +200,13 @@ export class LocalHarnessBridge {
 
     const meta = await readGitMetadata(realPath);
     return { path: realPath, name, ...meta };
+  }
+
+  /** Branches of an attached folder. Null when the folder was never attached on this device. */
+  async listBranches(candidate: string): Promise<LocalGitBranches | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    return listGitBranches(allowed);
   }
 
   private async resolveAllowedWorkspace(workspace: LocalHarnessWorkspaceSpec): Promise<string | null> {

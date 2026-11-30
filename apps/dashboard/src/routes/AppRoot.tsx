@@ -18,6 +18,8 @@ import WorkspaceSelectionScreen from './WorkspaceSelectionScreen';
 import SdkSsoAuthorizeScreen from './SdkSsoAuthorizeScreen';
 import QuestionnaireScreen from './QuestionnaireScreen/QuestionnaireScreen';
 import IntentPlaygroundScreen from './IntentPlaygroundScreen';
+import ComposerPlaygroundScreen from './ComposerPlaygroundScreen';
+import T3ComposerPlaygroundScreen from './T3ComposerPlaygroundScreen';
 import ChatScreen from './ChatScreen/ChatScreen';
 import ThreadMessages from '../components/Chat/ThreadPannel';
 import TicketView from '../components/Tickets/TicketView/TicketView';
@@ -1183,6 +1185,8 @@ export const router = createBrowserRouter([
                         element: <ControlPanelSessionScreen />,
                       },
                       { path: 'settings', element: <ClawSettingsScreen /> },
+                      // Throwaway: T3 Code's composer next to the new unified composer.
+                      { path: 'composer-playground', element: <T3ComposerPlaygroundScreen /> },
                     ],
                   },
                 ],
@@ -1198,6 +1202,12 @@ export const router = createBrowserRouter([
                 path: 'intent-playground',
                 element: <IntentPlaygroundScreen />,
               },
+              {
+                // Throwaway: AI home vs Ask AI sidebar composers side by side.
+                path: 'composer-playground',
+                element: <ComposerPlaygroundScreen />,
+              },
+              { path: 't3-composer', element: <Navigate to='../ai/composer-playground' replace /> },
               {
                 path: 'rca',
                 element: <RCAListScreen />,

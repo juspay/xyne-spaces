@@ -390,6 +390,8 @@ export interface ElectronAPI {
     ) => Promise<LocalHarnessStatus>;
     pickFolder?: () => Promise<LocalHarnessFolder | null>;
     listFolders?: () => Promise<Array<{ path: string; name: string }>>;
+    /** Branches of a folder attached through pickFolder; null for any other path. */
+    listBranches?: (folderPath: string) => Promise<LocalHarnessBranches | null>;
     onPageToolRequest?: (
       listener: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
     ) => () => void;
@@ -409,6 +411,18 @@ export interface ElectronAPI {
   readErrorReportRecordingFile?(recordingToken: string): Promise<ArrayBuffer>;
   cleanupErrorReportRecording?(filePath: string): Promise<void>;
   onErrorReportRecordingProgress?(callback: (data: { elapsedSeconds: number }) => void): () => void;
+}
+
+export interface LocalHarnessBranches {
+  isRepo: boolean;
+  current: string | null;
+  branches: Array<{
+    name: string;
+    current: boolean;
+    isDefault: boolean;
+    worktree: boolean;
+    remote: boolean;
+  }>;
 }
 
 export interface LocalHarnessFolder {

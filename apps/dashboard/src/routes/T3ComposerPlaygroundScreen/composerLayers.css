@@ -1,0 +1,31 @@
+/* Exploded view of the real ComposerShell: layers stand upright, one behind another, seen from the side. */
+
+.ocx-scene {
+  perspective: 1400px;
+  perspective-origin: 50% 40%;
+}
+
+.ocx-stage {
+  transition: transform 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  transform-style: preserve-3d;
+}
+
+.ocx-stage[data-exploded="true"] {
+  transform: translateX(40px) rotateX(6deg) rotateY(34deg) scale(0.88);
+}
+
+.ocx-stage [data-composer-shell],
+.ocx-stage [data-composer-frame],
+.ocx-stage [data-composer-slot] {
+  transform-style: preserve-3d;
+  transition: transform 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.ocx-stage[data-exploded="true"] [data-composer-slot="lip"] {
+  transform: translateZ(-110px);
+}
+
+.ocx-stage[data-exploded="true"] [data-composer-slot="footer-start"],
+.ocx-stage[data-exploded="true"] [data-composer-slot="footer-end"] {
+  transform: translateZ(110px);
+}
