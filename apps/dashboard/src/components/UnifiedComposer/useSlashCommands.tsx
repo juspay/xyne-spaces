@@ -66,6 +66,11 @@ function CommandRows({
               <CommandIcon name={command.name} />
             </span>
             <span className='shrink-0'>{command.label}</span>
+            {command.argsHint && (
+              <span className='shrink-0 font-mono text-xs text-muted-foreground/70'>
+                {command.argsHint}
+              </span>
+            )}
             <span className='min-w-0 truncate text-muted-foreground'>{command.help}</span>
           </Command.Item>
         ))}
