@@ -12,7 +12,7 @@ export type SizeOverride = (sheetId: string, axis: Axis, id: string) => number |
 export class Sizes {
   private readonly map
   private readonly cache = new Map<string, Float64Array>()
-  private readonly overrides: SizeOverride[] = []
+  private readonly overrides: { fn: SizeOverride; active: () => boolean }[] = []
 
   constructor(private readonly wb: Workbook) {
     this.map = wb.shared<number>('ysheet.sizes', {
@@ -40,16 +40,18 @@ export class Sizes {
   /**
    * Let another module decide the size of some rows or columns: a filter or an
    * outline hides rows by answering 0. Call `invalidate()` when the answers change.
+   * `active` says whether the override has anything to say at all right now;
+   * while none does, sizing a large sheet skips the per-row questions.
    */
-  override(fn: SizeOverride): void {
-    this.overrides.push(fn)
+  override(fn: SizeOverride, active: () => boolean = () => true): void {
+    this.overrides.push({ fn, active })
     this.cache.clear()
   }
   invalidate(): void {
     this.cache.clear()
   }
   private sizeOf(sheetId: string, axis: Axis, id: string): number {
-    for (const fn of this.overrides) {
+    for (const { fn } of this.overrides) {
       const v = fn(sheetId, axis, id)
       if (v !== undefined) return v
     }
@@ -87,7 +89,7 @@ export class Sizes {
     const dflt = axis === 'rows' ? DEFAULT_ROW_HEIGHT : DEFAULT_COL_WIDTH
     const out = new Float64Array(ids.length + 1)
     // The common case - nothing sized, nothing overridden - skips the per-row lookups.
-    const plain = this.map.size === 0 && this.overrides.length === 0
+    const plain = this.map.size === 0 && !this.overrides.some((o) => o.active())
     for (let i = 0; i < ids.length; i++) out[i + 1] = out[i]! + (plain ? dflt : this.sizeOf(sheetId, axis, ids[i]!))
     this.cache.set(cacheKey, out)
     return out
@@ -102,6 +104,73 @@ export class Sizes {
       const i = axis === 'rows' ? this.wb.rowIndex(sheetId, id) : this.wb.colIndex(sheetId, id)
       if (i !== undefined) cb(i, size)
     })
+  }
+}
+
+/**
+ * Rows and columns hidden by hand. They stay in the sheet and in formulas;
+ * they just take no room on screen.
+ * Storage: `ysheet.hidden`, keyed `sheetId/r/rowId` and `sheetId/c/colId`.
+ */
+export class Hidden {
+  private readonly map
+
+  constructor(private readonly wb: Workbook) {
+    const sizes = wb.use(Sizes)
+    this.map = wb.shared<boolean>('ysheet.hidden', {
+      onChange: () => {
+        sizes.invalidate()
+        return 'layout'
+      },
+    })
+    sizes.override(
+      (sheetId, axis, id) => (this.map.get(this.key(sheetId, axis, id)) === true ? 0 : undefined),
+      () => this.map.size > 0,
+    )
+    wb.hooks.deleteAxis.add((sheetId, axis, doomed) => {
+      for (const id of doomed) this.map.delete(this.key(sheetId, axis, id))
+    })
+    const dropSheet = (sheetId: string | null) => {
+      for (const k of [...this.map.keys()]) if (sheetId === null || splitSheetKey(k)[0] === sheetId) this.map.delete(k)
+    }
+    wb.hooks.removeSheet.add(dropSheet)
+    wb.hooks.clear.add(() => dropSheet(null))
+  }
+
+  private key(sheetId: string, axis: Axis, id: string): string {
+    return sheetKey(sheetId, `${axis === 'rows' ? 'r' : 'c'}/${id}`)
+  }
+
+  isHidden(sheetId: string, axis: Axis, index: number): boolean {
+    if (this.map.size === 0) return false
+    const id = axis === 'rows' ? this.wb.rowId(sheetId, index) : this.wb.colId(sheetId, index)
+    return id !== undefined && this.map.get(this.key(sheetId, axis, id)) === true
+  }
+
+  /** Hide or show `count` rows or columns starting at `at`. */
+  set(sheetId: string, axis: Axis, at: number, count: number, hidden: boolean): void {
+    const ids = this.wb.axisIds(sheetId, axis).slice(at, at + count)
+    this.wb.batch(() => {
+      for (const id of ids) {
+        const k = this.key(sheetId, axis, id)
+        if (hidden) this.map.set(k, true)
+        else if (this.map.has(k)) this.map.delete(k)
+      }
+    })
+  }
+
+  /** Indexes of the hidden rows or columns of a sheet, ascending. */
+  list(sheetId: string, axis: Axis): number[] {
+    const out: number[] = []
+    if (this.map.size === 0) return out
+    const prefix = sheetKey(sheetId, axis === 'rows' ? 'r/' : 'c/')
+    this.map.forEach((v, k) => {
+      if (v !== true || !k.startsWith(prefix)) return
+      const id = k.slice(prefix.length)
+      const i = axis === 'rows' ? this.wb.rowIndex(sheetId, id) : this.wb.colIndex(sheetId, id)
+      if (i !== undefined) out.push(i)
+    })
+    return out.sort((a, b) => a - b)
   }
 }
 

@@ -388,6 +388,12 @@ export function drawFrame(ctx: CanvasRenderingContext2D, f: Frame): void {
     for (let c = from; c <= to; c++) {
       const x = headerW + cols[c]! - sx
       const w = cols[c + 1]! - cols[c]!
+      if (w <= 0) {
+        // A hidden column: mark the seam so it can be found again.
+        ctx.fillStyle = theme.accent
+        ctx.fillRect(Math.round(x) - 2, 0, 3, HEADER_H)
+        continue
+      }
       const selected = c >= s.c1 && c <= s.c2
       if (selected) {
         ctx.fillStyle = theme.headerActiveBg
@@ -413,6 +419,11 @@ export function drawFrame(ctx: CanvasRenderingContext2D, f: Frame): void {
     for (let r = from; r <= to; r++) {
       const y = HEADER_H + rows[r]! - sy
       const h = rows[r + 1]! - rows[r]!
+      if (h <= 0) {
+        ctx.fillStyle = theme.accent
+        ctx.fillRect(0, Math.round(y) - 2, headerW, 3)
+        continue
+      }
       const selected = r >= s.r1 && r <= s.r2
       if (selected) {
         ctx.fillStyle = theme.headerActiveBg

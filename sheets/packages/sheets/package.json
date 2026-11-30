@@ -13,7 +13,8 @@
     "@ysheet/react": "*",
     "@ysheet/xlsx": "*",
     "@ysheet/notes": "*",
-    "@ysheet/charts": "*"
+    "@ysheet/charts": "*",
+    "@ysheet/filter": "*"
   },
   "peerDependencies": {
     "react": "^18 || ^19",

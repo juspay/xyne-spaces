@@ -1,0 +1,116 @@
+.ysheet .ys-filter-button,
+.ysheet .ys-filter-button[aria-pressed='true'] {
+  position: absolute;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ysheet .ys-filter-button:hover:not(:disabled),
+.ysheet .ys-filter-button:focus-visible {
+  background: rgba(26, 115, 232, 0.16);
+  outline: none;
+  box-shadow: none;
+}
+.ys-filter-status {
+  margin-left: 4px;
+  font-size: 12px;
+  color: #188038;
+  white-space: nowrap;
+}
+.ys-filter-pop {
+  position: absolute;
+  z-index: 6;
+}
+.ys-filter-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 250px;
+  padding: 10px;
+  font-size: 12px;
+  color: #1f2328;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  cursor: default;
+}
+.ys-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ys-filter-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+  color: #5b6470;
+}
+.ys-filter-menu button,
+.ys-filter-menu select,
+.ys-filter-menu input:not([type='checkbox']) {
+  height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+}
+.ys-filter-menu input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 0;
+}
+.ys-filter-menu button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ys-filter-menu button:hover:not(:disabled) {
+  background: #f1f3f5;
+}
+.ys-filter-menu button:disabled {
+  color: #9aa3ad;
+  cursor: default;
+}
+.ys-filter-values {
+  display: flex;
+  flex-direction: column;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid #e3e5e8;
+  border-radius: 4px;
+  padding: 4px;
+}
+.ys-filter-values label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+.ys-filter-values label:hover {
+  background: #f1f3f5;
+}
+.ys-filter-values label span:first-of-type {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ys-filter-count,
+.ys-filter-none {
+  color: #5b6470;
+}
+.ys-filter-none {
+  padding: 6px 4px;
+}
+.ys-filter-foot span {
+  flex: 1;
+  color: #5b6470;
+}

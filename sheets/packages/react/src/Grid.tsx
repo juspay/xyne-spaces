@@ -374,6 +374,18 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
   const move = (dr: number, dc: number, extend: boolean, toEdge: boolean) => {
     const from = extend ? selection.focus : selection.active
     const to = toEdge ? jump(from.row, from.col, Math.sign(dr), Math.sign(dc)) : { row: Math.max(0, Math.min(nRows - 1, from.row + dr)), col: Math.max(0, Math.min(nCols - 1, from.col + dc)) }
+    // Hidden rows and columns take no room; step over them rather than park the cursor where it cannot be seen.
+    const shown = (offsets: Float64Array, i: number) => offsets[i + 1]! > offsets[i]!
+    const skip = (offsets: Float64Array, i: number, step: number, n: number) => {
+      let j = i
+      while (j + step >= 0 && j + step < n && !shown(offsets, j)) j += step
+      if (shown(offsets, j)) return j
+      // Ran into the edge: come back to the nearest visible one on the other side.
+      for (j = i; j >= 0 && j < n; j -= step) if (shown(offsets, j)) return j
+      return i
+    }
+    if (dr !== 0) to.row = skip(rows, to.row, Math.sign(dr), nRows)
+    if (dc !== 0) to.col = skip(cols, to.col, Math.sign(dc), nCols)
     select(extend ? { ...selection, focus: to } : cellSelection(to.row, to.col))
   }
 
@@ -467,9 +479,19 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
     const used = wb.usedRange(sheetId)
     const r: RangePos = { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
     const lines: string[] = []
+    // Hidden and filtered-out rows and columns are left out, so what is copied is what is on screen.
+    let skipped = false
     for (let row = r.r1; row <= r.r2; row++) {
+      if (rows[row + 1]! <= rows[row]!) {
+        skipped = true
+        continue
+      }
       const cells: string[] = []
       for (let col = r.c1; col <= r.c2; col++) {
+        if (cols[col + 1]! <= cols[col]!) {
+          skipped = true
+          continue
+        }
         const text = formatValue(wb.getValue(sheetId, row, col), fmt.getStyle(sheetId, row, col)?.numFmt, { date1904: wb.date1904 })
         cells.push(/[\t\n"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text)
       }
@@ -479,8 +501,9 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
     e.clipboardData.setData('text/plain', text)
     e.preventDefault()
     // Formulas and formatting cannot ride on plain text, so keep a rich copy for pastes that stay in-app.
-    clip.current = { text, data: clipboard.copy(sheetId, r), sheetId }
-    if (cut && !readOnly) {
+    // ...unless something was left out: then the plain text is the only faithful copy.
+    clip.current = skipped ? null : { text, data: clipboard.copy(sheetId, r), sheetId }
+    if (cut && !readOnly && !skipped) {
       wb.batch(() => {
         wb.clearRange(sheetId, r)
         fmt.clear(sheetId, r)

@@ -23,7 +23,8 @@
     "@ysheet/model": "*",
     "@ysheet/pivot": "*",
     "@y-sweet/client": "^0.9.1",
-    "@ysheet/charts": "*"
+    "@ysheet/charts": "*",
+    "@ysheet/filter": "*"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
