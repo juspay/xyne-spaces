@@ -1,4 +1,23 @@
 /**
+ *
+ * Human explanation of this file :
+ *
+ * This folder is the "git scope": the list of repos ONE sandbox may use through git-gateway.
+ *
+ * repos.ts   -> profile to repo list (each address written one standard way)
+ * token.ts   -> sign a list (claw-auth) and check a signed list (git-gateway)
+ * request.ts -> read a git request that reaches git-gateway, and allow or refuse it
+ *
+ * Why this is required : claw-auth signs the list and git-gateway checks it. Both must agree
+ * byte for byte on the format, so both use this one shared code.
+ *
+ * Flow : runtime asks claw-auth -> claw-auth signs the profile's repos for that sandbox ->
+ * runtime puts the list on the sandbox's claim -> git-gateway reads the claim, checks the
+ * signature, and allows fetch/push only for repos on the list.
+ *
+ * The long block below is the exact format, for anyone who needs to produce or read a token.
+ */
+/**
  * Git scope: the signed list of repositories ONE sandbox may fetch from or push
  * to through the git-gateway.
  *
