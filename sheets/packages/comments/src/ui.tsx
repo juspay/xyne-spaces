@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { formatA1 } from '@ysheet/core'
 import type { Workbook } from '@ysheet/model'
-import { cellSelection, type FeatureContext, type GridGeometry, type UiFeature } from '@ysheet/react'
+import { cellSelection, type FeatureContext, type GridGeometry, type UiFeature, Icon, inMenu } from '@ysheet/react'
 import { initial, timeAgo, type Author } from './index'
 import { Comments, type Thread } from './model'
 import './comments.css'
@@ -160,10 +160,15 @@ export const commentsFeature: UiFeature = {
     const [open, setOpen] = state('comments.open', false)
     const n = wb.use(Comments).list(sheetId).filter((t) => !t.resolved).length
     return (
-      <button className="ys-text" aria-pressed={open} onClick={() => setOpen(!open)} title="Comment threads on this sheet">
-        Comments{n > 0 ? ` (${n})` : ''}
+      <button className="ys-badged" aria-label={`Comments${n > 0 ? ` (${n})` : ''}`} aria-pressed={open} onClick={() => setOpen(!open)} title="Comment threads on this sheet">
+        <Icon name="comment" />
+        {n > 0 && <span className="ys-badge">{n}</span>}
       </button>
     )
+  },
+  commands(ctx) {
+    const [open, setOpen] = ctx.state('comments.open', false)
+    return [...inMenu('Insert', this.menu!(ctx)), { menu: 'View', label: 'Comments', checked: open, run: () => setOpen(!open) }]
   },
   menu({ sheetId, active, readOnly, state }) {
     if (readOnly) return []

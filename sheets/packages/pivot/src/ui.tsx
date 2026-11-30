@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { formatA1Range, formatValue } from '@ysheet/core'
 import type { Workbook } from '@ysheet/model'
-import type { UiFeature } from '@ysheet/react'
+import { type UiFeature, type FeatureContext, Icon } from '@ysheet/react'
 import { AGGREGATIONS, type Aggregation } from './compute'
 import { Pivots, type PivotInfo, type PivotPatch } from './model'
 import './pivot.css'
@@ -127,31 +127,33 @@ function AddField({ label, fields, onAdd, disabled }: { label: string; fields: {
 }
 
 /** Pivot tables: a toolbar button that creates one, and the panel that configures the one under the cursor. */
+/** Pivot the selection (or, from a single cell, the whole used area) into a new sheet. */
+function createPivot({ wb, sheetId, range, report, showSheet }: FeatureContext) {
+  const single = range.r1 === range.r2 && range.c1 === range.c2
+  const used = wb.usedRange(sheetId)
+  const source = single
+    ? { r1: 0, c1: 0, r2: Math.max(0, used.rows - 1), c2: Math.max(0, used.cols - 1) }
+    : { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
+  if (source.r2 <= source.r1) return report('A pivot table needs a header row and at least one row of data. Select the data first.')
+  report(null)
+  const out = wb.batch(() => {
+    const id = wb.addSheet('Pivot')
+    wb.use(Pivots).add(id, 0, 0, sheetId, source)
+    return id
+  })
+  showSheet(out)
+}
+
 export const pivotFeature: UiFeature = {
   id: 'pivot',
-  toolbar({ wb, sheetId, range, readOnly, report, showSheet }) {
-    /** Pivot the selection (or, from a single cell, the whole used area) into a new sheet. */
-    const create = () => {
-      const single = range.r1 === range.r2 && range.c1 === range.c2
-      const used = wb.usedRange(sheetId)
-      const source = single
-        ? { r1: 0, c1: 0, r2: Math.max(0, used.rows - 1), c2: Math.max(0, used.cols - 1) }
-        : { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
-      if (source.r2 <= source.r1) return report('A pivot table needs a header row and at least one row of data. Select the data first.')
-      report(null)
-      const out = wb.batch(() => {
-        const id = wb.addSheet('Pivot')
-        wb.use(Pivots).add(id, 0, 0, sheetId, source)
-        return id
-      })
-      showSheet(out)
-    }
+  toolbar(ctx) {
     return (
-      <button className="ys-text" disabled={readOnly} onClick={create} title="Summarise the selected data in a pivot table on a new sheet">
-        Pivot table
+      <button aria-label="Pivot table" disabled={ctx.readOnly} onClick={() => createPivot(ctx)} title="Summarise the selected data in a pivot table on a new sheet">
+        <Icon name="pivot" />
       </button>
     )
   },
+  commands: (ctx) => [{ menu: 'Insert', label: 'Pivot table', disabled: ctx.readOnly, run: () => createPivot(ctx) }],
   panel({ wb, sheetId, active, readOnly }) {
     const pivots = wb.use(Pivots)
     const id = pivots.at(sheetId, active.row, active.col)

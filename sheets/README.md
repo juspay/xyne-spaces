@@ -44,7 +44,7 @@ Edits, cursors and notes sync between the tabs.
 |---|---|
 | `npm run dev` | Start the app on port 5199 (`PORT=5300 npm run dev` to use another) |
 | `npm test` | 324 unit tests, on both engines, plus the layering and architecture rules |
-| `npm run e2e` | 60 browser tests. First time only: `npx playwright install chromium-headless-shell` |
+| `npm run e2e` | 62 browser tests. First time only: `npx playwright install chromium-headless-shell` |
 | `npm run typecheck` | Type-check every package |
 | `npm run build` | Production build of the demo into `apps/demo/dist` |
 | `npm run notices` | Regenerate `THIRD_PARTY_NOTICES.md` |
@@ -138,7 +138,7 @@ flowchart LR
 | Protected ranges (`protect`) | TypeScript | 327 | On each edit |
 | Standard assembly (`sheets`) | TypeScript | 54 | At start-up |
 
-Tests: 324 unit tests and 60 browser tests pass, the browser tests on each engine. One more browser test needs a
+Tests: 324 unit tests and 62 browser tests pass, the browser tests on each engine. One more browser test needs a
 Y-Sweet server and is skipped without one; it was not run in the session that added the features below.
 
 ## Layers and contracts
@@ -250,6 +250,7 @@ To retake every screenshot, start the dev server and run
 | `Sizes.override` | hide or resize rows by rule | (tested; no shipped feature yet) |
 | `SnapshotParts` | take part in import/export | pivots, notes |
 | `UiFeature.toolbar` / `menu` / `panel` / `shortcut` | controls | formatting, structure, sort, freeze, merge, pivot, files, notes |
+| `UiFeature.commands` | entries in the menu bar (File, Edit, View, Insert, Format, Data) | every feature; the shell adds only Undo and Redo |
 | `UiFeature.paint` | draw on the canvas | notes (corner marker) |
 | `UiFeature.layer` | float elements over cells | notes (popover) |
 

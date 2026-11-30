@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CONDITION_NAMES, CONDITION_OPS, conditionOperands, formatA1Range, parseA1Range, type Condition, type ConditionOp, type RangePos } from '@ysheet/core'
 import type { Workbook } from '@ysheet/model'
-import type { UiFeature } from '@ysheet/react'
+import { type UiFeature, Icon } from '@ysheet/react'
 import { describeRule, type Rule, type RuleStyle } from './index'
 import { ConditionalFormats, type RuleInfo } from './model'
 import './condfmt.css'
@@ -219,10 +219,14 @@ export const condfmtFeature: UiFeature = {
   toolbar({ state }) {
     const [open, setOpen] = state('condfmt.open', false)
     return (
-      <button className="ys-text" aria-pressed={open} onClick={() => setOpen(!open)} title="Format cells by rules">
-        Conditional formatting
+      <button aria-label="Conditional formatting" aria-pressed={open} onClick={() => setOpen(!open)} title="Format cells by rules">
+        <Icon name="rules" />
       </button>
     )
+  },
+  commands({ state }) {
+    const [open, setOpen] = state('condfmt.open', false)
+    return [{ menu: 'Format', label: 'Conditional formatting', checked: open, run: () => setOpen(!open) }]
   },
   panel({ wb, sheetId, range, readOnly, state }) {
     const [open, setOpen] = state('condfmt.open', false)

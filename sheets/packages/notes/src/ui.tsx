@@ -1,10 +1,13 @@
-import type { UiFeature } from '@ysheet/react'
+import { inMenu, type UiFeature } from '@ysheet/react'
 import { Notes } from './model'
 import './notes.css'
 
 /** Notes in the UI: a corner marker on cells that have one, a popover on the active cell, menu entries. */
 export const notesFeature: UiFeature = {
   id: 'notes',
+  commands(ctx) {
+    return inMenu('Insert', this.menu!(ctx))
+  },
   menu({ wb, sheetId, active, readOnly }) {
     if (readOnly) return []
     const notes = wb.use(Notes)

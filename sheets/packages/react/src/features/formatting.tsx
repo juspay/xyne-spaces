@@ -1,6 +1,7 @@
 import type { CellStyle } from '@ysheet/core'
 import { Formatting, type BorderChoice, type StylePatch } from '@ysheet/model'
 import type { FeatureContext, UiFeature } from '../feature'
+import { Icon } from '../icons'
 
 const NUMBER_FORMATS: [label: string, code: string][] = [
   ['Automatic', ''],
@@ -86,7 +87,7 @@ export const formattingFeature: UiFeature = {
           <input type="color" aria-label="Fill colour" disabled={off} value={style.fill ?? '#ffffff'} onChange={(e) => apply({ fill: e.target.value })} />
         </label>
         <button title="Clear formatting" aria-label="Clear formatting" disabled={off} onClick={() => (fmt.clear(ctx.sheetId, ctx.range), ctx.focusGrid())}>
-          ⌫
+          <Icon name="clear" />
         </button>
         <span className="ys-sep" />
         {(['left', 'center', 'right'] as const).map((a) => (
@@ -100,8 +101,10 @@ export const formattingFeature: UiFeature = {
           </button>
         ))}
         <button title="Wrap text" aria-label="Wrap text" aria-pressed={!!style.wrap} disabled={off} onClick={() => toggle('wrap')}>
-          ↵
+          <Icon name="wrap" />
         </button>
+        <label className="ys-pick" title="Borders">
+          <Icon name="borders" />
         <select
           aria-label="Borders"
           title="Borders"
@@ -118,8 +121,23 @@ export const formattingFeature: UiFeature = {
             </option>
           ))}
         </select>
+        </label>
+        <span className="ys-sep" />
       </>
     )
+  },
+  commands(ctx) {
+    const { fmt, style, apply, toggle } = tools(ctx)
+    const disabled = ctx.readOnly
+    return [
+      { menu: 'Format', label: 'Bold', hint: 'Ctrl+B', checked: !!style.bold, disabled, run: () => toggle('bold') },
+      { menu: 'Format', label: 'Italic', hint: 'Ctrl+I', checked: !!style.italic, disabled, run: () => toggle('italic') },
+      { menu: 'Format', label: 'Underline', hint: 'Ctrl+U', checked: !!style.underline, disabled, run: () => toggle('underline') },
+      { menu: 'Format', label: 'Strikethrough', checked: !!style.strike, disabled, run: () => toggle('strike') },
+      { menu: 'Format', label: 'Wrap text', checked: !!style.wrap, disabled, run: () => toggle('wrap') },
+      ...(['left', 'center', 'right'] as const).map((a) => ({ menu: 'Format', label: `Align ${a}`, checked: style.align === a, disabled, run: () => apply({ align: style.align === a ? null : a }) })),
+      { menu: 'Format', label: 'Clear formatting', disabled, run: () => fmt.clear(ctx.sheetId, ctx.range) },
+    ]
   },
   menu: (ctx) => (ctx.readOnly ? [] : [{ label: 'Clear formatting', run: () => ctx.wb.use(Formatting).clear(ctx.sheetId, ctx.range) }]),
   shortcut(key, _shift, ctx) {

@@ -97,6 +97,10 @@ say so, and explain why no seam fits.
 
 **UI**
 
+- The top bar is a title row with a menu bar, then one strip of icon buttons. A feature that adds a toolbar
+  button also lists the same action in `commands`, under File, Edit, View, Insert, Format or Data, and both call
+  one function. Toolbar buttons are icons (`<Icon name="…" />` from `@ysheet/react`) with an `aria-label`;
+  add a new icon to `packages/react/src/icons.tsx`, do not import an icon library.
 - The grid is a canvas, not DOM cells. Do not add per-cell React elements; use `paint` for marks inside cells and
   `layer` for floating elements.
 - Cells whose value a module computes are claimed with `wb.claim` and released with `wb.release`. They are not

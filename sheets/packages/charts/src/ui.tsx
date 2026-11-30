@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { formatA1Range } from '@ysheet/core'
 import type { Workbook } from '@ysheet/model'
-import type { GridGeometry, UiFeature } from '@ysheet/react'
+import { type GridGeometry, type UiFeature, type FeatureContext, Icon } from '@ysheet/react'
 import { CHART_TYPES, extent, niceScale, shortNumber, type ChartData, type ChartType, type Scale } from './index'
 import { Charts, type ChartInfo } from './model'
 import './charts.css'
@@ -341,27 +341,29 @@ function ChartLayer({ wb, sheetId, geo, readOnly }: { wb: Workbook; sheetId: str
 }
 
 /** Charts: a toolbar button that draws the selected data, and the charts themselves floating over the cells. */
+/** Chart the selection or, from a single cell, the whole used area. */
+function createChart({ wb, sheetId, range, report }: FeatureContext) {
+  const single = range.r1 === range.r2 && range.c1 === range.c2
+  const used = wb.usedRange(sheetId)
+  const source = single
+    ? { r1: 0, c1: 0, r2: Math.max(0, used.rows - 1), c2: Math.max(0, used.cols - 1) }
+    : { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
+  if (used.rows === 0 || used.cols === 0) return report('There is no data to chart yet. Type some numbers first.')
+  report(null)
+  // Beside the data, one column clear of it.
+  wb.use(Charts).add(sheetId, source.r1, source.c2 + 2, sheetId, source)
+}
+
 export const chartsFeature: UiFeature = {
   id: 'charts',
-  toolbar({ wb, sheetId, range, readOnly, report }) {
-    /** Chart the selection or, from a single cell, the whole used area. */
-    const create = () => {
-      const single = range.r1 === range.r2 && range.c1 === range.c2
-      const used = wb.usedRange(sheetId)
-      const source = single
-        ? { r1: 0, c1: 0, r2: Math.max(0, used.rows - 1), c2: Math.max(0, used.cols - 1) }
-        : { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
-      if (used.rows === 0 || used.cols === 0) return report('There is no data to chart yet. Type some numbers first.')
-      report(null)
-      // Beside the data, one column clear of it.
-      wb.use(Charts).add(sheetId, source.r1, source.c2 + 2, sheetId, source)
-    }
+  toolbar(ctx) {
     return (
-      <button className="ys-text" disabled={readOnly} onClick={create} title="Draw a chart of the selected data">
-        Chart
+      <button aria-label="Chart" disabled={ctx.readOnly} onClick={() => createChart(ctx)} title="Draw a chart of the selected data">
+        <Icon name="chart" />
       </button>
     )
   },
+  commands: (ctx) => [{ menu: 'Insert', label: 'Chart', disabled: ctx.readOnly, run: () => createChart(ctx) }],
   layer({ wb, sheetId, readOnly }, geo) {
     return wb.use(Charts).list(sheetId).length === 0 ? null : <ChartLayer wb={wb} sheetId={sheetId} geo={geo} readOnly={readOnly} />
   },

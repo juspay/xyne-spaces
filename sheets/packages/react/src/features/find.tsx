@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { findCells, replaceCells, type FindMatch, type FindOptions, type Workbook } from '@ysheet/model'
 import type { FeatureContext, UiFeature } from '../feature'
+import { Icon } from '../icons'
 import { cellSelection } from '../Grid'
 
 interface FindState {
@@ -102,10 +103,14 @@ export const findFeature: UiFeature = {
   toolbar({ state }) {
     const [find, setFind] = state<FindState>(KEY, CLOSED)
     return (
-      <button className="ys-text" aria-pressed={find.open} onClick={() => setFind(find.open ? CLOSED : { ...find, open: true })} title="Find and replace (Ctrl+F)">
-        Find
+      <button aria-label="Find" aria-pressed={find.open} onClick={() => setFind(find.open ? CLOSED : { ...find, open: true })} title="Find and replace (Ctrl+F)">
+        <Icon name="search" />
       </button>
     )
+  },
+  commands({ state }) {
+    const [find, setFind] = state<FindState>(KEY, CLOSED)
+    return [{ menu: 'Edit', label: 'Find and replace', hint: 'Ctrl+F', run: () => setFind({ ...find, open: true }) }]
   },
   shortcut(key, _shift, { state }) {
     if (key !== 'f' && key !== 'h') return false
