@@ -1,3 +1,31 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * This is the front door. Every authenticated route in claw-auth goes through
+ * one of the middlewares here, and their job is the same: work out WHO is
+ * calling, from something the caller cannot forge, and put the answer on the
+ * request as `x-user-id` so handlers never have to ask again.
+ *
+ * The four ways in (requireAuth tries them in this order):
+ *   1. browser cookie  -> asked of the Spaces backend (/api/auth/me)
+ *   2. CLI / service bearer token -> verified against its hashed row
+ *   3. shared S2S key  -> one internal service calling another
+ *   4. nothing valid   -> refused
+ *
+ * Why identity has to be re-derived here and not trusted from the request:
+ * `x-user-id` and the `x-spaces-*` headers are what downstream code reads, so
+ * if a client could set them it could become anyone. The entry middleware in
+ * http/routes.ts strips them from inbound traffic, and these middlewares then
+ * stamp them back on from the verified credential. That is also why
+ * stripClientOrgHeaders runs FIRST in every path below.
+ *
+ * 401 vs 503 matters here: "Spaces says this session is invalid" is a 401, but
+ * "we could not reach Spaces to ask" is a 503. A 503 says nothing about the
+ * caller, so turning it into a 401 would log people out during a blip.
+ *
+ */
+
 import type { Request, Response, NextFunction } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { CONFIG } from "../config.js";
