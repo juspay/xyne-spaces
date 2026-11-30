@@ -314,7 +314,9 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   const folderRunsOn =
     localFolder && pickedLocalModel?.harness ? harnessLabel(pickedLocalModel.harness) : null;
   const folderDevice = pickedLocalModel?.deviceName ?? null;
+  const [folderDetached, setFolderDetached] = useState(() => seed.localFolderDetached);
   const setLocalFolder = useCallback((project: ComposerProject | null): void => {
+    if (project) setFolderDetached(false);
     setSelections(prev => ({
       ...prev,
       localFolders: project
@@ -465,6 +467,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       fast: effectiveFastMode,
       sandboxMode,
       permissionMode: selections.localFolders.length > 0 ? permissionMode : null,
+      localFolderDetached: folderDetached && selections.localFolders.length === 0,
     }),
     [
       selections,
@@ -481,6 +484,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       effectiveModel,
       sandboxMode,
       permissionMode,
+      folderDetached,
       modelPinProvider,
       effectiveThinkingLevel,
       effectiveFastMode,
@@ -965,7 +969,10 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                 ]}
                 onSelect={setLocalFolder}
                 onOpenFolder={folderPicker.pick}
-                {...(lastUserMessage ? {} : { onClear: (): void => setLocalFolder(null) })}
+                onClear={(): void => {
+                  if (lastUserMessage) setFolderDetached(true);
+                  setLocalFolder(null);
+                }}
                 disabledReason={
                   !localFolder && localModels.length === 0
                     ? 'Connect Claude Code or Codex in Settings → Local harness to work in a folder'

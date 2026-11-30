@@ -74,7 +74,15 @@ export interface ComposerContext {
   fast: boolean;
   sandboxMode: 'remote' | 'local' | 'container';
   permissionMode: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access' | null;
+  localFolderDetached: boolean;
 }
+
+export const DETACHED_LOCAL_FOLDER: AttachedContextItem = {
+  type: 'local-folder',
+  id: 'none',
+  title: 'No project',
+  metadata: { path: '', detached: true },
+};
 
 export const EMPTY_COMPOSER_CONTEXT: ComposerContext = {
   channels: [],
@@ -104,6 +112,7 @@ export const EMPTY_COMPOSER_CONTEXT: ComposerContext = {
   fast: false,
   sandboxMode: 'remote',
   permissionMode: null,
+  localFolderDetached: false,
 };
 
 /**
@@ -195,7 +204,10 @@ export function toStreamOverrides(ctx: ComposerContext): StreamOverrides {
     ticketIds: ctx.tickets.map(t => t.id),
     canvasIds: ctx.canvases.map(c => c.id),
     callIds: [...ctx.transcripts.map(t => t.id), ...ctx.recordings.map(r => r.id)],
-    attachedContext: toBaseAttachedContext(ctx),
+    attachedContext: [
+      ...toBaseAttachedContext(ctx),
+      ...(ctx.localFolderDetached && ctx.localFolders.length === 0 ? [DETACHED_LOCAL_FOLDER] : []),
+    ],
     // Same content as attachedContext — kept as a separate field so the
     // just-sent message's pills have an explicit source independent of
     // whatever attachedContext ends up being sent.

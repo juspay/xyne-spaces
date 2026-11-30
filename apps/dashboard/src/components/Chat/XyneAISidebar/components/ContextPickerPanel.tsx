@@ -383,6 +383,7 @@ export function attachedContextToSelections(items: AttachedContextItem[]): Reusa
       }
       case 'local-folder': {
         const metadata: Record<string, unknown> = item.metadata ?? {};
+        if (metadata['detached'] === true) break;
         const path = typeof metadata['path'] === 'string' ? metadata['path'] : item.id;
         const branch = typeof metadata['branch'] === 'string' ? metadata['branch'] : undefined;
         const remote = typeof metadata['remote'] === 'string' ? metadata['remote'] : undefined;

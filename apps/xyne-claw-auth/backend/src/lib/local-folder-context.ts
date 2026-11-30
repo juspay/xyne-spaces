@@ -12,6 +12,7 @@ export interface LocalFolderContextItem {
     baseBranch?: string;
     worktreeBranch?: string;
     startFromRemote?: boolean;
+    detached?: boolean;
   };
 }
 
@@ -57,6 +58,7 @@ export function splitLocalFolderContext(input: unknown): {
 
 export function toLocalFolderWorkspace(item: LocalFolderContextItem): LocalFolderWorkspace | null {
   const metadata = item.metadata && typeof item.metadata === "object" ? item.metadata : undefined;
+  if (metadata?.detached === true) return null;
   const path = (typeof metadata?.path === "string" && metadata.path.trim() ? metadata.path : item.id).trim();
   if (!path) return null;
   const name = typeof item.title === "string" && item.title.trim()
