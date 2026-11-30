@@ -18,7 +18,7 @@ import { useZeroFallbackConfig } from './ZeroFallbackContext.js';
 import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
-import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { fromDecryptedPlaintext, isEncryptedField } from '../crypto/field-decrypt.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { wasInterrupted } from './metricValidity.js';
 import type { MetricsRecorder } from '../logger/index.js';
@@ -84,7 +84,7 @@ function decryptResultData<TData>(
         const cached = decryptionCache.get(encryptedValue);
 
         if (cached !== undefined) {
-          copy[field] = cached;
+          copy[field] = fromDecryptedPlaintext(cached);
           modified = true;
           cacheHits++;
         } else {

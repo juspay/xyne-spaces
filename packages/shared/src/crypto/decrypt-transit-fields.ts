@@ -1,7 +1,7 @@
 import { Event } from '../logger/events.js';
 import { getCryptoLogger } from './crypto-logger.js';
 import { decryptionCache } from './decryption-cache.js';
-import { decryptField, isCiphertextValue } from './field-decrypt.js';
+import { decryptField, fromDecryptedPlaintext, isCiphertextValue } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';
 
 /**
@@ -12,11 +12,11 @@ import type { TransitKeyring } from './keyring.js';
 export async function decryptTransitFields(value: unknown, keyring: TransitKeyring): Promise<unknown> {
   if (isCiphertextValue(value)) {
     const cached = decryptionCache.get(value);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return fromDecryptedPlaintext(cached);
     try {
       const decrypted = await decryptField(value, keyring);
       decryptionCache.set(value, decrypted);
-      return decrypted;
+      return fromDecryptedPlaintext(decrypted);
     } catch (error) {
       getCryptoLogger().error(Event.ENCRYPTION_FIELD_DECRYPT, {
         message: '[encryptionlog] Response field decryption failed; left as received',

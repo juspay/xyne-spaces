@@ -13,7 +13,7 @@ import type { Logger, MetricsRecorder } from '../logger/index.js';
 import { noopLogger, noopMetrics } from '../logger/index.js';
 import { Event } from '../logger/events.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
-import { encryptField, decryptField, isEncryptedField } from '../crypto/field-decrypt.js';
+import { encryptField, decryptField, fromDecryptedPlaintext, isEncryptedField } from '../crypto/field-decrypt.js';
 import {
   CLIENT_MANIFEST_STALE_CODE,
   getClientManifest,
@@ -63,7 +63,7 @@ async function decryptQueryResult(
         query: queryName,
         status: 'success',
       });
-      return decrypted;
+      return fromDecryptedPlaintext(decrypted);
     } catch {
       metrics.incrementCounter('crypto.decrypt.operations', {
         query: queryName,
