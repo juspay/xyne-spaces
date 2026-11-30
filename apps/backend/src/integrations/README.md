@@ -387,7 +387,7 @@ These two exist so a **pulled** ticket lands the same way a **pushed** one does 
 
 **`offset`** — for apps with no continuation token. Xyne sends `{{fetch.offset}}` and `{{fetch.limit}}`, then advances the offset by the configured `pageSize` itself. **An empty page is the only end-of-data signal**, so the app must return an empty array past the end rather than repeating the last page. `pageSize` must match the limit the app is actually sent, since it is also the increment. Note that some apps count `limit` in *threads* rather than messages; that is fine — the offset advances in whatever unit the app paginates by, and Xyne only cares that pages are disjoint and eventually empty.
 
-Either way the run also stops on the page cap, the wall-clock budget, or a throttle it cannot wait out; progress is parked (the cursor, or the offset) and the next Fetch resumes from it.
+There is no page or time limit. Progress (the cursor, or the offset) is saved after every page, so a run that is throttled for too long, fails or is killed can be resumed from the Fetch dialog.
 
 ##### Worked example: an existing offset-paginated API
 
