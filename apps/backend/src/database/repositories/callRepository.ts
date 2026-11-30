@@ -143,7 +143,7 @@ export interface CallIntent {
 /** A type alias, not an interface, so it is assignable to Prisma and Zero JSON columns. */
 export type CallEncryptionState = {
   enabled: boolean;
-  /** Master key version the call key derives from; pinned at activation, absent before it. */
+  /** Where the call key comes from (0 = the encryption service); pinned at activation, absent before it. */
   keyVersion?: number;
 };
 

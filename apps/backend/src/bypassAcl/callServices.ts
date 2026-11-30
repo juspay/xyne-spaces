@@ -127,15 +127,14 @@ export async function setCallGoogleCalendarPushState(callId: string, state: Goog
 }
 
 /**
- * Pins the master key version of an encrypted call that has not been activated yet, the first
- * time a key is handed out for it. Writes only when no version is stored, then reads the stored
- * one back, so two pods racing (for example mid-rotation, with different current versions) both
- * return the version that won and every joiner derives the same key.
+ * Pins the key version of an encrypted call that has not been activated yet, the first time a
+ * key is handed out for it. Writes only when no version is stored, then reads the stored one
+ * back, so two pods racing both return the version that won and every joiner gets the same key.
  */
 export async function pinCallEncryptionKeyVersion(callId: string, keyVersion: number): Promise<number | null> {
   return rawQuery(
     ['Call'],
-    'call e2ee: pin the master key version once, atomically, so every joiner derives the same key',
+    'call e2ee: pin the key version once, atomically, so every joiner gets the same call key',
     async () => {
       const client = DatabaseClient.getInstance();
       await client.$executeRaw`

@@ -10,7 +10,6 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 // import { CallController } from './callController';
 
 /**
@@ -138,7 +137,7 @@ class TranscriptionAgentController {
    * POST /internal/transcription-agent/:callId/session
    * The agent calls this after LiveKit hands it a job and before it joins the room: it
    * joins an encrypted call only with the key from here, never anything LiveKit carried.
-   * The key is sealed to the job's one-time X25519 public key (body `publicKey`).
+   * Encrypted calls are refused for now: their keys come only from the encryption service.
    * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
    * session, bound to the first public key that claims it: a stolen agent API key can't
    * fetch keys on its own, and LiveKit can't invent a dispatch. Retries with the same key
@@ -176,16 +175,15 @@ class TranscriptionAgentController {
         return;
       }
 
-      const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion);
-      if (!encryption) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
-        res.json({ success: true, encrypted: false });
+      if (callEncryptionService.isCallEncrypted(call)) {
+        // Call keys come only from the encryption service, which can't encrypt one to the agent
+        // yet; the agent never joins an encrypted call without its key.
+        logger.warn(`[${callId}] agent_call_session_refused | reason=encrypted_call, dispatch_id=${dispatchId}`);
+        res.status(409).json({ success: false, error: 'The agent cannot join end-to-end encrypted calls yet', reason: 'encrypted_call' });
         return;
       }
-
-      const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
-      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
-      res.json({ success: true, encrypted: true, sealedKey });
+      logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
+      res.json({ success: true, encrypted: false });
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       res.status(500).json({ success: false, error: 'Failed to open call session' });

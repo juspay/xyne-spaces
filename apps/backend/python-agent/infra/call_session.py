@@ -2,9 +2,10 @@
 
 LiveKit hands the agent a job, but the key never travels through LiveKit. Before
 joining, the job asks the backend (POST /internal/transcription-agent/:callId/session)
-and only joins once the backend answers. The call key comes back sealed to a
-one-time X25519 key generated for this job, and lives only in this process's
-memory. Never log it.
+and only joins once the backend answers. The job sends a one-time X25519 public key
+that claims its dispatch. Call keys come only from the encryption service, which can't
+encrypt one to the agent yet, so the backend refuses encrypted calls and the agent
+doesn't join them. Never log a key.
 """
 import asyncio
 import base64
@@ -12,18 +13,14 @@ from dataclasses import dataclass
 from typing import Optional
 
 import aiohttp
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from livekit import rtc
 
 from config.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Must match AGENT_SEAL_INFO in the backend's callEncryptionService.
-_SEAL_INFO = b"xyne-agent-call-key:v1"
 _MAX_ATTEMPTS = 4
 
 
@@ -50,18 +47,6 @@ class CallSession:
                 ratchet_window_size=0,
             )
         )
-
-
-def _unseal(room_name: str, private_key: X25519PrivateKey, sealed: dict) -> str:
-    peer = X25519PublicKey.from_public_bytes(base64.b64decode(sealed["ephemeralPublicKey"]))
-    shared = private_key.exchange(peer)
-    wrap_key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_SEAL_INFO).derive(shared)
-    plaintext = AESGCM(wrap_key).decrypt(
-        base64.b64decode(sealed["nonce"]),
-        base64.b64decode(sealed["ciphertext"]),
-        room_name.encode("utf-8"),
-    )
-    return plaintext.decode("utf-8")
 
 
 async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dispatch_id: str) -> CallSession:
@@ -91,9 +76,9 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         data = await response.json()
                         if not data.get("encrypted"):
                             return CallSession(call_key=None)
-                        return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
+                        raise CallSessionError("encrypted call without a key for the agent")
                     reason = ""
-                    if response.status == 403:
+                    if 400 <= response.status < 500:
                         try:
                             reason = (await response.json()).get("reason", "")
                         except Exception:  # noqa: BLE001
@@ -105,7 +90,9 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         break
         except (asyncio.TimeoutError, aiohttp.ClientError) as e:
             last_error = type(e).__name__
-        except Exception as e:  # malformed response or unseal failure
+        except CallSessionError:
+            raise
+        except Exception as e:  # malformed response
             raise CallSessionError(f"invalid session response: {type(e).__name__}") from None
 
         if attempt < _MAX_ATTEMPTS - 1:
