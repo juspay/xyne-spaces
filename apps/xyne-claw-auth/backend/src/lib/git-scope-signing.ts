@@ -1,4 +1,18 @@
 /**
+ *
+ * Human explanation of this file :
+ *
+ * parseGitScopeRequest    -> checks the runtime's request body: profile, claim name, namespace, template, end time
+ * gitScopeSigningKey      -> claw-auth's git-scope private key from its settings (null if not set)
+ * resolveGitScopeRunScope -> which workspace the run belongs to, from claw-auth's own records
+ * decideGitScope          -> may this run have this profile? if yes, sign the profile's repos for that claim
+ *
+ * Why this is required : claw-auth is the one place that knows which profiles a run may use and holds
+ * the signing key. The runtime only says "profile X, for claim Y"; claw-auth decides and signs.
+ *
+ * Rule used : the same profiles the runtime offers a run today: built-ins plus its own workspace's.
+ */
+/**
  * claw-auth as the git-scope signer: one signed repo list per sandbox claim
  * (format: xyne-claw-shared/git-scope). The runtime asks once, when it creates a
  * claim for a profile; the git-gateway verifies with this key's public half.
@@ -48,6 +62,7 @@ export type GitScopeParse = { ok: true; request: GitScopeSignRequest } | { ok: f
 /** Exactly the five members, each strictly typed. `now` in unix seconds. */
 export function parseGitScopeRequest(body: unknown, now: number): GitScopeParse {
   const bad = (error: string): GitScopeParse => ({ ok: false, error });
+  // must be a JSON object with exactly the five fields
   if (body === null || typeof body !== "object" || Array.isArray(body)) return bad("body must be a JSON object");
   const record = body as Record<string, unknown>;
   const keys = Object.keys(record);
@@ -55,10 +70,12 @@ export function parseGitScopeRequest(body: unknown, now: number): GitScopeParse 
     return bad(`body must have exactly the members ${BODY_KEYS.join(", ")}`);
   }
   const { profile, claimName, namespace, template, endTime } = record;
+  // each field valid: a profile key, Kubernetes names for claim / namespace / template
   if (typeof profile !== "string" || !SANDBOX_REPO_KEY_PATTERN.test(profile)) return bad("profile is not a profile key");
   if (!isSubdomain(claimName)) return bad("claimName is not a Kubernetes object name");
   if (!isLabel(namespace)) return bad("namespace is not a Kubernetes namespace name");
   if (!isSubdomain(template)) return bad("template is not a Kubernetes object name");
+  // end time = the claim's shutdown time, in whole seconds, and in the future
   if (typeof endTime !== "number" || !Number.isSafeInteger(endTime)) return bad("endTime must be whole unix seconds");
   if (endTime <= now) return bad("endTime must be in the future");
   return { ok: true, request: { profile, claimName, namespace, template, endTime } };
@@ -75,7 +92,9 @@ let keyCache: { pem: string; key: KeyObject | null } | null = null;
 export function gitScopeSigningKey(): GitScopeSigningKey | null {
   const pem = CONFIG.clawGitScopePrivateKey ?? "";
   const kid = CONFIG.clawGitScopeKeyId ?? "";
+  // both settings must be set (CLAW_GIT_SCOPE_PRIVATE_KEY, CLAW_GIT_SCOPE_KEY_ID)
   if (!pem || !kid || kid.length > 256) return null;
+  // read the key once and keep it; it must be an EC P-256 private key
   if (!keyCache || keyCache.pem !== pem) {
     let key: KeyObject | null = null;
     try {
@@ -105,6 +124,8 @@ export interface GitScopeSession {
  * agentConfig.workspaceId, so the signer and the runtime see the same profiles.
  */
 export async function resolveGitScopeRunScope(session: GitScopeSession): Promise<GitScopeRunScope> {
+  // the user comes from the session token claw-auth issued at run start, never from the request body.
+  // same lookup start-run uses; if Spaces cannot answer, null = built-ins only
   const workspaceId = await getWorkspaceIdForUser(session.userId, "git-scope").catch(() => null);
   return { workspaceId };
 }
@@ -126,11 +147,14 @@ export function decideGitScope(input: {
   now: number;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
+  // is the profile in this run's list (built-ins + its workspace's own, without switched-off ones)?
   const config = Object.hasOwn(configs, request.profile) ? configs[request.profile] : undefined;
   if (!config) return { ok: false, status: 404, error: `sandbox profile "${request.profile}" is unknown or disabled` };
+  // the claim's template must be the profile's template or one of its rotation copies (-a ... -f)
   if (!isSameTemplateFamily(request.template, config.template)) {
     return { ok: false, status: 400, error: `template is not the template of profile "${request.profile}"` };
   }
+  // the profile's repos in standard form; a repo that cannot be read fails the profile
   let repos: string[];
   try {
     repos = gitScopeReposForProfile({ ...config, slug: request.profile });
@@ -138,6 +162,7 @@ export function decideGitScope(input: {
     if (err instanceof GitScopeError) return { ok: false, status: 500, error: err.message };
     throw err;
   }
+  // sign: this claim, namespace, template, profile, now, end time, and every repo as fetch-and-push
   const token = signGitScope(
     {
       v: 1,
