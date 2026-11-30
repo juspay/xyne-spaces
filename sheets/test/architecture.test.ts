@@ -9,6 +9,7 @@ import { Filters } from '@ysheet/filter/model'
 import { Notes } from '@ysheet/notes/model'
 import { Pivots } from '@ysheet/pivot/model'
 import { createWorkbook } from '@ysheet/sheets'
+import { Validations } from '@ysheet/validation/model'
 
 /**
  * Rules every module has to follow, checked for all of them at once.
@@ -40,6 +41,10 @@ const MODULES: Entry[] = [
   {
     map: 'ysheet.condfmt',
     populate: (wb, s) => (void wb.use(ConditionalFormats).add(s, { r1: 1, c1: 1, r2: 3, c2: 1 }, { kind: 'cell', condition: { op: 'gt', a: '1' }, style: { fill: '#b7e1cd' } }), void wb.use(ConditionalFormats).add(s, { r1: 1, c1: 0, r2: 3, c2: 1 }, { kind: 'formula', formula: '$B2>=2', style: { bold: true } })),
+  },
+  {
+    map: 'ysheet.validation',
+    populate: (wb, s) => (void wb.use(Validations).add(s, { r1: 1, c1: 0, r2: 3, c2: 0 }, { kind: 'list', items: ['x', 'y'] }), void wb.use(Validations).add(s, { r1: 5, c1: 2, r2: 6, c2: 2 }, { kind: 'range', source: { sheetId: s, range: { r1: 1, c1: 0, r2: 3, c2: 0 } } }, false)),
   },
   { map: 'ysheet.charts', populate: (wb, s) => void wb.use(Charts).add(s, 0, 12, s, { r1: 0, c1: 0, r2: 3, c2: 1 }, { title: 'T' }) },
 ]

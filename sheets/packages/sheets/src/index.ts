@@ -7,6 +7,8 @@ import { condfmtFeature } from '@ysheet/condfmt/ui'
 import { Filters } from '@ysheet/filter/model'
 import { filterFeature } from '@ysheet/filter/ui'
 import { Notes } from '@ysheet/notes/model'
+import { Validations } from '@ysheet/validation/model'
+import { validationFeature } from '@ysheet/validation/ui'
 import { notesFeature } from '@ysheet/notes/ui'
 import { Pivots } from '@ysheet/pivot/model'
 import { pivotFeature } from '@ysheet/pivot/ui'
@@ -28,7 +30,7 @@ import type * as Y from 'yjs'
  * some provider (Y-Sweet, or any other Yjs provider) keeps in step.
  */
 
-const STANDARD_MODULES = [Formatting, Sizes, Hidden, View, Merges, Names, Clipboard, Pivots, Notes, Charts, Filters, ConditionalFormats]
+const STANDARD_MODULES = [Formatting, Sizes, Hidden, View, Merges, Names, Clipboard, Pivots, Notes, Charts, Filters, ConditionalFormats, Validations]
 
 /** A workbook with every standard module attached, so all of them see every edit from the start. */
 export function createWorkbook(doc: Y.Doc, options: { engine: CalcEngine }): Workbook {
@@ -41,7 +43,7 @@ export const standardCodecs: FileCodec[] = [xlsxCodec, csvCodec, jsonCodec]
 
 /** The standard feature list for `<Spreadsheet features={...}>`. */
 export function standardFeatures(codecs: FileCodec[] = standardCodecs): UiFeature[] {
-  return [...gridFeatures, notesFeature, filterFeature, condfmtFeature, pivotFeature, chartsFeature, filesFeature(codecs)]
+  return [...gridFeatures, notesFeature, filterFeature, condfmtFeature, validationFeature, pivotFeature, chartsFeature, filesFeature(codecs)]
 }
 
 export { Spreadsheet } from '@ysheet/react'

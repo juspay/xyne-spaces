@@ -1,0 +1,194 @@
+.ys-dv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 280px;
+  flex: none;
+  padding: 12px;
+  overflow-y: auto;
+  font-size: 12px;
+  background: #f6f7f9;
+  border-left: 1px solid #d0d4da;
+}
+.ys-dv header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.ys-dv h4 {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5b6470;
+}
+.ys-dv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ys-dv-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+}
+.ys-dv-list li.ys-dv-current {
+  border-color: #1a73e8;
+}
+.ys-dv-list li.ys-dv-none {
+  color: #5b6470;
+  border-style: dashed;
+  padding: 8px;
+}
+.ysheet .ys-dv-rule {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 2px 4px;
+  text-align: left;
+}
+.ys-dv-rule span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ys-dv-rule small {
+  color: #5b6470;
+}
+.ys-dv-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ys-dv-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #5b6470;
+}
+.ys-dv-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+}
+.ys-dv-form fieldset legend {
+  padding: 0 4px;
+  color: #5b6470;
+}
+.ys-dv-form fieldset label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: #1f2328;
+}
+.ys-dv-form input:not([type='radio']),
+.ys-dv-form select {
+  height: 28px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 8px;
+  font: inherit;
+  color: #1f2328;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+}
+.ys-dv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ys-dv-problem {
+  margin: 0;
+  color: #c5221f;
+}
+.ysheet .ys-dv-form button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #d0d4da;
+  background: #fff;
+}
+.ysheet .ys-dv-form button.ys-dv-primary {
+  color: #fff;
+  background: #1a73e8;
+  border-color: #1a73e8;
+}
+.ysheet .ys-dv-box,
+.ysheet .ys-dv-arrow {
+  position: absolute;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ysheet .ys-dv-box:disabled,
+.ysheet .ys-dv-arrow:disabled {
+  cursor: default;
+}
+.ysheet .ys-dv-box:hover:not(:disabled),
+.ysheet .ys-dv-arrow:hover:not(:disabled),
+.ysheet .ys-dv-box:focus-visible,
+.ysheet .ys-dv-arrow:focus-visible {
+  background: rgba(26, 115, 232, 0.16);
+  outline: none;
+  box-shadow: none;
+}
+.ys-dv-options {
+  position: absolute;
+  z-index: 6;
+  max-height: 220px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 13px;
+  background: #fff;
+  border: 1px solid #d0d4da;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+.ysheet .ys-dv-options button {
+  display: block;
+  width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: 3px;
+}
+.ys-dv-options li[aria-selected='true'] button {
+  font-weight: 600;
+  background: #e8f0fe;
+}
+.ys-dv-options .ys-dv-clear {
+  margin-top: 4px;
+  border-top: 1px solid #e3e5e8;
+  padding-top: 4px;
+}
+.ys-dv-options .ys-dv-clear button,
+.ys-dv-options .ys-dv-none {
+  color: #5b6470;
+}
+.ys-dv-options .ys-dv-none {
+  padding: 4px 10px;
+}
