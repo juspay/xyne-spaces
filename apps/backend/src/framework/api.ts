@@ -31,7 +31,6 @@ import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
-import { validateClawS2SKey } from '@/middleware/validateS2SKey';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { ROUTER_OPTIONS, registerContract } from './contractGate';
@@ -127,7 +126,6 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `{ ok: false, error }`), as Slack SDKs expect.
  * - `user-or-app`: a bot token as `app` logs in, else a session (the Claw mounts, which the
  *   Claw MCP calls as the app or as the user; authenticateUserOrApp on the untyped routes).
- * - `claw-s2s`: the Claw services' S2S key (validateClawS2SKey); no user.
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
@@ -158,7 +156,6 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
   'user-or-app': [userOrApp],
-  'claw-s2s': [validateClawS2SKey as RequestHandler],
   public: [] };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */

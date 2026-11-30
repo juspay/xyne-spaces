@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { createRepositoryTx, createChannelTx, addChannelRepositoriesTx, createArtifactFromClawTx, adoptCanvasAsArtifactTx, moveArtifactToHubKnowledgeTx, updateArtifactTitleOrLinksTx, writeArtifactContentTx, moveArtifactFromClawTx, createTrackFolderFromClawTx, createTrackTx, unlinkContextTx } from '@/bypassAcl/transactions/SdlcHubService';
 
-import { Prisma, PrismaClient, type SdlcEntityLink } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import {
   SDLC_ARTIFACT_REPOSITORY_RELATION,
   SDLC_CONTAINMENT_RELATION,
@@ -61,6 +61,7 @@ import type {
   SdlcActor,
   SdlcArtifact,
   SdlcHub,
+  SdlcLink,
   SdlcChannel,
   SdlcRepository,
   SdlcRepositoryRunContext,
@@ -803,7 +804,7 @@ export class SdlcHubService implements SdlcHub {
     repoId: string | null,
     input: CreateSdlcLinkInput,
     channelId?: string
-  ): Promise<SdlcEntityLink> {
+  ): Promise<SdlcLink> {
     if (input.relationType === 'DISCUSSION') {
       throw new AppError('SDLC discussions must be created with their conversation', 400);
     }

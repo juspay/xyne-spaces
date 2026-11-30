@@ -52,7 +52,6 @@ import {
   clawAttachmentsFromConversation,
   clawBoardFields,
   clawQueryIntent,
-  clawUserProfile,
   ClearqueueManagementController,
   collectionController,
   configureAppWebhook,
@@ -314,16 +313,6 @@ import {
   schemaSteps,
   schemaTrigger,
   schemaTriggers,
-  sdlcClawArchiveArtifact,
-  sdlcClawArtifactTypes,
-  sdlcClawCreateArtifactType,
-  sdlcClawEntityLinks,
-  sdlcClawLink,
-  sdlcClawMoveArtifact,
-  sdlcClawRenameArtifactType,
-  sdlcClawRepositories,
-  sdlcClawTrackFolder,
-  sdlcClawTracks,
   sdlcRepoCredentialBackfillRun,
   sdlcRepoCredentialBackfillStatus,
   searchFeedbackController,
@@ -1222,25 +1211,6 @@ export const routes = implement(api, {
   vespaSearch: {
     claw: {
       intent: clawQueryIntent,
-    },
-  },
-  sdlc: {
-    claw: {
-      links: sdlcClawLink,
-      entityLinksList: sdlcClawEntityLinks,
-      repositoriesList: sdlcClawRepositories,
-      tracksList: sdlcClawTracks,
-      trackFolders: sdlcClawTrackFolder,
-      artifactTypesList: sdlcClawArtifactTypes,
-      artifactTypes: sdlcClawCreateArtifactType,
-      artifactTypeRename: sdlcClawRenameArtifactType,
-      artifactsMove: sdlcClawMoveArtifact,
-      artifactsArchive: sdlcClawArchiveArtifact,
-    },
-  },
-  internal: {
-    claw: {
-      userProfile: clawUserProfile,
     },
   },
 });

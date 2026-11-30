@@ -70,8 +70,6 @@ import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
 import { tickets } from './tickets/index.js';
 import { vespaSearch } from './vespa-search/index.js';
-import { sdlc } from './sdlc/index.js';
-import { internal } from './internal/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -151,8 +149,6 @@ export const api = route('', {
   merchants,
   tickets,
   vespaSearch,
-  sdlc,
-  internal,
 });
 
 /**
@@ -422,6 +418,4 @@ export const auth = defineAuth(api, {
   merchants: 'session',
   tickets: { claw: 'user-or-app' },
   vespaSearch: { claw: 'user-or-app' },
-  sdlc: { claw: 'session' },
-  internal: { claw: 'claw-s2s' },
 });
