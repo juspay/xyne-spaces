@@ -27,7 +27,7 @@ import { haptics } from '@/src/utils/haptics';
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 import { IS_COMMUNITY_APP } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
-import { useBetaFlags } from '@/src/features/beta-flags';
+import { FLAG_KEYS } from '@/src/flags';
 import { useClearOwnStatus } from '@/src/hooks/useClearOwnStatus';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useUserPresence } from '@/src/hooks/usePresence';
@@ -127,9 +127,8 @@ export default function AccountSettingsScreen(): ReactElement {
   const statusContent = getActiveUserStatusContent(userData);
   const themeLabel = selectedTheme.charAt(0).toUpperCase() + selectedTheme.slice(1);
   const hapticsEnabled = useSetting('appearance.haptics');
-  // Same CAC list as Settings → Beta. Hide the row when there is nothing to toggle.
-  const { flags } = useBetaFlags();
-  const showBetaSettings = flags.length > 0;
+  // Hide the row when this build has no flags to toggle.
+  const showBetaSettings = FLAG_KEYS.length > 0;
 
   const handleHapticsToggle = (next: boolean): void => {
     setSetting('appearance.haptics', next);

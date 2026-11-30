@@ -30,7 +30,7 @@ import { ProtectedStartupScreen } from '@/src/components/startup/ProtectedStartu
 import { isWorkspaceSwitchInProgress } from '@/src/services/workspaceSessionReset';
 import { useIncomingShareTarget } from '@/src/features/share-target';
 import { UpdatePromptGate } from '@/src/features/app-update';
-import { BetaFeaturesBanner, RevokedBetaFlagsGate } from '@/src/features/beta-flags';
+import { BetaFeaturesBanner } from '@/src/features/beta-flags';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
@@ -161,7 +161,6 @@ function NativeShell(): ReactElement {
             <GuideReturnBar />
             <IncomingCallSync />
             <UpdatePromptGate />
-            <RevokedBetaFlagsGate />
             <BetaFeaturesBanner />
           </InitialStateLoader>
         </ZeroProvider>

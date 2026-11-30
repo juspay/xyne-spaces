@@ -43,8 +43,7 @@ export class CacService {
     }
 
     // Falling back here would hand the caller a value it cannot tell apart
-    // from a real one — for the beta keys, an empty grant list that reads as
-    // "this user lost access". Better a failed query the caller can see.
+    // from a real one. Better a failed query the caller can see.
     if (entry.requireValue) {
       throw new Error(`[CacService] "${key}" is malformed; refusing to substitute a default.`);
     }
@@ -65,7 +64,7 @@ export class CacService {
     const res = await apiGet<CacApiResponse>(`/cac-config/${key}`, { token });
     if (res.config == null) {
       // No value for this context: the key is missing from Superposition, or
-      // misspelled. Same reasoning as `parse` — for keys that can subtract,
+      // misspelled. Same reasoning as `parse`: for a key that requires a value,
       // "absent" must not be dressed up as "resolved to nothing".
       if (CAC_REGISTRY[key].requireValue) {
         throw new Error(`[CacService] "${key}" resolved to no value.`);
