@@ -29,3 +29,18 @@ export { addReaction, getMessageReactions, getMessagesReactions, removeReaction,
 export { dismiss, getPreferences, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences, workspaceCounts } from '@/api/notifications/notifications.controller';
 export { addMember, getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
+export { notionApproveImport, notionImportJob, notionMyImports, notionOAuthCallback, notionTokenImport } from '@/api/notion-migration/notion-migration.controller';
+export { transcribe } from '@/api/voice-input/voice-input.controller';
+export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
+export { attachmentController } from '@/controllers/attachmentController';
+export { callAdminController } from '@/controllers/callAdminController';
+export { uploadCallBackground } from '@/controllers/callBackgroundController';
+export { channelController } from '@/controllers/channelController';
+export { collectionController } from '@/controllers/collectionController';
+export { customEmojiController } from '@/controllers/customEmojiController';
+export { shareAgentConversationController } from '@/controllers/shareAgentConversationController';
+export { ticketReportController } from '@/controllers/ticketReportController';
+export { executeBot } from '@/controllers/unifiedBotController';
+export { userManagementController } from '@/controllers/userManagementController';
+export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
+export { zohoUploadController } from '@/controllers/zohoUploadController';
