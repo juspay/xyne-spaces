@@ -151,11 +151,15 @@ export function ComposerFolderPicker({
   projects,
   onSelect,
   onOpenFolder,
+  onClear,
+  disabledReason,
 }: {
   value: ComposerProject | null;
   projects: ComposerProject[];
   onSelect: (project: ComposerProject) => void;
   onOpenFolder: () => void;
+  onClear?: () => void;
+  disabledReason?: string | null;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -177,8 +181,9 @@ export function ComposerFolderPicker({
       trigger={
         <button
           type='button'
-          className={TRIGGER}
-          title={value?.path ?? 'Choose project'}
+          className={cn(TRIGGER, 'disabled:pointer-events-none disabled:opacity-60')}
+          title={disabledReason ?? value?.path ?? 'Choose project'}
+          disabled={Boolean(disabledReason)}
           data-track-category='Composer'
           data-track-name='open-folder-picker'
         >
@@ -231,6 +236,21 @@ export function ComposerFolderPicker({
       </div>
 
       <div className='mx-1 my-1.5 h-px bg-border' />
+      {value && onClear && (
+        <button
+          type='button'
+          onClick={() => {
+            close();
+            onClear();
+          }}
+          className={cn(PROJECT_ROW, 'text-muted-foreground hover:text-foreground')}
+          data-track-category='Composer'
+          data-track-name='clear-project'
+        >
+          <FolderDefault className='size-4 shrink-0' aria-hidden />
+          No project
+        </button>
+      )}
       <button
         type='button'
         onClick={() => {
@@ -245,6 +265,18 @@ export function ComposerFolderPicker({
         New project
       </button>
     </Popover>
+  );
+}
+
+export function ComposerBranchLabel({ branch }: { branch: string }): ReactElement {
+  return (
+    <span
+      className='inline-flex h-6 max-w-[14rem] items-center gap-1.5 px-2 text-xs text-muted-foreground'
+      title={`On branch ${branch}`}
+    >
+      <GitBranch className='size-3.5 shrink-0' aria-hidden />
+      <span className='truncate'>{branch}</span>
+    </span>
   );
 }
 

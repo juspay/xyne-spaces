@@ -1,4 +1,12 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Editor } from '@tiptap/react';
 import { cn } from '../../utils/classNames';
 import useMeasure from '../../hooks/useMeasure';
@@ -50,6 +58,8 @@ const editorText = (editor: Editor): string =>
 export interface AIComposerBoxProps extends ComposerProps {
   /** The agent whose models the model control lists ("ask-ai" when none is picked). */
   modelAgentSlug: string;
+  below?: ReactNode;
+  localOnlyReason?: string | null;
 }
 
 /**
@@ -83,6 +93,8 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
       children,
       className,
       modelAgentSlug,
+      below,
+      localOnlyReason = null,
     } = props;
 
     const [defaultPlaceholder] = useState(
@@ -250,6 +262,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
               ) : null
             }
             lipOpen={slash.menu !== null || mentions.open}
+            below={hideToolbar ? undefined : below}
             header={
               hasPills ? (
                 <ComposerPillRow label='Context and attachments'>
@@ -315,6 +328,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
                       // An instant agent always runs instant, so speed isn't a choice.
                       showFast={Boolean(fast)}
                       provider={model.provider ?? null}
+                      localOnlyReason={localOnlyReason}
                     />
                   )}
                   <ComposerMicButton

@@ -49,6 +49,16 @@ import { buddy } from '../Assistant/buddy';
 import { tryBuddy } from '../Assistant/buddy/tryBuddy';
 import { AIComposerBox } from './AIComposerBox';
 import {
+  ComposerBranchLabel,
+  ComposerFolderPicker,
+  hasLocalGit,
+  harnessLabel,
+  useAttachedFolders,
+  useGitBranches,
+  useLocalFolderPicker,
+  type ComposerProject,
+} from '../UnifiedComposer';
+import {
   useComposerAttachments,
   type ComposerFileAttachment,
 } from '../Composer/useComposerAttachments';
@@ -272,6 +282,66 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
 
   const effectiveModel = modelsArePreviousAgent ? null : selectedModel;
   const effectiveThinkingLevel = modelsArePreviousAgent ? null : thinkingLevel;
+
+  const folderAccess = hasLocalGit();
+  const localFolder = selections.localFolders[0] ?? null;
+  const attachedFolders = useAttachedFolders();
+  const folderGit = useGitBranches(localFolder?.path ?? null);
+  const folderBranch = folderGit.current ?? localFolder?.branch ?? null;
+  const localModels = useMemo(
+    () =>
+      modelsArePreviousAgent
+        ? []
+        : (agentModelsData?.models ?? []).filter(m => m.provider === 'local-harness'),
+    [agentModelsData, modelsArePreviousAgent],
+  );
+  const localModelId =
+    agentModelsData?.recommendedId ??
+    localModels.find(m => !m.harnessModel)?.id ??
+    localModels[0]?.id ??
+    null;
+  const pickedLocalModel = localModels.find(m => m.id === effectiveModel) ?? null;
+  const folderRunsOn =
+    localFolder && pickedLocalModel?.harness ? harnessLabel(pickedLocalModel.harness) : null;
+  const folderDevice = pickedLocalModel?.deviceName ?? null;
+  const setLocalFolder = useCallback((project: ComposerProject | null): void => {
+    setSelections(prev => ({
+      ...prev,
+      localFolders: project
+        ? [
+            {
+              path: project.path,
+              name: project.name,
+              ...(project.branch ? { branch: project.branch } : {}),
+            },
+          ]
+        : [],
+    }));
+  }, []);
+  const folderPicker = useLocalFolderPicker(setLocalFolder);
+  const currentBranch = folderGit.current;
+  useEffect(() => {
+    if (!currentBranch) return;
+    setSelections(prev => {
+      const folder = prev.localFolders[0];
+      if (!folder || folder.branch === currentBranch) return prev;
+      return { ...prev, localFolders: [{ ...folder, branch: currentBranch }] };
+    });
+  }, [currentBranch]);
+  const modelBeforeFolder = useRef<string | null | undefined>(undefined);
+  const localFolderPath = localFolder?.path ?? null;
+  useEffect(() => {
+    if (modelsArePreviousAgent || !agentModelsData) return;
+    const runsLocal = effectiveModel?.startsWith('local-harness:') ?? false;
+    if (localFolderPath && !runsLocal && localModelId) {
+      modelBeforeFolder.current = effectiveModel;
+      setSelectedModel(localModelId);
+    } else if (!localFolderPath && modelBeforeFolder.current !== undefined) {
+      const previous = modelBeforeFolder.current;
+      modelBeforeFolder.current = undefined;
+      setSelectedModel(previous);
+    }
+  }, [localFolderPath, effectiveModel, localModelId, agentModelsData, modelsArePreviousAgent]);
 
   const { data: configData } = useQuery<XyneAIConfigResponse>({
     queryKey: ['xyne-ai-config'],
@@ -608,7 +678,11 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         onRemove: () => setDismissedStudioIntent(activeStudioMode.name),
       });
     }
-    items.push(...selectionTrayItems(selections, handleUnpick));
+    items.push(
+      ...selectionTrayItems(selections, handleUnpick).filter(
+        item => !(folderAccess && item.key.startsWith('local-')),
+      ),
+    );
     items.push(
       ...knowledgeTrayItems(collections, folderScopes, fileScopes, {
         collection: id => setCollections(prev => prev.filter(c => c.id !== id)),
@@ -629,6 +703,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     collections,
     folderScopes,
     fileScopes,
+    folderAccess,
   ]);
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>): void => {
@@ -789,6 +864,45 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           provider: chatProvider,
         }}
         fast={instant ? null : { enabled: fastMode, onToggle: toggleFastMode, disabled: pending }}
+        localOnlyReason={localFolder ? 'Folder chats run on a local CLI on this computer.' : null}
+        below={
+          folderAccess ? (
+            <>
+              <ComposerFolderPicker
+                value={localFolder}
+                projects={[
+                  ...(localFolder ? [localFolder] : []),
+                  ...attachedFolders.folders.filter(f => f.path !== localFolder?.path),
+                ]}
+                onSelect={setLocalFolder}
+                onOpenFolder={folderPicker.pick}
+                {...(lastUserMessage ? {} : { onClear: (): void => setLocalFolder(null) })}
+                disabledReason={
+                  !localFolder && localModels.length === 0
+                    ? 'Connect Claude Code or Codex in Settings → Local harness to work in a folder'
+                    : null
+                }
+              />
+              {localFolder && folderBranch && (
+                <>
+                  <span
+                    className='pointer-events-none mx-0.5 h-3.5 w-px select-none bg-border'
+                    aria-hidden
+                  />
+                  <ComposerBranchLabel branch={folderBranch} />
+                </>
+              )}
+              {folderRunsOn && (
+                <span
+                  className='ms-auto truncate px-2'
+                  title={folderDevice ? `Runs on ${folderRunsOn} on ${folderDevice}` : undefined}
+                >
+                  Runs on {folderRunsOn}
+                </span>
+              )}
+            </>
+          ) : null
+        }
         onEnterVoiceMode={() => setVoiceMode(true)}
         onFilesPasted={files => void handleFilesAdded(files)}
       />

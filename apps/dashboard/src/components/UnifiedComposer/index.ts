@@ -8,6 +8,7 @@ export {
   type ComposerAttachment,
 } from './ComposerAttachments';
 export {
+  ComposerBranchLabel,
   ComposerBranchPicker,
   ComposerFolderPicker,
   ComposerWorkspacePicker,
@@ -23,6 +24,7 @@ export {
   ComposerModelPicker,
   THINKING_LEVELS,
   composerModelName,
+  harnessLabel,
   modelProviderFor,
   useComposerModels,
   type ModelChoice,

@@ -97,7 +97,7 @@ const HARNESS_LABELS: Record<string, string> = {
 };
 /* eslint-enable @typescript-eslint/naming-convention */
 
-function harnessLabel(harness: string): string {
+export function harnessLabel(harness: string): string {
   return HARNESS_LABELS[harness] ?? harness;
 }
 
@@ -192,6 +192,7 @@ function ModelRow({
   hint,
   selected,
   onPick,
+  disabledReason,
 }: {
   model: Pick<ClawAgentModel, 'id' | 'name' | 'description' | 'provider'> & {
     recommended?: boolean;
@@ -202,6 +203,7 @@ function ModelRow({
   hint?: string | undefined;
   selected: boolean;
   onPick: () => void;
+  disabledReason?: string | null | undefined;
 }): ReactElement {
   const after = hint ?? (model.recommended ? 'Recommended' : undefined);
   return (
@@ -220,8 +222,15 @@ function ModelRow({
         role='option'
         data-theme-tokens=''
         aria-selected={selected}
+        aria-disabled={Boolean(disabledReason)}
+        disabled={Boolean(disabledReason)}
+        title={disabledReason ?? undefined}
         onClick={onPick}
-        className={cn(ROW, selected && 'bg-secondary')}
+        className={cn(
+          ROW,
+          selected && 'bg-secondary',
+          'disabled:opacity-50 disabled:hover:bg-transparent',
+        )}
         data-track-category='Composer'
         data-track-name='pick-model'
       >
@@ -252,6 +261,7 @@ export function ComposerModelPicker({
   disabled = false,
   showFast = true,
   provider = null,
+  localOnlyReason = null,
 }: {
   agentSlug: string;
   value: ModelChoice;
@@ -261,6 +271,7 @@ export function ComposerModelPicker({
   /** False where speed isn't a choice (an instant agent always runs instant). */
   showFast?: boolean;
   provider?: ComposerProviderControl | null;
+  localOnlyReason?: string | null;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -408,6 +419,7 @@ export function ComposerModelPicker({
                       hint={data?.defaultModelName ?? undefined}
                       selected={value.model === null}
                       onPick={() => pick(null)}
+                      disabledReason={localOnlyReason}
                     />
                   )}
                   {device.map(group => (
@@ -432,12 +444,18 @@ export function ComposerModelPicker({
                         <CloudDefault className='size-4 shrink-0' aria-hidden />
                         Cloud
                       </div>
+                      {localOnlyReason && (
+                        <div className='px-2.5 pb-1 text-xs leading-snug text-muted-foreground'>
+                          {localOnlyReason}
+                        </div>
+                      )}
                       {cloud.map(m => (
                         <ModelRow
                           key={m.id}
                           model={m}
                           selected={value.model === m.id}
                           onPick={() => pick(m.id)}
+                          disabledReason={localOnlyReason}
                         />
                       ))}
                     </div>
