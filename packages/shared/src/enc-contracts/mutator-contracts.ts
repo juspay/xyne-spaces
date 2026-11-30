@@ -1480,12 +1480,15 @@ export const mutatorContracts = {
   }),
 
   'formEntityValue.create': defineRequestContract({
+    sourceToDerived: { textValue: { textHash: derive.textHash } },
     schema: z.object({
       id: z.string(),
       entityId: z.string(),
       entityType: z.nativeEnum(FormEntityType),
       fieldId: z.string(),
       newValue: z.array(z.string()),
+      // A STRING field's text (null clears it), instead of newValue. Old clients send it in newValue.
+      textValue: unreadableString().nullable().optional(),
       timestamp: z.number(),
       contextId: z.string().optional(),
       version: z.number().optional(),
@@ -1493,6 +1496,7 @@ export const mutatorContracts = {
   }),
 
   'formEntityValue.createV2': defineRequestContract({
+    sourceToDerived: { textValue: { textHash: derive.textHash } },
     schema: z.object({
       id: z.string(),
       entityId: z.string(),
@@ -1500,6 +1504,8 @@ export const mutatorContracts = {
       fieldId: z.string(),
       formId: z.string(),
       newValue: z.array(z.string()),
+      // A STRING field's text (null clears it), instead of newValue. Old clients send it in newValue.
+      textValue: unreadableString().nullable().optional(),
       timestamp: z.number(),
       contextId: z.string().optional(),
       version: z.number().optional(),
@@ -1507,9 +1513,12 @@ export const mutatorContracts = {
   }),
 
   'formEntityValue.update': defineRequestContract({
+    sourceToDerived: { textValue: { textHash: derive.textHash } },
     schema: z.object({
       formEntityValueId: z.string(),
       newValue: z.array(z.string()),
+      // A STRING field's text (null clears it), instead of newValue. Old clients send it in newValue.
+      textValue: unreadableString().nullable().optional(),
       updatedAt: z.number(),
       expectedValueUpdatedAt: z.number().nullable().optional(),
     }),

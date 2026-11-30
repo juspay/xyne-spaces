@@ -1,4 +1,5 @@
-import { ReenterMode, readFormEntityValue, type TypedFormEntityValueRow } from '@xyne/shared';
+import { FormFieldType, ReenterMode, normalizeTextForHash, readFormEntityValue, type TypedFormEntityValueRow } from '@xyne/shared';
+import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 
 /**
  * Visit versioning + ETA reset/continue decision logic for NON_LINEAR stage transitions.
@@ -159,18 +160,37 @@ export function decideVisitVersion(input: VisitVersionInput): VisitVersionDecisi
  * is keyed by fieldName (matching the shape of `submittedValues`, which the UI sends as
  * fieldName → value). Rows whose value is null/undefined are omitted — they carry no data
  * to compare and would otherwise turn "field left blank" into "field changed".
+ * Text is unreadable in mutators, so a text row folds to its `textHash` (see hashSubmittedText).
  */
 export function foldFormRowsToValues(
-  rows: ReadonlyArray<TypedFormEntityValueRow & { fieldId: string }>,
+  rows: ReadonlyArray<
+    Omit<TypedFormEntityValueRow, 'textValue'> & { fieldId: string; textHash?: string | null }
+  >,
   fieldIdToName: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const row of rows) {
-    const value = readFormEntityValue(row);
+    const value = row.textHash ?? readFormEntityValue({ ...row, textValue: null });
     if (value === null) continue;
     const name = fieldIdToName.get(row.fieldId);
     if (!name) continue;
     out[name] = value;
   }
   return out;
+}
+
+/** Submitted fieldName → value, with each STRING field's text as its hash, so it compares with foldFormRowsToValues. */
+export function hashSubmittedText(
+  submitted: Record<string, unknown>,
+  fieldTypeByName: ReadonlyMap<string, string>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(submitted).map(([name, value]) => {
+      if (fieldTypeByName.get(name) !== FormFieldType.STRING) return [name, value];
+      const text: unknown = Array.isArray(value) ? value[0] : value;
+      if (text === null || text === undefined) return [name, null];
+      const normalized = normalizeTextForHash(String(text));
+      return [name, normalized === '' ? null : formEntityValueTextHash(normalized)];
+    }),
+  );
 }

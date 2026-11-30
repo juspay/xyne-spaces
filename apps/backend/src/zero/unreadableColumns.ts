@@ -23,6 +23,8 @@ export const UNREADABLE_COLUMNS = {
   email_drafts: ['subject', 'draftContent'],
   email_channel_preferences: ['classificationPrompt', 'priorityClassificationPrompt'],
   email_signatures: ['content'],
+  // actualFieldValue: the dual write puts a text's ciphertext there too.
+  form_entity_values: ['textValue', 'actualFieldValue'],
   impacts: ['impact'],
   links: ['description'],
   message_artifacts: ['messagePreview'],

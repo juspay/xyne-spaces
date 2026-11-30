@@ -41,6 +41,7 @@ export const EXTRACTORS = [
   'slackMentionGroupIds',
   'slackMentionChannels',
   'emojiShortcodes',
+  'textHash',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -144,6 +145,11 @@ export interface ExtractorOutput {
    * into inline images, as conversationService does for plaintext.
    */
   emojiShortcodes: string[];
+  /**
+   * Keyed hash of the trimmed, lowercased text, for exact-match filters on a column whose text is
+   * encrypted (`form_entity_values.textHash`); null when the text is blank. Needs `hashText`.
+   */
+  textHash: string | null;
 }
 
 /**
@@ -218,6 +224,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionGroupIds: z.array(z.string()).optional(),
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
   emojiShortcodes: z.array(z.string()).optional(),
+  textHash: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

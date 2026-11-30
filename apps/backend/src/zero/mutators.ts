@@ -153,6 +153,7 @@ import {
   writeFormEntityValueUpdate,
   deleteFormEntityValue,
   moveFormEntityValue,
+  toFormEntityText,
 } from './formsMutatorHelpers';
 import { v4 as uuidv4 } from 'uuid';
 import { defineContractMutator } from './encryptedMutation';
@@ -201,7 +202,7 @@ import { deleteVideoRenditions, isVideoMimetype } from '@/services/videoRenditio
 import { deliverDraftServerMessage } from '@/services/messageDeliveryService';
 import { organizationDomainService } from '@/services/organizationDomainService';
 // Data-driven visit versioning + ETA reset/continue decision for NON_LINEAR transitions.
-import { decideVisitVersion, foldFormRowsToValues } from '@/services/stageTransition/visitVersioning';
+import { decideVisitVersion, foldFormRowsToValues, hashSubmittedText } from '@/services/stageTransition/visitVersioning';
 import {
   executionOrchestrator,
   unifiedDMService,
@@ -12516,7 +12517,7 @@ export function createMutators(
     },
     formEntityValue: {
       create: defineContractMutator('formEntityValue.create',
-        async ({ tx, args }) => {
+        async ({ tx, args, facts }) => {
           // Legacy create path: older clients only know form_fields ids, so resolve formId from the
           // legacy row. Global fields must use createV2.
           const legacyField = await tx.run(zql.form_fields.where('id', args.fieldId).one());
@@ -12525,6 +12526,7 @@ export function createMutators(
           }
           const write = await writeFormEntityValueCreate(tx, {
             ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
             formId: legacyField.formId,
             workspaceId: authData.workspaceId,
           });
@@ -12532,14 +12534,21 @@ export function createMutators(
         },
       ),
       createV2: defineContractMutator('formEntityValue.createV2',
-        async ({ tx, args }) => {
-          const write = await writeFormEntityValueCreate(tx, { ...args, workspaceId: authData.workspaceId });
+        async ({ tx, args, facts }) => {
+          const write = await writeFormEntityValueCreate(tx, {
+            ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
+            workspaceId: authData.workspaceId,
+          });
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
       update: defineContractMutator('formEntityValue.update',
-        async ({ tx, args }) => {
-          const write = await writeFormEntityValueUpdate(tx, args);
+        async ({ tx, args, facts }) => {
+          const write = await writeFormEntityValueUpdate(tx, {
+            ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
+          });
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
@@ -17303,7 +17312,7 @@ export function createMutators(
                   .sort((a, b) => b.stageEnteredAt - a.stageEnteredAt)[0]?.id ?? null);
 
           // submittedValues is fieldName → value (the UI sends it keyed by fieldName).
-          const submittedValues: Record<string, unknown> = formValues ?? {};
+          let submittedValues: Record<string, unknown> = formValues ?? {};
           // latestValues is the prior visit's stored form at maxVersion, folded to fieldName →
           // value. Empty (no prior visit / no form on this edge) → equality → reuse path.
           let latestValues: Record<string, unknown> = {};
@@ -17319,6 +17328,16 @@ export function createMutators(
                   return name ? ([resolvedId, name] as const) : null;
                 })
                 .filter((entry): entry is readonly [string, string] => entry !== null),
+            );
+            submittedValues = hashSubmittedText(
+              submittedValues,
+              new Map(
+                priorFormFields.flatMap(f => {
+                  const name = f.globalField?.fieldName ?? f.fieldName;
+                  const type = f.globalField?.fieldType ?? f.fieldType;
+                  return name && type ? [[name, type] as const] : [];
+                }),
+              ),
             );
             const priorRows = await tx.run(
               zql.form_entity_values
