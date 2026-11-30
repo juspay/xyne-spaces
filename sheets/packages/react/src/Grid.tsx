@@ -447,7 +447,10 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
         break
       case 'Backspace':
       case 'Delete':
-        if (!readOnly) wb.clearRange(sheetId, range)
+        if (!readOnly) {
+          const refused = wb.clearRange(sheetId, range)
+          if (refused[0]) onReject?.(refused[0].reason)
+        }
         break
       case 'Escape':
         setMenu(null)

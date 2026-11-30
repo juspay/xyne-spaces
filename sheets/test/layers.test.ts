@@ -39,15 +39,18 @@ const ALLOWED: Record<string, string[]> = {
   'comments/compute': [],
   'comments/model': ['@ysheet/model'],
   'comments/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
+  'protect/compute': [],
+  'protect/model': ['@ysheet/core', '@ysheet/model'],
+  'protect/ui': ['@ysheet/core', '@ysheet/react', 'react'],
   'charts/compute': ['@ysheet/core'],
   'charts/model': ['@ysheet/core', '@ysheet/model'],
   'charts/ui': ['@ysheet/core', '@ysheet/model', '@ysheet/react', 'react'],
   // The one place that knows the whole parts list.
-  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', '@ysheet/filter', '@ysheet/condfmt', '@ysheet/validation', '@ysheet/comments', 'yjs'],
+  sheets: ['@ysheet/core', '@ysheet/model', '@ysheet/react', '@ysheet/xlsx', '@ysheet/pivot', '@ysheet/notes', '@ysheet/charts', '@ysheet/filter', '@ysheet/condfmt', '@ysheet/validation', '@ysheet/comments', '@ysheet/protect', 'yjs'],
 }
 
 /** Packages that are feature slices: `model.ts` and `ui.tsx` get separate rules, everything else is "compute". */
-const SLICES = new Set(['pivot', 'notes', 'charts', 'filter', 'condfmt', 'validation', 'comments'])
+const SLICES = new Set(['pivot', 'notes', 'charts', 'filter', 'condfmt', 'validation', 'comments', 'protect'])
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

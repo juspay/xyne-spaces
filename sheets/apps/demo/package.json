@@ -27,7 +27,8 @@
     "@ysheet/filter": "*",
     "@ysheet/condfmt": "*",
     "@ysheet/validation": "*",
-    "@ysheet/comments": "*"
+    "@ysheet/comments": "*",
+    "@ysheet/protect": "*"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

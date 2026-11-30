@@ -150,7 +150,8 @@ Three things to decide before building it:
 | Hide rows and columns | Built | `Hidden` module; read from and written to `.xlsx` |
 | Group rows and columns (outline) | Fits | a slice over `Sizes.override` and `setRowHidden`, as filters are |
 | Data validation: conditions, reject or warn | Built | `validation/` slice. A guard cannot stop a remote edit, so cells that break their rule are marked |
-| Protected ranges and sheets | Breaks | #3. A warning-only version fits |
+| Protected ranges | Built, as a courtesy | `protect/` slice: refuses typing, pasting, clearing and replacing by anyone who is not an editor, in this app. Not a lock: see #3 |
+| Protected sheets, and protection that other tools cannot bypass | Breaks | #3 |
 | Remove duplicate rows, trim whitespace | Built | context menu |
 | Split text to columns, randomise range | Fits | commands |
 | Column statistics | Fits | `panel` |

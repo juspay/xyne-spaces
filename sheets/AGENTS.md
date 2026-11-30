@@ -54,6 +54,9 @@ say so, and explain why no seam fits.
   id. Do not create nested Yjs maps lazily: two replicas that each create one lose one copy on merge.
 - Key spelling lives in `packages/model/src/schema.ts` only. Use its helpers.
 - Write through `wb.batch(...)` or `wb.setCells(...)` so an edit is one transaction and one undo step.
+- Cell content changes only through `wb.setCells`, `wb.setCellInput` and `wb.clearRange`. Those ask
+  `hooks.guard`, which is how validation and protection refuse an edit. Writing to the cells map any other way
+  bypasses them.
 - A module that stores anything per cell, row, column or sheet must clean up in `hooks.deleteAxis`,
   `hooks.removeSheet` and `hooks.clear`.
 - Changing the stored shape of existing data breaks documents already saved. Add, do not rename, unless you also
