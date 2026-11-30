@@ -132,7 +132,7 @@ export const integrationsOzonetel = route('/ozonetel', {
       configured: z.boolean(),
       toolbarUrl: z.string().nullable(),
       phoneFieldNames: z.array(z.string()),
-      customerPhoneFieldName: z.string(),
+      customerPhoneFieldName: z.string().nullable(),
     }) },
   getConfig: { method: 'GET', path: '/config', query: z.object({ channelId: z.string().optional() }), response: z.object({
       configured: z.boolean(),
