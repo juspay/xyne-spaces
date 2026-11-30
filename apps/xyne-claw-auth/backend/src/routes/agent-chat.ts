@@ -1444,6 +1444,10 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
+    const serverPinned =
+      !harnessPinned &&
+      (providerOverride?.provider === "litellm" || providerOverride?.provider === "spaces") &&
+      Boolean(providerOverride?.model);
     const pinnedHarnessProvider = harnessPinned && typeof providerOverride?.model === "string"
       ? providerOverride.model.replace(/^local-harness:/, "")
       : undefined;
@@ -2089,15 +2093,22 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       log.info(`[agent-chat] pinned local-harness provider=${pinnedHarnessProvider} has no online device — falling back`);
     }
 
-    const localTarget = harnessBlockedByCommand ? undefined : pinnedHarnessTarget ?? await resolveLocalHarnessTarget({
-      userId,
-      orgId: agent.orgId,
-      providerOrder: configuredProviderOrder,
-      personalProvider: rawPersonalProvider,
-    }).catch((err: unknown) => {
-      log.warn("[agent-chat] local-harness resolution failed — using server run:", err instanceof Error ? err.message : err);
-      return undefined;
-    });
+    const localTarget = harnessBlockedByCommand
+      ? undefined
+      : pinnedHarnessTarget ?? (serverPinned && !workspaceRun
+        ? undefined
+        : await resolveLocalHarnessTarget({
+          userId,
+          orgId: agent.orgId,
+          providerOrder: configuredProviderOrder,
+          personalProvider: rawPersonalProvider,
+        }).catch((err: unknown) => {
+          log.warn("[agent-chat] local-harness resolution failed — using server run:", err instanceof Error ? err.message : err);
+          return undefined;
+        }));
+    if (serverPinned && !workspaceRun) {
+      log.info(`[agent-chat] server-pinned provider=${providerOverride?.provider} — skipping local-harness resolution`);
+    }
 
     // Multi-agent direct chat: hand this agent the turns its own session has
     // not seen. Null whenever the path holds a single agent — those turns run
