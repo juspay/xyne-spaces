@@ -1088,6 +1088,12 @@ export function setupIpcHandlers(): void {
     return localHarnessBridge.listBranches(folderPath);
   });
 
+  ipcMain.handle('local-harness:fetch-remotes', async (event, folderPath: unknown) => {
+    requireLocalHarness(event);
+    if (typeof folderPath !== 'string' || !folderPath) return null;
+    return localHarnessBridge.fetchRemotes(folderPath);
+  });
+
   ipcMain.handle(
     'local-harness:switch-branch',
     async (event, folderPath: unknown, branch: unknown, options: unknown) => {

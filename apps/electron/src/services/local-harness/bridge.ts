@@ -56,6 +56,7 @@ import {
   readGitMetadata,
   switchGitBranch,
   ensureWorktree,
+  fetchGitRemotes,
   type SwitchBranchResult,
   realPathOrNull,
   type LocalGitBranches,
@@ -107,6 +108,7 @@ interface ActiveRunState {
     sandboxed: boolean;
   };
   interrupt: { requested: boolean; timer?: NodeJS.Timeout; injected: boolean };
+  checkoutDir?: string;
 }
 
 interface PersistedState {
@@ -218,9 +220,25 @@ export class LocalHarnessBridge {
   ): Promise<SwitchBranchResult | null> {
     const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
     if (!allowed) return null;
+    const busy = [...this.active.values()].some(
+      (run) => run.checkoutDir && (isPathInside(allowed, run.checkoutDir) || isPathInside(run.checkoutDir, allowed)),
+    );
+    if (busy) {
+      return {
+        ok: false,
+        reason: 'busy',
+        message: 'A chat is working in this folder right now. Wait for it to finish, or use New worktree.',
+      };
+    }
     const result = await switchGitBranch(allowed, branch, options);
     log.info(`[LocalHarness] switch branch → ${branch}${options.create ? ' (new)' : ''}: ${result.ok ? 'ok' : result.reason}`);
     return result;
+  }
+
+  async fetchRemotes(candidate: string): Promise<boolean | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    return fetchGitRemotes(allowed);
   }
 
   /** Branches of an attached folder. Null when the folder was never attached on this device. */
@@ -654,6 +672,7 @@ export class LocalHarnessBridge {
         }
       }
 
+      if (attachedPath && workspace?.mode !== 'worktree') runState.checkoutDir = attachedPath;
       if (sandbox || attachedPath) {
         runState.sandbox = {
           runDir: workspaceDir,

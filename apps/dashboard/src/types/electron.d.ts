@@ -392,13 +392,14 @@ export interface ElectronAPI {
     listFolders?: () => Promise<Array<{ path: string; name: string }>>;
     /** Branches of a folder attached through pickFolder; null for any other path. */
     listBranches?: (folderPath: string) => Promise<LocalHarnessBranches | null>;
+    fetchRemotes?: (folderPath: string) => Promise<boolean | null>;
     switchBranch?: (
       folderPath: string,
       branch: string,
       options?: { create?: boolean; base?: string },
     ) => Promise<
       | { ok: true; current: string }
-      | { ok: false; reason: 'dirty' | 'invalid' | 'failed'; message: string }
+      | { ok: false; reason: 'dirty' | 'invalid' | 'failed' | 'busy'; message: string }
       | null
     >;
     onPageToolRequest?: (

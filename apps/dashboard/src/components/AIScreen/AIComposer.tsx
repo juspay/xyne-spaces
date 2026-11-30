@@ -357,7 +357,11 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     (mode: ComposerWorkspaceMode): void => {
       updateLocalFolder(
         mode === 'worktree'
-          ? { workspaceMode: 'worktree' }
+          ? {
+              workspaceMode: 'worktree',
+              worktreeBranch:
+                localFolder?.worktreeBranch ?? `xyne/${crypto.randomUUID().slice(0, 8)}`,
+            }
           : {
               workspaceMode: undefined,
               baseBranch: undefined,
@@ -366,8 +370,20 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
             },
       );
     },
-    [updateLocalFolder],
+    [updateLocalFolder, localFolder?.worktreeBranch],
   );
+  const fetchedFolderRef = useRef<string | null>(null);
+  useEffect(() => {
+    const path = localFolder?.path;
+    const fetchRemotes = window.electronAPI?.localHarness?.fetchRemotes;
+    if (!path || !fetchRemotes || fetchedFolderRef.current === path) return;
+    fetchedFolderRef.current = path;
+    void fetchRemotes(path)
+      .then(fetched => {
+        if (fetched) folderGit.reload();
+      })
+      .catch(() => undefined);
+  }, [localFolder?.path, folderGit]);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const localFolderPathForSwitch = localFolder?.path ?? null;
   const reloadFolderGit = folderGit.reload;
@@ -1011,7 +1027,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                     }
                     onChange={branch => {
                       if (worktreeMode) {
-                        updateLocalFolder({ baseBranch: branch, worktreeBranch: undefined });
+                        updateLocalFolder({ baseBranch: branch });
                       } else if (branch !== folderBranch) {
                         void switchFolderBranch(branch);
                       }
@@ -1028,6 +1044,11 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                     }
                     onRetry={folderGit.reload}
                   />
+                  {worktreeMode && (
+                    <span className='truncate px-1 text-muted-foreground'>
+                      from {localFolder.baseBranch ?? folderBranch}
+                    </span>
+                  )}
                 </>
               )}
               {folderRunsOn && (

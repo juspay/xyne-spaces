@@ -24,12 +24,20 @@ function runGit(
   cwd: string,
   args: string[],
   timeoutMs: number,
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolvePromise) => {
     execFile(
       'git',
       args,
-      { cwd, timeout: timeoutMs, maxBuffer: GIT_MAX_BUFFER, shell: false, windowsHide: true },
+      {
+        cwd,
+        timeout: timeoutMs,
+        maxBuffer: GIT_MAX_BUFFER,
+        shell: false,
+        windowsHide: true,
+        ...(env ? { env: { ...process.env, ...env } } : {}),
+      },
       (err, stdout, stderr) => {
         const text = typeof stdout === 'string' ? stdout : String(stdout ?? '');
         const errText = typeof stderr === 'string' ? stderr : String(stderr ?? '');
@@ -40,6 +48,14 @@ function runGit(
 }
 
 const GIT_SWITCH_TIMEOUT_MS = 30000;
+const GIT_FETCH_TIMEOUT_MS = 30000;
+const NO_PROMPT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
+
+export async function fetchGitRemotes(cwd: string): Promise<boolean> {
+  const remotes = await runGit(cwd, ['remote'], GIT_META_TIMEOUT_MS);
+  if (!remotes.ok || !remotes.stdout.trim()) return false;
+  return (await runGit(cwd, ['fetch', '--prune', '--quiet'], GIT_FETCH_TIMEOUT_MS, NO_PROMPT_ENV)).ok;
+}
 const GIT_BRANCH_NAME = /^(?![-/.])[A-Za-z0-9._/-]{1,200}$/;
 
 export function isValidBranchName(name: string): boolean {
@@ -48,7 +64,7 @@ export function isValidBranchName(name: string): boolean {
 
 export type SwitchBranchResult =
   | { ok: true; current: string }
-  | { ok: false; reason: 'dirty' | 'invalid' | 'failed'; message: string };
+  | { ok: false; reason: 'dirty' | 'invalid' | 'failed' | 'busy'; message: string };
 
 async function refExists(cwd: string, ref: string): Promise<boolean> {
   return (await runGit(cwd, ['rev-parse', '--verify', '--quiet', ref], GIT_META_TIMEOUT_MS)).ok;
@@ -97,7 +113,7 @@ export async function ensureWorktree(
     base = head.ok ? head.stdout.trim() : 'HEAD';
   }
   if (options.startFromRemote && !base.startsWith('origin/')) {
-    await runGit(repoRoot, ['fetch', 'origin', base], GIT_WORKTREE_TIMEOUT_MS);
+    await runGit(repoRoot, ['fetch', 'origin', base], GIT_WORKTREE_TIMEOUT_MS, NO_PROMPT_ENV);
     if (await refExists(repoRoot, `refs/remotes/origin/${base}`)) base = `origin/${base}`;
   }
   await excludeWorktreeRoot(repoRoot);
