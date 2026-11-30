@@ -74,6 +74,11 @@ secretEnv:
   LITELLM_API_KEY:
     name: xyne-claw-secrets
     key: LITELLM_API_KEY
+  # Sent to Hindsight as a bearer token when set.
+  HINDSIGHT_API_KEY:
+    name: xyne-claw-secrets
+    key: HINDSIGHT_API_KEY
+    optional: true
   REDIS_PASSWORD:
     name: xyne-claw-secrets
     key: REDIS_PASSWORD

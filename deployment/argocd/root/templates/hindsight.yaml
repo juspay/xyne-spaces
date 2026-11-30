@@ -1,8 +1,13 @@
 {{- $hs := .Values.addons.hindsight }}
 {{- if $hs.enabled }}
+{{- /* The first start runs every database migration before the port opens; the startup probe
+       allows 10 minutes before liveness applies. */}}
 {{- $base := dict
   "fullnameOverride" "hindsight"
-  "api" (dict "enabled" true "service" (dict "type" "ClusterIP" "port" (int $hs.port)))
+  "api" (dict
+    "enabled" true
+    "service" (dict "type" "ClusterIP" "port" (int $hs.port))
+    "startupProbe" (dict "httpGet" (dict "path" "/health/live" "port" 8888) "periodSeconds" 10 "failureThreshold" 60))
   "ingress" (dict "enabled" false)
 }}
 {{- with $hs.existingSecret }}

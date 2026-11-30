@@ -248,7 +248,7 @@ addons:
   hindsight:
     enabled: false
     repoURL: https://github.com/vectorize-io/hindsight
-    targetRevision: v0.10.1
+    targetRevision: v1.2.3
     path: helm/hindsight
     namespace: hindsight
     service: hindsight-api
