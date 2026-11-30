@@ -125,7 +125,106 @@ export async function ensureWorktree(
     return { ok: false, message: detail ? `Couldn't create the worktree: ${detail}` : "Couldn't create the worktree." };
   }
   log.info(`[LocalHarness] created worktree ${path} on ${branch} from ${base}`);
+  await runWorktreeSetup(repoRoot, path);
   return { ok: true, path, branch, created: true };
+}
+
+const WORKTREE_SETUP_TIMEOUT_MS = 10 * 60 * 1000;
+export const WORKTREE_SETUP_SCRIPT = join('.xyne', 'worktree-setup.sh');
+
+function runWorktreeSetup(repoRoot: string, worktreePath: string): Promise<void> {
+  const script = join(repoRoot, WORKTREE_SETUP_SCRIPT);
+  return fsp
+    .access(script)
+    .then(
+      () =>
+        new Promise<void>((done) => {
+          execFile(
+            'sh',
+            [script],
+            {
+              cwd: worktreePath,
+              timeout: WORKTREE_SETUP_TIMEOUT_MS,
+              maxBuffer: GIT_MAX_BUFFER,
+              env: { ...process.env, ...NO_PROMPT_ENV, XYNE_REPO_ROOT: repoRoot, XYNE_WORKTREE: worktreePath },
+            },
+            (err) => {
+              if (err) log.warn(`[LocalHarness] worktree setup failed in ${worktreePath}: ${err.message}`);
+              else log.info(`[LocalHarness] worktree setup ran in ${worktreePath}`);
+              done();
+            },
+          );
+        }),
+    )
+    .catch(() => undefined);
+}
+
+export type WorktreeAction = 'status' | 'commit' | 'discard' | 'remove';
+
+export type WorktreeActionResult =
+  | { ok: true; changedFiles: number; commits: number; removed?: boolean }
+  | { ok: false; message: string };
+
+export async function findXyneWorktree(folder: string, branch: string): Promise<string | null> {
+  if (!isValidBranchName(branch)) return null;
+  const top = await runGit(folder, ['rev-parse', '--show-toplevel'], GIT_META_TIMEOUT_MS);
+  if (!top.ok) return null;
+  const root = join(top.stdout.trim(), WORKTREE_ROOT);
+  const list = await runGit(folder, ['worktree', 'list', '--porcelain'], GIT_META_TIMEOUT_MS);
+  if (!list.ok) return null;
+  for (const block of list.stdout.split(/\n\n+/)) {
+    const path = /^worktree (.+)$/m.exec(block)?.[1];
+    const ref = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1];
+    if (path && ref === branch && isPathInside(root, path) && path !== root) return path;
+  }
+  return null;
+}
+
+async function worktreeCounts(path: string): Promise<{ changedFiles: number; commits: number }> {
+  const status = await runGit(path, ['status', '--porcelain'], GIT_META_TIMEOUT_MS);
+  const changedFiles = status.ok ? status.stdout.split('\n').filter((l) => l.trim()).length : 0;
+  const head = await runGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
+  const branch = head.ok ? head.stdout.trim() : '';
+  const own = branch
+    ? await runGit(
+        path,
+        ['rev-list', '--count', 'HEAD', '--not', `--exclude=${branch}`, '--branches', '--remotes'],
+        GIT_META_TIMEOUT_MS,
+      )
+    : null;
+  const commits = own?.ok ? Number.parseInt(own.stdout.trim(), 10) || 0 : 0;
+  return { changedFiles, commits };
+}
+
+export async function runWorktreeAction(
+  path: string,
+  action: WorktreeAction,
+  message?: string,
+): Promise<WorktreeActionResult> {
+  if (action === 'commit') {
+    const text = (message ?? '').trim().slice(0, 500) || 'Changes from a Xyne chat';
+    if (!(await runGit(path, ['add', '-A'], GIT_SWITCH_TIMEOUT_MS)).ok) {
+      return { ok: false, message: "Couldn't stage the changes." };
+    }
+    const committed = await runGit(path, ['commit', '-m', text], GIT_SWITCH_TIMEOUT_MS, NO_PROMPT_ENV);
+    if (!committed.ok) {
+      const detail = (committed.stdout + committed.stderr).trim().split('\n')[0] ?? '';
+      return { ok: false, message: detail ? `Couldn't commit: ${detail}` : "Couldn't commit." };
+    }
+  } else if (action === 'discard') {
+    const reset = await runGit(path, ['reset', '--hard', 'HEAD'], GIT_SWITCH_TIMEOUT_MS);
+    const clean = reset.ok ? await runGit(path, ['clean', '-fd'], GIT_SWITCH_TIMEOUT_MS) : reset;
+    if (!clean.ok) return { ok: false, message: "Couldn't discard the changes." };
+  } else if (action === 'remove') {
+    const counts = await worktreeCounts(path);
+    if (counts.changedFiles > 0) {
+      return { ok: false, message: 'This worktree has uncommitted changes. Commit or discard them first.' };
+    }
+    const removed = await runGit(path, ['worktree', 'remove', path], GIT_SWITCH_TIMEOUT_MS);
+    if (!removed.ok) return { ok: false, message: "Couldn't delete the worktree." };
+    return { ok: true, changedFiles: 0, commits: counts.commits, removed: true };
+  }
+  return { ok: true, ...(await worktreeCounts(path)) };
 }
 
 export async function switchGitBranch(

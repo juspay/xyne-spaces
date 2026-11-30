@@ -57,6 +57,10 @@ import {
   switchGitBranch,
   ensureWorktree,
   fetchGitRemotes,
+  findXyneWorktree,
+  runWorktreeAction,
+  type WorktreeAction,
+  type WorktreeActionResult,
   type SwitchBranchResult,
   realPathOrNull,
   type LocalGitBranches,
@@ -232,6 +236,24 @@ export class LocalHarnessBridge {
     }
     const result = await switchGitBranch(allowed, branch, options);
     log.info(`[LocalHarness] switch branch → ${branch}${options.create ? ' (new)' : ''}: ${result.ok ? 'ok' : result.reason}`);
+    return result;
+  }
+
+  async worktreeAction(
+    candidate: string,
+    branch: string,
+    action: WorktreeAction,
+    message?: string,
+  ): Promise<WorktreeActionResult | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    const path = await findXyneWorktree(allowed, branch);
+    if (!path) return { ok: false, message: "This chat's worktree isn't on this device." };
+    if (action !== 'status' && [...this.active.values()].some((run) => run.sandbox?.runDir === path)) {
+      return { ok: false, message: 'A chat is working in this worktree right now. Wait for it to finish.' };
+    }
+    const result = await runWorktreeAction(path, action, message);
+    log.info(`[LocalHarness] worktree ${action} on ${branch}: ${result.ok ? 'ok' : result.message}`);
     return result;
   }
 

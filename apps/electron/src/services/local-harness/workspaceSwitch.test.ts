@@ -99,3 +99,37 @@ describe('ensureWorktree', () => {
     }
   });
 });
+
+describe('worktree actions', () => {
+  it('reports, commits, discards and removes a chat worktree', async () => {
+    const { ensureWorktree, findXyneWorktree, runWorktreeAction } = await import('./workspace');
+    const made = await ensureWorktree(repo, 'chat-actions', { branch: 'xyne/actions' });
+    if (!made.ok) throw new Error(made.message);
+    expect(await findXyneWorktree(repo, 'xyne/actions')).toBe(made.path);
+    expect(await findXyneWorktree(repo, 'main')).toBeNull();
+
+    writeFileSync(join(made.path, 'b.txt'), 'new\n');
+    expect(await runWorktreeAction(made.path, 'status')).toEqual({ ok: true, changedFiles: 1, commits: 0 });
+    expect((await runWorktreeAction(made.path, 'remove')).ok).toBe(false);
+
+    expect(await runWorktreeAction(made.path, 'commit', 'Add b')).toEqual({ ok: true, changedFiles: 0, commits: 1 });
+
+    writeFileSync(join(made.path, 'c.txt'), 'scratch\n');
+    writeFileSync(join(made.path, 'a.txt'), 'changed\n');
+    expect(await runWorktreeAction(made.path, 'discard')).toEqual({ ok: true, changedFiles: 0, commits: 1 });
+
+    expect(await runWorktreeAction(made.path, 'remove')).toEqual({ ok: true, changedFiles: 0, commits: 1, removed: true });
+    expect(await findXyneWorktree(repo, 'xyne/actions')).toBeNull();
+    expect(git('branch', '--list', 'xyne/actions')).toContain('xyne/actions');
+  });
+
+  it('runs the repo worktree setup script in a new worktree', async () => {
+    const { ensureWorktree } = await import('./workspace');
+    const { mkdirSync, existsSync } = await import('fs');
+    mkdirSync(join(repo, '.xyne'), { recursive: true });
+    writeFileSync(join(repo, '.xyne', 'worktree-setup.sh'), 'echo ready > setup-ran.txt\n');
+    const made = await ensureWorktree(repo, 'chat-setup');
+    if (!made.ok) throw new Error(made.message);
+    expect(existsSync(join(made.path, 'setup-ran.txt'))).toBe(true);
+  });
+});

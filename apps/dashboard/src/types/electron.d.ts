@@ -393,6 +393,16 @@ export interface ElectronAPI {
     /** Branches of a folder attached through pickFolder; null for any other path. */
     listBranches?: (folderPath: string) => Promise<LocalHarnessBranches | null>;
     fetchRemotes?: (folderPath: string) => Promise<boolean | null>;
+    worktreeAction?: (
+      folderPath: string,
+      branch: string,
+      action: 'status' | 'commit' | 'discard' | 'remove',
+      message?: string,
+    ) => Promise<
+      | { ok: true; changedFiles: number; commits: number; removed?: boolean }
+      | { ok: false; message: string }
+      | null
+    >;
     switchBranch?: (
       folderPath: string,
       branch: string,

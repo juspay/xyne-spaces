@@ -53,6 +53,8 @@ import {
   ComposerBranchPicker,
   ComposerFolderPicker,
   ComposerWorkspacePicker,
+  ComposerWorktreeMenu,
+  type ComposerWorktreeStatus,
   type ComposerWorkspaceMode,
   hasLocalGit,
   harnessLabel,
@@ -384,6 +386,51 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       })
       .catch(() => undefined);
   }, [localFolder?.path, folderGit]);
+  const [worktreeStatus, setWorktreeStatus] = useState<ComposerWorktreeStatus | null>(null);
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const worktreeFolderPath = localFolder?.path ?? null;
+  const worktreeBranchName = localFolder?.worktreeBranch ?? null;
+  const runWorktreeAction = useCallback(
+    async (action: 'status' | 'commit' | 'discard' | 'remove'): Promise<void> => {
+      const api = window.electronAPI?.localHarness?.worktreeAction;
+      if (!api || !worktreeFolderPath || !worktreeBranchName) return;
+      if (
+        action === 'discard' &&
+        !window.confirm('Discard every uncommitted change in this worktree? This can’t be undone.')
+      )
+        return;
+      if (
+        action === 'remove' &&
+        !window.confirm('Delete this chat’s worktree folder? Its branch stays.')
+      )
+        return;
+      if (action !== 'status') setWorktreeBusy(true);
+      try {
+        const result = await api(
+          worktreeFolderPath,
+          worktreeBranchName,
+          action,
+          'Changes from a Xyne chat',
+        );
+        if (!result) {
+          toast.error('This folder is not attached on this device.');
+        } else if (!result.ok) {
+          if (action === 'status') setWorktreeStatus(null);
+          toast.error(result.message, { duration: 5000 });
+        } else {
+          setWorktreeStatus({ changedFiles: result.changedFiles, commits: result.commits });
+          if (action === 'commit') toast.success(`Committed on ${worktreeBranchName}`);
+          if (action === 'discard') toast.success('Changes discarded');
+          if (action === 'remove') toast.success('Worktree deleted; the branch is kept');
+        }
+      } catch {
+        toast.error('That didn’t work. Try again.');
+      } finally {
+        setWorktreeBusy(false);
+      }
+    },
+    [worktreeFolderPath, worktreeBranchName],
+  );
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const localFolderPathForSwitch = localFolder?.path ?? null;
   const reloadFolderGit = folderGit.reload;
@@ -1048,6 +1095,16 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                     <span className='truncate px-1 text-muted-foreground'>
                       from {localFolder.baseBranch ?? folderBranch}
                     </span>
+                  )}
+                  {worktreeMode && localFolder.worktreeBranch && lastUserMessage && (
+                    <ComposerWorktreeMenu
+                      status={worktreeStatus}
+                      busy={worktreeBusy}
+                      onOpen={() => void runWorktreeAction('status')}
+                      onCommit={() => void runWorktreeAction('commit')}
+                      onDiscard={() => void runWorktreeAction('discard')}
+                      onRemove={() => void runWorktreeAction('remove')}
+                    />
                   )}
                 </>
               )}

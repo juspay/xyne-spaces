@@ -2,11 +2,15 @@ import { useCallback, useRef, useState, type ReactElement } from 'react';
 import {
   ChevronDown,
   CopyDefault,
+  DeleteDustbin01,
   FolderDefault,
   FolderGit,
   GitBranch,
+  GitCommit,
   PlusDefault,
+  RotateLeft,
   SearchDefault,
+  ThreeDotsMenuHorizontal,
 } from '@xyne/icons';
 import { toast } from 'sonner';
 import { Popover } from '@/components/ui/Popover/Popover';
@@ -263,6 +267,101 @@ export function ComposerFolderPicker({
       >
         <PlusDefault className='size-4 shrink-0' aria-hidden />
         New project
+      </button>
+    </Popover>
+  );
+}
+
+export interface ComposerWorktreeStatus {
+  changedFiles: number;
+  commits: number;
+}
+
+const MENU_ROW =
+  'flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm text-foreground transition-[background-color] duration-150 ease-out hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50';
+
+export function ComposerWorktreeMenu({
+  status,
+  busy,
+  onOpen,
+  onCommit,
+  onDiscard,
+  onRemove,
+}: {
+  status: ComposerWorktreeStatus | null;
+  busy: boolean;
+  onOpen: () => void;
+  onCommit: () => void;
+  onDiscard: () => void;
+  onRemove: () => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+  const run = (action: () => void): void => {
+    setOpen(false);
+    action();
+  };
+  const summary = !status
+    ? 'Checking the worktree…'
+    : `${status.changedFiles} changed ${status.changedFiles === 1 ? 'file' : 'files'} · ${status.commits} ${status.commits === 1 ? 'commit' : 'commits'} on this branch`;
+  return (
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        setOpen(next);
+        if (next) onOpen();
+      }}
+      side='top'
+      align='end'
+      sideOffset={8}
+      className='w-72 rounded-2xl p-1.5'
+      trigger={
+        <button
+          type='button'
+          className={cn(TRIGGER, 'px-1.5')}
+          aria-label='Worktree actions'
+          title='Worktree actions'
+          disabled={busy}
+          data-track-category='Composer'
+          data-track-name='open-worktree-menu'
+        >
+          <ThreeDotsMenuHorizontal className='size-3.5 shrink-0' aria-hidden />
+        </button>
+      }
+    >
+      <div className='px-2.5 pb-1.5 pt-1 text-xs text-muted-foreground'>{summary}</div>
+      <button
+        type='button'
+        className={MENU_ROW}
+        disabled={!status || status.changedFiles === 0}
+        onClick={() => run(onCommit)}
+        data-track-category='Composer'
+        data-track-name='worktree-commit'
+      >
+        <GitCommit className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+        Commit changes
+      </button>
+      <button
+        type='button'
+        className={MENU_ROW}
+        disabled={!status || status.changedFiles === 0}
+        onClick={() => run(onDiscard)}
+        data-track-category='Composer'
+        data-track-name='worktree-discard'
+      >
+        <RotateLeft className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+        Discard changes
+      </button>
+      <div className='mx-1 my-1.5 h-px bg-border' />
+      <button
+        type='button'
+        className={MENU_ROW}
+        disabled={!status}
+        onClick={() => run(onRemove)}
+        data-track-category='Composer'
+        data-track-name='worktree-remove'
+      >
+        <DeleteDustbin01 className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+        Delete worktree
       </button>
     </Popover>
   );

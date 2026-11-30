@@ -1088,6 +1088,21 @@ export function setupIpcHandlers(): void {
     return localHarnessBridge.listBranches(folderPath);
   });
 
+  ipcMain.handle(
+    'local-harness:worktree-action',
+    async (event, folderPath: unknown, branch: unknown, action: unknown, message: unknown) => {
+      requireLocalHarness(event);
+      if (typeof folderPath !== 'string' || !folderPath || typeof branch !== 'string' || !branch) return null;
+      if (action !== 'status' && action !== 'commit' && action !== 'discard' && action !== 'remove') return null;
+      return localHarnessBridge.worktreeAction(
+        folderPath,
+        branch,
+        action,
+        typeof message === 'string' ? message : undefined,
+      );
+    },
+  );
+
   ipcMain.handle('local-harness:fetch-remotes', async (event, folderPath: unknown) => {
     requireLocalHarness(event);
     if (typeof folderPath !== 'string' || !folderPath) return null;
