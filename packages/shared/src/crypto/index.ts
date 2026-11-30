@@ -24,6 +24,8 @@ export type { TransitKeyPair, TransitKeyStore, TransitServerKey, TransitServerKe
 export { indexedDbTransitKeyStore } from './transit-key-stores.js';
 export {
   getClientManifest,
+  getClientManifestRaw,
+  restoreClientManifest,
   refreshClientManifest,
   clearClientManifest,
   setClientManifestKeyring,

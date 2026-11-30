@@ -1,6 +1,7 @@
 /**
  * The mobile encryption bootstrap: ready only once the `xk` cookie is set, set up again on a
- * new sign-in, and a failed setup retried on a timer with backoff (not without the native key).
+ * new sign-in, a failed setup retried on a timer with backoff (not without the native key), and a
+ * setup made from the last saved one checked with the server at once and again until it answers.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, render } from '@testing-library/react-native';
@@ -11,11 +12,16 @@ type State = {
   isReady: boolean;
   error: Error | null;
   config: { apiClientEncryptionEnabled: boolean } | null;
+  fromSavedSetup?: boolean;
 };
 
 class MockModuleMissingError extends Error {}
 
 const mockReset = jest.fn();
+const mockRevalidate = jest.fn();
+type InitOptions = { cache?: unknown };
+let mockInitOptions: InitOptions | null = null;
+const mockNetInfoListeners: Array<(net: object) => void> = [];
 let mockState: State;
 let mockGeneration = 1;
 let mockToken = 'jwt-1';
@@ -27,7 +33,10 @@ jest.mock('@xyne/shared/hooks', () => {
   return {
     TestContext: Context,
     EncryptionBootstrapProvider: Context.Provider,
-    useEncryptionBootstrapInit: () => ({ ...mockState, reset: mockReset }),
+    useEncryptionBootstrapInit: (_scope: unknown, options: InitOptions) => {
+      mockInitOptions = options;
+      return { fromSavedSetup: false, ...mockState, reset: mockReset, revalidate: mockRevalidate };
+    },
   };
 });
 
@@ -44,6 +53,9 @@ jest.mock('@/src/services/encryption/transitKeyStores', () => ({
   transitKeyStore: {},
   TransitKeyModuleMissingError: MockModuleMissingError,
 }));
+jest.mock('@/src/services/encryption/bootstrapCache', () => ({
+  transitBootstrapCache: { name: 'mmkv snapshot cache' },
+}));
 jest.mock('@/src/services/encryption/transitPlatform', () => ({
   installMobileTransitPlatform: jest.fn(),
 }));
@@ -55,7 +67,13 @@ jest.mock('@/src/utils/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 jest.mock('@react-native-community/netinfo', () => ({
-  addEventListener: () => () => undefined,
+  addEventListener: (listener: (net: object) => void) => {
+    mockNetInfoListeners.push(listener);
+    return () => {
+      const index = mockNetInfoListeners.indexOf(listener);
+      if (index >= 0) mockNetInfoListeners.splice(index, 1);
+    };
+  },
 }));
 
 type Value = { isReady: boolean; error: Error | null };
@@ -86,6 +104,9 @@ const KEYRING = { clientPublicKey: 'BPUB' };
 
 beforeEach(() => {
   mockReset.mockReset();
+  mockRevalidate.mockReset();
+  mockInitOptions = null;
+  mockNetInfoListeners.length = 0;
   mockGeneration = 1;
   mockToken = 'jwt-1';
   mockSetCookie = jest.fn(async () => undefined);
@@ -181,6 +202,71 @@ describe('EncryptionBootstrapProvider', () => {
     expect(mockReset).toHaveBeenCalledTimes(1);
     act(() => jest.advanceTimersByTime(1));
     expect(mockReset).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the shared setup the saved-setup cache', () => {
+    renderProvider();
+    expect(mockInitOptions?.cache).toEqual({ name: 'mmkv snapshot cache' });
+  });
+
+  it('checks a saved setup with the server at once, when the network comes back, and on a timer', () => {
+    jest.useFakeTimers();
+    mockState = { keyring: null, isReady: true, error: null, config: null, fromSavedSetup: true };
+    renderProvider();
+    expect(mockRevalidate).toHaveBeenCalledTimes(1);
+
+    act(() => mockNetInfoListeners.forEach(listener => listener({ isConnected: false })));
+    expect(mockRevalidate).toHaveBeenCalledTimes(1);
+    act(() =>
+      mockNetInfoListeners.forEach(listener =>
+        listener({ isConnected: true, isInternetReachable: true }),
+      ),
+    );
+    expect(mockRevalidate).toHaveBeenCalledTimes(2);
+
+    act(() => jest.advanceTimersByTime(1000));
+    expect(mockRevalidate).toHaveBeenCalledTimes(3);
+    act(() => jest.advanceTimersByTime(2000));
+    expect(mockRevalidate).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not check a setup made against the server', () => {
+    jest.useFakeTimers();
+    mockState = { keyring: null, isReady: true, error: null, config: null, fromSavedSetup: false };
+    renderProvider();
+
+    act(() =>
+      mockNetInfoListeners.forEach(listener =>
+        listener({ isConnected: true, isInternetReachable: true }),
+      ),
+    );
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(mockRevalidate).not.toHaveBeenCalled();
+  });
+
+  it('stays ready when a refreshed keyring keeps the same key', async () => {
+    mockState = {
+      keyring: KEYRING,
+      isReady: true,
+      error: null,
+      config: null,
+      fromSavedSetup: true,
+    };
+    const view = renderProvider();
+    await act(async () => undefined);
+    expect(latest?.isReady).toBe(true);
+
+    // Server keys refreshed: a new keyring object for the same device key.
+    mockSetCookie = jest.fn(() => new Promise<void>(() => undefined));
+    mockState = {
+      keyring: { clientPublicKey: 'BPUB' },
+      isReady: true,
+      error: null,
+      config: null,
+      fromSavedSetup: false,
+    };
+    view.rerender();
+    expect(latest?.isReady).toBe(true);
   });
 
   it('does not retry on a timer when the native key module is missing', () => {
