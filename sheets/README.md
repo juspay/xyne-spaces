@@ -43,8 +43,8 @@ Edits, cursors and notes sync between the tabs.
 | Command | What it does |
 |---|---|
 | `npm run dev` | Start the app on port 5199 (`PORT=5300 npm run dev` to use another) |
-| `npm test` | 163 unit tests, on both engines, plus the layering rules |
-| `npm run e2e` | 31 browser tests. First time only: `npx playwright install chromium-headless-shell` |
+| `npm test` | 324 unit tests, on both engines, plus the layering and architecture rules |
+| `npm run e2e` | 60 browser tests. First time only: `npx playwright install chromium-headless-shell` |
 | `npm run typecheck` | Type-check every package |
 | `npm run build` | Production build of the demo into `apps/demo/dist` |
 | `npm run notices` | Regenerate `THIRD_PARTY_NOTICES.md` |
@@ -109,7 +109,7 @@ flowchart LR
     tsengine["TypeScript formula engine<br/>fallback and test oracle"]
   end
   subgraph rust["Rust (compiled to WebAssembly)"]
-    calc["Formula engine<br/>lexer, parser, 113 functions<br/>dependency graph, recalculation"]
+    calc["Formula engine<br/>lexer, parser, 168 functions<br/>dependency graph, recalculation, arrays"]
   end
   ui --> model
   files --> model
@@ -121,18 +121,25 @@ flowchart LR
 
 | Part | Language | Lines | Runs when |
 |---|---|---|---|
-| Formula engine (`crates/engine`) | Rust | 4,103 | Every recalculation (default) |
-| WASM wrapper (`engine-wasm`) | TypeScript | 376 | Every recalculation |
-| Formula engine (`engine`) | TypeScript | 1,446 | Only as fallback, or with `?engine=ts` |
-| Kernel and modules (`model`) | TypeScript | 1,675 | Every edit |
-| UI shell and built-in features (`react`) | TypeScript | 1,697 | Every frame and interaction |
+| Formula engine (`crates/engine`) | Rust | 5,022 | Every recalculation (default) |
+| WASM wrapper (`engine-wasm`) | TypeScript | 392 | Every recalculation |
+| Formula engine (`engine`) | TypeScript | 2,068 | Only as fallback, or with `?engine=ts` |
+| Kernel and modules (`model`) | TypeScript | 2,050 | Every edit |
+| UI shell and built-in features (`react`) | TypeScript | 2,024 | Every frame and interaction |
 | XLSX and CSV (`xlsx`) | TypeScript | 1,408 | Import and export only |
-| Contracts, formats, lexer (`core`) | TypeScript | 1,238 | Everywhere |
+| Contracts, formats, lexer (`core`) | TypeScript | 1,329 | Everywhere |
 | Pivot tables (`pivot`) | TypeScript | 725 | When a pivot's source changes |
 | Notes (`notes`) | TypeScript | 124 | When a note changes |
-| Standard assembly (`sheets`) | TypeScript | 42 | At start-up |
+| Charts (`charts`) | TypeScript | 785 | When a chart's source changes |
+| Data validation (`validation`) | TypeScript | 699 | On each edit to a validated cell |
+| Conditional formatting (`condfmt`) | TypeScript | 571 | After each recalculation, for visible rules |
+| Filters (`filter`) | TypeScript | 514 | When a filtered column changes |
+| Comment threads (`comments`) | TypeScript | 432 | When a comment changes |
+| Protected ranges (`protect`) | TypeScript | 327 | On each edit |
+| Standard assembly (`sheets`) | TypeScript | 54 | At start-up |
 
-Tests: 163 of 163 unit tests and 32 of 32 browser tests pass (one browser test needs a Y-Sweet server and is skipped without one).
+Tests: 324 unit tests and 60 browser tests pass, the browser tests on each engine. One more browser test needs a
+Y-Sweet server and is skipped without one; it was not run in the session that added the features below.
 
 ## Layers and contracts
 
@@ -227,23 +234,30 @@ A feature is one folder with a model half and a UI half; the kernel and shell ne
 | `UiFeature.paint` | draw on the canvas | notes (corner marker) |
 | `UiFeature.layer` | float elements over cells | notes (popover) |
 
-| Excel feature | Lands in | Seams it needs | Status |
+| Feature | Lands in | Seams it uses | Status |
 |---|---|---|---|
-| Formatting, number formats | model module + UI feature | shared, input | built |
-| Merge, freeze, sort, resize | model modules + UI features | shared, deleteAxis | built |
-| Defined names | model module | shared (structural) | built (no UI) |
+| Formatting, number formats, borders, font size, alignment | model module + UI feature | shared, input | built |
+| Merge, freeze, sort, resize, hide rows and columns | model modules + UI features | shared, deleteAxis, override | built |
+| Defined names | model module, name box | shared (structural) | built |
+| Find and replace, remove duplicates, trim | commands in `model`, UI features | panel, paint | built |
 | Pivot tables | `pivot/` slice | recalc, claim, decorate, snapshot, panel | built |
-| Notes / comments | `notes/` slice | shared, paint, layer, snapshot | built |
-| Conditional formatting | new slice | recalc, decorate, panel, snapshot | seams ready |
-| Data validation | new slice | guard, layer (dropdown), snapshot | seams ready |
-| Protected ranges | new slice | guard | seams ready |
-| Filters, hidden rows, outline groups | new slice | override, toolbar | seams ready |
-| Charts, images, shapes | new slice | recalc, layer, snapshot | seams ready |
-| Find and replace, hyperlinks | new slice | panel, paint | seams ready |
+| Notes | `notes/` slice | shared, paint, layer, snapshot | built |
+| Charts | `charts/` slice | recalc, layer, snapshot | built |
+| Filters | `filter/` slice | recalc, override, paint, layer, snapshot | built |
+| Conditional formatting | `condfmt/` slice | recalc, decorate (over), panel, snapshot | built |
+| Data validation, dropdowns, tick boxes | `validation/` slice | guard, decorate (over), paint, layer, panel, snapshot | built |
+| Comment threads | `comments/` slice | shared, paint, layer, panel, snapshot | built |
+| Protected ranges (a courtesy, not a lock) | `protect/` slice | guard, paint, panel, snapshot | built |
+| Array formulas and `#SPILL!` | both engines, kernel tracks filled cells | — | built, with no contract change |
+| `SUBTOTAL` over filtered and hidden rows | both engines | `CalcEngine.setRowHidden` | built |
+| Outline groups, slicers, filter views | new slices | override, layer | seams ready |
+| Images and shapes | new slice | layer, snapshot, plus a blob store from the host | seams ready |
 | New file format (.ods …) | new codec | `FileCodec` | seam ready |
 | More functions | both engines | — | two places: `engine/functions.ts` and `crates/engine/functions.rs` |
-| Dynamic arrays (spill), `INDIRECT`, tables | engines, then kernel | `CalcEngine` must return arrays | **needs a contract change** |
+| `INDIRECT`, `OFFSET`, tables | engines | dependencies known only at run time | **engine change** |
 | Drag to reorder rows | kernel | — | **kernel change** |
+
+`docs/features.md` has the full list against Google Sheets, including what still needs a design change.
 
 Two honest exceptions to "one folder": a new function must be written in both engines (the differential
 test catches a mismatch), and a feature that Excel files should carry needs its own reading and writing code in `xlsx`.
@@ -344,7 +358,7 @@ into WebAssembly is included (`npm run bench -w @ysheet/engine-wasm`, M-series l
 | 20k running sums `SUM(A$1:An)`, load + recalculate | 41 s | 4.5 s | 9× |
 | Edit one input in the 1M-formula sheet | 0.1 ms | 0.1 ms | same |
 
-The `.wasm` file is 306 KB. The JS↔WASM boundary is crossed once per batch of edits, never per cell: edits are buffered
+The `.wasm` file is 380 KB. The JS↔WASM boundary is crossed once per batch of edits, never per cell: edits are buffered
 into one binary command buffer, and values are mirrored on the JS side so rendering never calls into WebAssembly.
 
 What is still slow in both: running sums (each `SUM(A$1:An)` re-reads its whole range). The fix is algorithmic —
@@ -357,10 +371,18 @@ Rebuild the engine after changing `crates/engine`: `npm run build -w @ysheet/eng
 
 ## Known limits
 
-- No dynamic-array spill, charts, conditional formatting or data validation.
-- Pivot tables export to `.xlsx` as their computed values, not as Excel pivot objects.
-- `INDIRECT` / `OFFSET` and structured table references are not implemented.
-- Hidden rows round-trip through files but are not rendered. Merged cells that straddle a freeze line are drawn in one pane only.
+- **Excel files lose feature data.** Charts, conditional formatting, validation, filters, comments, notes and
+  protected ranges are kept by the native JSON format only. `.xlsx` carries cells, formatting, sizes, merges,
+  frozen panes, hidden rows and names. Pivot tables export as their computed values.
+- **Protection is a courtesy.** It stops edits made in this app by someone who is not an editor. It cannot stop a
+  client that writes to the document directly; that needs the sync server to check updates.
+- **An array reaching past the bottom or right edge of the grid is cut off on screen.** Its values exist and formulas
+  can read them; add rows to see them.
+- **A plain range reference does not fill.** `=A1:A3` keeps its implicit intersection; write `=ARRAYFORMULA(A1:A3)`.
+- `INDIRECT`, `OFFSET`, `QUERY`, `LAMBDA`, regular expressions and structured table references are not implemented.
+- `NOW`, `TODAY` and `RAND` are computed by each browser, so two people can see different values.
+- Merged cells that straddle a freeze line are drawn in one pane only. Charts and other floating objects scroll with
+  the sheet even over frozen panes.
 - Rows and columns cannot be dragged to reorder (the reader already tolerates the duplicate ids a move would create).
 - Deleted rows leave tombstones in the Yjs document; very long-lived sheets will want periodic compaction.
 - XLSX output is verified against openpyxl, not against Excel itself.
