@@ -1,16 +1,16 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
-// Email channels (dashboard login; channel members). The send bodies are checked by the controller
-// (its messages are shown to the user), so their fields are declared loosely here. The attachment
-// uploads stay untyped.
+// Email channels (dashboard login; channel members): compose, contact lookups, auto-draft,
+// attachment uploads (multipart `files`, up to 10, 25MB each) and demerge. The send bodies are
+// checked by the controller (its messages are shown to the user), so their fields are declared
+// loosely here.
 
 const field = z.unknown().optional();
 const conversationId = z.object({ conversationId: z.string().min(1) });
 const channelId = z.object({ channelId: z.string().min(1) });
 const person = z.object({ name: z.string().nullable(), email: z.string(), count: z.number() });
 
-/** `/email`. Key order is the mount order (`/compose` and `/people` before the `/:id/...` ones). */
 /** The ids of the staged files, and the files that failed (only when some did). */
 const uploaded = z.object({
   success: z.literal(true),
@@ -18,6 +18,10 @@ const uploaded = z.object({
   failures: z.array(z.object({ filename: z.string(), error: z.string() })).optional(),
 });
 
+/** A ticket a demerge touched. */
+const ticketRef = z.object({ ticketId: z.string(), xyneId: z.string(), conversationId: z.string() });
+
+/** `/email`. Key order is the mount order (`/compose` and `/people` before the `/:id/...` ones). */
 export const email = route('/email', {
   /** A new outbound email from an email channel. */
   composeEmail: {
@@ -87,5 +91,22 @@ export const email = route('/email', {
     path: '/channels/:channelId/upload-attachments',
     params: z.object({ channelId: z.string() }),
     response: uploaded,
+  },
+  /**
+   * Moves an auto-merged email's provider-thread group out of its ticket into a new ticket.
+   * The handler checks `emailId` itself (400 `{ error: 'Email ID is required' }`).
+   */
+  demerge: {
+    method: 'POST',
+    path: '/demerge',
+    body: z.object({ emailId: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      oldTicket: ticketRef,
+      newTicket: ticketRef,
+      demergedEmailId: z.string(),
+      emailsMoved: z.number(),
+      splitThreadId: z.string(),
+    }),
   },
 });

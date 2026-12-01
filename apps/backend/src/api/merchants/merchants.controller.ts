@@ -1,9 +1,10 @@
-import { Router, type Request, type Response } from 'express';
+import { api } from '@xyne/shared';
 import { z } from 'zod';
 import { db } from '@/database/client';
+import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 
-const router = Router();
+/** The merchant search on the typed framework: same answers as the Express handler it replaces. */
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -14,27 +15,25 @@ const ListMerchantsQuerySchema = z.object({
 });
 
 /**
- * Search merchants for the tickets Merchant ID filter.
+ * GET /merchants: search merchants for the tickets Merchant ID filter.
  *
  * The table grows a row per distinct merchantId ever seen on a ticket and is never
  * pruned, so this is a bounded search (`q` + `limit`) rather than a full dump: the
  * client queries as the user types instead of holding the whole table.
  */
-router.get('/', async (req: Request, res: Response): Promise<void> => {
+export const listMerchants = controller(api.merchants.list, async (input) => {
   try {
-    if (!req.user?.id) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+    if (!input.user?.id) {
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
-    const parsed = ListMerchantsQuerySchema.safeParse(req.query);
+    const parsed = ListMerchantsQuerySchema.safeParse(input.query);
     if (!parsed.success) {
-      res.status(400).json({
+      throw new ContractError(400, {
         success: false,
         error: 'Validation error',
         details: parsed.error.issues,
       });
-      return;
     }
 
     const { q, limit } = parsed.data;
@@ -46,16 +45,15 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       take: limit,
     });
 
-    res.status(200).json({
-      success: true,
+    return {
+      success: true as const,
       merchants,
       // The client shows a "refine your search" hint rather than paginating.
       hasMore: merchants.length === limit,
-    });
+    };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[MerchantRoutes] Failed to list merchants:', error);
-    res.status(500).json({ success: false, error: 'Internal server error' });
+    throw new ContractError(500, { success: false, error: 'Internal server error' });
   }
 });
-
-export default router;

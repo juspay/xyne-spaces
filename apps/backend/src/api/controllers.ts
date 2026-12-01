@@ -61,7 +61,7 @@ export { approveInvitation, createInvitation, pendingApprovals, provisionOrg, re
 export { convertDocument, deleteDocument, getDocument, listDocuments } from '@/api/knowledge/knowledge.controller';
 export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.controller';
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
-export { dismiss, getPreferences, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences, workspaceCounts } from '@/api/notifications/notifications.controller';
+export { dismiss, getPreferences, listNotifications, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences, workspaceCounts } from '@/api/notifications/notifications.controller';
 export { addMember, getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
 export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/api/proactivity/proactivity.controller';
 export { createProject } from '@/api/projects/projects.controller';
@@ -96,10 +96,26 @@ export { executeBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
+export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus } from '@/api/admin/admin.controller';
+export { backfillProvisionWorkspaces } from '@/api/encryption/encryption.controller';
+export { listMerchants } from '@/api/merchants/merchants.controller';
+export { transitConfig, transitServerKeys } from '@/api/transit/transit.controller';
+export { AuditLogController } from '@/controllers/auditLogController';
+export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';
+export { callLobbyController } from '@/controllers/callLobbyController';
+export { ClearqueueManagementController } from '@/controllers/clearqueueManagementController';
+export { emailDemergeController } from '@/controllers/emailDemergeController';
+export { FormEntityValueBackfillController } from '@/controllers/formEntityValueBackfillController';
+export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
+export { invitationController } from '@/controllers/invitationController';
+export { linkPreviewController } from '@/controllers/linkPreviewController';
+export { mettleEmployeeDetailsController } from '@/controllers/mettleEmployeeDetailsController';
+export { RecordingSummaryPointerBackfillController } from '@/controllers/recordingSummaryPointerBackfillController';
+export { searchMetricsController } from '@/controllers/searchMetricsController';
+export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
 export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
-
 export const dashboards = new DashboardController();
 
 export const deskTags = new DeskTagsConfigController();

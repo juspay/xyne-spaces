@@ -1,12 +1,8 @@
 import { Router } from 'express';
-import { invitationController } from '@/controllers/invitationController';
 
 const router = Router();
 
-// Verify, create, pending approvals, approve, reject and provision-org are typed routes
-// (src/api/invitations).
-
-// Unified accept — handles OAuth or email+password
-router.post('/:id/accept', invitationController.acceptInvitation);
+// Every invitation route is a typed route (src/api/invitations): verify, create, pending
+// approvals, approve, reject, provision-org and accept.
 
 export default router;
