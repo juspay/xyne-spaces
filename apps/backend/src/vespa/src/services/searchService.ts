@@ -86,6 +86,13 @@ export interface VespaSearchDebugInfo {
 
 interface SearchOptions {
   rankProfile?: string;
+  /**
+   * Vector share of the hybrid score (`query(alpha)`), 0..1 — read only with the `tunable`
+   * profile; every other profile ignores it and keeps 0.5. It sets w_vector/w_bm25, and 1
+   * drops the lexical clause and zeroes the non-text weights, so matching and ranking are
+   * vector-only.
+   */
+  alpha?: number;
   offset?: number;
   limit?: number;
   chunkLimit?: number;
@@ -301,6 +308,7 @@ export class SearchService {
         // No rank profile asked for: rank with personalization (who the searcher is and what
         // they're involved in) rather than text match alone.
         rankProfile = RankProfile.personalizedRank,
+        alpha: requestedAlpha,
         offset = 0,
         limit = 20,
         chunkLimit = 6,
@@ -320,6 +328,8 @@ export class SearchService {
         privateQuery = false,
         literalQuery = false,
       } = options;
+      // alpha belongs to `tunable` alone; every other profile searches exactly as without it.
+      const alpha = rankProfile === RankProfile.tunable ? requestedAlpha : undefined;
 
       // Derive workspaceId from userId when not explicitly provided
       const effectiveWorkspaceId = workspaceId
@@ -399,6 +409,17 @@ export class SearchService {
         }
       }
 
+      // `tunable` exists only on these schemas, and Vespa rejects a profile missing from any
+      // queried one — so drop the rest (e.g. chat_container on the All tab). chat_attachment
+      // is left out too: nothing is indexed there.
+      if (rankProfile === RankProfile.tunable) {
+        const tunableSchemas = new Set<string>([messageSchema, ticketSchema, fileSchema, mailSchema]);
+        const prunedSchemas = allSchemas.filter((s) => tunableSchemas.has(s));
+        if (prunedSchemas.length > 0) {
+          allSchemas = prunedSchemas;
+        }
+      }
+
       const queryWordCount = searchQuery?.trim().split(/\s+/).filter(Boolean).length || 0;
       // Fetch personalization weights if using personalized rank profile
       let channelWeights = {};
@@ -463,6 +484,7 @@ export class SearchService {
           isExactMatch,
           rankProfile,
           personalizationUserEmail,
+          alpha === 1,
         );
 
         const hasQuery = !!(searchQuery && searchQuery.trim());
@@ -478,7 +500,7 @@ export class SearchService {
           hits: limit,
           offset,
           "ranking.profile": rankProfile,
-          "input.query(alpha)": 0.5,
+          "input.query(alpha)": alpha ?? 0.5,
           "input.query(chunk_limit)": chunkLimit,
           "input.query(query_length)": queryWordCount,
           timeout: '30s',
@@ -493,6 +515,16 @@ export class SearchService {
           // Exact match turns off the default searchrules.sr rewriting (stopword removal + ranking
           // boosts): stripping a word like "is"/"the" mid-query silently breaks phrase adjacency.
           ...(isExactMatch ? { "rules.off": true } : {}),
+          ...(rankProfile === RankProfile.tunable && alpha !== undefined && {
+            "input.query(w_vector)": alpha,
+            "input.query(w_bm25)": 1 - alpha,
+            ...(alpha === 1 && {
+              "input.query(w_prox)": 0,
+              "input.query(w_time_range)": 0,
+              "input.query(w_recency)": 0,
+              "input.query(w_file_type_boost)": 0,
+            }),
+          }),
           ...((rankProfile === RankProfile.personalizedRank || rankProfile === RankProfile.unifiedRank) && {
             "input.query(channel_personalization_weights)": channelWeights,
             "input.query(user_personalization_weights)": userWeights,
