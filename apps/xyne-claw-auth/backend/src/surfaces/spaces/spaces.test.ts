@@ -323,7 +323,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
     // bodyTrust WITHOUT the ownership skip — the point of splitting them.
     ["automation", {
       runShaping: true, bodyTrust: true, skip: false,
-      fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs", "sessionToken"],
+      fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["automation"],
     }],
     ["continuation", {
@@ -352,15 +352,14 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
     });
   }
 
-  it("grants triggerSource and sessionToken to nobody that doesn't send them", () => {
-    // triggerSource is the field that opens the Slack and messaging-channel
-    // gates in prepareRun by VALUE rather than by name, so no actor gets it.
-    // sessionToken is granted only to automation, which really does send one.
+  it("grants triggerSource and sessionToken to nobody at all", () => {
+    // triggerSource opens the Slack and messaging-channel gates in prepareRun by
+    // VALUE rather than by name, so a field-name grant could not bound it.
+    // sessionToken is read by nothing: the shared layer mints its own and
+    // forwards that, so no call site has a reason to send one.
     for (const actor of ALL_ACTORS) {
       expect(capabilitiesFor(actor).privilegedFields).not.toContain("triggerSource");
-      if (actor.kind !== "automation") {
-        expect(capabilitiesFor(actor).privilegedFields).not.toContain("sessionToken");
-      }
+      expect(capabilitiesFor(actor).privilegedFields).not.toContain("sessionToken");
     }
   });
 
@@ -419,16 +418,13 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
     }
   });
 
-  it("refuses sessionToken from every actor except automation, which sends one", async () => {
+  it("refuses sessionToken from every actor", async () => {
     for (const actor of ALL_ACTORS) {
       state.startRunInputs = [];
       const res = await dispatch(actor, { sessionToken: "tok" });
-      if (actor.kind === "automation") {
-        expect(res.ok).toBe(true);
-      } else {
-        expect(res).toMatchObject({ ok: false, status: 400 });
-        if (!res.ok) expect(res.error).toContain("sessionToken");
-      }
+      expect(res).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain("sessionToken");
+      expect(state.startRunInputs).toHaveLength(0);
     }
   });
 

@@ -68,7 +68,8 @@ const PROGRESS = "progressUrl";
 const EVENT_TYPE = "eventType";
 const AGENT_CONFIG = "agentConfig";
 const PROVIDER_CONFIGS = "providerConfigs";
-const SESSION_TOKEN = "sessionToken";
+// sessionToken has no constant because no actor is granted it. It still reaches
+// GATED_BODY_FIELDS through the schema's list, so a body carrying one is refused.
 
 /** Body fields gated on bodyTrust inside prepareRun. */
 export const PRIVILEGED_BODY_FIELDS = [
@@ -125,7 +126,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
     case "automation":
       return {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: false,
-        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS, SESSION_TOKEN],
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [AUTOMATION_EVENT],
       };
     // A follow-on run started from a completed run's result. The parent was

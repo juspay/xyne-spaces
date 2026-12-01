@@ -2662,7 +2662,10 @@ export async function handleAutomationWebhook(
           // times out even though Claw continues successfully.
           ...(sdlcProfile ? { detached: true } : {}),
           callbackUrl: clawCallbackUrl,
-          ...(resultToken ? { sessionToken: resultToken } : {}),
+          // No sessionToken: the shared run layer mints its own for this run and
+          // forwards THAT one, so a body value is never read. resultToken is
+          // still stored on the recovery payload below, which is replayed by a
+          // different path.
           ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
           fastMode: fastModeEnabled,
           // Primary provider — the pod keys its model off `provider` (defaults to
