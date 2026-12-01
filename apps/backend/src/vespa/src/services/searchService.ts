@@ -507,12 +507,7 @@ export class SearchService {
           ...(shouldEmbed ? { 'input.query(e)': 'embed(hf-embedder, @query)' } : {}),
           "input.query(freshness_weight)": freshnessWeight,
           "input.query(filtering_weight)": filteringWeight,
-          // Vector-only tunable with no date filter: time_from=1 steers chat_message's
-          // time_range_bonus off its freshness_score branch, which is NaN for a doc without
-          // createdAtTimestamp. w_time_range=0 then zeroes a finite value instead of NaN
-          // poisoning the whole score (-Infinity).
-          "input.query(time_from)":
-            rankProfile === RankProfile.tunable && alpha === 1 && !timeRangeStart ? 1 : timeRangeStart,
+          "input.query(time_from)": timeRangeStart,
           "input.query(time_to)": timeRangeEnd,
           "ranking.listFeatures": true,
           "presentation.summary": summaryClass,
