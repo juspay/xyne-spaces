@@ -1473,6 +1473,9 @@ const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
   const artifactSenderId = slashCommandArtifactContext?.senderId;
   const artifactCreatedAt = slashCommandArtifactContext?.createdAt;
   const artifactSurface = slashCommandArtifactContext?.surface;
+  // The close lives in message metadata, so it is the only field here that changes after send.
+  const artifactClosedAt = slashCommandArtifactContext?.closed?.closedAt;
+  const artifactClosedBy = slashCommandArtifactContext?.closed?.closedBy;
   const artifactContext = useMemo<RenderMessageWithHTMLProps['slashCommandArtifactContext']>(
     () =>
       hasArtifactContext
@@ -1481,9 +1484,21 @@ const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
             ...(artifactSenderId !== undefined && { senderId: artifactSenderId }),
             ...(artifactCreatedAt !== undefined && { createdAt: artifactCreatedAt }),
             ...(artifactSurface !== undefined && { surface: artifactSurface }),
+            ...(artifactClosedAt !== undefined &&
+              artifactClosedBy !== undefined && {
+                closed: { closedAt: artifactClosedAt, closedBy: artifactClosedBy },
+              }),
           }
         : undefined,
-    [hasArtifactContext, artifactChannelId, artifactSenderId, artifactCreatedAt, artifactSurface],
+    [
+      hasArtifactContext,
+      artifactChannelId,
+      artifactSenderId,
+      artifactCreatedAt,
+      artifactSurface,
+      artifactClosedAt,
+      artifactClosedBy,
+    ],
   );
 
   const parsedContent = useMemo<React.ReactNode[]>(() => {
