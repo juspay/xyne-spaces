@@ -1,7 +1,7 @@
 /**
  * Pure Flow-action helpers. No HTTP, no React.
  *
- * Dashboard posts the same shapes to `/apps/flow/action`. This module is the
+ * Dashboard posts the same shapes to `/flow/action`. This module is the
  * client contract: parse a button action, validate screen JSON, and fold the
  * app response into the current screen.
  */
@@ -52,7 +52,7 @@ export const resolveFlowActionTarget = (input: {
   const summaryConversationId = input.conversationId?.trim() ?? '';
   const fallbackConversationId = input.fallbackConversationId?.trim() ?? '';
   // Thread rows reuse the message id as conversationId for list identity. That
-  // is not the Spaces conversation id `/apps/flow/action` expects.
+  // is not the Spaces conversation id `/flow/action` expects.
   const conversationId =
     summaryConversationId ||
     (fallbackConversationId && fallbackConversationId !== messageId ? fallbackConversationId : '');

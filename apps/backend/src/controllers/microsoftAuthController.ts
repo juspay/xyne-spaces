@@ -220,7 +220,6 @@ export class MicrosoftAuthController {
           codeChallenge,
           validatedRedirectTo,
           'microsoft',
-          undefined,
           invitationId,
           enterpriseLogin,
           flowId,

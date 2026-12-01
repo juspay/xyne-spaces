@@ -508,7 +508,8 @@ export function FullCallView({
             : null;
 
   const activeCalls = useSelector(roomActor, state => state.context.activeCalls);
-  // End-to-end encrypted call: the recording workers cannot decrypt it, so recording is off.
+  // End-to-end encrypted call (shown with a lock). Egress records it through the recording
+  // template, which joins with the call key; the backend refuses when that is not set up.
   const isEncryptedCall = useSelector(roomActor, state => state.context.encryption !== null);
   const currentCall = useMemo(
     () =>
@@ -815,8 +816,8 @@ export function FullCallView({
             isHost={isHost}
             isRecording={isRecordingActive}
             canStopRecording={canStopRecording}
-            onStartRecording={isEncryptedCall ? undefined : handleStartRecording}
-            onStopRecording={isEncryptedCall ? undefined : handleStopRecording}
+            onStartRecording={handleStartRecording}
+            onStopRecording={handleStopRecording}
             onTogglePresentationMode={
               isTelepresenceEnabled ? () => setIsPresentationMode(prev => !prev) : undefined
             }

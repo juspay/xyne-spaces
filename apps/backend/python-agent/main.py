@@ -21,6 +21,7 @@ from transcription import (
 )
 from infra import WebhookNotifier, GCSBucketProvider, S3BucketProvider
 from infra.call_session import CallSessionError, fetch_call_session
+from infra.agent_transit import check_config as check_agent_transit_config
 from history import ConversationStore
 from ai import AISessionManager
 from orchestration import CleanupManager, ParticipantTracker, RoomLifecycle
@@ -128,7 +129,8 @@ async def entrypoint(ctx: JobContext):
         except Exception as e:
             logger.error(f"[Google STT] Failed to setup credentials: {e}")
     else:
-        logger.warning("[Google STT] Credentials not provided")
+        # No key: Google STT uses Application Default Credentials (Workload Identity on GKE).
+        logger.info("[Google STT] No key configured; using Application Default Credentials if available")
     
     # Get the room name (call_id) for file storage
     call_id = ctx.room.name
@@ -640,6 +642,9 @@ def start_health_server_background():
 
 
 if __name__ == "__main__":
+    # A broken agent transit key config stops the worker here, not at the first encrypted call.
+    check_agent_transit_config()
+
     # Start health server in background
     start_health_server_background()
 
@@ -655,4 +660,6 @@ if __name__ == "__main__":
         agent_name=config.transcription_agent_name,
         shutdown_process_timeout=60.0,
         job_memory_warn_mb=4096,
+        # Decrypts the agent transit key once in the forkserver; job processes inherit it.
+        preload_modules=["infra.agent_transit_preload"],
     ))
