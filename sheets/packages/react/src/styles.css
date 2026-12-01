@@ -62,6 +62,35 @@
   text-overflow: ellipsis;
   max-width: 420px;
 }
+/* The name is a button that looks like text until it is pointed at, and a field while it is edited. */
+.xyne-sheets button.ys-title-button,
+.xyne-sheets input.ys-title-input {
+  display: block;
+  height: 26px;
+  padding: 0 6px;
+  margin: -1px 0;
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 24px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+.xyne-sheets button.ys-title-button {
+  cursor: text;
+}
+.xyne-sheets button.ys-title-button:hover:not(:disabled) {
+  border-color: var(--ys-border);
+  background: transparent;
+}
+.xyne-sheets input.ys-title-input {
+  max-width: 420px;
+  background: #fff;
+  border-color: var(--ys-accent);
+  outline: 1px solid var(--ys-accent);
+}
 .ys-menubar {
   display: flex;
 }

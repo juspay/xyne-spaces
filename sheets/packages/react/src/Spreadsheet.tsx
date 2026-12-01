@@ -20,8 +20,13 @@ export interface SpreadsheetProps {
   readOnly?: boolean
   /** Shown at the right of the status bar, e.g. a connection indicator. */
   status?: ReactNode
-  /** File name (without extension) used when exporting. */
+  /** The document's name: shown in the title row and used as the file name when exporting. */
   title?: string
+  /**
+   * Called when the user renames the document. The name belongs to the host (it is usually also what a file
+   * list shows), so the host stores it and passes it back as `title`. Without this the name cannot be edited.
+   */
+  onTitleChange?: (title: string) => void
   /** What the toolbar, menus and side panel offer. Defaults to `gridFeatures`. */
   features?: UiFeature[]
   /** Who is using the sheet: a stable id and a display name from the host application. */
@@ -32,12 +37,13 @@ export interface SpreadsheetProps {
  * The spreadsheet shell for one workbook: grid, formula bar, sheet tabs and status bar.
  * Everything else is contributed by `features`. Collaboration, persistence and auth are the host's concern.
  */
-export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, title = 'workbook', features = gridFeatures, user = ANONYMOUS }: SpreadsheetProps) {
+export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, title = 'workbook', onTitleChange, features = gridFeatures, user = ANONYMOUS }: SpreadsheetProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [sheetId, setSheetId] = useState(() => wb.sheetIds[0] ?? '')
   const [selections, setSelections] = useState<Record<string, Selection>>({})
   const [edit, setEdit] = useState<EditState | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [titling, setTitling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uiState, setUiState] = useState<Record<string, unknown>>({})
   const grid = useRef<GridHandle>(null)
@@ -106,8 +112,10 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
   const commands: Command[] = [
     { menu: 'Edit', label: 'Undo', hint: 'Ctrl+Z', disabled: readOnly || !wb.canUndo, run: () => wb.undo() },
     { menu: 'Edit', label: 'Redo', hint: 'Ctrl+Y', disabled: readOnly || !wb.canRedo, run: () => wb.redo() },
+    ...(onTitleChange ? [{ menu: 'File', label: 'Rename', disabled: readOnly, run: () => setTitling(true) }] : []),
     ...features.flatMap((f) => f.commands?.(ctx) ?? []),
   ]
+  const canRename = !!onTitleChange && !readOnly
   const menus = [...new Set([...MENU_ORDER, ...commands.map((c) => c.menu)])]
     .map((name) => ({ name, items: commands.filter((c) => c.menu === name) }))
     .filter((m) => m.items.length > 0)
@@ -125,9 +133,24 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
           </svg>
         </span>
         <div className="ys-header-main">
-          <div className="ys-title" title={title}>
-            {title}
-          </div>
+          {titling && canRename ? (
+            <TitleInput
+              title={title}
+              onDone={(next) => {
+                setTitling(false)
+                if (next && next !== title) onTitleChange(next)
+                grid.current?.focus()
+              }}
+            />
+          ) : canRename ? (
+            <button className="ys-title ys-title-button" title="Rename" aria-label={`Rename ${title}`} onClick={() => setTitling(true)}>
+              {title}
+            </button>
+          ) : (
+            <div className="ys-title" title={title}>
+              {title}
+            </div>
+          )}
           <MenuBar menus={menus} />
         </div>
         <span className="ys-grow" />
@@ -345,6 +368,32 @@ function NameBox({ value, onJump }: { value: string; onJump(text: string): boole
 }
 
 const MENU_ORDER = ['File', 'Edit', 'View', 'Insert', 'Format', 'Data']
+
+const MAX_TITLE = 200
+
+/** The document's name while it is being edited. Enter or leaving the field keeps the text; Escape drops it. */
+function TitleInput({ title, onDone }: { title: string; onDone: (next: string | null) => void }) {
+  const [text, setText] = useState(title)
+  const cancelled = useRef(false)
+  return (
+    <input
+      className="ys-title ys-title-input"
+      aria-label="Document name"
+      autoFocus
+      maxLength={MAX_TITLE}
+      value={text}
+      // Wide enough for the text, as the name is when it is not being edited.
+      style={{ width: `${Math.min(60, Math.max(8, text.length + 2))}ch` }}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={() => onDone(cancelled.current ? null : text.trim().replace(/\s+/g, ' ') || null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') cancelled.current = true
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+      }}
+    />
+  )
+}
 
 /** The row of menus under the title. Only the open menu's items are in the document. */
 function MenuBar({ menus }: { menus: { name: string; items: Command[] }[] }) {
