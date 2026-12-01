@@ -414,6 +414,10 @@ export interface StartRunInput {
   body: Record<string, unknown>;
   isInternalRun: boolean;
   isInternalS2SCaller: boolean;
+  /** Split from isInternalS2SCaller, which unlocked body fields AND silently
+   *  skipped this check. Defaults to it when omitted, so existing callers are
+   *  unchanged; pass false to keep the body privileges without the skip. */
+  skipOwnershipBackstop?: boolean | undefined;
   wantsSse: boolean;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
@@ -661,6 +665,7 @@ export async function prepareRun(
       }
     }
     const isInternalS2SCaller = input.isInternalS2SCaller;
+    const skipOwnershipBackstop = input.skipOwnershipBackstop ?? isInternalS2SCaller;
     const normalizedRecordingRefs = normalizeRecordingRefs(recordingRefs);
     if (normalizedRecordingRefs === null) {
       return { ok: false, status: 400, error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
@@ -733,11 +738,13 @@ export async function prepareRun(
     // conversations the authenticated caller doesn't "own". Non-existent/new
     // conversations pass (verdict "unknown").
     if (
-      authenticatedUserId &&
-      !isServiceTokenCaller &&
-      !isInternalS2SCaller &&
-      !isScheduledOrAutomationEvent(eventType) &&
-      (conversationId || piSessionConversationId)
+      shouldRunOwnershipBackstop({
+        authenticatedUserId,
+        isServiceTokenCaller,
+        skipOwnershipBackstop,
+        eventType,
+        hasConversation: Boolean(conversationId || piSessionConversationId),
+      })
     ) {
       // The Spaces conversation-access check matches channel_participants by the
       // workspace-scoped Spaces id, so translate the canonical resolved.userId
@@ -1698,6 +1705,23 @@ export async function startRun(input: StartRunInput, caller: RunCaller): Promise
     log.error("[run] Error forwarding to xyne-claw:", err);
     return { ok: false, status: 502, error: "Failed to reach agent service" };
   }
+}
+
+/** Pure so the five conditions can be tested without a full dispatch. */
+export function shouldRunOwnershipBackstop(input: {
+  authenticatedUserId: string | undefined;
+  isServiceTokenCaller: boolean;
+  skipOwnershipBackstop: boolean;
+  eventType: unknown;
+  hasConversation: boolean;
+}): boolean {
+  return Boolean(
+    input.authenticatedUserId &&
+      !input.isServiceTokenCaller &&
+      !input.skipOwnershipBackstop &&
+      !isScheduledOrAutomationEvent(input.eventType) &&
+      input.hasConversation,
+  );
 }
 
 export function mintRunContext(

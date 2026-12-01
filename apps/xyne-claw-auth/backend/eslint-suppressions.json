@@ -366,7 +366,7 @@
   },
   "src/routes/webhook.ts": {
     "no-restricted-globals": {
-      "count": 12
+      "count": 10
     }
   },
   "src/services/bitbucket-stats.ts": {

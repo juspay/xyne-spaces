@@ -34,6 +34,49 @@ import { rejectIdentityFields, stripIdentityFields } from "./schema.js";
 
 const log = createLogger("spaces-dispatch");
 
+/** Derived from the actor, never passed in by a caller. `bodyTrust` is a single
+ *  switch over several body privileges, so `privilegedFields` narrows it at the
+ *  dispatch boundary — that is where the real grant is enforced. */
+export interface ActorCapabilities {
+  runShaping: boolean;
+  bodyTrust: boolean;
+  /** Independent of bodyTrust: needing an internal callback URL is not a
+   *  reason to stop validating conversation access. */
+  skipOwnershipBackstop: boolean;
+  privilegedFields: readonly string[];
+}
+
+const RECORDING = "recordingRefs";
+const SLACK = "slackDelivery";
+const CHANNEL = "channelDelivery";
+const AWAKENING = "awakening";
+const SKILLS = "skills";
+const CALLBACK = "callbackUrl";
+const PROGRESS = "progressUrl";
+
+/** Body fields gated on bodyTrust inside prepareRun. */
+export const PRIVILEGED_BODY_FIELDS = [
+  RECORDING, SLACK, CHANNEL, AWAKENING, SKILLS, CALLBACK, PROGRESS,
+] as const;
+
+export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
+  switch (actor.kind) {
+    // Unchanged from the S2S loopback this replaced; narrowing it is its own change.
+    case "user":
+      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: true, privilegedFields: PRIVILEGED_BODY_FIELDS };
+    // A queued message was authorized once, when Spaces signed the event that
+    // created it. Those permissions are NOT re-checked here, and were not over
+    // the HTTP hop either — the skip preserves that, it does not justify it.
+    case "retry":
+      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: true, privilegedFields: [RECORDING, CALLBACK, PROGRESS] };
+    // bodyTrust WITHOUT the ownership skip: that comes from eventType
+    // "automation" in prepareRun, so an automation that stops setting it starts
+    // being checked rather than riding on a body-field privilege.
+    case "automation":
+      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: false, privilegedFields: [CALLBACK, PROGRESS] };
+  }
+}
+
 export interface SpacesDispatchInput {
   actor: SpacesActor;
   agent: { slug: string; config: unknown };
@@ -71,11 +114,25 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
     return { ok: false, status: rejected.status, error: rejected.error };
   }
 
+  const caps = capabilitiesFor(input.actor);
+  const overreach = PRIVILEGED_BODY_FIELDS.filter(
+    (f) => input.body[f] !== undefined && !caps.privilegedFields.includes(f),
+  );
+  if (overreach.length > 0) {
+    log.warn(`[spaces-dispatch] ${input.actor.kind} actor sent privileged fields it is not granted: ${overreach.join(", ")}`);
+    return {
+      ok: false,
+      status: 400,
+      error: `these fields are not accepted for a ${input.actor.kind} run: ${overreach.join(", ")}`,
+    };
+  }
+
   const started = await startRunInProcess(
     {
       body: stripIdentityFields(input.body),
-      isInternalRun: true,
-      isInternalS2SCaller: true,
+      isInternalRun: caps.runShaping,
+      isInternalS2SCaller: caps.bodyTrust,
+      skipOwnershipBackstop: caps.skipOwnershipBackstop,
       wantsSse: false,
       authenticatedUserId: input.actor.userId,
       headerOrgId: input.actor.orgId,

@@ -105,11 +105,12 @@ export async function resolveSpacesAuth(req: Request, userId: string): Promise<S
   };
 }
 
-export interface SpacesActor {
-  kind: "user";
-  userId: string;
-  orgId: string;
-}
+/** `kind` is chosen by the call site, never read from a request — that is what
+ *  makes it safe to derive privileges from (see capabilitiesFor). */
+export type SpacesActor =
+  | { kind: "user"; userId: string; orgId: string }
+  | { kind: "retry"; userId: string; orgId: string; conversationId: string; agentSlug: string }
+  | { kind: "automation"; userId: string; orgId: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

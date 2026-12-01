@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   requesterId: undefined as string | undefined,
   orgId: undefined as string | undefined,
   workspaceForUser: null as string | null,
+  startRunInputs: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../../logger.js", () => ({
@@ -25,7 +26,10 @@ vi.mock("../../middleware/agent-acl.js", () => ({
 }));
 
 vi.mock("../../lib/start-run.js", () => ({
-  startRunInProcess: vi.fn(),
+  startRunInProcess: vi.fn(async (input: Record<string, unknown>) => {
+    state.startRunInputs.push(input);
+    return { ok: true, sessionId: "sess-1" };
+  }),
 }));
 
 const { IDENTITY_FIELDS, rejectIdentityFields, stripIdentityFields } = await import("./schema.js");
@@ -35,7 +39,7 @@ const {
   extractSpacesWorkspaceId,
   resolveSpacesAuthFromRequest,
 } = await import("./identity.js");
-const { authorizeSpacesRun } = await import("./dispatch.js");
+const { authorizeSpacesRun, capabilitiesFor, PRIVILEGED_BODY_FIELDS, dispatchSpacesRun } = await import("./dispatch.js");
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
 
@@ -51,6 +55,7 @@ beforeEach(() => {
   state.requesterId = "u-1";
   state.orgId = "org-1";
   state.workspaceForUser = null;
+  state.startRunInputs = [];
 });
 
 describe("spaces surface — dispatch body schema", () => {
@@ -282,5 +287,152 @@ describe("spaces surface — resolveSpacesAuthFromRequest", () => {
     state.workspaceForUser = "ws-from-row";
     const auth = await resolveSpacesAuthFromRequest(req({ headers: { cookie: "user_session_id=sess-9" } }), "u-1");
     expect(auth).toEqual({ sessionId: "sess-9", workspaceId: "ws-from-row" });
+  });
+});
+
+describe("actor capabilities — derived centrally, never caller-supplied", () => {
+  // The whole point of the model: a call site picks a `kind` and gets exactly
+  // the privileges that kind needs. Pinning the matrix here means widening a
+  // grant has to be a deliberate edit to this table.
+  const matrix: Array<[string, { runShaping: boolean; bodyTrust: boolean; skip: boolean; fields: string[] }]> = [
+    ["user", { runShaping: true, bodyTrust: true, skip: true, fields: [...PRIVILEGED_BODY_FIELDS] }],
+    ["retry", { runShaping: true, bodyTrust: true, skip: true, fields: ["recordingRefs", "callbackUrl", "progressUrl"] }],
+    // bodyTrust WITHOUT the ownership skip — the point of splitting them.
+    ["automation", { runShaping: true, bodyTrust: true, skip: false, fields: ["callbackUrl", "progressUrl"] }],
+  ];
+
+  for (const [kind, expected] of matrix) {
+    it(`${kind} gets exactly its documented capability set`, () => {
+      const actor =
+        kind === "user"
+          ? { kind: "user" as const, userId: "u", orgId: "o" }
+          : kind === "retry"
+            ? { kind: "retry" as const, userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" }
+            : { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" };
+      const caps = capabilitiesFor(actor);
+      expect(caps.runShaping).toBe(expected.runShaping);
+      expect(caps.bodyTrust).toBe(expected.bodyTrust);
+      expect(caps.skipOwnershipBackstop).toBe(expected.skip);
+      expect([...caps.privilegedFields].sort()).toEqual([...expected.fields].sort());
+    });
+  }
+
+  it("retry is not granted slack, channel, awakening or body skills", () => {
+    const caps = capabilitiesFor({ kind: "retry", userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" });
+    for (const f of ["slackDelivery", "channelDelivery", "awakening", "skills"]) {
+      expect(caps.privilegedFields).not.toContain(f);
+    }
+  });
+
+  it("automation is not granted recordingRefs either — it never sends them", () => {
+    const caps = capabilitiesFor({ kind: "automation", userId: "u", orgId: "o", agentSlug: "a" });
+    expect(caps.privilegedFields).not.toContain("recordingRefs");
+  });
+
+  it("every field the boundary can refuse is covered by the user grant", () => {
+    // user is the widest actor; if a new privileged field is added to the
+    // list without being granted anywhere, this catches it.
+    const caps = capabilitiesFor({ kind: "user", userId: "u", orgId: "o" });
+    for (const f of PRIVILEGED_BODY_FIELDS) expect(caps.privilegedFields).toContain(f);
+  });
+});
+
+describe("dispatch boundary — the narrow grant is enforced, not just declared", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+
+  it("refuses a privileged field the actor is not granted", async () => {
+    const res = await dispatchSpacesRun({
+      actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", slackDelivery: { channel: "C1" } },
+    });
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    if (res.ok) return;
+    expect(res.error).toContain("slackDelivery");
+    expect(state.startRunInputs).toHaveLength(0);
+  });
+
+  it("names every overreaching field, not just the first", async () => {
+    const res = await dispatchSpacesRun({
+      actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", slackDelivery: {}, awakening: {}, skills: [] },
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    for (const f of ["slackDelivery", "awakening", "skills"]) expect(res.error).toContain(f);
+  });
+
+  it("allows the fields the actor IS granted", async () => {
+    const res = await dispatchSpacesRun({
+      actor: { kind: "retry", userId: "u", orgId: "o", conversationId: "c-1", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", recordingRefs: [], callbackUrl: "http://auth.local/cb", progressUrl: "http://auth.local/pr" },
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("automation reaches the shared layer with bodyTrust but no ownership skip", async () => {
+    await dispatchSpacesRun({
+      actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", eventType: "automation" },
+    });
+    expect(state.startRunInputs[0]).toMatchObject({
+      isInternalS2SCaller: true,
+      skipOwnershipBackstop: false,
+    });
+  });
+
+  it("retry carries its compatibility skip explicitly", async () => {
+    await dispatchSpacesRun({
+      actor: { kind: "retry", userId: "u", orgId: "o", conversationId: "c-1", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi" },
+    });
+    expect(state.startRunInputs[0]).toMatchObject({ skipOwnershipBackstop: true });
+  });
+
+  it("derives the shared-layer flags from the actor, never from the caller", async () => {
+    await dispatchSpacesRun({
+      actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi" },
+    });
+    expect(state.startRunInputs[0]).toMatchObject({
+      isInternalRun: true,
+      isInternalS2SCaller: true,
+      authenticatedUserId: "u",
+      headerOrgId: "o",
+    });
+  });
+
+  it("passes eventType through untouched so automation keeps its own backstop skip", async () => {
+    await dispatchSpacesRun({
+      actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", eventType: "automation" },
+    });
+    expect((state.startRunInputs[0] as { body: Record<string, unknown> }).body["eventType"]).toBe("automation");
+  });
+
+  it("still strips identity fields from the body for every actor kind", async () => {
+    await dispatchSpacesRun({
+      actor: { kind: "retry", userId: "u", orgId: "o", conversationId: "c-1", agentSlug: "pokemon-dex" },
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi" },
+    });
+    const body = (state.startRunInputs[0] as { body: Record<string, unknown> }).body;
+    expect(body["userId"]).toBeUndefined();
+    expect(body["orgId"]).toBeUndefined();
   });
 });

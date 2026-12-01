@@ -88,3 +88,86 @@ describe("startRun validation failures", () => {
     });
   });
 });
+
+describe("mintRunContext — pre-minted session ids (automation relies on this)", () => {
+  it("honours a caller-supplied sessionId for an internal run", async () => {
+    const { mintRunContext } = await import("./start-run.js");
+    const out = mintRunContext({ sessionId: "sess-from-automation" }, true);
+    expect(out.sessionId).toBe("sess-from-automation");
+    expect(out.internalSessionId).toBe("sess-from-automation");
+  });
+
+  it("mints a fresh id when the internal caller supplies none", async () => {
+    const { mintRunContext } = await import("./start-run.js");
+    const out = mintRunContext({}, true);
+    expect(out.sessionId).toBeTruthy();
+    expect(out.internalSessionId).toBeUndefined();
+  });
+
+  it("refuses a malformed pre-minted id and mints instead", async () => {
+    const { mintRunContext } = await import("./start-run.js");
+    for (const bad of ["has spaces", "has/slash", "x".repeat(129), ""]) {
+      const out = mintRunContext({ sessionId: bad }, true);
+      expect(out.sessionId).not.toBe(bad);
+      expect(out.internalSessionId).toBeUndefined();
+    }
+  });
+
+  it("ignores a caller-supplied id when the run is NOT internal", async () => {
+    const { mintRunContext } = await import("./start-run.js");
+    const out = mintRunContext({ sessionId: "sess-from-automation" }, false);
+    expect(out.sessionId).not.toBe("sess-from-automation");
+    expect(out.internalSessionId).toBeUndefined();
+  });
+});
+
+describe("shouldRunOwnershipBackstop — bodyTrust and the skip are now independent", () => {
+  const base = {
+    authenticatedUserId: "u-1",
+    isServiceTokenCaller: false,
+    skipOwnershipBackstop: false,
+    eventType: "USER_MENTIONED",
+    hasConversation: true,
+  };
+
+  it("runs the backstop for an ordinary authenticated caller", async () => {
+    const { shouldRunOwnershipBackstop } = await import("./start-run.js");
+    expect(shouldRunOwnershipBackstop(base)).toBe(true);
+  });
+
+  // The whole point of the split: holding body-field privileges must not
+  // silently stop conversation access being validated.
+  it("still runs the backstop when the caller has bodyTrust but not the skip", async () => {
+    const { shouldRunOwnershipBackstop } = await import("./start-run.js");
+    expect(shouldRunOwnershipBackstop({ ...base, skipOwnershipBackstop: false })).toBe(true);
+  });
+
+  it("skips when the caller is explicitly granted the skip", async () => {
+    const { shouldRunOwnershipBackstop } = await import("./start-run.js");
+    expect(shouldRunOwnershipBackstop({ ...base, skipOwnershipBackstop: true })).toBe(false);
+  });
+
+  it("skips for automation and scheduled events regardless of the flag", async () => {
+    const { shouldRunOwnershipBackstop } = await import("./start-run.js");
+    for (const eventType of ["automation", "scheduled_job"]) {
+      expect(shouldRunOwnershipBackstop({ ...base, eventType })).toBe(false);
+    }
+  });
+
+  it("skips when there is no authenticated user, no conversation, or a service token", async () => {
+    const { shouldRunOwnershipBackstop } = await import("./start-run.js");
+    expect(shouldRunOwnershipBackstop({ ...base, authenticatedUserId: undefined })).toBe(false);
+    expect(shouldRunOwnershipBackstop({ ...base, hasConversation: false })).toBe(false);
+    expect(shouldRunOwnershipBackstop({ ...base, isServiceTokenCaller: true })).toBe(false);
+  });
+
+  // The automation actor's real shape: body privileges, no skip flag, and the
+  // skip arriving from eventType instead.
+  it("automation's shape — skip comes from eventType, not from the flag", async () => {
+    const { shouldRunOwnershipBackstop } = await import("./start-run.js");
+    const automation = { ...base, skipOwnershipBackstop: false, eventType: "automation" };
+    expect(shouldRunOwnershipBackstop(automation)).toBe(false);
+    // and if it ever stopped setting that eventType, it starts being checked
+    expect(shouldRunOwnershipBackstop({ ...automation, eventType: "USER_MENTIONED" })).toBe(true);
+  });
+});
