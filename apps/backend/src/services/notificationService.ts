@@ -50,6 +50,8 @@ function buildTicketActionUrl(
  * eliminating the loader when navigating to the channel.
  */
 async function fetchConversationForNotification(conversationId: string) {
+  // It carries the first message and attachment names in plaintext; skipped once previews are encrypted.
+  if (notificationPreviewEncryptionEnabled()) return undefined;
   try {
     const conversation = await prisma.conversation.findUnique({
       where: { conversationId },
