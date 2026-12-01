@@ -6,19 +6,27 @@ export const CANVASES_HINT = 'Access as in Notion';
 
 const nowhere: Destination = { channelId: null, folderId: null };
 
-/** Pages already in Spaces start where they are; new ones in Canvases. */
+/** Where a page is now: its channel and folder if it's already in Spaces, otherwise Canvases. */
+const currentDestination = (p: NotionPageItem): Destination =>
+  p.current?.channelId
+    ? {
+        channelId: p.current.channelId,
+        folderId: p.current.folderId,
+        ...(p.current.folderName ? { folderName: p.current.folderName } : {}),
+      }
+    : nowhere;
+
+/**
+ * A top-level page starts where it is now (Canvases if it's new). Sub-pages always go wherever their
+ * top-level page goes, so they start with its destination.
+ */
 export function initialDestinations(pages: NotionPageItem[]): Destinations {
+  const byKey = new Map(pages.map(p => [p.key, p]));
   return Object.fromEntries(
-    pages.map(p => [
-      p.key,
-      p.current?.channelId
-        ? {
-            channelId: p.current.channelId,
-            folderId: p.current.folderId,
-            ...(p.current.folderName ? { folderName: p.current.folderName } : {}),
-          }
-        : nowhere,
-    ]),
+    pages.map(p => {
+      const root = byKey.get(rootOf(pages, p.key)) ?? p;
+      return [p.key, currentDestination(root)];
+    }),
   );
 }
 
@@ -111,8 +119,7 @@ const sameDestination = (a: Destination, b: Destination): boolean =>
 /** An existing page its owner is moving. */
 export function isMoving(page: NotionPageItem, dest: Destination): boolean {
   if (!page.current) return false;
-  const was = initialDestinations([page])[page.key] ?? nowhere;
-  return !sameDestination(was, dest);
+  return !sameDestination(currentDestination(page), dest);
 }
 
 /**

@@ -91,7 +91,8 @@ export function NotionOrganisePage({
 
   // —— Derived values ———
   const rows = visibleRows(pages, expanded, query);
-  const placeable = rows.filter(p => p.canPlace).map(p => p.key);
+  // Only top-level pages are picked and moved; the pages under them go along.
+  const placeable = rows.filter(p => p.canPlace && !p.parentKey).map(p => p.key);
   const allChecked = placeable.length > 0 && placeable.every(k => selected.has(k));
   const someChecked = !allChecked && placeable.some(k => selected.has(k));
   const childrenOf = useMemo(() => {
@@ -104,17 +105,14 @@ export function NotionOrganisePage({
 
   // —— Handlers ———
   const toggleRow = (page: NotionPageItem, on: boolean): void => {
-    // A page takes the pages under it along (the user's own ones).
-    const keys = [page.key, ...descendantsOf(pages, page.key)].filter(
-      k => pages.find(p => p.key === k)?.canPlace,
-    );
     setSelected(sel => {
       const next = new Set(sel);
-      keys.forEach(k => (on ? next.add(k) : next.delete(k)));
+      if (on) next.add(page.key);
+      else next.delete(page.key);
       return next;
     });
-    if (on && !page.parentKey && childrenOf.has(page.key))
-      setExpanded(e => new Set(e).add(page.key));
+    // Open it, so they can see the sub-pages that move with it.
+    if (on && childrenOf.has(page.key)) setExpanded(e => new Set(e).add(page.key));
   };
 
   const toggleAll = (on: boolean): void =>
@@ -133,7 +131,9 @@ export function NotionOrganisePage({
     });
 
   const apply = (dest: Destination, folders?: Record<string, string[]>): void => {
-    const ids = [...selected];
+    const tops = [...selected];
+    // Sub-pages go wherever their top-level page goes.
+    const ids = [...new Set(tops.flatMap(k => [k, ...descendantsOf(pages, k)]))];
     const undo: UndoState = { dests, selected, newFolders };
     setDests(d => ({ ...d, ...Object.fromEntries(ids.map(k => [k, dest])) }));
     if (folders) setNewFolders(folders);
@@ -144,8 +144,9 @@ export function NotionOrganisePage({
     const where = dest.channelId
       ? `${channelLabel(dest.channelId, channels)}${(dest.newFolder ?? dest.folderName) ? ` › ${dest.newFolder ?? dest.folderName}` : ''}`
       : CANVASES;
+    const subPages = ids.length - tops.length;
     setToast({
-      text: `Moved ${ids.length} page${ids.length === 1 ? '' : 's'} to ${where}`,
+      text: `Moved ${tops.length} page${tops.length === 1 ? '' : 's'}${subPages > 0 ? ` and ${subPages} sub-page${subPages === 1 ? '' : 's'}` : ''} to ${where}`,
       ids,
       undo,
     });
@@ -265,10 +266,8 @@ export function NotionOrganisePage({
               const kids = childrenOf.get(page.key) ?? [];
               const isTop = !page.parentKey;
               const open = isTop && (expanded.has(page.key) || query.trim() !== '');
-              const pickedUnder =
-                isTop && !open
-                  ? descendantsOf(pages, page.key).filter(k => selected.has(k)).length
-                  : 0;
+              // Collapsed top-level page: say how many pages move with it.
+              const subCount = isTop && !open ? descendantsOf(pages, page.key).length : 0;
               const dest = dests[page.key] ?? { channelId: null, folderId: null };
               return (
                 <div
@@ -283,15 +282,20 @@ export function NotionOrganisePage({
                         : cn('transition-colors', selected.has(page.key) && 'bg-primary/[0.06]'),
                   )}
                 >
-                  <Checkbox
-                    label=''
-                    checked={selected.has(page.key)}
-                    onChange={on => toggleRow(page, on)}
-                    disabled={!page.canPlace}
-                    ariaLabel={page.title}
-                    data-track-category='NOTION_MIGRATION'
-                    data-track-name='ORGANISE_SELECT_PAGE'
-                  />
+                  {isTop ? (
+                    <Checkbox
+                      label=''
+                      checked={selected.has(page.key)}
+                      onChange={on => toggleRow(page, on)}
+                      disabled={!page.canPlace}
+                      ariaLabel={page.title}
+                      data-track-category='NOTION_MIGRATION'
+                      data-track-name='ORGANISE_SELECT_PAGE'
+                    />
+                  ) : (
+                    // Sub-pages move with their top-level page, so they can't be picked on their own.
+                    <span />
+                  )}
                   <div
                     className='flex min-w-0 items-center gap-1'
                     style={{ paddingLeft: `${page.depth * 32}px` }}
@@ -319,9 +323,9 @@ export function NotionOrganisePage({
                       isTop && <span className='inline-block w-7' />
                     )}
                     <span className='truncate'>{page.title}</span>
-                    {pickedUnder > 0 && (
+                    {subCount > 0 && (
                       <span className='ml-1.5 shrink-0 text-xs text-muted-foreground'>
-                        +{pickedUnder} sub-page{pickedUnder === 1 ? '' : 's'}
+                        +{subCount} sub-page{subCount === 1 ? '' : 's'}
                       </span>
                     )}
                   </div>
