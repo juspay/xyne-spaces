@@ -2,7 +2,8 @@
  * X (Twitter) desk connection routes.
  *
  * Each tenant brings their own X developer app: they enter its four keys, add our callback URL to
- * the app, then authorize their brand account. Keys are validated before the redirect and
+ * the app, then authorize their brand accounts. The keys belong to the desk: every account on it
+ * uses them, and they are changed for all of them at once (POST app-keys). Keys are validated before the redirect and
  * encrypted before they reach Redis or the database.
  */
 import express, { type Request, type Response } from 'express';
@@ -17,7 +18,7 @@ import { getBackendUrl, getFrontendUrl } from '@/utils/publicUrls';
 import { logger } from '@/utils/logger';
 import { buildSupportPath, postOAuthRedirect } from '../urlHelpers';
 import { ExternalSourcePlatform } from '../../core/types';
-import { isXCreditsDepleted, isXNetworkError, xApiClient } from '../../adapters/social-media/x/client';
+import { XApiError, isXCreditsDepleted, isXNetworkError, xApiClient } from '../../adapters/social-media/x/client';
 import {
   XConnectError,
   buildXAuthorizeUrl,
@@ -26,6 +27,7 @@ import {
 } from '../../adapters/social-media/x/connection';
 import { xOAuthStateService, type XOAuthState } from '../../adapters/social-media/x/oauthStateService';
 import {
+  credentialsWithTokens,
   parseXAppCredentials,
   parseXCredentials,
   replaceXCredentials,
@@ -171,9 +173,146 @@ router.post('/x/oauth/start', authMiddleware.authenticate, async (req: Request, 
   }
 });
 
-// POST /:channelId/x/add-account — another brand account on an existing X desk. Keys are optional:
-// omitted ⇒ reuse the app of an account already on this desk.
-const appBodySchema = z.object({ app: xAppCredentialsSchema.optional() });
+/** The desk's X app keys, or null when no account on it has any stored. */
+async function loadDeskApp(channelId: string, workspaceId: string): Promise<XAppCredentials | null> {
+  const sources = await db.externalSource.findMany({
+    where: { channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
+    select: { credentials: true },
+    orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }],
+  });
+  return sources.map((s) => parseXAppCredentials(s.credentials)?.app).find(Boolean) ?? null;
+}
+
+/**
+ * POST /:channelId/x/app-keys — replaces the desk's X app keys, e.g. after they were regenerated in
+ * the X Developer Console (POST: the production load balancer rejects PUT). They are saved on every
+ * account of this workspace that uses the app: accounts of one app share a stream, so old keys on
+ * another desk would break this one too. Connected accounts keep their login: it belongs to the app,
+ * not to its keys. Keys of a different app need this desk's accounts disconnected first.
+ */
+const appKeysSchema = z.object({ app: xAppCredentialsSchema });
+router.post('/:channelId/x/app-keys', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { channelId } = req.params;
+    const workspaceId = req.user!.workspaceId!;
+    try {
+      await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
+    const body = appKeysSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: 'All four X app keys are required' });
+      return;
+    }
+    const { app } = body.data;
+
+    const all = (
+      await db.externalSource.findMany({
+        where: { workspaceId, sourceType: ExternalSourcePlatform.X },
+        select: { id: true, channelId: true, isActive: true, credentials: true, externalIdentifier: true, displayName: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((source) => ({ ...source, stored: parseXAppCredentials(source.credentials) }));
+    const desk = all.filter((s) => s.channelId === channelId);
+    if (desk.length === 0) {
+      res.status(404).json({ error: 'X desk not found' });
+      return;
+    }
+    if (desk.some((s) => s.isActive && s.stored?.app.clientId !== app.clientId)) {
+      res.status(409).json({
+        error: 'These keys belong to a different X app. Disconnect all accounts on this desk first.',
+        code: 'x_different_app',
+      });
+      return;
+    }
+    const affected = all.filter((s) => s.channelId === channelId || s.stored?.app.clientId === app.clientId);
+    const connected = affected.filter((s) => s.isActive);
+
+    if (!(await validateKeysOrRespond(app, res))) return;
+    if (connected.length > 0) {
+      // The API key must be of the same app as the client id: the stream would otherwise read an
+      // app that has none of our subscriptions, and simply stay silent.
+      if (!(await hasSubscriptions(app, connected.map((s) => s.stored!.xUserId)))) {
+        res.status(400).json({
+          error: 'The API key and the OAuth 2.0 client id are not from the same X app',
+          code: 'x_keys_mismatch',
+        });
+        return;
+      }
+      const secret = await checkClientSecret(connected.map((s) => s.id), app);
+      if (secret === 'rejected') {
+        res.status(400).json({ error: 'X rejected the OAuth 2.0 client id and secret', code: 'x_invalid_client' });
+        return;
+      }
+      if (secret === 'unknown') {
+        res.status(409).json({
+          error: 'The client secret could not be checked: no connected account has a working X login',
+          code: 'x_keys_unverified',
+        });
+        return;
+      }
+    }
+
+    for (const source of affected) {
+      // A different app (nothing is connected then): last chance to stop the old one delivering and
+      // billing events, if that failed at the disconnect. Best effort.
+      if (source.stored && source.stored.app.clientId !== app.clientId) {
+        await xConnectionService.removeSubscriptions(source.stored);
+      }
+      await replaceXCredentials(source.id, (previous) => ({
+        ...(previous ?? {
+          xUserId: source.externalIdentifier ?? '',
+          username: source.displayName,
+          tokens: { accessToken: '', refreshToken: '', expiresAt: 0 },
+        }),
+        app,
+      }));
+    }
+    logger.info(`${TAG} X app keys replaced`, { channelId, accounts: affected.length });
+    res.json({ message: 'X app keys updated' });
+  } catch (error) {
+    if (isXNetworkError(error)) {
+      res.status(502).json({ error: 'The server cannot reach X. Check its outbound access to api.x.com.', code: 'x_unreachable' });
+      return;
+    }
+    logger.error(`${TAG} Failed to update X app keys`, { error: String(error) });
+    res.status(500).json({ error: 'Failed to update X app keys' });
+  }
+});
+
+/** Whether the app these keys open has a subscription for one of the accounts. */
+async function hasSubscriptions(app: XAppCredentials, xUserIds: string[]): Promise<boolean> {
+  const bearer = await xApiClient.getAppBearer(app);
+  for (const xUserId of xUserIds) {
+    if ((await xApiClient.listSubscriptions(bearer, xUserId)).length > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * The client secret can only be checked by using it, and a wrong one would disconnect every account
+ * at its next token refresh. So refresh one account's token with the new keys (saving both), trying
+ * the next account when one cannot tell: its own login may be dead.
+ */
+async function checkClientSecret(sourceIds: string[], app: XAppCredentials): Promise<'ok' | 'rejected' | 'unknown'> {
+  for (const sourceId of sourceIds) {
+    try {
+      const saved = await updateXCredentials(sourceId, async (current) =>
+        credentialsWithTokens({ ...current, app }, await xApiClient.refreshUserToken(app, current.tokens.refreshToken)),
+      );
+      if (saved) return 'ok';
+    } catch (error) {
+      if (!(error instanceof XApiError)) throw error;
+      if (error.status === 401 || error.title === 'unauthorized_client' || error.title === 'invalid_client') return 'rejected';
+      if (error.status !== 400) throw error; // X is down or limiting us: not an answer
+    }
+  }
+  return 'unknown';
+}
+
+// POST /:channelId/x/add-account — another brand account on an existing X desk, with the desk's keys.
 router.post('/:channelId/x/add-account', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
   try {
     const { channelId } = req.params;
@@ -191,24 +330,10 @@ router.post('/:channelId/x/add-account', authMiddleware.authenticate, async (req
       if (answeredRefusal(res, error)) return;
       throw error;
     }
-    const body = appBodySchema.safeParse(req.body);
-    if (!body.success) {
-      res.status(400).json({ error: 'Invalid X app keys' });
-      return;
-    }
-
-    let app = body.data.app;
+    const app = await loadDeskApp(channelId, workspaceId);
     if (!app) {
-      const existing = await db.externalSource.findMany({
-        where: { channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
-        select: { credentials: true },
-        orderBy: { createdAt: 'asc' },
-      });
-      app = existing.map((s) => parseXAppCredentials(s.credentials)?.app).find(Boolean);
-      if (!app) {
-        res.status(400).json({ error: 'Enter the X app keys for this account', code: 'x_keys_required' });
-        return;
-      }
+      res.status(400).json({ error: 'Add the X app keys for this desk first', code: 'x_keys_required' });
+      return;
     }
     if (!(await validateKeysOrRespond(app, res))) return;
 
@@ -228,8 +353,7 @@ router.post('/:channelId/x/add-account', authMiddleware.authenticate, async (req
   }
 });
 
-// POST /:channelId/x/:sourceId/reconnect — re-authorize one account. Keys are optional: omitted ⇒
-// reuse the stored ones; pass new ones after regenerating them in the X Developer Console.
+// POST /:channelId/x/:sourceId/reconnect — re-authorize one account, with the desk's keys.
 router.post('/:channelId/x/:sourceId/reconnect', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
   try {
     const { channelId, sourceId } = req.params;
@@ -247,23 +371,18 @@ router.post('/:channelId/x/:sourceId/reconnect', authMiddleware.authenticate, as
       if (answeredRefusal(res, error)) return;
       throw error;
     }
-    const body = appBodySchema.safeParse(req.body);
-    if (!body.success) {
-      res.status(400).json({ error: 'Invalid X app keys' });
-      return;
-    }
 
     const source = await db.externalSource.findFirst({
       where: { id: sourceId, channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
-      select: { credentials: true, externalIdentifier: true },
+      select: { externalIdentifier: true },
     });
     if (!source?.externalIdentifier) {
       res.status(404).json({ error: 'X account not found' });
       return;
     }
-    const app = body.data.app ?? parseXAppCredentials(source.credentials)?.app;
+    const app = await loadDeskApp(channelId, workspaceId);
     if (!app) {
-      res.status(400).json({ error: 'Enter the X app keys for this account', code: 'x_keys_required' });
+      res.status(400).json({ error: 'Add the X app keys for this desk first', code: 'x_keys_required' });
       return;
     }
     if (!(await validateKeysOrRespond(app, res))) return;
@@ -321,7 +440,13 @@ router.get('/x/oauth/callback', async (req: Request, res: Response): Promise<voi
       return;
     }
 
-    const app = JSON.parse(decrypt(state.encryptedApp)) as XAppCredentials;
+    const stateApp = JSON.parse(decrypt(state.encryptedApp)) as XAppCredentials;
+    // The desk's keys may have been replaced while the user was on X: never bring the old ones back.
+    const app = state.channelId ? ((await loadDeskApp(state.channelId, state.workspaceId)) ?? stateApp) : stateApp;
+    if (app.clientId !== stateApp.clientId) {
+      redirectToDesk(req, res, { ...back, error: 'x_invalid_state' }); // authorized for another app: start again
+      return;
+    }
     const creds = await xConnectionService.completeAuthorization(app, code, state.redirectUri, state.codeVerifier);
 
     if (state.mode === 'reconnect' && state.expectedXUserId !== creds.xUserId) {
@@ -379,7 +504,7 @@ router.get('/x/oauth/callback', async (req: Request, res: Response): Promise<voi
       });
       xchatService.forget(target.id);
       // Reconnected with a different app: the old app would keep delivering (and billing) events.
-      if (previousApp && previousApp.consumerKey !== creds.app.consumerKey) {
+      if (previousApp && previousApp.clientId !== creds.app.clientId) {
         await xApiClient
           .removeXyneSubscriptions(previousApp, creds.xUserId)
           .catch((error: unknown) =>
@@ -507,15 +632,12 @@ router.get('/:channelId/x/accounts', authMiddleware.authenticate, async (req: Re
       callbackUrl: xCallbackUri(req),
       accounts: sources.map((s) => {
         let xchatEnabled = false;
-        let hasAppKeys = false;
         try {
-          const creds = s.credentials ? parseXAppCredentials(s.credentials) : null;
-          hasAppKeys = !!creds;
           xchatEnabled = s.isActive && !!(s.credentials && parseXCredentials(s.credentials).xchat?.keys);
         } catch {
           /* tokens blanked (disconnected) — XChat is necessarily off */
         }
-        return { id: s.id, isActive: s.isActive, xchatEnabled, hasAppKeys, lastSyncedAt: s.lastSyncCursor };
+        return { id: s.id, isActive: s.isActive, xchatEnabled, lastSyncedAt: s.lastSyncCursor };
       }),
     });
   } catch (error) {
@@ -585,8 +707,9 @@ router.post('/:channelId/x/:sourceId/xchat', authMiddleware.authenticate, async 
   }
 });
 
-// DELETE /:channelId/x/:sourceId/xchat — forget the stored XChat keys.
-router.delete('/:channelId/x/:sourceId/xchat', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
+// POST /:channelId/x/:sourceId/xchat/disable — forget the stored XChat keys (POST: the production load
+// balancer rejects DELETE).
+router.post('/:channelId/x/:sourceId/xchat/disable', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
   try {
     const { channelId, sourceId } = req.params;
     const workspaceId = req.user!.workspaceId!;

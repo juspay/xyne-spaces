@@ -233,7 +233,7 @@ export async function rotateAppStoreCredentials(
 }
 
 // ── X ────────────────────────────────────────────────────────────────────────
-// Each customer brings their own X developer app; its four keys travel with every connect call.
+// Each customer brings their own X developer app; its four keys belong to the desk, not to one account.
 
 export interface XAppKeys {
   clientId: string;
@@ -246,7 +246,6 @@ export interface XAccountStatus {
   id: string;
   isActive: boolean;
   xchatEnabled: boolean;
-  hasAppKeys: boolean;
   /** ISO time of the last complete poll (manual sync or stream gap repair). */
   lastSyncedAt: string | null;
 }
@@ -276,29 +275,32 @@ export async function startXOAuth(input: {
   return response.data.authorizationUrl;
 }
 
-/** Keys omitted ⇒ the backend reuses the app of an account already on this desk. */
+/** Replaces the desk's X app keys for all accounts using that app. */
+export async function updateXAppKeys(channelId: string, app: XAppKeys): Promise<void> {
+  await apiInstance.post(`/integrations/social-media/${channelId}/x/app-keys`, { app });
+}
+
+/** Adds an account using the desk's X app keys. */
 export async function addXAccount(
   channelId: string,
   platform: 'web' | 'electron',
-  app?: XAppKeys,
 ): Promise<string> {
   const response = await apiInstance.post<{ authorizationUrl: string }>(
     `/integrations/social-media/${channelId}/x/add-account`,
-    { platform, ...(app && { app }) },
+    { platform },
   );
   return response.data.authorizationUrl;
 }
 
-/** Keys omitted ⇒ the stored keys are reused; pass new ones after regenerating them on X. */
+/** Re-authorizes an account using the desk's X app keys. */
 export async function reconnectXAccount(
   channelId: string,
   sourceId: string,
   platform: 'web' | 'electron',
-  app?: XAppKeys,
 ): Promise<string> {
   const response = await apiInstance.post<{ authorizationUrl: string }>(
     `/integrations/social-media/${channelId}/x/${sourceId}/reconnect`,
-    { platform, ...(app && { app }) },
+    { platform },
   );
   return response.data.authorizationUrl;
 }
@@ -328,7 +330,7 @@ export async function enableXChat(
 }
 
 export async function disableXChat(channelId: string, sourceId: string): Promise<void> {
-  await apiInstance.delete(`/integrations/social-media/${channelId}/x/${sourceId}/xchat`);
+  await apiInstance.post(`/integrations/social-media/${channelId}/x/${sourceId}/xchat/disable`);
 }
 
 /** Backend error code (`code` on 4xx bodies), e.g. x_invalid_api_key. */
