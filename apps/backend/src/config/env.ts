@@ -638,6 +638,8 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
+  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL).
+  DESK_GATEWAY_ENABLED: Joi.boolean().default(false),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -1588,6 +1590,7 @@ export const config = {
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
+    deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
   },
   emailFetch: {

@@ -107,7 +107,9 @@ export type SealEventTarget =
    * Call AI on LiteLLM: the encryption service's `LITELLM_TARGET` base URL + `path`, with its key.
    * The egress proxy encrypts every string of the answer for this lane.
    */
-  | { type: 'call-litellm'; path: string };
+  | { type: 'call-litellm'; path: string }
+  /** A desk mailbox's Gmail API call; a GET when `body` is empty, its answer then encrypted for this lane. */
+  | { type: 'gmail'; path: string; authorization: string };
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };

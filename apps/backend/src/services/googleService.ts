@@ -21,6 +21,7 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
+import { gmailGatewayAdapter } from './gmailGateway';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -149,7 +150,7 @@ export class GoogleService {
       });
     }
 
-    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any });
+    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any, adapter: gmailGatewayAdapter });
   }
 
   static fromEncryptedCredentials(encryptedCredentials: string, sourceId: string): GoogleService {
@@ -1122,7 +1123,7 @@ export class GoogleService {
       }
     });
 
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
+    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any, adapter: gmailGatewayAdapter });
 
     return {
       async replyToConversation(params: ReplyParams): Promise<ReplyResult> {
