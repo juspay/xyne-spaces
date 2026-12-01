@@ -87,9 +87,10 @@ export interface VespaSearchDebugInfo {
 interface SearchOptions {
   rankProfile?: string;
   /**
-   * Vector share of the hybrid score (`query(alpha)`), 0..1. 1 also drops the lexical clause
-   * from the YQL, so matching is vector-only. Defaults to 0.5. On `tunable` it also sets
-   * w_vector/w_bm25, and 1 zeroes the non-text weights so ranking is vector-only too.
+   * Vector share of the hybrid score (`query(alpha)`), 0..1 — read only with the `tunable`
+   * profile; every other profile ignores it and keeps 0.5. It sets w_vector/w_bm25, and 1
+   * drops the lexical clause and zeroes the non-text weights, so matching and ranking are
+   * vector-only.
    */
   alpha?: number;
   offset?: number;
@@ -307,7 +308,7 @@ export class SearchService {
         // No rank profile asked for: rank with personalization (who the searcher is and what
         // they're involved in) rather than text match alone.
         rankProfile = RankProfile.personalizedRank,
-        alpha,
+        alpha: requestedAlpha,
         offset = 0,
         limit = 20,
         chunkLimit = 6,
@@ -327,6 +328,8 @@ export class SearchService {
         privateQuery = false,
         literalQuery = false,
       } = options;
+      // alpha belongs to `tunable` alone; every other profile searches exactly as without it.
+      const alpha = rankProfile === RankProfile.tunable ? requestedAlpha : undefined;
 
       // Derive workspaceId from userId when not explicitly provided
       const effectiveWorkspaceId = workspaceId
@@ -504,7 +507,12 @@ export class SearchService {
           ...(shouldEmbed ? { 'input.query(e)': 'embed(hf-embedder, @query)' } : {}),
           "input.query(freshness_weight)": freshnessWeight,
           "input.query(filtering_weight)": filteringWeight,
-          "input.query(time_from)": timeRangeStart,
+          // Vector-only tunable with no date filter: time_from=1 steers chat_message's
+          // time_range_bonus off its freshness_score branch, which is NaN for a doc without
+          // createdAtTimestamp. w_time_range=0 then zeroes a finite value instead of NaN
+          // poisoning the whole score (-Infinity).
+          "input.query(time_from)":
+            rankProfile === RankProfile.tunable && alpha === 1 && !timeRangeStart ? 1 : timeRangeStart,
           "input.query(time_to)": timeRangeEnd,
           "ranking.listFeatures": true,
           "presentation.summary": summaryClass,
