@@ -50,6 +50,7 @@ jobs:
       # blobs fetched on demand.
       - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           ref: ${{ env.SUBTREE_BRANCH }}
           fetch-depth: 0
           filter: blob:none

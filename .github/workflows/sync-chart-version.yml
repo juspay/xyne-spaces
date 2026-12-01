@@ -46,6 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
           token: ${{ secrets.CHART_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 

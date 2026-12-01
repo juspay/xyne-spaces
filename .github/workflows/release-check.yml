@@ -41,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           ref: ${{ inputs.branch }}
 
       - uses: pnpm/action-setup@v4.3.0

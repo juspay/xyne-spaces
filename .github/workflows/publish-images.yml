@@ -37,6 +37,8 @@ jobs:
       sync_charts: ${{ steps.set.outputs.sync_charts }}
     steps:
       - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Restrict to allowed image builders
         if: github.event_name == 'workflow_dispatch'
@@ -112,6 +114,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Resolve image name and commit

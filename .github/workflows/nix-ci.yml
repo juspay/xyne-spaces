@@ -53,6 +53,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: nixbuild/nix-quick-install-action@v34
         with:
@@ -128,6 +130,8 @@ jobs:
             arch: arm64
     steps:
       - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: nixbuild/nix-quick-install-action@v34
         with:

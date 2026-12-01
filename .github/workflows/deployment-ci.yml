@@ -21,6 +21,8 @@ jobs:
       TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:
       - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
 
       - uses: hashicorp/setup-terraform@v3.1.2
         with:
