@@ -7,6 +7,18 @@ export const SEMANTIC_ROLES = [
   'foreground',
   /** Secondary text: message preview, timestamp. */
   'muted',
+  /** Tertiary text, quieter than `muted`: message time, member count. */
+  'subtle',
+  /** Hairline borders: cards, the thread hook line. */
+  'outline',
+  /** A mention of someone else, and the surface behind it. */
+  'mention',
+  'mention-surface',
+  /** A mention of the viewer, and the surface behind it. */
+  'mention-self',
+  'mention-self-surface',
+  /** The viewer's own avatar fill. */
+  'identity-self',
   /** A raised block on the background: the active filter chip. */
   'surface',
   /**
@@ -38,6 +50,14 @@ export const SEMANTIC_ROLES = [
   'grouped-background',
   /** The cards on a `grouped-background`. */
   'grouped-surface',
+  /** The "Read more" link under a folded message: the accent, as readable text. */
+  'read-more',
+  /** Something finished well (an agent plan's "Done" tag), and the surface behind it. */
+  'positive',
+  'positive-surface',
+  /** Under way (a ticket in progress), and stuck or urgent (a blocked ticket, urgent priority). */
+  'warning',
+  'negative',
 ] as const;
 
 export type SemanticRole = (typeof SEMANTIC_ROLES)[number];
