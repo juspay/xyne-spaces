@@ -1,6 +1,6 @@
 import type { ThemeName } from 'uniwind';
 
-import { black, coral, neutral, white } from './primitives';
+import { black, blue, coral, green, indigo, neutral, orange, red, white } from './primitives';
 import type { RoleValues } from './roles';
 
 export type ThemeMode = 'light' | 'dark';
@@ -30,6 +30,13 @@ const PALETTES = {
       background: neutral[0],
       foreground: neutral[900],
       muted: neutral[600],
+      subtle: neutral[500],
+      outline: neutral[200],
+      mention: blue[550],
+      'mention-surface': blue[50],
+      'mention-self': orange[700],
+      'mention-self-surface': orange[100],
+      'identity-self': indigo[500],
       surface: neutral[100],
       'surface-raised': neutral[0],
       accent: coral[500],
@@ -40,11 +47,23 @@ const PALETTES = {
       scrim: black[100],
       'grouped-background': neutral[100],
       'grouped-surface': neutral[0],
+      'read-more': coral[600],
+      positive: green[700],
+      'positive-surface': green[100],
+      warning: orange[300],
+      negative: red[500],
     },
     dark: {
       background: neutral[900],
       foreground: neutral[0],
       muted: neutral[400],
+      subtle: neutral[500],
+      outline: neutral[700],
+      mention: blue[500],
+      'mention-surface': blue[900],
+      'mention-self': orange[300],
+      'mention-self-surface': orange[900],
+      'identity-self': indigo[500],
       surface: neutral[800],
       /**
        * Lighter than both the page and `surface`, which is the dark-theme
@@ -61,6 +80,12 @@ const PALETTES = {
       scrim: black[100],
       'grouped-background': neutral[950],
       'grouped-surface': neutral[900],
+      /** Lifted to 6:1 on the dark page; the light side's coral is only 4:1 here. */
+      'read-more': coral[400],
+      positive: green[300],
+      'positive-surface': green[900],
+      warning: orange[300],
+      negative: red[500],
     },
   },
 } satisfies Record<string, Palette>;

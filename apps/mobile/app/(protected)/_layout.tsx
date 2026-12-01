@@ -1,4 +1,5 @@
-import React, { ReactElement, Suspense, useEffect, useMemo } from 'react';
+import React, { ReactElement, Suspense, useEffect, useMemo, useState } from 'react';
+import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, usePathname, useSegments } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
@@ -34,6 +35,15 @@ import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
 import { isFlagOn, useFlagGeneration } from '@/src/flags';
+// Direct paths rather than the conversation barrel, so the shell imports only
+// what it uses.
+import { BubbleHost } from '@/src/features/conversation/components/bubbles/bubble-host';
+import {
+  ThreadCardRoute,
+  ThreadCardShellBoundary,
+} from '@/src/features/conversation/components/thread-card-shell';
+import { isConversationThreadCard } from '@/src/features/conversation/flag';
+import { THREAD_CARD_SCREEN_OPTIONS } from '@/src/features/conversation/thread-route';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
 
@@ -73,6 +83,10 @@ function NativeShell(): ReactElement {
   useIncomingShareTarget();
 
   const stackContentBackground = useCSSVariable('--color-background') as string;
+  // The redesigned thread card and its parked bubbles live at this level, over
+  // every screen. Read once per shell: a change to either flag it reads
+  // remounts the shell, see ProtectedShell.
+  const [isThreadCard] = useState(isConversationThreadCard);
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const callBarVisibility = useIsCallBarVisible();
@@ -106,6 +120,7 @@ function NativeShell(): ReactElement {
 
   return (
     <>
+      {isThreadCard ? <ThreadCardRoute /> : null}
       <EncryptionBootstrapProvider>
         <ZeroProvider>
           <ClearExpiredOwnStatusEffect enabled={canRunPostStartupServices} />
@@ -140,6 +155,12 @@ function NativeShell(): ReactElement {
                     name='quick-look'
                     options={{ presentation: 'transparentModal', animation: 'fade' }}
                   />
+                  {isThreadCard ? (
+                    <Stack.Screen
+                      name='thread/[channelId]/[threadId]'
+                      options={THREAD_CARD_SCREEN_OPTIONS}
+                    />
+                  ) : null}
                   <Stack.Screen
                     name='create-workspace'
                     options={{
@@ -156,6 +177,7 @@ function NativeShell(): ReactElement {
                   <Stack.Screen name='community-join' />
                 </Stack>
               </SafeAreaInsetsProvider>
+              {isThreadCard ? <BubbleHost /> : null}
               <OngoingCallBanner />
             </CallBarVisibilityContext.Provider>
             <GuideReturnBar />
@@ -187,9 +209,15 @@ function ProtectedShell(): ReactElement {
     return <ProtectedStartupScreen label='Switching workspace' progress={0.2} />;
   }
 
+  const nativeShell = <NativeShell key={`${workspaceSessionKey}:${flagGeneration}`} />;
+
   return (
     <>
-      <NativeShell key={`${workspaceSessionKey}:${flagGeneration}`} />
+      {isFlagOn('ui.conversation') ? (
+        <ThreadCardShellBoundary>{nativeShell}</ThreadCardShellBoundary>
+      ) : (
+        nativeShell
+      )}
 
       {shouldLoadDashboardWebView && (
         <Suspense fallback={<DashboardWebViewRouteLoader />}>
