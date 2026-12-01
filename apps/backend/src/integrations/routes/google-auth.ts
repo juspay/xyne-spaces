@@ -3,7 +3,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import { WorkspaceRole, AccessType } from '@xyne/shared';
+import { api, WorkspaceRole, AccessType } from '@xyne/shared';
 import express, { Request, Response } from 'express';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';
@@ -23,9 +23,10 @@ import {
 } from './urlHelpers';
 import { encrypt } from '@/services/encryptionService';
 import { emailFetchQueue, enqueueCursorCatchup } from '@/queues/emailFetchQueue';
-import { getFrontendUrl, getBackendUrl } from '@/utils/publicUrls';
+import { getFrontendUrl, getBackendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { getAuthCallbackTx } from '@/bypassAcl/transactions/googleAuth';
 import { config } from '@/config/env';
+import { ContractError, controller, redirect } from '@/framework/api';
 
 const TAG = '[GoogleAuth]';
 
@@ -165,7 +166,7 @@ const RECORDING_DOC_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ];
 
-export function getGoogleIntegrationRedirectUri(req: Request | null = null): string {
+export function getGoogleIntegrationRedirectUri(req: UrlRequest | null = null): string {
   return `${getBackendUrl(req)}/api/integrations/google/auth/callback`;
 }
 
@@ -191,26 +192,24 @@ function buildPostOAuthRedirect(
 }
 
 function redirectError(
-  res: Response,
   frontendUrl: string,
   error: string,
   platform: 'electron' | 'web' | undefined,
   workspaceId?: string,
   channelId?: string,
-): void {
+) {
   const params = new URLSearchParams({ emailError: error });
-  res.redirect(
+  return redirect(
     buildPostOAuthRedirect(frontendUrl, buildSupportPath(workspaceId, channelId, params), platform),
   );
 }
 
 function redirectRecordingEmailOAuthResult(
-  res: Response,
   frontendUrl: string,
   state: OAuthStateValue,
   params: URLSearchParams,
-): void {
-  res.redirect(
+) {
+  return redirect(
     buildPostOAuthRedirect(
       frontendUrl,
       buildReturnPathOrSupportPath(state.returnPath, state.workspaceId, undefined, params),
@@ -221,7 +220,7 @@ function redirectRecordingEmailOAuthResult(
 
 async function createGoogleChannelConnectAuthUrl(
   params: GoogleChannelConnectInitParams,
-  req: Request,
+  req: UrlRequest,
 ): Promise<string> {
   const project = await db.project.findUnique({ where: { id: params.projectId } });
   if (!project) {
@@ -256,7 +255,7 @@ async function createGoogleWorkspaceConnectAuthUrl(
   workspaceId: string,
   role: WorkspaceRole,
   platform: ProviderPlatform,
-  req: Request,
+  req: UrlRequest & { user?: { id: string } },
 ): Promise<string> {
   if (role !== WorkspaceRole.OWNER && role !== WorkspaceRole.ADMIN) {
     throw new GoogleAuthRouteError('Workspace admin/owner role required to set up the desk email', 403);
@@ -291,7 +290,7 @@ async function createGoogleChannelEmailWorkspaceAuthUrl(
   role: WorkspaceRole,
   returnPath: string | undefined,
   platform: ProviderPlatform,
-  req: Request,
+  req: UrlRequest & { user?: { id: string } },
 ): Promise<string> {
   if (role !== WorkspaceRole.OWNER && role !== WorkspaceRole.ADMIN) {
     throw new GoogleAuthRouteError('Workspace admin/owner role required to set up channel email', 403);
@@ -322,7 +321,7 @@ async function createGoogleRecordingEmailAuthUrl(
   workspaceId: string,
   returnPath: string,
   platform: ProviderPlatform,
-  req: Request,
+  req: UrlRequest,
 ): Promise<string> {
   const user = await db.user.findFirst({
     where: { id: userId, workspaceId },
@@ -356,7 +355,7 @@ async function createGoogleRecordingDocAuthUrl(
   workspaceId: string,
   returnPath: string,
   platform: ProviderPlatform,
-  req: Request,
+  req: UrlRequest,
 ): Promise<string> {
   const user = await db.user.findFirst({
     where: { id: userId, workspaceId },
@@ -382,13 +381,12 @@ async function createGoogleRecordingDocAuthUrl(
   });
 }
 
-router.post('/connect/init', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
-  const platform: ProviderPlatform = req.body.platform === 'electron' ? 'electron' : 'web';
+export const connectInit = controller(api.integrations.google.connectInit, async (input) => {
+  const platform: ProviderPlatform = input.body.platform === 'electron' ? 'electron' : 'web';
   try {
-    const { name, description, visibility, projectId, assigneeUserGroupId, boardId } = req.body;
+    const { name, description, visibility, projectId, assigneeUserGroupId, boardId } = input.body;
     if (!name || !projectId) {
-      res.status(400).json({ error: 'name and projectId are required' });
-      return;
+      throw new ContractError(400, { error: 'name and projectId are required' });
     }
 
     const authUrl = await createGoogleChannelConnectAuthUrl({
@@ -398,34 +396,33 @@ router.post('/connect/init', authMiddleware.authenticate, async (req: Request, r
       projectId,
       assigneeUserGroupId,
       boardId,
-      userId: req.user!.id,
-      workspaceId: req.user!.workspaceId,
+      userId: input.user!.id,
+      workspaceId: input.user!.workspaceId,
       platform,
-    }, req);
+    }, input);
 
     logger.info(`${TAG} Prepared Google OAuth URL for email channel creation`);
-    res.json({ authUrl });
+    return { authUrl };
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     logger.error(`${TAG} Error initiating Google connect:`, error);
     if (error instanceof GoogleAuthRouteError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+      throw new ContractError(error.status, { error: error.message });
     }
-    res.status(400).json({ error: error?.message || 'google_connect_failed' });
+    throw new ContractError(400, { error: 'google_connect_failed' });
   }
 });
 
 // GET /api/integrations/google/connect
 // Initiates Google OAuth flow for email channel creation (mirrors Microsoft /connect)
-router.get('/connect', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
+export const connect = controller(api.integrations.google.connect, async (input) => {
   const platform: ProviderPlatform =
-    req.query.platform === 'electron' ? 'electron' : 'web';
+    input.query.platform === 'electron' ? 'electron' : 'web';
   try {
-    const { name, description, visibility, projectId, assigneeUserGroupId, boardId } = req.query;
+    const { name, description, visibility, projectId, assigneeUserGroupId, boardId } = input.query;
 
     if (!name || !projectId) {
-      res.status(400).json({ error: 'name and projectId are required' });
-      return;
+      throw new ContractError(400, { error: 'name and projectId are required' });
     }
 
     const authUrl = await createGoogleChannelConnectAuthUrl({
@@ -435,46 +432,44 @@ router.get('/connect', authMiddleware.authenticate, async (req: Request, res: Re
       projectId: projectId as string,
       assigneeUserGroupId: assigneeUserGroupId as string | undefined,
       boardId: boardId as string | undefined,
-      userId: req.user!.id,
-      workspaceId: req.user!.workspaceId,
+      userId: input.user!.id,
+      workspaceId: input.user!.workspaceId,
       platform,
-    }, req);
+    }, input);
 
     logger.info(`${TAG} Redirecting to Google OAuth for email channel creation`);
-    res.redirect(authUrl);
+    return redirect(authUrl);
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     logger.error(`${TAG} Error initiating Google connect:`, error);
     if (error instanceof GoogleAuthRouteError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+      throw new ContractError(error.status, { error: error.message });
     }
-    redirectError(
-      res,
-      getFrontendUrl(req),
+    return redirectError(getFrontendUrl(input),
       'google_connect_failed',
       platform,
-      req.user!.workspaceId,
+      input.user!.workspaceId,
     );
   }
 });
 
-router.post('/connect/workspace/init', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
-  const platform: ProviderPlatform = req.body.platform === 'electron' ? 'electron' : 'web';
+export const connectWorkspaceInit = controller(api.integrations.google.connectWorkspaceInit, async (input) => {
+  const platform: ProviderPlatform = input.body.platform === 'electron' ? 'electron' : 'web';
   try {
     const authUrl = await createGoogleWorkspaceConnectAuthUrl(
-      req.user!.workspaceId,
-      req.user!.role as WorkspaceRole,
+      input.user!.workspaceId,
+      input.user!.role as WorkspaceRole,
       platform,
-      req,
+      input,
     );
-    res.json({ authUrl });
+    return { authUrl };
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     logger.error(`${TAG} Error initiating workspace Google connect:`, error);
     if (error instanceof GoogleAuthRouteError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+      throw new ContractError(error.status, { error: error.message });
     }
-    res.status(400).json({ error: error?.message || 'workspace_google_connect_failed' });
+    throw new ContractError(400, { error: 'workspace_google_connect_failed' });
   }
 });
 
@@ -483,185 +478,169 @@ router.post('/connect/workspace/init', authMiddleware.authenticate, async (req: 
 // DL desks ride on. No channel/preference is created — only an ExternalSource scoped
 // to the workspace (channelId: null, workspaceId set). Only one shared mailbox per
 // workspace is permitted (enforced by ExternalSource.workspaceId @unique).
-router.get('/connect/workspace', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
+export const connectWorkspace = controller(api.integrations.google.connectWorkspace, async (input) => {
   const platform: ProviderPlatform =
-    req.query.platform === 'electron' ? 'electron' : 'web';
+    input.query.platform === 'electron' ? 'electron' : 'web';
   try {
-    const workspaceId = req.user!.workspaceId;
+    const workspaceId = input.user!.workspaceId;
     const authUrl = await createGoogleWorkspaceConnectAuthUrl(
       workspaceId,
-      req.user!.role as WorkspaceRole,
+      input.user!.role as WorkspaceRole,
       platform,
-      req,
+      input,
     );
 
     logger.info(`${TAG} Redirecting to Google OAuth for workspace shared mailbox`, { workspaceId });
-    res.redirect(authUrl);
+    return redirect(authUrl);
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     logger.error(`${TAG} Error initiating workspace Google connect:`, error);
     if (error instanceof GoogleAuthRouteError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+      throw new ContractError(error.status, { error: error.message });
     }
-    redirectError(
-      res,
-      getFrontendUrl(req),
+    return redirectError(getFrontendUrl(input),
       'workspace_google_connect_failed',
       platform,
-      req.user!.workspaceId,
+      input.user!.workspaceId,
     );
   }
 });
 
-router.post('/connect/channel-email-workspace/init', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
-  const platform: ProviderPlatform = req.body.platform === 'electron' ? 'electron' : 'web';
-  const returnPath = sanitizeReturnPath(req.body.returnPath);
+export const connectChannelEmailWorkspaceInit = controller(api.integrations.google.connectChannelEmailWorkspaceInit, async (input) => {
+  const platform: ProviderPlatform = input.body.platform === 'electron' ? 'electron' : 'web';
+  const returnPath = sanitizeReturnPath(input.body.returnPath);
   try {
     const authUrl = await createGoogleChannelEmailWorkspaceAuthUrl(
-      req.user!.workspaceId,
-      req.user!.role as WorkspaceRole,
+      input.user!.workspaceId,
+      input.user!.role as WorkspaceRole,
       returnPath,
       platform,
-      req,
+      input,
     );
-    res.json({ authUrl });
+    return { authUrl };
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     logger.error(`${TAG} Error initiating channel-email workspace Google connect:`, error);
     if (error instanceof GoogleAuthRouteError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+      throw new ContractError(error.status, { error: error.message });
     }
-    res.status(400).json({ error: error?.message || 'channel_email_google_connect_failed' });
+    throw new ContractError(400, { error: 'channel_email_google_connect_failed' });
   }
 });
 
-router.get('/connect/channel-email-workspace', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
+export const connectChannelEmailWorkspace = controller(api.integrations.google.connectChannelEmailWorkspace, async (input) => {
   const platform: ProviderPlatform =
-    req.query.platform === 'electron' ? 'electron' : 'web';
-  const returnPath = sanitizeReturnPath(req.query.returnPath);
+    input.query.platform === 'electron' ? 'electron' : 'web';
+  const returnPath = sanitizeReturnPath(input.query.returnPath);
   try {
-    const workspaceId = req.user!.workspaceId;
+    const workspaceId = input.user!.workspaceId;
     const authUrl = await createGoogleChannelEmailWorkspaceAuthUrl(
       workspaceId,
-      req.user!.role as WorkspaceRole,
+      input.user!.role as WorkspaceRole,
       returnPath,
       platform,
-      req,
+      input,
     );
 
     logger.info(`${TAG} Redirecting to Google OAuth for channel-email workspace mailbox`, {
       workspaceId,
     });
-    res.redirect(authUrl);
+    return redirect(authUrl);
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     logger.error(`${TAG} Error initiating channel-email workspace Google connect:`, error);
     if (error instanceof GoogleAuthRouteError) {
-      res.status(error.status).json({ error: error.message });
-      return;
+      throw new ContractError(error.status, { error: error.message });
     }
     const params = new URLSearchParams({
-      emailError: error?.message || 'channel_email_google_connect_failed',
+      emailError: 'channel_email_google_connect_failed',
     });
-    res.redirect(
-      buildPostOAuthRedirect(
-        getFrontendUrl(req),
+    return redirect(buildPostOAuthRedirect(
+        getFrontendUrl(input),
         buildReturnPathOrSupportPath(
           returnPath,
-          req.user!.workspaceId,
+          input.user!.workspaceId,
           undefined,
           params,
         ),
         platform,
-      ),
-    );
+      ));
   }
 });
 
-router.post(
-  '/connect/recording-email/init',
-  authMiddleware.authenticate,
-  async (req: Request, res: Response): Promise<void> => {
-    const returnPath = sanitizeReturnPath(req.body.returnPath);
-    const platform: ProviderPlatform = req.body.platform === 'electron' ? 'electron' : 'web';
+export const connectRecordingEmailInit = controller(api.integrations.google.connectRecordingEmailInit, async (input) => {
+    const returnPath = sanitizeReturnPath(input.body.returnPath);
+    const platform: ProviderPlatform = input.body.platform === 'electron' ? 'electron' : 'web';
     if (!returnPath) {
-      res.status(400).json({ error: 'A valid return path is required' });
-      return;
+      throw new ContractError(400, { error: 'A valid return path is required' });
     }
 
     try {
       const authUrl = await createGoogleRecordingEmailAuthUrl(
-        req.user!.id,
-        req.user!.workspaceId,
+        input.user!.id,
+        input.user!.workspaceId,
         returnPath,
         platform,
-        req,
+        input,
       );
-      res.json({ authUrl });
+      return { authUrl };
     } catch (error: unknown) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${TAG} Error initiating recording email Google connect`, error);
       if (error instanceof GoogleAuthRouteError) {
-        res.status(error.status).json({ error: error.message });
-        return;
+        throw new ContractError(error.status, { error: error.message });
       }
-      res.status(400).json({ error: 'Unable to start Google email connection' });
+      throw new ContractError(400, { error: 'Unable to start Google email connection' });
     }
-  },
-);
+  });
 
-router.post(
-  '/connect/recording-doc/init',
-  authMiddleware.authenticate,
-  async (req: Request, res: Response): Promise<void> => {
-    const returnPath = sanitizeReturnPath(req.body.returnPath);
-    const platform: ProviderPlatform = req.body.platform === 'electron' ? 'electron' : 'web';
+export const connectRecordingDocInit = controller(api.integrations.google.connectRecordingDocInit, async (input) => {
+    const returnPath = sanitizeReturnPath(input.body.returnPath);
+    const platform: ProviderPlatform = input.body.platform === 'electron' ? 'electron' : 'web';
     if (!returnPath) {
-      res.status(400).json({ error: 'A valid return path is required' });
-      return;
+      throw new ContractError(400, { error: 'A valid return path is required' });
     }
     try {
       const authUrl = await createGoogleRecordingDocAuthUrl(
-        req.user!.id,
-        req.user!.workspaceId,
+        input.user!.id,
+        input.user!.workspaceId,
         returnPath,
         platform,
-        req,
+        input,
       );
-      res.json({ authUrl });
+      return { authUrl };
     } catch (error: unknown) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${TAG} Error initiating recording Google Docs connect`, error);
-      res.status(error instanceof GoogleAuthRouteError ? error.status : 400).json({
+      throw new ContractError(error instanceof GoogleAuthRouteError ? error.status : 400, {
         error: error instanceof GoogleAuthRouteError ? error.message : 'Unable to start Google Docs connection',
       });
     }
-  },
-);
+  });
 
 // Legacy /auth/start flow removed.
 // The frontend now uses the authenticated /connect/* entry points, which
 // validate workspace ownership before generating OAuth URLs.
 
 // GET /api/integrations/google/auth/callback
-router.get('/auth/callback', async (req: Request, res: Response): Promise<void> => {
-  const frontendUrl = getFrontendUrl(req);
-  const { code, state, error } = req.query;
+export const authCallback = controller(api.integrations.google.authCallback, async (input) => {
+  const frontendUrl = getFrontendUrl(input);
+  const { code, state, error } = input.query;
   const stateData = state ? await getOAuthState(state as string) : null;
   const platform = stateData?.platform;
   const channelHint = stateData?.channelId;
   const stateWorkspaceId =
     stateData?.workspaceId ?? stateData?.channelData?.workspaceId;
-  const redirectCallbackError = (message: string): void => {
+  const redirectCallbackError = (message: string) => {
     if (stateData?.mode === 'recording-email' || stateData?.mode === 'recording-doc') {
-      redirectRecordingEmailOAuthResult(
-        res,
-        frontendUrl,
+      return redirectRecordingEmailOAuthResult(frontendUrl,
         stateData,
         new URLSearchParams({
           [recordingOAuthQueryParam(stateData.mode, 'error')]: message,
         }),
       );
-      return;
     }
-    redirectError(res, frontendUrl, message, platform, stateWorkspaceId, channelHint);
+    return redirectError(frontendUrl, message, platform, stateWorkspaceId, channelHint);
   };
 
   try {
@@ -670,24 +649,21 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
     if (error) {
       logger.error(`${TAG} OAuth error:`, error);
       if (state) await deleteOAuthState(state as string);
-      redirectCallbackError(String(error));
-      return;
+      return redirectCallbackError(String(error));
     }
 
     if (!code || !state) {
-      redirectCallbackError('missing_code_or_state');
-      return;
+      return redirectCallbackError('missing_code_or_state');
     }
     if (!stateData) {
-      redirectError(res, frontendUrl, 'expired_state', platform);
-      return;
+      return redirectError(frontendUrl, 'expired_state', platform);
     }
 
     await deleteOAuthState(state as string);
 
     // Exchange code for tokens
     logger.info(`${TAG} Exchanging code for tokens`);
-    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(req));
+    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input));
     const { tokens } = await oauth2Client.getToken(code as string);
 
     if (!tokens.access_token || !tokens.refresh_token) {
@@ -708,27 +684,21 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
       const payload = ticket.getPayload();
       const emailAddress = payload?.email?.trim().toLowerCase();
       if (!emailAddress || payload?.email_verified !== true) {
-        redirectRecordingEmailOAuthResult(
-          res,
-          frontendUrl,
+        return redirectRecordingEmailOAuthResult(frontendUrl,
           stateData,
           new URLSearchParams({
             [recordingOAuthQueryParam(stateData.mode, 'error')]: 'Google did not verify this email address',
           }),
         );
-        return;
       }
       if (emailAddress !== stateData.expectedEmail) {
-        redirectRecordingEmailOAuthResult(
-          res,
-          frontendUrl,
+        return redirectRecordingEmailOAuthResult(frontendUrl,
           stateData,
           new URLSearchParams({
             [recordingOAuthQueryParam(stateData.mode, 'error')]:
               `Connect ${stateData.expectedEmail} to ${isRecordingDoc ? 'export recordings' : 'send recording recaps'}`,
           }),
         );
-        return;
       }
 
       const currentUser = await db.user.findFirst({
@@ -787,15 +757,12 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         userId: stateData.userId,
         sourceName,
       });
-      redirectRecordingEmailOAuthResult(
-        res,
-        frontendUrl,
+      return redirectRecordingEmailOAuthResult(frontendUrl,
         stateData,
         new URLSearchParams({
           [recordingOAuthQueryParam(stateData.mode, 'connected')]: 'true',
         }),
       );
-      return;
     }
 
     // Fetch Gmail profile
@@ -831,14 +798,11 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         const message = `Google account ${emailAddress} is already connected to channel "${channelName}"`;
         logger.warn(`${TAG} ${message}`, { sourceName, existingChannelId: existingSource.channelId });
         const params = new URLSearchParams({ emailError: message });
-        res.redirect(
-          buildPostOAuthRedirect(
+        return redirect(buildPostOAuthRedirect(
             frontendUrl,
             buildSupportPath(stateWorkspaceId, existingSource.channelId ?? undefined, params),
             stateData.platform,
-          ),
-        );
-        return;
+          ));
       }
     }
 
@@ -849,14 +813,11 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         const params = new URLSearchParams({
           emailError: `This desk is bound to ${expected}. Please sign in with that account.`,
         });
-        res.redirect(
-          buildPostOAuthRedirect(
+        return redirect(buildPostOAuthRedirect(
             frontendUrl,
             buildSupportPath(stateWorkspaceId, stateData.channelId, params),
             stateData.platform,
-          ),
-        );
-        return;
+          ));
       }
 
       const sourceRow =
@@ -872,14 +833,11 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         }));
       if (!sourceRow) {
         const params = new URLSearchParams({ emailError: 'no_source_to_reconnect' });
-        res.redirect(
-          buildPostOAuthRedirect(
+        return redirect(buildPostOAuthRedirect(
             frontendUrl,
             buildSupportPath(stateWorkspaceId, stateData.channelId, params),
             stateData.platform,
-          ),
-        );
-        return;
+          ));
       }
 
       const reEncrypted = await GoogleService.prepareExternalSourceNetwork({
@@ -907,14 +865,11 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         emailReconnected: 'true',
         provider: 'google',
       });
-      res.redirect(
-        buildPostOAuthRedirect(
+      return redirect(buildPostOAuthRedirect(
           frontendUrl,
           buildSupportPath(stateWorkspaceId, stateData.channelId, params),
           stateData.platform,
-        ),
-      );
-      return;
+        ));
     }
 
     // Workspace-level shared mailbox flow: no channel/preference, just one
@@ -926,14 +881,12 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
       // Pub/Sub subscription if a write would fail anyway.
       const existingForWorkspace = await db.externalSource.findFirst({ where: { workspaceId, ...WORKSPACE_LEVEL, sourceType: ExternalSourcePlatform.GOOGLE } });
       if (existingForWorkspace?.isActive) {
-        redirectError(res, frontendUrl, 'workspace_mailbox_already_exists', stateData.platform, workspaceId);
-        return;
+        return redirectError(frontendUrl, 'workspace_mailbox_already_exists', stateData.platform, workspaceId);
       }
       // `existingSource` (by sourceName) was loaded above as part of the cross-channel
       // dedup. Only reject if this Gmail is active on a *different* workspace.
       if (existingSource?.isActive && existingSource.workspaceId !== workspaceId) {
-        redirectError(res, frontendUrl, 'gmail_already_connected', stateData.platform, workspaceId);
-        return;
+        return redirectError(frontendUrl, 'gmail_already_connected', stateData.platform, workspaceId);
       }
 
       const network = await GoogleService.prepareExternalSourceNetwork({
@@ -978,10 +931,10 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
             },
           });
         } catch (e: any) {
+          if (e instanceof ContractError) throw e;
           // Race-condition safety net for the pre-checks above.
           if (e?.code === 'P2002') {
-            redirectError(res, frontendUrl, 'workspace_mailbox_already_exists', stateData.platform, workspaceId);
-            return;
+            return redirectError(frontendUrl, 'workspace_mailbox_already_exists', stateData.platform, workspaceId);
           }
           throw e;
         }
@@ -999,14 +952,11 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         provider: 'google',
         email: emailAddress,
       });
-      res.redirect(
-        buildPostOAuthRedirect(
+      return redirect(buildPostOAuthRedirect(
           frontendUrl,
           buildSupportPath(workspaceId, undefined, params),
           stateData.platform,
-        ),
-      );
-      return;
+        ));
     }
 
     if (stateData.mode === 'dl-member-sync' && stateData.channelId && stateData.dlEmail) {
@@ -1020,8 +970,7 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
           hasStartDate: !!stateData.startDate,
           hasEndDate: !!stateData.endDate,
         });
-        redirectError(res, frontendUrl, 'dl_sync_invalid_state', stateData.platform, stateData.workspaceId, stateData.channelId);
-        return;
+        return redirectError(frontendUrl, 'dl_sync_invalid_state', stateData.platform, stateData.workspaceId, stateData.channelId);
       }
 
       const credentials = {
@@ -1075,14 +1024,11 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         dlMemberSyncStarted: 'true',
         provider: 'google',
       });
-      res.redirect(
-        buildPostOAuthRedirect(
+      return redirect(buildPostOAuthRedirect(
           frontendUrl,
           buildSupportPath(stateData.workspaceId, stateData.channelId, syncParams),
           stateData.platform,
-        ),
-      );
-      return;
+        ));
     }
 
     if (stateData.mode === 'channel-email-workspace' && stateData.workspaceId) {
@@ -1099,8 +1045,7 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         const params = new URLSearchParams({
           emailError: 'channel_email_mailbox_already_connected_elsewhere',
         });
-        res.redirect(
-          buildPostOAuthRedirect(
+        return redirect(buildPostOAuthRedirect(
             frontendUrl,
             buildReturnPathOrSupportPath(
               stateData.returnPath,
@@ -1109,9 +1054,7 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
               params,
             ),
             stateData.platform,
-          ),
-        );
-        return;
+          ));
       }
 
       const network = await GoogleService.prepareExternalSourceNetwork({
@@ -1133,8 +1076,7 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         const params = new URLSearchParams({
           emailError: 'channel_email_mailbox_already_exists',
         });
-        res.redirect(
-          buildPostOAuthRedirect(
+        return redirect(buildPostOAuthRedirect(
             frontendUrl,
             buildReturnPathOrSupportPath(
               stateData.returnPath,
@@ -1143,9 +1085,7 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
               params,
             ),
             stateData.platform,
-          ),
-        );
-        return;
+          ));
       }
 
       if (existingSource) {
@@ -1188,24 +1128,18 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
         provider: 'google',
       });
       if (stateData.returnPath) {
-        res.redirect(
-          buildPostOAuthRedirect(
+        return redirect(buildPostOAuthRedirect(
             frontendUrl,
             appendQueryToReturnPath(stateData.returnPath, params),
             stateData.platform,
-          ),
-        );
-        return;
+          ));
       }
 
-      res.redirect(
-        buildPostOAuthRedirect(
+      return redirect(buildPostOAuthRedirect(
           frontendUrl,
           buildSupportPath(workspaceId, undefined, params),
           stateData.platform,
-        ),
-      );
-      return;
+        ));
     }
 
     // Resolve or create the channel. Reuses the `sourceName` computed above.
@@ -1223,21 +1157,21 @@ router.get('/auth/callback', async (req: Request, res: Response): Promise<void> 
 
       logger.info(`${TAG} Gmail integration setup complete`, { sourceName: network.sourceName });
       const params = new URLSearchParams({ emailConnected: 'true', provider: 'google' });
-      res.redirect(
-        buildPostOAuthRedirect(
+      return redirect(buildPostOAuthRedirect(
           frontendUrl,
           buildSupportPath(cd.workspaceId, txResult.channelId, params),
           stateData.platform,
-        ),
-      );
+        ));
     } else {
       throw new Error('No channel info in OAuth state');
     }
   } catch (error: any) {
+    if (error instanceof ContractError) throw error;
     const message = error?.message || 'Unknown error';
     const stack = error?.stack || '';
     logger.error(`${TAG} Error in OAuth callback: ${message}`, { stack });
-    redirectCallbackError(message);
+    // The reason is logged above; the app only gets a code to show.
+    return redirectCallbackError('google_auth_callback_failed');
   }
 });
 

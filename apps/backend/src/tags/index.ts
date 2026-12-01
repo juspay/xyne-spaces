@@ -1,6 +1,5 @@
 export { tagGenerationPipeline, TagGenerationPipeline, invalidateTagConfigCache } from './pipeline';
 export { tagService, TagService } from './service';
-export { tagRoutes } from './routes';
 export {
   CategoryConfigSchema,
   ConfirmTagBodySchema,

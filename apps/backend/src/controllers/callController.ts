@@ -1792,7 +1792,7 @@ export class CallController {
   };
 
   /**
-   * PATCH /api/calls/recordings/:callId
+   * POST /api/calls/recordings/:callId/update
    * Update recording title
    */
   updateRecordingTitle = async (req: Request, res: Response): Promise<void> => {
@@ -3290,7 +3290,7 @@ export class CallController {
   };
 
   /**
-   * PATCH /api/calls/:callId/recordings/:recordingId
+   * POST /api/calls/:callId/recordings/:recordingId/update
    * Rename a recording. Starter-only. Body: { name }.
    */
   renameCallRecording = async (req: Request, res: Response): Promise<void> => {
@@ -3336,7 +3336,7 @@ export class CallController {
   };
 
   /**
-   * DELETE /api/calls/:callId/recordings/:recordingId
+   * POST /api/calls/:callId/recordings/:recordingId/delete
    * Soft-delete a recording (status → DELETED, file + attachment + thread message
    * removed, row kept for audit). Starter-only.
    */
@@ -3412,7 +3412,7 @@ export class CallController {
   };
 
   /**
-   * DELETE /api/calls/recordings/:callId
+   * POST /api/calls/recordings/:callId/delete
    * Delete HEADLESS recording + update messages with placeholder
    */
   deleteRecording = async (req: Request, res: Response): Promise<void> => {

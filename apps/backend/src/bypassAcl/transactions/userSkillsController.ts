@@ -1,5 +1,5 @@
 import { transaction } from '../base';
-import { MAX_SKILLS_PER_USER } from '@/controllers/userSkillsController';
+import { MAX_SKILLS_PER_USER } from '@/api/user-skills/user-skills.controller';
 import { db } from '@/database/client';
 
 

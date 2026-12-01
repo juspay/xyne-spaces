@@ -85,8 +85,8 @@ class RecordingService {
    */
   async updateRecordingTitle(callId: string, title: string): Promise<void> {
     const token = await getAuthToken();
-    await apiRequest<{ success: boolean }>(`/calls/recordings/${encodeURIComponent(callId)}`, {
-      method: 'PATCH',
+    await apiRequest<{ success: boolean }>(`/calls/recordings/${encodeURIComponent(callId)}/update`, {
+      method: 'POST',
       body: { title },
       ...(token ? { token } : {}),
     });
@@ -97,8 +97,8 @@ class RecordingService {
    */
   async deleteRecording(callId: string): Promise<void> {
     const token = await getAuthToken();
-    await apiRequest<{ success: boolean }>(`/calls/recordings/${encodeURIComponent(callId)}`, {
-      method: 'DELETE',
+    await apiRequest<{ success: boolean }>(`/calls/recordings/${encodeURIComponent(callId)}/delete`, {
+      method: 'POST',
       ...(token ? { token } : {}),
     });
   }

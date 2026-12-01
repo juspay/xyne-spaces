@@ -38,6 +38,17 @@ import { acquireLeadership, releaseLock } from '@/utils/distributedLock';
 import type { XAppCredentials, XCredentials } from '../../adapters/social-media/x/types';
 import { authorizeSocialMediaManager } from './access';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from './deskSetup';
+import { ContractError } from '@/framework/api';
+
+/**
+ * The social-media access and desk-setup helpers throw their refusal (they serve the typed routes
+ * too). These Express routes answer it as the helpers used to: same status, same body.
+ */
+function answeredRefusal(res: Response, error: unknown): boolean {
+  if (!(error instanceof ContractError)) return false;
+  res.status(error.status).json(error.body);
+  return true;
+}
 
 const TAG = '[XRoutes]';
 const router = express.Router();
@@ -136,7 +147,12 @@ router.post('/x/oauth/start', authMiddleware.authenticate, async (req: Request, 
     }
     const input = parsed.data;
     const workspaceId = req.user!.workspaceId!;
-    if (!(await validateOAuthDeskSetup(input, workspaceId, res))) return;
+    try {
+      await validateOAuthDeskSetup(input, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
     if (!(await validateKeysOrRespond(input.app, res))) return;
 
     await startAuthorization(req, res, input.app, {
@@ -162,9 +178,19 @@ router.post('/:channelId/x/add-account', authMiddleware.authenticate, async (req
   try {
     const { channelId } = req.params;
     const workspaceId = req.user!.workspaceId!;
-    const platform = parseOAuthPlatform(req, res);
-    if (!platform) return;
-    if (!(await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId, res))) return;
+    let platform: 'web' | 'electron';
+    try {
+      platform = parseOAuthPlatform(req.body);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
+    try {
+      await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
     const body = appBodySchema.safeParse(req.body);
     if (!body.success) {
       res.status(400).json({ error: 'Invalid X app keys' });
@@ -208,9 +234,19 @@ router.post('/:channelId/x/:sourceId/reconnect', authMiddleware.authenticate, as
   try {
     const { channelId, sourceId } = req.params;
     const workspaceId = req.user!.workspaceId!;
-    const platform = parseOAuthPlatform(req, res);
-    if (!platform) return;
-    if (!(await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId, res))) return;
+    let platform: 'web' | 'electron';
+    try {
+      platform = parseOAuthPlatform(req.body);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
+    try {
+      await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
     const body = appBodySchema.safeParse(req.body);
     if (!body.success) {
       res.status(400).json({ error: 'Invalid X app keys' });
@@ -413,7 +449,12 @@ router.post('/:channelId/x/:sourceId/disconnect', authMiddleware.authenticate, a
   try {
     const { channelId, sourceId } = req.params;
     const workspaceId = req.user!.workspaceId!;
-    if (!(await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId, res))) return;
+    try {
+      await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
 
     const source = await db.externalSource.findFirst({
       where: { id: sourceId, channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
@@ -451,7 +492,12 @@ router.get('/:channelId/x/accounts', authMiddleware.authenticate, async (req: Re
   try {
     const { channelId } = req.params;
     const workspaceId = req.user!.workspaceId!;
-    if (!(await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId, res))) return;
+    try {
+      await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
     const sources = await db.externalSource.findMany({
       where: { channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
       select: { id: true, isActive: true, credentials: true, lastSyncCursor: true },
@@ -496,7 +542,12 @@ router.post('/:channelId/x/:sourceId/xchat', authMiddleware.authenticate, async 
     res.status(400).json({ error: 'XChat passcode is required' });
     return;
   }
-  if (!(await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId, res))) return;
+  try {
+    await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+  } catch (error) {
+    if (answeredRefusal(res, error)) return;
+    throw error;
+  }
   const source = await loadActiveXSource(channelId, sourceId, workspaceId, res);
   if (!source) return;
 
@@ -539,7 +590,12 @@ router.delete('/:channelId/x/:sourceId/xchat', authMiddleware.authenticate, asyn
   try {
     const { channelId, sourceId } = req.params;
     const workspaceId = req.user!.workspaceId!;
-    if (!(await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId, res))) return;
+    try {
+      await authorizeSocialMediaManager(channelId, req.user!.id, workspaceId);
+    } catch (error) {
+      if (answeredRefusal(res, error)) return;
+      throw error;
+    }
     const source = await loadActiveXSource(channelId, sourceId, workspaceId, res);
     if (!source) return;
     // undefined is dropped by JSON; fresh read under the lock keeps any just-rotated tokens.
