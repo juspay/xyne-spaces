@@ -55,7 +55,7 @@ const envSchema = Joi.object({
   DIGITAL_TWIN_APP_EMAIL: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_ID: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_SECRET: Joi.string().allow('').default(''),
-  // Email sender configuration (Google OAuth2 via nodemailer)
+  // System email sender (Gmail API). Refresh token needs only the gmail.send scope.
   GOOGLE_REFRESH_TOKEN: Joi.string().allow('').default(''),
   // Alternative Google OAuth app (isNy flow)
   GOOGLE_CLIENT_ID_NEW: Joi.string().allow('').default(''),
@@ -63,9 +63,7 @@ const envSchema = Joi.object({
   GOOGLE_REFRESH_TOKEN_NEW: Joi.string().allow('').default(''),
   EMAIL_FROM: Joi.string().allow('').default(''),
   EMAIL_FROM_NAME: Joi.string().allow('').default('Xyne Spaces'),
-  // Optional HTTP CONNECT proxy for the SMTP connection (e.g. http://proxy.internal:3128).
-  // nodemailer opens raw sockets and ignores HTTPS_PROXY, so it needs this set explicitly.
-  // Empty = connect to smtp.gmail.com directly (default).
+  // Optional HTTP proxy for system email (e.g. http://proxy.internal:3128). Empty = direct.
   EMAIL_PROXY_URL: Joi.string().uri({ scheme: ['http'] }).allow('').default(''),
   JWT_SECRET: Joi.string().allow('').default(''),
   JWT_EXPIRATION_SECONDS: Joi.number().default(900), // 15 minutes; clients renew via /auth/refresh-session
