@@ -23,7 +23,7 @@ import {
   auth as apiAuth } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
 import { workspaceScopedRoute } from '@/database/tenant/context';
-import { encryptedRoute } from '@/middleware/encryptedRoute';
+import { encryptedResponse, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { encryptResponseBodyMiddleware } from '@/middleware/decryptionMiddleware';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
@@ -286,12 +286,18 @@ export type ControllerOptions<C, A extends AccessChecks> = {
    * stays the actor (database/tenant/context.ts workspaceScopedRoute).
    */
   workspaceScoped?: boolean;
+  /**
+   * A route that only reads: the controller answers storage ciphertext as it is, and the encryption
+   * service re-encrypts it for the caller (middleware/encryptedRoute.ts encryptedResponse).
+   */
+  encryptedResponse?: boolean;
   invalidRequest?: () => ContractError;
 } & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
 type RouteImpl = {
   auth: RouteAuth;
+  encryptedResponse?: boolean;
   workspaceScoped?: boolean;
   upload?: RequestHandler;
   checks?: AccessChecks;
@@ -677,7 +683,8 @@ function isAppsAddress(path: string): boolean {
  * The handlers of one typed route, in this order and no other:
  * gate check → Xyne Apps proxy check (/apps addresses) → body parsing → response encryption
  * (encryptResponseBodyMiddleware) → login → upload parsing → validation → access checks →
- * encryption pipeline (when the contract has encrypted fields) → handler → response,
+ * encryption pipeline (when the contract has encrypted fields) or its response half
+ * (`encryptedResponse`) → handler → response,
  * and the error answer for anything a step passes on.
  */
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): MountedRoute<C> {
@@ -698,6 +705,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
     ...encryptionSteps(contract, encryption, auth),
+    ...(impl.encryptedResponse ? encryptedResponse : []),
     respond(contract, impl),
     // Last: an error any step passes on (anything not a ContractError) is answered here, in the
     // route itself, so a typed request never reaches anything app.ts adds.
@@ -902,6 +910,7 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
     workspaceScoped: merged.workspaceScoped,
     upload: options.upload,
     encryption: options.encryption,
+    encryptedResponse: options.encryptedResponse,
     checks: merged.checks,
     invalidRequest: merged.invalidRequest,
     run: ctrl.fn as RouteImpl['run'] };

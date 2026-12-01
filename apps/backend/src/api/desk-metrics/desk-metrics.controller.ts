@@ -8,7 +8,7 @@ import { deskMetricsController } from '@/controllers/deskMetricsController';
  */
 
 /** GET /desk-metrics/aggregate?channelIds=a,b */
-export const aggregateMetrics = controller(api.deskMetrics.aggregate, async (input) => {
+export const aggregateMetrics = controller(api.deskMetrics.aggregate, { encryptedResponse: true }, async (input) => {
   return deskMetricsController.aggregate(input);
 });
 

@@ -20,7 +20,6 @@ import { logger } from '@/utils/logger';
 import { rawQuery } from './base';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
-import { decryptQueryResult } from '@/zero/encryption-interceptor';
 
 /**
  * Text form of a form_entity_values row's non-text scalar column: option/ticket/doc ids as
@@ -820,15 +819,21 @@ export class DeskMetricsRepository {
   ): Promise<DeskMetricsCustomFieldBreakdown[]> {
     if (fields.length === 0) return [];
     const rows = await db.$queryRaw<
-      Array<{ field_name: string; multi_value: boolean; value: string; tickets: number }>
+      Array<{
+        field_name: string;
+        multi_value: boolean;
+        value: string;
+        value_key: string;
+        tickets: number;
+      }>
     >(
       Prisma.sql`
         WITH ${cohortCte},
         ${this.dedupedFieldValuesCte()},
         ${this.expandedFieldValuesCte()}
-        SELECT field_name, multi_value, value, tickets
+        SELECT field_name, multi_value, value, value_key, tickets
         FROM (
-          SELECT field_name, bool_or(multi_value) AS multi_value, MIN(value) AS value,
+          SELECT field_name, bool_or(multi_value) AS multi_value, MIN(value) AS value, value_key,
                  COUNT(DISTINCT ticket_id)::int AS tickets,
                  ROW_NUMBER() OVER (
                    PARTITION BY field_name
@@ -840,23 +845,19 @@ export class DeskMetricsRepository {
           GROUP BY field_name, value_key
         ) ranked
         WHERE rn <= ${MAX_BREAKDOWN_VALUES_PER_FIELD + 1}
-        ORDER BY field_name ASC, tickets DESC, value ASC
+        ORDER BY field_name ASC, rn ASC
       `
     );
 
-    const decryptedRows = await decryptQueryResult(rows, {
-      queryName: 'deskMetrics.customFieldBreakdown',
-    });
-
     const byField = new Map<string, DeskMetricsCustomFieldBreakdown>();
-    for (const r of decryptedRows) {
+    for (const r of rows) {
       const entry: DeskMetricsCustomFieldBreakdown = byField.get(r.field_name) ?? {
         field: r.field_name,
         multiValue: r.multi_value,
         values: [],
       };
       entry.multiValue = entry.multiValue || r.multi_value;
-      entry.values.push({ value: r.value, tickets: r.tickets });
+      entry.values.push({ value: r.value, key: r.value_key, tickets: r.tickets });
       byField.set(r.field_name, entry);
     }
     return [...byField.values()].map(entry =>
@@ -1075,11 +1076,7 @@ export class DeskMetricsRepository {
         ORDER BY c.created_at DESC${limitSql}
       `
     );
-    const customFields = await decryptQueryResult(
-      rows.map((r) => r.custom_fields),
-      { queryName: 'deskMetrics.ticketRows' }
-    );
-    return rows.map((r, index) => {
+    return rows.map((r) => {
       const rawScore = r.csat_value?.score;
       const score = typeof rawScore === 'string' ? Number(rawScore) : rawScore;
       const rtSeconds = r.rt_seconds !== null && r.rt_seconds >= 0 ? r.rt_seconds : null;
@@ -1114,7 +1111,7 @@ export class DeskMetricsRepository {
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: r.csat_value?.rating ?? null,
-        customFields: customFields[index] ?? null,
+        customFields: r.custom_fields ?? null,
         tags: r.ticket_tags ?? null,
       };
     });

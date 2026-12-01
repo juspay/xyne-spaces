@@ -53,6 +53,18 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
   ];
 }
 
+/**
+ * The response half of encryptedRoute, for a route that only reads: the handler returns storage
+ * ciphertext as it is and the encryption service re-encrypts it for the caller.
+ */
+export const encryptedResponse = [
+  function enterForTransitCaller(req: Request, res: Response, next: NextFunction): void {
+    if (!hasTransitCaller(transitCaller(req))) return next();
+    enterDekPassthrough(req, res, next);
+  },
+  transformResponse,
+];
+
 export type EncryptedRouteOptions = {
   /** This route's request shape. */
   contract: RequestContract;
