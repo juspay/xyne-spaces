@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import '../types/express';
+import { api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import {
   getAgentConversationPreview,
@@ -22,6 +24,16 @@ const ERROR_STATUS: Record<ShareErrorCode, number> = {
   AGENT_NOT_INSTALLED: 422,
   SHARING_DISABLED: 403,
 };
+
+/** handleError's answer for a typed route: the refusal to throw (a ContractError passes through). */
+function shareFailure(error: unknown, context: string): ContractError {
+  if (error instanceof ContractError) return error;
+  if (error instanceof ShareAgentConversationError) {
+    return new ContractError(ERROR_STATUS[error.code], { error: error.message, code: error.code });
+  }
+  logger.error(`[shareAgentConversation] ${context} failed`, { error });
+  return new ContractError(500, { error: 'Failed to share agent conversation' });
+}
 
 function handleError(res: Response, error: unknown, context: string): void {
   if (error instanceof ShareAgentConversationError) {
@@ -69,39 +81,38 @@ export class ShareAgentConversationController {
     }
   };
 
-  getPreview = async (req: Request, res: Response): Promise<void> => {
+  /** GET /api/xyne-ai/agent-conversation-preview */
+  getPreview = controller(api.xyneAi.agentConversationPreview, async (input) => {
     try {
-      const userId = req.user!.id;
-      const workspaceId = req.user!.workspaceId;
-      const agentSlug = String(req.query.agentSlug ?? '');
-      const sourceConversationId = String(req.query.sourceConversationId ?? '');
+      const userId = input.user!.id;
+      const workspaceId = input.user!.workspaceId;
+      const agentSlug = String(input.query.agentSlug ?? '');
+      const sourceConversationId = String(input.query.sourceConversationId ?? '');
 
       if (!agentSlug || !sourceConversationId) {
-        res.status(400).json({ error: 'agentSlug and sourceConversationId are required' });
-        return;
+        throw new ContractError(400, { error: 'agentSlug and sourceConversationId are required' });
       }
       if (!workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
-      const preview = await getAgentConversationPreview({
+      return await getAgentConversationPreview({
         agentSlug,
         sourceConversationId,
         userId,
         workspaceId,
       });
-      res.status(200).json(preview);
     } catch (error) {
-      handleError(res, error, 'getPreview');
+      throw shareFailure(error, 'getPreview');
     }
-  };
+  });
 
-  share = async (req: Request, res: Response): Promise<void> => {
+  /** POST /api/channels/:channelId/share-agent-conversation: 201 with the share result. */
+  share = controller(api.channels.shareAgentConversation, async (input, reply) => {
     try {
-      const userId = req.user!.id;
-      const workspaceId = req.user!.workspaceId;
-      const { channelId } = req.params;
+      const userId = input.user!.id;
+      const workspaceId = input.user!.workspaceId;
+      const { channelId } = input.params;
       const {
         agentSlug,
         sourceConversationId,
@@ -109,17 +120,13 @@ export class ShareAgentConversationController {
         reShareConfirmed,
         shareOperationId,
         note,
-      } = req.body ?? {};
+      } = input.body ?? {};
 
       if (!channelId || !agentSlug || !sourceConversationId) {
-        res
-          .status(400)
-          .json({ error: 'channelId, agentSlug and sourceConversationId are required' });
-        return;
+        throw new ContractError(400, { error: 'channelId, agentSlug and sourceConversationId are required' });
       }
       if (!workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
       const result = await shareAgentConversationToChannel({
@@ -133,9 +140,12 @@ export class ShareAgentConversationController {
         shareOperationId: shareOperationId ? String(shareOperationId) : undefined,
         ...(typeof note === 'string' ? { note } : {}),
       });
-      res.status(201).json(result);
+      reply.status(201);
+      return result;
     } catch (error) {
-      handleError(res, error, 'share');
+      throw shareFailure(error, 'share');
     }
-  };
+  });
 }
+
+export const shareAgentConversationController = new ShareAgentConversationController();

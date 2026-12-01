@@ -24,6 +24,7 @@ import {
   AppPermissionType,
   ActivityClassification,
   ActivityClassificationJobType, ChannelType, ChannelRole,
+  api,
   normalizeHistoryScope,
   type AddGroupDmParticipantsRequest,
   type AddGroupDmParticipantsResponse } from '@xyne/shared';
@@ -58,6 +59,7 @@ import { channelsDeskOf } from '@/channelsDesk/desk';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { groupDmParticipantService } from '@/services/groupDmParticipantService';
 import { AppError } from '@/middleware/errorHandler';
+import { ContractError, controller } from '@/framework/api';
 import { sendForwardedMessageTx } from '@/bypassAcl/transactions/channelController';
 import { callConnectionService } from '@/services/telephony/callConnectionService';
 import { CallConfigError } from '@/services/telephony/callProvider';
@@ -2075,12 +2077,12 @@ export class ChannelController {
     }
   };
 
-  getDmHistoryPreview = async (req: Request, res: Response): Promise<void> => {
+  getDmHistoryPreview = controller(api.users.dmHistoryPreview, async (input) => {
     try {
-      const currentUserId = req.user!.id;
-      const { channelId } = req.params;
-      const sinceParam = typeof req.query.since === 'string' ? Number(req.query.since) : NaN;
-      const limitParam = typeof req.query.limit === 'string' ? Number(req.query.limit) : NaN;
+      const currentUserId = input.user!.id;
+      const { channelId } = input.params;
+      const sinceParam = typeof input.query.since === 'string' ? Number(input.query.since) : NaN;
+      const limitParam = typeof input.query.limit === 'string' ? Number(input.query.limit) : NaN;
 
       const since = Number.isFinite(sinceParam) ? new Date(sinceParam) : null;
       const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 50) : 20;
@@ -2091,23 +2093,22 @@ export class ChannelController {
         since,
         limit });
 
-      res.status(200).json({ conversations, total });
+      return { conversations, total };
     } catch (error) {
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({ error: error.message });
-        return;
+        throw new ContractError(error.statusCode, { error: error.message });
       }
       logger.error('Error building DM history preview:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 
-  addGroupDmParticipants = async (req: Request, res: Response): Promise<void> => {
+  addGroupDmParticipants = controller(api.users.addDmParticipants, async (input, reply) => {
     try {
-      const currentUserId = req.user!.id;
-      const workspaceId = req.user!.workspaceId!;
-      const { channelId } = req.params;
-      const body = req.body as AddGroupDmParticipantsRequest;
+      const currentUserId = input.user!.id;
+      const workspaceId = input.user!.workspaceId!;
+      const { channelId } = input.params;
+      const body: AddGroupDmParticipantsRequest = input.body;
 
       const result = await groupDmParticipantService.addParticipants({
         channelId,
@@ -2157,10 +2158,10 @@ export class ChannelController {
 
         const handler = new ChannelParticipantsSideEffectHandler({
           userID: currentUserId,
-          workspaceId: req.user!.workspaceId,
-          role: req.user!.role,
-          orgRole: req.user!.orgRole,
-          memberId: req.user!.memberId });
+          workspaceId: input.user!.workspaceId,
+          role: input.user!.role,
+          orgRole: input.user!.orgRole,
+          memberId: input.user!.memberId });
         // Awaited so "added" lands before the mention the client's prompt delete delivers next.
         await Promise.all(result.addedParticipants.map(participant =>
           handler.onInsert({
@@ -2178,15 +2179,17 @@ export class ChannelController {
         conversationsMoved: result.conversationsMoved,
         message: result.message };
 
-      res.status(result.isExisting ? 200 : 201).json(response);
+      reply.status(result.isExisting ? 200 : 201);
+      return response;
     } catch (error) {
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({ error: error.message });
-        return;
+        throw new ContractError(error.statusCode, { error: error.message });
       }
       logger.error('Error adding GROUP_DM participants:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 }
 
+/** The shared instance the typed routes (api/routes.ts) mount: the DM history preview and add-people routes. */
+export const channelController = new ChannelController();

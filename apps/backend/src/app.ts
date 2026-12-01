@@ -62,7 +62,6 @@ import userRoutes from '@/routes/users';
 import notificationRoutes from '@/routes/notifications';
 import draftRoutes from '@/routes/draftAttachments';
 import callRoutes from '@/routes/calls';
-import callAdminRoutes from '@/routes/callAdmin';
 import calendarSyncRoutes from '@/routes/calendarSync';
 import calendarOAuthRoutes from '@/routes/calendarOAuth';
 import driveOAuthRoutes from '@/routes/driveOAuth';
@@ -71,7 +70,6 @@ import calendarWatchRoutes from '@/routes/calendarWatch';
 import calendarWebhookRoutes from '@/routes/calendarWebhooks';
 import callLobbyRoutes from '@/routes/callLobby';
 import csatRoutes from '@/routes/csat';
-import voiceInputRoutes from '@/routes/voiceInput';
 import ttsRoutes from '@/routes/tts';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import transcriptionAgentRoutes from '@/routes/transcriptionAgent';
@@ -90,7 +88,6 @@ import { scheduledCallNotificationService } from '@/services/scheduledCallNotifi
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import linkPreviewRoutes from '@/routes/linkPreview';
 import projectRoutes from '@/routes/projects';
-import ticketReportRoutes from '@/routes/ticketReports';
 import boardRoutes from '@/routes/boards';
 import boardConfigCopyRoutes from '@/routes/boardConfigCopy';
 import auditLogRoutes from '@/routes/auditLogs';
@@ -225,7 +222,6 @@ import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import internalRoutes from '@/routes/internal';
 import userDeactivationRoutes from '@/routes/userDeactivation';
-import collectionsRoutes from '@/routes/collections';
 import merchantRoutes from '@/routes/merchants';
 import formFieldValuesRoutes from '@/routes/formFieldValues';
 import officeConversionRoutes from '@/routes/officeConversion';
@@ -455,12 +451,6 @@ export class App {
       aclMiddleware.checkAccess,
       ticketRoutes
     );
-    this.app.use(
-      '/api/ticket-reports',
-      authMiddleware.authenticate,
-      aclMiddleware.checkAccess,
-      ticketReportRoutes
-    );
     this.app.use('/api/workflows-v2', authMiddleware.authenticate, workflowsRouter);
     // Disabled (LLM)
     // this.app.use('/api/tools', authMiddleware.authenticate, aclMiddleware.checkAccess, toolRoutes);
@@ -496,7 +486,6 @@ export class App {
     this.app.use('/api/flow', authMiddleware.authenticate, flowRoutes);
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
-    this.app.use('/api/calls/admin', authMiddleware.authenticate, callAdminRoutes);
     // Claw MCP route (user + app auth) — must be before /api/calls
     this.app.use('/api/calls/claw', authenticateUserOrApp, callRoutes);
     this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
@@ -505,7 +494,6 @@ export class App {
     this.app.use('/api/user-contacts', userContactsRoutes); // Per-user contacts import (invite dialog; init is authenticated, callbacks use bound state)
     this.app.use('/api/calendar/sync', authMiddleware.authenticate, calendarSyncRoutes); // Calendar manual sync
     this.app.use('/api/calendar/watch', authMiddleware.authenticate, calendarWatchRoutes); // Calendar watch setup
-    this.app.use('/api/voice-input', authMiddleware.authenticate, voiceInputRoutes); // Low-latency chat voice input
     this.app.use('/api/tts', authMiddleware.authenticate, ttsLimiter, ttsRoutes);
 
     // App routes
@@ -851,7 +839,6 @@ export class App {
     this.app.use('/api/automations', authMiddleware.authenticate, automationRoutes);
 
     // Collections routes
-    this.app.use('/api/collections', authMiddleware.authenticate, collectionsRoutes);
     this.app.use('/api/merchants', authMiddleware.authenticate, merchantRoutes);
     this.app.use('/api/form-field-values', authMiddleware.authenticate, formFieldValuesRoutes);
 

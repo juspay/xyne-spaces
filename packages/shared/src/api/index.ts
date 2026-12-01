@@ -12,6 +12,17 @@ import { subTickets } from './sub-tickets/index.js';
 import { conversationLabels } from './conversation-labels/index.js';
 import { channels } from './channels/index.js';
 import { dailyBrief } from './daily-brief/index.js';
+import { xyneAi } from './xyne-ai/index.js';
+import { users } from './users/index.js';
+import { userManagement } from './user-management/index.js';
+import { collections } from './collections/index.js';
+import { calls } from './calls/index.js';
+import { attachments } from './attachments/index.js';
+import { email } from './email/index.js';
+import { voiceInput } from './voice-input/index.js';
+import { ticketReports } from './ticket-reports/index.js';
+import { bots } from './bots/index.js';
+import { notionMigration } from './notion-migration/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -33,6 +44,17 @@ export const api = route('', {
   conversationLabels,
   channels,
   dailyBrief,
+  xyneAi,
+  users,
+  userManagement,
+  collections,
+  calls,
+  attachments,
+  email,
+  voiceInput,
+  ticketReports,
+  bots,
+  notionMigration,
 });
 
 /**
@@ -88,4 +110,21 @@ export const auth = defineAuth(api, {
   conversationLabels: 'session',
   channels: 'session',
   dailyBrief: 'session',
+  xyneAi: 'session',
+  users: 'session',
+  userManagement: 'session',
+  collections: 'session',
+  calls: 'session',
+  attachments: 'session',
+  email: 'session',
+  voiceInput: 'session',
+  ticketReports: 'session',
+  bots: 'session',
+  notionMigration: {
+    oauthCallback: 'public',
+    tokenImport: 'session',
+    mine: 'session',
+    job: 'session',
+    approve: 'session',
+  },
 });

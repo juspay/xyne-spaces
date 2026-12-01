@@ -1,13 +1,18 @@
 import { Request, Response } from 'express';
 import type { Prisma } from '@prisma/client';
+import type { Readable } from 'node:stream';
 import { UserManagementService } from '../services/userManagementService';
 import { getStorageService } from '../services/storage';
-import { GuestEntity, AccessType, CalendarVisibility, WorkspaceRole, OrgRole } from '@xyne/shared';
+import { GuestEntity, AccessType, CalendarVisibility, WorkspaceRole, OrgRole, api } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { logger } from '../utils/logger';
 import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
 import { DatabaseClient } from '@/database/client';
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
+import { ContractError, controller, file } from '@/framework/api';
+import { routeAcl } from '@/framework/dashboardAccess';
+import { currentRequest } from '@/database/tenant/context';
+import { uploadConfig } from '../middleware/upload';
 import type { UserWithMappings } from '../types/database';
 
 const storageService = getStorageService();
@@ -420,42 +425,41 @@ export class UserManagementController {
   /**
    * Update user status (activate/deactivate)
    */
-  updateUserStatus = async (req: Request, res: Response): Promise<void> => {
+  updateUserStatus = controller(api.userManagement.updateUserStatus, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { id } = req.params;
-      const { status } = req.body;
+      const { id } = input.params;
+      const status = input.body.status as string | undefined;
 
       if (!status || !['ACTIVE', 'INACTIVE'].includes(status)) {
-        res.status(400).json({ error: 'Invalid status. Must be ACTIVE or INACTIVE' });
-        return;
+        throw new ContractError(400, { error: 'Invalid status. Must be ACTIVE or INACTIVE' });
       }
 
       // Ensure the target user belongs to the caller's workspace
       const targetUser = await userManagementService.getUser(id);
-      if (!targetUser || targetUser.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'User not found' });
-        return;
+      if (!targetUser || targetUser.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'User not found' });
       }
 
       const updatedUser = await userManagementService.updateUser(id, { status });
 
-      res.status(200).json({
+      return {
         id: updatedUser.id,
         name: updatedUser.name,
         email: updatedUser.email,
         status: updatedUser.status,
         createdAt: updatedUser.createdAt,
         updatedAt: updatedUser.updatedAt
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error updating user status:', error);
       if (error instanceof Error && error.message.includes('not found')) {
-        res.status(404).json({ error: 'User not found' });
+        throw new ContractError(404, { error: 'User not found' });
       } else {
-        res.status(500).json({ error: 'Internal server error' });
+        throw new ContractError(500, { error: 'Internal server error' });
       }
     }
-  };
+  });
 
   /**
    * Get current user's permissions
@@ -673,222 +677,215 @@ export class UserManagementController {
   /**
    * Update a user group
    */
-  updateGroup = async (req: Request, res: Response): Promise<void> => {
+  updateGroup = controller(api.userManagement.updateGroup, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { id } = req.params;
-      const { name, alias, description } = req.body;
+      const { id } = input.params;
+      const { name, alias, description } = input.body;
 
       if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0)) {
-        res.status(400).json({ error: 'Group name must be a non-empty string' });
-        return;
+        throw new ContractError(400, { error: 'Group name must be a non-empty string' });
       }
 
       if (alias !== undefined && typeof alias !== 'string') {
-        res.status(400).json({ error: 'Alias must be a string' });
-        return;
+        throw new ContractError(400, { error: 'Alias must be a string' });
       }
 
       if (description !== undefined && typeof description !== 'string') {
-        res.status(400).json({ error: 'Description must be a string' });
-        return;
+        throw new ContractError(400, { error: 'Description must be a string' });
       }
 
       // Ensure the target group belongs to the caller's workspace
       const existingGroup = await userManagementService.getUserGroup(id);
-      if (!existingGroup || existingGroup.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
+      if (!existingGroup || existingGroup.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'Group not found' });
       }
 
       const updateData: { name?: string; alias?: string | null; description?: string | null } = {};
-      if (name !== undefined) updateData.name = name.trim();
-      if (alias !== undefined) updateData.alias = alias?.trim() || null;
-      if (description !== undefined) updateData.description = description?.trim() || null;
+      if (name !== undefined) updateData.name = (name as string).trim();
+      if (alias !== undefined) updateData.alias = (alias as string | null)?.trim() || null;
+      if (description !== undefined) updateData.description = (description as string | null)?.trim() || null;
 
       const group = await userManagementService.updateUserGroup(id, updateData);
 
-      res.status(200).json({
+      return {
         id: group.id,
         name: group.name,
         alias: group.alias,
         description: group.description,
         createdAt: group.createdAt,
         updatedAt: group.updatedAt
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error updating group:', error);
       if (error instanceof Error) {
         if (error.message.includes('not found')) {
-          res.status(404).json({ error: 'Group not found' });
+          throw new ContractError(404, { error: 'Group not found' });
         } else if (error.message.includes('unique')) {
-          res.status(400).json({ error: 'Group name already exists' });
+          throw new ContractError(400, { error: 'Group name already exists' });
         } else {
-          res.status(500).json({ error: 'Internal server error' });
+          throw new ContractError(500, { error: 'Internal server error' });
         }
       } else {
-        res.status(500).json({ error: 'Internal server error' });
+        throw new ContractError(500, { error: 'Internal server error' });
       }
     }
-  };
+  });
 
   /**
    * Delete a user group
    */
-  deleteGroup = async (req: Request, res: Response): Promise<void> => {
+  deleteGroup = controller(api.userManagement.deleteGroup, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { id } = req.params;
+      const { id } = input.params;
 
       // Ensure the target group belongs to the caller's workspace
       const existingGroup = await userManagementService.getUserGroup(id);
-      if (!existingGroup || existingGroup.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
+      if (!existingGroup || existingGroup.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'Group not found' });
       }
 
       await userManagementService.deleteUserGroup(id);
 
-      res.status(200).json({ message: 'Group deleted successfully' });
+      return { message: 'Group deleted successfully' };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error deleting group:', error);
       if (error instanceof Error) {
         if (error.message.includes('not found')) {
-          res.status(404).json({ error: 'Group not found' });
+          throw new ContractError(404, { error: 'Group not found' });
         } else if (error.message.includes('Cannot delete')) {
-          res.status(400).json({ error: error.message });
+          throw new ContractError(400, { error: error.message });
         } else {
-          res.status(500).json({ error: 'Internal server error' });
+          throw new ContractError(500, { error: 'Internal server error' });
         }
       } else {
-        res.status(500).json({ error: 'Internal server error' });
+        throw new ContractError(500, { error: 'Internal server error' });
       }
     }
-  };
+  });
 
   /**
    * Deactivate a user group (soft delete)
    */
-  deactivateGroup = async (req: Request, res: Response): Promise<void> => {
+  deactivateGroup = controller(api.userManagement.deactivateGroup, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { id } = req.params;
+      const { id } = input.params;
 
       await userManagementService.deactivateUserGroup(id);
 
-      res.status(200).json({ message: 'Group deactivated successfully' });
+      return { message: 'Group deactivated successfully' };
     } catch (error) {
       logger.error('Error deactivating group:', error);
       if (error instanceof Error) {
         if (error.message.includes('not found')) {
-          res.status(404).json({ error: 'Group not found' });
+          throw new ContractError(404, { error: 'Group not found' });
         } else {
-          res.status(500).json({ error: 'Internal server error' });
+          throw new ContractError(500, { error: 'Internal server error' });
         }
       } else {
-        res.status(500).json({ error: 'Internal server error' });
+        throw new ContractError(500, { error: 'Internal server error' });
       }
     }
-  };
+  });
 
   /**
    * Reactivate a user group
    */
-  reactivateGroup = async (req: Request, res: Response): Promise<void> => {
+  reactivateGroup = controller(api.userManagement.reactivateGroup, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { id } = req.params;
+      const { id } = input.params;
 
       await userManagementService.reactivateUserGroup(id);
 
-      res.status(200).json({ message: 'Group reactivated successfully' });
+      return { message: 'Group reactivated successfully' };
     } catch (error) {
       logger.error('Error reactivating group:', error);
       if (error instanceof Error) {
         if (error.message.includes('not found')) {
-          res.status(404).json({ error: 'Group not found' });
+          throw new ContractError(404, { error: 'Group not found' });
         } else {
-          res.status(500).json({ error: 'Internal server error' });
+          throw new ContractError(500, { error: 'Internal server error' });
         }
       } else {
-        res.status(500).json({ error: 'Internal server error' });
+        throw new ContractError(500, { error: 'Internal server error' });
       }
     }
-  };
+  });
 
   /**
    * Assign user to group
    */
-  assignUserToGroup = async (req: Request, res: Response): Promise<void> => {
+  assignUserToGroup = controller(api.userManagement.assignUserToGroup, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { groupId, userId } = req.params;
+      const { groupId, userId } = input.params;
 
       // Ensure both the target user and group belong to the caller's workspace
       const [targetUser, targetGroup] = await Promise.all([
         userManagementService.getUser(userId),
         userManagementService.getUserGroup(groupId),
       ]);
-      if (!targetUser || targetUser.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'User not found' });
-        return;
+      if (!targetUser || targetUser.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'User not found' });
       }
-      if (!targetGroup || targetGroup.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
+      if (!targetGroup || targetGroup.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'Group not found' });
       }
 
       const result = await userManagementService.assignUserToGroup(userId, groupId);
 
       if (!result.success) {
         if (result.message.includes('not found')) {
-          res.status(404).json({ error: result.message });
+          throw new ContractError(404, { error: result.message });
         } else {
-          res.status(400).json({ error: result.message });
+          throw new ContractError(400, { error: result.message });
         }
-        return;
       }
 
-      res.status(200).json({ message: 'User assigned to group successfully' });
+      return { message: 'User assigned to group successfully' };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error assigning user to group:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 
   /**
    * Remove user from group (assign to default group)
    */
-  removeUserFromGroup = async (req: Request, res: Response): Promise<void> => {
+  removeUserFromGroup = controller(api.userManagement.removeUserFromGroup, { checks: { acl: routeAcl() } }, async (input) => {
     try {
-      const { groupId, userId } = req.params;
+      const { groupId, userId } = input.params;
 
       // Ensure both the target user and group belong to the caller's workspace
       const [targetUser, targetGroup] = await Promise.all([
         userManagementService.getUser(userId),
         userManagementService.getUserGroup(groupId),
       ]);
-      if (!targetUser || targetUser.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'User not found' });
-        return;
+      if (!targetUser || targetUser.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'User not found' });
       }
-      if (!targetGroup || targetGroup.workspaceId !== req.user!.workspaceId) {
-        res.status(404).json({ error: 'Group not found' });
-        return;
+      if (!targetGroup || targetGroup.workspaceId !== input.user!.workspaceId) {
+        throw new ContractError(404, { error: 'Group not found' });
       }
 
       const result = await userManagementService.removeUserFromGroup(userId, groupId);
 
       if (!result.success) {
         if (result.message.includes('not found')) {
-          res.status(404).json({ error: result.message });
+          throw new ContractError(404, { error: result.message });
         } else {
-          res.status(400).json({ error: result.message });
+          throw new ContractError(400, { error: result.message });
         }
-        return;
       }
 
-      res.status(200).json({ message: 'User removed from group successfully' });
+      return { message: 'User removed from group successfully' };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error removing user from group:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 
   // ==================== GROUP PERMISSION MANAGEMENT METHODS ====================
 
@@ -1043,31 +1040,22 @@ export class UserManagementController {
   /**
    * Save the current user's questionnaire response.
    */
-  saveQuestionnaireResponse = async (
-    req: Request & { user?: { id: string; workspaceId?: string } },
-    res: Response,
-  ): Promise<void> => {
+  saveQuestionnaireResponse = controller(api.users.saveQuestionnaire, async (input) => {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = input.user?.id;
+      const workspaceId = input.user?.workspaceId;
       if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
-      const { questionnaireType, payload } = req.body as {
-        questionnaireType?: unknown;
-        payload?: unknown;
-      };
+      const { questionnaireType, payload } = input.body;
 
       if (typeof questionnaireType !== 'string' || !questionnaireType.trim()) {
-        res.status(400).json({ error: 'questionnaireType is required' });
-        return;
+        throw new ContractError(400, { error: 'questionnaireType is required' });
       }
 
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-        res.status(400).json({ error: 'payload must be an object' });
-        return;
+        throw new ContractError(400, { error: 'payload must be an object' });
       }
 
       const type = questionnaireType.trim();
@@ -1084,8 +1072,7 @@ export class UserManagementController {
           : undefined;
 
       if (type === 'onboarding' && !normalizedEmail) {
-        res.status(400).json({ error: 'User email is required for onboarding questionnaire' });
-        return;
+        throw new ContractError(400, { error: 'User email is required for onboarding questionnaire' });
       }
 
       if (type === 'onboarding') {
@@ -1111,12 +1098,11 @@ export class UserManagementController {
           },
         });
 
-        res.status(200).json({
+        return {
           id: saved.id,
           questionnaireType: saved.questionnaireType,
           payload: saved.payload,
-        });
-        return;
+        };
       }
 
       const saved = await prisma.questionnaireResponse.upsert({
@@ -1140,130 +1126,120 @@ export class UserManagementController {
         },
       });
 
-      res.status(200).json({
+      return {
         id: saved.id,
         questionnaireType: saved.questionnaireType,
         payload: saved.payload,
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error saving questionnaire response:', error);
-      res.status(500).json({ error: 'Failed to save questionnaire response' });
+      throw new ContractError(500, { error: 'Failed to save questionnaire response' });
     }
-  };
+  });
 
   /**
    * Upload profile picture
    */
-  uploadProfilePicture = async (req: Request & { user?: { id: string } }, res: Response): Promise<void> => {
+  uploadProfilePicture = controller(api.users.uploadPicture, { upload: uploadConfig.single('picture') }, async (input) => {
     try {
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
-      const file = req.file;
+      const file = input.files?.[0];
       if (!file) {
-        res.status(400).json({ error: 'No file provided' });
-        return;
+        throw new ContractError(400, { error: 'No file provided' });
       }
 
       // Validate file type
       const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
       if (!ALLOWED_TYPES.includes(file.mimetype)) {
-        res.status(400).json({ error: 'Invalid file type. Only JPG, PNG, and WebP are allowed.' });
-        return;
+        throw new ContractError(400, { error: 'Invalid file type. Only JPG, PNG, and WebP are allowed.' });
       }
 
       // Validate file size (max 5MB)
       const MAX_FILE_SIZE = 5 * 1024 * 1024;
       if (file.size > MAX_FILE_SIZE) {
-        res.status(413).json({ error: 'File too large. Maximum size is 5MB.' });
-        return;
+        throw new ContractError(413, { error: 'File too large. Maximum size is 5MB.' });
       }
 
       // Use the userManagementService to upload picture
       const picturePath = await userManagementService.uploadProfilePicture(userId, file);
 
-      res.status(200).json({ picture: picturePath });
+      return { picture: picturePath };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error uploading profile picture:', error);
-      res.status(500).json({ error: 'Failed to upload profile picture' });
+      throw new ContractError(500, { error: 'Failed to upload profile picture' });
     }
-  };
+  });
 
   /**
    * Remove profile picture for the current user.
    * DELETE /api/users/me/picture
    */
-  removeProfilePicture = async (req: Request & { user?: { id: string } }, res: Response): Promise<void> => {
+  removeProfilePicture = controller(api.users.removePicture, async (input) => {
     try {
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
       await userManagementService.removeProfilePicture(userId);
-      res.status(200).json({ success: true });
+      return { success: true as const };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error removing profile picture:', error);
-      res.status(500).json({ error: 'Failed to remove profile picture' });
+      throw new ContractError(500, { error: 'Failed to remove profile picture' });
     }
-  };
+  });
 
   /**
    * Stream profile picture for a user
    * GET /api/users/:id/picture
-   * 
+   *
    * Cache strategy mirrors emoji service:
    * - Picture path includes timestamp, so it changes with each upload
    * - Changed path = new URL = browser never has it cached
    * - Safe to use 1-year cache since URL changes = new content
    */
-  streamProfilePicture = async (req: Request, res: Response): Promise<void> => {
+  streamProfilePicture = controller(api.users.picture, async (input, reply) => {
     try {
-      const { id } = req.params;
+      const { id } = input.params;
       const user = await userManagementService.getUser(id);
 
       if (!user?.picture) {
-        res.status(404).json({ error: 'Profile picture not found' });
-        return;
+        throw new ContractError(404, { error: 'Profile picture not found' });
       }
 
       const gcsPath = user.picture;
       const fileExists = await storageService.fileExists(gcsPath);
       if (!fileExists) {
-        res.status(404).json({ error: 'Profile picture file not found' });
-        return;
+        throw new ContractError(404, { error: 'Profile picture file not found' });
       }
 
       const metadata = await storageService.getFileMetadata(gcsPath);
       const fileSize = parseInt(String(metadata.size || '0'), 10);
 
-      setSafeInlineImageHeaders(res, metadata.contentType || 'image/png');
+      setSafeInlineImageHeaders(reply, metadata.contentType || 'image/png');
       // An encrypted picture goes out as the caller's transit container: its length is not the
-      // stored size, and only that caller's browser may cache it.
-      const clientEncrypted = isClientFileEncryption(req);
-      if (!clientEncrypted) res.setHeader('Content-Length', fileSize);
+      // stored size, and only that caller's browser may cache it. The clientFileEncryption
+      // middleware marks the request itself, so it is read from the request's scope.
+      const request = currentRequest();
+      const clientEncrypted = request ? isClientFileEncryption(request) : false;
+      if (!clientEncrypted) reply.header('Content-Length', String(fileSize));
       // Cache for 1 year - safe because picture path includes timestamp and changes on each upload
-      res.setHeader('Cache-Control', `${clientEncrypted ? 'private' : 'public'}, max-age=31536000`);
+      reply.header('Cache-Control', `${clientEncrypted ? 'private' : 'public'}, max-age=31536000`);
 
       const stream = await storageService.createReadStream(gcsPath);
-      stream.pipe(res);
-
-      stream.on('error', (error: Error) => {
-        logger.error('Stream error for profile picture:', error);
-        if (!res.headersSent) {
-          res.status(500).json({ error: 'Failed to stream profile picture' });
-        }
-      });
+      return file(stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error streaming profile picture:', error);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Failed to stream profile picture' });
-      }
+      throw new ContractError(500, { error: 'Failed to stream profile picture' });
     }
-  };
+  });
 
   /**
    * Upload voice signature audio and extract/store speaker embedding.
@@ -1273,18 +1249,16 @@ export class UserManagementController {
    * /embed-voice endpoint, which returns a 256-dim float32 embedding.
    * Only the 1024-byte packed embedding is persisted — the audio is discarded.
    */
-  uploadVoiceSignature = async (req: Request & { user?: { id: string } }, res: Response): Promise<void> => {
+  uploadVoiceSignature = controller(api.users.uploadVoiceSignature, { upload: uploadConfig.single('audio') }, async (input) => {
     try {
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
-      const file = req.file;
+      const file = input.files?.[0];
       if (!file) {
-        res.status(400).json({ error: 'No audio file provided' });
-        return;
+        throw new ContractError(400, { error: 'No audio file provided' });
       }
 
       const ALLOWED_AUDIO_TYPES = [
@@ -1294,43 +1268,41 @@ export class UserManagementController {
         'audio/mp4',
       ];
       if (!ALLOWED_AUDIO_TYPES.includes(file.mimetype)) {
-        res.status(400).json({ error: `Unsupported audio format: ${file.mimetype}` });
-        return;
+        throw new ContractError(400, { error: `Unsupported audio format: ${file.mimetype}` });
       }
 
       // 50 MB hard cap — a 30-second WAV at 48kHz 16-bit is ~2.8 MB
       const MAX_SIZE = 50 * 1024 * 1024;
       if (file.size > MAX_SIZE) {
-        res.status(413).json({ error: 'Audio file too large (max 50 MB)' });
-        return;
+        throw new ContractError(413, { error: 'Audio file too large (max 50 MB)' });
       }
 
-      const result = await userManagementService.uploadVoiceSignature(userId, file);
-      res.status(200).json(result);
+      return await userManagementService.uploadVoiceSignature(userId, file);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error uploading voice signature:', error);
-      res.status(500).json({ error: 'Failed to process voice signature' });
+      throw new ContractError(500, { error: 'Failed to process voice signature' });
     }
-  };
+  });
 
   /**
    * Delete voice signature for the current user.
    * DELETE /api/users/me/voice-signature
    */
-  deleteVoiceSignature = async (req: Request & { user?: { id: string } }, res: Response): Promise<void> => {
+  deleteVoiceSignature = controller(api.users.deleteVoiceSignature, async (input) => {
     try {
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
       await userManagementService.deleteVoiceSignature(userId);
-      res.status(200).json({ success: true });
+      return { success: true as const };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error deleting voice signature:', error);
-      res.status(500).json({ error: 'Failed to delete voice signature' });
+      throw new ContractError(500, { error: 'Failed to delete voice signature' });
     }
-  };
+  });
 
   updateCalendarVisibility = async (req: Request, res: Response): Promise<void> => {
     try {

@@ -1,5 +1,6 @@
 import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
+import { Readable, pipeline } from 'node:stream';
 import type { z } from 'zod';
 import {
   deriveFactsFromPlaintext,
@@ -21,6 +22,7 @@ import {
   type RouteAuth as SharedRouteAuth,
   auth as apiAuth } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
+import { workspaceScopedRoute } from '@/database/tenant/context';
 import { encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { encryptResponseBodyMiddleware } from '@/middleware/decryptionMiddleware';
@@ -86,6 +88,18 @@ export class Html {
   ) {}
 }
 export const html = (markup: string, options: { status?: number } = {}): Html => new Html(markup, options.status ?? 200);
+
+/**
+ * An answer that is a file (a download, an image, a PDF): `return file(buffer | stream)`. Only for a
+ * contract with `file: true`. Its headers (Content-Type, Content-Disposition, Range) and status are
+ * set on the reply, e.g. with utils/safeAttachmentDownload's helpers: `setSafeDownloadHeaders(reply, …)`.
+ * Without a Content-Type it is sent as `application/octet-stream`. A stream is piped and destroyed
+ * if the client goes away.
+ */
+export class FileAnswer {
+  constructor(readonly body: Buffer | Readable) {}
+}
+export const file = (body: Buffer | Readable): FileAnswer => new FileAnswer(body);
 
 /** Sets and clears the answer's cookies; refuses (throws) a cookie the contract does not list. */
 function applyCookies(res: Response, contract: AnyRouteContract, cookies: readonly CookieOp[]): void {
@@ -242,7 +256,8 @@ function newReply(contract: AnyRouteContract): { reply: Reply; state: ReplyState
 export type RouteAnswer<C> =
   | RouteResponse<C>
   | (C extends { readonly redirect: true } ? Redirect : never)
-  | (C extends { readonly html: true } ? Html : never);
+  | (C extends { readonly html: true } ? Html : never)
+  | (C extends { readonly file: true } ? FileAnswer : never);
 
 /** A route's controller: the checked input and the reply in, the answer out (or a thrown ContractError). */
 export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>, reply: Reply) => Promise<RouteAnswer<C>>;
@@ -265,12 +280,19 @@ export type ControllerOptions<C, A extends AccessChecks> = {
   enabled?: () => boolean;
   /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
   upload?: RequestHandler;
+  /**
+   * The route acts FOR the workspace (admin sweeps, group and call administration): after login,
+   * database access is scoped to the workspace instead of the caller's own rows, while the caller
+   * stays the actor (database/tenant/context.ts workspaceScopedRoute).
+   */
+  workspaceScoped?: boolean;
   invalidRequest?: () => ContractError;
 } & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
 type RouteImpl = {
   auth: RouteAuth;
+  workspaceScoped?: boolean;
   upload?: RequestHandler;
   checks?: AccessChecks;
   invalidRequest?: () => ContractError;
@@ -549,7 +571,8 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
       // fields whether or not the encryption pipeline ran.
       const requestContract = requestContractOf(contract);
       const body = requestContract ? makeUnreadable(requestContract, req.body ?? {}) : req.body;
-      const files = req.files;
+      // multer: `.array()` / `.fields()` fill req.files, `.single()` fills req.file.
+      const files = req.files ?? (req.file ? [req.file] : undefined);
       const result = await impl.run(
         {
           ...checkInput(req),
@@ -604,6 +627,21 @@ function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, res
     res.status(result.status).type('html').send(result.markup);
     return;
   }
+  if (result instanceof FileAnswer) {
+    if (!contract.file) throw new Error(`[api] ${contract.key} answered a file, but its contract does not allow files`);
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    if (!res.get('Content-Type')) res.type('application/octet-stream');
+    res.status(state.status);
+    if (Buffer.isBuffer(result.body)) {
+      res.end(result.body);
+      return;
+    }
+    pipeline(result.body, res, (error) => {
+      if (error) logger.warn('[api] file answer stream ended early', { route: contract.key, error: error.message });
+    });
+    return;
+  }
   const shaped = shapeAnswer(contract, result);
   applyCookies(res, contract, state.cookies);
   res.set(state.headers);
@@ -647,6 +685,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
     encryptResponseBodyMiddleware as RequestHandler,
     ...AUTH_STEPS[auth],
+    ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
     ...(impl.upload ? [impl.upload] : []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks)] : []),
@@ -728,8 +767,8 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   const { reply, state } = newReply(contract);
   const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
   // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
-  if (result instanceof Redirect || result instanceof Html || state.cookies.length > 0) {
-    throw new Error(`[api] ${contract.key} answered a redirect, a page or cookies; callTyped serves JSON answers only`);
+  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || state.cookies.length > 0) {
+    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file or cookies; callTyped serves JSON answers only`);
   }
   return {
     status: state.status,
@@ -786,6 +825,8 @@ export type GroupDefaults = {
   invalidRequest?: () => ContractError;
   /** Whether the group's routes are mounted at all, decided once at startup (see ControllerOptions.enabled). */
   enabled?: () => boolean;
+  /** Every route in the group acts for the workspace (see ControllerOptions.workspaceScoped). */
+  workspaceScoped?: boolean;
 };
 
 declare const groupBrand: unique symbol;
@@ -829,7 +870,11 @@ function mergeDefaults(parent: GroupDefaults, child: GroupDefaults, where: strin
     }
     checks[name] = check;
   }
-  return { checks, invalidRequest: child.invalidRequest ?? parent.invalidRequest };
+  return {
+    checks,
+    invalidRequest: child.invalidRequest ?? parent.invalidRequest,
+    workspaceScoped: child.workspaceScoped || parent.workspaceScoped,
+  };
 }
 
 function isGroupNode(node: unknown): node is RouteGroupNode<RouteTable> {
@@ -843,9 +888,10 @@ function isController(node: unknown): node is Controller<AnyRouteContract> {
 /** A controller's route setup, with its login and its groups' settings. */
 function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: GroupDefaults): RouteImpl {
   const options = ctrl.options as ControllerOptions<AnyRouteContract, AccessChecks> & { encryption?: EncryptionImpl };
-  const merged = mergeDefaults(defaults, { checks: options.checks, invalidRequest: options.invalidRequest }, ctrl.contract.key);
+  const merged = mergeDefaults(defaults, { checks: options.checks, invalidRequest: options.invalidRequest, workspaceScoped: options.workspaceScoped }, ctrl.contract.key);
   return {
     auth,
+    workspaceScoped: merged.workspaceScoped,
     upload: options.upload,
     encryption: options.encryption,
     checks: merged.checks,
