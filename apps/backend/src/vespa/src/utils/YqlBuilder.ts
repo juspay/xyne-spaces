@@ -320,6 +320,7 @@ export class YqlBuilder {
     useExactMatch: boolean = false,
     rankProfile?: string,
     userEmail?: string,
+    vectorOnly: boolean = false,
   ): { yql: string; params: Record<string, string> } {
     const schemaNames = schemas.join(', ');
     // `limit` is interpolated raw into non-bindable YQL grammar ({targetHits:N}, max(N)); coerce to
@@ -366,12 +367,19 @@ export class YqlBuilder {
             : lexicalClause(query, params);
         if (useSemantic) {
           // approximate:false — combined_embeddings' HNSW returns 0 hits under any filter; drop after index rebuild.
-          whereConditions.push(`(
-          ${mainLexical}
-        or ({targetHits:${safeLimit}} nearestNeighbor(text_embeddings, e))
+          const vectorClauses = `({targetHits:${safeLimit}} nearestNeighbor(text_embeddings, e))
         or ({targetHits:${safeLimit}} nearestNeighbor(chunk_embeddings, e))
-        or ({targetHits:${safeLimit}, approximate:false} nearestNeighbor(combined_embeddings, e))
-        )`);
+        or ({targetHits:${safeLimit}, approximate:false} nearestNeighbor(combined_embeddings, e))`;
+          // vectorOnly: no lexical clause, so only the vector half decides what matches and
+          // there are no query terms for bm25/nativeRank to score.
+          whereConditions.push(
+            vectorOnly
+              ? `(${vectorClauses})`
+              : `(
+          ${mainLexical}
+        or ${vectorClauses}
+        )`,
+          );
         } else {
           whereConditions.push(mainLexical);
         }

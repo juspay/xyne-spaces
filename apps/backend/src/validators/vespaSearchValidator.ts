@@ -44,6 +44,13 @@ export const vespaSearchQuerySchema = Joi.object({
     'string.base': 'Rank profile must be a string'
   }),
 
+  // Vector share of the hybrid score; 1 = vector-only (lexical clause dropped)
+  alpha: Joi.number().min(0).max(1).optional().messages({
+    'number.base': 'Alpha must be a number',
+    'number.min': 'Alpha must be between 0 and 1',
+    'number.max': 'Alpha must be between 0 and 1'
+  }),
+
   // Frontend-compatible filters (includes subApp types: canvas, transcript, rca)
   // Supports comma-separated values: messages,files or canvas,transcript
   // Special type 'ticket_tags' is used for tag search aggregation
