@@ -46,6 +46,7 @@ router.post('/recordings/:callId/participants', callController.manageRecordingPa
 router.patch('/recordings/:callId', callController.updateRecordingTitle);
 router.post('/recordings/:callId/update', callController.updateRecordingTitle);
 router.delete('/recordings/:callId', callController.deleteRecording);
+router.post('/recordings/:callId/delete', callController.deleteRecording);
 // Disabled (LLM)
 // router.get('/summary-templates', summaryTemplateController.list);
 // router.post('/summary-templates', summaryTemplateController.create);
@@ -105,7 +106,9 @@ router.get('/:callId/download-recording', callController.downloadRecording);
 router.get('/:callId/recordings', callController.listCallRecordings);
 router.get('/:callId/recordings/:recordingId/download', callController.downloadCallRecording);
 router.patch('/:callId/recordings/:recordingId', callController.renameCallRecording);
+router.post('/:callId/recordings/:recordingId/update', callController.renameCallRecording);
 router.delete('/:callId/recordings/:recordingId', callController.deleteCallRecording);
+router.post('/:callId/recordings/:recordingId/delete', callController.deleteCallRecording);
 
 // Save in-call whiteboard PNG page - creates the MessageAttachment row at call end or page delete
 router.post(
