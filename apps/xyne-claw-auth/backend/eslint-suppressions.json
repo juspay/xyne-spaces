@@ -291,7 +291,7 @@
   },
   "src/routes/artifact-app-agents.ts": {
     "no-restricted-globals": {
-      "count": 2
+      "count": 1
     }
   },
   "src/routes/attachments.ts": {

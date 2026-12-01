@@ -25,7 +25,6 @@
  *
  */
 
-import { isAgentInvocableBy } from "xyne-claw-shared";
 import { startRunInProcess } from "../../lib/start-run.js";
 import { createLogger } from "../../logger.js";
 import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
@@ -92,6 +91,7 @@ export const GATED_BODY_FIELDS: readonly string[] = [
 const MENTION_EVENTS = ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"] as const;
 const AUTOMATION_EVENT = "automation";
 const SCHEDULED_EVENT = "scheduled_job";
+const ARTIFACT_APP_EVENT = "artifact_app";
 
 export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
   switch (actor.kind) {
@@ -138,6 +138,20 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
       };
+    // A run an app issues for the user who is operating it. Its own kind rather
+    // than "user" because of the event type: "artifact_app" is what makes the
+    // runtime strip create-app and schedule-task, so an app cannot build another
+    // app or arm a cron — and the chat surfaces must never be able to claim it.
+    //
+    // The ownership skip is what this call site already had (its flags defaulted
+    // to it) and the route does its own app-ownership and reachable-agent checks
+    // before getting here. Preserved, not independently justified.
+    case "artifactApp":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: [ARTIFACT_APP_EVENT],
+      };
   }
 }
 
@@ -153,25 +167,7 @@ export type SpacesDispatchResult =
   | { ok: true; sessionId: string }
   | { ok: false; status: number; error: string };
 
-export function authorizeSpacesRun(input: {
-  actor: SpacesActor;
-  agent: { slug: string; config: unknown };
-}): { ok: true } | { ok: false; status: number; error: string } {
-  if (!isAgentInvocableBy(input.agent.config as Record<string, unknown> | null, input.actor.userId)) {
-    log.warn(`[spaces-dispatch] invocation denied (not whitelisted) slug=${input.agent.slug} userId=${input.actor.userId}`);
-    return {
-      ok: false,
-      status: 403,
-      error: `agent "${input.agent.slug}" is restricted — you don't have access to it`,
-    };
-  }
-  return { ok: true };
-}
-
 export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<SpacesDispatchResult> {
-  const authorized = authorizeSpacesRun({ actor: input.actor, agent: input.agent });
-  if (!authorized.ok) return authorized;
-
   const rejected = rejectIdentityFields(input.body);
   if (!rejected.ok) {
     log.warn(`[spaces-dispatch] refused dispatch body carrying identity fields: ${rejected.offending.join(", ")}`);

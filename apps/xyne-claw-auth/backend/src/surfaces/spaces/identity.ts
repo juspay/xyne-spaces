@@ -111,7 +111,13 @@ export type SpacesActor =
   | { kind: "user"; userId: string; orgId: string }
   | { kind: "retry"; userId: string; orgId: string; conversationId: string; agentSlug: string }
   | { kind: "automation"; userId: string; orgId: string; agentSlug: string }
-  | { kind: "continuation"; userId: string; orgId: string; agentSlug: string; parentSessionId: string };
+  | { kind: "continuation"; userId: string; orgId: string; agentSlug: string; parentSessionId: string }
+  /** A signed-in user driving a run from inside an artifact app. Separate from
+   *  "user" for one reason only: it needs an event type the chat surfaces must
+   *  never be able to claim. App ownership is settled by resolveAppContext in
+   *  the route, so the app's id is not carried here — nothing in the dispatch
+   *  boundary would read it. */
+  | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

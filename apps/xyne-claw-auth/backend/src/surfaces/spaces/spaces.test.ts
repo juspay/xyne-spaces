@@ -39,7 +39,7 @@ const {
   extractSpacesWorkspaceId,
   resolveSpacesAuthFromRequest,
 } = await import("./identity.js");
-const { authorizeSpacesRun, capabilitiesFor, PRIVILEGED_BODY_FIELDS, GATED_BODY_FIELDS, dispatchSpacesRun } =
+const { capabilitiesFor, PRIVILEGED_BODY_FIELDS, GATED_BODY_FIELDS, dispatchSpacesRun } =
   await import("./dispatch.js");
 
 /** One of every actor kind, for the checks that must hold across all of them. */
@@ -48,17 +48,13 @@ const ALL_ACTORS = [
   { kind: "retry" as const, userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" },
   { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" },
   { kind: "continuation" as const, userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "p" },
+  { kind: "artifactApp" as const, userId: "u", orgId: "o", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
 
 const req = (init: { headers?: Record<string, string>; body?: Record<string, unknown> }): Request =>
   ({ headers: init.headers ?? {}, body: init.body }) as unknown as Request;
-
-const agent = (privacy?: { mode: string; whitelist?: string[] }) => ({
-  slug: "pokemon-dex",
-  config: privacy ? { privacy } : null,
-});
 
 beforeEach(() => {
   state.requesterId = "u-1";
@@ -135,56 +131,6 @@ describe("spaces surface — dispatch body schema", () => {
       "spacesUserId",
       "senderId",
     ]);
-  });
-});
-
-describe("spaces surface — invocation gate", () => {
-  it("allows an agent with no config", () => {
-    expect(authorizeSpacesRun({ actor: { kind: "user", userId: "u-1", orgId: "org-1" }, agent: agent() })).toEqual({
-      ok: true,
-    });
-  });
-
-  it("allows an agent whose privacy mode is everyone", () => {
-    const result = authorizeSpacesRun({
-      actor: { kind: "user", userId: "u-1", orgId: "org-1" },
-      agent: agent({ mode: "everyone" }),
-    });
-    expect(result.ok).toBe(true);
-  });
-
-  it("allows a whitelisted user", () => {
-    const result = authorizeSpacesRun({
-      actor: { kind: "user", userId: "u-1", orgId: "org-1" },
-      agent: agent({ mode: "whitelist", whitelist: ["u-0", "u-1"] }),
-    });
-    expect(result.ok).toBe(true);
-  });
-
-  it("denies a non-whitelisted user with 403 naming the slug", () => {
-    const result = authorizeSpacesRun({
-      actor: { kind: "user", userId: "u-9", orgId: "org-1" },
-      agent: agent({ mode: "whitelist", whitelist: ["u-0", "u-1"] }),
-    });
-    expect(result).toMatchObject({ ok: false, status: 403 });
-    if (result.ok) return;
-    expect(result.error).toContain("pokemon-dex");
-  });
-
-  it("denies everyone when the whitelist is empty, rather than failing open", () => {
-    const result = authorizeSpacesRun({
-      actor: { kind: "user", userId: "u-1", orgId: "org-1" },
-      agent: agent({ mode: "whitelist", whitelist: [] }),
-    });
-    expect(result).toMatchObject({ ok: false, status: 403 });
-  });
-
-  it("treats an unrecognised privacy mode as everyone", () => {
-    const result = authorizeSpacesRun({
-      actor: { kind: "user", userId: "u-1", orgId: "org-1" },
-      agent: agent({ mode: "nonsense", whitelist: [] }),
-    });
-    expect(result.ok).toBe(true);
   });
 });
 
@@ -331,19 +277,20 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["APP_MENTIONED"],
     }],
+    // Its own kind so "artifact_app" — the value that strips create-app and
+    // schedule-task in the runtime — is reachable by nothing else.
+    ["artifactApp", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
+      eventTypes: ["artifact_app"],
+    }],
   ];
 
   for (const [kind, expected] of matrix) {
     it(`${kind} gets exactly its documented capability set`, () => {
-      const actor =
-        kind === "user"
-          ? { kind: "user" as const, userId: "u", orgId: "o" }
-          : kind === "retry"
-            ? { kind: "retry" as const, userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" }
-            : kind === "automation"
-              ? { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" }
-              : { kind: "continuation" as const, userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "parent-1" };
-      const caps = capabilitiesFor(actor);
+      const actor = ALL_ACTORS.find((a) => a.kind === kind);
+      expect(actor, `no sample actor for kind "${kind}"`).toBeDefined();
+      const caps = capabilitiesFor(actor!);
       expect(caps.runShaping).toBe(expected.runShaping);
       expect(caps.bodyTrust).toBe(expected.bodyTrust);
       expect(caps.skipOwnershipBackstop).toBe(expected.skip);
@@ -440,6 +387,33 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
     }
   });
 
+  it("gives the artifact-app actor exactly what its call site sends, and no more", async () => {
+    const app = ALL_ACTORS.find((a) => a.kind === "artifactApp")!;
+    // Sends: callbackUrl, progressUrl, eventType, agentConfig, providerConfigs.
+    state.startRunInputs = [];
+    const ok = await dispatchSpacesRun({
+      actor: app,
+      agent,
+      conversationId: "c-1",
+      body: {
+        task: "hi",
+        eventType: "artifact_app",
+        callbackUrl: "http://auth.local/cb",
+        progressUrl: "http://auth.local/pr",
+        agentConfig: { x: 1 },
+        providerConfigs: { claude: {} },
+      },
+    });
+    expect(ok.ok).toBe(true);
+    // Everything else it never sends stays refused.
+    for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills", "triggerSource", "sessionToken"]) {
+      state.startRunInputs = [];
+      const res = await dispatchSpacesRun({ actor: app, agent, conversationId: "c-1", body: { task: "hi", [field]: {} } });
+      expect(res).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
   it("allows agentConfig and providerConfigs for the chat surfaces and automation", async () => {
     for (const actor of ALL_ACTORS.filter((a) => a.kind === "user" || a.kind === "automation")) {
       state.startRunInputs = [];
@@ -498,6 +472,31 @@ describe("eventType — the value is checked, not just the field name", () => {
     for (const value of ["automation", "scheduled_job", "DIRECT_MESSAGE"]) {
       state.startRunInputs = [];
       expect(await dispatch(continuation, value)).toMatchObject({ ok: false, status: 400 });
+    }
+  });
+
+  it("lets only the artifact-app actor claim artifact_app", async () => {
+    // That value makes the runtime strip create-app and schedule-task, so an app
+    // cannot build another app or arm a cron. Nothing else may assert it, and the
+    // artifact-app actor may assert nothing else.
+    for (const actor of ALL_ACTORS) {
+      state.startRunInputs = [];
+      const res = await dispatch(actor, "artifact_app");
+      if (actor.kind === "artifactApp") {
+        expect(res.ok).toBe(true);
+      } else {
+        expect(res).toMatchObject({ ok: false, status: 400 });
+        expect(state.startRunInputs).toHaveLength(0);
+      }
+    }
+  });
+
+  it("pins the artifact-app actor to artifact_app and nothing else", async () => {
+    const app = ALL_ACTORS.find((a) => a.kind === "artifactApp")!;
+    for (const value of ["automation", "scheduled_job", "APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"]) {
+      state.startRunInputs = [];
+      expect(await dispatch(app, value)).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
     }
   });
 

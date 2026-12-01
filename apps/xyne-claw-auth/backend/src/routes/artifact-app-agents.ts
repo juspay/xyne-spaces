@@ -44,7 +44,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
-import { startRunInProcess } from "../lib/start-run.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 
 const log = createLogger("artifact-app-agents");
 export const artifactAppAgentsRouter: Router = Router();
@@ -534,17 +534,23 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  const started = await startRunInProcess(
-    {
-      body: dispatchPayload,
-      isInternalRun: true,
-      isInternalS2SCaller: true,
-      wantsSse: false,
-      authenticatedUserId: input.userId,
-      headerOrgId: input.orgId,
+  // Through the Spaces dispatch boundary rather than straight into the run
+  // layer: this call site predates that boundary (it was the first in-process
+  // migration), so it was deriving its own privileges from two hardcoded flags.
+  // The actor now does it, and the boundary refuses any gated field outside the
+  // grant. The app-context ownership and reachable-agent checks above still run
+  // first and are unchanged.
+  const started = await dispatchSpacesRun({
+    actor: {
+      kind: "artifactApp",
+      userId: input.userId,
+      orgId: input.orgId,
+      agentSlug: input.agentSlug,
     },
-    {},
-  );
+    agent: { slug: input.agentSlug, config: input.agentRow.config },
+    conversationId: input.conversationId,
+    body: dispatchPayload,
+  });
   if (!started.ok) {
     throw new Error(started.error);
   }

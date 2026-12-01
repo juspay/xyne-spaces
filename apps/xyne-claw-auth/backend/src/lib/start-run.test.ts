@@ -171,3 +171,51 @@ describe("shouldRunOwnershipBackstop — bodyTrust and the skip are now independ
     expect(shouldRunOwnershipBackstop({ ...automation, eventType: "USER_MENTIONED" })).toBe(true);
   });
 });
+
+/**
+ * The invocation whitelist, tested where it actually runs.
+ *
+ * These cases used to sit against authorizeSpacesRun, a pre-check in the Spaces
+ * dispatch boundary. That pre-check was removed once it was shown to add nothing:
+ * prepareRun calls authorizeRunInvocation unconditionally on the agent row it
+ * resolves itself, which is the same row with a stricter lookup. The cases moved
+ * here rather than being deleted, because this predicate had no coverage at the
+ * authoritative layer at all.
+ */
+describe("authorizeRunInvocation — the whitelist every run start passes through", () => {
+  const config = (privacy?: { mode: string; whitelist?: string[] }) => (privacy ? { privacy } : null);
+
+  it("allows an agent with no config", async () => {
+    const { authorizeRunInvocation } = await import("./start-run.js");
+    expect(authorizeRunInvocation(config(), "u-1", "pokemon-dex")).toBeUndefined();
+  });
+
+  it("allows an agent whose privacy mode is everyone", async () => {
+    const { authorizeRunInvocation } = await import("./start-run.js");
+    expect(authorizeRunInvocation(config({ mode: "everyone" }), "u-1", "pokemon-dex")).toBeUndefined();
+  });
+
+  it("allows a whitelisted user", async () => {
+    const { authorizeRunInvocation } = await import("./start-run.js");
+    const refusal = authorizeRunInvocation(config({ mode: "whitelist", whitelist: ["u-0", "u-1"] }), "u-1", "pokemon-dex");
+    expect(refusal).toBeUndefined();
+  });
+
+  it("denies a non-whitelisted user with 403 naming the slug", async () => {
+    const { authorizeRunInvocation } = await import("./start-run.js");
+    const refusal = authorizeRunInvocation(config({ mode: "whitelist", whitelist: ["u-0", "u-1"] }), "u-9", "pokemon-dex");
+    expect(refusal).toMatchObject({ ok: false, status: 403 });
+    expect(refusal?.error).toContain("pokemon-dex");
+  });
+
+  it("denies everyone when the whitelist is empty, rather than failing open", async () => {
+    const { authorizeRunInvocation } = await import("./start-run.js");
+    expect(authorizeRunInvocation(config({ mode: "whitelist", whitelist: [] }), "u-1", "pokemon-dex"))
+      .toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("treats an unrecognised privacy mode as everyone", async () => {
+    const { authorizeRunInvocation } = await import("./start-run.js");
+    expect(authorizeRunInvocation(config({ mode: "nonsense", whitelist: [] }), "u-1", "pokemon-dex")).toBeUndefined();
+  });
+});
