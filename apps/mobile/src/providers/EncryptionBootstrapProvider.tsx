@@ -17,10 +17,12 @@ import {
 } from '../services/encryption/transitKeyStores';
 import { installMobileTransitPlatform } from '../services/encryption/transitPlatform';
 import { LotusTransitKey } from '../modules/transit-key/NativeTransitKeyModule';
+import { saveTransitServerKeys } from '../notifications/message/transitServerKeys';
 import { Event, logger } from '../utils/logger';
 
-/** The iOS notification extension opens encrypted previews with these; it cannot fetch them itself. */
+/** Encrypted previews are opened with these: by the iOS notification extension, and by JS when the app is closed. */
 function saveServerKeysForNotifications(keyring: TransitKeyring): void {
+  saveTransitServerKeys(keyring.serverPublicKeys);
   LotusTransitKey?.saveServerKeys?.(JSON.stringify(keyring.serverPublicKeys)).catch(
     (error: unknown) => {
       logger.error(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {
