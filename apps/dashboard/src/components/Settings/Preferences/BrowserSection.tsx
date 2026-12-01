@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../ui/Button/Button';
@@ -25,6 +25,11 @@ import {
   type BrowserImportProfile,
 } from '../../../utils/browserSessions';
 import { cn } from '../../../utils/classNames';
+import {
+  getLinkOpenExternalDefault,
+  setLinkOpenExternalDefault,
+  subscribeLinkOpenPref,
+} from '../../../utils/openLink';
 import { canClearBrowsingHistory, clearBrowsingHistory } from '../../InAppBrowser';
 
 const CARD = 'p-3 rounded-lg border border-border bg-muted/30';
@@ -292,6 +297,28 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
   );
 }
 
+/** Whether a clicked link opens in the system browser or the built-in one. */
+function OpenLinksCard(): ReactElement {
+  const external = useSyncExternalStore(subscribeLinkOpenPref, getLinkOpenExternalDefault);
+  return (
+    <div className={cn(CARD, 'flex items-center justify-between gap-4')}>
+      <div>
+        <p className='text-sm font-medium text-foreground'>Open links in external browser</p>
+        <p className='mt-0.5 text-xs text-muted-foreground'>
+          {external
+            ? 'Click opens externally · ⌘/Ctrl-click opens in the app browser'
+            : 'Click opens in the app browser · ⌘/Ctrl-click opens externally'}
+        </p>
+      </div>
+      <Switch
+        id='links-open-external-by-default'
+        checked={external}
+        onCheckedChange={setLinkOpenExternalDefault}
+      />
+    </div>
+  );
+}
+
 /** Where a folder's browser opens for Xyne AI: kept on this device. */
 /** Whether a playing video floats in its own window when its tab is left. */
 function PictureInPictureCard(): ReactElement {
@@ -359,7 +386,7 @@ function HomePageCard(): ReactElement {
           aria-invalid={invalid}
           spellCheck={false}
           className={cn(
-            'h-8 min-w-0 flex-1 rounded-md border bg-background px-2.5 text-sm text-foreground outline-none focus:ring-1',
+            'h-8 min-w-0 flex-1 rounded-md border bg-background px-2.5 text-sm text-foreground outline-hidden focus:ring-1',
             invalid ? 'border-destructive focus:ring-destructive' : 'border-border focus:ring-ring',
           )}
           data-track-category='PREFERENCES'
@@ -536,6 +563,8 @@ export function BrowserSection(): ReactElement {
           Sign-ins and site data for the built-in browser
         </p>
       </div>
+
+      <OpenLinksCard />
 
       <div className={CARD}>
         <div className='flex items-center justify-between gap-4'>

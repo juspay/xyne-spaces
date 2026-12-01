@@ -20,6 +20,7 @@ import { useIsInPanelWebview } from '../../hooks/useIsInPanelWebview';
 import {
   X,
   FileText,
+  Download,
   ClipboardCheck,
   Hash,
   Lock,
@@ -121,7 +122,13 @@ import { getDraft } from '../../hooks/useDraft';
 import { v4 as uuidv4 } from 'uuid';
 import { xyneAIActor, type ThreadInfo } from '../../machines/xyneAIMachine';
 import { setThreadLastRead } from '../../machines/stateMachine';
-import { useSelf, useUser } from '../../hooks/useUsers';
+import {
+  downloadThreadMarkdown,
+  formatThreadMarkdown,
+  getThreadExportTitle,
+  resolveThreadSenderNames,
+} from '../../utils/threadExport';
+import { useSelf, useUser, useUsersById } from '../../hooks/useUsers';
 import { CallParticipantsSelectionModal } from '../Call/CallParticipantsSelectionModal';
 import { ScheduleCallModal } from '../Call/ScheduleCallModal/ScheduleCallModal';
 import { ThreadCallButton } from '../Call/ThreadCallButton/ThreadCallButton';
@@ -673,6 +680,58 @@ export const ThreadMessages = ({
   const isDmReadOnly = useIsDmReadOnly(derivedChannelId);
 
   const zero = useZero();
+  const exportUsers = useUsersById();
+  const [isExportingMarkdown, setIsExportingMarkdown] = useState(false);
+  const handleDownloadMarkdown = async (): Promise<void> => {
+    if (!derivedConversationId || isExportingMarkdown) return;
+    setIsExportingMarkdown(true);
+    try {
+      // Preview props can contain a subset; export a complete authorized snapshot.
+      const thread = await zero.run(threadConversationQuery, { type: 'complete' });
+      if (!thread) throw new Error('Thread unavailable');
+      const initialMessage = thread.messages.find(
+        message =>
+          message.messageId === thread.initialMessageId && message.isSent && !message.isDeleted,
+      );
+      const title = getThreadExportTitle(
+        initialMessage,
+        channelDisplayName,
+        discussionTitleOf(initialMessage?.content ?? ''),
+      );
+      const senderNames = await resolveThreadSenderNames({
+        messages: thread.messages,
+        cachedUsers: exportUsers,
+        lookupUser: userId => zero.run(queries.getUserById({ userId }), { type: 'complete' }),
+        maskEmailForOthers: zero.context.role === 'COMMUNITY_MEMBER',
+        selfId: zero.userID ?? '',
+      });
+      const markdown = formatThreadMarkdown({
+        title,
+        channel: channelDisplayName || 'Channel',
+        url: `${shareableOrigin}/chat/dir/${thread.channelId}/${thread.conversationId}`,
+        messages: thread.messages,
+        senderName: id => senderNames.get(id) ?? 'Unknown',
+      });
+      await downloadThreadMarkdown(title, markdown);
+    } catch {
+      toast.error('Failed to download thread', { description: 'Please try again.' });
+    } finally {
+      setIsExportingMarkdown(false);
+    }
+  };
+  const markdownExportMenuItem = (
+    <DropdownMenuItem
+      className='gap-2'
+      disabled={!conversation || conversationDetails.type !== 'complete' || isExportingMarkdown}
+      onSelect={() => {
+        void handleDownloadMarkdown();
+      }}
+      data-testid='thread-download-markdown'
+    >
+      <Download size={16} className='shrink-0' />
+      <span>{isExportingMarkdown ? 'Downloading…' : 'Download as Markdown'}</span>
+    </DropdownMenuItem>
+  );
 
   // Own skipMarkAsRead ref for thread — independent of channel's skipMarkAsRead in ConversationPanelV2
   const skipMarkAsReadThreadRef = useRef(false);
@@ -746,7 +805,8 @@ export const ThreadMessages = ({
     void zero.mutate(
       mutators.messages.send({
         conversationId: derivedConversationId,
-        content,
+        // Trimmed here: the server stores the content as received (it may be encrypted).
+        content: content.trim(),
         type: MessageType.USER,
         showInChannel: false,
         timestamp: ts,
@@ -1268,7 +1328,7 @@ export const ThreadMessages = ({
                 Suppressed entirely in a deactivated 1:1 DM archive — the whole
                 thread is read-only there. */}
             {isDmReadOnly ? null : isUserMember || channel?.isArchived ? (
-              <div className='pb-3 bg-background shrink-0 px-[var(--composer-px)] [--composer-px:0.75rem]'>
+              <div className='pb-3 bg-background shrink-0 px-(--composer-px) [--composer-px:0.75rem]'>
                 <ChatInput
                   ref={inputRef}
                   channelId={derivedChannelId}
@@ -1424,6 +1484,7 @@ export const ThreadMessages = ({
               onCloseAutoFocus={e => e.preventDefault()}
               className='min-w-[180px]'
             >
+              {markdownExportMenuItem}
               {/* A `thread` column, not a channel scrolled to a message — the same
               distinction Streams.types draws. Only offered once both ids are known,
               since a thread column is meaningless without the conversation it is a
@@ -1566,11 +1627,13 @@ export const ThreadMessages = ({
         {showHeader && (
           <div className='flex gap-2 items-center justify-between w-full pl-2 pr-3 pt-3'>
             <div className='flex gap-2 items-center min-w-0 px-0.5'>
-              <ArrowTurnDownRight size={16} className='flex-shrink-0' />
+              <ArrowTurnDownRight size={16} className='shrink-0' />
               <h3
                 className={cn(
                   'text-[17px] font-semibold overflow-hidden min-w-0',
-                  headerShowsTitle ? 'line-clamp-3 break-words' : 'whitespace-nowrap text-ellipsis',
+                  headerShowsTitle
+                    ? 'line-clamp-3 wrap-break-word'
+                    : 'whitespace-nowrap text-ellipsis',
                 )}
                 {...(headerShowsTitle && { title: discussionTitle })}
               >
@@ -1604,7 +1667,7 @@ export const ThreadMessages = ({
                   aria-label={`Copy ticket ID ${ticket.xyneId}`}
                   data-track-category='THREAD_PANEL'
                   data-track-name='COPY_TICKET_ID'
-                  className='text-xs font-medium text-muted-foreground bg-muted hover:bg-muted/70 px-2 py-0.5 rounded flex-shrink-0 cursor-pointer select-text transition-colors'
+                  className='text-xs font-medium text-muted-foreground bg-muted hover:bg-muted/70 px-2 py-0.5 rounded shrink-0 cursor-pointer select-text transition-colors'
                 >
                   {ticket.xyneId}
                 </button>
@@ -1683,6 +1746,7 @@ export const ThreadMessages = ({
                   onCloseAutoFocus={e => e.preventDefault()}
                   className='min-w-[180px]'
                 >
+                  {markdownExportMenuItem}
                   {derivedConversationId && (
                     <DropdownMenuItem className='p-0' onSelect={e => e.preventDefault()}>
                       <ConversationSubscription
@@ -1926,7 +1990,7 @@ export const ThreadMessages = ({
                   {isDmReadOnly ? null : isUserMember || channel?.isArchived ? (
                     <div
                       className={cn(
-                        'pb-3 bg-background shrink-0 px-[var(--composer-px)] [--composer-px:0.75rem]',
+                        'pb-3 bg-background shrink-0 px-(--composer-px) [--composer-px:0.75rem]',
                         deskView && 'mt-auto',
                       )}
                     >
@@ -2058,7 +2122,7 @@ export const ThreadMessages = ({
                     className={cn(
                       'text-[17px] font-semibold overflow-hidden min-w-0 text-foreground first:ml-1.5',
                       headerShowsTitle
-                        ? 'line-clamp-3 break-words'
+                        ? 'line-clamp-3 wrap-break-word'
                         : 'whitespace-nowrap text-ellipsis',
                     )}
                     {...(headerShowsTitle && { title: discussionTitle })}
@@ -2123,7 +2187,7 @@ export const ThreadMessages = ({
                 {isDmReadOnly ? null : isUserMember || channel?.isArchived ? (
                   <div
                     className={cn(
-                      'pb-3 bg-background shrink-0 px-[var(--composer-px)] [--composer-px:0.75rem]',
+                      'pb-3 bg-background shrink-0 px-(--composer-px) [--composer-px:0.75rem]',
                       deskView && 'mt-auto',
                     )}
                   >

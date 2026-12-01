@@ -1,4 +1,5 @@
 import type { TableName } from '../acl/core/types';
+import type { DerivedFacts } from '@xyne/shared';
 export type SideEffectOperation = 'insert' | 'update' | 'delete' | 'upsert';
 
 export interface ConversationPreviousValue {
@@ -54,8 +55,7 @@ export interface FormEntityValuePreviousValue {
   entityId: string;
   fieldId: string;
   entityType: string;
-  fieldValue: string;
-  actualFieldValue: unknown;
+  value: unknown;
 }
 
 export interface DelayedMessagePreviousValue {
@@ -152,6 +152,12 @@ export interface SideEffectJobConfig {
   operation: SideEffectOperation;
   args?: any;
   previousValue?: PreviousValue;
+  /**
+   * Facts the encryption service extracted from the message's encrypted content (REST
+   * reply route under the client manifest). When present, consumers use these instead of
+   * parsing `content`, which is ciphertext.
+   */
+  derived?: DerivedFacts;
 }
 
 export type SideEffectJobsAccumulator = SideEffectJobConfig[];

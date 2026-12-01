@@ -5,7 +5,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-
 import { CSS } from '@dnd-kit/utilities';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useScrollFade } from '../../../hooks/useScrollFade';
-import type { Ticket, TicketTagMapping, FormEntityValues } from '@xyne/shared';
+import type { Ticket, TicketTagMapping } from '@xyne/shared';
 import { TicketStatusV2 } from '@xyne/shared';
 
 /**
@@ -27,7 +27,10 @@ import type {
   Stage,
 } from '../../../routes/KanbanBoardScreen/KanbanBoardScreen.types';
 import type { BoardSlaPolicy } from '../../../hooks/useChannelSlaPolicy';
-import { ticketBoardSnapshotSignature } from '../../../routes/KanbanBoardScreen/KanbanBoardScreen.utils';
+import {
+  ticketBoardSnapshotSignature,
+  type TicketFormEntityValue,
+} from '../../../routes/KanbanBoardScreen/KanbanBoardScreen.utils';
 import {
   type KanbanTicketsPageBaseArgs,
   useKanbanTicketsPage,
@@ -36,7 +39,6 @@ import {
   type SupportKanbanPageBaseArgs,
   useSupportKanbanTicketsPage,
 } from '../../../routes/SupportScreen/useSupportKanbanTicketsPage';
-import type { DynamicFieldFilterEntry } from '../../../utils/board/dynamicFieldFilters';
 import { TicketCard } from '../TicketCard/TicketCard';
 import {
   DropdownMenu,
@@ -573,7 +575,6 @@ const DeskPaginatedStageList: React.FC<{
   columnKey: string;
   pageArgs: SupportKanbanPageBaseArgs;
   otherStageNames?: string[] | undefined;
-  dynamicFieldEntries?: DynamicFieldFilterEntry[] | undefined;
   onPageComplete?: ((pageArgs: SupportKanbanPageBaseArgs) => void) | undefined;
   expectedCount?: number | undefined;
   onTicketsChange?: ((columnKey: string, tickets: Ticket[]) => void) | undefined;
@@ -588,7 +589,6 @@ const DeskPaginatedStageList: React.FC<{
   columnKey,
   pageArgs,
   otherStageNames,
-  dynamicFieldEntries,
   onPageComplete,
   expectedCount,
   ...listProps
@@ -597,7 +597,6 @@ const DeskPaginatedStageList: React.FC<{
     ...pageArgs,
     stage: stage.name,
     ...(otherStageNames ? { otherStageNames } : {}),
-    ...(dynamicFieldEntries ? { dynamicFieldEntries } : {}),
     ...(expectedCount !== undefined ? { expectedCount } : {}),
   });
 
@@ -664,7 +663,6 @@ interface KanbanColumnsProps {
   };
   deskPaginationConfig?: {
     pageArgs: SupportKanbanPageBaseArgs;
-    dynamicFieldEntries?: DynamicFieldFilterEntry[] | undefined;
     onPageComplete?: (pageArgs: SupportKanbanPageBaseArgs) => void;
   };
   allKnownTickets?: Ticket[];
@@ -685,7 +683,7 @@ interface KanbanColumnsProps {
    */
   slaPolicies?: BoardSlaPolicy[];
   /** Form field values by ticket ID - used for validating group membership when groupBy is a form field */
-  formValuesByTicketId?: Map<string, FormEntityValues[]>;
+  formValuesByTicketId?: Map<string, TicketFormEntityValue[]>;
   /** User names by ID - used for resolving user IDs to names in form field group validation */
   userNamesById?: Map<string, string>;
   /** Shows each ticket's sub-tickets under its card. Boards turn it on; the Desk does not. */
@@ -800,7 +798,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
     <div
       ref={reorder.stripRef}
       className={cn(
-        'flex gap-1 sm:gap-4 p-2 sm:p-3 h-full bg-background overflow-x-auto min-w-screen',
+        'flex gap-1 sm:gap-4 p-2 sm:p-3 h-full bg-background overflow-x-auto',
         containerClassName,
       )}
     >
@@ -829,7 +827,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
               <div
                 data-column-socket
                 aria-hidden
-                className='pointer-events-none absolute inset-0 rounded-lg border-[1.5px] border-dashed border-foreground/15 bg-foreground/[0.02] opacity-0'
+                className='pointer-events-none absolute inset-0 rounded-lg border-[1.5px] border-dashed border-foreground/15 bg-foreground/2 opacity-0'
               />
               <div
                 onPointerDown={event => reorder.startPress(stage.id, event)}
@@ -927,7 +925,6 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
                     otherStageNames={
                       stage.id === stages[0]?.id ? stages.slice(1).map(s => s.name) : undefined
                     }
-                    dynamicFieldEntries={deskPaginationConfig.dynamicFieldEntries}
                     onPageComplete={deskPaginationConfig.onPageComplete}
                     {...(serverStageCount !== undefined ? { expectedCount: serverStageCount } : {})}
                     {...(onTicketsChange !== undefined ? { onTicketsChange } : {})}

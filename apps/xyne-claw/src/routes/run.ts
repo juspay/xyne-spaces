@@ -1,4 +1,5 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
+import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -215,13 +216,15 @@ import {
 import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
+import { buildXorPrReviewTool } from "../xor-pr-review.js";
+import { xorEnabled } from "../xor.js";
 import {
   buildPrefetchBlock,
   prefetchEnabled,
   startPrefetchExtraction,
   type ExecutableTool,
 } from "../prefetch.js";
-import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext } from "../answer-context.js";
+import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, renderProvidedAnswerContext } from "../answer-context.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -1589,7 +1592,7 @@ export async function processTask(
   // Started here so the extractor overlaps session restore + MCP listing;
   // awaited once the tool palette exists. Never rejects (see prefetch.ts).
   const prefetchSpecPromise = prefetchEnabled(agentConfig) && !answerFromContext
-    ? startPrefetchExtraction(task)
+    ? withUsageScope({ runId: sessionId, userId, agentSlug, conversationId, ticketId: ticketIds?.[0] }, () => startPrefetchExtraction(task))
     : null;
   let mcpCleanup: (() => Promise<void>) | undefined;
   // Absolute paths of raw recordings staged into a CALLER-OWNED cwd. Ephemeral
@@ -1807,19 +1810,31 @@ export async function processTask(
     // the workspace is still used for binary attachments. See toolOutputBaseDir.
     const mcpOutputDir = toolOutputBaseDir(conversationId, workspaceDir);
     const trustedSdlcBindings = trustedSdlcToolBindings(agentConfig?.["sdlcContext"]);
-    const mcpLoad = loadMcpToolsForUser(
-      sessionId,
-      sessionToken,
-      workspaceDir,
-      toolPermissions,
-      agentSlug,
-      mcpOutputDir,
-      (att) => pushAttachment(progressUrl, sessionId, att),
-      trustedSdlcBindings,
-      (serverType) => blockedConnectors.add(serverType),
-      undefined,
-      userId,
-    ).then((value) => ({ value }), (error: unknown) => ({ error }));
+    // Answer from Context with the searches already run by the caller: the only turn mounts no
+    // tools and nothing retrieves, so skip listing the user's MCP servers (it can take a minute).
+    const mcpLoad = answerFromContext && hasProvidedAnswerContext(agentConfig)
+      ? Promise.resolve({
+          value: {
+            groups: [],
+            unresolvedConfigured: [],
+            cleanup: async () => {},
+            getPendingActions: () => [],
+            getAttachments: () => [],
+          } as Awaited<ReturnType<typeof loadMcpToolsForUser>>,
+        })
+      : loadMcpToolsForUser(
+          sessionId,
+          sessionToken,
+          workspaceDir,
+          toolPermissions,
+          agentSlug,
+          mcpOutputDir,
+          (att) => pushAttachment(progressUrl, sessionId, att),
+          trustedSdlcBindings,
+          (serverType) => blockedConnectors.add(serverType),
+          undefined,
+          userId,
+        ).then((value) => ({ value }), (error: unknown) => ({ error }));
 
     // All per-type attachment ingestion (filter → decode → convert to a
     // `.context/` markdown sibling, plus the pdf/video/zip side effects) lives
@@ -2140,7 +2155,9 @@ export async function processTask(
     // Load context7/playwright MCP tool groups (stdio transport, cached).
     // Playwright doesn't get its own subagent — its tools are spliced into the
     // sandbox subagent's palette via bonusToolsBySubagent below.
-    const context7Group = await loadContext7Tools();
+    // Answer from Context mounts no tools, so it never waits on Context7: a pod whose last load
+    // failed retries it on the next run, and a load that times out holds that run for a minute.
+    const context7Group = answerFromContext ? null : await loadContext7Tools();
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2425,6 +2442,9 @@ export async function processTask(
       : builtSubagentTools;
 
     directTools.push(buildPublishReviewRoomTool(sessionId));
+    // Rule-by-rule review of the branch's changes against a review skill, with the
+    // classifier; every rule check is a judge trace in the debug panel.
+    if (xorEnabled()) directTools.push(buildXorPrReviewTool(meta, skills ?? []));
 
     let fastMetaTools: ToolDefinition[] = [];
 
@@ -4052,14 +4072,16 @@ export async function processTask(
     if (answerFromContext) {
       const retrieveStartedAt = Date.now();
       const scope = answerScopeFrom(agentConfig);
-      const { block, sections } = await buildAnswerContext({
-        query: task,
-        scope,
-        tools: allTools as unknown as ExecutableTool[],
-        askerName: userName,
-        progressUrl,
-        sessionId,
-      });
+      const { block, sections } =
+        renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId }) ??
+        (await buildAnswerContext({
+          query: task,
+          scope,
+          tools: allTools as unknown as ExecutableTool[],
+          askerName: userName,
+          progressUrl,
+          sessionId,
+        }));
       fullContext = fullContext ? `${fullContext}\n\n${block}` : block;
       log(`[answer-context] scope=${scope} sources=${sections.length} chars=${block.length} in ${Date.now() - retrieveStartedAt}ms`);
     }
@@ -4304,6 +4326,7 @@ export async function processTask(
     // compact too when the user asked for it.
     const runAttempt = (a: Attempt, forceCompactBeforeRun = compactBeforeRun === true) =>
       runTask({
+        usageTicketId: ticketIds?.[0],
         // Per-agent model settings. `model` is the Spaces/platform-default model
         // override — runTask only applies it on attempts with no provider
         // credential (the LiteLLM branch), so premium attempts keep the model
@@ -4531,7 +4554,7 @@ export async function processTask(
           ...lifecycle,
         }),
       );
-      return generateFollowUpSuggestions({
+      return withUsageScope({ runId: sessionId, userId, agentSlug, conversationId, ticketId: ticketIds?.[0] }, () => generateFollowUpSuggestions({
         task,
         finalResponse: result.text,
         agentContext: followUpAgentContext,
@@ -4551,7 +4574,7 @@ export async function processTask(
           }),
         );
         return settled;
-      });
+      }));
     };
     let followUpPromise:
       | Promise<{ generation: FollowUpGenerationResult; completedAt: string }>
@@ -5722,6 +5745,7 @@ router.post("/generate-prompt", validateS2SKey, async (req, res: Response) => {
     : `Generate a system prompt for an agent${agentName ? ` called "${agentName}"` : ""}. The user described it as:\n\n"${intent}"\n\nThe prompt should:\n- Define the agent's role and personality\n- List what the agent can and cannot do\n- Include guidelines for response style\n- Be concise but thorough (200-400 words)`;
 
   try {
+    const startedAt = Date.now();
     const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
@@ -5757,6 +5781,7 @@ router.post("/generate-prompt", validateS2SKey, async (req, res: Response) => {
     const data = (await llmRes.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
+    recordChatCompletion("prompt_tools", LITELLM.model, data, { startedAt });
     const prompt = data.choices?.[0]?.message?.content?.trim() ?? "";
 
     res.json({ success: true, data: { prompt } });
@@ -5941,6 +5966,7 @@ router.post(
     ].join("\n");
 
     try {
+      const startedAt = Date.now();
       const llmRes = await fetchLiteLLMWithRetry(
         litellmEndpoint("/v1/chat/completions"),
         {
@@ -5980,6 +6006,7 @@ router.post(
           };
         }>;
       };
+      recordChatCompletion("prompt_tools", LITELLM.model, data, { startedAt });
       const argsRaw =
         data.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
       if (!argsRaw) {
@@ -6161,6 +6188,7 @@ router.post("/suggest-tools", validateS2SKey, async (req, res: Response) => {
   ].join("\n");
 
   try {
+    const startedAt = Date.now();
     const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
@@ -6195,6 +6223,7 @@ router.post("/suggest-tools", validateS2SKey, async (req, res: Response) => {
     const data = (await llmRes.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
+    recordChatCompletion("prompt_tools", LITELLM.model, data, { startedAt });
     const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
     let parsed: unknown;
     try {

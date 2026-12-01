@@ -3,6 +3,7 @@ import Joi from 'joi';
 
 dotenv.config();
 
+import { envDefaultOverrides } from '@/config/env-override';
 import { getKmsSecrets } from '@/config/kmsSecrets';
 import { parseInternalAppHostMap } from '@/utils/internalHostMap';
 
@@ -116,6 +117,12 @@ const envSchema = Joi.object({
   ENABLE_GMAIL_PULL_WORKER: Joi.boolean().default(false),
   ENABLE_CALENDAR_SYNC_WORKER: Joi.boolean().default(false),
   ENABLE_SOCIAL_MEDIA_SYNC_WORKER: Joi.boolean().default(false),
+  // X activity streams (one per tenant X app, Redis-leased). Set on the worker role.
+  ENABLE_X_STREAM_WORKER: Joi.boolean().default(false),
+  // X (Twitter) endpoints — leave empty to use the public X endpoints (https://api.x.com /
+  // https://x.com/i/oauth2/authorize). Override for proxies or alternative gateways.
+  X_API_BASE: Joi.string().uri().allow('').default(''),
+  X_AUTHORIZE_URL: Joi.string().uri().allow('').default(''),
 
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
   ENABLE_EMAIL_CLASSIFICATION_WORKER: Joi.boolean().default(false),
@@ -267,8 +274,27 @@ const envSchema = Joi.object({
       }
       return value;
     }),
+  // Where keys of newly activated calls come from: `derived` (HKDF of CALL_E2EE_MASTER_KEY) or
+  // `encryption-service` (random per call, released encrypted to each joiner; the backend never
+  // holds it). A call keeps the source it activated with. Switch once every client can open them.
+  CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
   CALL_RECORDING_ENABLED: Joi.boolean().default(false),
+  // Page LiveKit egress opens to record an end-to-end encrypted call: the dashboard's
+  // recording-template.html, as egress reaches it. Empty = encrypted calls can't be recorded.
+  CALL_RECORDING_TEMPLATE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  // The Xyne egress is deployed (needed to record any end-to-end encrypted call): egress is the
+  // recording's `recording` client. It gets the call key from the encryption service (calls must
+  // be keyed by it, CALL_E2EE_KEY_SOURCE=encryption-service) and seals every object with the
+  // recording's storage key; the stitch worker is its `stitch` client. Off = encrypted calls
+  // can't be recorded.
+  CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
+  // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
+  // there holds its public half): "<version>:<hex private scalar>".
+  CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
+  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // "<version>:<base64 uncompressed P-256 point>", comma separated.
+  CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
@@ -282,6 +308,9 @@ const envSchema = Joi.object({
   // Y-Sweet Configuration
   Y_SWEET_URL: Joi.string().default('http://localhost:8080'),
   Y_SWEET_SERVER_TOKEN: Joi.string().allow('').default(''),
+  // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
+  // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
+  Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -341,6 +370,10 @@ const envSchema = Joi.object({
   WORKFLOWS_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(3),
   WORKFLOWS_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(15 * 60 * 1000),
   WORKFLOWS_BASE_URL: Joi.string().allow('').default(''),
+  // Code execution for workflows (CODE step, run_code): each run in a fresh Kata sandbox via
+  // xyne-claw-auth → xyne-claw (XYNE_CLAW_AUTH_URL / INTERNAL_S2S_KEY). Set it on the process that
+  // runs workflow steps (the workflows worker). Off: CODE steps fail closed.
+  ENABLE_WORKFLOWS_SANDBOX: Joi.boolean().default(false),
   ENABLE_CONVERSATIONAL_FLOW_WORKER: Joi.boolean().default(false),
   CONVERSATIONAL_FLOW_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(50),
   CONVERSATIONAL_FLOW_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(60_000),
@@ -412,11 +445,6 @@ const envSchema = Joi.object({
   GENIUS_API_URL: Joi.string().uri().default('http://localhost:8000'),
   GENIUS_API_KEY: Joi.string().allow('').default(''),
   QUERY_ROUTING_KEY: Joi.string().allow('').default(''),
-  // Outage Verification API Configuration
-  OUTAGE_VERIFICATION_AUTH_KEY: Joi.string().allow('').default(''),
-  OUTAGE_VERIFICATION_EMAIL: Joi.string().allow('').default(''),
-  // Channel ID for the global outage alerts channel
-  OUTAGE_ALERT_CHANNEL_ID: Joi.string().allow('').default(''),
   // UPI Analytics Bot API Configuration
   GENIUS_UPI_ANALYTICS_API_URL: Joi.string().uri().default('http://localhost:8000'),
   GENIUS_UPI_ANALYTICS_API_KEY: Joi.string().allow('').default(''),
@@ -425,6 +453,8 @@ const envSchema = Joi.object({
   XYNE_API_KEY: Joi.string().allow('').default(''),
   // Transcription Agent API Key (for S2S authentication)
   TRANSCRIPTION_AGENT_API_KEY: Joi.string().default(''),
+  // Transcription agent (its agent_name) for every call when Superposition isn't used; checked at PYTHON_AGENT_URL/health
+  TRANSCRIPTION_AGENT_NAME: Joi.string().allow('').default(''),
   // Mettle user sync webhook API Key (for S2S authentication)
   METTLE_USER_SYNC_API_KEY: Joi.string().allow('').default(''),
   // Team intelligence sync API Key (for S2S authentication)
@@ -446,6 +476,9 @@ const envSchema = Joi.object({
   SUPERPOSITION_LOTUS_WORKSPACE_ID: Joi.string().allow('').default('lotus'),
   SUPERPOSITION_POLLING_INTERVAL: Joi.number().default(60000), // 60 seconds in milliseconds
   SUPERPOSITION_TIMEOUT: Joi.number().default(30000), // 30 seconds in milliseconds
+  // JSON object of Superposition key -> value: the default a read gets when Superposition has no
+  // value for the key (see superpositionDefault). Unset keys keep the code's own default.
+  SUPERPOSITION_DEFAULTS: Joi.string().allow('').default(''),
   // Jenkins Configuration
   JENKINS_BASE_URL: Joi.string().uri().default(''),
   JENKINS_JOB_PATH: Joi.string().default(''),
@@ -498,12 +531,19 @@ const envSchema = Joi.object({
   JIRA_MIGRATION_BOT_EMAIL: Joi.string().allow('').default(''),
   JIRA_MIGRATION_BOT_AUTH_TOKEN: Joi.string().allow('').default(''),
   ENCRYPTION_KEY: Joi.string().allow('').default(''),
+  // 32 random bytes as 64 hex characters. HMAC key for form_entity_values.textHash, which text
+  // custom-field filters match on. Changing it means recomputing every stored textHash.
+  FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).required(),
   ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
+  // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
+  // encrypted from now on: each file records its own chunk size, so changing this leaves
+  // existing files readable.
+  STORAGE_FILE_CHUNK_SIZE: Joi.number().integer().min(4 * 1024).max(4 * 1024 * 1024).default(1024 * 1024),
   // How long the encrypted-fields config fetched from the encryption service is
   // cached before a background refresh; the rollout latency of a config change.
   ENCRYPTED_FIELDS_CACHE_TTL_MS: Joi.number().integer().min(1000).default(15 * 60 * 1000),
@@ -537,6 +577,10 @@ const envSchema = Joi.object({
   DRIVE_IMPORT_MAX_FILES: Joi.number().integer().min(1).default(7000), // files per folder import
   DRIVE_IMPORT_MAX_TOTAL_BYTES: Joi.number().integer().min(1).default(1024 * 1024 * 1024), // 1 GB / folder
   DRIVE_IMPORT_MAX_DEPTH: Joi.number().integer().min(1).default(40), // folder nesting depth
+  // Google Meet's own transcripts, read through the Meet REST API. Turning this on adds
+  // two Meet scopes to "Connect Google Calendar": the Google Cloud project must have the
+  // Meet REST API enabled and both scopes on its OAuth consent screen first.
+  GOOGLE_MEET_TRANSCRIPTS_ENABLED: Joi.boolean().default(false),
   VESPA_QUEUE_NAMES: Joi.string().default('vespa-ingestion,vespa-files'),
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
@@ -552,6 +596,8 @@ const envSchema = Joi.object({
   MICROSOFT_GRAPH_BASE_URL: Joi.string().uri().default('https://graph.microsoft.com/v1.0'),
   MICROSOFT_GRAPH_CLIENT_STATE_BACKFILL_ENABLED: Joi.boolean().default(false),
   // XYNE Claw Integration (Ask AI v2)
+  // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
+  XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
   XYNE_CLAW_S2S_KEY: Joi.string().allow('').default(''),
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
@@ -578,6 +624,23 @@ const envSchema = Joi.object({
   ENC_S2S_KEY: Joi.string().allow(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
+  // The transit proxies (and the encryption service) are deployed. true:
+  // - bots reach /api/apps only through the ingress proxy, so chat/postMessage and
+  //   chat/updateMessage always go through their encryption contract and a bot that calls the
+  //   backend directly is refused (TRANSIT_KEY_REQUIRED);
+  // - call AI runs on the egress proxy (TRANSIT_PROXY_EGRESS_URL), so the backend never holds
+  //   the summary or title in plaintext.
+  // false (default, e.g. open source without encryption): the apps routes take plaintext as
+  // before (a request that came through the proxy is refused, TRANSIT_PROXY_NOT_ENABLED, rather
+  // than stored as transit ciphertext the backend cannot use), and call AI calls LiteLLM
+  // directly (LITELLM_BASE_URL, CALL_LITELLM_API_KEY).
+  TRANSIT_PROXY_ENABLED: Joi.boolean().default(false),
+  // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
+  // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
+  TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
+  // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
+  TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
+  TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -748,6 +811,11 @@ const envSchema = Joi.object({
   GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS: Joi.number().integer().min(5).max(100).default(10),
   // Messages one subscriber holds unacked at a time.
   GOOGLE_PUBSUB_PULL_MAX_MESSAGES: Joi.number().integer().min(1).max(1000).default(16),
+  // Notion OAuth app for "Import my Notion" (Migrations → Notion). Unset: that button reports
+  // "not set up"; the integration-token import works without it.
+  NOTION_CLIENT_ID: Joi.string().allow('').default(''),
+  NOTION_CLIENT_SECRET: Joi.string().allow('').default(''),
+  NOTION_REDIRECT_URI: Joi.string().uri().allow('').default(''),
   MICROSOFT_CLIENT_ID: Joi.string().allow('').default(''),
   MICROSOFT_CLIENT_SECRET: Joi.string().allow('').default(''),
   MICROSOFT_TENANT_ID: Joi.string().allow('').default(''),
@@ -813,10 +881,30 @@ const envSchema = Joi.object({
   CONNECT_RETRY_MAX_DELAY_MS: Joi.number().integer().min(1).empty('').default(30_000),
 }).unknown();
 
+// Build-time defaults (env-override.ts, replaced by the private build) fill only variables the pod
+// leaves unset. This is what the private pipeline used to inject here; with envDefaultOverrides in
+// this file it skips that patch.
+for (const [k, v] of Object.entries(envDefaultOverrides)) if (process.env[k] === undefined) process.env[k] = String(v);
+
 const { error, value: envVars } = envSchema.validate({ ...process.env, ...getKmsSecrets() });
 
 if (error) {
   throw new Error(`Config validation error: ${error.message}`);
+}
+
+/** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
+function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
+  if (!raw.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`Config validation error: SUPERPOSITION_DEFAULTS is not valid JSON (${(e as Error).message})`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Config validation error: SUPERPOSITION_DEFAULTS must be a JSON object of key -> value');
+  }
+  return parsed as Record<string, unknown>;
 }
 
 export const config = {
@@ -989,6 +1077,9 @@ export const config = {
   enableGmailPullWorker: envVars.ENABLE_GMAIL_PULL_WORKER as boolean,
   enableCalendarSyncWorker: envVars.ENABLE_CALENDAR_SYNC_WORKER,
   enableSocialMediaSyncWorker: envVars.ENABLE_SOCIAL_MEDIA_SYNC_WORKER,
+  enableXStreamWorker: envVars.ENABLE_X_STREAM_WORKER as boolean,
+  X_API_BASE: envVars.X_API_BASE as string,
+  X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
   // Radar execution engine. Two switches: enqueue on message insert, and run
@@ -1134,10 +1225,15 @@ export const config = {
     e2eePreviousMasterKeys: (envVars.CALL_E2EE_PREVIOUS_MASTER_KEYS
       ? JSON.parse(envVars.CALL_E2EE_PREVIOUS_MASTER_KEYS as string)
       : {}) as Record<string, string>,
+    e2eeKeySource: envVars.CALL_E2EE_KEY_SOURCE as 'derived' | 'encryption-service',
   },
   callRecording: {
     enabled: envVars.CALL_RECORDING_ENABLED,
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
+    templateUrl: envVars.CALL_RECORDING_TEMPLATE_URL as string,
+    segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
+    stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
+    proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
@@ -1157,6 +1253,7 @@ export const config = {
   ysweet: {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
+    storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,
@@ -1226,11 +1323,6 @@ export const config = {
     apiKey: envVars.GENIUS_API_KEY,
     queryRoutingKey: envVars.QUERY_ROUTING_KEY,
   },
-  outageVerification: {
-    authKey: envVars.OUTAGE_VERIFICATION_AUTH_KEY,
-    email: envVars.OUTAGE_VERIFICATION_EMAIL,
-    channelId: envVars.OUTAGE_ALERT_CHANNEL_ID,
-  },
   geniusUpiAnalytics: {
     apiUrl: envVars.GENIUS_UPI_ANALYTICS_API_URL,
     apiKey: envVars.GENIUS_UPI_ANALYTICS_API_KEY,
@@ -1240,6 +1332,7 @@ export const config = {
     apiKey: envVars.XYNE_API_KEY,
   },
   transcriptionAgentApiKey: envVars.TRANSCRIPTION_AGENT_API_KEY,
+  transcriptionAgentName: envVars.TRANSCRIPTION_AGENT_NAME as string,
   mettleUserSyncApiKey: envVars.METTLE_USER_SYNC_API_KEY,
   teamIntelligenceSyncApiKey: envVars.TEAM_INTELLIGENCE_SYNC_API_KEY,
   telepresenceMonitoringApiKey: envVars.TELEPRESENCE_MONITORING_API_KEY,
@@ -1273,6 +1366,7 @@ export const config = {
     lotusWorkspaceId: envVars.SUPERPOSITION_LOTUS_WORKSPACE_ID,
     pollingInterval: envVars.SUPERPOSITION_POLLING_INTERVAL,
     timeout: envVars.SUPERPOSITION_TIMEOUT,
+    defaults: parseSuperpositionDefaults(envVars.SUPERPOSITION_DEFAULTS as string),
   },
   jenkins: {
     baseUrl: envVars.JENKINS_BASE_URL,
@@ -1297,6 +1391,7 @@ export const config = {
     workerConcurrency: envVars.WORKFLOWS_WORKER_CONCURRENCY as number,
     lockDurationMs: envVars.WORKFLOWS_LOCK_DURATION_MS as number,
     baseUrl: (envVars.WORKFLOWS_BASE_URL || envVars.BACKEND_URL) as string,
+    sandboxEnabled: envVars.ENABLE_WORKFLOWS_SANDBOX as boolean,
     conversationalFlow: {
       workerEnabled: envVars.ENABLE_CONVERSATIONAL_FLOW_WORKER as boolean,
       workerConcurrency: envVars.CONVERSATIONAL_FLOW_WORKER_CONCURRENCY as number,
@@ -1403,11 +1498,13 @@ export const config = {
     enableDbDecryption: envVars.ENABLE_DB_DECRYPTION as boolean,
     enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
+    storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
     orgProvisionEnabled: envVars.ENC_ORG_PROVISION as boolean,
     workspaceProvisionEnabled: envVars.ENC_WORKSPACE_PROVISION as boolean,
   },
   encryptionKey: envVars.ENCRYPTION_KEY as string,
+  formFieldTextHashKey: envVars.FORM_FIELD_TEXT_HASH_KEY as string,
   secretsVault: {
     cacheTtlMs: envVars.SECRETS_VAULT_CACHE_TTL_MS as number,
   },
@@ -1418,6 +1515,9 @@ export const config = {
     maxFiles: envVars.DRIVE_IMPORT_MAX_FILES as number,
     maxTotalBytes: envVars.DRIVE_IMPORT_MAX_TOTAL_BYTES as number,
     maxDepth: envVars.DRIVE_IMPORT_MAX_DEPTH as number,
+  },
+  meetTranscripts: {
+    enabled: envVars.GOOGLE_MEET_TRANSCRIPTS_ENABLED as boolean,
   },
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,
@@ -1438,6 +1538,7 @@ export const config = {
     clientStateBackfillEnabled: envVars.MICROSOFT_GRAPH_CLIENT_STATE_BACKFILL_ENABLED as boolean,
   },
   xyneClaw: {
+    enabled: envVars.XYNE_CLAW_ENABLED as boolean,
     url: envVars.XYNE_CLAW_URL as string,
     s2sKey: envVars.XYNE_CLAW_S2S_KEY as string,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
@@ -1487,6 +1588,10 @@ export const config = {
   internal: {
     encryptionS2sKey: envVars.ENC_S2S_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
+    transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
+    transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
+    transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
+    transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
   },
   emailFetch: {
@@ -1620,6 +1725,11 @@ export const config = {
     pubsubMaxDeliveryAttempts: envVars.GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS as number,
     pubsubPullMaxMessages: envVars.GOOGLE_PUBSUB_PULL_MAX_MESSAGES as number,
   },
+  notion: {
+    clientId: envVars.NOTION_CLIENT_ID as string,
+    clientSecret: envVars.NOTION_CLIENT_SECRET as string,
+    redirectUri: envVars.NOTION_REDIRECT_URI as string,
+  },
   microsoft: {
     clientId: envVars.MICROSOFT_CLIENT_ID as string,
     clientSecret: envVars.MICROSOFT_CLIENT_SECRET as string,
@@ -1688,3 +1798,12 @@ export const config = {
     connectMaxDelayMs: envVars.CONNECT_RETRY_MAX_DELAY_MS as number,
   },
 };
+
+/**
+ * The default to pass a Superposition read for `key`: this stack's SUPERPOSITION_DEFAULTS value
+ * when it has the code default's type, else the code default itself.
+ */
+export function superpositionDefault<T>(key: string, codeDefault: T): T {
+  const value = config.superposition.defaults[key];
+  return value !== undefined && typeof value === typeof codeDefault ? (value as T) : codeDefault;
+}

@@ -1,7 +1,8 @@
 import { AttachmentEntityType, ChannelScopeType } from '@xyne/shared';
 import { db } from '@/database/client';
+import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
+import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { getFlowJsonContentForNotification } from '@/utils/flowJson';
 import { extractLinksFromContent } from '@/utils/urlUtils';
 import { buildFormFields, type TicketDynamicFieldValue } from '@/zero/vespa-injection/core/form-fields';
@@ -63,15 +64,15 @@ async function threadSenders(conversationIds: string[]): Promise<Map<string, str
 async function ticketFormFields(ticketIds: string[]): Promise<Map<string, ReturnType<typeof buildFormFields>>> {
   const out = new Map<string, ReturnType<typeof buildFormFields>>();
   if (ticketIds.length === 0) return out;
-  const values = await db.formEntityValues.findMany({
+  const values = await findFormEntityValues(db, {
     where: { entityId: { in: ticketIds }, entityType: 'TICKET' },
-    select: { entityId: true, fieldId: true, actualFieldValue: true },
   });
   const definitions = await resolveFieldDefinitionsByIds(db, ids(values.map((v) => v.fieldId)));
   const fieldTypeByFieldId = new Map([...definitions].map(([fieldId, d]) => [fieldId, d.fieldType]));
   const byTicket = new Map<string, TicketDynamicFieldValue[]>();
-  for (const { entityId, fieldId, actualFieldValue } of values) {
-    byTicket.set(entityId, [...(byTicket.get(entityId) ?? []), { fieldId, actualFieldValue } as TicketDynamicFieldValue]);
+  for (const value of values) {
+    const entry: TicketDynamicFieldValue = { fieldId: value.fieldId, value: value.value };
+    byTicket.set(value.entityId, [...(byTicket.get(value.entityId) ?? []), entry]);
   }
   for (const id of ticketIds) out.set(id, buildFormFields(byTicket.get(id) ?? [], fieldTypeByFieldId));
   return out;
@@ -205,7 +206,7 @@ const loaders: Record<string, Loader> = {
   mail: async (hits) => {
     const emails = await db.email.findMany({
       where: { id: { in: ids(hits.map((h) => h.docId)) } },
-      select: { id: true, subject: true, from: true, to: true, conversationId: true },
+      select: { id: true, subject: true, from: true, to: true, body: true, conversationId: true },
     });
     const tickets = await db.ticket.findMany({
       where: { conversationId: { in: ids(emails.map((e) => e.conversationId)) } },
@@ -221,6 +222,8 @@ const loaders: Record<string, Loader> = {
         subject: e.subject,
         from: e.from,
         to: e.to,
+        // the body's chunks exactly as mapEmail indexed them, so the n-th chunk lines up with the n-th hashed one
+        chunks: chunkPlainText(extractPlainTextFromHtml(e.body || '') || e.subject),
         ...(ticket?.xyneId != null ? { xyneId: ticket.xyneId } : {}),
         ticketFormFields: fields,
         ticketFormFieldValues: Array.from(new Set(fields.map((f) => f.fieldValue))),

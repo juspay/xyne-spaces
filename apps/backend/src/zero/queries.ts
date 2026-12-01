@@ -8,6 +8,7 @@ import {
 } from '@rocicorp/zero';
 import {
   AccessType,
+  applyTypedDynamicFieldFilter,
   BaseTicketType,
   BoardType,
   CallType,
@@ -21,6 +22,7 @@ import {
   LookupType,
   ShareableEntityType, SummaryTemplateVisibility, UserResponsibility } from '@xyne/shared';
 import { z } from 'zod';
+import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import {
   CanvasVisibility,
   ChannelVisibility,
@@ -107,6 +109,7 @@ const kanbanTicketsPageArgsSchema = z.object({
         type: z.literal('formField'),
         fieldId: z.string(),
         fieldName: z.string().optional(),
+        // Saved views from before the type was stored can omit it; the group then matches on actualFieldValue.
         fieldType: z.string().optional(),
       }),
     ])
@@ -118,6 +121,8 @@ const kanbanTicketsPageArgsSchema = z.object({
     .array(z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])),
+      // Optional until PR 4: old clients omit it and match on actualFieldValue.
+      fieldType: z.string().optional(),
     }))
     .optional(),
   filters: kanbanTicketPageFiltersSchema.optional(),
@@ -192,21 +197,26 @@ export const parseAssigneeFilter = (values: readonly string[]): ParsedAssigneeFi
   };
 };
 
-const toActualFieldValueQueryValue = (
-  value: string | number | boolean,
-): string | number | boolean =>
-  typeof value === 'string' ? JSON.stringify(value) : value;
-
 const supportDynamicFieldFiltersSchema = z
   .array(
     z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
-    })
+      // Values match on the typed columns for this type; with no values or range, the field only has to be set.
+      // Optional until PR 4: old clients omit it and match on actualFieldValue.
+      fieldType: z.string().optional(),
+      dateRange: z.object({ start: z.number().optional(), end: z.number().optional() }).optional(),
+    }),
   )
   .optional();
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
+
+// Requests without a fieldType match on actualFieldValue, which every write still fills (dual write).
+const toActualFieldValueQueryValue = (
+  value: string | number | boolean,
+): string | number | boolean =>
+  typeof value === 'string' ? JSON.stringify(value) : value;
 
 const applySupportDynamicFieldFilters = (
   query: any,
@@ -214,19 +224,20 @@ const applySupportDynamicFieldFilters = (
 ) => {
   if (!dynamicFieldFilters?.length) return query;
   for (const fieldFilter of dynamicFieldFilters) {
-    const { fieldId, values } = fieldFilter;
+    const { fieldId, fieldType, values } = fieldFilter;
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
-      let fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
-      if (values && values.length > 0) {
-        fevQuery = fevQuery.where((helpers: any) =>
-          helpers.or(
-            ...values.map((value: string | number | boolean) =>
-              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-            ),
-          ),
-        );
+      const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
+      if (fieldType) {
+        return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, formEntityValueTextHash);
       }
-      return fevQuery;
+      if (!values || values.length === 0) return fevQuery;
+      return fevQuery.where((helpers: any) =>
+        helpers.or(
+          ...values.map((value: string | number | boolean) =>
+            helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
+          ),
+        ),
+      );
     });
   }
   return query;
@@ -244,8 +255,8 @@ const relateSupportDynamicFieldValues = (
     ]),
   ];
   return fieldIds.length > 0
-    ? fev.where('entityType', 'TICKET').where('fieldId', 'IN', fieldIds)
-    : fev.where('fieldId', '__no_dynamic_field_filters__');
+    ? fev.where('entityType', 'TICKET').where('fieldId', 'IN', fieldIds).related('items')
+    : fev.where('fieldId', '__no_dynamic_field_filters__').related('items');
 };
 
 const supportTicketFilterArgsSchema = z.object({
@@ -596,18 +607,25 @@ const applyKanbanTicketPageConditions = (
     for (const dynamicFieldFilter of dynamicFieldScalarFilters) {
       if (dynamicFieldFilter.values.length === 0) continue;
 
-      query = query.whereExists('formEntityValues', (formEntityValue: any) =>
-        formEntityValue
+      query = query.whereExists('formEntityValues', (formEntityValue: any) => {
+        const fevQuery = formEntityValue
           .where('entityType', 'TICKET')
-          .where('fieldId', dynamicFieldFilter.fieldId)
-          .where((helpers: any) =>
-            helpers.or(
-              ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
-                helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-              ),
+          .where('fieldId', dynamicFieldFilter.fieldId);
+        if (dynamicFieldFilter.fieldType) {
+          return applyTypedDynamicFieldFilter(
+            fevQuery,
+            { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
+            formEntityValueTextHash,
+          );
+        }
+        return fevQuery.where((helpers: any) =>
+          helpers.or(
+            ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
+              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
             ),
           ),
-      );
+        );
+      });
     }
   }
 
@@ -630,12 +648,13 @@ const applyKanbanTicketPageConditions = (
         ? query.where('merchantId', 'IS', null)
         : query.where('merchantId', groupKey);
   } else if (typeof groupBy === 'object' && groupBy.type === 'formField' && formFieldValue !== undefined) {
-    query = query.whereExists('formEntityValues', (formEntityValue: any) =>
-      formEntityValue
-        .where('entityType', 'TICKET')
-        .where('fieldId', groupBy.fieldId)
-        .where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue)),
-    );
+    query = query.whereExists('formEntityValues', (formEntityValue: any) => {
+      const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
+      if (!groupBy.fieldType) {
+        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+      }
+      return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, formEntityValueTextHash);
+    });
   }
 
   return query;
@@ -745,7 +764,7 @@ const buildKanbanTicketsPageV3Query = (
 
   if (args.formEntityValueFieldIds?.length) {
     finalQuery = finalQuery.related('formEntityValues', (fev: typeof zql.form_entity_values) =>
-      fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField'),
+      fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField').related('items'),
     );
   }
 
@@ -787,7 +806,8 @@ const buildTableTicketsPageQuery = (
       fev
         .where('fieldId', 'IN', args.formEntityValueFieldIds ?? [])
         .related('formField')
-        .related('globalField'),
+        .related('globalField')
+        .related('items'),
     );
   }
 
@@ -1516,7 +1536,7 @@ export const queries: AnyQueryRegistry = defineQueries({
       // All dynamic field filtering is done client-side via applyTicketFilters
       if (formEntityValueFieldIds && formEntityValueFieldIds.length > 0) {
         finalQuery = finalQuery.related('formEntityValues', fev =>
-          fev.where('fieldId', 'IN', formEntityValueFieldIds).related('formField').related('globalField'),
+          fev.where('fieldId', 'IN', formEntityValueFieldIds).related('formField').related('globalField').related('items'),
         );
       }
 
@@ -1630,7 +1650,7 @@ export const queries: AnyQueryRegistry = defineQueries({
       // All dynamic field filtering is done client-side via applyTicketFilters
       if (formEntityValueFieldIds && formEntityValueFieldIds.length > 0) {
         finalQuery = finalQuery.related('formEntityValues', fev =>
-          fev.where('fieldId', 'IN', formEntityValueFieldIds).related('formField').related('globalField'),
+          fev.where('fieldId', 'IN', formEntityValueFieldIds).related('formField').related('globalField').related('items'),
         );
       }
 
@@ -1657,7 +1677,7 @@ export const queries: AnyQueryRegistry = defineQueries({
 
       if (args.formEntityValueFieldIds?.length) {
         finalQuery = finalQuery.related('formEntityValues', (fev: any) =>
-          fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField'),
+          fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField').related('items'),
         );
       }
 
@@ -1685,7 +1705,7 @@ export const queries: AnyQueryRegistry = defineQueries({
 
       if (args.formEntityValueFieldIds?.length) {
         finalQuery = finalQuery.related('formEntityValues', (fev: any) =>
-          fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField'),
+          fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField').related('items'),
         );
       }
 
@@ -3386,6 +3406,21 @@ export const queries: AnyQueryRegistry = defineQueries({
       );
     }
   ),
+ 
+  starredCanvases: defineQuery(z.object({}), ({ ctx }) => {
+    return zql.canvas_user_status
+      .where('userId', ctx.userID)
+      .where('isStarred', true)
+      .whereExists('canvas', canvas =>
+        applyUserAndPublicChannelCanvasFilter(canvas.where('docType', DocType.Canvas), ctx.userID),
+      )
+      .related('canvas', canvas =>
+        includeCurrentUserCanvasStatus(canvas.related('participants'), ctx.userID),
+      )
+      // Most recently starred first; id is the tie-breaker so the order is stable.
+      .orderBy('updatedAt', 'desc')
+      .orderBy('id', 'desc');
+  }),
   userQuartoDocsPaginated: defineQuery(
     z.object({
       limit: z.number(),
@@ -5958,6 +5993,7 @@ dmChannelsLatestMessagesPaginated: defineQuery(
         .related('formField', q => q.related('globalField'))
         .related('globalField')
         .related('attachments')
+        .related('items')
         .orderBy('createdAt', 'asc');
     }
   ),
@@ -6023,7 +6059,7 @@ dmChannelsLatestMessagesPaginated: defineQuery(
   ),
     // Query to get all form entity values for tickets (cached for reuse across all boards)
   getAllFormEntityValues: defineQuery(() => {
-    return zql.form_entity_values.where('entityType', FormEntityType.TICKET).related('formField').related('globalField');
+    return zql.form_entity_values.where('entityType', FormEntityType.TICKET).related('formField').related('globalField').related('items');
   }),
 
   // Dashboard queries
@@ -6130,7 +6166,7 @@ dmChannelsLatestMessagesPaginated: defineQuery(
             // relation from hydrating a ticket's full PR history.
             .related('pullRequests', pullRequests => pullRequests.orderBy('date', 'desc').limit(1));
           if (includeColumnData) {
-            devTicket = devTicket.related('workflows').related('tags').related('formEntityValues');
+            devTicket = devTicket.related('workflows').related('tags').related('formEntityValues', fev => fev.related('items'));
           }
           return devTicket;
         })
@@ -6210,7 +6246,8 @@ dmChannelsLatestMessagesPaginated: defineQuery(
           ),
         )
         .related('formField')
-        .related('globalField');
+        .related('globalField')
+        .related('items');
     },
   ),
 
@@ -6234,7 +6271,8 @@ dmChannelsLatestMessagesPaginated: defineQuery(
           ),
         )
         .related('formField')
-        .related('globalField');
+        .related('globalField')
+        .related('items');
     },
   ),
 
@@ -6312,19 +6350,24 @@ dmChannelsLatestMessagesPaginated: defineQuery(
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       let query = zql.tickets
         .where('ticketType', BaseTicketType.Release)
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },
@@ -6334,8 +6377,11 @@ dmChannelsLatestMessagesPaginated: defineQuery(
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       // Exclude Release and Support tickets from regular search
       // Release tickets are managed separately, Support tickets are handled by IT Support Workflow
       let query = zql.tickets
@@ -6348,12 +6394,14 @@ dmChannelsLatestMessagesPaginated: defineQuery(
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },

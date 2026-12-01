@@ -2,6 +2,8 @@ import { type ReactElement, useMemo, useEffect, useRef, useState, useCallback } 
 import { useForm, Controller } from 'react-hook-form';
 import { Button } from '../../ui/Button/Button';
 import { AppFetchSection } from '../AppFetchSection/AppFetchSection';
+import { AppResourceSection } from './AppResourceSection';
+import { ATTACHABLE_RESOURCES } from './attachableResources';
 import Input from '../../ui/Input/Input';
 import Textarea from '../../ui/Textarea/Textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
@@ -23,6 +25,7 @@ import {
   Info,
   Command,
   Shield,
+  Boxes,
   Link2,
   DownloadCloud,
 } from 'lucide-react';
@@ -175,7 +178,7 @@ const CommandFormInline = ({
     <div className='p-3 rounded-md border border-ring bg-muted/20 space-y-2'>
       <div className='flex gap-2'>
         <div className='flex-1 space-y-1'>
-          <label htmlFor='command-name' className='text-xs font-medium text-foreground'>
+          <label htmlFor='command-name' className='block text-xs font-medium text-foreground'>
             Command name
           </label>
           <div className='relative'>
@@ -198,7 +201,7 @@ const CommandFormInline = ({
         </div>
       </div>
       <div className='space-y-1'>
-        <label htmlFor='command-description' className='text-xs font-medium text-foreground'>
+        <label htmlFor='command-description' className='block text-xs font-medium text-foreground'>
           Description
         </label>
         <Input
@@ -294,7 +297,7 @@ const ShortcutRow = ({
   readOnly = false,
 }: ShortcutRowProps): ReactElement => (
   <div className='flex items-center gap-2 p-2 rounded-md border border-border bg-muted/30 group'>
-    <div className='flex-shrink-0 w-6 h-6 rounded bg-primary/10 flex items-center justify-center'>
+    <div className='shrink-0 w-6 h-6 rounded bg-primary/10 flex items-center justify-center'>
       <Zap className='w-3.5 h-3.5 text-primary' />
     </div>
     <div className='flex-1 min-w-0'>
@@ -407,7 +410,10 @@ const ShortcutFormInline = ({
   return (
     <div className='p-3 rounded-md border border-ring bg-muted/20 space-y-2'>
       <div className='space-y-1'>
-        <label htmlFor='shortcut-command-name' className='text-xs font-medium text-foreground'>
+        <label
+          htmlFor='shortcut-command-name'
+          className='block text-xs font-medium text-foreground'
+        >
           Shortcut ID
         </label>
         <Input
@@ -424,7 +430,7 @@ const ShortcutFormInline = ({
         {nameError && <p className='text-xs text-destructive'>{nameError}</p>}
       </div>
       <div className='space-y-1'>
-        <label htmlFor='shortcut-description' className='text-xs font-medium text-foreground'>
+        <label htmlFor='shortcut-description' className='block text-xs font-medium text-foreground'>
           Description
         </label>
         <Input
@@ -728,7 +734,7 @@ const PermissionsSection = ({
                 role='button'
                 tabIndex={locked ? -1 : 0}
                 aria-pressed={selected.has(scope)}
-                className={`flex items-start gap-2.5 group px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                className={`flex items-start gap-2.5 group px-3 py-2 outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   locked ? 'cursor-not-allowed' : 'cursor-pointer'
                 }`}
                 onClick={() => {
@@ -865,7 +871,14 @@ function WebhookNameInput({
 
 // ─── Sectioned navigation ─────────────────────────────────────────────────────
 
-type EditAppSection = 'basic' | 'commands' | 'shortcuts' | 'permissions' | 'incoming' | 'fetch';
+type EditAppSection =
+  | 'basic'
+  | 'commands'
+  | 'shortcuts'
+  | 'permissions'
+  | 'resources'
+  | 'incoming'
+  | 'fetch';
 
 interface EditAppNavItem {
   id: EditAppSection;
@@ -1266,6 +1279,15 @@ export const EditAppForm = ({
     { id: 'shortcuts', label: 'Shortcuts', icon: <Zap className='size-4' /> },
     { id: 'permissions', label: 'Permissions', icon: <Shield className='size-4' /> },
     // Attachments are per-install, like incoming webhooks — meaningless on the template.
+    ...(isInstallMode
+      ? [
+          {
+            id: 'resources' as const,
+            label: 'Workflow access',
+            icon: <Boxes className='size-4' />,
+          },
+        ]
+      : []),
     ...(showIncomingSection
       ? [
           {
@@ -1574,7 +1596,7 @@ export const EditAppForm = ({
                         {botChannels.map(channel => (
                           <SelectItem key={channel.id} value={channel.id}>
                             <span className='inline-flex items-center gap-1'>
-                              <span className='w-3.5 flex-shrink-0 flex items-center justify-center'>
+                              <span className='w-3.5 shrink-0 flex items-center justify-center'>
                                 {channel.visibility === 'PRIVATE' ? <Lock size={12} /> : '#'}
                               </span>
                               {channel.name}
@@ -1716,7 +1738,7 @@ export const EditAppForm = ({
                         size='sm'
                         onClick={() => void handleRenameWebhook(webhook.id)}
                         disabled={!editingName.trim()}
-                        className='h-7 w-7 p-0 flex-shrink-0 text-muted-foreground hover:text-foreground'
+                        className='h-7 w-7 p-0 shrink-0 text-muted-foreground hover:text-foreground'
                         data-track-category='INCOMING_WEBHOOKS'
                         data-track-name='Confirm_Rename_Webhook'
                       >
@@ -1731,7 +1753,7 @@ export const EditAppForm = ({
                           setEditingWebhookId(null);
                           setEditingName('');
                         }}
-                        className='h-7 w-7 p-0 flex-shrink-0 text-muted-foreground hover:text-foreground'
+                        className='h-7 w-7 p-0 shrink-0 text-muted-foreground hover:text-foreground'
                         data-track-category='INCOMING_WEBHOOKS'
                         data-track-name='Cancel_Rename_Webhook'
                       >
@@ -1753,7 +1775,7 @@ export const EditAppForm = ({
                             : 'Message'}
                         </span>
                         <span className='text-xs text-muted-foreground inline-flex items-center gap-0.5'>
-                          <span className='w-3 flex-shrink-0 flex items-center justify-center'>
+                          <span className='w-3 shrink-0 flex items-center justify-center'>
                             {webhook.channelVisibility === 'PRIVATE' ? <Lock size={10} /> : '#'}
                           </span>
                           {webhook.channelName}
@@ -1981,6 +2003,22 @@ export const EditAppForm = ({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeSection === 'resources' && installedAppId && (
+            <div className='flex flex-col gap-6'>
+              {ATTACHABLE_RESOURCES.map(resource => (
+                <AppResourceSection
+                  key={resource.resourceType}
+                  installedAppId={installedAppId}
+                  resourceType={resource.resourceType}
+                  noun={resource.noun}
+                  requiredPermission={resource.requiredPermission}
+                  loadOptions={resource.loadOptions}
+                  readOnly={!canEditInstallSettings}
+                />
+              ))}
             </div>
           )}
 

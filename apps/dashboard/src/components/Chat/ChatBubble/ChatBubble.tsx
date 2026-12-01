@@ -91,6 +91,10 @@ import {
   getParentMessageFromConversation,
 } from '../../../utils/conversationMessageHelpers';
 import {
+  isUndecryptableMessage,
+  UNDECRYPTABLE_MESSAGE_TEXT,
+} from '../../../utils/undecryptableMessage';
+import {
   MESSAGE_REMINDER_MENU_OPTIONS,
   REMINDER_TIME_OPTIONS,
   calculateCustomReminderTime,
@@ -387,7 +391,9 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     let previewText = '';
     const content = message.content;
 
-    if (content && typeof content === 'string') {
+    if (isUndecryptableMessage(content)) {
+      previewText = UNDECRYPTABLE_MESSAGE_TEXT;
+    } else if (content && typeof content === 'string') {
       const parser = new DOMParser();
       const doc = parser.parseFromString(content, 'text/html');
       const textContent = doc.body.textContent || '';
@@ -861,18 +867,22 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     );
   };
 
+  const isUndecryptable = isUndecryptableMessage(message.content);
   const canModifyMessage = user?.id ? isMessageEditable(message, user.id) : false;
   // The slash command artifact wrapper is the persisted rendering contract. Keep deletion available,
   // but do not open this message in the generic editor, which would discard that wrapper.
   const canEditMessage =
-    canModifyMessage && !isSlashCommandArtifactMessage(message.content) && !isSharedEntityMessage;
+    canModifyMessage &&
+    !isUndecryptable &&
+    !isSlashCommandArtifactMessage(message.content) &&
+    !isSharedEntityMessage;
   const canDeleteMessage = canModifyMessage && !hasTicket && !isSharedEntityMessage;
 
   // Check if message has meaningful text content (not just attachments).
   // Memoized: this runs a full DOMParser parse — doing it per render meant
   // every hover re-render re-parsed the message (audit finding #7).
   const hasTextContent = useMemo(() => {
-    if (!message?.content) return false;
+    if (!message?.content || isUndecryptableMessage(message.content)) return false;
 
     // Parse HTML and get text content
     const parser = new DOMParser();
@@ -986,7 +996,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   // registered once per list by MessageHoverToolbar (useMessageHoverShortcuts)
   // and resolve this bubble's handlers via the hover-actions registry below.
   const handleCopyContent = (): void => {
-    if (message?.content) {
+    if (message?.content && !isUndecryptable) {
       copyHtmlToClipboard(message.content)
         .then(() => {
           toast.success('Message content copied to clipboard');
@@ -1256,7 +1266,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         // `data-hovered` on the [data-message-id] root. Applied at the root so
         // every sub-layout (message, link/canvas previews, reply layout) is
         // covered uniformly and stays in sync with the toolbar.
-        'data-[hovered]:bg-muted/50',
+        'data-hovered:bg-muted/50',
         // Keyboard navigation adds an outline on top of the same tint, so a
         // selected row and a hovered row can be on screen together and stay
         // distinct. The outline is drawn by an ::after overlay rather than a
@@ -1266,11 +1276,11 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         // row's last child, so it sits above them; z-10 clears descendants
         // that raise themselves, and pointer-events-none keeps clicks and
         // hover actions reaching the message underneath.
-        'data-[keyboard-selected]:bg-muted/50',
-        'data-[keyboard-selected]:after:pointer-events-none data-[keyboard-selected]:after:absolute',
-        'data-[keyboard-selected]:after:inset-0 data-[keyboard-selected]:after:z-10',
-        'data-[keyboard-selected]:after:rounded-sm data-[keyboard-selected]:after:ring-2',
-        'data-[keyboard-selected]:after:ring-inset data-[keyboard-selected]:after:ring-primary',
+        'data-keyboard-selected:bg-muted/50',
+        'data-keyboard-selected:after:pointer-events-none data-keyboard-selected:after:absolute',
+        'data-keyboard-selected:after:inset-0 data-keyboard-selected:after:z-10',
+        'data-keyboard-selected:after:rounded-sm data-keyboard-selected:after:ring-2',
+        'data-keyboard-selected:after:ring-inset data-keyboard-selected:after:ring-primary',
       )}
       style={
         isMobile
@@ -1544,7 +1554,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             previewResult.type !== 'call_preview' &&
               'pl-4 border-l-4 border-l-gray-300 dark:border-l-gray-600',
             message.senderId === user?.id && 'max-[500px]:mb-5',
-            'group-data-[hovered]/bubble:bg-accent/50',
+            'group-data-hovered/bubble:bg-accent/50',
           )}
         >
           {previewResult.type === 'message_preview' ? (
@@ -1570,7 +1580,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
           className={cn(
             'pr-3 max-w-full pl-4 ml-14 transition-colors rounded-r border-l-4 border-l-gray-300 dark:border-l-gray-600',
             message.senderId === user?.id && 'max-[500px]:mb-5',
-            'group-data-[hovered]/bubble:bg-accent/50',
+            'group-data-hovered/bubble:bg-accent/50',
           )}
         >
           <CanvasPreview canvasId={canvasId} onClose={() => setShowCanvasPreview(false)} />
@@ -1678,7 +1688,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             <div className='space-y-2'>
               <label
                 htmlFor={customReminderDatePickerId}
-                className='text-sm font-medium text-foreground'
+                className='block text-sm font-medium text-foreground'
               >
                 When
               </label>
@@ -1688,7 +1698,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                 onSelect={setCustomReminderDate}
                 placeholder='Select date'
                 minDate={new Date(new Date().setHours(0, 0, 0, 0))}
-                inputClassName='w-full !h-9'
+                inputClassName='w-full h-9!'
                 showClearButton={false}
               />
             </div>
@@ -1696,7 +1706,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             <div className='space-y-2'>
               <label
                 htmlFor={customReminderTimeSelectId}
-                className='text-sm font-medium text-foreground'
+                className='block text-sm font-medium text-foreground'
               >
                 Time
               </label>
@@ -1751,7 +1761,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             <div className='flex items-center justify-between px-6 pt-6 pb-4 border-b border-border'>
               <h2 className='text-lg font-semibold text-foreground'>Delete message</h2>
               <button
-                className='rounded-sm text-foreground opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring/40 focus:ring-offset-2 disabled:pointer-events-none'
+                className='rounded-sm text-foreground opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-ring/40 focus:ring-offset-2 disabled:pointer-events-none'
                 onClick={() => setShowDeleteConfirm(false)}
                 data-track-category='CHAT_BUBBLE'
                 data-track-name='CLOSE_DELETE_CONFIRM_DIALOG'
@@ -1770,7 +1780,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
               {/* Message Preview */}
               <div className='bg-muted rounded-md p-3 border border-border'>
                 <div className='flex gap-3'>
-                  <div className='flex-shrink-0'>
+                  <div className='shrink-0'>
                     <Avatar userId={message.senderId} size='md' />
                   </div>
 

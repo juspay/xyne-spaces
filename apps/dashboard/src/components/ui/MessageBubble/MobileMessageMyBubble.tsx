@@ -1,6 +1,11 @@
 import React, { useMemo } from 'react';
 import { AvatarSize } from '../../UserAvatar/UserAvatar';
-import { MessageType, parseForwardedMessageXml, isForwardedMessageXml } from '@xyne/shared';
+import {
+  MessageType,
+  parseForwardedMessageXml,
+  isForwardedMessageXml,
+  readSlashCommandArtifactClosed,
+} from '@xyne/shared';
 import { formatTimeAmPm, formatRelativeTimestamp } from '../../../utils/dateUtils';
 import { useReactions } from '../../../hooks/useReaction';
 import { Bookmark } from 'lucide-react';
@@ -80,6 +85,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
   onClick,
 }) => {
   const { toggleReaction } = useReactions();
+  const slashCommandArtifactClosed = readSlashCommandArtifactClosed(message.metadata);
   const isDmReadOnly = useIsDmReadOnly(channelId);
   const attachments = message.attachments || [];
 
@@ -213,7 +219,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
                 renderNote={noteHtml => (
                   <div
                     className={cn(
-                      'jp-message-html whitespace-pre-wrap break-all-words inline-block text-[16px] leading-[1.5] text-foreground',
+                      'jp-message-html whitespace-pre-wrap inline-block text-[16px] leading-normal text-foreground',
                       getEmojiFontSizeClass(noteHtml),
                     )}
                   >
@@ -234,7 +240,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
                 {forwardedMessageData.optionalText && (
                   <div
                     className={cn(
-                      'jp-message-html whitespace-pre-wrap break-all-words inline-block text-[16px] leading-[1.5]',
+                      'jp-message-html whitespace-pre-wrap inline-block text-[16px] leading-normal',
                       getEmojiFontSizeClass(forwardedMessageData.optionalText),
                     )}
                   >
@@ -271,7 +277,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
                       renderNote={noteHtml => (
                         <div
                           className={cn(
-                            'jp-message-html whitespace-pre-wrap break-all-words inline-block text-muted-foreground',
+                            'jp-message-html whitespace-pre-wrap inline-block',
                             getEmojiFontSizeClass(noteHtml),
                           )}
                         >
@@ -286,7 +292,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
                   ) : (
                     <div
                       className={cn(
-                        'jp-message-html whitespace-pre-wrap break-all-words inline-block text-muted-foreground',
+                        'jp-message-html whitespace-pre-wrap inline-block',
                         getEmojiFontSizeClass(forwardedMessageData.content),
                       )}
                     >
@@ -318,7 +324,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
               hasMessageContent(message.content) && (
                 <div
                   className={cn(
-                    'jp-message-html whitespace-pre-wrap break-all-words inline-block text-[16px] leading-[1.5] text-foreground',
+                    'jp-message-html whitespace-pre-wrap inline-block text-[16px] leading-normal text-foreground',
                     getEmojiFontSizeClass(message.content),
                     isSystemMessage ? 'text-muted-foreground italic' : '',
                   )}
@@ -335,6 +341,7 @@ export const MobileMessageMyBubble: React.FC<MobileMessageMyBubbleProps> = ({
                       senderId: message.senderId,
                       createdAt: message.createdAt,
                       surface: context === 'thread' ? 'thread' : 'channel',
+                      ...(slashCommandArtifactClosed && { closed: slashCommandArtifactClosed }),
                     }}
                   />
                 </div>

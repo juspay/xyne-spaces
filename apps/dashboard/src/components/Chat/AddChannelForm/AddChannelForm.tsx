@@ -33,6 +33,13 @@ import {
   PromoteGroupDmRequest,
 } from '../../../services/Chat/channelService';
 import Input from '../../ui/Input';
+import {
+  EMPTY_X_APP_KEYS,
+  XAppKeysFields,
+  isXAppKeysComplete,
+  trimXAppKeys,
+} from '../../xyne-desk/DeskIntegrationCard/XAppKeysFields';
+import type { XAppKeys } from '../../../services/clients/socialMediaDeskApi';
 import Textarea from '../../ui/Textarea';
 import RadioGroup, { Radio } from '../../ui/RadioGroup';
 import { Badge } from '../../ui/Badge';
@@ -43,7 +50,13 @@ import { useOAuthProviders } from '../../../hooks/useOAuthProviders';
 import { useUserGroups } from '../../../hooks/useUserGroup';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { getWorkspaceSharedMailboxStatus } from '../../../services/clients/workspaceDeskApi';
-import { getOzonetelConfig } from '../../../services/clients/telephonyApi';
+import {
+  getCallProviders,
+  getCallRoutingKeys,
+  listCallConnections,
+  TELEPHONY_QUERY_KEYS,
+} from '../../../services/clients/telephonyApi';
+import { EntityMultiSelector } from '../../ui/EntitySelector/EntityMultiSelector';
 import { DeskType } from '@xyne/shared';
 import {
   GooglePlayServiceAccountKeyInput,
@@ -53,7 +66,6 @@ import {
 type ChannelFormMode = 'create' | 'promote';
 type ChannelFormData = CreateChannelFormData | PromoteGroupDmRequest;
 type ConnectorType = 'google' | 'microsoft' | null;
-type CallSource = 'OZONETEL';
 type Visibility = 'public' | 'private';
 
 interface SlackChannel {
@@ -97,7 +109,7 @@ const DESK_SOURCES: ReadonlyArray<{
   {
     value: DeskType.CALL,
     label: 'Call desk',
-    description: 'Create a call-first desk that can be used in workspace Ozonetel routing',
+    description: 'Create a call-first desk that receives calls from a call connection',
     icon: Phone,
   },
   {
@@ -148,11 +160,14 @@ function areGooglePlayApplicationsValid(applications: GooglePlayApplicationInput
   );
 }
 
-export type SocialProvider = 'GOOGLE_PLAY' | 'APP_STORE' | 'INSTAGRAM' | 'FACEBOOK';
+export type SocialProvider = 'GOOGLE_PLAY' | 'APP_STORE' | 'INSTAGRAM' | 'FACEBOOK' | 'X';
 
-/** Providers connected by an OAuth redirect: no extra fields here and the board is optional. */
+/**
+ * Providers connected by an OAuth redirect: the board is optional. Instagram and Facebook need no
+ * extra fields; X also needs the customer's own app keys (validated separately).
+ */
 export const isOAuthSocialProvider = (provider: SocialProvider | undefined): boolean =>
-  provider === 'INSTAGRAM' || provider === 'FACEBOOK';
+  provider === 'INSTAGRAM' || provider === 'FACEBOOK' || provider === 'X';
 
 export interface AppStoreDeskInput {
   keyId: string;
@@ -190,7 +205,9 @@ interface AddChannelFormProps {
       connector?: ConnectorType;
       channelType?: 'EMAIL' | 'SLACK' | 'APP' | 'CALL' | 'SOCIAL_MEDIA' | 'CHANNELS' | undefined;
       deskType?: DeskType;
-      callSource?: CallSource;
+      callConnectionId?: string;
+      callRoutingKeys?: string[];
+      callIsDefault?: boolean;
       dlEmail?: string;
       slackChannelId?: string;
       installedAppId?: string;
@@ -198,6 +215,7 @@ interface AddChannelFormProps {
       applications?: GooglePlayApplicationInput[];
       serviceAccountKey?: string;
       appStore?: AppStoreDeskInput;
+      xApp?: XAppKeys;
     },
   ) => void;
   onCancel: () => void;
@@ -240,8 +258,10 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
   ]);
   const [appStoreKeyId, setAppStoreKeyId] = useState('');
   const [appStorePrivateKey, setAppStorePrivateKey] = useState('');
+  const [xAppKeys, setXAppKeys] = useState<XAppKeys>(EMPTY_X_APP_KEYS);
 
   const isSocialMediaDeskValid = (boardId?: string): boolean => {
+    if (socialProvider === 'X') return isXAppKeysComplete(xAppKeys);
     if (isOAuthSocialProvider(socialProvider)) return true;
     if (!boardId) return false;
     return socialProvider === 'GOOGLE_PLAY'
@@ -251,7 +271,10 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           isAppStorePrivateKey(appStorePrivateKey) &&
           areAppStoreApplicationsValid(appStoreApplications);
   };
-  const selectedCallSource: CallSource = 'OZONETEL';
+  const [callProviderId, setCallProviderId] = useState('');
+  const [callConnectionId, setCallConnectionId] = useState('');
+  const [callRoutingKeys, setCallRoutingKeys] = useState<string[]>([]);
+  const [callIsDefault, setCallIsDefault] = useState(false);
   const { isMobile } = usePlatform();
   const { data: oauthProviders } = useOAuthProviders();
 
@@ -289,10 +312,36 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
     queryFn: getWorkspaceSharedMailboxStatus,
     enabled: requireConnector,
   });
-  const { data: ozonetelConfig } = useQuery({
-    queryKey: ['workspace-ozonetel-config'],
-    queryFn: () => getOzonetelConfig(),
-    enabled: requireConnector && deskType === DeskType.CALL,
+  const isCallDeskForm = requireConnector && deskType === DeskType.CALL;
+  const { data: callConnections = [], isLoading: isLoadingCallConnections } = useQuery({
+    queryKey: TELEPHONY_QUERY_KEYS.connections,
+    queryFn: listCallConnections,
+    enabled: isCallDeskForm,
+  });
+  const { data: allCallProviders = [] } = useQuery({
+    queryKey: TELEPHONY_QUERY_KEYS.providers,
+    queryFn: getCallProviders,
+    enabled: isCallDeskForm,
+  });
+  // Only providers the workspace has connected; the first one is picked until the user chooses.
+  const callProviders = allCallProviders.filter(provider =>
+    callConnections.some(connection => connection.provider === provider.id),
+  );
+  const activeCallProviderId = callProviderId || callProviders[0]?.id || '';
+  const activeCallProvider = callProviders.find(provider => provider.id === activeCallProviderId);
+  const providerCallConnections = callConnections.filter(
+    connection => connection.provider === activeCallProviderId,
+  );
+  const selectedCallConnectionId =
+    callConnectionId ||
+    (providerCallConnections.length === 1 ? (providerCallConnections[0]?.id ?? '') : '');
+  const callRoutingKeyLabel = activeCallProvider?.routingKeyLabel ?? 'Campaign';
+  const { data: callRoutingKeyOptions = [], isLoading: isLoadingCallRoutingKeys } = useQuery({
+    queryKey: TELEPHONY_QUERY_KEYS.routingKeys(selectedCallConnectionId),
+    queryFn: () => getCallRoutingKeys(selectedCallConnectionId),
+    enabled:
+      isCallDeskForm && !!selectedCallConnectionId && !!activeCallProvider?.supportsRoutingKeys,
+    retry: false,
   });
 
   const workspaceDomain = workspaceMailbox?.displayName?.split('@')[1]?.toLowerCase() ?? '';
@@ -431,7 +480,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                       })),
                     },
                   }
-                : {}),
+                : socialProvider === 'X'
+                  ? { xApp: trimXAppKeys(xAppKeys) }
+                  : {}),
             assigneeUserGroupId: value.assigneeUserGroupId,
           });
         } else if (deskType === DeskType.DL) {
@@ -449,7 +500,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
             connector: null,
             channelType: 'CALL',
             deskType: DeskType.CALL,
-            callSource: selectedCallSource,
+            callConnectionId: selectedCallConnectionId,
+            callRoutingKeys,
+            callIsDefault,
             assigneeUserGroupId: value.assigneeUserGroupId,
           });
         } else {
@@ -501,7 +554,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
     (requireConnector &&
       deskType === DeskType.SOCIAL_MEDIA &&
       !isSocialMediaDeskValid(boardIdValue)) ||
-    (requireConnector && deskType === DeskType.CALL && !ozonetelConfig?.configured) ||
+    (requireConnector && deskType === DeskType.CALL && !selectedCallConnectionId) ||
     duplicateCheck?.isDuplicate === true;
 
   const submitDisabledReason = ((): string | null => {
@@ -539,6 +592,12 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           return 'Android package names must be unique';
         if (!boardIdValue) return 'Please select a board';
       }
+      if (
+        deskType === DeskType.SOCIAL_MEDIA &&
+        socialProvider === 'X' &&
+        !isXAppKeysComplete(xAppKeys)
+      )
+        return 'Enter all four X app keys in full (each is at least 10 characters)';
       if (deskType === DeskType.SOCIAL_MEDIA && socialProvider === 'APP_STORE') {
         if (!APP_STORE_KEY_ID_PATTERN.test(appStoreKeyId.trim()))
           return 'Enter the Key ID from App Store Connect';
@@ -557,8 +616,10 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           return 'Bundle IDs must be unique';
         if (!boardIdValue) return 'Please select a board';
       }
-      if (deskType === DeskType.CALL && !ozonetelConfig?.configured)
-        return 'Ozonetel is not configured. Set it up in Desk Integrations first.';
+      if (deskType === DeskType.CALL && !selectedCallConnectionId)
+        return callConnections.length === 0
+          ? 'No call connections yet. Add one in Desk Integrations first.'
+          : 'Please select a call connection';
     }
     return null;
   })();
@@ -656,9 +717,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
   const renderFormComponent = (): ReactElement => (
     <div data-testid='add-channel-form' className='space-y-6 w-full'>
       {title ? (
-        <div className='text-xl font-medium text-foreground mb-1'>{title}</div>
+        <div className='text-xl font-medium text-foreground'>{title}</div>
       ) : (
-        <div className='text-xl font-medium text-foreground mb-1'>
+        <div className='text-xl font-medium text-foreground'>
           {mode === 'promote' ? 'Promote to Channel' : 'Create a channel'}
         </div>
       )}
@@ -666,7 +727,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       {/* Desk source selector */}
       {requireConnector && (
         <div className='space-y-1.5'>
-          <label htmlFor='desk-source' className='text-sm font-medium text-foreground'>
+          <label htmlFor='desk-source' className='block text-sm font-medium text-foreground'>
             Desk source
           </label>
           <Select value={deskType} onValueChange={value => handleSourceChange(value as DeskType)}>
@@ -700,7 +761,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
             <div className='flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3'>
               <AlertCircle
                 size={16}
-                className='mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400'
+                className='mt-0.5 shrink-0 text-amber-600 dark:text-amber-400'
               />
               <div className='text-sm text-foreground'>
                 <div className='font-medium'>Workspace shared mailbox not configured</div>
@@ -744,38 +805,128 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       )}
 
       {requireConnector && deskType === DeskType.CALL && (
-        <div className='space-y-2'>
-          <label htmlFor='call-source-select' className='text-sm font-medium text-foreground'>
-            Call source <span className='text-muted-foreground'>*</span>
-          </label>
-          <Select value={selectedCallSource} disabled>
-            <SelectTrigger id='call-source-select' className='w-full'>
-              <SelectValue placeholder='Select a source' />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value='OZONETEL'>Ozonetel</SelectItem>
-            </SelectContent>
-          </Select>
-          {!ozonetelConfig?.configured ? (
+        <div className='space-y-3'>
+          {!isLoadingCallConnections && callConnections.length === 0 ? (
             <div className='flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3'>
               <AlertCircle
                 size={16}
-                className='mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400'
+                className='mt-0.5 shrink-0 text-amber-600 dark:text-amber-400'
               />
               <div className='text-sm text-foreground'>
-                <div className='font-medium'>Ozonetel is not configured yet</div>
+                <div className='font-medium'>No call connections yet</div>
                 <div className='text-xs text-muted-foreground mt-1'>
-                  Configure Ozonetel first from{' '}
-                  <span className='font-medium'>Desk Integrations</span>, then create this call
-                  desk.
+                  Add one from <span className='font-medium'>Desk Integrations</span>, then create
+                  this call desk.
                 </div>
               </div>
             </div>
           ) : (
-            <p className='text-xs text-muted-foreground'>
-              Ozonetel is configured. You can route campaigns to this call desk from Desk
-              Integrations.
-            </p>
+            <>
+              <div className='space-y-2'>
+                <label
+                  htmlFor='call-provider-select'
+                  className='block text-sm font-medium text-foreground'
+                >
+                  Call provider <span className='text-muted-foreground'>*</span>
+                </label>
+                <Select
+                  value={activeCallProviderId}
+                  onValueChange={value => {
+                    setCallProviderId(value);
+                    setCallConnectionId('');
+                    setCallRoutingKeys([]);
+                    setCallIsDefault(false);
+                  }}
+                  disabled={callProviders.length <= 1}
+                >
+                  <SelectTrigger id='call-provider-select' className='w-full'>
+                    <SelectValue placeholder='Select a provider' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {callProviders.map(provider => (
+                      <SelectItem key={provider.id} value={provider.id}>
+                        {provider.displayName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className='space-y-2'>
+                <label
+                  htmlFor='call-connection-select'
+                  className='block text-sm font-medium text-foreground'
+                >
+                  Call connection <span className='text-muted-foreground'>*</span>
+                </label>
+                <Select
+                  value={selectedCallConnectionId}
+                  onValueChange={value => {
+                    setCallConnectionId(value);
+                    setCallRoutingKeys([]);
+                    setCallIsDefault(false);
+                  }}
+                >
+                  <SelectTrigger id='call-connection-select' className='w-full'>
+                    <SelectValue placeholder='Select a call connection' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {providerCallConnections.map(connection => (
+                      <SelectItem key={connection.id} value={connection.id}>
+                        {connection.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {selectedCallConnectionId ? (
+                <>
+                  <div className='space-y-2'>
+                    <label className='block text-sm font-medium text-foreground'>
+                      {callRoutingKeyLabel}s
+                    </label>
+                    <EntityMultiSelector
+                      options={[...new Set([...callRoutingKeyOptions, ...callRoutingKeys])].map(
+                        key => ({ value: key, label: key, icon: null }),
+                      )}
+                      selectedValues={callRoutingKeys}
+                      onMultiSelect={setCallRoutingKeys}
+                      allowCreate={true}
+                      onCreateOption={value =>
+                        setCallRoutingKeys(current =>
+                          [...new Set([...current, value.trim()])].filter(Boolean),
+                        )
+                      }
+                      isLoading={isLoadingCallRoutingKeys}
+                      placeholder={`Select ${callRoutingKeyLabel.toLowerCase()}s (optional)`}
+                      searchPlaceholder={`Search ${callRoutingKeyLabel.toLowerCase()}s`}
+                      showSearch={true}
+                      width='100%'
+                    />
+                  </div>
+                  <label className='flex items-start gap-2 text-sm text-foreground'>
+                    <input
+                      type='checkbox'
+                      checked={callIsDefault}
+                      onChange={e => setCallIsDefault(e.target.checked)}
+                      className='mt-0.5 h-4 w-4 rounded-sm border-border text-desk-accent focus:ring-desk-accent'
+                      data-track-category='ADD_CHANNEL_FORM'
+                      data-track-name='ToggleCallDeskDefault'
+                    />
+                    <span>
+                      Default desk for this connection
+                      <span className='block text-xs text-muted-foreground'>
+                        Also takes calls whose {callRoutingKeyLabel.toLowerCase()} no desk routes.
+                      </span>
+                    </span>
+                  </label>
+                  <p className='text-xs text-muted-foreground'>
+                    You can change these later in Desk Settings → Telephony.
+                  </p>
+                </>
+              ) : null}
+            </>
           )}
         </div>
       )}
@@ -783,7 +934,10 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       {/* Slack Channel Selection */}
       {requireConnector && deskType === DeskType.SLACK && (
         <div className='space-y-2'>
-          <label htmlFor='slack-channel-select' className='text-sm font-medium text-foreground'>
+          <label
+            htmlFor='slack-channel-select'
+            className='block text-sm font-medium text-foreground'
+          >
             Slack Channel <span className='text-muted-foreground'>*</span>
           </label>
           {isLoadingSlackChannels ? (
@@ -795,7 +949,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
             <div className='flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3'>
               <AlertCircle
                 size={16}
-                className='mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400'
+                className='mt-0.5 shrink-0 text-amber-600 dark:text-amber-400'
               />
               <div className='text-sm text-foreground'>
                 <div className='font-medium'>No Slack channels found</div>
@@ -843,7 +997,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       {/* Xyne App Selection */}
       {requireConnector && deskType === DeskType.APP && (
         <div className='space-y-2'>
-          <label htmlFor='app-desk-select' className='text-sm font-medium text-foreground'>
+          <label htmlFor='app-desk-select' className='block text-sm font-medium text-foreground'>
             Xyne App <span className='text-muted-foreground'>*</span>
           </label>
           {isLoadingEligibleApps ? (
@@ -855,7 +1009,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
             <div className='flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3'>
               <AlertCircle
                 size={16}
-                className='mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400'
+                className='mt-0.5 shrink-0 text-amber-600 dark:text-amber-400'
               />
               <div className='text-sm text-foreground'>
                 <div className='font-medium'>No eligible apps found</div>
@@ -900,7 +1054,10 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
 
       {requireConnector && deskType === DeskType.CHANNELS && (
         <div className='space-y-2'>
-          <label htmlFor='channels-desk-app-select' className='text-sm font-medium text-foreground'>
+          <label
+            htmlFor='channels-desk-app-select'
+            className='block text-sm font-medium text-foreground'
+          >
             App <span className='text-muted-foreground'>*</span>
           </label>
           {isLoadingChannelsDeskApps ? (
@@ -912,7 +1069,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
             <div className='flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3'>
               <AlertCircle
                 size={16}
-                className='mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400'
+                className='mt-0.5 shrink-0 text-amber-600 dark:text-amber-400'
               />
               <div className='text-sm text-foreground'>
                 <div className='font-medium'>No installed apps</div>
@@ -951,7 +1108,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       {requireConnector && deskType === DeskType.SOCIAL_MEDIA && (
         <div className='space-y-4'>
           <div className='space-y-2'>
-            <label htmlFor='social-provider' className='text-sm font-medium text-foreground'>
+            <label htmlFor='social-provider' className='block text-sm font-medium text-foreground'>
               Source <span className='text-muted-foreground'>*</span>
             </label>
             <Select
@@ -966,6 +1123,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 <SelectItem value='APP_STORE'>App Store reviews</SelectItem>
                 <SelectItem value='INSTAGRAM'>Instagram DMs</SelectItem>
                 <SelectItem value='FACEBOOK'>Facebook Page</SelectItem>
+                <SelectItem value='X'>X (Twitter)</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1039,7 +1197,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                     <div className='space-y-2'>
                       <label
                         htmlFor={`google-play-app-name-${index}`}
-                        className='text-sm text-foreground'
+                        className='block text-sm text-foreground'
                       >
                         App display name
                       </label>
@@ -1062,7 +1220,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                     <div className='space-y-2'>
                       <label
                         htmlFor={`android-package-name-${index}`}
-                        className='text-sm text-foreground'
+                        className='block text-sm text-foreground'
                       >
                         Android package name
                       </label>
@@ -1102,7 +1260,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           {socialProvider === 'APP_STORE' && (
             <div className='space-y-3'>
               <div className='space-y-2'>
-                <label htmlFor='app-store-key-id' className='text-sm text-foreground'>
+                <label htmlFor='app-store-key-id' className='block text-sm text-foreground'>
                   Key ID <span className='text-muted-foreground'>*</span>
                 </label>
                 <Input
@@ -1117,7 +1275,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 />
               </div>
               <div className='space-y-2'>
-                <label htmlFor='app-store-private-key' className='text-sm text-foreground'>
+                <label htmlFor='app-store-private-key' className='block text-sm text-foreground'>
                   Private key (.p8) <span className='text-muted-foreground'>*</span>
                 </label>
                 <textarea
@@ -1129,7 +1287,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                   rows={5}
                   spellCheck={false}
                   placeholder={'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'}
-                  className='w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring'
+                  className='w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
                 />
                 <p className='text-xs text-muted-foreground'>
                   Use an Individual key from Users and Access &gt; Integrations. Paste the whole
@@ -1235,6 +1393,24 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
         </div>
       )}
 
+      {requireConnector && deskType === DeskType.SOCIAL_MEDIA && socialProvider === 'X' && (
+        <div className='space-y-3 rounded-lg border border-border bg-muted/20 p-3'>
+          <div>
+            <p className='text-sm font-medium text-foreground'>Connect your X app</p>
+            <p className='text-xs text-muted-foreground'>
+              Mentions, replies and DMs to the X account you authorize will create tickets. You will
+              be redirected to X to sign in.
+            </p>
+          </div>
+          <XAppKeysFields
+            idPrefix='x-create-keys'
+            value={xAppKeys}
+            onChange={setXAppKeys}
+            trackCategory='ADD_CHANNEL_FORM'
+          />
+        </div>
+      )}
+
       {requireConnector && deskType === DeskType.SOCIAL_MEDIA && socialProvider === 'FACEBOOK' && (
         <div className='space-y-2 rounded-lg border border-border bg-muted/20 p-3'>
           <p className='text-sm text-foreground font-medium'>Connect via Facebook</p>
@@ -1310,7 +1486,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       >
         {field => (
           <div className='space-y-1.5'>
-            <label htmlFor='channel-name' className='text-sm font-medium text-foreground'>
+            <label htmlFor='channel-name' className='block text-sm font-medium text-foreground'>
               Channel Name <span className='text-muted-foreground'>*</span>
             </label>
             <div className='relative'>
@@ -1401,7 +1577,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
         <form.Field name='boardId'>
           {field => (
             <div className='space-y-1.5'>
-              <label htmlFor='board-select' className='text-sm font-medium text-foreground'>
+              <label htmlFor='board-select' className='block text-sm font-medium text-foreground'>
                 Board
                 {deskType === DeskType.SOCIAL_MEDIA && !isOAuthSocialProvider(socialProvider) && (
                   <span className='text-destructive'> *</span>
@@ -1448,7 +1624,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
             <div className='space-y-1.5'>
               <label
                 htmlFor='assignee-group-select'
-                className='text-sm font-medium text-foreground'
+                className='block text-sm font-medium text-foreground'
               >
                 Assignee User Group (optional)
               </label>
@@ -1491,7 +1667,10 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       <form.Field name='description'>
         {field => (
           <div className='space-y-1.5'>
-            <label htmlFor='channel-description' className='text-sm font-medium text-foreground'>
+            <label
+              htmlFor='channel-description'
+              className='block text-sm font-medium text-foreground'
+            >
               Description (optional)
             </label>
             <Textarea
@@ -1543,7 +1722,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
       <form.Field name='topicTags'>
         {field => (
           <div className='space-y-1.5'>
-            <label htmlFor='topic-tags' className='text-sm font-medium text-foreground'>
+            <label htmlFor='topic-tags' className='block text-sm font-medium text-foreground'>
               Topic Tags (optional)
             </label>
             {field.state.value.length > 0 && (
@@ -1611,7 +1790,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
               type='submit'
               disabled={isSubmitDisabled}
               className={cn(
-                'bg-action-primary text-action-primary-foreground hover:bg-action-primary/90 disabled:opacity-50',
+                'bg-action-primary text-action-primary-foreground disabled:opacity-50',
                 isSubmitDisabled && 'pointer-events-none',
               )}
               data-testid='create-channel-button'

@@ -18,6 +18,7 @@ import {
   SummaryTemplateVisibility,
 } from './schema.js';
 import { z } from 'zod';
+import { applyTypedDynamicFieldFilter } from './dynamicFieldFilterConditions.js';
 import {
   SDLC_MEMBERSHIP_RELATION,
   SDLC_CONTAINMENT_RELATION,
@@ -112,6 +113,7 @@ const kanbanTicketsPageArgsSchema = z.object({
         type: z.literal('formField'),
         fieldId: z.string(),
         fieldName: z.string().optional(),
+        // Saved views from before the type was stored can omit it; the group then matches on actualFieldValue.
         fieldType: z.string().optional(),
       }),
     ])
@@ -123,6 +125,7 @@ const kanbanTicketsPageArgsSchema = z.object({
     .array(z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])),
+      fieldType: z.string(),
     }))
     .optional(),
   filters: kanbanTicketPageFiltersSchema.optional(),
@@ -187,21 +190,25 @@ export const parseAssigneeFilter = (values: readonly string[]): ParsedAssigneeFi
   };
 };
 
-const toActualFieldValueQueryValue = (
-  value: string | number | boolean,
-): string | number | boolean =>
-  typeof value === 'string' ? JSON.stringify(value) : value;
-
 const supportDynamicFieldFiltersSchema = z
   .array(
     z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
+      // Values match on the typed columns for this type; with no values or range, the field only has to be set.
+      fieldType: z.string(),
+      dateRange: z.object({ start: z.number().optional(), end: z.number().optional() }).optional(),
     }),
   )
   .optional();
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
+
+// A kanban group without a fieldType matches on actualFieldValue, which every write still fills (dual write).
+const toActualFieldValueQueryValue = (
+  value: string | number | boolean,
+): string | number | boolean =>
+  typeof value === 'string' ? JSON.stringify(value) : value;
 
 const applySupportDynamicFieldFilters = (
   query: any,
@@ -209,19 +216,10 @@ const applySupportDynamicFieldFilters = (
 ) => {
   if (!dynamicFieldFilters?.length) return query;
   for (const fieldFilter of dynamicFieldFilters) {
-    const { fieldId, values } = fieldFilter;
+    const { fieldId, fieldType } = fieldFilter;
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
-      let fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
-      if (values && values.length > 0) {
-        fevQuery = fevQuery.where((helpers: any) =>
-          helpers.or(
-            ...values.map((value: string | number | boolean) =>
-              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-            ),
-          ),
-        );
-      }
-      return fevQuery;
+      const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
+      return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, null);
     });
   }
   return query;
@@ -239,8 +237,8 @@ const relateSupportDynamicFieldValues = (
     ]),
   ];
   return fieldIds.length > 0
-    ? fev.where('entityType', 'TICKET').where('fieldId', 'IN', fieldIds)
-    : fev.where('fieldId', '__no_dynamic_field_filters__');
+    ? fev.where('entityType', 'TICKET').where('fieldId', 'IN', fieldIds).related('items')
+    : fev.where('fieldId', '__no_dynamic_field_filters__').related('items');
 };
 
 const supportTicketFilterArgsSchema = z.object({
@@ -600,18 +598,16 @@ const applyKanbanTicketPageConditions = (
     for (const dynamicFieldFilter of dynamicFieldScalarFilters) {
       if (dynamicFieldFilter.values.length === 0) continue;
 
-      query = query.whereExists('formEntityValues', (formEntityValue: any) =>
-        formEntityValue
+      query = query.whereExists('formEntityValues', (formEntityValue: any) => {
+        const fevQuery = formEntityValue
           .where('entityType', 'TICKET')
-          .where('fieldId', dynamicFieldFilter.fieldId)
-          .where((helpers: any) =>
-            helpers.or(
-              ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
-                helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-              ),
-            ),
-          ),
-      );
+          .where('fieldId', dynamicFieldFilter.fieldId);
+        return applyTypedDynamicFieldFilter(
+          fevQuery,
+          { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
+          null,
+        );
+      });
     }
   }
 
@@ -634,12 +630,13 @@ const applyKanbanTicketPageConditions = (
         ? query.where('merchantId', 'IS', null)
         : query.where('merchantId', groupKey);
   } else if (typeof groupBy === 'object' && groupBy.type === 'formField' && formFieldValue !== undefined) {
-    query = query.whereExists('formEntityValues', (formEntityValue: any) =>
-      formEntityValue
-        .where('entityType', 'TICKET')
-        .where('fieldId', groupBy.fieldId)
-        .where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue)),
-    );
+    query = query.whereExists('formEntityValues', (formEntityValue: any) => {
+      const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
+      if (!groupBy.fieldType) {
+        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+      }
+      return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, null);
+    });
   }
 
   return query;
@@ -707,7 +704,7 @@ const buildKanbanTicketsPageV3Query = (
 
   if (args.formEntityValueFieldIds?.length) {
     finalQuery = finalQuery.related('formEntityValues', (fev: typeof zql.form_entity_values) =>
-      fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField'),
+      fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField').related('items'),
     );
   }
 
@@ -749,7 +746,8 @@ const buildTableTicketsPageQuery = (
       fev
         .where('fieldId', 'IN', args.formEntityValueFieldIds ?? [])
         .related('formField')
-        .related('globalField'),
+        .related('globalField')
+        .related('items'),
     );
   }
 
@@ -1554,7 +1552,7 @@ export const queries = defineQueries({
       // All dynamic field filtering is done client-side via applyTicketFilters
       if (formEntityValueFieldIds && formEntityValueFieldIds.length > 0) {
         finalQuery = finalQuery.related('formEntityValues', fev =>
-          fev.where('fieldId', 'IN', formEntityValueFieldIds).related('formField').related('globalField'),
+          fev.where('fieldId', 'IN', formEntityValueFieldIds).related('formField').related('globalField').related('items'),
         );
       }
 
@@ -1581,7 +1579,7 @@ export const queries = defineQueries({
 
       if (args.formEntityValueFieldIds?.length) {
         finalQuery = finalQuery.related('formEntityValues', (fev: any) =>
-          fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField'),
+          fev.where('fieldId', 'IN', args.formEntityValueFieldIds ?? []).related('formField').related('globalField').related('items'),
         );
       }
 
@@ -4000,6 +3998,21 @@ export const queries = defineQueries({
       return includeCurrentUserCanvasStatus(query.limit(args.limit).related('participants'), ctx.userID);
     },
   ),
+  
+  starredCanvases: defineQuery(z.object({}), ({ ctx }) => {
+    return zql.canvas_user_status
+      .where('userId', ctx.userID)
+      .where('isStarred', true)
+      .whereExists('canvas', canvas =>
+        applyUserAndPublicChannelCanvasFilter(canvas.where('docType', DocType.Canvas), ctx.userID),
+      )
+      .related('canvas', canvas =>
+        includeCurrentUserCanvasStatus(canvas.related('participants'), ctx.userID),
+      )
+      // Most recently starred first; id is the tie-breaker so the order is stable.
+      .orderBy('updatedAt', 'desc')
+      .orderBy('id', 'desc');
+  }),
   // Query for user's Quarto docs
   userQuartoDocsPaginated: defineQuery(
     z.object({
@@ -5261,6 +5274,7 @@ export const queries = defineQueries({
         .related('formField', q => q.related('globalField'))
         .related('globalField')
         .related('attachments')
+        .related('items')
         .orderBy('createdAt', 'asc');
     },
   ),
@@ -5419,7 +5433,7 @@ export const queries = defineQueries({
             // relation from hydrating a ticket's full PR history.
             .related('pullRequests', pullRequests => pullRequests.orderBy('date', 'desc').limit(1));
           if (includeColumnData) {
-            devTicket = devTicket.related('workflows').related('tags').related('formEntityValues');
+            devTicket = devTicket.related('workflows').related('tags').related('formEntityValues', fev => fev.related('items'));
           }
           return devTicket;
         })
@@ -5504,7 +5518,8 @@ export const queries = defineQueries({
           ),
         )
         .related('formField')
-        .related('globalField');
+        .related('globalField')
+        .related('items');
     },
   ),
 
@@ -5528,7 +5543,8 @@ export const queries = defineQueries({
           ),
         )
         .related('formField')
-        .related('globalField');
+        .related('globalField')
+        .related('items');
     },
   ),
 
@@ -5583,19 +5599,24 @@ export const queries = defineQueries({
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       let query = zql.tickets
         .where('ticketType', BaseTicketType.Release)
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },
@@ -5605,8 +5626,11 @@ export const queries = defineQueries({
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       let query = zql.tickets
         .where(helpers =>
           helpers.and(
@@ -5617,12 +5641,14 @@ export const queries = defineQueries({
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },

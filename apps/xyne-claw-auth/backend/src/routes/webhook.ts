@@ -83,6 +83,7 @@ import {
   type RecoverySessionContext,
 } from "../queue/run-recovery-worker.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
+import { cleanSpacesAnswer, friendlyRunError, stripWorkingNote } from "../lib/answer-cleanup.js";
 import { htmlToPlainText } from "../lib/html-to-text.js";
 import {
   parseChainWorkflowDefinition,
@@ -158,6 +159,7 @@ import type { Todo } from "xyne-claw-shared";
 
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
+import { usageHeaders, type UsageScope } from "../lib/http.js";
 
 const clog = createLogger("webhook");
 
@@ -347,6 +349,7 @@ async function judgeChainContinuation(
   userQuery?: string,
   judgeContext?: string,
   toolInvocations?: unknown,
+  usage: UsageScope = {},
 ): Promise<"continue" | "stop"> {
   try {
     const invocationSummary = summarizeChainToolInvocations(toolInvocations);
@@ -355,6 +358,7 @@ async function judgeChainContinuation(
       headers: {
         "Content-Type": "application/json",
         ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
+        ...usageHeaders(usage),
       },
       body: JSON.stringify({
         agentResult,
@@ -435,6 +439,7 @@ async function selectNextWorkflowEdge(
   resultText: string,
   sourceTask: string,
   toolInvocations?: unknown,
+  usage: UsageScope = {},
 ): Promise<{ edge: ChainWorkflowEdge; nextNode: ChainWorkflowNode } | null> {
   const currentNode = workflow.nodes.find((node) => node.agentSlug === currentAgentSlug);
   if (!currentNode) return null;
@@ -475,6 +480,7 @@ async function selectNextWorkflowEdge(
       sourceTask,
       edge.judgeContext,
       toolInvocations,
+      usage,
     );
     if (decision === "continue") return { edge, nextNode };
   }
@@ -1191,7 +1197,6 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
       resolvedParentProvider,
       runtimeProviderOrder,
       providerConfigs,
-      subagentProviders,
       subagentProviderMode,
       rawPersonalProvider,
     } = await resolveProvidersForDispatch({
@@ -1312,15 +1317,13 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
             },
           });
         }
+        // The agent's app token works only on the app route (the user route reads only a
+        // user's session cookie); Spaces checks the app's files:read permission and that its
+        // bot can see the attachment's conversation.
         if (safeAttachmentId) {
           sources.push({
             label: "apps-route",
-            url: `${CONFIG.spacesInternalUrl}/api/apps/attachments/${safeAttachmentId}/download`,
-            headers: { Authorization: `Bearer ${agent.appToken}` },
-          });
-          sources.push({
-            label: "user-route",
-            url: `${CONFIG.spacesInternalUrl}/api/attachments/${safeAttachmentId}/download`,
+            url: `${CONFIG.spacesInternalUrl}/api/apps/files/download/${safeAttachmentId}`,
             headers: { Authorization: `Bearer ${agent.appToken}` },
           });
         }
@@ -1432,7 +1435,6 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
       ...(agentSkills && agentSkills.length > 0 ? { skills: agentSkills } : {}),
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
       ...(runtimeProviderOrder.length > 1 ? { providerOrder: runtimeProviderOrder } : {}),
-      ...(Object.keys(subagentProviders).length > 0 ? { subagentProviders } : {}),
       subagentProviderMode,
       ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
       ...(pendingGoalStart?.providerOverride ? { providerOverride: pendingGoalStart.providerOverride } : {}),
@@ -3291,7 +3293,7 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
   const llmCitations = (payload as { llmCitations?: unknown }).llmCitations;
 
   let resultWithCitations = payload.status === "completed" && payload.result
-    ? appendCitations(payload.result, payload.toolInvocations, {
+    ? appendCitations(stripWorkingNote(payload.result), payload.toolInvocations, {
       baseUrl: CONFIG.spacesAppUrl,
       includeCitations,
       ...(ctx?.channelId ? { defaultChannelId: ctx.channelId } : {}),
@@ -3826,7 +3828,7 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
             {
               channelId: ctx.channelId,
               conversationId: ctx.conversationId,
-              markdownText: `**Agent chain escalation**: \`${ctx.agentSlug}\` failed. Error: ${payload.error ?? "unknown"}. Manual intervention needed.`,
+              markdownText: `**Agent chain escalation**: \`${ctx.agentSlug}\` failed. ${friendlyRunError(payload.error)} Manual intervention needed.`,
               metadata: { contentFormat: "markdown" },
             }
           ).catch(() => {});
@@ -4794,6 +4796,13 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
       ? { clawRunOrigin: { kind: "local-harness", ...payload.localHarness } }
       : {};
 
+    const cleanForThread = (text: string): string => {
+      const tc = buildThreadCitationMeta(citationInvocations, text);
+      return cleanSpacesAnswer(text, {
+        renderableToolCallIds: new Set(tc?.clawCitations.map((c) => c.toolCallId) ?? []),
+      });
+    };
+
     const buildPostMetadata = (text: string): Record<string, unknown> => {
       const meta: Record<string, unknown> = { contentFormat: "markdown", ...runOriginMeta };
       const tc = buildThreadCitationMeta(citationInvocations, text);
@@ -4851,7 +4860,9 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
           // hand-off prompt (which `ctx.task` becomes after hop 1). On the first
           // hop ctx.rootTask is unset and ctx.task IS the original request.
           const originalTask = ctx.rootTask ?? ctx.task;
-          const selected = await selectNextWorkflowEdge(workflow, ctx.agentSlug, toolsUsed, resultText, originalTask, payload.toolInvocations);
+          const selected = await selectNextWorkflowEdge(workflow, ctx.agentSlug, toolsUsed, resultText, originalTask, payload.toolInvocations, {
+            userId: ctx.senderId, agentSlug: ctx.agentSlug, conversationId: ctx.conversationId, orgId: ctx.agentOrgId,
+          });
 
           if (!selected) {
             log.info(`Chain: no matching edge from ${ctx.agentSlug} in workflow ${binding.workflowId}`);
@@ -5041,9 +5052,9 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
         // prepare() bundles >MAX_ATTACHMENTS_PER_MESSAGE into gallery+zip so we
         // never exceed the cap, and length-guards the body. Mentions are already
         // resolved via resolvePendingMentions, so we don't pass a sender token.
-        const combinedText = await resolvePendingMentions(
+        const combinedText = cleanForThread(await resolvePendingMentions(
           payload.pendingResponses.map((pr) => pr.message).join("\n\n"),
-        );
+        ));
         const prepared = await prepareAgentResultForPosting(
           combinedText,
           payload.attachments as OutgoingAttachment[],
@@ -5088,7 +5099,7 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
         }
       } else {
         for (const pr of payload.pendingResponses) {
-          const prText = await resolvePendingMentions(pr.message);
+          const prText = cleanForThread(await resolvePendingMentions(pr.message));
           await postAgentMessage(
             { spacesAppUserId: ctx.spacesAppUserId, appToken: token },
             {
@@ -5186,7 +5197,10 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
             }
           : {}),
       };
-      const agentResult = resultWithCitations;
+      const agentResult = cleanSpacesAnswer(resultWithCitations, {
+        renderableToolCallIds: new Set(threadCitationMeta?.clawCitations.map((c) => c.toolCallId) ?? []),
+        workingNoteStripped: true,
+      });
 
       // Resolve the triggering human's Spaces session so prepareAgentResultForPosting
       // can do name → userId lookups for plain `@Name` mentions the LLM emitted

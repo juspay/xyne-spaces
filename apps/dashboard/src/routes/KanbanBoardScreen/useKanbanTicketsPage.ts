@@ -55,6 +55,8 @@ export type KanbanTicketsPageBaseArgs = FlowStepVisibilityOptions & {
   dynamicFieldVespaTokens?: string[];
   dynamicFieldDateRanges?: Record<string, { start?: number; end?: number }>;
   zeroOnlyDynamicFieldIds?: string[];
+  /** Field type per custom field, so scalar filters match on the typed columns. */
+  dynamicFieldTypes?: Record<string, string>;
   vespaTicketIds?: string[];
   showOverdueOnly?: boolean;
   overdueReferenceTime?: number | null;
@@ -219,6 +221,7 @@ const canRepresentGroupInVespa = (
 export const getDynamicFieldScalarFilters = (
   filters: TicketFilters | undefined,
   zeroOnlyDynamicFieldIds: string[] | undefined,
+  dynamicFieldTypes?: Record<string, string>,
 ): DynamicFieldScalarFilter[] | undefined => {
   const dynamicFields = filters?.dynamicFields;
   if (!dynamicFields) return undefined;
@@ -232,10 +235,24 @@ export const getDynamicFieldScalarFilters = (
 
     // Zero can express scalar equality for JSON values. Date ranges and array containment
     // still use the existing all-ticket path until those values are normalized/indexed.
-    scalarFilters.push({ fieldId, values: value });
+    // A field whose type isn't known can't be matched, so it is left out.
+    const fieldType = dynamicFieldTypes?.[fieldId];
+    if (!fieldType) continue;
+    scalarFilters.push({ fieldId, values: value, fieldType });
   }
 
   return scalarFilters.length > 0 ? scalarFilters : undefined;
+};
+
+// Saved views from before the group-by stored its field type leave it out; the board's field
+// types fill it in so the query matches on the typed columns.
+export const withGroupByFieldType = (
+  groupBy: KanbanPageGroupBy | undefined,
+  fieldTypes: Record<string, string> | undefined,
+): KanbanPageGroupBy | undefined => {
+  if (typeof groupBy !== 'object' || groupBy.fieldType) return groupBy;
+  const fieldType = fieldTypes?.[groupBy.fieldId];
+  return fieldType ? { ...groupBy, fieldType } : groupBy;
 };
 
 export const getFormFieldValue = (
@@ -321,13 +338,14 @@ export const buildKanbanTicketsPageArgs = (
       stageName: options.stageName,
       limit: options.pageSize ?? DEFAULT_PAGE_SIZE,
       start,
-      groupBy: options.groupBy,
+      groupBy: withGroupByFieldType(options.groupBy, options.dynamicFieldTypes),
       groupKey: options.groupKey,
       formFieldValue: getFormFieldValue(options.groupBy, options.groupKey),
       vespaTicketIds: options.vespaTicketIds,
       dynamicFieldScalarFilters: getDynamicFieldScalarFilters(
         options.filters,
         options.zeroOnlyDynamicFieldIds,
+        options.dynamicFieldTypes,
       ),
       filters: toQueryFilters(options.filters),
       formEntityValueFieldIds: options.formEntityValueFieldIds,

@@ -63,37 +63,10 @@ export function encodeHtmlAttr(value: unknown): string {
     .replace(/>/g, '&gt;');
 }
 
-// Sanitizes message content for storage, preventing XSS when rendering markdown with rehype-raw on the client. Mutates data.content in place.
-export function sanitizeMessageContent(content: string): string {
-  if (!content) return content;
-
-  return DOMPurify.sanitize(content, {
-    USE_PROFILES: { html: true },
-
-    FORBID_TAGS: [
-      'script',
-      'iframe',
-      'object',
-      'embed',
-      'form',
-      'input',
-      'textarea',
-      'style',
-      'link',
-      'meta',
-      'base',
-    ],
-
-    // DOMPurify already strips ALL event-handler attributes by default; we only
-    // need to additionally block (iframe payload carrier).
-    FORBID_ATTR: ['srcdoc'],
-
-    ADD_ATTR: ['target', 'rel'],
-
-    // Allow only https/mailto schemes + relative URLs; rejects javascript:/data:/vbscript:.
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
-  });
-}
+// Sanitizes message content for storage (XSS through rehype-raw on the client). In @xyne/shared so
+// the encryption extractor runs the same rules on decrypted content (compose markdownContent).
+import { sanitizeMessageContent } from '@xyne/shared';
+export { sanitizeMessageContent };
 
 const SCRIPT_CAPABLE_TAGS = new Set([
   'script',
@@ -393,3 +366,20 @@ export function generatePlainTextContent(htmlContent: string): string {
   
   return plainText;
 }
+
+/** Split plain text into chunks of at most `maxLen` characters on word boundaries (the Vespa `chunks` of a ticket or mail). */
+export const chunkPlainText = (text: string, maxLen = 1500): string[] => {
+  const words = text.split(/\s+/).filter(Boolean);
+  const chunks: string[] = [];
+  let current = '';
+  for (const word of words) {
+    if (current.length + word.length + 1 > maxLen && current.length > 0) {
+      chunks.push(current);
+      current = word;
+    } else {
+      current = current ? `${current} ${word}` : word;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length > 0 ? chunks : [''];
+};

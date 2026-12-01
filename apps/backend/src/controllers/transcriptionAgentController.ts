@@ -1,28 +1,52 @@
 import { Request, Response } from 'express';
-import { CallType, TicketStatusV2 } from '@xyne/shared';
+import { CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
-import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { transcriptService } from '@/services/transcriptService';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
-import { TicketController } from './ticketController';
+import { callEncryptionService } from '@/services/callEncryptionService';
+import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 // import { CallController } from './callController';
 
 /**
  * Controller for transcription agent webhooks and tool calls
  * Handles S2S (service-to-service) authenticated requests from Python transcription agent
  */
+/** A dispatched agent may still be joining before the webhook flips the call ACTIVE. */
+const SESSION_CALL_STATUSES = new Set<CallStatus>([
+  CallStatus.PENDING,
+  CallStatus.SCHEDULED,
+  CallStatus.ACTIVE,
+  CallStatus.IN_PROGRESS,
+]);
+
+/** How long a dispatch stays bound to the agent key that claimed it. */
+const AGENT_DISPATCH_CLAIM_TTL_SECONDS = 60 * 60;
+
+/** Raw 32-byte X25519 public key, base64. */
+const callSessionBodySchema = z.object({
+  publicKey: z.string().refine((value) => callEncryptionService.isUsableAgentPublicKey(value), 'publicKey must be a 32-byte X25519 key'),
+  /** The LiveKit dispatch this job belongs to (`ctx.job.dispatch_id`). */
+  dispatchId: z.string().min(1).max(128),
+  /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
+  transitKeyVersion: z.number().int().min(1).optional(),
+});
+
+/** A caller-supplied `limit` query param, parsed and bounded so one request can't pull a whole table. */
+const clampLimit = (value: unknown, fallback: number, max: number): number => {
+  const parsed = typeof value === 'string' ? parseInt(value, 10) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
+};
+
 class TranscriptionAgentController {
-  private ticketController: TicketController;
   // private callController: CallController;
 
   constructor() {
-    this.ticketController = new TicketController();
     // this.callController = new CallController();
   }
 
@@ -47,7 +71,7 @@ class TranscriptionAgentController {
     };
 
   /**
-   * POST /api/transcriptionAgent/:callId/transcript-ready
+   * POST /internal/transcription-agent/:callId/transcript-ready
    * Webhook called by Python transcription agent when transcript file is uploaded to GCS
    * The agent calls this after successfully closing the GCS stream
    */
@@ -113,132 +137,71 @@ class TranscriptionAgentController {
   };
 
   /**
-   * POST /api/transcriptionAgent/:callId/ticket
-   * Create ticket from AI voice assistant during call
-   * Uses S2S authentication, posts ticket to call's conversation
+   * POST /internal/transcription-agent/:callId/session
+   * The agent calls this after LiveKit hands it a job and before it joins the room: it
+   * joins an encrypted call only with the key from here, never anything LiveKit carried.
+   * A service-issued key comes back encrypted by the encryption service to the agent's pinned
+   * key (`encryptedKey`); a derived one is sealed to the job's one-time X25519 key (`sealedKey`).
+   * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
+   * session, bound to the first public key that claims it: a stolen agent API key can't
+   * fetch keys on its own, and LiveKit can't invent a dispatch. Retries with the same key
+   * get the same answer, which is useless to anyone without the job's private key.
    */
-  ticketTool = async (req: Request, res: Response): Promise<void> => {
+  callSession = async (req: Request, res: Response): Promise<void> => {
     const { callId } = req.params;
-    const { title, description, assignedTo, priority = 'MEDIUM', boardId: requestBoardId } = req.body;
+    res.set('Cache-Control', 'no-store');
+
+    const parsed = callSessionBodySchema.safeParse(req.body);
+    if (!callId || !parsed.success) {
+      res.status(400).json({ success: false, error: 'callId, publicKey and dispatchId are required' });
+      return;
+    }
 
     try {
-      // Validate required fields
-      if (!callId) {
-        res.status(400).json({ success: false, error: 'callId is required' });
-        return;
-      }
-
-      if (!title || !description) {
-        res.status(400).json({ success: false, error: 'title and description are required' });
-        return;
-      }
-
-      logger.info(`[TicketTool] Creating ticket for call ${callId}: "${title}"`);
-
-      const db = DatabaseClient.getInstance();
-
-      // 1. Get call details
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
-        logger.error(`[TicketTool] Call not found: ${callId}`);
         res.status(404).json({ success: false, error: 'Call not found' });
         return;
       }
-
-      // 2. Get call message to find conversationId
-      const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-
-      if (!callMessage) {
-        logger.error(`[TicketTool] Call message not found for call: ${callId}`);
-        res.status(404).json({ success: false, error: 'Call message not found' });
+      if (!SESSION_CALL_STATUSES.has(call.status as CallStatus)) {
+        logger.warn(`[${callId}] agent_call_session_refused | reason=call_status, status=${call.status}`);
+        res.status(409).json({ success: false, error: 'Call is not running' });
         return;
       }
 
-      const conversationId = callMessage.conversationId;
-
-      // 3. Get conversation and channel
-      const conversation = await db.conversation.findUnique({
-        where: { conversationId },
-      });
-
-      if (!conversation) {
-        logger.error(`[TicketTool] Conversation not found: ${conversationId}`);
-        res.status(404).json({ success: false, error: 'Conversation not found' });
+      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
+      const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
+      if (claim !== 'claimed_by_caller') {
+        // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
+        // so the agent retries it briefly; `claimed` by another key is final.
+        logger.warn(`[${callId}] agent_call_session_refused | reason=dispatch_${claim}, dispatch_id=${dispatchId}`);
+        res.status(403).json({ success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` });
         return;
       }
 
-      const channel = await repositories.channels.findById(conversation.channelId);
-      if (!channel) {
-        logger.error(`[TicketTool] Channel not found: ${conversation.channelId}`);
-        res.status(404).json({ success: false, error: 'Channel not found' });
+      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+      if (!encryption) {
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
+        res.json({ success: true, encrypted: false });
         return;
       }
 
-      // 4. Determine boardId - use from request, or get default board for channel
-      let boardId = requestBoardId;
-      let boardProjectId: string | undefined;
-      if (!boardId) {
-        // Get default board via ChannelBoardMapping (isDefault, or oldest),
-        // falling back to legacy channel.projectId if no mapping exists.
-        const resolved = await resolveChannelDefaultBoard(db, channel.id);
-
-        if (!resolved) {
-          logger.error(`[TicketTool] No board found for channel: ${channel.id}`);
-          res.status(400).json({ success: false, error: 'No board found for channel' });
-          return;
-        }
-
-        boardId = resolved.boardId;
-        boardProjectId = resolved.projectId ?? undefined;
-        logger.info(`[TicketTool] Using default board: ${boardId}`);
-      } else {
-        const board = await db.board.findUnique({
-          where: { id: boardId },
-          select: { projectId: true },
-        });
-        if (!board) {
-          res.status(404).json({ success: false, error: 'Board not found' });
-          return;
-        }
-        boardProjectId = board.projectId ?? undefined;
+      if (encryption.encryptedKey) {
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, dispatch_id=${dispatchId}`);
+        res.json({ success: true, encrypted: true, encryptedKey: encryption.encryptedKey });
+        return;
       }
-
-      // 5. Create ticket using shared method
-      const ticket = await this.ticketController.createTicketWithConversation({
-        title,
-        description,
-        createdBy: call.createdByUserId,
-        updatedBy: call.createdByUserId,
-        conversationId,
-        projectId: boardProjectId!,
-        boardId,
-        assignedTo: assignedTo || undefined,
-        priority: (priority.toUpperCase() as 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'),
-        statusV2: TicketStatusV2.TODO, // Default status for transcription agent tickets
-      });
-
-      logger.info(`[TicketTool] Ticket created: ${ticket.xyneId} (${ticket.id})`);
-
-      // Return success response
-      res.status(201).json({
-        success: true,
-        ticket: {
-          id: ticket.id,
-          xyneId: ticket.xyneId,
-          title: ticket.title,
-          description: ticket.description,
-          status: ticket.statusV2,
-          priority: ticket.priority,
-        },
-      });
+      const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
+      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
+      res.json({ success: true, encrypted: true, sealedKey });
     } catch (error) {
-      logger.error(`[TicketTool] Failed to create ticket for call ${callId}:`, error);
-      res.status(500).json({ success: false, error: 'Failed to create ticket' });
+      logger.error(`[${callId}] agent_call_session_failed`, error);
+      res.status(500).json({ success: false, error: 'Failed to open call session' });
     }
   };
 
   /**
-   * GET /api/transcriptionAgent/:callId/my-tickets
+   * GET /internal/transcription-agent/:callId/my-tickets
    * Get tickets assigned to a specific user (by userId)
    * Query params: userId, status (optional), limit (optional, default 10)
    */
@@ -269,6 +232,14 @@ class TranscriptionAgentController {
         return;
       }
 
+      // The agent's key is shared, so only answer for someone who is actually in this call.
+      const isInCall = userId === call.createdByUserId || (await repositories.calls.findParticipant(call.id, userId)) !== null;
+      if (!isInCall) {
+        logger.warn(`[GetMyTickets] Refused: user ${userId} is not a participant of call ${callId}`);
+        res.status(403).json({ success: false, error: 'User is not a participant of this call' });
+        return;
+      }
+
       // Build query filters
       const whereClause: any = {
         assignedTo: userId,
@@ -283,7 +254,7 @@ class TranscriptionAgentController {
       const tickets = await db.ticket.findMany({
         where: whereClause,
         orderBy: { createdAt: 'desc' },
-        take: parseInt(limit as string, 10),
+        take: clampLimit(limit, 10, 50),
         select: {
           id: true,
           xyneId: true,
@@ -311,7 +282,7 @@ class TranscriptionAgentController {
   };
 
   /**
-   * GET /api/transcriptionAgent/:callId/search-users
+   * GET /internal/transcription-agent/:callId/search-users
    * Search users by name for AI assistant invite feature
    * Query params: q (search query), limit (optional, default 5), excludeUserIds (optional array of user IDs to exclude)
    */
@@ -325,8 +296,8 @@ class TranscriptionAgentController {
         return;
       }
 
-      if (!q || typeof q !== 'string') {
-        res.status(400).json({ success: false, error: 'Search query (q) is required' });
+      if (!q || typeof q !== 'string' || q.trim().length < 2) {
+        res.status(400).json({ success: false, error: 'Search query (q) of at least 2 characters is required' });
         return;
       }
 
@@ -352,7 +323,7 @@ class TranscriptionAgentController {
       // Search users by name (case-insensitive)
       const users = await db.user.findMany({
         where: whereClause,
-        take: parseInt(limit as string, 10),
+        take: clampLimit(limit, 5, 20),
         select: {
           id: true,
           name: true,
@@ -374,7 +345,7 @@ class TranscriptionAgentController {
   };
 
   /**
-   * GET /api/transcriptionAgent/voiceprints
+   * GET /internal/transcription-agent/voiceprints
    * Returns all enrolled voice signatures for real-time speaker identification.
    * Called by the Python agent at runtime instead of reading from room metadata,
    * so there is no 64 KB LiveKit metadata limit and the list stays up-to-date.
