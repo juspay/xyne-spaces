@@ -21,5 +21,7 @@ module.exports = {
     // source so ts-jest transforms it.
     '^@xyne/shared/(.*)$': '<rootDir>/../../packages/shared/src/$1',
     '^@xyne/cache$': '<rootDir>/../../packages/cache/src/index.ts',
+    // Shared source imports siblings as './x.js' (ESM); resolve them to the .ts files.
+    '^(\\.{1,2}/.*)\\.js$': '$1',
   },
 };

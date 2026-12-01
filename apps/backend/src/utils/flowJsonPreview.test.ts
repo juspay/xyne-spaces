@@ -1,6 +1,7 @@
-jest.mock('@xyne/shared', () =>
-  jest.requireActual('../../../../packages/shared/src/utils/flowCardLabel')
-);
+jest.mock('@xyne/shared', () => ({
+  ...jest.requireActual('../../../../packages/shared/src/utils/flowCardLabel'),
+  ...jest.requireActual('../../../../packages/shared/src/utils/flowJsonText'),
+}));
 
 import { flowMessagePreviewText, flowMessageSearchText } from './flowJson';
 

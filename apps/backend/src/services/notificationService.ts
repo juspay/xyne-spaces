@@ -10,6 +10,7 @@ import { resolveSdlcNavTarget } from '@/sdlc/sdlcNavTarget';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import * as notificationFilterService from './notificationFilterService';
 import type { PrefetchedFilterData } from './notificationFilterService';
+import { encryptNotificationPreviews, type NotificationPreviewSource } from './encryption/notificationPreviews';
 import { buildInitialMessageMd,
   isDeskChannelType,
   type InitialMessageSummary,
@@ -318,7 +319,18 @@ class NotificationService {
   async createNotification(
     userId: string,
     data: NotificationData,
-    { sendDesktop, sendMobile, isSilent }: { sendDesktop: boolean; sendMobile: boolean, isSilent?: boolean } = { sendDesktop: true, sendMobile: true, isSilent: false }
+    {
+      sendDesktop,
+      sendMobile,
+      isSilent,
+      previews,
+    }: {
+      sendDesktop: boolean;
+      sendMobile: boolean;
+      isSilent?: boolean;
+      /** This user's preview ciphertext by session id (encrypted notification previews). */
+      previews?: Record<string, string>;
+    } = { sendDesktop: true, sendMobile: true, isSilent: false }
   ): Promise<{ deliveredViaApp: boolean }> {
     let deliveredViaApp = false;
 
@@ -369,6 +381,7 @@ class NotificationService {
                   relatedEntityType: data.relatedEntityType,
                   relatedEntityId: data.relatedEntityId,
                   metadata: data.metadata,
+                  ...(previews?.[session.id] && { messageEnc: previews[session.id] }),
                 };
                 await realTimeNotificationService.queueMobilePush(userId, session, mobilePayload);
               } else {
@@ -378,6 +391,7 @@ class NotificationService {
                   message: data.message,
                   relatedEntityId: data.relatedEntityId,
                   metadata: data.metadata,
+                  ...(previews?.[session.id] && { messageEnc: previews[session.id] }),
                 });
               }
             }
@@ -408,6 +422,7 @@ class NotificationService {
             ...data.metadata,
             relatedEntityType: data.relatedEntityType,
             relatedEntityId: data.relatedEntityId,
+            ...(previews && { previews }),
           },
           data.actionUrl
         );
@@ -444,6 +459,7 @@ class NotificationService {
     workspaceId: string,
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
+    previewSource?: NotificationPreviewSource,
   ): Promise<{ deliveredUserIds: string[] }> {
     const recipientIds = userIds.filter(id => id !== senderId);
 
@@ -494,6 +510,9 @@ class NotificationService {
       },
     };
 
+    // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+
     getNotificationJobsExpected().add(desktopUsers.length, {
       platform: 'desktop',
       message_type: 'channel',
@@ -503,6 +522,7 @@ class NotificationService {
         const result = await this.createNotification(userId, notificationData, {
           sendDesktop: true,
           sendMobile: false,
+          previews: previews.get(userId),
         });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       }),
@@ -517,6 +537,7 @@ class NotificationService {
         const result = await this.createNotification(userId, notificationData, {
           sendDesktop: false,
           sendMobile: true,
+          previews: previews.get(userId),
         });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       }),
@@ -554,6 +575,7 @@ class NotificationService {
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
     isGroupDM: boolean = false,
+    previewSource?: NotificationPreviewSource,
   ): Promise<{ deliveredUserIds: string[] }> {
     const title = mentionType
       ? `${mentionType} in #${channelName}`
@@ -617,11 +639,14 @@ class NotificationService {
       },
     };
 
+    // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+
     // Send desktop-only notifications (pauseFilter already determined these users should get desktop)
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'channel' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false, previews: previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -630,7 +655,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'channel' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -666,6 +691,7 @@ class NotificationService {
     isThreadMessage: boolean = false,
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
+    previewSource?: NotificationPreviewSource,
   ): Promise<{ deliveredUserIds: string[] }> {
     const recipientIds = userIds.filter(id => id !== senderId);
     if (recipientIds.length === 0) {
@@ -719,10 +745,13 @@ class NotificationService {
       },
     });
 
+    // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'channel' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async userId => {
-        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: true, sendMobile: false });
+        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: true, sendMobile: false, previews: previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -730,7 +759,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'channel' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async userId => {
-        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: false, sendMobile: true });
+        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: false, sendMobile: true, previews: previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1111,6 +1140,7 @@ class NotificationService {
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
     isGroupDM: boolean = false,
+    previewSource?: NotificationPreviewSource,
   ): Promise<{ deliveredUserIds: string[] }> {
     const recipientIds = userIds.filter(id => id !== senderId);
 
@@ -1157,11 +1187,14 @@ class NotificationService {
       },
     };
 
+    // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+
     // Send desktop-only notifications (pauseFilter already determined these users should get desktop)
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'channel' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false, previews: previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1170,7 +1203,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'channel' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1205,6 +1238,7 @@ class NotificationService {
     senderPicture: string = '',
     channelName?: string,
     prefetchedData?: PrefetchedFilterData,
+    previewSource?: NotificationPreviewSource,
   ): Promise<{ deliveredUserIds: string[] }> {
     if (recipientIds.length === 0) return { deliveredUserIds: [] };
 
@@ -1256,11 +1290,14 @@ class NotificationService {
       },
     };
 
+    // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+
     // Send desktop-only notifications (pauseFilter already determined these users should get desktop)
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'dm' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async recipientId => {
-        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: true, sendMobile: false });
+        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: true, sendMobile: false, previews: previews.get(recipientId) });
         return { userId: recipientId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1269,7 +1306,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'dm' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async recipientId => {
-        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: false, sendMobile: true });
+        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(recipientId) });
         return { userId: recipientId, deliveredViaApp: result.deliveredViaApp };
       })
     );

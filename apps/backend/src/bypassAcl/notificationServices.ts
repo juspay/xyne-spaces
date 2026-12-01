@@ -21,6 +21,15 @@ export function getOrgMemberIdForUserQuery(userId: string): Promise<string | nul
   );
 }
 
+/** orgMemberId of each of `userIds`, to find their org-scoped auth sessions (one per device). */
+export function getOrgMemberIdsForUsersQuery(userIds: string[]): Promise<Array<{ id: string; orgMemberId: string | null }>> {
+  return asSystem(
+    ['User'],
+    'notification previews: resolving the recipients\' orgMemberIds to find their org-scoped auth sessions',
+    () => prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, orgMemberId: true } }),
+  );
+}
+
 export function getWorkspaceNotificationCountsQuery(memberId: string): Promise<
   Array<{
     workspaceId: string;

@@ -17,6 +17,7 @@ import { db } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
 import { activityService, type CreateActivityParams } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
+import type { NotificationPreviewSource } from '@/services/encryption/notificationPreviews';
 import { slackService } from '@/services/slackService';
 import { extractAllUsersForNotification } from '@/utils/mentionUtils';
 import { getFlowJsonRawTextForMentions } from '@/utils/flowJson';
@@ -131,6 +132,8 @@ export interface NotifyMentionedCtx {
   senderName: string;
   senderPicture: string;
   cleanContent: string;
+  /** What each device's encrypted preview is built from (notification encryption). */
+  previewSource?: NotificationPreviewSource;
   isReply: boolean;
   isDM?: boolean;
   isGroupDM?: boolean;
@@ -166,6 +169,7 @@ export async function notifyMentioned(userIds: string[], ctx: NotifyMentionedCtx
       ctx.senderPicture,
       ctx.prefetchedData,
       ctx.isGroupDM ?? false,
+      ctx.previewSource,
     ));
   } catch (error) {
     logger.error('[MentionDelivery] Mention notifications failed — sending Slack to all recipients', { error });
@@ -315,6 +319,7 @@ export async function deliverMentionsToAddedMembers(
     senderName,
     senderPicture: sender?.picture ?? '',
     cleanContent,
+    previewSource: { workspaceId: deps.workspaceId, content, msgType: message.msgType, hasAttachment: message.hasAttachment },
     isReply: isThreadActivity,
     isGroupDM,
     prefetchedData,

@@ -48,6 +48,8 @@ export interface MobilePushPayload {
   // surface a banner. Sent to the sender's own mobile devices so cross-platform
   // sends show up instantly on the mobile app.
   prefetchOnly?: boolean;
+  /** The preview encrypted to this session's transit key (`ENC:v1|tk-<n>|…`); the device decrypts it. */
+  messageEnc?: string;
 }
 
 export interface MobilePushJobData {

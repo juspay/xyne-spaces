@@ -232,6 +232,31 @@ export type ComposeInput = {
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
 export type ComposeItemResult = { unchanged: true } | { unchanged: false; value: string };
 
+/** A message's notification preview, built once and encrypted to each session by the encryption service. */
+export type NotificationPreviewsInput = {
+  /** Owner of the content's key: the message's workspace. */
+  entityId: string;
+  entityType: string;
+  /** The `notificationPreview` template's inputs; `content` as held (stored ciphertext or plaintext). */
+  inputs: { content: string; msgType: string; hasAttachment: boolean };
+  sessionIds: string[];
+};
+
+/** Preview ciphertext (`ENC:v1|tk-<n>|…`) by session id; sessions with no transit key are left out. */
+export type NotificationPreviews = Record<string, string>;
+
+/** Users' notification keywords to match against a message the backend may hold encrypted. */
+export type MatchKeywordsInput = {
+  entityId: string;
+  entityType: string;
+  /** The message content as held (stored ciphertext or plaintext). */
+  content: string;
+  keywordsByUser: Record<string, string[]>;
+};
+
+/** The keywords each user matched; users with no match are left out. */
+export type KeywordMatches = Record<string, string[]>;
+
 export type TransitEncryptResult<T> = {
   body: T;
 };
@@ -315,6 +340,14 @@ export interface EncryptionProvider {
    * encrypted (or `unchanged`). The backend never sees the plaintext. One result per item, in order.
    */
   compose(input: ComposeInput): Promise<ComposeItemResult[]>;
+  /**
+   * A message's notification preview for each of `sessionIds`: the encryption service decrypts
+   * the content, builds the preview and encrypts it to each session's transit key. The backend
+   * never sees the text.
+   */
+  notificationPreviews(input: NotificationPreviewsInput): Promise<NotificationPreviews>;
+  /** Which of each user's keywords the message contains, matched inside the encryption service. */
+  matchKeywords(input: MatchKeywordsInput): Promise<KeywordMatches>;
   /**
    * DEK-to-transit counterpart of encryptResponse: storage ciphertext (ENC:v1|<dekId>|…) in
    * `body` comes back as transit ciphertext (ENC:v1|tk-…|…) for the client of `caller`;

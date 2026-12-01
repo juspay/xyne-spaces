@@ -31,6 +31,7 @@ import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
 import { notificationService } from '../services/notificationService';
+import type { NotificationPreviewSource } from '../services/encryption/notificationPreviews';
 import { ChannelParticipantsSideEffectHandler } from '../zero/side-effects/tables/channel-participants-handler';
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import {
@@ -381,6 +382,8 @@ export class ChannelController {
 
       // Fetch workspaceId for notification URL
       const workspaceId = await this.channelRepository.getWorkspaceId(channelId);
+      // What each device's encrypted preview is built from (notification encryption).
+      const previewSource: NotificationPreviewSource = { workspaceId, content: messageContent, msgType: MessageType.USER, hasAttachment: false };
 
       // Send notifications to recipients (skip for self-DMs)
       if (recipientIds.length > 0) {
@@ -421,6 +424,7 @@ export class ChannelController {
                   senderInfo.picture ?? '',
                   undefined, // prefetchedData
                   true, // isGroupDM
+                  previewSource,
                 );
           await Promise.all([
             sendMentions(personalIds, undefined),
@@ -463,7 +467,11 @@ export class ChannelController {
             senderInfo.name,
             cleanContent,
             workspaceId,
-            channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM
+            channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM,
+            undefined, // senderPicture
+            undefined, // channelName
+            undefined, // prefetchedData
+            previewSource,
           );
         }
 
@@ -643,6 +651,13 @@ export class ChannelController {
 
       // Fetch workspaceId for notification URL
       const workspaceId = await this.channelRepository.getWorkspaceId(channelId);
+      // What each device's encrypted preview is built from (notification encryption).
+      const previewSource: NotificationPreviewSource = {
+        workspaceId,
+        content: xmlContent,
+        msgType: result.createdMessage.msgType,
+        hasAttachment: result.createdMessage.hasAttachment,
+      };
 
       // Send notifications to recipients (skip for self-DMs)
       if (recipientIds.length > 0) {
@@ -669,6 +684,7 @@ export class ChannelController {
                 senderName: senderInfo.name,
                 senderPicture: senderInfo.picture ?? '',
                 cleanContent,
+                previewSource,
                 isReply: false,
                 isGroupDM: true });
               await activityService.createActivities(
@@ -692,7 +708,11 @@ export class ChannelController {
           senderInfo.name,
           cleanContent,
           workspaceId,
-          channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM
+          channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM,
+          undefined, // senderPicture
+          undefined, // channelName
+          undefined, // prefetchedData
+          previewSource,
         );
 
         // Update unread counts for recipients (skip for self-DMs)
