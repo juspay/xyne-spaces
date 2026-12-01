@@ -692,7 +692,7 @@ class RecordingService {
    * Delete a recording
    */
   async deleteRecording(callId: string): Promise<void> {
-    await apiInstance.delete(`/calls/recordings/${callId}`);
+    await apiInstance.post(`/calls/recordings/${callId}/delete`);
   }
 
   /**
@@ -749,12 +749,12 @@ class RecordingService {
 
   /** Rename a recording (starter-only). */
   async renameCallRecording(callId: string, recordingId: string, name: string): Promise<void> {
-    await apiInstance.patch(`/calls/${callId}/recordings/${recordingId}`, { name });
+    await apiInstance.post(`/calls/${callId}/recordings/${recordingId}/update`, { name });
   }
 
   /** Soft-delete a recording (starter-only). */
   async deleteCallRecording(callId: string, recordingId: string): Promise<void> {
-    await apiInstance.delete(`/calls/${callId}/recordings/${recordingId}`);
+    await apiInstance.post(`/calls/${callId}/recordings/${recordingId}/delete`);
   }
 
   /** Download a specific recording's file blob. */
