@@ -5,10 +5,19 @@ export const LOCAL_HARNESS_PROVIDERS: readonly LocalHarnessProvider[] = ['claude
 
 export const LOCAL_HARNESS_PROTOCOL_VERSION = 1;
 
-export type LocalHarnessPermissionMode = 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
+export type LocalHarnessPermissionMode = 'plan' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
 
 export function isLocalHarnessPermissionMode(v: unknown): v is LocalHarnessPermissionMode {
-  return v === 'approval-required' || v === 'auto-accept-edits' || v === 'auto' || v === 'full-access';
+  return v === 'plan' || v === 'approval-required' || v === 'auto-accept-edits' || v === 'auto' || v === 'full-access';
+}
+
+export const PLAN_MODE_NOTE =
+  'Plan mode is on. Research the code you need, then reply with a short, numbered plan of the changes you would make: ' +
+  'the files, what changes in each, and how you will check it works. Do not edit, create or delete files, and run only ' +
+  'commands that change nothing. End by asking the user to approve the plan; the build happens in the next turn.';
+
+export function planModeNote(mode: unknown): string {
+  return mode === 'plan' ? PLAN_MODE_NOTE : '';
 }
 
 export const LOCAL_HARNESS_SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -26,7 +35,7 @@ export interface LocalHarnessInstallation {
   features?: string[];
 }
 
-export const LOCAL_HARNESS_FEATURES = ['permission-mode', 'cli-approvals', 'worktree', 'branch-switch'];
+export const LOCAL_HARNESS_FEATURES = ['permission-mode', 'cli-approvals', 'worktree', 'branch-switch', 'plan-mode'];
 
 export interface LocalHarnessModel {
   id: string;

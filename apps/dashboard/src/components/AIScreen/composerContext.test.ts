@@ -55,6 +55,19 @@ describe('toStreamOverrides', () => {
     ).toBe('approval-required');
   });
 
+  it('sends plan mode on a folder chat only', () => {
+    expect(
+      toStreamOverrides({
+        ...EMPTY_COMPOSER_CONTEXT,
+        permissionMode: 'approval-required',
+        planMode: true,
+      }).permissionMode,
+    ).toBe('plan');
+    expect(
+      toStreamOverrides({ ...EMPTY_COMPOSER_CONTEXT, planMode: true }).permissionMode,
+    ).toBeUndefined();
+  });
+
   it('carries the worktree choice on the folder context', () => {
     const overrides = toStreamOverrides({
       ...EMPTY_COMPOSER_CONTEXT,

@@ -16,6 +16,7 @@ describe('claude code permission mode', () => {
     expect(claudePermissionMode('auto-accept-edits', true)).toBe('acceptEdits');
     expect(claudePermissionMode('auto', true)).toBe('auto');
     expect(claudePermissionMode('full-access', true)).toBe('bypassPermissions');
+    expect(claudePermissionMode('plan', true)).toBe('plan');
   });
 
   it('never loosens a run that cannot write', () => {
@@ -51,6 +52,7 @@ describe('codex sandbox mode', () => {
     expect(codexSandboxMode('auto-accept-edits', true)).toBe('workspace-write');
     expect(codexSandboxMode('auto', true)).toBe('workspace-write');
     expect(codexSandboxMode('full-access', true)).toBe('danger-full-access');
+    expect(codexSandboxMode('plan', true)).toBe('read-only');
   });
 
   it('never loosens a run that cannot write', () => {
@@ -99,5 +101,27 @@ describe('claude code allow rules', () => {
       permissionPromptTool: 'mcp__xyne__xyne_permission_prompt',
     });
     expect(bypass).not.toContain('--permission-prompt-tool');
+  });
+});
+
+describe('plan mode', () => {
+  it('asks for a plan only in plan mode', async () => {
+    const { planModeNote } = await import('../contract');
+    expect(planModeNote('plan')).toMatch(/numbered plan/);
+    expect(planModeNote('auto-accept-edits')).toBe('');
+    expect(planModeNote(undefined)).toBe('');
+  });
+
+  it('runs Claude Code in its own plan mode', () => {
+    const args = buildClaudeCodeArgs({
+      systemPrompt: 'sys',
+      mcpConfigPath: '/tmp/mcp.json',
+      mcpServerName: 'xyne',
+      tools: 'Read',
+      permissionMode: claudePermissionMode('plan', true),
+      permissionPromptTool: 'mcp__xyne__xyne_permission_prompt',
+    });
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('plan');
+    expect(args).toContain('--permission-prompt-tool');
   });
 });

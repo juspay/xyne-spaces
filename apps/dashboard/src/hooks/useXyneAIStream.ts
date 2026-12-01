@@ -67,7 +67,7 @@ export interface StreamOverrides {
    *  derived from their flags; pass 'auto_send' / 'suggestion' from those paths. */
   trigger?: XyneAiSendTrigger;
   sandboxMode?: 'remote' | 'local' | 'container';
-  permissionMode?: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
+  permissionMode?: 'plan' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
   studioMode?: 'design';
   designArtifactAttachmentId?: string;
   designSelection?: DesignSelectionPayload;

@@ -431,6 +431,7 @@ export function localFeatureGapMessage(
   if (typeof run.permissionMode === "string" && run.permissionMode !== "auto-accept-edits") {
     needed.push(["permission-mode", "permission modes"]);
   }
+  if (run.permissionMode === "plan") needed.push(["plan-mode", "plan mode"]);
   if (needed.length === 0) return null;
   const installations = Array.isArray(target.device.installations) ? target.device.installations : [];
   const entry = installations.find(

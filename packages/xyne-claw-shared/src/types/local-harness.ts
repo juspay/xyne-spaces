@@ -7,9 +7,10 @@ export function isLocalHarnessProvider(v: unknown): v is LocalHarnessProvider {
   return typeof v === "string" && (LOCAL_HARNESS_PROVIDERS as readonly string[]).includes(v);
 }
 
-export type LocalHarnessPermissionMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+export type LocalHarnessPermissionMode = "plan" | "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
 export const LOCAL_HARNESS_PERMISSION_MODES: readonly LocalHarnessPermissionMode[] = [
+  "plan",
   "approval-required",
   "auto-accept-edits",
   "auto",

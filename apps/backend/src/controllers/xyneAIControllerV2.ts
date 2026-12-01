@@ -169,7 +169,7 @@ const XyneAIRequestSchemaV2 = z.object({
   approvedAction: ApprovedActionSchema.optional(),
   studioMode: z.literal('design').optional(),
   sandboxMode: z.enum(['local', 'remote', 'container']).optional(),
-  permissionMode: z.enum(['approval-required', 'auto-accept-edits', 'auto', 'full-access']).optional(),
+  permissionMode: z.enum(['plan', 'approval-required', 'auto-accept-edits', 'auto', 'full-access']).optional(),
   designArtifactAttachmentId: z.string().min(1).max(200).optional(),
   designSelection: z.unknown().optional(),
   pageSelection: z.unknown().optional(),

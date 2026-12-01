@@ -43,6 +43,8 @@ import {
 import { ListeningBars } from '../Composer/ListeningBars';
 import { useCarryOver } from '../UnifiedComposer/useCarryOver';
 import { ComposerQueuedMessage } from '../UnifiedComposer/ComposerQueuedMessage';
+import type { ProjectFolder } from '../Composer/useProjectFiles';
+import { ComposerPlanReady } from '../UnifiedComposer/ComposerPlanMode';
 
 /** Below this width the toolbar's mode chips drop their labels. */
 const COMPACT_WIDTH = 520;
@@ -70,6 +72,11 @@ export interface AIComposerBoxProps extends ComposerProps {
     attachmentCount: number;
     onSendNow: () => void;
     onRemove: () => void;
+  } | null;
+  projectFolder?: ProjectFolder | null;
+  plan?: {
+    onToggle: () => void;
+    ready: { onBuild: () => void; onDismiss: () => void } | null;
   } | null;
 }
 
@@ -108,6 +115,8 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
       localOnlyReason = null,
       footerExtra,
       queued = null,
+      projectFolder = null,
+      plan = null,
     } = props;
 
     const [defaultPlaceholder] = useState(
@@ -131,7 +140,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
     const [voice, setVoice] = useState({ isRecording: false, isTranscribing: false });
 
     const slash = useSlashCommands(commands);
-    const mentions = useContextMentions({ pickedRefs, onPick, onUnpick });
+    const mentions = useContextMentions({ pickedRefs, onPick, onUnpick, projectFolder });
     const { quietly, removeMentions, userTags, mentioned } = mentions;
     const slashOpenRef = useRef(false);
     slashOpenRef.current = slash.menu !== null;
@@ -228,6 +237,12 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
         // An open "/", "@" or "#" list takes its keys first; then Enter sends.
         if (slash.editorProps.onKeyDown(event)) return true;
         if (mentions.editorProps.onKeyDown(event)) return true;
+        const planControl = latest.current.plan;
+        if (event.key === 'Tab' && event.shiftKey && planControl) {
+          event.preventDefault();
+          planControl.onToggle();
+          return true;
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
           // Keyboard submit is invisible to autocapture; emit it explicitly.
@@ -273,7 +288,10 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
         onRemove={queued.onRemove}
       />
     ) : null;
-    const restingLip = queuedRow || agentLip;
+    const planRow = plan?.ready ? (
+      <ComposerPlanReady onBuild={plan.ready.onBuild} onDismiss={plan.ready.onDismiss} />
+    ) : null;
+    const restingLip = queuedRow || planRow || agentLip;
 
     return (
       <div ref={rootRef} className={cn('relative w-full', className)} data-testid='composer'>
@@ -288,6 +306,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
               restingLip || slash.menu || mentions.menu ? (
                 <>
                   {!menuOpen && queuedRow}
+                  {!menuOpen && planRow}
                   {!menuOpen && agentLip}
                   {slash.menu}
                   {mentions.menu}

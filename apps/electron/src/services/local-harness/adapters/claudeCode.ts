@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import log from 'electron-log/main';
 import type { HarnessAdapter, HarnessRunContext, HarnessRunOutcome } from './types';
-import { isLocalHarnessPermissionMode } from '../contract';
+import { isLocalHarnessPermissionMode, planModeNote } from '../contract';
 import { keepStreamedDraft } from './codexCli';
 import { spawnJsonLines } from './streamJson';
 import { buildAttachmentPrompt } from './attachments';
@@ -21,11 +21,12 @@ export function safeAllowRules(rules: unknown): string[] {
   return rules.filter((r): r is string => typeof r === 'string' && ALLOW_RULE.test(r)).slice(-50);
 }
 
-export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions';
+export type ClaudePermissionMode = 'plan' | 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions';
 
 export function claudePermissionMode(requested: unknown, writable: boolean): ClaudePermissionMode {
   if (!writable) return 'default';
   const mode = isLocalHarnessPermissionMode(requested) ? requested : 'auto-accept-edits';
+  if (mode === 'plan') return 'plan';
   if (mode === 'approval-required') return 'default';
   if (mode === 'auto') return 'auto';
   if (mode === 'full-access') return 'bypassPermissions';
@@ -74,7 +75,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     const attached = await buildAttachmentPrompt(ctx.attachmentPaths ?? []);
 
-    const prompt = [ctx.envelope.context, attached.note, envelope.task]
+    const prompt = [ctx.envelope.context, attached.note, planModeNote(envelope.permissionMode), envelope.task]
       .filter(Boolean)
       .join('\n\n---\n\n');
 

@@ -20,6 +20,13 @@ const ZWSP = /\u200b/g;
 export function findTrigger(
   blockTextBefore: string,
 ): { char: TriggerChar; query: string; offset: number } | null {
+  const mention = /(^|[\s(\ufffc])@([^\s@#\ufffc]{0,120})$/.exec(blockTextBefore);
+  if (mention)
+    return {
+      char: '@',
+      query: mention[2] ?? '',
+      offset: mention.index + (mention[1]?.length ?? 0),
+    };
   const match = /(^|[\s(\ufffc])([@#/])([^\s@#/\ufffc]{0,60})$/.exec(blockTextBefore);
   if (!match) return null;
   const char = match[2] as TriggerChar;

@@ -67,6 +67,7 @@ import {
   RUNTIME_MODES,
   type RuntimeMode,
 } from '../UnifiedComposer';
+import { PLAN_BUILD_MESSAGE } from '../UnifiedComposer/ComposerPlanMode';
 import {
   useComposerAttachments,
   type ComposerFileAttachment,
@@ -223,6 +224,8 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   const [permissionMode, setPermissionMode] = useState<RuntimeMode>(
     () => seed.permissionMode ?? DEFAULT_RUNTIME_MODE,
   );
+  const [planMode, setPlanMode] = useState(() => seed.planMode);
+  const [planAwaitingApproval, setPlanAwaitingApproval] = useState(false);
   const composerRef = useRef<ComposerHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Picks can land faster than a render (two quick @ picks), so caps are
@@ -304,6 +307,15 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
 
   const folderAccess = hasLocalGit();
   const localFolder = selections.localFolders[0] ?? null;
+  const projectFolderName = folderAccess ? (localFolder?.name ?? null) : null;
+  const projectFolderPath = folderAccess ? (localFolder?.path ?? null) : null;
+  const projectFolder = useMemo(
+    () =>
+      projectFolderName && projectFolderPath
+        ? { name: projectFolderName, path: projectFolderPath }
+        : null,
+    [projectFolderName, projectFolderPath],
+  );
   const attachedFolders = useAttachedFolders();
   const folderGit = useGitBranches(localFolder?.path ?? null);
   const folderBranch = folderGit.current ?? localFolder?.branch ?? null;
@@ -414,8 +426,13 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   const [worktreeBusy, setWorktreeBusy] = useState(false);
   const worktreeFolderPath = localFolder?.path ?? null;
   const worktreeBranchName = localFolder?.worktreeBranch ?? null;
+  const openPullRequest = useCallback((url: string): void => {
+    if (!/^https:\/\/[^\s]+$/.test(url)) return;
+    if (window.electronAPI?.openExternal) void window.electronAPI.openExternal(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
   const runWorktreeAction = useCallback(
-    async (action: 'status' | 'commit' | 'discard' | 'remove'): Promise<void> => {
+    async (action: 'status' | 'commit' | 'discard' | 'remove' | 'push'): Promise<void> => {
       const api = window.electronAPI?.localHarness?.worktreeAction;
       if (!api || !worktreeFolderPath || !worktreeBranchName) return;
       if (
@@ -442,8 +459,16 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           if (action === 'status') setWorktreeStatus(null);
           toast.error(result.message, { duration: 5000 });
         } else {
-          setWorktreeStatus({ changedFiles: result.changedFiles, commits: result.commits });
+          setWorktreeStatus({
+            changedFiles: result.changedFiles,
+            commits: result.commits,
+            ...(result.pullRequestUrl ? { pullRequestUrl: result.pullRequestUrl } : {}),
+          });
           if (action === 'commit') toast.success(`Committed on ${worktreeBranchName}`);
+          if (action === 'push') {
+            toast.success(`Pushed ${worktreeBranchName}`);
+            if (result.pullRequestUrl) openPullRequest(result.pullRequestUrl);
+          }
           if (action === 'discard') toast.success('Changes discarded');
           if (action === 'remove') toast.success('Worktree deleted; the branch is kept');
         }
@@ -453,7 +478,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         setWorktreeBusy(false);
       }
     },
-    [worktreeFolderPath, worktreeBranchName],
+    [worktreeFolderPath, worktreeBranchName, openPullRequest],
   );
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const localFolderPathForSwitch = localFolder?.path ?? null;
@@ -554,6 +579,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       fast: effectiveFastMode,
       sandboxMode,
       permissionMode: selections.localFolders.length > 0 ? permissionMode : null,
+      planMode: selections.localFolders.length > 0 && planMode,
       localFolderDetached: folderDetached && selections.localFolders.length === 0,
     }),
     [
@@ -571,6 +597,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       effectiveModel,
       sandboxMode,
       permissionMode,
+      planMode,
       folderDetached,
       modelPinProvider,
       effectiveThinkingLevel,
@@ -676,6 +703,22 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       queuedFolder?.workspaceMode === 'worktree' ? (queuedFolder.worktreeBranch ?? null) : null;
     if (queuedBranch) setLockedWorktreeBranch(prev => prev ?? queuedBranch);
   }, [pending, buddyWorking, queued, onSubmit]);
+
+  const lastAskedRef = useRef(lastUserMessage);
+  useEffect(() => {
+    if (lastAskedRef.current === lastUserMessage) return;
+    lastAskedRef.current = lastUserMessage;
+    setPlanAwaitingApproval(Boolean(lastUserMessage) && planMode && localFolder !== null);
+  }, [lastUserMessage, planMode, localFolder]);
+
+  const buildPlan = (): void => {
+    if (pending || buddyWorking) return;
+    setPlanMode(false);
+    setPlanAwaitingApproval(false);
+    onSubmit?.(PLAN_BUILD_MESSAGE, undefined, { ...buildContext(), planMode: false }, 'button');
+    const sentWorktreeBranch = worktreeMode ? (localFolder?.worktreeBranch ?? null) : null;
+    if (sentWorktreeBranch) setLockedWorktreeBranch(prev => prev ?? sentWorktreeBranch);
+  };
 
   const removeQueued = (): void => {
     if (!queued) return;
@@ -1093,6 +1136,18 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         }}
         fast={instant ? null : { enabled: fastMode, onToggle: toggleFastMode, disabled: pending }}
         localOnlyReason={localFolder ? 'Folder chats run on a local CLI on this computer.' : null}
+        projectFolder={projectFolder}
+        plan={
+          localFolder
+            ? {
+                onToggle: () => setPlanMode(on => !on),
+                ready:
+                  planAwaitingApproval && planMode && !pending && !queued
+                    ? { onBuild: buildPlan, onDismiss: () => setPlanAwaitingApproval(false) }
+                    : null,
+              }
+            : null
+        }
         queued={
           queued
             ? {
@@ -1110,6 +1165,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
               options={RUNTIME_MODES.map(mode => ({ mode }))}
               onChange={setPermissionMode}
               isDefault={permissionMode === DEFAULT_RUNTIME_MODE}
+              plan={{ on: planMode, onChange: setPlanMode }}
             />
           ) : null
         }
@@ -1199,6 +1255,8 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
                       onCommit={() => void runWorktreeAction('commit')}
                       onDiscard={() => void runWorktreeAction('discard')}
                       onRemove={() => void runWorktreeAction('remove')}
+                      onPush={() => void runWorktreeAction('push')}
+                      onOpenPullRequest={openPullRequest}
                     />
                   )}
                 </>

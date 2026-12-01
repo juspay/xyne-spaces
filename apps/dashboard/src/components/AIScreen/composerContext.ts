@@ -74,6 +74,7 @@ export interface ComposerContext {
   fast: boolean;
   sandboxMode: 'remote' | 'local' | 'container';
   permissionMode: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access' | null;
+  planMode: boolean;
   localFolderDetached: boolean;
 }
 
@@ -112,6 +113,7 @@ export const EMPTY_COMPOSER_CONTEXT: ComposerContext = {
   fast: false,
   sandboxMode: 'remote',
   permissionMode: null,
+  planMode: false,
   localFolderDetached: false,
 };
 
@@ -223,7 +225,7 @@ export function toStreamOverrides(ctx: ComposerContext): StreamOverrides {
     ...(ctx.thinkingLevel ? { thinkingLevel: ctx.thinkingLevel } : {}),
     ...(ctx.fast ? { speed: 'fast' as const } : {}),
     ...(ctx.sandboxMode !== 'remote' ? { sandboxMode: ctx.sandboxMode } : {}),
-    ...(ctx.permissionMode ? { permissionMode: ctx.permissionMode } : {}),
+    ...(ctx.permissionMode ? { permissionMode: ctx.planMode ? 'plan' : ctx.permissionMode } : {}),
     researchContext: ctx.research,
   };
 }

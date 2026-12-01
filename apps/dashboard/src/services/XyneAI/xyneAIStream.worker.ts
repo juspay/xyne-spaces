@@ -65,7 +65,7 @@ export interface WorkerStartStreamMessage {
         filename: string;
       }>;
       sandboxMode?: 'remote' | 'local' | 'container';
-      permissionMode?: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
+      permissionMode?: 'plan' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
       studioMode?: 'design';
       designArtifactAttachmentId?: string;
       designSelection?: DesignSelectionPayload;

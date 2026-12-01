@@ -54,6 +54,8 @@ import {
   isRejectedWorkspacePath,
   listGitBranches,
   readGitMetadata,
+  searchProjectFiles,
+  type ProjectEntry,
   switchGitBranch,
   ensureWorktree,
   fetchGitRemotes,
@@ -261,6 +263,12 @@ export class LocalHarnessBridge {
     const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
     if (!allowed) return null;
     return fetchGitRemotes(allowed);
+  }
+
+  async searchFiles(candidate: string, query: string): Promise<ProjectEntry[] | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    return searchProjectFiles(allowed, query.slice(0, 200));
   }
 
   /** Branches of an attached folder. Null when the folder was never attached on this device. */

@@ -712,13 +712,18 @@ const electronAPI = {
       current: string | null;
       branches: Array<{ name: string; current: boolean; isDefault: boolean; worktree: boolean; remote: boolean }>;
     } | null> => ipcRenderer.invoke('local-harness:list-branches', folderPath),
+    searchFiles: (
+      folderPath: string,
+      query: string,
+    ): Promise<Array<{ path: string; kind: 'file' | 'dir' }> | null> =>
+      ipcRenderer.invoke('local-harness:search-files', folderPath, query),
     worktreeAction: (
       folderPath: string,
       branch: string,
-      action: 'status' | 'commit' | 'discard' | 'remove',
+      action: 'status' | 'commit' | 'discard' | 'remove' | 'push',
       message?: string,
     ): Promise<
-      | { ok: true; changedFiles: number; commits: number; removed?: boolean }
+      | { ok: true; changedFiles: number; commits: number; removed?: boolean; pullRequestUrl?: string }
       | { ok: false; message: string }
       | null
     > => ipcRenderer.invoke('local-harness:worktree-action', folderPath, branch, action, message),

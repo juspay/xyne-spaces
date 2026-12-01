@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import log from 'electron-log/main';
 import type { HarnessAdapter, HarnessRunContext, HarnessRunOutcome } from './types';
-import { isLocalHarnessPermissionMode } from '../contract';
+import { isLocalHarnessPermissionMode, planModeNote } from '../contract';
 import { spawnJsonLines } from './streamJson';
 import { buildAttachmentPrompt } from './attachments';
 
@@ -64,7 +64,7 @@ export type CodexSandboxMode = 'read-only' | 'workspace-write' | 'danger-full-ac
 export function codexSandboxMode(requested: unknown, writable: boolean): CodexSandboxMode {
   if (!writable) return 'read-only';
   const mode = isLocalHarnessPermissionMode(requested) ? requested : 'auto-accept-edits';
-  if (mode === 'approval-required') return 'read-only';
+  if (mode === 'approval-required' || mode === 'plan') return 'read-only';
   if (mode === 'full-access') return 'danger-full-access';
   return 'workspace-write';
 }
@@ -87,6 +87,7 @@ export class CodexCliAdapter implements HarnessAdapter {
     const prompt = [
       envelope.context ? `<context>\n${envelope.context}\n</context>` : '',
       attached.note,
+      planModeNote(envelope.permissionMode),
       envelope.task,
     ]
       .filter(Boolean)

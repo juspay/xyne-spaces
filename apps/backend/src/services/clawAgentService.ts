@@ -137,7 +137,7 @@ export interface ClawRunRequest {
   speed?: 'fast' | 'standard';
   studioMode?: 'design';
   sandboxMode?: 'local' | 'remote' | 'container';
-  permissionMode?: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
+  permissionMode?: 'plan' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
   designArtifactAttachmentId?: string;
   designSelection?: unknown;
   pageSelection?: unknown;

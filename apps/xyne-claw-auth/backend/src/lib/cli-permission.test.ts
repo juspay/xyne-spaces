@@ -79,6 +79,20 @@ describe("localFeatureGapMessage", () => {
     ).toMatch(/too old for worktrees and permission modes/);
   });
 
+  it("needs a desktop app that knows plan mode for a plan run", async () => {
+    const { localFeatureGapMessage } = await import("./local-harness.js");
+    const plan = { workspace: {}, permissionMode: "plan" };
+    expect(
+      localFeatureGapMessage({ provider: "claude-code", device: device(["permission-mode"]) as never }, plan),
+    ).toMatch(/too old for plan mode/);
+    expect(
+      localFeatureGapMessage(
+        { provider: "claude-code", device: device(["permission-mode", "plan-mode"]) as never },
+        plan,
+      ),
+    ).toBeNull();
+  });
+
   it("asks nothing of a plain folder chat on the default mode", async () => {
     const { localFeatureGapMessage } = await import("./local-harness.js");
     expect(

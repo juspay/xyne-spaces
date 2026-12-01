@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { Editor } from '@tiptap/react';
 import { cn } from '@/utils/classNames';
 import type { ActiveTrigger, ContextRef, PickedContext } from '../Composer/Composer.types';
@@ -6,6 +6,7 @@ import type { UserTag } from '../Chat/XyneAISidebar/utils/XyneAITypes';
 import { refKey } from '../Composer/Composer.utils';
 import { ContextMention, mentionRefs } from '../Composer/ComposerEditor';
 import { ChannelMenu, MentionPicker, type ComposerMenuHandle } from '../Composer/ComposerMenus';
+import type { ProjectEntry, ProjectFolder } from '../Composer/useProjectFiles';
 
 /**
  * The "@" context menu: the AI composer's own picker (channels, people, messages,
@@ -29,12 +30,14 @@ export function useContextMentions({
   pickedRefs,
   onPick,
   onUnpick,
+  projectFolder = null,
 }: {
   /** `${kind}:${id}` of everything attached, for the menu's check marks. */
   pickedRefs: ReadonlySet<string>;
   /** Attach an item; false when refused (a cap), so no mention goes in. */
   onPick: (item: PickedContext) => boolean;
   onUnpick: (ref: ContextRef) => void;
+  projectFolder?: ProjectFolder | null;
 }): {
   /** The picker, kept mounted after its first open so its search survives closing. */
   menu: ReactElement | null;
@@ -229,6 +232,28 @@ export function useContextMentions({
     setSession(null);
   }, []);
 
+  const pickPath = useCallback(
+    (entry: ProjectEntry): void => {
+      const editor = editorRef.current;
+      const current = activeRef.current;
+      if (!editor || !current) return;
+      const path = entry.kind === 'dir' ? `${entry.path}/` : entry.path;
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: current.from, to: current.to }, [
+          { type: 'text', text: `@${path} ` },
+        ])
+        .run();
+      endSession();
+    },
+    [endSession],
+  );
+  const project = useMemo(
+    () => (projectFolder ? { folder: projectFolder, onPickPath: pickPath } : null),
+    [projectFolder, pickPath],
+  );
+
   /** Follows the caret while a session is open: what is typed after the pill is the search. */
   const trackSession = useCallback(
     (editor: Editor): void => {
@@ -396,6 +421,7 @@ export function useContextMentions({
         onDismiss={dismiss}
         round={round}
         hideFooter
+        project={project}
       />
     </div>
   ) : null;

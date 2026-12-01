@@ -174,3 +174,86 @@ describe('worktree actions', () => {
     expect(existsSync(join(made.path, 'from-local.txt'))).toBe(false);
   });
 });
+
+describe('push and pull request', () => {
+  it('links the pull request once the branch is on the remote', async () => {
+    const { ensureWorktree, runWorktreeAction } = await import('./workspace');
+    git('remote', 'add', 'origin', 'git@github.com:acme/app.git');
+    const made = await ensureWorktree(repo, 'chat-pr', { branch: 'xyne/pr' });
+    if (!made.ok) throw new Error(made.message);
+    writeFileSync(join(made.path, 'b.txt'), 'new\n');
+    await runWorktreeAction(made.path, 'commit', 'Add b');
+    expect(await runWorktreeAction(made.path, 'status')).toEqual({ ok: true, changedFiles: 0, commits: 1 });
+
+    git('update-ref', 'refs/remotes/origin/xyne/pr', 'xyne/pr');
+    expect(await runWorktreeAction(made.path, 'status')).toEqual({
+      ok: true,
+      changedFiles: 0,
+      commits: 0,
+      pullRequestUrl: 'https://github.com/acme/app/compare/xyne/pr?expand=1',
+    });
+  });
+
+  it('shows a rejected push in plain words', async () => {
+    const { pushErrorMessage } = await import('./workspace');
+    expect(pushErrorMessage('\u001b[0;31mBlocked by policy\u001b[0m\nerror: failed to push some refs to x\n')).toBe(
+      "Couldn't push: Blocked by policy",
+    );
+    expect(pushErrorMessage('To github.com:a/b.git\n ! [rejected] main (fetch first)\nhint: pull first\n')).toBe(
+      "Couldn't push: ! [rejected] main (fetch first)",
+    );
+    expect(pushErrorMessage('')).toBe("Couldn't push.");
+  });
+
+  it('says why a push without a remote fails', async () => {
+    const { ensureWorktree, runWorktreeAction } = await import('./workspace');
+    const made = await ensureWorktree(repo, 'chat-no-remote', { branch: 'xyne/no-remote' });
+    if (!made.ok) throw new Error(made.message);
+    expect(await runWorktreeAction(made.path, 'push')).toEqual({
+      ok: false,
+      message: 'This repository has no remote to push to.',
+    });
+  });
+
+  it('builds the pull request page from any remote spelling', async () => {
+    const { pullRequestUrl } = await import('./workspace');
+    expect(pullRequestUrl('git@github.com:juspay/xyne-spaces.git\n', 'feature/x')).toBe(
+      'https://github.com/juspay/xyne-spaces/compare/feature/x?expand=1',
+    );
+    expect(pullRequestUrl('git@github-work:juspay/xyne-spaces.git', 'main')).toBe(
+      'https://github.com/juspay/xyne-spaces/compare/main?expand=1',
+    );
+    expect(pullRequestUrl('https://user:token@github.com/juspay/xyne-spaces', 'a')).toBe(
+      'https://github.com/juspay/xyne-spaces/compare/a?expand=1',
+    );
+    expect(pullRequestUrl('ssh://git@gitlab.com:22/group/sub/app.git', 'fix/1')).toBe(
+      'https://gitlab.com/group/sub/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=fix%2F1',
+    );
+    expect(pullRequestUrl('/tmp/bare-repo', 'main')).toBeNull();
+    expect(pullRequestUrl('https://example.com/acme/app.git', 'main')).toBeNull();
+    expect(pullRequestUrl('git@github.com:acme/app.git', '-bad')).toBeNull();
+  });
+});
+
+describe('searchProjectFiles', () => {
+  it('ranks name matches first, lists folders, keeps untracked files and skips ignored ones', async () => {
+    const { searchProjectFiles } = await import('./workspace');
+    const { mkdirSync } = await import('fs');
+    mkdirSync(join(repo, 'src', 'components'), { recursive: true });
+    writeFileSync(join(repo, 'src', 'components', 'Button.tsx'), 'x\n');
+    writeFileSync(join(repo, 'src', 'buttonHelpers.ts'), 'x\n');
+    writeFileSync(join(repo, '.gitignore'), 'secret.env\n');
+    writeFileSync(join(repo, 'secret.env'), 'x\n');
+    git('add', 'src/components/Button.tsx', '.gitignore');
+    git('commit', '-q', '-m', 'files');
+
+    const byButton = await searchProjectFiles(repo, 'button');
+    expect(byButton.slice(0, 2).map((e) => e.path)).toEqual(['src/components/Button.tsx', 'src/buttonHelpers.ts']);
+    expect((await searchProjectFiles(repo, 'comp'))[0]).toEqual({ path: 'src/components', kind: 'dir' });
+    expect((await searchProjectFiles(repo, 'secret')).length).toBe(0);
+    const top = await searchProjectFiles(repo, '');
+    expect(top).toContainEqual({ path: 'src', kind: 'dir' });
+    expect(top).toContainEqual({ path: 'a.txt', kind: 'file' });
+  });
+});
+

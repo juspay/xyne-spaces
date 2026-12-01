@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Command } from 'cmdk';
-import { AppWindow, LayoutGrid, Loader2, X } from 'lucide-react';
+import { AppWindow, File, Folder, FolderGit2, LayoutGrid, Loader2, X } from 'lucide-react';
 import {
   ChatDefault,
   File02Text,
@@ -56,6 +56,7 @@ import type { DisplaySearchResult } from '../../types/search';
 import type { PickedContext } from './Composer.types';
 import { pickFromChannel, pickFromResult, refKey } from './Composer.utils';
 import { useArtifactAppOptions } from './useArtifactAppOptions';
+import { useProjectFiles, type ProjectEntry, type ProjectFolder } from './useProjectFiles';
 
 /** Lets the editor drive a menu it doesn't own focus for. */
 export interface ComposerMenuHandle {
@@ -134,7 +135,8 @@ const EmptyRow = ({ children }: { children: ReactNode }): ReactElement => (
 /** Artifact apps are not in the search index, so their tab is the picker's
  *  own rather than one of the search hook's tabs. */
 const APPS_TAB = 'apps';
-type PickerTab = TabType | typeof APPS_TAB;
+const PROJECT_TAB = 'project';
+type PickerTab = TabType | typeof APPS_TAB | typeof PROJECT_TAB;
 
 const PICKER_TABS: Array<{
   tab: PickerTab;
@@ -226,9 +228,13 @@ export const MentionPicker = forwardRef<
     round?: number;
     /** Leave out the footer ("Pick as many as you need · Esc to finish" / "N added"). */
     hideFooter?: boolean;
+    project?: {
+      folder: ProjectFolder;
+      onPickPath: (entry: ProjectEntry) => void;
+    } | null;
   }
 >(function MentionPicker(
-  { query, pickedRefs, onPick, onDismiss, round, hideFooter = false },
+  { query, pickedRefs, onPick, onDismiss, round, hideFooter = false, project = null },
   ref,
 ): ReactElement {
   const context = useAuthContextValues();
@@ -287,44 +293,50 @@ export const MentionPicker = forwardRef<
   const tabChosenRef = useRef(false);
   // The apps tab sits beside the search hook's `activeTab` rather than in it.
   const [appsOpen, setAppsOpen] = useState(false);
+  const hasProject = project !== null;
+  const [projectOpen, setProjectOpen] = useState(hasProject);
   // Before the first paint, so the menu never flashes the All view first. A kept
   // picker's new round starts the same way.
   useLayoutEffect(() => {
     setActiveTab(DEFAULT_TAB);
     setAppsOpen(false);
+    setProjectOpen(hasProject);
     tabChosenRef.current = false;
     setAddedKeys(new Set());
-  }, [setActiveTab, round]);
-  const currentTab: PickerTab = appsOpen ? APPS_TAB : activeTab;
+  }, [setActiveTab, round, hasProject]);
+  const tabs = project
+    ? [
+        { tab: PROJECT_TAB as PickerTab, label: project.folder.name, Icon: FolderGit2 },
+        ...PICKER_TABS,
+      ]
+    : PICKER_TABS;
+  const currentTab: PickerTab = projectOpen ? PROJECT_TAB : appsOpen ? APPS_TAB : activeTab;
+  const showTab = (tab: PickerTab): void => {
+    setProjectOpen(tab === PROJECT_TAB);
+    setAppsOpen(tab === APPS_TAB);
+    if (tab !== APPS_TAB && tab !== PROJECT_TAB) setActiveTab(tab);
+  };
   const chooseTab = (tab: PickerTab): void => {
     tabChosenRef.current = true;
-    if (tab === APPS_TAB) {
-      setAppsOpen(true);
-      return;
-    }
-    setAppsOpen(false);
-    setActiveTab(tab);
+    showTab(tab);
   };
   const apps = useArtifactAppOptions(query, appsOpen);
+  const projectFiles = useProjectFiles(project?.folder ?? null, query, projectOpen);
+  const ownTab = appsOpen || projectOpen;
 
   useEffect(() => {
     setText(query);
   }, [query, setText]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      cycleTab: (backwards: boolean): void => {
-        const order = PICKER_TABS.map(t => t.tab);
-        const index = order.indexOf(appsOpen ? APPS_TAB : activeTab);
-        const next = order[(index + (backwards ? -1 : 1) + order.length) % order.length]!;
-        tabChosenRef.current = true;
-        setAppsOpen(next === APPS_TAB);
-        if (next !== APPS_TAB) setActiveTab(next);
-      },
-    }),
-    [activeTab, appsOpen, setActiveTab],
-  );
+  useImperativeHandle(ref, () => ({
+    cycleTab: (backwards: boolean): void => {
+      const order = tabs.map(t => t.tab);
+      const index = order.indexOf(currentTab);
+      const next = order[(index + (backwards ? -1 : 1) + order.length) % order.length]!;
+      tabChosenRef.current = true;
+      showTab(next);
+    },
+  }));
 
   const tabsRef = useRef<HTMLDivElement>(null);
   const { width: tabsWidth } = useMeasure({ ref: tabsRef, observeResize: true });
@@ -403,21 +415,25 @@ export const MentionPicker = forwardRef<
   // "@barclays" names no one: rather than a dead end on People, the search
   // widens to everything (channels, messages, files) once it has settled.
   const noOneMatches =
-    !appsOpen && activeTab === TabType.USERS && hasQuery && !isSearching && indexed.length === 0;
+    !ownTab && activeTab === TabType.USERS && hasQuery && !isSearching && indexed.length === 0;
   useEffect(() => {
     if (noOneMatches && !tabChosenRef.current) setActiveTab(TabType.ALL);
   }, [noOneMatches, setActiveTab]);
 
   const messages = isAll ? indexed.filter(r => r.result.type === 'conversation') : [];
   const rest = isAll ? indexed.filter(r => r.result.type !== 'conversation') : indexed;
-  const total = appsOpen ? apps.options.length : people.length + channels.length + indexed.length;
-  const resetKey = appsOpen
-    ? `${APPS_TAB}|${query}|${apps.options.length}`
-    : `${activeTab}|${query}|${people.length}|${channels.length}|${indexed.length}`;
+  const total = projectOpen
+    ? projectFiles.entries.length
+    : appsOpen
+      ? apps.options.length
+      : people.length + channels.length + indexed.length;
+  const resetKey = projectOpen
+    ? `${PROJECT_TAB}|${query}|${projectFiles.entries.length}`
+    : appsOpen
+      ? `${APPS_TAB}|${query}|${apps.options.length}`
+      : `${activeTab}|${query}|${people.length}|${channels.length}|${indexed.length}`;
   const label =
-    isAll && !appsOpen
-      ? undefined
-      : PICKER_TABS.find(t => t.tab === currentTab)?.label.toLowerCase();
+    isAll && !ownTab ? undefined : tabs.find(t => t.tab === currentTab)?.label.toLowerCase();
 
   const renderResult = ({
     result,
@@ -440,7 +456,7 @@ export const MentionPicker = forwardRef<
         ref={tabsRef}
         className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none'
       >
-        {PICKER_TABS.map(item => {
+        {tabs.map(item => {
           const { tab, label: tabLabel } = item;
           const active = currentTab === tab;
           return (
@@ -485,7 +501,25 @@ export const MentionPicker = forwardRef<
   );
 
   const empty =
-    total > 0 ? null : appsOpen && apps.isError ? (
+    total > 0 ? null : projectOpen ? (
+      projectFiles.loading ? (
+        <div
+          data-menu-empty=''
+          className='flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground'
+        >
+          <Loader2 className='h-4 w-4 animate-spin' aria-hidden />
+          Searching…
+        </div>
+      ) : (
+        <EmptyRow>
+          {projectFiles.unavailable
+            ? 'This folder is not attached on this device'
+            : hasQuery
+              ? `No files in ${project?.folder.name ?? 'the project'} match “${query}”`
+              : `No files in ${project?.folder.name ?? 'the project'}`}
+        </EmptyRow>
+      )
+    ) : appsOpen && apps.isError ? (
       <EmptyRow>Could not load apps</EmptyRow>
     ) : (appsOpen ? apps.isLoading : isSearching) ? (
       <div
@@ -501,7 +535,7 @@ export const MentionPicker = forwardRef<
           <>
             No {label ?? 'results'} match “{query}”
             {/* Opening on People shouldn't strand a search for a channel or a message. */}
-            {!isAll && !appsOpen && (
+            {!isAll && !ownTab && (
               <button
                 type='button'
                 onClick={() => chooseTab(TabType.ALL)}
@@ -553,6 +587,35 @@ export const MentionPicker = forwardRef<
       }}
     >
       <MenuList header={header} footer={footer} resetKey={resetKey} empty={empty}>
+        {projectOpen &&
+          projectFiles.entries.map(entry => {
+            const cut = entry.path.lastIndexOf('/');
+            const name = entry.path.slice(cut + 1);
+            const dir = cut > 0 ? entry.path.slice(0, cut) : '';
+            return (
+              <Command.Item
+                key={`${entry.kind}:${entry.path}`}
+                value={`project-${entry.kind}-${entry.path}`}
+                onSelect={() => project?.onPickPath(entry)}
+                className={MENU_ROW_CLASS}
+                data-track-category='XyneAI'
+                data-track-name='COMPOSER_PROJECT_FILE_PICK'
+              >
+                <span className='grid size-5 shrink-0 place-items-center text-muted-foreground'>
+                  {entry.kind === 'dir' ? (
+                    <Folder size={14} aria-hidden />
+                  ) : (
+                    <File size={14} aria-hidden />
+                  )}
+                </span>
+                <span className='shrink-0 truncate'>
+                  {name}
+                  {entry.kind === 'dir' ? '/' : ''}
+                </span>
+                <span className='min-w-0 flex-1 truncate text-xs text-muted-foreground'>{dir}</span>
+              </Command.Item>
+            );
+          })}
         {appsOpen &&
           apps.options.map(({ app, subtitle }) => {
             const pick: PickedContext = {
@@ -579,9 +642,9 @@ export const MentionPicker = forwardRef<
               </Command.Item>
             );
           })}
-        {!appsOpen && messages.map(renderResult)}
-        {!appsOpen && people.map(renderResult)}
-        {!appsOpen &&
+        {!ownTab && messages.map(renderResult)}
+        {!ownTab && people.map(renderResult)}
+        {!ownTab &&
           channels.map(({ channel }) => (
             <ChannelCommandItem
               key={channel.id}
@@ -593,8 +656,8 @@ export const MentionPicker = forwardRef<
               isSelected={pickedRefs.has(refKey({ kind: 'channel', id: channel.id }))}
             />
           ))}
-        {!appsOpen && rest.map(renderResult)}
-        {!appsOpen &&
+        {!ownTab && rest.map(renderResult)}
+        {!ownTab &&
           !isAll &&
           !showRecentPeople &&
           paginationState[activeTab]?.hasMore &&

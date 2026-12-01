@@ -1093,7 +1093,15 @@ export function setupIpcHandlers(): void {
     async (event, folderPath: unknown, branch: unknown, action: unknown, message: unknown) => {
       requireLocalHarness(event);
       if (typeof folderPath !== 'string' || !folderPath || typeof branch !== 'string' || !branch) return null;
-      if (action !== 'status' && action !== 'commit' && action !== 'discard' && action !== 'remove') return null;
+      if (
+        action !== 'status' &&
+        action !== 'commit' &&
+        action !== 'discard' &&
+        action !== 'remove' &&
+        action !== 'push'
+      ) {
+        return null;
+      }
       return localHarnessBridge.worktreeAction(
         folderPath,
         branch,
@@ -1102,6 +1110,12 @@ export function setupIpcHandlers(): void {
       );
     },
   );
+
+  ipcMain.handle('local-harness:search-files', async (event, folderPath: unknown, query: unknown) => {
+    requireLocalHarness(event);
+    if (typeof folderPath !== 'string' || !folderPath) return null;
+    return localHarnessBridge.searchFiles(folderPath, typeof query === 'string' ? query : '');
+  });
 
   ipcMain.handle('local-harness:fetch-remotes', async (event, folderPath: unknown) => {
     requireLocalHarness(event);

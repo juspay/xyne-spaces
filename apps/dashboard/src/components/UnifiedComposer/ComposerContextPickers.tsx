@@ -7,6 +7,7 @@ import {
   FolderGit,
   GitBranch,
   GitCommit,
+  GitPullRequest,
   PlusDefault,
   RotateLeft,
   SearchDefault,
@@ -281,6 +282,7 @@ export function ComposerFolderPicker({
 export interface ComposerWorktreeStatus {
   changedFiles: number;
   commits: number;
+  pullRequestUrl?: string;
 }
 
 const MENU_ROW =
@@ -293,6 +295,8 @@ export function ComposerWorktreeMenu({
   onCommit,
   onDiscard,
   onRemove,
+  onPush,
+  onOpenPullRequest,
 }: {
   status: ComposerWorktreeStatus | null;
   busy: boolean;
@@ -300,6 +304,8 @@ export function ComposerWorktreeMenu({
   onCommit: () => void;
   onDiscard: () => void;
   onRemove: () => void;
+  onPush: () => void;
+  onOpenPullRequest: (url: string) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const run = (action: () => void): void => {
@@ -357,6 +363,35 @@ export function ComposerWorktreeMenu({
         <RotateLeft className='size-4 shrink-0 text-muted-foreground' aria-hidden />
         Discard changes
       </button>
+      {status && status.commits === 0 && status.pullRequestUrl ? (
+        <button
+          type='button'
+          className={MENU_ROW}
+          onClick={() => run(() => onOpenPullRequest(status.pullRequestUrl ?? ''))}
+          data-track-category='Composer'
+          data-track-name='worktree-open-pr'
+        >
+          <GitPullRequest className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+          Open pull request
+        </button>
+      ) : (
+        <button
+          type='button'
+          className={MENU_ROW}
+          disabled={!status || status.commits === 0}
+          onClick={() => run(onPush)}
+          title={
+            status && status.changedFiles > 0
+              ? 'Pushes the commits on this branch; uncommitted changes stay here'
+              : undefined
+          }
+          data-track-category='Composer'
+          data-track-name='worktree-push'
+        >
+          <GitPullRequest className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+          Push and open PR
+        </button>
+      )}
       <div className='mx-1 my-1.5 h-px bg-border' />
       <button
         type='button'

@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { CheckTickSingle, LockClose, PencilEditLine, ShieldCheck, ShieldOff } from '@xyne/icons';
+import {
+  CheckTickSingle,
+  ClipboardText,
+  LockClose,
+  PencilEditLine,
+  ShieldCheck,
+  ShieldOff,
+} from '@xyne/icons';
 import { Popover } from '@/components/ui/Popover/Popover';
 import { cn } from '@/utils/classNames';
 
@@ -79,6 +86,17 @@ export interface RuntimeModeOption {
   disabledReason?: string;
 }
 
+const MODE_ROW = cn(
+  'flex w-full items-start gap-3 rounded-xl px-2.5 py-2 text-left outline-hidden',
+  'transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:bg-secondary',
+  'disabled:cursor-not-allowed disabled:opacity-40',
+);
+
+const PLAN_LABEL = {
+  label: 'Plan',
+  description: 'Plans first and changes nothing; builds after you approve.',
+};
+
 /**
  * Full access is the one mode that lifts every guard, so it reads as a warning: one orange
  * hue, re-picked per surface. Midnight sets data-theme, not the `.dark` class Tailwind's
@@ -95,16 +113,20 @@ export function ComposerPermissionPicker({
   options,
   onChange,
   isDefault,
+  plan = null,
 }: {
   value: RuntimeMode;
   options: readonly RuntimeModeOption[];
   onChange: (mode: RuntimeMode) => void;
   /** The pill is muted while the mode is the user's default, and stands out otherwise. */
   isDefault: boolean;
+  plan?: { on: boolean; onChange: (on: boolean) => void } | null;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const current = RUNTIME_MODE_LABELS[value];
+  const planOn = plan?.on ?? false;
+  const current = planOn ? PLAN_LABEL : RUNTIME_MODE_LABELS[value];
+  const warnTrigger = !planOn && value === 'full-access';
 
   // ⌘⇧A opens the permissions, as in T3 Code.
   useEffect(() => {
@@ -139,30 +161,36 @@ export function ComposerPermissionPicker({
         <button
           type='button'
           aria-label={`Permissions: ${current.label}`}
-          title={`${current.label}: ${current.description} (⌘⇧A)`}
+          title={`${current.label}: ${current.description} (⌘⇧A${plan ? ', ⇧Tab toggles Plan' : ''})`}
           className={cn(
             'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full pe-3 ps-2.5 text-sm',
             'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.97]',
             '[@media(hover:hover)]:hover:bg-secondary data-[state=open]:bg-secondary',
-            value !== 'full-access' &&
+            !warnTrigger &&
               '[@media(hover:hover)]:hover:text-foreground data-[state=open]:text-foreground',
             'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/30',
-            value === 'full-access'
+            warnTrigger
               ? WARNING
-              : isDefault
+              : isDefault && !planOn
                 ? 'text-muted-foreground'
                 : 'text-foreground',
           )}
           data-track-category='Composer'
           data-track-name='open-permissions'
         >
-          <ModeIcon mode={value} className='size-4 shrink-0' />
+          {planOn ? (
+            <ClipboardText className='size-4 shrink-0' aria-hidden />
+          ) : (
+            <ModeIcon mode={value} className='size-4 shrink-0' />
+          )}
           {current.label}
         </button>
       }
     >
       <div className='flex items-baseline justify-between gap-3 px-2.5 pb-1 pt-1.5'>
-        <p className='text-sm text-muted-foreground'>How should Xyne actions be approved?</p>
+        <p className='text-sm text-muted-foreground'>
+          {plan ? 'How should Xyne work?' : 'How should Xyne actions be approved?'}
+        </p>
       </div>
       <div
         ref={listRef}
@@ -182,8 +210,38 @@ export function ComposerPermissionPicker({
           next.focus();
         }}
       >
+        {plan && (
+          <button
+            type='button'
+            role='radio'
+            aria-checked={planOn}
+            tabIndex={planOn ? 0 : -1}
+            onClick={() => {
+              if (!planOn) plan.onChange(true);
+              setOpen(false);
+            }}
+            className={MODE_ROW}
+            data-track-category='Composer'
+            data-track-name='permission-plan'
+          >
+            <ClipboardText
+              className='mt-0.5 size-[18px] shrink-0 text-muted-foreground'
+              aria-hidden
+            />
+            <span className='flex min-w-0 flex-1 flex-col'>
+              <span className='text-sm text-foreground'>{PLAN_LABEL.label}</span>
+              <span className='text-[13px] leading-snug text-muted-foreground'>
+                {PLAN_LABEL.description}
+              </span>
+            </span>
+            <CheckTickSingle
+              className={cn('mt-2.5 size-4 shrink-0 text-foreground', !planOn && 'invisible')}
+              aria-hidden
+            />
+          </button>
+        )}
         {options.map(option => {
-          const checked = option.mode === value;
+          const checked = !planOn && option.mode === value;
           const { label, description } = RUNTIME_MODE_LABELS[option.mode];
           const warn = option.mode === 'full-access';
           return (
@@ -195,14 +253,11 @@ export function ComposerPermissionPicker({
               tabIndex={checked ? 0 : -1}
               disabled={option.disabledReason !== undefined}
               onClick={() => {
-                if (!checked) onChange(option.mode);
+                if (planOn) plan?.onChange(false);
+                if (option.mode !== value) onChange(option.mode);
                 setOpen(false);
               }}
-              className={cn(
-                'flex w-full items-start gap-3 rounded-xl px-2.5 py-2 text-left outline-hidden',
-                'transition-[background-color] duration-150 ease-out [@media(hover:hover)]:hover:bg-secondary focus-visible:bg-secondary',
-                'disabled:cursor-not-allowed disabled:opacity-40',
-              )}
+              className={MODE_ROW}
               data-track-category='Composer'
               data-track-name={`permission-${option.mode}`}
             >

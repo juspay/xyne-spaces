@@ -173,11 +173,69 @@ function runWorktreeSetup(script: string, repoRoot: string, worktreePath: string
   });
 }
 
-export type WorktreeAction = 'status' | 'commit' | 'discard' | 'remove';
+export type WorktreeAction = 'status' | 'commit' | 'discard' | 'remove' | 'push';
 
 export type WorktreeActionResult =
-  | { ok: true; changedFiles: number; commits: number; removed?: boolean }
+  | { ok: true; changedFiles: number; commits: number; removed?: boolean; pullRequestUrl?: string }
   | { ok: false; message: string };
+
+const GIT_PUSH_TIMEOUT_MS = 120000;
+
+function remoteRepoPage(remoteUrl: string): { host: string; repo: string } | null {
+  const text = remoteUrl.trim();
+  const scp = /^[\w.-]+@([\w.-]+):(?!\/)(.+?)(?:\.git)?\/?$/.exec(text);
+  const url = scp ? null : /^(?:https?|ssh|git):\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/(.+?)(?:\.git)?\/?$/.exec(text);
+  const match = scp ?? url;
+  if (!match?.[1] || !match[2]) return null;
+  const alias = match[1].toLowerCase();
+  const host = alias.includes('.') ? alias : alias.includes('github') ? 'github.com' : alias.includes('gitlab') ? 'gitlab.com' : alias;
+  if (!/^[a-z0-9.-]+$/.test(host) || !/^[\w.-]+(\/[\w.-]+)+$/.test(match[2])) return null;
+  return { host, repo: match[2] };
+}
+
+export function pullRequestUrl(remoteUrl: string, branch: string): string | null {
+  const page = remoteRepoPage(remoteUrl);
+  if (!page || !isValidBranchName(branch)) return null;
+  const encoded = branch.split('/').map(encodeURIComponent).join('/');
+  if (page.host.includes('gitlab')) {
+    return `https://${page.host}/${page.repo}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}`;
+  }
+  if (page.host.includes('github')) return `https://${page.host}/${page.repo}/compare/${encoded}?expand=1`;
+  return null;
+}
+
+async function branchPullRequestUrl(path: string, branch: string): Promise<string | null> {
+  const remote = await remoteForBranch(path, branch);
+  if (!remote || !(await refExists(path, `refs/remotes/${remote}/${branch}`))) return null;
+  const url = await runGit(path, ['remote', 'get-url', remote], GIT_META_TIMEOUT_MS);
+  return url.ok ? pullRequestUrl(url.stdout, branch) : null;
+}
+
+async function currentBranch(path: string): Promise<string> {
+  const head = await runGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
+  const branch = head.ok ? head.stdout.trim() : '';
+  return branch === 'HEAD' ? '' : branch;
+}
+
+export function pushErrorMessage(stderr: string): string {
+  const detail =
+    stderr
+      .replace(/\u001b\[[0-9;]*m/g, '')
+      .split('\n')
+      .map((line) => line.replace(/^(error|fatal|remote):\s*/i, '').trim())
+      .find((line) => line && !line.startsWith('To ') && !line.startsWith('hint:')) ?? '';
+  return detail ? `Couldn't push: ${detail.slice(0, 200)}` : "Couldn't push.";
+}
+
+async function pushWorktree(path: string): Promise<WorktreeActionResult> {
+  const branch = await currentBranch(path);
+  if (!branch || !isValidBranchName(branch)) return { ok: false, message: "This worktree isn't on a branch." };
+  const remote = await remoteForBranch(path, branch);
+  if (!remote) return { ok: false, message: 'This repository has no remote to push to.' };
+  const pushed = await runGit(path, ['push', '-u', remote, `HEAD:refs/heads/${branch}`], GIT_PUSH_TIMEOUT_MS, NO_PROMPT_ENV);
+  if (!pushed.ok) return { ok: false, message: pushErrorMessage(pushed.stderr) };
+  return worktreeState(path);
+}
 
 export async function findXyneWorktree(folder: string, branch: string): Promise<string | null> {
   if (!isValidBranchName(branch)) return null;
@@ -194,11 +252,17 @@ export async function findXyneWorktree(folder: string, branch: string): Promise<
   return null;
 }
 
+async function worktreeState(path: string): Promise<WorktreeActionResult> {
+  const counts = await worktreeCounts(path);
+  const branch = await currentBranch(path);
+  const url = branch ? await branchPullRequestUrl(path, branch) : null;
+  return { ok: true, ...counts, ...(url ? { pullRequestUrl: url } : {}) };
+}
+
 async function worktreeCounts(path: string): Promise<{ changedFiles: number; commits: number }> {
   const status = await runGit(path, ['status', '--porcelain'], GIT_META_TIMEOUT_MS);
   const changedFiles = status.ok ? status.stdout.split('\n').filter((l) => l.trim()).length : 0;
-  const head = await runGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_META_TIMEOUT_MS);
-  const branch = head.ok ? head.stdout.trim() : '';
+  const branch = await currentBranch(path);
   const own = branch
     ? await runGit(
         path,
@@ -237,8 +301,10 @@ export async function runWorktreeAction(
     const removed = await runGit(path, ['worktree', 'remove', path], GIT_SWITCH_TIMEOUT_MS);
     if (!removed.ok) return { ok: false, message: "Couldn't delete the worktree." };
     return { ok: true, changedFiles: 0, commits: counts.commits, removed: true };
+  } else if (action === 'push') {
+    return pushWorktree(path);
   }
-  return { ok: true, ...(await worktreeCounts(path)) };
+  return worktreeState(path);
 }
 
 export async function switchGitBranch(
@@ -399,6 +465,109 @@ export async function listGitBranches(cwd: string): Promise<LocalGitBranches> {
   // Current first, then the default, then everything else in commit order.
   branches.sort((a, b) => Number(b.current) - Number(a.current) || Number(b.isDefault) - Number(a.isDefault));
   return { isRepo: true, current, branches };
+}
+
+export interface ProjectEntry {
+  path: string;
+  kind: 'file' | 'dir';
+}
+
+const PROJECT_FILE_LIMIT = 20000;
+const PROJECT_RESULT_LIMIT = 40;
+const PROJECT_LIST_TTL_MS = 15000;
+const PROJECT_SKIP_DIRS = new Set(['.git', 'node_modules', '.xyne', 'dist', 'build', '.next', '.turbo', 'coverage', '.venv', '__pycache__']);
+const projectListCache = new Map<string, { at: number; files: string[] }>();
+
+async function walkProjectFiles(root: string): Promise<string[]> {
+  const files: string[] = [];
+  const queue: string[] = [''];
+  while (queue.length > 0 && files.length < PROJECT_FILE_LIMIT) {
+    const rel = queue.shift()!;
+    const entries = await fsp.readdir(join(root, rel), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!PROJECT_SKIP_DIRS.has(entry.name)) queue.push(child);
+      } else if (entry.isFile()) {
+        files.push(child);
+        if (files.length >= PROJECT_FILE_LIMIT) break;
+      }
+    }
+  }
+  return files;
+}
+
+async function listProjectFiles(root: string): Promise<string[]> {
+  const cached = projectListCache.get(root);
+  if (cached && Date.now() - cached.at < PROJECT_LIST_TTL_MS) return cached.files;
+  const listed = await runGit(root, ['ls-files', '-co', '--exclude-standard'], GIT_META_TIMEOUT_MS * 3);
+  const files = listed.ok
+    ? listed.stdout
+        .split('\n')
+        .filter((line) => line && !line.startsWith('.xyne/'))
+        .slice(0, PROJECT_FILE_LIMIT)
+    : await walkProjectFiles(root);
+  projectListCache.set(root, { at: Date.now(), files });
+  return files;
+}
+
+function projectScore(path: string, query: string): number {
+  const lower = path.toLowerCase();
+  const name = lower.slice(lower.lastIndexOf('/') + 1);
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  if (name.includes(query)) return 2;
+  if (lower.startsWith(query)) return 3;
+  if (lower.includes(query)) return 4;
+  let at = 0;
+  for (const char of query) {
+    at = lower.indexOf(char, at);
+    if (at < 0) return -1;
+    at += 1;
+  }
+  return 5;
+}
+
+export async function searchProjectFiles(root: string, rawQuery: string): Promise<ProjectEntry[]> {
+  const files = await listProjectFiles(root);
+  const query = rawQuery.trim().replace(/^\.?\//, '').toLowerCase();
+  const dirs = new Set<string>();
+  for (const file of files) {
+    let cut = file.lastIndexOf('/');
+    while (cut > 0) {
+      const dir = file.slice(0, cut);
+      if (dirs.has(dir)) break;
+      dirs.add(dir);
+      cut = dir.lastIndexOf('/');
+    }
+  }
+  if (!query) {
+    const top = [...dirs].filter((d) => !d.includes('/')).sort();
+    const topFiles = files.filter((f) => !f.includes('/')).sort();
+    return [
+      ...top.map((path) => ({ path, kind: 'dir' as const })),
+      ...topFiles.map((path) => ({ path, kind: 'file' as const })),
+    ].slice(0, PROJECT_RESULT_LIMIT);
+  }
+  const ranked: Array<ProjectEntry & { score: number }> = [];
+  for (const path of dirs) {
+    const score = projectScore(path, query);
+    if (score >= 0) ranked.push({ path, kind: 'dir', score });
+  }
+  for (const path of files) {
+    const score = projectScore(path, query);
+    if (score >= 0) ranked.push({ path, kind: 'file', score });
+  }
+  const nameLength = (path: string): number => path.length - path.lastIndexOf('/') - 1;
+  ranked.sort(
+    (a, b) =>
+      a.score - b.score ||
+      nameLength(a.path) - nameLength(b.path) ||
+      a.path.length - b.path.length ||
+      a.path.localeCompare(b.path),
+  );
+  return ranked.slice(0, PROJECT_RESULT_LIMIT).map(({ path, kind }) => ({ path, kind }));
 }
 
 export function buildWorkspacePromptSection(workspace: LocalHarnessWorkspaceSpec): string {
