@@ -9,6 +9,7 @@ import {
   listChannelFolders,
   listPlaceableChannels,
   type MemberPlacement,
+  type NotionPageItem,
   type SectionAccess,
 } from '@/services/notion/notionCanvasImporter';
 import {
@@ -127,6 +128,38 @@ export const notionChannelFolders = controller(api.notionMigration.channelFolder
 const MAX_FOLDER_NAME = 100;
 
 /**
+ * Sub-pages go wherever their top-level page goes: a sub-page can't be placed on its own. The top-level
+ * page is the highest one above it that this user created (pages owned by others in between are skipped,
+ * as in the Organise list). It goes where the user chose, or stays where it is now if they didn't move it.
+ * What was sent for a sub-page is replaced. Mutates `placements`.
+ */
+function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<string, MemberPlacement>, myChannels: Set<string>): void {
+  const byKey = new Map(pages.map(p => [p.key, p]));
+  const topOf = (page: NotionPageItem): NotionPageItem => {
+    let top = page;
+    for (let up = page.parentKey ? byKey.get(page.parentKey) : undefined; up; up = up.parentKey ? byKey.get(up.parentKey) : undefined) {
+      if (up.canPlace) top = up;
+    }
+    return top;
+  };
+  const where = (top: NotionPageItem): MemberPlacement | undefined => {
+    if (placements[top.key]) return placements[top.key];
+    const now = top.current;
+    if (!now?.channelId) return { channelId: null }; // new, or in My Canvases
+    // Left where it is: follow it there, unless that's a channel this user isn't in.
+    return myChannels.has(now.channelId) ? { channelId: now.channelId, ...(now.folderId ? { folderId: now.folderId } : {}) } : undefined;
+  };
+  for (const page of pages) {
+    if (!page.canPlace) continue;
+    const top = topOf(page);
+    if (top === page) continue;
+    const placement = where(top);
+    if (placement) placements[page.key] = placement;
+    else delete placements[page.key];
+  }
+}
+
+/**
  * Member import, after Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
  * Only pages the member created in Notion can be placed; a channel must be one they're in, a folder
  * must be in that channel. Pages left out keep their place (or go to Canvases when new).
@@ -163,6 +196,7 @@ async function approveMember(job: ImportJob, sent: Record<string, { channelId?: 
     if (folderId && !(await foldersIn(channelId)).has(folderId)) refuse('FOLDER_NOT_ALLOWED', `That folder isn't in the channel chosen for "${page.title}".`);
     placements[page.key] = { channelId, ...(folderId ? { folderId } : {}), ...(newFolder ? { newFolder } : {}) };
   }
+  subPagesFollowTopPage(job.pages ?? [], placements, mine);
   if (!(await notionJobStore.claim(job.id))) {
     throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import was already started.' });
   }

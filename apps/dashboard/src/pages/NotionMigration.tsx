@@ -24,9 +24,9 @@ const STATUS: Record<
   NotionImportJob['status'],
   { label: string; variant: 'success' | 'secondary' | 'destructive' | 'outline' }
 > = {
-  collecting: { label: 'Reading Notion', variant: 'secondary' },
+  collecting: { label: 'In progress', variant: 'secondary' },
   awaiting_review: { label: 'Needs review', variant: 'outline' },
-  ingesting: { label: 'Creating', variant: 'secondary' },
+  ingesting: { label: 'In progress', variant: 'secondary' },
   completed: { label: 'Completed', variant: 'success' },
   failed: { label: 'Failed', variant: 'destructive' },
   cancelled: { label: 'Discarded', variant: 'secondary' },
