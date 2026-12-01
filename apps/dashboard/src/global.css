@@ -3504,6 +3504,16 @@
     }
   }
 
+  .canvas-comment-channel-reference,
+  :is(.canvas-comment-composer, .canvas-inline-comment-composer) .chat-input-channel-mention {
+    border-radius: 4px;
+    background-color: color-mix(in srgb, var(--status-success) 14%, transparent);
+    padding: 1px 4px;
+    font-weight: 500;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+
   .canvas-inline-comment-composer button[aria-label="Mention channel"] {
     display: none;
   }
@@ -3528,10 +3538,6 @@
   .canvas-inline-comment-composer button[data-testid="send-message-button"] {
     width: 28px;
     height: 28px;
-  }
-
-  .canvas-inline-comment-composer div.absolute.translate-y-full {
-    display: none;
   }
 
   /* ============================================================

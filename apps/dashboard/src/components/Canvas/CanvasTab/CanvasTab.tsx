@@ -301,6 +301,11 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
   }, [canvas, canEdit, previewVersion]);
 
   const isCanvasOwner = canvas?.createdBy === user?.id || effectiveAccessLevel === CanvasRole.OWNER;
+  const openCommentShareModal = (commentCanvasId: string): void => {
+    if (canvasRef.current?.id === commentCanvasId) setShowShareModal(true);
+  };
+  const onCommentShare =
+    isCanvasOwner || effectiveAccessLevel === CanvasRole.EDITOR ? openCommentShareModal : undefined;
   const isChannelArchived = !!channel?.isArchived;
   const canvasIsRecording = canvas ? isRecordingCanvas(canvas) : false;
   const canvasCallId = canvas ? getCanvasCallId(canvas) : null;
@@ -1413,6 +1418,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                 placeholder='Start writing your canvas...'
                 onFileUpload={handleFileUpload}
                 onChange={handleCollaborativeContentChange}
+                onShareCanvas={onCommentShare}
                 onOpenCommentCountChange={setOpenCommentCount}
                 autoFocus
                 header={canvasTitleHeader}
@@ -1424,6 +1430,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                 content={displayedContent}
                 onChange={handleContentChange}
                 onSave={handleSave}
+                onShareCanvas={onCommentShare}
                 onFileUpload={handleFileUpload}
                 editable={canEdit}
                 placeholder='Start writing your canvas...'
