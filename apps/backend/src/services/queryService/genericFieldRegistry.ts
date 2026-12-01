@@ -31,14 +31,15 @@ export interface FieldMetadata {
 
 /**
  * The columns analytics may read, per model. Anything else (ids of internal records, routing
- * handles, deprecated columns, the full description) is not selectable, filterable or groupable.
- * Only plaintext columns belong here: a client-encrypted column (UNREADABLE_COLUMNS in
- * zero/unreadableColumns.ts) holds ciphertext that filters and groups cannot match. The ticket
- * title is plaintext; its description is not. A model missing here exposes none of its columns.
+ * handles, deprecated columns, ticket text) is not selectable, filterable or groupable.
+ * Only plaintext structured columns belong here: a client-encrypted column (UNREADABLE_COLUMNS in
+ * zero/unreadableColumns.ts) holds ciphertext that filters and groups cannot match. Ticket text
+ * (title and description) is left out: the description is encrypted, and the title is free text
+ * that is to be encrypted the same way. A model missing here exposes none of its columns.
  */
 const QUERYABLE_COLUMNS: Record<string, ReadonlySet<string>> = {
   Ticket: new Set([
-    'id', 'xyneId', 'title', 'status', 'statusV2', 'priority', 'stageName', 'ticketType',
+    'id', 'xyneId', 'status', 'statusV2', 'priority', 'stageName', 'ticketType',
     'assignedTo', 'createdBy', 'updatedBy', 'closedBy',
     'projectId', 'boardId', 'channelId', 'userGroupId',
     'createdAt', 'updatedAt', 'statusUpdatedAt', 'closedAt', 'eta', 'firstRespondedAt', 'lastEmailAt',
