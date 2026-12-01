@@ -11,6 +11,7 @@ import {
   rotateAuthSessionTokenTx,
 } from '@/bypassAcl/transactions/authSessionStore';
 import { redisService } from '@/services/redisService';
+import { YSweetHttpError, ysweetCloseSessions } from '@/utils/ysweetUtils';
 import { logger as baseLogger } from '../utils/logger';
 
 const logger = baseLogger.child({ module: 'AuthSessionService' });
@@ -113,8 +114,11 @@ export class MissingDeviceKeyError extends Error {
 }
 
 /** Sanitized device key from the request, or undefined when the client sent none. */
-export const getDeviceKey = (req: Request): string | undefined => {
-  const raw = req.headers[DEVICE_KEY_HEADER];
+export const getDeviceKey = (req: Request): string | undefined => deviceKeyFromHeaders(req.headers);
+
+/** The same, from a header set (typed routes get the headers, never the request). */
+export const deviceKeyFromHeaders = (headers: Request['headers']): string | undefined => {
+  const raw = headers[DEVICE_KEY_HEADER];
   const deviceKey = typeof raw === 'string' ? raw.trim() : undefined;
   if (!deviceKey || deviceKey.length > MAX_DEVICE_KEY_LENGTH) return undefined;
   return deviceKey;
@@ -156,19 +160,25 @@ const mintToken = (): { token: string; tokenHash: string } => {
   return { token, tokenHash: hashToken(token) };
 };
 
+/**
+ * Cookie flags for the device-bound cookie (`xs`). Native mobile cookies follow the
+ * existing mobile-exchange convention (sameSite none + secure); everything else matches the
+ * login-workspace cookies.
+ */
+export const deviceCookieOptions = (req: Request) => {
+  const platform = resolveDevicePlatform(req);
+  const isMobileNative = platform === 'android' || platform === 'ios';
+  return {
+    httpOnly: true,
+    secure: config.env === 'production' || isMobileNative,
+    sameSite: isMobileNative ? ('none' as const) : ('strict' as const),
+  };
+};
+
 export class AuthSessionService {
-  // Native mobile cookies follow the existing mobile-exchange convention
-  // (sameSite none + secure); everything else matches the login-workspace cookies.
   // Path-scoped so the refresh token never travels on ordinary API calls.
   private authSessionCookieOptions(req: Request) {
-    const platform = resolveDevicePlatform(req);
-    const isMobileNative = platform === 'android' || platform === 'ios';
-    return {
-      httpOnly: true,
-      secure: config.env === 'production' || isMobileNative,
-      sameSite: isMobileNative ? ('none' as const) : ('strict' as const),
-      path: AUTH_SESSION_COOKIE_PATH,
-    };
+    return { ...deviceCookieOptions(req), path: AUTH_SESSION_COOKIE_PATH };
   }
 
   /** Clear the `xs` cookie with the same options it was set with. */
@@ -412,6 +422,16 @@ export class AuthSessionService {
   /** Deny access JWTs carrying these sids until the longest-lived one has expired. Never throws. */
   private async markSessionsRevoked(sessionIds: string[]): Promise<void> {
     await Promise.all(sessionIds.map(sessionId => this.markSessionRevoked(sessionId)));
+    if (sessionIds.length === 0) return;
+    // Open canvas sockets outlive the JWT check, so y-sweet closes them itself.
+    // 404: a y-sweet without close-sessions (older image).
+    ysweetCloseSessions(sessionIds).catch(error => {
+      const level = error instanceof YSweetHttpError && error.status === 404 ? 'debug' : 'error';
+      logger[level]('[AUTH-SESSION] Failed to close canvas sockets of revoked sessions', {
+        sessionIds,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private async markSessionRevoked(sessionId: string): Promise<void> {

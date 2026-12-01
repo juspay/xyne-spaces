@@ -1,15 +1,33 @@
+import type { FieldFacts } from '@xyne/shared';
 import { config } from '@/config/env';
 import type {
   ClientEncryptionConfig,
+  ComposeInput,
+  ComposeItemResult,
+  DeriveFactsInput,
   EncryptBatchItem,
   EncryptedFieldConfig,
   EncryptionProvider,
+  FileChunksResult,
+  GenerateKeyInput,
   GenerateStorageKeyInput,
+  OpenFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
-  RegisterSessionKeyInput,
-  RegisterSessionKeyResult,
+  SealEventInput,
+  SealFileChunksInput,
   StorageObjectKey,
+  TransformRequestInput,
+  TransformRequestResult,
+  TransitCaller,
+  TransitEncryptResult,
+  TransitServerKeys,
+  WrappedKey,
+  YSweetSocketKey,
+  YSweetDocKey,
+  SealYSweetDocKeyInput,
+  RecordingStorageKey,
+  SealRecordingStorageKeyInput,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -17,16 +35,15 @@ function unsupported(operation: string): never {
 }
 
 const provider: EncryptionProvider = {
-  async getPublicConfig(): Promise<ClientEncryptionConfig> {
+  async getClientConfig(): Promise<ClientEncryptionConfig> {
     if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) {
       return {
-        publicKey: '',
         encryptedFields: {},
         clientEncryptionEnabled: false,
         apiClientEncryptionEnabled: false,
       };
     }
-    return unsupported('getPublicConfig');
+    return unsupported('getClientConfig');
   },
 
   async getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>> {
@@ -34,16 +51,21 @@ const provider: EncryptionProvider = {
     return unsupported('getEncryptedFieldsConfig');
   },
 
-  async registerSessionKey(input: RegisterSessionKeyInput): Promise<RegisterSessionKeyResult> {
-    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) {
-      return { ok: false, sessionFingerprint: input.sessionId };
-    }
-    return unsupported('registerSessionKey');
+  async getTransitServerKeys(): Promise<TransitServerKeys> {
+    return unsupported('getTransitServerKeys');
   },
 
-  async revokeSessionKey(_sessionId: string): Promise<void> {
-    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return;
-    return unsupported('revokeSessionKey');
+  async registerTransitClientKey(_sessionId: string, _clientKey: string): Promise<TransitServerKeys> {
+    return unsupported('registerTransitClientKey');
+  },
+
+  async transitClientKey(_sessionId: string): Promise<string | undefined> {
+    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return undefined;
+    return unsupported('transitClientKey');
+  },
+
+  async mintYSweetSocketKey(_sessionId: string, _docId: string): Promise<YSweetSocketKey> {
+    return unsupported('mintYSweetSocketKey');
   },
 
   async encryptBatch(items: EncryptBatchItem[]): Promise<string[]> {
@@ -56,14 +78,32 @@ const provider: EncryptionProvider = {
     return unsupported('decryptBatch');
   },
 
-  async encryptResponse<T>(body: T, _sessionId: string): Promise<T> {
-    if (!config.enc.apiClientEncryptionEnabled) return body;
+  async encryptResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
+    if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('encryptResponse');
   },
 
-  async decryptRequest<T>(body: T, _sessionId: string): Promise<T> {
+  async decryptRequest<T>(body: T, _caller: TransitCaller): Promise<T> {
     if (!config.enc.apiClientEncryptionEnabled) return body;
     return unsupported('decryptRequest');
+  },
+
+  async transformRequest<T>(input: TransformRequestInput<T>): Promise<TransformRequestResult<T>> {
+    if (!config.enc.apiClientEncryptionEnabled) return { body: input.body };
+    return unsupported('transformRequest');
+  },
+
+  async deriveFacts(_input: DeriveFactsInput): Promise<FieldFacts[]> {
+    return unsupported('deriveFacts');
+  },
+
+  async compose(_input: ComposeInput): Promise<ComposeItemResult[]> {
+    return unsupported('compose');
+  },
+
+  async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
+    if (!config.enc.apiClientEncryptionEnabled) return { body };
+    return unsupported('transformResponse');
   },
 
   async initializeOrg(_orgId: string): Promise<void> {
@@ -95,6 +135,38 @@ const provider: EncryptionProvider = {
   async unwrapStorageKeys(wrappedKeys: string[]): Promise<Buffer[]> {
     if (wrappedKeys.length === 0) return [];
     return unsupported('unwrapStorageKeys');
+  },
+
+  async sealYSweetDocKey(_input: SealYSweetDocKeyInput): Promise<YSweetDocKey> {
+    return unsupported('sealYSweetDocKey');
+  },
+
+  async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {
+    return unsupported('sealRecordingStorageKey');
+  },
+
+
+  async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
+    return unsupported('sealEvent');
+  },
+  async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
+    return unsupported('sealFileChunks');
+  },
+
+  async openFileChunksForTransit(_input: OpenFileChunksInput): Promise<FileChunksResult> {
+    return unsupported('openFileChunksForTransit');
+  },
+
+
+  async generateKey(_input: GenerateKeyInput): Promise<WrappedKey> {
+    return unsupported('generateKey');
+  },
+
+  async getTransitClientManifest(
+    _params: { tag: string } & TransitCaller,
+  ): Promise<{ clientManifest: string } | null> {
+    if (!config.enc.apiClientEncryptionEnabled) return null;
+    return unsupported('getTransitClientManifest');
   },
 };
 

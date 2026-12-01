@@ -16,6 +16,7 @@ import { webhookRouter } from "../routes/webhook.js";
 import { flowActionRouter } from "../routes/flow-action.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
 import { attachmentsInternalRouter } from "../routes/attachments.js";
+import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
 import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
 import { agentsRouter } from "../routes/agents.js";
@@ -49,7 +50,8 @@ import { agentWarmRouter, agentWarmInternalRouter } from "../routes/agent-warm.j
 import { artifactAppsRouter } from "../routes/artifact-apps.js";
 import { designSystemsRouter } from "../routes/design-systems.js";
 import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
-import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
+// Disabled (Storage SDK)
+// import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
 import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
@@ -91,6 +93,7 @@ import { localHarnessBridgeRouter, localHarnessRouter } from "../routes/local-ha
 import { runsRouter } from "../routes/runs.js";
 import { metricsRouter } from "../routes/metrics.js";
 import { metricsToolsRouter } from "../routes/metrics-tools.js";
+import { usageRouter, usageInternalRouter } from "../routes/usage.js";
 import { memoryRouter } from "../routes/memory.js";
 import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
@@ -222,10 +225,11 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/artifact-apps`, requireAuth, artifactAppsRouter);
   app.use(`${BASE}/design-systems`, requireAuth, requireNoAccessToken, designSystemsRouter);
   app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
-  // storageBearerAuthBridge runs first: bare-Bearer SDK calls get the token's
-  // own workspaceId claim turned into the cookie form requireAuth expects.
-  // Scoped to this path only — requireAuth itself is untouched.
-  app.use(`${BASE}/artifact-app-storage`, storageBearerAuthBridge, requireAuth, artifactAppStorageRouter);
+  // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
+  // // storageBearerAuthBridge runs first: bare-Bearer SDK calls get the token's
+  // // own workspaceId claim turned into the cookie form requireAuth expects.
+  // // Scoped to this path only — requireAuth itself is untouched.
+  // app.use(`${BASE}/artifact-app-storage`, storageBearerAuthBridge, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, requireNoAccessToken, designSharesRouter);
   app.use(`${BASE}/conversation-artifacts`, requireAuth, requireNoAccessToken, conversationArtifactsRouter);
   app.use(`${BASE}/daily-brief`, requireAuth, requireNoAccessToken, dailyBriefRouter);
@@ -235,6 +239,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/agent-warm`, requireStrictS2S, agentWarmInternalRouter);
   app.use(`${BASE}/internal/twin-draft`, requireInternalS2S, twinDraftInternalRouter);  // Spaces → approve/decline an in-thread Twin reply draft (INTERNAL_S2S_KEY)
   app.use(`${BASE}/internal/attachments`, requireInternalS2S, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (INTERNAL_S2S_KEY)
+  app.use(`${BASE}/internal/workflow-sandbox`, requireInternalS2S, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (INTERNAL_S2S_KEY)
   app.use(`${BASE}/internal/agents`, requireInternalS2S, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (INTERNAL_S2S_KEY)
   app.use(`${BASE}/internal/app-connectors`, requireInternalS2S, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (INTERNAL_S2S_KEY)
   app.use(`${BASE}/internal/surface`, requireStrictS2S, surfaceInternalRouter);       // app-control calls from xyne-claw → the user's desktop window
@@ -251,6 +256,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/sandbox-profiles`, requireInternalS2S, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
   app.use(`${BASE}/internal/connectors`, requireStrictS2S, connectorsInternalRouter); // connector availability lookup for xyne-claw (S2S only)
   app.use(`${BASE}/internal/providers`, requireStrictS2S, providersInternalRouter); // AI provider availability lookup for xyne-claw (S2S only)
+  app.use(`${BASE}/internal/llm-usage`, requireStrictS2S, usageInternalRouter);
   app.use(`${BASE}/internal/agent-create`, requireStrictS2S, agentCreateCheckRouter);
 }
 
@@ -358,6 +364,7 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/runs`, requireAuth, allowReadAccessToken("runs:read"), runsRouter);
   // One chain so unhandled requests fall through without re-authenticating.
   app.use(`${BASE}/metrics`, requireAuth, requireNoAccessToken, metricsRouter, metricsToolsRouter);
+  app.use(`${BASE}/usage`, requireAuth, requireNoAccessToken, usageRouter);
   // Mount-level baseline auth (defense-in-depth): every memory route also has
   // stricter per-route middleware (requireUserAuth / requireClawAdmin), but a
   // future route that forgets it must still fail closed at the mount. requireAuth

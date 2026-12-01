@@ -1,3 +1,59 @@
+// Direct GCS access goes through the storage abstraction.
+const GCS_IMPORT_PATHS = [
+  {
+    name: '@/services/gcsService',
+    message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
+  },
+  {
+    name: '../services/gcsService',
+    message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
+  },
+  {
+    name: './gcsService',
+    message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
+  },
+  {
+    name: '@/services/gcsServiceFactory',
+    message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
+  },
+  {
+    name: '../services/gcsServiceFactory',
+    message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
+  },
+  {
+    name: './gcsServiceFactory',
+    message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
+  },
+  // Storage clients made outside storageServiceFactory skip SafeStorageService, so the
+  // files they write are not encrypted.
+  {
+    name: '@google-cloud/storage',
+    message: 'Use getStorageService() from @/services/storage: it encrypts every file written.',
+  },
+  {
+    name: '@xyne/storage',
+    importNames: ['createStorageService', 'GCSService', 'GCSAdapter', 'S3StorageService', 'AzureBlobStorageService'],
+    message: 'Use getStorageService() from @/services/storage: it encrypts every file written.',
+  },
+];
+const GCS_IMPORT_PATTERNS = [
+  {
+    group: ['**/gcsService', '**/gcsService.js'],
+    message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
+  },
+  {
+    group: ['**/gcsServiceFactory', '**/gcsServiceFactory.js'],
+    message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
+  },
+];
+
+// reveal() reads an UnreadableString. Only the files allowed below may import it (see overrides):
+// everywhere else an unreadable value is carried, written through tx.mutate, or decided on facts.
+const REVEAL_MESSAGE =
+  'reveal() reads an unreadable value. Decide on derived facts (tx.read / the mutator facts) and write it through tx.mutate instead.';
+const REVEAL_IMPORT_PATHS = [{ name: '@xyne/shared', importNames: ['reveal'], message: REVEAL_MESSAGE }];
+const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable-string', '**/enc-contracts/unreadable-string.js'], message: REVEAL_MESSAGE }];
+
 module.exports = {
   parser: '@typescript-eslint/parser',
   parserOptions: {
@@ -27,45 +83,19 @@ module.exports = {
     'no-case-declarations': 'off',
     'no-console': 'error',
     'no-restricted-imports': ['error', {
-      paths: [
-        {
-          name: '@/services/gcsService',
-          message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
-        },
-        {
-          name: '../services/gcsService',
-          message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
-        },
-        {
-          name: './gcsService',
-          message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
-        },
-        {
-          name: '@/services/gcsServiceFactory',
-          message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
-        },
-        {
-          name: '../services/gcsServiceFactory',
-          message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
-        },
-        {
-          name: './gcsServiceFactory',
-          message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
-        },
-      ],
-      patterns: [
-        {
-          group: ['**/gcsService', '**/gcsService.js'],
-          message: 'Use getStorageService() from @/services/storage instead of direct GCS access.',
-        },
-        {
-          group: ['**/gcsServiceFactory', '**/gcsServiceFactory.js'],
-          message: 'Use getStorageService() from @/services/storage instead of GCSServiceFactory.',
-        },
-      ],
+      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS],
+      patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS],
     }],
     'local-rules/no-rocicorp-define-query': 'error',
     'local-rules/require-is-deleted-filter': 'error',
+    'local-rules/form-entity-values-through-repository': ['error', {
+      allowedFiles: [
+        'src/database/repositories/formEntityValueRepository.ts',
+        'src/zero/formsMutatorHelpers.ts',
+        // Checks the parent row exists for the items table's own access rule.
+        'src/database/acl/tables/form-entity-value-items-acl.ts',
+      ],
+    }],
   },
   env: {
     node: true,
@@ -83,6 +113,18 @@ module.exports = {
       ],
       rules: {
         'no-restricted-imports': 'off',
+      },
+    },
+    {
+      // The files allowed to reveal an UnreadableString: the Zero transaction wrapper, which
+      // unwraps right before the database write; compose, which sends stored values to the
+      // encryption service as they are held; and the response boundary, which opens only the
+      // answer fields the contract marks unreadableString(), right before the answer is sent; and
+      // the socket exit (openForSocket), for an ephemeral bot message right before it is published.
+      // scripts/validate-unreadable-boundaries.sh holds the same list.
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts'],
+      rules: {
+        'no-restricted-imports': ['error', { paths: GCS_IMPORT_PATHS, patterns: GCS_IMPORT_PATTERNS }],
       },
     },
   ],

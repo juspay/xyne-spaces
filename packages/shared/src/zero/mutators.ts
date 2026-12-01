@@ -105,10 +105,16 @@ import {
 import { isSdlcTreeItemType } from '../sdlcFolderAncestry.js';
 import { refileSdlcFolderEdges } from './sdlcFolderAncestry.js';
 import { parseFieldOptions, serializeFieldOptions } from '../utils/formFieldOptions.js';
+import { assertFieldTypeUnchanged } from '../utils/formEntityValueColumns.js';
 import {
   validateFieldBranches,
   validateUniqueFieldNames,
-  assertFieldIsCurrentlyActive,
+  assertFormEntityValueWrites,
+  upsertManyFormEntityValues,
+  upsertManyFormEntityValuesArgs,
+  writeFormEntityValueCreate,
+  writeFormEntityValueUpdate,
+  moveFormEntityValue,
 } from './formsMutatorHelpers.js';
 import type { MessageType as MessageTypeEnum } from './schema.js';
 import { extractAllMentions } from '../utils/mentionParser.js';
@@ -309,9 +315,8 @@ import {
 } from '../utils/ticketMetadata.js';
 import {
   parseSlashCommandArtifactMessage,
-  withSlashCommandArtifactClosed,
+  withSlashCommandArtifactClosedMetadata,
 } from '../utils/slashCommandArtifact.js';
-import { stringFromFormValue } from '../tickets/utils.js';
 
 async function getConversationSeenCutoffAt(
   tx: Transaction<Schema>,
@@ -565,9 +570,6 @@ async function deleteConversationWithParticipants(
 
   await tx.mutate.conversations.delete({ conversationId });
 }
-
-const FORM_VALUE_CHANGED_MESSAGE =
-  'Form value changed. Review the latest form changes before saving.';
 
 export const mutators = defineMutators({
   notificationSettings: {
@@ -2203,6 +2205,7 @@ export const mutators = defineMutators({
       z.object({
         targetChannelId: z.string(),
         originalMessageId: z.string(),
+        // What the forwarder wrote: the only part of the forward the client sends (encrypted).
         optionalMessage: z.string().optional(),
         conversationId: z.string(),
         messageId: z.string(),
@@ -2271,7 +2274,8 @@ export const mutators = defineMutators({
 
         const now = timestamp;
 
-        // Create XML content for the forwarded message
+        // The forward's XML for the local row only, so it shows at once: the server builds the
+        // stored one itself from the original (forwardedMessageTemplate) and sync replaces this.
         const xmlContent = createForwardedMessageXml({
           originalMessageId,
           originalSenderId: originalMessage.senderId,
@@ -2831,8 +2835,10 @@ export const mutators = defineMutators({
         }
 
         if (content !== undefined) {
+          // A forward's `content` is only its new optional text. The forward is rebuilt around it
+          // here for the local row; the server builds the stored one the same way
+          // (forwardedMessageEditTemplate) and sync replaces this.
           if (isForwardedMessage) {
-            // For forwarded messages, parse XML, update optionalText, and re-serialize
             const parsedForwarded = parseForwardedMessageXml(message.content);
             if (parsedForwarded) {
               const updatedXmlContent = createForwardedMessageXml({
@@ -2892,13 +2898,12 @@ export const mutators = defineMutators({
           throw new Error('This incident is already closed');
         }
 
-        const content = withSlashCommandArtifactClosed(message.content, {
+        // The close goes into metadata, not the FlowJSON: the server cannot rewrite content
+        // that may be encrypted (see SLASH_COMMAND_ARTIFACT_CLOSED_KEY).
+        const metadata = withSlashCommandArtifactClosedMetadata(message.metadata, {
           closedAt: timestamp,
           closedBy: ctx.userID,
         });
-        if (!content) {
-          throw new Error('Message is not a slash command artifact');
-        }
 
         if (artifact) {
           await tx.mutate.message_artifacts.update({
@@ -2909,8 +2914,8 @@ export const mutators = defineMutators({
         }
         // Deliberately not `edited: true` — closing is a lifecycle transition,
         // not an edit, and must not raise a "message edited" notification.
-        await tx.mutate.messages.update({ messageId, content });
-        await updateInitialMessageMdField(tx, { messageId }, { content });
+        await tx.mutate.messages.update({ messageId, metadata });
+        await updateInitialMessageMdField(tx, { messageId }, { metadata: JSON.stringify(metadata) });
       },
     ),
     updateShowInChannel: defineMutator(
@@ -8967,6 +8972,8 @@ export const mutators = defineMutators({
             favicon: z.string().optional(),
           })
           .optional(),
+        /** The link's description, top-level so the server can take it encrypted; `link.description` is the older place. */
+        linkDescription: z.string().trim().max(2000).optional(),
         timestamp: z.number(),
       }),
       async ({ tx, ctx, args }) => {
@@ -9017,7 +9024,7 @@ export const mutators = defineMutators({
             channelId: args.channelId,
             url: args.link.url,
             title: args.link.title,
-            description: args.link.description ?? null,
+            description: args.linkDescription ?? args.link.description ?? null,
             favicon: args.link.favicon ?? null,
             visibility: LinkVisibility.DEFAULT,
             createdBy: ctx.userID,
@@ -9358,6 +9365,7 @@ export const mutators = defineMutators({
                 .one(),
             );
             if (found) {
+              assertFieldTypeUnchanged(found.fieldType, fieldType, fieldName);
               await tx.mutate.form_fields.update({
                 id: found.id,
                 globalFieldId: null,
@@ -9425,6 +9433,7 @@ export const mutators = defineMutators({
 
               const legacyRow = existingById.get(legacyFieldId);
               if (legacyRow && !legacyRow.globalFieldId) {
+                assertFieldTypeUnchanged(legacyRow.fieldType, field.fieldType, fieldName);
                 await tx.mutate.form_fields.update({
                   id: legacyRow.id,
                   fieldName,
@@ -9445,6 +9454,7 @@ export const mutators = defineMutators({
             if (definitionId) {
               const existingGlobal = await tx.run(zql.global_fields.where('id', definitionId).one());
               if (existingGlobal) {
+                assertFieldTypeUnchanged(existingGlobal.fieldType, field.fieldType, fieldName);
                 if (scopedProjectId && existingGlobal.projectId !== scopedProjectId) {
                   throw new Error(`Field ${field.id} does not belong to this form`);
                 }
@@ -9549,7 +9559,7 @@ export const mutators = defineMutators({
                 zql.form_entity_values.where('formId', formId).where('fieldId', row.id),
               );
               for (const value of legacyValues) {
-                await tx.mutate.form_entity_values.update({
+                await moveFormEntityValue(tx, {
                   id: value.id,
                   fieldId: definitionId,
                   updatedAt: now,
@@ -9637,78 +9647,19 @@ export const mutators = defineMutators({
         contextId: z.string().optional(),
         version: z.number().optional(),
       }),
-      async ({
-        tx,
-        ctx,
-        args: {
-          id,
-          entityId,
-          entityType,
-          fieldId,
-          newValue,
-          timestamp,
-          contextId,
-          version,
-        },
-      }) => {
-        // Legacy create path: older clients only know form_fields ids, so resolve
-        // formId from the legacy row. global fields must use createV2.
-        const legacyField = await tx.run(
-          zql.form_fields.where('id', fieldId).related('globalField').one(),
-        );
-        const resolvedFieldId = legacyField?.globalFieldId ?? legacyField?.id;
-        const fieldType = legacyField?.globalField?.fieldType ?? legacyField?.fieldType;
-        if (!legacyField || !resolvedFieldId || !fieldType) {
+      async ({ tx, ctx, args }) => {
+        // Legacy create path: older clients only know form_fields ids, so resolve formId from the
+        // legacy row. Global fields must use createV2.
+        const legacyField = await tx.run(zql.form_fields.where('id', args.fieldId).one());
+        if (!legacyField) {
           throw new Error('Form field not found, cannot make an entry');
         }
-        const formId = legacyField.formId;
-        const fieldName = legacyField.globalField?.fieldName ?? legacyField.fieldName ?? 'Field';
-
-        await assertFieldIsCurrentlyActive(
-          tx,
-          {
-            id: resolvedFieldId,
-            formId,
-            fieldName,
-            parentOptionId: legacyField.parentOptionId,
-          },
-          entityId,
-          entityType,
-        );
-
-        // Determine actualFieldValue based on field type
-        const isMultiValue =
-          fieldType === FormFieldType.MULTI_SELECT || fieldType === FormFieldType.USER;
-        const actualFieldValue = isMultiValue ? newValue : newValue[0] || null;
-
-        // Upsert the form entity value
-        await tx.mutate.form_entity_values.insert({
+        const write = await writeFormEntityValueCreate(tx, {
+          ...args,
+          formId: legacyField.formId,
           workspaceId: ctx.workspaceId,
-          id,
-          entityId,
-          entityType,
-          fieldId: resolvedFieldId,
-          formId,
-          ...(contextId && { contextId }),
-          version: version ?? 1,
-          fieldValue: '',
-          actualFieldValue,
-          createdAt: timestamp,
-          updatedAt: timestamp,
         });
-
-        const nextAttachmentId =
-          fieldType === FormFieldType.DOC ? stringFromFormValue(actualFieldValue) : null;
-        if (entityType === FormEntityType.TICKET && fieldType === FormFieldType.DOC && nextAttachmentId) {
-          const nextAttachment = await tx.run(zql.message_attachments.where('id', nextAttachmentId).one());
-          if (
-            nextAttachment &&
-            (nextAttachment.entityId !== id ||
-              nextAttachment.entityType !== AttachmentEntityType.FORM_ENTITY_VALUE)
-          ) {
-            throw new Error('Attachment is not bound to this form value');
-          }
-        }
+        await assertFormEntityValueWrites(tx, [write]);
       },
     ),
     createV2: defineMutator(
@@ -9723,97 +9674,9 @@ export const mutators = defineMutators({
         contextId: z.string().optional(),
         version: z.number().optional(),
       }),
-      async ({
-        tx,
-        ctx,
-        args: {
-          id,
-          entityId,
-          entityType,
-          fieldId,
-          formId,
-          newValue,
-          timestamp,
-          contextId,
-          version,
-        },
-      }) => {
-        // Resolve the field type from the definition. fieldId may reference a new
-        // global_fields definition or a legacy form_fields row.
-        const globalField = await tx.run(zql.global_fields.where('id', fieldId).one());
-        const legacyField = globalField
-          ? null
-          : await tx.run(zql.form_fields.where('id', fieldId).related('globalField').one());
-
-        const resolvedFieldId = globalField?.id ?? legacyField?.globalFieldId ?? legacyField?.id;
-        const fieldType = globalField?.fieldType ?? legacyField?.globalField?.fieldType ?? legacyField?.fieldType;
-        if (!resolvedFieldId || !fieldType) {
-          throw new Error('Form field not found');
-        }
-        let membership: any = null;
-        if (globalField) {
-          membership = await tx.run(
-            zql.form_fields
-              .where('formId', formId)
-              .where('globalFieldId', globalField.id)
-              .related('globalField')
-              .one(),
-          );
-          if (!membership) {
-            throw new Error('Form field not found in this form');
-          }
-        } else if (legacyField?.formId !== formId) {
-          throw new Error('Form field not found in this form');
-        } else {
-          membership = legacyField;
-        }
-        const fieldName =
-          globalField?.fieldName ?? legacyField?.globalField?.fieldName ?? legacyField?.fieldName;
-        await assertFieldIsCurrentlyActive(
-          tx,
-          {
-            id: resolvedFieldId,
-            formId,
-            fieldName: fieldName ?? 'Field',
-            parentOptionId: membership?.parentOptionId,
-          },
-          entityId,
-          entityType,
-        );
-
-        // Determine actualFieldValue based on field type
-        const isMultiValue =
-          fieldType === FormFieldType.MULTI_SELECT || fieldType === FormFieldType.USER;
-        const actualFieldValue = isMultiValue ? newValue : newValue[0] || null;
-
-        // Upsert the form entity value
-        await tx.mutate.form_entity_values.insert({
-          workspaceId: ctx.workspaceId,
-          id,
-          entityId,
-          entityType,
-          fieldId: resolvedFieldId,
-          formId,
-          ...(contextId && { contextId }),
-          version: version ?? 1,
-          fieldValue: '',
-          actualFieldValue,
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        });
-
-        const nextAttachmentId =
-          fieldType === FormFieldType.DOC ? stringFromFormValue(actualFieldValue) : null;
-        if (entityType === FormEntityType.TICKET && fieldType === FormFieldType.DOC && nextAttachmentId) {
-          const nextAttachment = await tx.run(zql.message_attachments.where('id', nextAttachmentId).one());
-          if (
-            nextAttachment &&
-            (nextAttachment.entityId !== id ||
-              nextAttachment.entityType !== AttachmentEntityType.FORM_ENTITY_VALUE)
-          ) {
-            throw new Error('Attachment is not bound to this form value');
-          }
-        }
+      async ({ tx, ctx, args }) => {
+        const write = await writeFormEntityValueCreate(tx, { ...args, workspaceId: ctx.workspaceId });
+        await assertFormEntityValueWrites(tx, [write]);
       },
     ),
     update: defineMutator(
@@ -9823,99 +9686,17 @@ export const mutators = defineMutators({
         updatedAt: z.number(),
         expectedValueUpdatedAt: z.number().nullable().optional(),
       }),
-      async ({
-        tx,
-        args: {
-          formEntityValueId,
-          newValue,
-          updatedAt,
-          expectedValueUpdatedAt,
-        },
-      }) => {
-        // Validate form entity value exists and get formField relation
-        const formEntityValue = await tx.run(
-          zql.form_entity_values
-            .where('id', formEntityValueId)
-            .related('formField')
-            .related('globalField')
-            .one(),
-        );
-
-        if (!formEntityValue) {
-          throw new Error('Form entity value not found');
-        }
-
-        if (
-          expectedValueUpdatedAt !== undefined &&
-          (formEntityValue.updatedAt ?? null) !== expectedValueUpdatedAt
-        ) {
-          throw new Error(FORM_VALUE_CHANGED_MESSAGE);
-        }
-
-        const fieldType = formEntityValue.globalField?.fieldType ?? formEntityValue.formField?.fieldType;
-        const resolvedFieldName =
-          formEntityValue.globalField?.fieldName ?? formEntityValue.formField?.fieldName;
-        const membership = formEntityValue.formField
-          ?? (formEntityValue.globalField
-            ? await tx.run(
-              zql.form_fields
-                .where('formId', formEntityValue.formId)
-                .where('globalFieldId', formEntityValue.globalField.id)
-                .related('globalField')
-                .one(),
-            )
-            : null);
-        if (membership) {
-          await assertFieldIsCurrentlyActive(
-            tx,
-            {
-              id: membership.globalFieldId ?? membership.id,
-              formId: membership.formId,
-              fieldName:
-                (membership as { globalField?: { fieldName?: string | null } }).globalField?.fieldName
-                ?? membership.fieldName
-                ?? resolvedFieldName
-                ?? 'Field',
-              parentOptionId: membership.parentOptionId,
-            },
-            formEntityValue.entityId,
-            formEntityValue.entityType,
-          );
-        }
-
-        // Determine what to store based on field type
-        const isMultiValue =
-          fieldType === FormFieldType.MULTI_SELECT || fieldType === FormFieldType.USER;
-        const valueToStore = isMultiValue
-          ? newValue // Store array for MULTI_SELECT/USER (including empty arrays)
-          : newValue[0] || null; // Store first element or null for other types
-
-        const nextDocAttachmentId =
-          fieldType === FormFieldType.DOC ? stringFromFormValue(valueToStore) : null;
-        if (
-          formEntityValue.entityType === FormEntityType.TICKET &&
-          fieldType === FormFieldType.DOC &&
-          nextDocAttachmentId
-        ) {
-          const nextAttachment = await tx.run(
-            zql.message_attachments.where('id', nextDocAttachmentId).one(),
-          );
-          if (
-            nextAttachment &&
-            (nextAttachment.entityId !== formEntityValueId ||
-              nextAttachment.entityType !== AttachmentEntityType.FORM_ENTITY_VALUE)
-          ) {
-            throw new Error('Attachment is not bound to this form value');
-          }
-        }
-
-        await tx.mutate.form_entity_values.update({
-          id: formEntityValueId,
-          actualFieldValue: valueToStore,
-          updatedAt,
-        });
+      async ({ tx, args }) => {
+        const write = await writeFormEntityValueUpdate(tx, args);
+        await assertFormEntityValueWrites(tx, [write]);
       },
     ),
+    // Saves a whole form (e.g. a stage form) in one transaction. Use this instead of one
+    // createV2/update per field whenever several values change together: branch fields are
+    // validated after every value is written, so their order doesn't matter.
+    upsertMany: defineMutator(upsertManyFormEntityValuesArgs, async ({ tx, ctx, args }) => {
+      await upsertManyFormEntityValues(tx, ctx.workspaceId, args);
+    }),
   },
   dashboard: {
     upsert: defineMutator(
@@ -12226,15 +12007,23 @@ export const mutators = defineMutators({
       z.object({
         workspaceId: z.string(),
         timestamp: z.number(),
-        updates: z.object({
-          name: z.string().optional(),
-          description: z.string().optional(),
-        }),
+        name: z.string().optional(),
+        description: z.string().optional(),
+        // Older clients send the fields nested here.
+        updates: z
+          .object({
+            name: z.string().optional(),
+            description: z.string().optional(),
+          })
+          .optional(),
       }),
-      async ({ tx, args: { workspaceId, timestamp, updates } }) => {
+      async ({ tx, args: { workspaceId, timestamp, name, description, updates } }) => {
+        const nextName = name ?? updates?.name;
+        const nextDescription = description ?? updates?.description;
         await tx.mutate.workspaces.update({
           id: workspaceId,
-          ...updates,
+          ...(nextName !== undefined && { name: nextName }),
+          ...(nextDescription !== undefined && { description: nextDescription }),
           updatedAt: timestamp,
         });
       },

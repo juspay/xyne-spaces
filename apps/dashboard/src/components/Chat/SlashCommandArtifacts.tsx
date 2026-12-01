@@ -424,7 +424,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
 
   return (
     <section
-      className='my-1 flex w-[560px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm'
+      className='my-1 flex w-[560px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs'
       data-slash-command-artifact-message-id={messageId}
     >
       <div className='flex items-center gap-2 px-4 pt-4 text-xs'>
@@ -569,12 +569,14 @@ export const SlashCommandArtifactNode: React.FC<{
   const props = parsedProps.success ? parsedProps.data : null;
   const definition = props ? getSlashCommandArtifactDefinition(props.command) : null;
   if (!props || !definition) return null;
+  // Closes are recorded in the message's metadata; cards closed before carry it in their FlowJSON.
+  const closedSummary = messageContext?.closed ?? props.closed;
 
   return (
     <SlashCommandArtifactCard
       definition={definition}
       {...(props.endedCall && { endedCallSummary: props.endedCall })}
-      {...(props.closed && { closedSummary: props.closed })}
+      {...(closedSummary && { closedSummary })}
       messageId={messageId}
       conversationId={conversationId}
       {...(messageContext?.channelId && { channelId: messageContext.channelId })}

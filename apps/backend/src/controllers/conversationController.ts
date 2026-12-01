@@ -1,4 +1,8 @@
 import { Request, Response } from 'express';
+import type { replyToConversationClient } from '@xyne/shared';
+import type { ContractRequest } from '@/types/express';
+import { isEncryptedField } from '@xyne/shared';
+import type { FieldFacts } from '@xyne/shared';
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import {
   ConversationRepository,
@@ -950,20 +954,13 @@ export class ConversationController {
   };
 
   // POST /api/conversations/{conversationId}/messages - Reply to conversation (with optional file attachments)
-  replyToConversation = async (req: Request, res: Response): Promise<void> => {
+  replyToConversation = async (
+    req: ContractRequest<typeof replyToConversationClient>,
+    res: Response,
+  ): Promise<void> => {
     try {
       const { conversationId } = req.params;
-      const {
-        content,
-        msgType,
-        visibleTo,
-        fileMetadata: fileMetadataJson,
-      }: {
-        content: string;
-        msgType?: MessageType;
-        visibleTo?: string | null;
-        fileMetadata?: string;
-      } = req.body;
+      const { content, msgType, visibleTo, fileMetadata: fileMetadataJson } = req.body;
       const reqFiles =
         (req as Express.Request & { files?: { [fieldname: string]: Express.Multer.File[] } })
           .files || {};
@@ -1059,9 +1056,33 @@ export class ConversationController {
         }
       }
 
-      // Check if this is a bot command (only for text content, not file uploads)
-      if (content && content.trim() && BotCommandParser.isBotCommand(content.trim())) {
-        await this.handleBotCommand(content.trim(), conversationId, userId, res);
+      // Check if this is a bot command (only for text content, not file uploads).
+      // Content that arrived as workspace-DEK ciphertext is opaque here; the encryption
+      // service's extracted command (req.derived) stands in for parsing it.
+      const derived = req.derived;
+      // The reply route runs unencrypted today (contract `sourceToDerived: {}`), so no facts
+      // arrive; once `content` is listed in its contract they appear under `fields.content`.
+      const facts: FieldFacts | undefined = (derived?.fields as Record<string, FieldFacts> | undefined)?.content;
+      // Encrypted content is stored only with the visible length the encryption service measured;
+      // a rule whose extraction policy leaves out `text` cannot be accepted (policy lives in the
+      // encryption service's database, so this is a configuration error, not a client one).
+      if (content && isEncryptedField(content) && facts?.textLength === undefined) {
+        res.status(400).json({
+          error: 'Encrypted content arrived without its derived length',
+          code: 'ENC_DERIVED_INVALID',
+        });
+        return;
+      }
+      const isBotCommand = facts?.isBotCommand !== undefined
+        ? facts.isBotCommand
+        : Boolean(content && content.trim() && BotCommandParser.isBotCommand(content.trim()));
+      if (isBotCommand) {
+        const commandText = facts?.isBotCommand !== undefined
+          ? facts.commandName
+            ? `/${facts.commandName} ${facts.commandArgs ?? ''}`
+            : '/'
+          : undefined;
+        await this.handleBotCommand(content ? content.trim() : '', conversationId, userId, res, { commandText });
         return;
       }
 
@@ -1072,12 +1093,13 @@ export class ConversationController {
       const messageData: CreateMessageInput = {
         conversationId,
         senderId: userId,
-        content: content?.trim() || '',
+        content: content ? content.trim() : '',
         msgType: msgType || MessageType.USER,
         hasAttachment: files.length > 0,
         showInChannel: showInChannel,
         childConversationId: childConversationId,
         visibleTo: visibleTo ?? null,
+        contentLength: facts?.textLength,
       };
 
       const message = await this.messageRepository.create(messageData);
@@ -1150,7 +1172,8 @@ export class ConversationController {
         channel?.scopeType === ChannelScopeType.DEFAULT
       ) {
         void processMeetLinksFromChatMessage(
-          message.content,
+          // Extracted Meet links stand in for encrypted content.
+          facts?.meetLinks ? facts.meetLinks.join(' ') : message.content,
           req.user.workspaceId,
           conversationId,
           message.messageId,
@@ -1213,6 +1236,7 @@ export class ConversationController {
           entityId: message.messageId,
           entityType: 'messages',
           operation: 'insert',
+          ...(derived ? { derived } : {}),
         })
         .catch((err) => logger.error('Side-effect handler error: replyToConversation', err));
 
@@ -1399,15 +1423,21 @@ export class ConversationController {
       isNewConversation?: boolean;
       channelId?: string;
       initialMessageId?: string;
+      /**
+       * Command to parse when `content` is ciphertext (rebuilt from the encryption
+       * service's extracted command); `content` is still what gets stored.
+       */
+      commandText?: string;
     }
   ): Promise<void> {
     try {
+      const commandText = options?.commandText ?? content;
       // Parse and validate bot command
-      const parseResult = await BotCommandParser.parseAndValidate(content);
+      const parseResult = await BotCommandParser.parseAndValidate(commandText);
 
       if ('error' in parseResult) {
         // Get bot name for sender ID, fallback to bot-system
-        const botName = BotCommandParser.extractBotName(content);
+        const botName = BotCommandParser.extractBotName(commandText);
         const senderId = botName || 'bot-system';
 
         // Use FlowJson error if available, otherwise create simple error

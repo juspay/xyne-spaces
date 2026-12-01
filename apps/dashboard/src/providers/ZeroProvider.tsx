@@ -3,13 +3,14 @@ import { ZeroProvider as ZeroReactProvider } from '@rocicorp/zero/react';
 import { dropAllDatabases, UpdateNeededReason, Zero } from '@rocicorp/zero';
 import { useAuth } from './AuthProvider';
 import { mutators } from '../zero/mutators';
-import { schema } from '@xyne/shared';
+import { installSyncDecryption, schema } from '@xyne/shared';
 import { VITE_ZERO_SERVER } from '../config';
 import { createBatchViewUpdatesWithMetrics } from '../services/otel';
 import { useSelector } from '@xstate/react';
 import { stateMachineActor } from '../machines/stateMachine';
 import { useEncryptionBootstrap } from '@xyne/shared/hooks';
 import { isElectronApp } from '../utils/electronApp';
+import { EncryptionSetupError } from '../components/EncryptionSetupError';
 
 interface ZeroProviderProps {
   children: ReactNode;
@@ -17,13 +18,29 @@ interface ZeroProviderProps {
 
 const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement | null => {
   const { user } = useAuth();
-  const { isReady: encryptionReady } = useEncryptionBootstrap();
+  const {
+    isReady: encryptionReady,
+    keyring,
+    config: encryptionConfig,
+    error: encryptionError,
+    reset: retryEncryption,
+  } = useEncryptionBootstrap();
   const isRefreshing = useRef(false);
   const isRecoveringRef = useRef(false);
   const refreshCount = useSelector(stateMachineActor, state => state.context.zeroRefreshCounter);
   const prevWorkspaceIdRef = useRef<string | undefined>(undefined);
+  const zeroRef = useRef<Zero | null>(null);
 
   const [zero, setZero] = useState<Zero | null>(null);
+
+  // Zero filters its local store, so encrypted fields are decrypted as they arrive (the wire
+  // still carries ciphertext). Declared before the effect that creates Zero, so it runs first.
+  useEffect(() => {
+    installSyncDecryption(
+      () => (encryptionConfig?.clientEncryptionEnabled ? keyring : 'disabled'),
+      () => encryptionConfig?.encryptedFields ?? {},
+    );
+  }, [encryptionConfig, keyring]);
 
   useEffect(() => {
     if (!user || !encryptionReady) {
@@ -60,6 +77,8 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
     const initZero = async (): Promise<void> => {
       // If workspaceId changed, drop all local databases to prevent stale cross-workspace cache
       if (prevWorkspaceId !== undefined && prevWorkspaceId !== currentWorkspaceId) {
+        // Close first: an open instance keeps its databases in use.
+        await zeroRef.current?.close();
         try {
           await dropAllDatabases();
         } catch {
@@ -91,6 +110,7 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
         onClientStateNotFound: handleClientStateNotFound,
       });
 
+      zeroRef.current = zeroObj;
       setZero(prev => {
         void prev?.close();
         return zeroObj;
@@ -103,7 +123,10 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
   }, [user, refreshCount, encryptionReady]);
 
   if (!zero) {
-    return null;
+    // A failed setup keeps Zero closed; without this the app would sit blank.
+    return encryptionError ? (
+      <EncryptionSetupError error={encryptionError} onRetry={retryEncryption} />
+    ) : null;
   }
 
   return <ZeroReactProvider zero={zero}>{children}</ZeroReactProvider>;

@@ -445,8 +445,14 @@ export enum CallOrigin {
  * initiate/join responses. Never travels through LiveKit.
  */
 export interface CallEncryptionCredentials {
-  /** 32-byte key, base64. */
-  key: string;
+  /** 32-byte key, base64 (calls whose key the backend derives). */
+  key?: string;
+  /**
+   * Calls keyed by the encryption service: `{"callId","key"}`, sent as transit ciphertext for
+   * this client's transit key (the backend can't read it) and decrypted by the client's
+   * response interceptor. The dashboard checks it was issued for the call being joined.
+   */
+  encryptedKey?: string;
 }
 
 export enum CallStatus {
@@ -1305,6 +1311,7 @@ export const ShareableEntityType = {
   NOTE_TAKER: 'NOTE_TAKER',
   SUMMARY_TEMPLATE: 'SUMMARY_TEMPLATE',
   CALL: 'CALL',
+  WORKFLOW: 'WORKFLOW',
 } as const;
 
 export type ShareableEntityType = typeof ShareableEntityType[keyof typeof ShareableEntityType];

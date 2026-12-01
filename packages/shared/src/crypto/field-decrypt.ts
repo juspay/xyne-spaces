@@ -1,77 +1,63 @@
-const IV_LENGTH = 12;
-
 import { Event } from '../logger/events.js';
 import { getCryptoLogger } from './crypto-logger.js';
+import { parseTransitKeyId, toBase64, type TransitKeyring } from './keyring.js';
+import { getTransitPlatform } from './transit-platform.js';
+
+const IV_LENGTH = 12;
+const CIPHERTEXT_VERSION = 'v1';
 
 export async function encryptField(
   plaintext: string,
-  key: CryptoKey,
+  keyring: TransitKeyring,
   fieldName?: string,
   tableName?: string,
 ): Promise<string> {
   const logger = getCryptoLogger();
-  const inputLength = plaintext.length;
-
-  logger.info(Event.ENCRYPTION_FIELD_ENCRYPT, {
-    message: `[encryptionlog] Field encryption started${fieldName ? `: ${fieldName}` : ''}`,
-    field: fieldName || 'unknown',
-    table: tableName || 'unknown',
-    inputLength,
-  });
-
   try {
+    const { key, keyId } = await keyring.current();
     const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
     const encoded = new TextEncoder().encode(plaintext);
-    const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+    const encrypted = await getTransitPlatform().crypto.encrypt(key, iv, encoded);
 
     const combined = new Uint8Array(IV_LENGTH + encrypted.byteLength);
     combined.set(iv, 0);
     combined.set(new Uint8Array(encrypted), IV_LENGTH);
 
-    const base64 = btoa(String.fromCharCode(...combined));
-    const result = `ENC:v1|sess|${base64}`;
-
-    logger.info(Event.ENCRYPTION_FIELD_ENCRYPT, {
-      message: `[encryptionlog] Field encryption successful${fieldName ? `: ${fieldName}` : ''}`,
-      field: fieldName || 'unknown',
-      table: tableName || 'unknown',
-      inputLength,
-      outputFormat: result.substring(0, 20) + '...',
-      outputPrefix: result.substring(0, 4),
-    });
-
-    return result;
+    return `ENC:${CIPHERTEXT_VERSION}|${keyId}|${toBase64(combined)}`;
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
     logger.error(Event.ENCRYPTION_FIELD_ENCRYPT, {
       message: `[encryptionlog] Field encryption failed${fieldName ? `: ${fieldName}` : ''}`,
       field: fieldName || 'unknown',
       table: tableName || 'unknown',
-      inputLength,
-      error: errorMessage,
+      error: error instanceof Error ? error.message : String(error),
     });
     throw error;
   }
 }
 
-export async function decryptField(encoded: string, key: CryptoKey): Promise<string> {
+export async function decryptField(encoded: string, keyring: TransitKeyring): Promise<string> {
   const parts = encoded.split('|');
   if (parts.length < 3) {
     throw new Error('Invalid encrypted field format');
   }
+  const keyId = parts[1];
+  if (parseTransitKeyId(keyId) === null) {
+    throw new Error(`Field is not encrypted with a transit key: ${keyId}`);
+  }
 
-  const base64Data = parts.slice(2).join('|');
-  const combined = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
-
+  const binary = atob(parts.slice(2).join('|'));
+  const combined = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) combined[i] = binary.charCodeAt(i);
   if (combined.length < IV_LENGTH + 1) {
     throw new Error('Encrypted data too short');
   }
 
-  const iv = combined.slice(0, IV_LENGTH);
-  const ciphertextWithTag = combined.slice(IV_LENGTH);
-
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertextWithTag);
-
+  const key = await keyring.forKeyId(keyId);
+  const decrypted = await getTransitPlatform().crypto.decrypt(
+    key,
+    combined.slice(0, IV_LENGTH),
+    combined.slice(IV_LENGTH),
+  );
   return new TextDecoder().decode(decrypted);
 }
 
@@ -81,4 +67,20 @@ export async function decryptField(encoded: string, key: CryptoKey): Promise<str
  */
 export function isEncryptedField(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith('ENC:');
+}
+
+/**
+ * `ENC:v<n>|<keyId>|<base64>`, the base64 at least an empty AES-GCM ciphertext (IV + tag):
+ * exactly what encryption writes. Text that merely starts with `ENC:` (a title such as
+ * "ENC: plan") is not ciphertext. Use this wherever plain text and ciphertext can both appear
+ * and mistaking one for the other has a cost (refusing a write, failing a read).
+ */
+const CIPHERTEXT_VALUE = /^ENC:v\d+\|[A-Za-z0-9_-]+\|([A-Za-z0-9+/]+={0,2})$/;
+/** Base64 length of IV (12) + AES-GCM tag (16): the shortest ciphertext, of an empty text. */
+const MIN_CIPHERTEXT_BASE64_LENGTH = 40;
+
+export function isCiphertextValue(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const data = CIPHERTEXT_VALUE.exec(value)?.[1];
+  return data !== undefined && data.length >= MIN_CIPHERTEXT_BASE64_LENGTH;
 }

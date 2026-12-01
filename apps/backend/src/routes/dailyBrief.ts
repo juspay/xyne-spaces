@@ -1,24 +1,18 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth';
 import {
-  getConfig,
-  saveConfig,
-  getSettings,
-  saveSettings,
   getLatest,
   getHistory,
   getDates,
   getByDate,
   postSwitched,
-  regenerate,
-} from '../controllers/dailyBriefController';
+  regenerate } from '../controllers/dailyBriefController';
+// Typed routes: src/api (the router tree), contracts in @xyne/shared (packages/shared/src/api).
 
+
+// Not moved yet: the briefs themselves (their text is AI-written summaries of messages).
 const router = Router();
 
-router.get('/config', authMiddleware.authenticate, getConfig);
-router.put('/config', authMiddleware.authenticate, saveConfig);
-router.get('/settings', authMiddleware.authenticate, getSettings);
-router.put('/settings', authMiddleware.authenticate, saveSettings);
 router.get('/latest', authMiddleware.authenticate, getLatest);
 router.get('/history', authMiddleware.authenticate, getHistory);
 router.get('/dates', authMiddleware.authenticate, getDates);

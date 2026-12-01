@@ -73,7 +73,7 @@ const FieldTypeDropdown = ({
     <DropdownMenuTrigger asChild disabled={disabled}>
       <button
         type='button'
-        className='w-full h-[32px] px-[8px] py-[7px] bg-background border border-border rounded-[8px] text-[13px] text-left focus:outline-none focus:ring-0 cursor-pointer disabled:text-muted-foreground/50 disabled:cursor-not-allowed flex items-center justify-between'
+        className='w-full h-[32px] px-[8px] py-[7px] bg-background border border-border rounded-[8px] text-[13px] text-left focus:outline-hidden focus:ring-0 cursor-pointer disabled:text-muted-foreground/50 disabled:cursor-not-allowed flex items-center justify-between'
       >
         <span className='text-foreground'>{getTypeLabel(value)}</span>
         <ChevronDown size={14} className='text-muted-foreground shrink-0 ml-1' />
@@ -110,6 +110,9 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
   const track = ctx.trackingCategory;
 
   const issues = ctx.getIssues(field.rowId);
+  // A saved field (or an existing one picked from autocomplete) keeps its type: its stored values
+  // live in the column for that type. The backend rejects a type change too.
+  const isTypeLocked = Boolean(field.definitionId);
   const nameError = issues.find(issue => NAME_CODES.has(issue.code))?.message;
   const typeError = issues.find(issue => issue.code === 'unsupported-type')?.message;
   const optionsError = issues.find(issue => issue.code === 'select-missing-option')?.message;
@@ -298,7 +301,7 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
               inputRef={el => ctx.registerInputRef(field.rowId, el)}
               placeholder='Enter question'
               disabled={ctx.disabled}
-              className='w-full text-[14px] text-foreground bg-transparent border-0 focus:outline-none focus:ring-0 p-0'
+              className='w-full text-[14px] text-foreground bg-transparent border-0 focus:outline-hidden focus:ring-0 p-0'
               selectedField={selectedGlobalField}
               onCreateNew={
                 selectedGlobalField ? () => ctx.onCreateAsNewField(field.rowId) : undefined
@@ -313,11 +316,21 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
 
           <FieldTypeDropdown
             value={field.fieldType}
-            disabled={ctx.disabled}
+            disabled={ctx.disabled || isTypeLocked}
             trackingCategory={track}
             onChange={value => ctx.onChangeType(field.rowId, value)}
           />
-          {typeError && <p className='mt-1 text-[11px] text-destructive'>{typeError}</p>}
+          {typeError ? (
+            <p className='mt-1 text-[11px] text-destructive'>{typeError}</p>
+          ) : (
+            !ctx.readOnly && (
+              <p className='mt-1 text-[11px] text-muted-foreground'>
+                {isTypeLocked
+                  ? "Type can't be changed once a field is saved."
+                  : "You can't change the type after saving."}
+              </p>
+            )
+          )}
 
           {showOptions && (
             <FormFieldOptionsEditor
@@ -338,7 +351,7 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
                           onClick={() => ctx.onToggleOptionPanel(option.id)}
                           aria-expanded={ctx.isOptionPanelOpen(option.id)}
                           className={cn(
-                            'text-[11px] font-mono px-2 py-[3px] rounded-full whitespace-nowrap flex-shrink-0',
+                            'text-[11px] font-mono px-2 py-[3px] rounded-full whitespace-nowrap shrink-0',
                             count > 0
                               ? 'bg-[#6276be]/10 text-[#6276be] hover:bg-[#6276be] hover:text-white'
                               : 'border border-dashed border-border text-muted-foreground hover:border-[#6276be] hover:text-[#6276be] hover:bg-[#6276be]/10',

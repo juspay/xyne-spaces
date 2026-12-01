@@ -17,6 +17,7 @@ import {
 import { mentionServerSpec, whiteboardServerSpec } from 'blocknote-layout-server-utils';
 import { config } from '@/config/env.js';
 import { logger } from '@/utils/logger.js';
+import { prepareYSweetDocKey } from '@/services/ysweetDocKeys.js';
 import { citationServerSpec } from '@/utils/canvasCitationSpec.js';
 import {
   diagramServerSpec,
@@ -163,10 +164,16 @@ export class YSweetHttpError extends Error {
   }
 }
 
+// Server-side calls use the token within milliseconds. syncToYSweet reuses one, so never a ticket.
+const SERVER_TOKEN_VALID_SECONDS = 60;
+
 export interface YSweetAuthRequest {
   authorization: 'full' | 'read-only';
   userId: string;
   validForSeconds?: number;
+  ticket?: boolean;
+  /** The socket key wrapped by the encryption service. Only y-sweet can open it. */
+  wsKey?: string;
 }
 
 function withDocId(base: string, path: string, docId: string): string {
@@ -194,12 +201,34 @@ async function ysweetJson<T>(base: string, path: string, docId: string, body: un
   return (await res.json()) as T;
 }
 
+/** Closes y-sweet sockets of revoked auth sessions and refuses their tickets. */
+export async function ysweetCloseSessions(sids: string[]): Promise<void> {
+  await ysweetRequest(`${config.ysweet.url.replace(/\/$/, '')}/internal/close-sessions`, 'internal/close-sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...serverTokenHeaders() },
+    body: JSON.stringify({ sids }),
+  });
+}
+
 /** POST /doc/new */
 export async function ysweetCreateDoc(docId: string): Promise<void> {
   await ysweetJson(config.ysweet.url, 'doc/new', docId, { docId });
 }
 
-export function ysweetGetClientToken(docId: string, auth: YSweetAuthRequest): Promise<ClientToken> {
+export async function ysweetGetClientToken(docId: string, auth: YSweetAuthRequest): Promise<ClientToken> {
+  // Before y-sweet can load the doc: it gets a key only for a doc opened here.
+  try {
+    await prepareYSweetDocKey(docId);
+  } catch (error) {
+    // An already loaded doc needs no key; one that is not loaded fails in y-sweet instead.
+    // 503: canvas doc keys are not configured in the encryption service (y-sweet still on CSEK).
+    const status = (error as { status?: number }).status;
+    logger[status === 503 ? 'debug' : 'warn']('[YSweet] Could not prepare the doc key', {
+      docId,
+      status,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
   return ysweetJson<ClientToken>(config.ysweet.url, `doc/${encodeURIComponent(docId)}/auth`, docId, auth);
 }
 
@@ -265,6 +294,7 @@ export async function initializeYSweetDoc(
     const clientToken = await ysweetGetOrCreateDocAndToken(canvasId, {
       authorization: 'full',
       userId,
+      validForSeconds: SERVER_TOKEN_VALID_SECONDS,
     });
     logger.debug(`[YSweetUtils] Created/retrieved Y-Sweet document for canvas ${canvasId}`);
 
@@ -318,6 +348,7 @@ export async function syncToYSweet(canvasId: string, blocks: BlockNoteBlock[], u
     const clientToken = await ysweetGetOrCreateDocAndToken(canvasId, {
       authorization: 'full',
       userId,
+      validForSeconds: SERVER_TOKEN_VALID_SECONDS,
     });
 
     // Override URLs before both read and write so backend uses the internal Y-Sweet service.
@@ -399,6 +430,7 @@ export async function readFromYSweetStrict(
   const clientToken = await ysweetGetClientToken(canvasId, {
     authorization: 'read-only',
     userId,
+    validForSeconds: SERVER_TOKEN_VALID_SECONDS,
   });
 
   // Override URLs to use direct Y-Sweet URL instead of proxy URL

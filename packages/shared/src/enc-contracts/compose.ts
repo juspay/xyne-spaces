@@ -1,0 +1,403 @@
+import { z } from 'zod';
+import { UnreadableString, isUnreadableSchema, reveal, unreadableString } from './unreadable-string.js';
+import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from '../forwardedMessage.js';
+import {
+  addReplyToData,
+  buildInitialMessageMd,
+  parseRepliesMd,
+  serializeParentMessageMd,
+  serializeRepliesMd,
+} from '../utils/activityMetadataParser.js';
+import type { ConversationAnchorType } from '../utils/activityMetadataParser.js';
+import type { MessageType } from '../zero/schema.js';
+import { SlackBlockKitParser } from '../slack/blockKitParser.js';
+import { applySlackHandleMentions, applySlackMentions, type SlackMentionTargets } from '../slack/mentions.js';
+import { buildFlowFromBlockKit } from '../slack/flow.js';
+import { flowFallbackLabel } from '../utils/flowCardLabel.js';
+import { validateFlowDefinition } from '../validation/flowSchema.js';
+import { sanitizeMessageContent } from '../sanitize/messageContent.js';
+import type { SlackAttachment, SlackBlock } from '../slack/blockKitTypes.js';
+import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js';
+
+/**
+ * A value the server stores encrypted but cannot build itself, because it is made from values it
+ * holds only encrypted (a forward's XML from the original message's text, a conversation's
+ * `*_md` from its message). The backend sends the inputs, encrypted ones as they are stored;
+ * the encryption service decrypts them, runs `build` (here, next to the plaintext) and returns
+ * the result encrypted. The backend never reads the text it stores.
+ *
+ * `inputs` is the shape of what the backend sends: `unreadableString()` marks the values it holds
+ * as `UnreadableString` (ciphertext, or plaintext while it is not encrypted); every other field
+ * is plain data (ids, timestamps). `build` gets the same fields with the unreadable ones as
+ * plain strings and must be pure: same inputs, same output, so a rebuild of an unchanged value
+ * can be recognised.
+ */
+export interface ComposeTemplate<S extends z.ZodObject = z.ZodObject> {
+  name: string;
+  inputs: S;
+  /** The fields `inputs` marks `unreadableString()`. */
+  unreadableFields: readonly string[];
+  build: (inputs: z.input<S>) => string;
+}
+
+export function defineComposeTemplate<S extends z.ZodObject>(template: {
+  name: string;
+  inputs: S;
+  build: (inputs: z.input<S>) => string;
+}): ComposeTemplate<S> {
+  return {
+    ...template,
+    unreadableFields: Object.entries(template.inputs.shape)
+      .filter(([, field]) => isUnreadableSchema(field))
+      .map(([name]) => name),
+  };
+}
+
+/** A template's inputs as the backend holds them: its unreadable fields as `UnreadableString`. */
+export type ComposeInputs<T> = T extends ComposeTemplate<infer S> ? z.output<S> : never;
+
+/**
+ * What a compose gives back: the new value, encrypted the way the column stores it, or
+ * `unchanged` when it equals the `current` value the caller passed (so it skips the write: two
+ * encryptions of the same text never compare equal, the plaintexts do).
+ */
+export type ComposeResult = { unchanged: true } | { unchanged: false; value: UnreadableString };
+
+/**
+ * A forwarded message's content (`ForwardedMessage` XML): built from the original message as the
+ * server read it and the forwarder's optional text, so nothing in it comes from the client but
+ * that text. Re-forwarding a forward forwards its optional text when it has one, else what it
+ * forwarded (`buildForwardedMessageContent`).
+ */
+export const forwardedMessageTemplate = defineComposeTemplate({
+  name: 'forwardedMessage',
+  inputs: z.object({
+    originalMessageId: z.string(),
+    originalSenderId: z.string(),
+    originalSenderName: z.string().nullable(),
+    originalCreatedAt: z.number(),
+    originalConversationId: z.string(),
+    originalChannelId: z.string().nullable(),
+    originalMsgType: z.string().nullable(),
+    originalContent: unreadableString(),
+    optionalText: unreadableString().nullable(),
+  }),
+  build: inputs =>
+    buildForwardedMessageContent({
+      original: {
+        messageId: inputs.originalMessageId,
+        senderId: inputs.originalSenderId,
+        content: inputs.originalContent,
+        createdAt: inputs.originalCreatedAt,
+        conversationId: inputs.originalConversationId,
+        msgType: inputs.originalMsgType,
+      },
+      originalSenderName: inputs.originalSenderName,
+      originalChannelId: inputs.originalChannelId,
+      optionalText: inputs.optionalText,
+    }),
+});
+
+/**
+ * An edited forward's content: the stored forward with its optional text replaced, everything it
+ * forwards (the original's text, sender, date, ids) kept as stored. The client sends only the new
+ * text, so an edit cannot change what the forward quotes. Refused when the stored content is not
+ * a forward.
+ */
+export const forwardedMessageEditTemplate = defineComposeTemplate({
+  name: 'forwardedMessageEdit',
+  inputs: z.object({
+    storedContent: unreadableString(),
+    optionalText: unreadableString().nullable(),
+  }),
+  build: inputs => {
+    const stored = parseForwardedMessageXml(inputs.storedContent);
+    if (!stored) throw new Error('forwardedMessageEdit: the stored content is not a forwarded message');
+    return createForwardedMessageXml({ ...stored, optionalText: inputs.optionalText || null });
+  },
+});
+
+/** `conversations.initial_message_md`: the conversation's first message, as `buildInitialMessageMd` writes it. */
+export const initialMessageMdTemplate = defineComposeTemplate({
+  name: 'initialMessageMd',
+  inputs: z.object({
+    messageId: z.string().min(1),
+    conversationId: z.string(),
+    workspaceId: z.string().nullable().optional(),
+    senderId: z.string(),
+    content: unreadableString(),
+    msgType: z.string(),
+    createdAt: z.number(),
+    hasAttachment: z.boolean().optional(),
+    edited: z.boolean().optional(),
+    isDeleted: z.boolean().optional(),
+    showInChannel: z.boolean().optional(),
+    visibleTo: z.string().nullable().optional(),
+    metadata: z.unknown().optional(),
+    nudgeCount: z.number().nullable().optional(),
+    isSent: z.boolean().optional(),
+    reactions_md: z.string().nullable().optional(),
+    link_preview_md: unreadableString().nullable().optional(),
+    childConversationId: z.string().nullable().optional(),
+  }),
+  build: inputs => {
+    const md = buildInitialMessageMd({ ...inputs, msgType: inputs.msgType as MessageType });
+    if (md === null) throw new Error('initialMessageMd: no messageId');
+    return md;
+  },
+});
+
+/** `conversations.parent_message_md`: the message a thread or sub-ticket hangs off, as `serializeParentMessageMd` writes it. */
+export const parentMessageMdTemplate = defineComposeTemplate({
+  name: 'parentMessageMd',
+  inputs: z.object({
+    messageId: z.string().min(1),
+    conversationId: z.string().nullable().optional(),
+    channelId: z.string().nullable().optional(),
+    senderId: z.string(),
+    content: unreadableString(),
+    msgType: z.string(),
+    createdAt: z.number(),
+    anchorType: z.string().nullable().optional(),
+  }),
+  build: inputs => {
+    const md = serializeParentMessageMd({
+      ...inputs,
+      msgType: inputs.msgType as MessageType,
+      anchorType: inputs.anchorType as ConversationAnchorType | null | undefined,
+    });
+    if (md === null) throw new Error('parentMessageMd: no messageId');
+    return md;
+  },
+});
+
+/** `conversations.replies_md` with `replierId` added as the latest replier, as `addReplyToData` does. */
+export const repliesMdAddReplierTemplate = defineComposeTemplate({
+  name: 'repliesMdAddReplier',
+  inputs: z.object({
+    repliesMd: unreadableString().nullable(),
+    replierId: z.string().min(1),
+  }),
+  build: inputs => {
+    const md = serializeRepliesMd(addReplyToData(parseRepliesMd(inputs.repliesMd), inputs.replierId));
+    if (md === null) throw new Error('repliesMdAddReplier: no repliers');
+    return md;
+  },
+});
+
+const slackUserTargetSchema = z.union([
+  z.object({ id: z.string(), name: z.string(), email: z.string().optional(), picture: z.string().optional() }),
+  z.object({ unknownName: z.string() }),
+]);
+const slackGroupTargetSchema = z.union([
+  z.object({ id: z.string(), name: z.string(), alias: z.string().optional(), description: z.string().optional() }),
+  z.object({ unknownName: z.string() }),
+]);
+const slackChannelTargetSchema = z.union([
+  z.object({ id: z.string(), name: z.string(), isPrivate: z.boolean() }),
+  z.object({ unknownName: z.string() }),
+]);
+
+/** What the Slack ids a message mentions refer to, as the backend looked them up (SlackMentionTargets). */
+export const slackMentionTargetsSchema = z.object({
+  users: z.record(z.string(), slackUserTargetSchema),
+  groups: z.record(z.string(), slackGroupTargetSchema),
+  channels: z.record(z.string(), slackChannelTargetSchema),
+});
+
+function encodeHtmlAttr(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** `value` with `replacements` applied to its JSON (stringified blocks / attachments); unchanged when empty. */
+function mapJson<T>(value: T[] | undefined, apply: (json: string) => string): T[] | undefined {
+  return value?.length ? (JSON.parse(apply(JSON.stringify(value))) as T[]) : undefined;
+}
+
+const customEmojiSchema = z.object({ name: z.string(), id: z.string() });
+
+/** The native Xyne Apps chat API's HTML (chat/postMessage, updateMessage, postEphemeral): ChatController's processMessageContent. */
+function appsStyleContent(text: string | undefined, attachments: SlackAttachment[] | undefined, mentions: SlackMentionTargets): string {
+  return new SlackBlockKitParser().parse({
+    text: text ? applySlackMentions(text, mentions, false) : undefined,
+    attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
+  });
+}
+
+/**
+ * The Slack-compatible API's content (/apps/slack chat.postMessage, chat.update,
+ * chat.postEphemeral): the Slack adapter's processContent, step by step.
+ *
+ * 1. Legacy handle mentions (`<@harry.sharma>`) rewritten by `handles` (postMessage only; `{}`
+ *    elsewhere), in text, blocks and attachments.
+ * 2. With blocks or attachments: a flow card (`<div data-flow-json>`) built with `idMaps`, else
+ *    HTML (SlackBlockKitParser) with mentions applied.
+ * 3. Text only: with `mrkdwn` not true, the text with mentions applied (no formatting); else the
+ *    text as HTML.
+ */
+function slackStyleContent(
+  inputs: {
+    text: string | undefined;
+    blocks: SlackBlock[] | undefined;
+    attachments: SlackAttachment[] | undefined;
+    mrkdwn: boolean | null;
+    handles: Record<string, string>;
+    idMaps: { users: Record<string, string>; groups: Record<string, string> };
+    screenId: string;
+    ephemeral?: { appId: string; token: string } | null;
+  },
+  mentions: SlackMentionTargets,
+): string {
+  const handles = inputs.handles;
+  const text = inputs.text ? applySlackHandleMentions(inputs.text, handles) : undefined;
+  const blocks = mapJson(inputs.blocks, json => applySlackHandleMentions(json, handles));
+  const attachments = mapJson(inputs.attachments, json => applySlackHandleMentions(json, handles));
+
+  if (blocks?.length || attachments?.length) {
+    const flow = buildFlowFromBlockKit({ text, blocks, attachments }, inputs.idMaps, inputs.screenId);
+    if (flow && inputs.ephemeral) {
+      // As deliverEphemeralMessage's buildFlowContent: validated, the token in `data` (the
+      // schema strips unknown top-level keys), appId and flow id as attributes.
+      const valid = validateFlowDefinition(flow);
+      if (!valid.success) throw new Error('botMessageContent: the flow card is not a valid flow');
+      const flowJSON = { ...valid.data, data: { ...(valid.data.data ?? {}), __xyneFlowToken: inputs.ephemeral.token } };
+      const flowId = valid.data.screenId ?? inputs.screenId;
+      const escapedJSON = JSON.stringify(flowJSON).replace(/"/g, '&quot;');
+      return `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(inputs.ephemeral.appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${encodeHtmlAttr(flowFallbackLabel(flowJSON))}</div>`;
+    }
+    if (flow) {
+      const escapedJSON = JSON.stringify(flow).replace(/"/g, '&quot;');
+      return `<div data-flow-json="${escapedJSON}">${encodeHtmlAttr(flowFallbackLabel(flow))}</div>`;
+    }
+    return new SlackBlockKitParser().parse({
+      text: text ? applySlackMentions(text, mentions, false) : undefined,
+      blocks: mapJson(blocks, json => applySlackMentions(json, mentions, true)),
+      attachments: mapJson(attachments, json => applySlackMentions(json, mentions, true)),
+    });
+  }
+
+  // mrkdwn:false disables formatting but Slack still resolves mention tokens
+  if (inputs.mrkdwn !== true && text) return applySlackMentions(text, mentions, false);
+  if (text) return new SlackBlockKitParser().parse({ text: applySlackMentions(text, mentions, false) });
+  return '';
+}
+
+/**
+ * What conversationService does to a message's content before storing it, for content it can
+ * no longer read: trimmed, then custom emoji shortcodes as inline images (`emojis`, looked up
+ * by the backend for the `emojiShortcodes` facts). Not for a flow card, as there.
+ */
+function asStored(content: string, emojis: readonly CustomEmojiRef[]): string {
+  const trimmed = content.trim();
+  return trimmed.includes('data-flow-json') ? trimmed : applyCustomEmojis(trimmed, emojis);
+}
+
+/**
+ * A bot's message content (HTML) from Slack-format input (`text` in mrkdwn, `attachments`,
+ * `blocks`), built here so the encryption service can build it from `text` it holds encrypted:
+ * `style` picks the API's own rules (`apps`: the native Xyne Apps chat API; `slack`: the
+ * Slack-compatible API), then the content is trimmed and its custom emojis inlined, as
+ * conversationService does for plaintext.
+ *
+ * Every lookup is the backend's, done first from plain ids: `mentions` (the Slack ids the
+ * `slackMention*` facts found), `handles` and `idMaps` (slack style only; `{}` for apps), and
+ * `emojis` (the `emojiShortcodes` facts). `screenId` is a flow card's id (given, so the build is
+ * pure). `attachments` and `blocks` are plain for now (the ingress transit proxy encrypts
+ * top-level strings only).
+ */
+export const botMessageContentTemplate = defineComposeTemplate({
+  name: 'botMessageContent',
+  inputs: z.object({
+    style: z.enum(['apps', 'slack']),
+    text: unreadableString().nullable(),
+    attachments: z.array(z.any()).nullable(),
+    blocks: z.array(z.any()).nullable(),
+    mrkdwn: z.boolean().nullable(),
+    handles: z.record(z.string(), z.string()),
+    mentions: slackMentionTargetsSchema,
+    idMaps: z.object({ users: z.record(z.string(), z.string()), groups: z.record(z.string(), z.string()) }),
+    screenId: z.string(),
+    /**
+     * An ephemeral card's capability (slack chat.postEphemeral): the app and the signed token
+     * deliverEphemeralMessage minted for it. The flow card then carries them as
+     * deliverEphemeralMessage's own cards do (token in `data`, appId and flow id attributes),
+     * so its actions work. Null elsewhere.
+     */
+    ephemeral: z.object({ appId: z.string(), token: z.string() }).nullable().optional(),
+    emojis: z.array(customEmojiSchema),
+  }),
+  build: inputs => {
+    const mentions = inputs.mentions as SlackMentionTargets;
+    const text = inputs.text ?? undefined;
+    const attachments = (inputs.attachments as SlackAttachment[] | null) ?? undefined;
+    const content =
+      inputs.style === 'apps'
+        ? appsStyleContent(text, attachments, mentions)
+        : slackStyleContent(
+            {
+              text,
+              blocks: (inputs.blocks as SlackBlock[] | null) ?? undefined,
+              attachments,
+              mrkdwn: inputs.mrkdwn,
+              handles: inputs.handles,
+              idMaps: inputs.idMaps,
+              screenId: inputs.screenId,
+              ephemeral: inputs.ephemeral,
+            },
+            mentions,
+          );
+    return asStored(content, inputs.emojis);
+  },
+});
+
+/**
+ * A Xyne Apps message's content from markdown (`markdownText`, or `text` with contentFormat
+ * markdown): the markdown, sanitized for storage (sanitizeMessageContent), then trimmed and its
+ * custom emojis inlined, as conversationService does for plaintext; here so the encryption
+ * service can build it from text it holds encrypted.
+ */
+export const markdownContentTemplate = defineComposeTemplate({
+  name: 'markdownContent',
+  inputs: z.object({ markdown: unreadableString(), emojis: z.array(customEmojiSchema) }),
+  build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
+});
+
+/** Every compose template, by name: the names the encryption service and the transformer accept. */
+export const COMPOSE_TEMPLATES = {
+  forwardedMessage: forwardedMessageTemplate,
+  forwardedMessageEdit: forwardedMessageEditTemplate,
+  initialMessageMd: initialMessageMdTemplate,
+  parentMessageMd: parentMessageMdTemplate,
+  repliesMdAddReplier: repliesMdAddReplierTemplate,
+  botMessageContent: botMessageContentTemplate,
+  markdownContent: markdownContentTemplate,
+} as const;
+
+export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;
+
+export function isComposeTemplateName(name: unknown): name is ComposeTemplateName {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(COMPOSE_TEMPLATES, name);
+}
+
+/**
+ * Runs template `name` on `inputs` as they arrive over the wire (unreadable fields as plain
+ * strings): validated against the template's shape, then built. The transformer's one entry
+ * point; the backend runs it too, on the values it holds, when database encryption is off.
+ * Throws on an unknown template or inputs that do not match.
+ */
+export function runComposeTemplate(name: string, inputs: unknown): string {
+  if (!isComposeTemplateName(name)) throw new Error(`unknown compose template "${name}"`);
+  const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
+  const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
+  const plain: Record<string, unknown> = { ...parsed };
+  for (const field of template.unreadableFields) {
+    const value = parsed[field];
+    if (value instanceof UnreadableString) plain[field] = reveal(value);
+  }
+  return template.build(plain as z.input<typeof template.inputs>);
+}

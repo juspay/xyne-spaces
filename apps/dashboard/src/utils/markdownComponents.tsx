@@ -31,6 +31,10 @@ export interface ClawCitationContext {
   toolInvocations: ToolInvocation[];
   /** Stable `toolCallId → display number` map (from buildClawCitationToolNumbers). */
   toolNumbers: ReadonlyMap<string, number>;
+  /** Extra classes for the chips' tooltip and source list, e.g. a z-index above a modal they sit in. */
+  overlayClassName?: string;
+  /** Called when a source link is clicked, e.g. to close the modal the answer sits in. */
+  onSourceOpen?: () => void;
 }
 
 // ─── Code Block ──────────────────────────────────────────────────────────────
@@ -124,7 +128,7 @@ const FencedCodeBlock = ({
       <button
         type='button'
         onClick={handleCopy}
-        className='absolute right-2 top-2 z-10 flex items-center rounded-md border border-border bg-background p-0.5 text-muted-foreground opacity-100 shadow-sm transition-opacity hover:text-foreground md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
+        className='absolute right-2 top-2 z-10 flex items-center rounded-md border border-border bg-background p-0.5 text-muted-foreground opacity-100 shadow-xs transition-opacity hover:text-foreground md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
         aria-label='Copy code snippet'
         title='Copy code snippet'
         data-track-category='MESSAGE'
@@ -201,7 +205,7 @@ const CodeBlock = ({
   // ── Fenced code block ──
   return (
     <FencedCodeBlock codeText={codeString}>
-      <pre className='bg-muted m-0 px-4 py-3 overflow-x-auto whitespace-pre-wrap break-words font-mono text-[0.875rem] leading-5 text-foreground'>
+      <pre className='bg-muted m-0 px-4 py-3 overflow-x-auto whitespace-pre-wrap wrap-break-word font-mono text-[0.875rem] leading-5 text-foreground'>
         <code className={className} style={{ color: 'inherit' }} {...props}>
           {children}
         </code>
@@ -264,7 +268,14 @@ export const createMarkdownComponents = (
         const groupRefs = parseCiteGroupHref(href);
         if (groupRefs.length >= 2) {
           return (
-            <ClawCitationGroup refs={groupRefs} toolInvocations={citationCtx.toolInvocations} />
+            <ClawCitationGroup
+              refs={groupRefs}
+              toolInvocations={citationCtx.toolInvocations}
+              {...(citationCtx.overlayClassName && {
+                popoverClassName: citationCtx.overlayClassName,
+              })}
+              {...(citationCtx.onSourceOpen && { onSourceOpen: citationCtx.onSourceOpen })}
+            />
           );
         }
       }
@@ -282,6 +293,10 @@ export const createMarkdownComponents = (
                 chunkIndex={chunkIndex}
                 toolNumber={toolNumber}
                 toolInvocations={citationCtx.toolInvocations}
+                {...(citationCtx.overlayClassName && {
+                  tooltipClassName: citationCtx.overlayClassName,
+                })}
+                {...(citationCtx.onSourceOpen && { onSourceOpen: citationCtx.onSourceOpen })}
               />
             );
           }
@@ -299,7 +314,10 @@ export const createMarkdownComponents = (
           href={href}
           {...props}
           {...getAnchorTargetProps(href)}
-          className={props.className ?? 'text-primary'}
+          className={
+            props.className ??
+            'text-primary in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)'
+          }
         >
           {children}
         </InternalXyneLink>
@@ -331,7 +349,10 @@ export const createMarkdownComponents = (
           data-track-category='MESSAGE'
           data-track-name='OPEN_EXTERNAL_LINK'
           {...props}
-          className={props.className ?? 'text-primary hover:underline'}
+          className={
+            props.className ??
+            'text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)'
+          }
         >
           {children}
         </a>

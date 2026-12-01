@@ -28,11 +28,15 @@ export function ThreadCitationChip({
   chunkIndex,
   toolNumber,
   toolInvocations,
+  tooltipClassName,
+  onSourceOpen,
 }: {
   toolCallId: string;
   chunkIndex: number;
   toolNumber: number;
   toolInvocations: ToolInvocation[] | undefined;
+  tooltipClassName?: string;
+  onSourceOpen?: () => void;
 }): ReactElement {
   const citation = findCitationForChunk(toolInvocations, toolCallId, chunkIndex);
   const url = citation ? buildClawCitationUrl(citation) : null;
@@ -46,7 +50,7 @@ export function ThreadCitationChip({
   const chipClass =
     'claw-citation-chip ' +
     'inline-flex items-center gap-1 align-middle ' +
-    'px-1.5 h-[1.25rem] max-w-[180px] mx-[2px] rounded-xl ' +
+    'px-1.5 h-5 max-w-[180px] mx-[2px] rounded-xl ' +
     'text-[10px] font-medium leading-none ' +
     'bg-muted border border-border/50 ' +
     'hover:bg-accent hover:border-border ' +
@@ -68,6 +72,7 @@ export function ThreadCitationChip({
         newTab={citationOpensInNewTab(citation)}
         className={chipClass}
         ariaLabel={tooltip}
+        {...(onSourceOpen && { onClick: onSourceOpen })}
       >
         {chipInner}
       </CitationLink>
@@ -78,7 +83,13 @@ export function ThreadCitationChip({
     );
 
   return (
-    <Tooltip content={tooltip} side='top' delayDuration={200} sideOffset={4}>
+    <Tooltip
+      content={tooltip}
+      side='top'
+      delayDuration={200}
+      sideOffset={4}
+      {...(tooltipClassName && { className: tooltipClassName })}
+    >
       {trigger}
     </Tooltip>
   );

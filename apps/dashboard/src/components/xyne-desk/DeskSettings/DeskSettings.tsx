@@ -9,10 +9,11 @@ import { AssignmentTab } from './tabs/AssignmentTab';
 import { AutomationTab } from './tabs/AutomationTab';
 import { AIFeaturesTab } from './tabs/AIFeaturesTab';
 import { MetricsTab } from './tabs/MetricsTab';
+import { TelephonyTab } from './tabs/TelephonyTab';
 import { AuditLogSection } from '../../UserGroup/AssignmentConfigScreen/AuditLogSection';
 import { AuditEntityType } from '@xyne/shared';
 import { useCanViewAnalytics } from '../../../hooks/usePermissions';
-import { Inbox, Route, Zap, Bot, X, BarChart3, History } from 'lucide-react';
+import { Inbox, Route, Zap, Bot, X, BarChart3, History, Phone } from 'lucide-react';
 
 /** Props for the DeskSettings modal component */
 export interface DeskSettingsProps {
@@ -22,7 +23,14 @@ export interface DeskSettingsProps {
   userID: string | null | undefined;
 }
 
-export type TabId = 'inbox' | 'assignment' | 'automation' | 'Agent' | 'metrics' | 'history';
+export type TabId =
+  | 'inbox'
+  | 'assignment'
+  | 'telephony'
+  | 'automation'
+  | 'Agent'
+  | 'metrics'
+  | 'history';
 
 /** Configuration for a single settings tab */
 export interface TabConfig {
@@ -40,6 +48,7 @@ export interface DeskSignature {
 export const DESK_SETTINGS_TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
   { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'assignment', label: 'Assignment & Routing', icon: Route },
+  { id: 'telephony', label: 'Telephony', icon: Phone },
   { id: 'automation', label: 'Automations', icon: Zap },
   { id: 'Agent', label: 'Agent', icon: Bot },
   { id: 'metrics', label: 'Metrics', icon: BarChart3 },
@@ -79,6 +88,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
     isEmail,
     isSocial,
     isCall,
+    isApp,
     isDirty,
     saving,
     save,
@@ -102,14 +112,18 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
   }, [isDirty, onClose]);
 
   const availableTabs = useMemo(() => {
-    const tabs = canViewHistory
+    const visible = canViewHistory
       ? DESK_SETTINGS_TABS
       : DESK_SETTINGS_TABS.filter(tab => tab.id !== 'history');
+    // Only call and app desks use a call connection.
+    const tabs = isCall || isApp ? visible : visible.filter(tab => tab.id !== 'telephony');
     if (isCall) {
-      return tabs.filter(tab => ['assignment', 'Agent', 'history'].includes(tab.id));
+      return tabs.filter(tab =>
+        ['assignment', 'telephony', 'Agent', 'metrics', 'history'].includes(tab.id),
+      );
     }
     return isEmail || isSocial ? tabs : tabs.filter(tab => tab.id !== 'automation');
-  }, [isCall, isEmail, isSocial, canViewHistory]);
+  }, [isCall, isApp, isEmail, isSocial, canViewHistory]);
 
   useEffect(() => {
     if (!availableTabs.some(tab => tab.id === activeTab)) {
@@ -130,8 +144,8 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
       title='Desk Settings'
       className={cn(
         'left-auto right-0 top-0 bottom-0 translate-x-0 translate-y-0 h-screen w-[80vw] max-w-none max-h-none rounded-l-[16px] rounded-r-none bg-transparent shadow-none',
-        'data-[state=open]:!zoom-in-100 data-[state=open]:!slide-in-from-top-[0%] data-[state=open]:!slide-in-from-right-full',
-        'data-[state=closed]:!zoom-out-100 data-[state=closed]:!slide-out-to-top-[0%] data-[state=closed]:!slide-out-to-right-full',
+        'data-[state=open]:zoom-in-100! data-[state=open]:slide-in-from-top-[0%]! data-[state=open]:slide-in-from-right-full!',
+        'data-[state=closed]:zoom-out-100! data-[state=closed]:slide-out-to-top-[0%]! data-[state=closed]:slide-out-to-right-full!',
       )}
     >
       {!channelId ? null : (
@@ -140,7 +154,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
             type='button'
             aria-label='Close desk settings'
             onClick={requestClose}
-            className='absolute right-4 top-4 z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-desk-border bg-popover text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground dark:border-border'
+            className='absolute right-4 top-4 z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-desk-border bg-popover text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground dark:border-border'
             data-track-category='DeskSettings'
             data-track-name='CloseButton'
           >
@@ -217,6 +231,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                       <InboxTab channelId={channelId} form={form} signatures={signatures} />
                     )}
                     {activeTab === 'assignment' && <AssignmentTab form={form} />}
+                    {activeTab === 'telephony' && <TelephonyTab form={form} />}
                     {activeTab === 'Agent' && (
                       <AIFeaturesTab
                         channelId={channelId}
@@ -239,7 +254,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                     type='button'
                     onClick={cancel}
                     disabled={saving}
-                    className='rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-sm hover:bg-muted/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
+                    className='rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
                     data-track-category='DeskSettings'
                     data-track-name='CancelAll'
                   >
@@ -250,7 +265,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                     onClick={() => void save(activeTab)}
                     disabled={saving || !!saveBlockedReason}
                     title={saveBlockedReason ?? undefined}
-                    className='rounded-[10px] border border-desk-accent bg-desk-accent px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
+                    className='rounded-[10px] border border-desk-accent bg-desk-accent px-3 py-1.5 text-sm font-medium text-white shadow-xs hover:opacity-90 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
                     data-track-category='DeskSettings'
                     data-track-name='SaveAll'
                     data-ph-capture-attribute-track-id='desk_settings_save'
@@ -282,7 +297,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
             <button
               type='button'
               onClick={() => setConfirmDiscardOpen(false)}
-              className='rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-sm hover:bg-muted/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-desk-accent'
+              className='rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent'
               data-track-category='DeskSettings'
               data-track-name='KeepEditing'
             >
@@ -294,7 +309,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                 setConfirmDiscardOpen(false);
                 onClose();
               }}
-              className='rounded-[10px] border border-red-500 bg-red-500 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-red-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-red-500'
+              className='rounded-[10px] border border-red-500 bg-red-500 px-3 py-1.5 text-sm font-medium text-white shadow-xs hover:bg-red-600 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-red-500'
               data-track-category='DeskSettings'
               data-track-name='DiscardChanges'
             >

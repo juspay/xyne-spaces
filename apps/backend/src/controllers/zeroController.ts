@@ -10,6 +10,7 @@ import {
 import { redisService } from '../services/redisService.js';
 import { websocketService } from '../services/websocketService.js';
 import { logger } from '@/utils/logger';
+import { mutationEncryptionContext } from '@/middleware/decryptionMiddleware';
 
 function handleZeroError(res: Response, error: unknown, rateLimitMessage: string): void {
   if (error instanceof Error && error.message === 'Rate limit exceeded') {
@@ -60,7 +61,7 @@ export const handlePush = async (req: Request, res: Response): Promise<void> => 
         body: JSON.stringify(req.body),
       });
 
-    const result = await handleMutate(webRequest);
+    const result = await handleMutate(webRequest, mutationEncryptionContext(req));
 
     res.json(result);
   } catch (error) {
@@ -184,7 +185,7 @@ export const handlePushFallback = async (req: Request, res: Response): Promise<v
       body: JSON.stringify(req.body),
     });
 
-    const result = await handleMutateFallback(webRequest);
+    const result = await handleMutateFallback(webRequest, mutationEncryptionContext(req));
 
     res.json(result);
   } catch (error) {

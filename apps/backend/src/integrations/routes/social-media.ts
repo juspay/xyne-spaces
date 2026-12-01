@@ -2,7 +2,6 @@ import express, { type Request, type Response } from 'express';
 import { authMiddleware } from '@/middleware/auth';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { config as appConfig } from '@/config/env';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { InteractionReplyValidationError } from '../core/baseInteractionReplySender';
 import { ExternalSourcePlatform } from '../core/types';
@@ -17,6 +16,7 @@ import googlePlayRoutes from './social-media/google-play';
 import appStoreRoutes from './social-media/app-store';
 import instagramRoutes from './social-media/instagram';
 import facebookRoutes from './social-media/facebook';
+import xRoutes, { teardownXSource } from './social-media/x';
 
 const TAG = '[SocialMediaRoutes]';
 const router = express.Router();
@@ -42,6 +42,7 @@ router.use(googlePlayRoutes);
 router.use(appStoreRoutes);
 router.use(instagramRoutes);
 router.use(facebookRoutes);
+router.use(xRoutes);
 
 router.post(
   '/:conversationId/reply',
@@ -128,35 +129,22 @@ router.post(
         return;
       }
 
-      if (appConfig.enableEmailFetchWorker) {
-        if (!emailFetchQueue.isReady) await emailFetchQueue.initialize();
-        const job = await emailFetchQueue.getQueue().add('social-media-refetch', {
-          sourceIds: sources.map((source) => source.id),
-          channelId: req.params.channelId,
-          requesterUserId: req.user!.id,
-          workspaceId,
-          ...(backfill && {
-            startDate: backfill.startDate.toISOString(),
-            endDate: backfill.endDate.toISOString(),
-          }),
-        });
-        res.status(202).json({
-          success: true,
-          queued: true,
-          jobId: String(job.id),
-        });
-        return;
-      }
-
-      let synced = 0;
-      for (const source of sources) {
-        const result = await socialMediaService.syncSource(source.id, {
-          ignoreSyncCursor: true,
-          ...(backfill && { backfill }),
-        });
-        synced += result.synced;
-      }
-      res.json({ synced, sourceCount: sources.length });
+      if (!emailFetchQueue.isReady) await emailFetchQueue.initialize();
+      const job = await emailFetchQueue.getQueue().add('social-media-refetch', {
+        sourceIds: sources.map((source) => source.id),
+        channelId: req.params.channelId,
+        requesterUserId: req.user!.id,
+        workspaceId,
+        ...(backfill && {
+          startDate: backfill.startDate.toISOString(),
+          endDate: backfill.endDate.toISOString(),
+        }),
+      });
+      res.status(202).json({
+        success: true,
+        queued: true,
+        jobId: String(job.id),
+      });
     } catch (error) {
       const googlePlayError = toGooglePlayErrorResponse(error);
       if (googlePlayError) {
@@ -202,6 +190,19 @@ router.post(
         },
         data: { credentials: '' },
       });
+
+      // X: stop event delivery (X bills per delivered event) and revoke tokens; keep app keys.
+      const xSources = await db.externalSource.findMany({
+        where: { channelId: req.params.channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
+        select: { id: true },
+      });
+      for (const source of xSources) {
+        try {
+          await teardownXSource(source.id);
+        } catch (error) {
+          logger.warn(`${TAG} X teardown failed during desk disconnect`, { sourceId: source.id, error: String(error) });
+        }
+      }
 
       res.json({ message: 'Social media desk disconnected', sourceCount: result.count });
     } catch (error) {

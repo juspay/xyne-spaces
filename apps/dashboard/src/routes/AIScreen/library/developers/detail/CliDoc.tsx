@@ -1,5 +1,5 @@
 import { type ReactElement } from 'react';
-import { CLI_VERSION, cliDownloadUrl, spacesBaseUrl } from '../developerTools';
+import { CLI_NPM_PACKAGE, CLI_NPM_MAJOR, spacesBaseUrl } from '../developerTools';
 import {
   Callout,
   CodeBlock,
@@ -28,13 +28,22 @@ const COMMANDS: { group: string; rows: { name: string; description: string }[] }
       },
       { name: 'spaces app unpublish', description: 'Make a published app private again.' },
       {
+        name: 'spaces app archive [<appId>]',
+        description:
+          'Hide an app everywhere without deleting it. Its versions and published state are kept.',
+      },
+      {
+        name: 'spaces app unarchive [<appId>]',
+        description: 'Bring an archived app back exactly as it was.',
+      },
+      {
         name: 'spaces app versions',
         description: "List an app's versions, with head and published marked.",
       },
       { name: 'spaces app restore <v>', description: 'Move head back to a version. Reversible.' },
       {
-        name: 'spaces app list [--workspace]',
-        description: "Your apps, or the workspace's published ones.",
+        name: 'spaces app list [--workspace | --archived]',
+        description: "Your apps, the workspace's published ones, or your archived ones.",
       },
       { name: 'spaces app pull <appId>', description: "Download an app's files into a folder." },
     ],
@@ -43,8 +52,13 @@ const COMMANDS: { group: string; rows: { name: string; description: string }[] }
     group: 'Auth and config',
     rows: [
       {
+        name: 'spaces app dev-setup [--yes]',
+        description:
+          'Move an app made before CLI 1.0.3 to SDK 0.3 and local dev with its own Spaces session.',
+      },
+      {
         name: 'spaces token',
-        description: 'Write a Spaces token into .env from your signed-in browser.',
+        description: 'For apps not yet moved by dev-setup: write your browser session into .env.',
       },
       {
         name: 'spaces config set url <host>',
@@ -61,20 +75,29 @@ const SURFACES: { name: string; description: string }[] = [
   { name: 'channel', description: "A tab in a channel's navbar. The app is told which channel." },
   { name: 'library', description: "Agent Hub → Apps → the app's own page. Full screen." },
   { name: 'chat', description: 'An artifact shown inside a conversation.' },
+  {
+    name: 'overlay',
+    description:
+      'Drawn over the whole window, on top of any theme. Clicks pass through. Overlay apps only: spaces app init --surface overlay.',
+  },
+  {
+    name: 'widget',
+    description:
+      'A small floating card the viewer can move. Widget apps only: spaces app init --surface widget.',
+  },
 ];
 
 export function CliDoc(): ReactElement {
   const baseUrl = spacesBaseUrl();
-  const downloadUrl = cliDownloadUrl();
 
   return (
     <>
       <StatRow
         stats={[
           { value: '1', label: 'command to scaffold an app' },
-          { value: '5', label: 'places an app can live' },
+          { value: '7', label: 'places an app can live' },
           { value: '0', label: 'lines of sign-in code' },
-          { value: `v${CLI_VERSION}`, label: 'current version' },
+          { value: `v${CLI_NPM_MAJOR}`, label: 'latest release on npm' },
         ]}
       />
 
@@ -100,8 +123,8 @@ export function CliDoc(): ReactElement {
             },
             {
               title: 'The SDK already wired in',
-              body: 'Read and write Spaces data as the viewer, with per-app storage alongside.',
-              example: 'const { spaces, storage } = await xyne();',
+              body: 'Read and write Spaces data as the viewer.',
+              example: 'const { spaces } = await xyne();',
             },
             {
               title: 'One build, every surface',
@@ -119,18 +142,22 @@ export function CliDoc(): ReactElement {
 
       <DocSection eyebrow='Get started' title='Install and ship your first app'>
         <Callout>
-          macOS only for now, with Node 22 or later. Sign in to Spaces in Chrome, Brave, Edge or Arc
-          first: the CLI reads that browser session, so there is no separate login.
+          macOS only for now, with Node 22 or later. Sign in to Spaces in Chrome, Brave, Edge, Arc
+          or Firefox first: the CLI&apos;s app commands use that browser session, so there is no
+          separate login. Local development signs in on its own: the first time the dev server talks
+          to Spaces, it prints a sign-in link.
         </Callout>
         <div className='flex flex-col'>
-          <Step n={1} title='Install'>
-            <Text>npm installs it straight from this Spaces:</Text>
+          <Step n={1} title='Install from npm'>
             <CodeBlock
-              code={`npm install -g ${downloadUrl}\nspaces help`}
+              code={`npm install -g ${CLI_NPM_PACKAGE}\nspaces help`}
               trackName='Spaces CLI: copy install'
             />
           </Step>
           <Step n={2} title='Point it at this Spaces'>
+            <Text>
+              The CLI has no built-in host, so tell it once. Your Spaces address is filled in below.
+            </Text>
             <CodeBlock
               code={`spaces config set url ${baseUrl}`}
               trackName='Spaces CLI: copy config url'
@@ -140,8 +167,7 @@ export function CliDoc(): ReactElement {
             <CodeBlock
               code={`spaces app init my-app   # scaffold the template and install
 cd my-app
-spaces token             # fill .env from your browser session
-npm run dev              # develop locally; the badge switches surfaces
+npm run dev              # develop locally; prints a sign-in link the first time
 spaces app publish       # ship it to your workspace`}
               trackName='Spaces CLI: copy quick start'
             />
@@ -151,6 +177,14 @@ spaces app publish       # ship it to your workspace`}
             </Text>
           </Step>
         </div>
+        <Callout>
+          Rather not install anything? Run it straight from npm. This also sets this Spaces as the
+          host, so later commands need no setup:
+        </Callout>
+        <CodeBlock
+          code={`npx -y ${CLI_NPM_PACKAGE}@${CLI_NPM_MAJOR} app init my-app --url ${baseUrl}`}
+          trackName='Spaces CLI: copy npx init'
+        />
       </DocSection>
 
       <DocSection
@@ -179,8 +213,8 @@ spaces app publish       # ship it to your workspace`}
           </Step>
           <Step n={2} title='Rename it'>
             <Text>
-              Change <InlineCode>title</InlineCode> and push again. The app keeps its id, versions
-              and storage, and takes the new name.
+              Change <InlineCode>title</InlineCode> and push again. The app keeps its id and
+              versions, and takes the new name.
             </Text>
             <CodeBlock code='spaces app publish' trackName='Spaces CLI: copy rename publish' />
             <Text>
@@ -214,7 +248,8 @@ spaces app publish       # ship it to your workspace`}
         intro={
           <>
             The app reads its surface from <InlineCode>useXyneContext()</InlineCode> and can lay
-            itself out for each.
+            itself out for each. <InlineCode>surfaces</InlineCode> in xyne.json decides where it may
+            open; every app also opens in the Agent Hub.
           </>
         }
       >

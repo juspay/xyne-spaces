@@ -4,9 +4,13 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { config } from '@/config/env';
+import { callEncryptionService } from '@/services/callEncryptionService';
+import { getEncryptionProvider } from '@/services/encryption';
+import { openEgressObject, openRecordingGrant, parseClientKey } from '@/services/recordingSegmentCrypto';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { getStorageService } from '@/services/storage';
+import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { stitchHlsToMp4 } from '@/utils/ffmpeg';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
@@ -142,10 +146,15 @@ class CallRecordingService {
         output: this.buildUploadOutput(),
       });
 
+      // An end-to-end encrypted call is recorded through our template page, which joins with
+      // the call key (it fetches it with egress's recorder token), so egress records decrypted
+      // media. The controller refuses encrypted calls when no template is configured.
+      const customBaseUrl = callEncryptionService.isCallEncrypted(call) ? config.callRecording.templateUrl : undefined;
       let info: EgressInfo;
       if (recordingType === RecordingType.AUDIO_ONLY) {
         info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
           audioOnly: true,
+          ...(customBaseUrl ? { customBaseUrl } : {}),
         });
       } else {
         // AUDIO_SCREEN: speaker-dark keeps the active screen-share large.
@@ -154,6 +163,7 @@ class CallRecordingService {
         info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
           layout,
           audioOnly: false,
+          ...(customBaseUrl ? { customBaseUrl } : {}),
         });
       }
 
@@ -321,12 +331,22 @@ class CallRecordingService {
     const workDir = await fs.mkdtemp(path.join(os.tmpdir(), `rec-${recordingId}-`));
     try {
       await this.downloadSegments(recording.segmentPrefix, workDir);
+      if (config.callRecording.segmentEncryption && callEncryptionService.isCallEncrypted(call)) {
+        await this.decryptEgressSegments(call, recording, workDir);
+      }
       const localOut = path.join(workDir, 'out.mp4');
       await stitchHlsToMp4(path.join(workDir, path.basename(paths.playlistPath)), localOut);
 
       const mimetype = recordingMimetype(recording.recordingType);
       const buffer = await fs.readFile(localOut);
-      await this.storageService.uploadFileV2(buffer, { path: paths.mp4Path, contentType: mimetype });
+      // As the workspace (bypassAcl): stored under its storage key when storage encryption is on.
+      await uploadStitchedRecording({
+        startedBy: recording.startedBy,
+        workspaceId: call.workspaceId,
+        path: paths.mp4Path,
+        buffer,
+        contentType: mimetype,
+      });
       if (!(await this.waitForFileExists(paths.mp4Path))) {
         throw new Error(`stitched MP4 not found at ${paths.mp4Path}`);
       }
@@ -377,6 +397,37 @@ class CallRecordingService {
       const buffer = await this.storageService.getFileBuffer(f.name);
       await fs.writeFile(path.join(destDir, path.basename(f.name)), buffer);
     }));
+  }
+
+  /**
+   * An encrypted call's segments come from the Xyne egress fork sealed with the recording's
+   * storage key. The stitch worker is the recording's `stitch` client: the encryption service
+   * grants it the same key, which only its own pinned key opens. Every object is decrypted in
+   * place in this worker's private temp dir; anything that does not open fails the stitch.
+   */
+  private async decryptEgressSegments(call: Call, recording: CallRecording, workDir: string): Promise<void> {
+    const { stitchClientKey, proxyServerKeys } = config.callRecording;
+    if (!stitchClientKey || !proxyServerKeys) {
+      throw new Error('CALL_RECORDING_STITCH_CLIENT_KEY and CALL_RECORDING_PROXY_SERVER_KEYS are required to stitch encrypted segments');
+    }
+    const sealed = await getEncryptionProvider().sealRecordingStorageKey({
+      workspaceId: call.workspaceId,
+      recordingId: recording.id,
+      proxyClient: { role: 'stitch', version: parseClientKey(stitchClientKey).version },
+    });
+    const key = openRecordingGrant({
+      clientKey: stitchClientKey,
+      serverKeys: proxyServerKeys,
+      keyVersion: sealed.keyVersion,
+      recordingId: recording.id,
+      grant: sealed.grant,
+    });
+    const names = await fs.readdir(workDir);
+    for (const name of names) {
+      const file = path.join(workDir, name);
+      await fs.writeFile(file, openEgressObject(key, recording.id, name, await fs.readFile(file)), { mode: 0o600 });
+    }
+    logger.info(`[CallRecording] decrypted ${names.length} egress objects for recording ${recording.id}`);
   }
 
   /** Remove all HLS segments + playlist once the MP4 is safely stored. */

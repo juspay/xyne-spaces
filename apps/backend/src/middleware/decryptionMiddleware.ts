@@ -2,15 +2,18 @@ import { Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { logger } from '@/utils/logger';
-import { getEncryptionProvider } from '@/services/encryption';
+import { getEncryptionProvider, isDekPassthrough } from '@/services/encryption';
+import type { TransitCaller } from '@/services/encryption/types';
+import type { MutationEncryptionContext } from '@/zero/encryptedMutation';
+import { sdkMutatorNameFor } from '@/api/sdk/operations';
 
-function sanitizeForLog(value: unknown): string {
+export function sanitizeForLog(value: unknown): string {
   return String(value ?? '').replace(/[\r\n]+/g, '');
 }
 
 function hasEncryptedFields(obj: unknown): boolean {
   if (typeof obj === 'string') {
-    return obj.startsWith('ENC:v1|sess|');
+    return obj.startsWith('ENC:v1|tk-');
   }
 
   if (Array.isArray(obj)) {
@@ -30,8 +33,8 @@ function hasEncryptedFields(obj: unknown): boolean {
 }
 
 /**
- * Decrypt `ENC:v1|sess|…` fields with the caller's session key. The key is scoped to the
- * auth session (JWT `sid`), so this runs after authentication: the auth middlewares call
+ * Decrypt `ENC:v1|tk-<version>|…` fields with the keys derived for the transit public key
+ * the caller's session registered. Runs after authentication: the auth middlewares call
  * it in place of `next()` once `req.user` is set, rather than it being mounted globally.
  */
 export async function decryptRequestBodyMiddleware(
@@ -39,6 +42,27 @@ export async function decryptRequestBodyMiddleware(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
+  await decryptRequestBody(req, next);
+}
+
+/**
+ * Requests whose mutations this middleware leaves alone: Zero pushes, and SDK v3 `/mutate` calls
+ * whose op runs a Zero mutator (`runCatalogMutation`). Each of their mutations goes through
+ * zero/encryptedMutation.ts prepareEncryptedMutations: a mutator with a manifest rule is
+ * transformed by the encryption service before it runs, and one without a rule takes plaintext
+ * args (transit ciphertext in them is refused).
+ */
+const ZERO_PUSH_PATHS = new Set(['/api/zero/push', '/api/zero/push-fallback']);
+
+function isZeroPush(req: Request): boolean {
+  return ZERO_PUSH_PATHS.has((req.originalUrl ?? '').split('?')[0]);
+}
+
+function runsCatalogMutation(req: Request): boolean {
+  return isZeroPush(req) || sdkMutatorNameFor(req) !== undefined;
+}
+
+export async function decryptRequestBody(req: Request, next: NextFunction): Promise<void> {
   try {
     const method = req.method?.toUpperCase();
 
@@ -46,25 +70,24 @@ export async function decryptRequestBodyMiddleware(
       return next();
     }
 
-    if (!hasEncryptedFields(req.body)) {
+    if (runsCatalogMutation(req) || !hasEncryptedFields(req.body)) {
       return next();
     }
 
-    const sessionId = req.user?.sid;
+    const caller = transitCaller(req);
 
-    if (!sessionId) {
-      logger.warn('[decryptionMiddleware] encrypted fields present but session ID missing', {
+    if (!hasTransitCaller(caller)) {
+      logger.warn('[decryptionMiddleware] encrypted fields present but client transit key missing', {
         method: sanitizeForLog(method),
         path: sanitizeForLog(req.path),
-        hasSessionId: Boolean(sessionId),
       });
       getCryptoOperations().add(1, {
         operation: 'decrypt_request_body',
         status: 'error',
-        reason: !sessionId ? 'missing_session' : 'missing_user',
+        reason: 'missing_client_key',
         path: req.path,
       });
-      return next(new AppError('Encrypted request body requires an active session', 400));
+      return next(new AppError('Encrypted request body requires the client transit key', 400));
     }
 
     logger.info('[decryptionMiddleware] encrypted fields detected in request body', {
@@ -72,7 +95,7 @@ export async function decryptRequestBodyMiddleware(
       path: sanitizeForLog(req.path),
     });
 
-    req.body = await getEncryptionProvider().decryptRequest(req.body, sessionId);
+    req.body = await getEncryptionProvider().decryptRequest(req.body, caller);
 
     logger.info('[decryptionMiddleware] request body decrypted successfully', {
       method: sanitizeForLog(method),
@@ -96,8 +119,38 @@ export async function decryptRequestBodyMiddleware(
 }
 
 /**
- * Encrypt JSON responses for the caller's session key. Mounted globally: `res.json` runs
- * after the route's auth middleware, so `req.user.sid` is already resolved by then.
+ * Whom the request's transit operations are for: the encryption service reads the `sid` of the
+ * forwarded access token and uses the transit key registered for that session.
+ */
+export function transitCaller(req: Request): TransitCaller {
+  // Proxy traffic names only the proxy: never a session token.
+  if (req.proxyClient) {
+    return { proxyClient: req.proxyClient };
+  }
+  return req.authToken ? { authToken: req.authToken } : {};
+}
+
+/**
+ * Whom a request's client-encrypted mutations are for (transitCaller: the access token, whose
+ * session's registered transit key the encryption service uses). Shared by Zero pushes and
+ * the SDK's /mutate.
+ */
+export function mutationEncryptionContext(req: Request): MutationEncryptionContext {
+  return transitCaller(req);
+}
+
+/** Whether the request names a transit key at all (the proxy or an access token). */
+export function hasTransitCaller(caller: TransitCaller): boolean {
+  return Boolean(caller.proxyClient || caller.authToken);
+}
+
+/**
+ * Encrypt JSON responses for the caller's transit public key. Mounted globally: `res.json`
+ * runs after the route's auth middleware, so `req.user` is already resolved. The encryption
+ * service decides whether the body has fields to encrypt; when it has and the caller
+ * presented no key, the response is `400 TRANSIT_KEY_REQUIRED` rather than plaintext.
+ * Routes mounted with encryptedRoute re-encrypt their own response from the DEK; under DEK
+ * passthrough this passes that body through.
  */
 export function encryptResponseBodyMiddleware(
   req: Request,
@@ -107,14 +160,22 @@ export function encryptResponseBodyMiddleware(
   const originalJson = res.json.bind(res);
 
   res.json = ((body?: unknown): Response => {
-    const sessionId = req.user?.sid;
-    if (!sessionId || !body || typeof body !== 'object') {
+    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough()) {
       return originalJson(body);
     }
 
-    void getEncryptionProvider().encryptResponse(body, sessionId)
-      .then((encryptedBody) => originalJson(encryptedBody))
+    void getEncryptionProvider()
+      .encryptResponse(body, transitCaller(req))
+      .then((result) => originalJson(result.body))
       .catch((error) => {
+        // The service's own verdict (no client key for a body that needs encrypting) goes
+        // to the client as sent, with its code.
+        const { status, body: verdict } = error as { status?: unknown; body?: unknown };
+        if (status === 400 && typeof (verdict as { code?: unknown } | undefined)?.code === 'string' && !res.headersSent) {
+          res.status(400);
+          originalJson(verdict);
+          return;
+        }
         logger.error('[decryptionMiddleware] failed to encrypt response body', {
           method: sanitizeForLog(req.method),
           path: sanitizeForLog(req.path),

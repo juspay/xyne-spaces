@@ -1,25 +1,24 @@
 {
   "appId": "com.xyne.spaces.sandbox",
   "extraMetadata": {
-    "APP_ENV": "sandbox"
+    "APP_ENV": "sandbox",
+    "XYNE_BACKEND_URL": "https://app.sandbox.spaces.xyne.ai",
+    "XYNE_FRONTEND_URL": "https://app.sandbox.spaces.xyne.ai",
+    "XYNE_CLAW_AUTH_URL": "https://app.sandbox.spaces.xyne.ai",
+    "XYNE_MTLS_BACKEND_URL": "https://auth.sandbox.spaces.xyne.ai",
+    "XYNE_MTLS_FRONTEND_URL": "https://auth.sandbox.spaces.xyne.ai"
   },
   "electronFuses": {
     "runAsNode": false,
     "enableNodeOptionsEnvironmentVariable": false,
     "enableNodeCliInspectArguments": false,
     "onlyLoadAppFromAsar": true,
-    "enableEmbeddedAsarIntegrityValidation": true
+    "enableEmbeddedAsarIntegrityValidation": true,
+    "resetAdHocDarwinSignature": true
   },
   "productName": "Xyne Spaces Sandbox",
   "directories": {
     "output": "release/sandbox"
-  },
-  "electronFuses": {
-    "runAsNode": false,
-    "enableNodeOptionsEnvironmentVariable": false,
-    "enableNodeCliInspectArguments": false,
-    "onlyLoadAppFromAsar": true,
-    "enableEmbeddedAsarIntegrityValidation": true
   },
   "protocols": [
     {
@@ -37,9 +36,13 @@
     "native/mic-monitor/mic-monitor"
   ],
   "asarUnpack": [
-    "native/mic-monitor/mic-monitor"
+    "native/mic-monitor/mic-monitor",
+    "native/transit-key/transit-key",
+    "native/transit-key/transit-key.exe"
   ],
+  "beforePack": "scripts/before-pack.js",
   "mac": {
+    "files": ["native/transit-key/transit-key"],
     "icon": "assets/images/xyne.png",
     "category": "public.app-category.productivity",
     "hardenedRuntime": true,
@@ -60,6 +63,7 @@
     }
   },
   "win": {
+    "files": ["native/transit-key/transit-key.exe"],
     "icon": "assets/images/xyne.png",
     "signExecutable": false
   },

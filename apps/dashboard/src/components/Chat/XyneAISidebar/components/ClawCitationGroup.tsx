@@ -43,12 +43,18 @@ export function ClawCitationGroup({
   refs,
   toolInvocations,
   onOpenToolDebug,
+  popoverClassName,
+  onSourceOpen,
 }: {
   refs: ClawCiteGroupRef[];
   toolInvocations: ToolInvocation[] | undefined;
   /** Generic auto-citations carry no link — clicking opens the source tool call
    *  in the debug panel instead. Absent for normal (linkable) citations. */
   onOpenToolDebug?: ((toolCallId: string) => void) | undefined;
+  /** Extra classes for the source list, e.g. a z-index above a modal the chip sits in. */
+  popoverClassName?: string;
+  /** Called when a source link is clicked, e.g. to close the modal the chip sits in. */
+  onSourceOpen?: () => void;
 }): ReactElement | null {
   // On the /ai page each KB PDF source opens in the docs panel instead of
   // navigating. `citationDocs` is null off /ai → falls back to CitationLink.
@@ -77,7 +83,7 @@ export function ClawCitationGroup({
     const it = items[0]!;
     const chipClass =
       'claw-citation-chip inline-flex items-center gap-1 align-middle ' +
-      'px-1.5 h-[1.25rem] max-w-[180px] mx-[2px] rounded ' +
+      'px-1.5 h-5 max-w-[180px] mx-[2px] rounded ' +
       'text-[10px] font-medium leading-none ' +
       'bg-muted/60 border border-border/50 hover:bg-accent hover:border-border transition-colors';
     const inner = (
@@ -108,7 +114,13 @@ export function ClawCitationGroup({
       );
     }
     return it.url ? (
-      <CitationLink url={it.url} newTab={it.newTab} className={chipClass} ariaLabel={it.label}>
+      <CitationLink
+        url={it.url}
+        newTab={it.newTab}
+        className={chipClass}
+        ariaLabel={it.label}
+        {...(onSourceOpen && { onClick: onSourceOpen })}
+      >
         {inner}
       </CitationLink>
     ) : onOpenToolDebug ? (
@@ -136,7 +148,7 @@ export function ClawCitationGroup({
       aria-label={`${items.length} sources`}
       className={
         'claw-citation-chip inline-flex items-center align-middle gap-0.5 ' +
-        'h-[1.25rem] pl-1 pr-1.5 mx-[2px] rounded-full cursor-pointer ' +
+        'h-5 pl-1 pr-1.5 mx-[2px] rounded-full cursor-pointer ' +
         'bg-muted/60 border border-border/50 hover:bg-accent hover:border-border transition-colors'
       }
     >
@@ -182,7 +194,7 @@ export function ClawCitationGroup({
       side='top'
       align='start'
       sideOffset={4}
-      className='p-1 max-w-[300px]'
+      className={popoverClassName ? `p-1 max-w-[300px] ${popoverClassName}` : 'p-1 max-w-[300px]'}
     >
       <div className='flex flex-col gap-0.5 max-h-[260px] overflow-y-auto'>
         {items.map((it, i) => {
@@ -224,7 +236,13 @@ export function ClawCitationGroup({
             );
           }
           return it.url ? (
-            <CitationLink key={i} url={it.url} newTab={it.newTab} className={rowClass}>
+            <CitationLink
+              key={i}
+              url={it.url}
+              newTab={it.newTab}
+              className={rowClass}
+              {...(onSourceOpen && { onClick: onSourceOpen })}
+            >
               {inner}
             </CitationLink>
           ) : onOpenToolDebug ? (

@@ -261,7 +261,7 @@ and routes requests to bundle lanes by rule.
 **Ports.** Container `http` 8080; Service `http` 80 and `http-app` 8080.
 
 **Health.** Readiness `GET /_edge/ready` (503 until the rules are loaded and the default bundle
-exists), liveness `GET /_edge/healthz`. `GET /_edge/status` reports the loaded rule set.
+exists), liveness `GET /_edge/healthz`.
 
 **Secrets.** None by default. Secret-valued storage options go through `secretEnv`:
 `STORAGE_AUTH_HEADER`, `AZURE_STORAGE_SAS_TOKEN`, `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.
@@ -437,7 +437,8 @@ an `s3://` URL.
 **Talks to.** The backend calls it at `Y_SWEET_URL=http://xyne-ysweet:8080` and mints client
 tokens for it (`POST /api/ysweet/auth`, rewriting the token URLs to `https://<dashboard
 host>/ysweet/...`); the browser then connects to it through that prefix. The backend's
-`/api/ysweet/validate` route exists for it, gated by `Y_SWEET_SERVER_TOKEN`.
+`/internal/ysweet/validate` and `/internal/ysweet/storage-key` routes exist for it, gated by
+`Y_SWEET_SERVER_TOKEN`.
 
 **Networking defaults.** Ingress host `collab.spaces.example.com`, path `/`; Istio VirtualService
 `timeout: 0s`.
