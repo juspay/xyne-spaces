@@ -19,7 +19,13 @@ const X_ERROR_MESSAGES: Record<string, string> = {
   x_account_mismatch:
     'You signed in to a different X account than the one being reconnected. Sign in to that account on x.com and try again.',
   x_account_already_connected: 'This X account is already connected to a desk.',
-  x_keys_required: 'Enter the X app keys for this account.',
+  x_keys_required: 'Add the X app keys for this desk first.',
+  x_different_app:
+    'These keys belong to a different X app. Disconnect all accounts on this desk first, then update the keys and reconnect them.',
+  x_keys_mismatch:
+    'The API Key and the OAuth 2.0 Client ID are not from the same X app. Copy all four keys from one app in the X Developer Console.',
+  x_keys_unverified:
+    'The Client Secret could not be checked because no connected account has a working X login. Disconnect all accounts on this desk, update the keys, then reconnect them.',
   x_unreachable:
     'The server cannot reach X (api.x.com). Ask your admin to allow outbound access to api.x.com, then try again.',
   x_connection_failed: 'Failed to connect X. Please try again.',
