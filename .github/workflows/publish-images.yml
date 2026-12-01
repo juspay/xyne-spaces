@@ -118,8 +118,9 @@ jobs:
         id: meta
         env:
           OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ matrix.image }}
         run: |
-          echo "image=ghcr.io/$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')/${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short=10 HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -152,12 +153,17 @@ jobs:
 
       - name: Summary
         if: always()
+        env:
+          NAME: ${{ matrix.name }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
         run: |
           {
-            echo "### ${{ matrix.name }}"
+            echo "### ${NAME}"
             echo ""
-            echo "- \`${{ steps.meta.outputs.image }}:${{ needs.prepare.outputs.version }}\`"
-            echo "- \`${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}\`"
+            echo "- \`${IMAGE}:${VERSION}\`"
+            echo "- \`${IMAGE}:sha-${SHORT_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   sync-charts:

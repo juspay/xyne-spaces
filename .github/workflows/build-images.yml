@@ -102,11 +102,13 @@ jobs:
 
       - name: Summary
         if: always()
+        env:
+          IMAGE_NAME: ${{ matrix.name }}
         run: |
           {
-            echo "### Build ${{ matrix.name }} image"
+            echo "### Build ${IMAGE_NAME} image"
             echo ""
-            echo "- **Dockerfile:** \`apps/${{ matrix.name }}/Dockerfile\`"
+            echo "- **Dockerfile:** \`apps/${IMAGE_NAME}/Dockerfile\`"
             echo "- **Platform:** linux/amd64"
             echo "- **Pushed:** no (build-only)"
           } >> "$GITHUB_STEP_SUMMARY"

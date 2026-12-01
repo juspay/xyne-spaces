@@ -87,7 +87,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           owner_lc="$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')"
           missing=0
           for image in $(jq -r '.[].image' ci/images.json); do
@@ -127,7 +127,9 @@ jobs:
           version: v3.16.2
 
       - name: Stamp chart versions
-        run: bash ci/scripts/bump-chart.sh "${{ steps.version.outputs.version }}" origin/main
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash ci/scripts/bump-chart.sh "${VERSION}" origin/main
 
       - name: Vendor chart dependencies
         run: |
@@ -170,7 +172,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           owner_lc="$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')"
-          echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           mkdir -p dist
           for chart in helm-charts/charts/*/; do
             helm package "${chart}" -d dist
@@ -180,11 +182,14 @@ jobs:
           done
 
       - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           {
-            echo "### Charts synced to ${{ steps.version.outputs.version }}"
+            echo "### Charts synced to ${VERSION}"
             echo ""
             echo "- Branch: \`${DEPLOYMENTS_BRANCH}\`"
-            echo "- Tag: \`${{ steps.version.outputs.tag }}\`"
-            echo "- OCI: \`oci://ghcr.io/${{ github.repository_owner }}/charts/<chart>\`"
+            echo "- Tag: \`${TAG}\`"
+            echo "- OCI: \`oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/<chart>\`"
           } >> "$GITHUB_STEP_SUMMARY"

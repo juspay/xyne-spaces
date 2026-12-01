@@ -80,9 +80,11 @@ jobs:
 
       - name: Configure pnpm for Artifact Registry npm mirror
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
+        env:
+          NPM_MIRROR_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
         run: |
           pnpm config set registry "https://asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/"
-          echo "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken=${{ steps.gcp-auth.outputs.access_token }}" >> .npmrc
+          echo "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken=${NPM_MIRROR_TOKEN}" >> .npmrc
 
       # TEST: higher network concurrency against our own mirror (same
       # region, low-latency, under our control) — default 16 is tuned for
@@ -163,9 +165,11 @@ jobs:
 
       - name: Configure pnpm for Artifact Registry npm mirror
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
+        env:
+          NPM_MIRROR_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
         run: |
           pnpm config set registry "https://asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/"
-          echo "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken=${{ steps.gcp-auth.outputs.access_token }}" >> .npmrc
+          echo "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken=${NPM_MIRROR_TOKEN}" >> .npmrc
 
       # TEST: higher network concurrency against our own mirror — see the same
       # comment on the backend job above.
@@ -368,9 +372,11 @@ jobs:
 
       - name: Configure pnpm for Artifact Registry npm mirror
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
+        env:
+          NPM_MIRROR_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
         run: |
           pnpm config set registry "https://asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/"
-          echo "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken=${{ steps.gcp-auth.outputs.access_token }}" >> .npmrc
+          echo "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken=${NPM_MIRROR_TOKEN}" >> .npmrc
 
       - name: Install dependencies
         if: steps.affected.outputs.run == 'true'
@@ -428,9 +434,11 @@ jobs:
       # User-level config: apps/mobile is its own workspace and ignores the root .npmrc.
       - name: Configure pnpm for Artifact Registry npm mirror
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
+        env:
+          NPM_MIRROR_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
         run: |
           pnpm config set registry "https://asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/"
-          pnpm config set "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken" "${{ steps.gcp-auth.outputs.access_token }}"
+          pnpm config set "//asia-south1-npm.pkg.dev/xyne-infra-external/npm-mirror/:_authToken" "${NPM_MIRROR_TOKEN}"
 
       - name: Install + build @xyne/shared
         if: steps.affected.outputs.run == 'true'
