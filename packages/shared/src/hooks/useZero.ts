@@ -13,13 +13,14 @@ import type { Logger, MetricsRecorder } from '../logger/index.js';
 import { noopLogger, noopMetrics } from '../logger/index.js';
 import { Event } from '../logger/events.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
-import { encryptField, decryptField, fromDecryptedPlaintext, isEncryptedField } from '../crypto/field-decrypt.js';
+import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { decryptFieldValue, encryptFieldValue } from '../crypto/field-codec.js';
 import {
   CLIENT_MANIFEST_STALE_CODE,
   getClientManifest,
   refetchClientManifest,
 } from '../crypto/client-manifest.js';
-import { clientEncryptsField, findMutatorRule } from '../crypto/manifest-encrypt.js';
+import { encryptBodyWithRule, findMutatorRule } from '../crypto/manifest-encrypt.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { validateQueryWhereClause } from '../zero/query-validation.js';
 import { wasInterrupted } from './metricValidity.js';
@@ -53,7 +54,7 @@ async function decryptQueryResult(
   if (typeof result === 'string' && isEncryptedField(result)) {
     const startTime = performance.now();
     try {
-      const decrypted = await decryptField(result, keyring);
+      const decrypted = await decryptFieldValue(result, keyring);
       const duration = performance.now() - startTime;
       metrics.recordLatency('crypto.decrypt.field', duration, {
         query: queryName,
@@ -63,7 +64,7 @@ async function decryptQueryResult(
         query: queryName,
         status: 'success',
       });
-      return fromDecryptedPlaintext(decrypted);
+      return decrypted;
     } catch {
       metrics.incrementCounter('crypto.decrypt.operations', {
         query: queryName,
@@ -202,12 +203,10 @@ export function useZero(): Zero {
               const record = (plainArgs ?? {}) as Record<string, ReadonlyJSONValue>;
               let args: Record<string, ReadonlyJSONValue> = record;
               if (manifest && rule) {
-                args = { ...record };
-                for (const [field, value] of Object.entries(record)) {
-                  if (clientEncryptsField(rule, field) && typeof value === 'string' && value.length > 0) {
-                    args[field] = await encryptField(value, keyring);
-                  }
-                }
+                const encrypted = await encryptBodyWithRule(record, rule, (field, name) =>
+                  encryptFieldValue(field, keyring, name),
+                );
+                args = encrypted.body as Record<string, ReadonlyJSONValue>;
               }
               return target.mutate({
                 ...mutationRequest,

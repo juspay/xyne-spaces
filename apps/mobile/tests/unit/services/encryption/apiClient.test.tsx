@@ -35,7 +35,7 @@ jest.mock('@/src/services/encryption/activeKeyring', () => ({
 jest.mock('@xyne/shared', () => ({
   CLIENT_MANIFEST_STALE_CODE: 'ENC_MANIFEST_STALE',
   decryptTransitFields: async (data: Record<string, unknown>) => ({ ...data, decrypted: true }),
-  encryptField: async (value: string) => `ENC(${value})`,
+  encryptFieldValue: async (field: { value: string }) => `ENC(${field.value})`,
   getClientManifest: () => mockManifest,
   refetchClientManifest: (version?: number) => mockRefetchManifest(version),
   findRequestRule: (_manifest: unknown, method: string, path: string) =>
@@ -43,13 +43,13 @@ jest.mock('@xyne/shared', () => ({
   encryptBodyWithRule: async (
     body: Record<string, unknown>,
     rule: typeof RULE,
-    encrypt: (value: string, field: string) => Promise<string>,
+    encrypt: (field: { type: 'string'; value: string }, name: string) => Promise<string>,
   ) => {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(body)) {
       const fieldRule = rule.fields[key as keyof typeof rule.fields];
       result[key] =
-        fieldRule?.client && typeof value === 'string' ? await encrypt(value, key) : value;
+        fieldRule?.client && typeof value === 'string' ? await encrypt({ type: 'string', value }, key) : value;
     }
     return { body: result, unknownKeys: [] };
   },

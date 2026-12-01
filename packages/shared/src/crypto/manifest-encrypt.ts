@@ -1,7 +1,8 @@
 import type { ClientEncryptionManifest, ClientManifestRule } from './client-manifest.js';
+import { encryptableFieldValue, type EncryptedFieldType, type EncryptedFieldValue } from './field-codec.js';
 import { matchesRoute, normalizeRequestPath } from '../enc-contracts/route-match.js';
 
-export type FieldEncryptor = (value: string, fieldName: string) => Promise<string>;
+export type FieldEncryptor = (field: EncryptedFieldValue, fieldName: string) => Promise<string>;
 
 /**
  * REQUEST rule for `method` + `path`. `path` may carry a query string and the `/api`
@@ -36,12 +37,18 @@ export function clientEncryptsField(rule: ClientManifestRule, key: string): bool
   return rule.fields?.[key]?.client;
 }
 
+/** The type top-level field `key` is encrypted as under `rule`: `json` when listed in `jsonFields`. */
+export function clientFieldType(rule: ClientManifestRule, key: string): EncryptedFieldType {
+  return rule.jsonFields?.includes(key) ? 'json' : 'string';
+}
+
 /**
- * Encrypt the top-level keys `clientEncryptsField` says the client encrypts (non-empty strings
- * only). Keys a `fields` rule does not name are left as-is and returned in `unknownKeys`.
+ * Encrypt the top-level keys `clientEncryptsField` says the client encrypts: non-empty strings,
+ * and any non-null value of a `jsonFields` field. Keys a `fields` rule does not name are left
+ * as-is and returned in `unknownKeys`.
  */
 export async function encryptBodyWithRule(
-  body: Record<string, unknown>,
+  body: Readonly<Record<string, unknown>>,
   rule: ClientManifestRule,
   encrypt: FieldEncryptor,
 ): Promise<{ body: Record<string, unknown>; unknownKeys: string[] }> {
@@ -51,10 +58,8 @@ export async function encryptBodyWithRule(
   for (const [key, value] of Object.entries(body)) {
     const encrypted = clientEncryptsField(rule, key);
     if (encrypted === undefined) unknownKeys.push(key);
-    result[key] =
-      encrypted && typeof value === 'string' && value.length > 0
-        ? await encrypt(value, key)
-        : value;
+    const field = encrypted ? encryptableFieldValue(clientFieldType(rule, key), value) : null;
+    result[key] = field ? await encrypt(field, key) : value;
   }
 
   return { body: result, unknownKeys };
@@ -63,7 +68,7 @@ export async function encryptBodyWithRule(
 /**
  * FormData counterpart of encryptBodyWithRule; mutates `formData` with `set`. File/Blob
  * entries are never touched and are not reported as unknown (they are file parts, not
- * body fields).
+ * body fields). FormData values are text, so every field is encrypted as a string.
  */
 export async function encryptFormDataWithRule(
   formData: FormData,
@@ -85,7 +90,7 @@ export async function encryptFormDataWithRule(
       continue;
     }
     if (encrypted && value.length > 0) {
-      formData.set(key, await encrypt(value, key));
+      formData.set(key, await encrypt({ type: 'string', value }, key));
     }
   }
 

@@ -1,6 +1,7 @@
 import { InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import {
   encryptField,
+  encryptFieldValue,
   decryptTransitFields,
   getClientManifest,
   refetchClientManifest,
@@ -9,7 +10,7 @@ import {
   encryptBodyWithRule,
   encryptFormDataWithRule,
 } from '@xyne/shared';
-import type { ClientManifestRule } from '@xyne/shared';
+import type { ClientManifestRule, FieldEncryptor } from '@xyne/shared';
 import { getEncryptionState, isEncryptionReady } from '../machines/encryptionMachine';
 import { logger } from '../utils/logger';
 
@@ -87,7 +88,7 @@ async function encryptWithRule(
   rule: ClientManifestRule,
 ): Promise<void> {
   const keyring = getEncryptionState().keyring!;
-  const encrypt = (value: string, fieldName: string) => encryptField(value, keyring, fieldName);
+  const encrypt: FieldEncryptor = (field, fieldName) => encryptFieldValue(field, keyring, fieldName);
 
   if (config._encOriginalData === undefined) {
     config._encOriginalData = config.data;

@@ -14,6 +14,8 @@ export interface ClientManifestFieldRule {
  * A rule names its fields one of two ways. `plaintextFields` (Zero mutators): the fields sent as
  * plaintext; the client encrypts every other non-empty top-level string. `fields` (older
  * rules): each field's treatment; a field it does not name is sent as it is.
+ * `jsonFields`: encrypted fields that carry JSON (jsonb columns); the client encrypts their
+ * whole value, not only strings. Absent when the rule has none.
  */
 export interface ClientManifestRule {
   type: 'REQUEST' | 'MUTATOR';
@@ -21,6 +23,7 @@ export interface ClientManifestRule {
   revision: number;
   fields?: Record<string, ClientManifestFieldRule>;
   plaintextFields?: string[];
+  jsonFields?: string[];
 }
 
 export interface ClientEncryptionManifest {

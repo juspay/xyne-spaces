@@ -84,26 +84,3 @@ export function isCiphertextValue(value: unknown): value is string {
   const data = CIPHERTEXT_VALUE.exec(value)?.[1];
   return data !== undefined && data.length >= MIN_CIPHERTEXT_BASE64_LENGTH;
 }
-
-/**
- * Plaintext marker of an encrypted JSON object or array (a jsonb value). Postgres text cannot
- * hold NUL, so no stored string starts with it.
- */
-const JSON_PLAINTEXT_PREFIX = '\u0000json:';
-
-/**
- * The text encryption takes for a field value: a non-empty string as it is, a JSON object or
- * array as marked JSON text. Null when there is nothing to encrypt.
- */
-export function toEncryptablePlaintext(value: unknown): string | null {
-  if (typeof value === 'string') return value.length > 0 && !isCiphertextValue(value) ? value : null;
-  if (Array.isArray(value)) return JSON_PLAINTEXT_PREFIX + JSON.stringify(value);
-  if (value === null || typeof value !== 'object') return null;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null ? JSON_PLAINTEXT_PREFIX + JSON.stringify(value) : null;
-}
-
-/** A decrypted plaintext as its field value: marked JSON text back to the object or array. */
-export function fromDecryptedPlaintext(plaintext: string): unknown {
-  return plaintext.startsWith(JSON_PLAINTEXT_PREFIX) ? JSON.parse(plaintext.slice(JSON_PLAINTEXT_PREFIX.length)) : plaintext;
-}
