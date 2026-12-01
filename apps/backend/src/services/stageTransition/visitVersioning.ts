@@ -194,3 +194,72 @@ export function hashSubmittedText(
     }),
   );
 }
+
+type DraftableRow = { id: string; fieldId: string; version?: number | null; textHash?: string | null };
+
+export type FormRowChanges = { deleteIds: string[]; moves: Array<{ id: string; version: number }> };
+
+/** Each field's newest draft: the highest row above the last visit. Older ones are leftovers of earlier moves. */
+export function newestDrafts<T extends DraftableRow>(rows: readonly T[], maxVersion: number): T[] {
+  const newest = new Map<string, T>();
+  for (const row of rows) {
+    const version = row.version ?? 1;
+    if (version <= maxVersion) continue;
+    const current = newest.get(row.fieldId);
+    if (!current || version > (current.version ?? 1)) newest.set(row.fieldId, row);
+  }
+  return [...newest.values()];
+}
+
+/**
+ * Brings an approved submission's drafts to `newVersion`; each field's older drafts are removed.
+ * When the last visit is reused, its identical row stays and the draft goes. Text is compared by
+ * its hash, which ignores case, so there the draft replaces it. Apply deletes before moves.
+ */
+export function reconcileDrafts(
+  rows: readonly DraftableRow[],
+  decision: { maxVersion: number; newVersion: number },
+): FormRowChanges {
+  const { maxVersion, newVersion } = decision;
+  const changes: FormRowChanges = { deleteIds: [], moves: [] };
+  for (const draft of newestDrafts(rows, maxVersion)) {
+    const others = rows.filter(row => row.fieldId === draft.fieldId && row.id !== draft.id);
+    const occupant = others.find(row => (row.version ?? 1) === newVersion);
+    // No visit to tell a leftover from a form saved before visits were recorded: leave both.
+    if (maxVersion === 0 && occupant) continue;
+
+    changes.deleteIds.push(...others.filter(row => (row.version ?? 1) > maxVersion).map(row => row.id));
+    const visitRow = occupant && newVersion <= maxVersion ? occupant : undefined;
+    if (visitRow && !draft.textHash) {
+      changes.deleteIds.push(draft.id);
+      changes.moves.push({ id: visitRow.id, version: newVersion });
+      continue;
+    }
+    if (visitRow) changes.deleteIds.push(visitRow.id);
+    if ((draft.version ?? 1) !== newVersion) changes.moves.push({ id: draft.id, version: newVersion });
+  }
+  return changes;
+}
+
+/**
+ * A direct move that reuses the last visit: drafts holding the visit's own text in another case
+ * replace its row, so the edit is kept and no draft is left above the visit. Other drafts stay.
+ * Apply deletes before moves.
+ */
+export function keepCaseOnlyEdits(rows: readonly DraftableRow[], maxVersion: number): FormRowChanges {
+  const changes: FormRowChanges = { deleteIds: [], moves: [] };
+  for (const visitRow of rows) {
+    if ((visitRow.version ?? 1) !== maxVersion || !visitRow.textHash) continue;
+    const drafts = rows.filter(
+      row =>
+        row.fieldId === visitRow.fieldId &&
+        (row.version ?? 1) > maxVersion &&
+        row.textHash === visitRow.textHash,
+    );
+    const [draft] = newestDrafts(drafts, maxVersion);
+    if (!draft) continue;
+    changes.deleteIds.push(visitRow.id, ...drafts.filter(row => row.id !== draft.id).map(row => row.id));
+    changes.moves.push({ id: draft.id, version: maxVersion });
+  }
+  return changes;
+}

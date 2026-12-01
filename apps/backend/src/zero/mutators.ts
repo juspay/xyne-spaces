@@ -202,7 +202,14 @@ import { deleteVideoRenditions, isVideoMimetype } from '@/services/videoRenditio
 import { deliverDraftServerMessage } from '@/services/messageDeliveryService';
 import { organizationDomainService } from '@/services/organizationDomainService';
 // Data-driven visit versioning + ETA reset/continue decision for NON_LINEAR transitions.
-import { decideVisitVersion, foldFormRowsToValues, hashSubmittedText } from '@/services/stageTransition/visitVersioning';
+import {
+  decideVisitVersion,
+  foldFormRowsToValues,
+  hashSubmittedText,
+  keepCaseOnlyEdits,
+  newestDrafts,
+  reconcileDrafts,
+} from '@/services/stageTransition/visitVersioning';
 import {
   executionOrchestrator,
   unifiedDMService,
@@ -13751,9 +13758,7 @@ export function createMutators(
                   .related('items'),
               );
               // submittedValues = the frontend's guessed submission (version > maxVisitIndex).
-              const guessedRows = allFormValuesForVersioning.filter(
-                r => (r.version ?? 1) > maxVisitIndex,
-              );
+              const guessedRows = newestDrafts(allFormValuesForVersioning, maxVisitIndex);
               const submittedValues = foldFormRowsToValues(guessedRows, fieldIdToName);
               // latestValues = the prior visit's values (version === maxVisitIndex). Empty when
               // there is no prior visit (maxVisitIndex === 0).
@@ -13765,7 +13770,6 @@ export function createMutators(
               const {
                 newVersion: newVisitIndex,
                 existingEtaId,
-                isNewVersion,
                 rebaseEta,
               } = decideVisitVersion({
                 maxVersion: maxVisitIndex,
@@ -13839,53 +13843,12 @@ export function createMutators(
                 // newVisitIndex. Values at version <= maxVisitIndex are real prior visits and
                 // must never be moved or deleted — the old "updatedAt > prevLeftAt" heuristic
                 // could mis-flag them, collapsing two visits onto one version (lost submissions).
-                const staleValues = allFormValues
-                  .filter(
-                    fv =>
-                      (fv.version ?? 1) > maxVisitIndex &&
-                      (fv.version ?? 1) !== newVisitIndex,
-                  )
-                  .sort((a, b) => (a.version ?? 1) - (b.version ?? 1));
-                // Rows a text edit has taken newVisitIndex over from, by field.
-                const replacedByField = new Map<string, (typeof allFormValues)[number]>();
-                for (const fv of staleValues) {
-                  const existingAtTarget =
-                    replacedByField.get(fv.fieldId) ??
-                    allFormValues.find(
-                      other =>
-                        other.id !== fv.id &&
-                        other.fieldId === fv.fieldId &&
-                        (other.version ?? 1) === newVisitIndex,
-                    );
-                  if (existingAtTarget) {
-                    // newVisitIndex is already occupied for this field. NEW version: the
-                    // occupant is a DIFFERENT visit's form — never overwrite it (leave this
-                    // guessed row at its own version). REUSE: the occupant is the identical
-                    // prior-visit row — delete the redundant guess and bump the survivor. Text
-                    // is compared by its hash, which ignores case, so there the guess is kept.
-                    if (!isNewVersion && fv.textHash) {
-                      await deleteFormEntityValue(tx, existingAtTarget.id);
-                      await moveFormEntityValue(tx, {
-                        id: fv.id,
-                        version: newVisitIndex,
-                        updatedAt: now,
-                      });
-                      replacedByField.set(fv.fieldId, fv);
-                    } else if (!isNewVersion) {
-                      await deleteFormEntityValue(tx, fv.id);
-                      await moveFormEntityValue(tx, {
-                        id: existingAtTarget.id,
-                        updatedAt: now,
-                      });
-                    }
-                    continue;
-                  }
-                  await moveFormEntityValue(tx, {
-                    id: fv.id,
-                    version: newVisitIndex,
-                    updatedAt: now,
-                  });
-                }
+                const { deleteIds, moves } = reconcileDrafts(allFormValues, {
+                  maxVersion: maxVisitIndex,
+                  newVersion: newVisitIndex,
+                });
+                for (const id of deleteIds) await deleteFormEntityValue(tx, id);
+                for (const move of moves) await moveFormEntityValue(tx, { ...move, updatedAt: now });
               };
               // Always run: leftover guessed rows (version > maxVisitIndex) would otherwise
               // orphan at a version above the reused one, violating the unique constraint on
@@ -17343,6 +17306,7 @@ export function createMutators(
           // latestValues is the prior visit's stored form at maxVersion, folded to fieldName →
           // value. Empty (no prior visit / no form on this edge) → equality → reuse path.
           let latestValues: Record<string, unknown> = {};
+          let visitFormRows: Parameters<typeof keepCaseOnlyEdits>[0] = [];
           if (maxVersion > 0 && effectiveFormId) {
             const priorFormFields = await tx.run(
               zql.form_fields.where('formId', effectiveFormId).related('globalField'),
@@ -17372,6 +17336,7 @@ export function createMutators(
                 .where('contextId', targetStage.id)
                 .related('items'),
             );
+            visitFormRows = priorRows.filter(r => fieldIdToName.has(r.fieldId));
             const rowsAtMaxVersion = priorRows.filter(r => (r.version ?? 1) === maxVersion);
             latestValues = foldFormRowsToValues(rowsAtMaxVersion, fieldIdToName);
           }
@@ -17379,6 +17344,7 @@ export function createMutators(
           const {
             newVersion: newVisitIndex,
             existingEtaId,
+            isNewVersion,
             rebaseEta,
           } = decideVisitVersion({
             maxVersion,
@@ -17473,6 +17439,27 @@ export function createMutators(
               createdAt: now,
               updatedBy: authData.sub,
             });
+          }
+
+          if (!isNewVersion) {
+            const { deleteIds, moves } = keepCaseOnlyEdits(visitFormRows, maxVersion);
+            // A pending approval for this stage owns the drafts.
+            const pendingRequest =
+              moves.length > 0 &&
+              (await tx.run(
+                zql.ticket_stage_requests
+                  .where('ticketId', ticketId)
+                  .where('stageId', targetStage.id)
+                  .where('status', 'IN', [
+                    TicketStageRequestStatus.DRAFT,
+                    TicketStageRequestStatus.SUBMITTED,
+                  ])
+                  .one(),
+              ));
+            if (!pendingRequest) {
+              for (const id of deleteIds) await deleteFormEntityValue(tx, id);
+              for (const move of moves) await moveFormEntityValue(tx, { ...move, updatedAt: now });
+            }
           }
 
           const etaCtx = await loadZeroEtaContext(tx, {
