@@ -253,6 +253,7 @@ function parseFiltersFromParams(
     sortBy:
       sortParam && SORT_VALUES.includes(sortParam) ? sortParam : DEFAULT_SEARCH_FILTERS.sortBy,
     rankProfile: params.get('rank') ?? '',
+    alpha: params.get('alpha') ?? '',
   };
 }
 
@@ -276,6 +277,8 @@ function writeFiltersToParams(filters: SearchResultsFilters, params: URLSearchPa
   else params.set('sort', filters.sortBy);
   if (filters.rankProfile) params.set('rank', filters.rankProfile);
   else params.delete('rank');
+  if (filters.alpha) params.set('alpha', filters.alpha);
+  else params.delete('alpha');
 }
 
 const SearchResults = (): ReactElement => {
@@ -463,6 +466,7 @@ const SearchResults = (): ReactElement => {
     setExcludeArchived,
     setExactMatch,
     setRankProfile,
+    setAlpha,
     setStructuredFilters,
     setIncludeDebugInfo,
     loadMoreRef,
@@ -596,6 +600,11 @@ const SearchResults = (): ReactElement => {
     setRelevantIds(() => new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.rankProfile]);
+
+  useLayoutEffect(() => {
+    setAlpha(filters.alpha);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.alpha]);
 
   // Compare mode → request ranking debug info; clear selection when leaving.
   useEffect(() => {
@@ -1234,6 +1243,7 @@ const SearchResults = (): ReactElement => {
     filters.includeBotMessages,
     filters.onlyMyChannels,
     filters.rankProfile,
+    filters.alpha,
     structuredFiltersKey,
   ]);
   const searchRequestKey = JSON.stringify([query, filterKey]);

@@ -433,6 +433,8 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
   const [exactMatch, setExactMatch] = useState(false);
   // Vespa rank profile, passed through to the search payload. '' => backend default.
   const [rankProfile, setRankProfile] = useState('');
+  // Vector share of the hybrid score ('0'..'1'); '' => backend default.
+  const [alpha, setAlpha] = useState('');
   // Structured filters picked from UI (the results page's Filters popover) rather than typed
   // into the query. Merged over whatever `parseSearchFilters` finds in the text, so typed
   // syntax keeps working and an explicit pick wins.
@@ -1237,6 +1239,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
                 excludeArchived && (activeTab === TabType.DESK || activeTab === TabType.TICKETS),
               exactMatch,
               ...(effectiveRankProfile && { rankProfile: effectiveRankProfile }),
+              ...(alpha !== '' && { alpha: Number(alpha) }),
               ...(includeDebugInfo && { includeDebugInfo: true }),
               ...(priorityFilter && { priority: priorityFilter }),
               ...(boardFilter && { board: boardFilter }),
@@ -1576,6 +1579,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
       excludeArchived,
       exactMatch,
       rankProfile,
+      alpha,
       allDefaultRankProfile,
       flatAllRankProfiles,
       includeDebugInfo,
@@ -1594,6 +1598,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
     excludeArchived: boolean;
     exactMatch: boolean;
     rankProfile: string;
+    alpha: string;
     allDefaultRankProfile: string;
     flatAllRankProfilesKey: string;
     includeDebugInfo: boolean;
@@ -1608,6 +1613,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
     excludeArchived: options.defaultExcludeArchived ?? false,
     exactMatch: false,
     rankProfile: '',
+    alpha: '',
     allDefaultRankProfile,
     flatAllRankProfilesKey: '',
     includeDebugInfo: false,
@@ -1649,6 +1655,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
       excludeArchived === last.excludeArchived &&
       currentMentionsKey === last.mentionsKey &&
       rankProfile === last.rankProfile &&
+      alpha === last.alpha &&
       allDefaultRankProfile === last.allDefaultRankProfile &&
       flatAllRankProfilesKey === last.flatAllRankProfilesKey &&
       includeDebugInfo === last.includeDebugInfo &&
@@ -1697,6 +1704,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
         excludeArchived,
         exactMatch,
         rankProfile,
+        alpha,
         allDefaultRankProfile,
         flatAllRankProfilesKey,
         includeDebugInfo,
@@ -1744,6 +1752,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
     excludeArchived,
     exactMatch,
     rankProfile,
+    alpha,
     allDefaultRankProfile,
     flatAllRankProfilesKey,
     includeDebugInfo,
@@ -1896,6 +1905,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
             excludeArchived && (activeTab === TabType.DESK || activeTab === TabType.TICKETS),
           exactMatch,
           ...(effectiveRankProfile && { rankProfile: effectiveRankProfile }),
+          ...(alpha !== '' && { alpha: Number(alpha) }),
           ...(includeDebugInfo && { includeDebugInfo: true }),
           ...(priorityFilter && { priority: priorityFilter }),
           ...(boardFilter && { board: boardFilter }),
@@ -2086,6 +2096,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
     excludeArchived,
     exactMatch,
     rankProfile,
+    alpha,
     allDefaultRankProfile,
     includeDebugInfo,
     structuredFilters,
@@ -2197,6 +2208,8 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
     setExactMatch,
     rankProfile,
     setRankProfile,
+    alpha,
+    setAlpha,
     structuredFilters,
     setStructuredFilters,
     includeDebugInfo,

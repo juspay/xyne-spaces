@@ -260,6 +260,10 @@ export class SearchService {
       params['rankProfile'] = filters.rankProfile;
     }
 
+    if (filters.alpha !== undefined) {
+      params['alpha'] = filters.alpha.toString();
+    }
+
     if (filters.projectId) {
       params['projectId'] = filters.projectId;
     }
