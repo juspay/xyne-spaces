@@ -44,7 +44,7 @@ Edits, cursors and notes sync between the tabs.
 |---|---|
 | `npm run dev` | Start the app on port 5199 (`PORT=5300 npm run dev` to use another) |
 | `npm test` | 324 unit tests, on both engines, plus the layering and architecture rules |
-| `npm run e2e` | 62 browser tests. First time only: `npx playwright install chromium-headless-shell` |
+| `npm run e2e` | 63 browser tests. First time only: `npx playwright install chromium-headless-shell` |
 | `npm run typecheck` | Type-check every package |
 | `npm run build` | Production build of the demo into `apps/demo/dist` |
 | `npm run notices` | Regenerate `THIRD_PARTY_NOTICES.md` |
@@ -138,7 +138,7 @@ flowchart LR
 | Protected ranges (`protect`) | TypeScript | 327 | On each edit |
 | Standard assembly (`sheets`) | TypeScript | 54 | At start-up |
 
-Tests: 324 unit tests and 62 browser tests pass, the browser tests on each engine. One more browser test needs a
+Tests: 324 unit tests and 63 browser tests pass, the browser tests on each engine. One more browser test needs a
 Y-Sweet server and is skipped without one; it was not run in the session that added the features below.
 
 ## Layers and contracts

@@ -61,3 +61,53 @@ test('a read-only viewer finds the editing commands disabled', async ({ page }) 
   await expect(page.getByRole('menuitem', { name: 'Chart' })).toBeDisabled()
   await expect(page.getByRole('menuitem', { name: /Insert row/ })).toHaveCount(0)
 })
+
+test('the document name is edited in place, and a second browser sees the new name', async ({ page, context }) => {
+  await open(page)
+  const name = (p: typeof page) => p.getByRole('button', { name: /^Rename / })
+  const field = (p: typeof page) => p.getByRole('textbox', { name: 'Document name' })
+
+  // Click the name, type, Enter.
+  await name(page).click()
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.type('Budget 2027')
+  await page.keyboard.press('Enter')
+  await expect(name(page)).toHaveText('Budget 2027')
+  await expect(page).toHaveTitle(/Budget 2027/)
+  await expect(page.locator('[data-xyne-sheets="grid"]')).toBeFocused()
+
+  // Escape keeps the old name, and so does an empty one.
+  await name(page).click()
+  await page.keyboard.type('thrown away')
+  await page.keyboard.press('Escape')
+  await expect(name(page)).toHaveText('Budget 2027')
+  await name(page).click()
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Enter')
+  await expect(name(page)).toHaveText('Budget 2027')
+
+  // File → Rename opens the same field; leaving it keeps the text.
+  await menu(page, 'File').click()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.type('Plan')
+  await page.locator('[data-xyne-sheets="grid"]').click({ position: { x: 200, y: 200 } })
+  await expect(name(page)).toHaveText('Plan')
+
+  // Typing a name does not reach the grid.
+  expect(await value(page, 'A1')).toBe(null)
+
+  // Another tab on the same document shows the name, and a rename there comes back.
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await expect(name(other)).toHaveText('Plan')
+  await name(other).click()
+  await other.keyboard.type('Shared plan')
+  await other.keyboard.press('Enter')
+  await expect(name(page)).toHaveText('Shared plan')
+
+  // A viewer sees the name but cannot change it.
+  await other.goto(page.url() + '&readonly=1')
+  await expect(other.locator('.ys-title')).toHaveText('Shared plan')
+  await expect(name(other)).toHaveCount(0)
+})

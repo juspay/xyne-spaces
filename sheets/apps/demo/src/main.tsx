@@ -63,11 +63,35 @@ async function boot() {
     __xyneSheets: { wb, doc, presence, docId, engine: engineName, fmt: wb.use(Formatting), sizes: wb.use(Sizes), merges: wb.use(Merges), view: wb.use(View), pivots: wb.use(Pivots), charts: wb.use(Charts), filters: wb.use(Filters), hidden: wb.use(Hidden), condfmt: wb.use(ConditionalFormats), validation: wb.use(Validations), comments: wb.use(Comments), protection: wb.use(Protection) },
   })
 
+  const readOnly = url.searchParams.get('readonly') === '1'
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Spreadsheet workbook={wb} presence={presence} title={docId} features={features} user={{ id: `${me.name}-${me.color}`, name: me.name }} readOnly={url.searchParams.get('readonly') === '1'} status={<Status connection={connection} />} />
+      <App doc={doc} docId={docId}>
+        {(title, rename) => (
+          <Spreadsheet workbook={wb} presence={presence} title={title} onTitleChange={rename} features={features} user={{ id: `${me.name}-${me.color}`, name: me.name }} readOnly={readOnly} status={<Status connection={connection} />} />
+        )}
+      </App>
     </StrictMode>,
   )
+}
+
+/**
+ * The document's name is the host's to keep. This host has no file list, so it keeps the name in a map of its
+ * own inside the same document: everyone who has the sheet open sees a rename, and it is saved with the sheet.
+ */
+function App({ doc, docId, children }: { doc: Y.Doc; docId: string; children: (title: string, rename: (title: string) => void) => JSX.Element }) {
+  const info = doc.getMap<string>('demo.info')
+  const [title, setTitle] = useState(() => info.get('title') ?? docId)
+  useEffect(() => {
+    const read = () => setTitle(info.get('title') ?? docId)
+    info.observe(read)
+    read()
+    return () => info.unobserve(read)
+  }, [info, docId])
+  useEffect(() => {
+    document.title = `${title} - xyne-sheets`
+  }, [title])
+  return children(title, (next) => info.set('title', next))
 }
 
 const LABEL: Record<ConnectionState, [color: string, text: string, hint: string]> = {
