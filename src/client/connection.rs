@@ -34,7 +34,7 @@ use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::ast::{self, Ast, Translated};
-use super::backend::{Backend, Identity, PushOutcome, TransformOutcome};
+use super::backend::{Backend, Identity, PushOutcome, TransformOutcome, Vouched};
 use super::config::Config;
 use super::groups::{ConnectReply, DesiredOp, MutationResult, Outbound, Request, Socket};
 use super::plan::{self, PlanCache};
@@ -131,6 +131,9 @@ const PUSH_QUEUE: usize = 32;
 struct ConnectParams {
     client_id: String,
     group_id: String,
+    /// The `userID` the client says it is; believed only once the
+    /// application server has vouched for it ([`vouched`]).
+    user_id: Option<String>,
     base_cookie: Option<String>,
     wsid: String,
 }
@@ -311,6 +314,7 @@ async fn connect(
     let params = ConnectParams {
         client_id: query.get("clientID").cloned().unwrap_or_default(),
         group_id: query.get("clientGroupID").cloned().unwrap_or_default(),
+        user_id: query.get("userID").cloned().filter(|user| !user.is_empty()),
         base_cookie: query
             .get("baseCookie")
             .cloned()
@@ -428,6 +432,11 @@ async fn handle(
         pushes,
         joined: false,
     };
+    let Some(user) = authorize(&state, &conn.params, &conn.identity, &out).await else {
+        let _ = out.send(Outbound::Close);
+        let _ = writer.await;
+        return;
+    };
     let declared = handshake
         .init
         .as_ref()
@@ -449,6 +458,7 @@ async fn handle(
         wsid: wsid.clone(),
         socket: Socket {
             client: conn.params.client_id.clone(),
+            user,
             sink: out.clone(),
         },
         base_cookie: conn.params.base_cookie.clone(),
@@ -460,6 +470,22 @@ async fn handle(
         Ok(()) => match reply_rx.await {
             Ok(ConnectReply::Accepted) => None,
             Ok(ConnectReply::Reset { reason }) => Some(reason),
+            Ok(ConnectReply::Unauthorized { reason }) => {
+                state.stats.connect_group.record(asked.elapsed());
+                log_event!(
+                    Level::Warn,
+                    "connection refused",
+                    wsid = wsid,
+                    group = group_id,
+                    client = conn.params.client_id,
+                    kind = UNAUTHORIZED,
+                    reason = reason
+                );
+                send(&out, protocol::error(UNAUTHORIZED, &reason));
+                let _ = out.send(Outbound::Close);
+                let _ = writer.await;
+                return;
+            }
             Err(_) => Some("the group thread is gone".to_owned()),
         },
         Err(_) => Some("the group thread is gone".to_owned()),
@@ -571,6 +597,71 @@ fn admits(
     );
     send(out, protocol::error(schema::KIND, &found.join("\n")));
     false
+}
+
+/// The error kind of a connection whose user the application server did
+/// not vouch for, or whose client group is another user's.
+const UNAUTHORIZED: &str = "Unauthorized";
+
+/// The user a connection is served as: the one the application server
+/// vouched for, when it is the one the client `claimed` (neither, for a
+/// connection served without a user). A server that names no user is not
+/// taken to agree: the claim would then decide whose client group a
+/// connection may join, and a claim is anyone's to make.
+fn vouched(claimed: Option<&str>, vouched: Vouched) -> Result<Option<String>, &'static str> {
+    match vouched {
+        Vouched::Silent => Err(
+            "Connection userID was not validated by the API server. The API server must \
+             return a userID from its query endpoint.",
+        ),
+        Vouched::User(user) if user.as_deref() == claimed => Ok(user),
+        Vouched::User(_) => Err("Connection userID does not match validated server userID."),
+    }
+}
+
+/// Ask the application server whose credentials the connection holds,
+/// before the connection is sent anything or joins its client group; the
+/// user it is served as (`Some(None)` without one), or `None` once it has
+/// been told why it is refused: the server refused the credentials, could
+/// not be asked, or vouched for another user than the one claimed.
+async fn authorize(
+    state: &AppState,
+    params: &ConnectParams,
+    identity: &Identity,
+    out: &mpsc::UnboundedSender<Outbound>,
+) -> Option<Option<String>> {
+    let started = Instant::now();
+    let answer = state.backend.vouch(identity).await;
+    state.stats.transform.record(started.elapsed());
+    let reason = match answer {
+        Err((status, message)) => {
+            log_warn!(
+                "connection {}: the application server did not vouch for it: {message}",
+                params.wsid
+            );
+            send(out, protocol::transform_failed(&[], status, &message));
+            return None;
+        }
+        Ok(answer) => match vouched(params.user_id.as_deref(), answer) {
+            Ok(user) => return Some(user),
+            Err(reason) => reason,
+        },
+    };
+    state
+        .stats
+        .connections_refused_user
+        .fetch_add(1, Ordering::Relaxed);
+    log_event!(
+        Level::Warn,
+        "connection refused",
+        wsid = params.wsid,
+        group = params.group_id,
+        client = params.client_id,
+        kind = UNAUTHORIZED,
+        reason = reason
+    );
+    send(out, protocol::error(UNAUTHORIZED, reason));
+    None
 }
 
 /// Queue one text frame.
@@ -908,7 +999,9 @@ impl Conn {
             let outcome = self.state.backend.transform(&self.identity, requests).await;
             self.state.stats.transform.record(started.elapsed());
             match outcome {
-                TransformOutcome::Queries(results) => {
+                TransformOutcome::Queries {
+                    queries: results, ..
+                } => {
                     for result in results {
                         let Some(id) = result.get("id").and_then(Json::as_str) else {
                             continue;
@@ -1426,6 +1519,24 @@ fn mutation_state<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connection is served as the user the application server vouched
+    /// for, and only when that is the user it claims: a server that names
+    /// no user, or another one, vouches for nothing, whatever is claimed.
+    #[test]
+    fn a_connection_is_the_user_the_server_vouched_for() {
+        let alice = || Vouched::User(Some("alice".to_owned()));
+        assert_eq!(
+            vouched(Some("alice"), alice()),
+            Ok(Some("alice".to_owned()))
+        );
+        assert_eq!(vouched(None, Vouched::User(None)), Ok(None));
+        assert!(vouched(Some("bob"), alice()).is_err());
+        assert!(vouched(None, alice()).is_err());
+        assert!(vouched(Some("alice"), Vouched::User(None)).is_err());
+        assert!(vouched(Some("alice"), Vouched::Silent).is_err());
+        assert!(vouched(None, Vouched::Silent).is_err());
+    }
 
     /// The health check refuses until the feed is past the first snapshot
     /// and answers `ok` after it, so a process manager waits for the feed,

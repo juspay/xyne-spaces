@@ -148,11 +148,13 @@ struct Pending {
     holders: Vec<(SubId, QueryPart)>,
 }
 
-/// A connection's handle: the client it speaks for and where its frames
-/// go.
+/// A connection's handle: the client it speaks for, the user the
+/// application server vouched for (`None` for a connection it serves
+/// without one), and where its frames go.
 #[derive(Debug, Clone)]
 pub struct Socket {
     pub client: String,
+    pub user: Option<String>,
     pub sink: mpsc::UnboundedSender<Outbound>,
 }
 
@@ -246,6 +248,11 @@ pub enum ConnectReply {
     /// The client's cookie is not one this server holds; the client must
     /// start over.
     Reset {
+        reason: String,
+    },
+    /// The client group belongs to another user; the connection is closed
+    /// and the client's state is left as it is.
+    Unauthorized {
         reason: String,
     },
 }
@@ -377,10 +384,16 @@ fn release_rows(rows: &mut Ledger, sub: SubId) -> Vec<(TableName, DataFrameKey)>
 
 /// One client group's view.
 ///
+/// `user` is whom the group belongs to: the user of the connection that
+/// opened it, as the application server vouched for it. Every later
+/// connection must be the same user's, since each is sent everything the
+/// group holds.
+///
 /// `generation` stamps the group's last connect or disconnect from the
 /// one monotonic counter, so an expiry timer scheduled for an earlier
 /// incarnation of the same group id can never match this one.
 struct Group {
+    user: Option<String>,
     version: u64,
     generation: u64,
     sockets: HashMap<String, Socket>,
@@ -476,9 +489,10 @@ impl PokeLog {
 }
 
 impl Group {
-    /// An empty group.
-    fn new() -> Self {
+    /// An empty group of `user`'s.
+    fn new(user: Option<String>) -> Self {
         Group {
+            user,
             version: 0,
             generation: 0,
             sockets: HashMap::new(),
@@ -819,6 +833,8 @@ impl Groups {
     /// whole state when it has none and the group is under way, the logged
     /// pokes after an older cookie. A client that cannot be caught up is
     /// told to start over; no other connection of the group is touched.
+    /// A connection of another user than the group's is refused before
+    /// anything else, and learns nothing of the group.
     fn connect(
         &mut self,
         group_id: &str,
@@ -828,6 +844,18 @@ impl Groups {
         lmids: Vec<(String, i64)>,
         results: Vec<MutationResult>,
     ) -> ConnectReply {
+        if let Some(group) = self.groups.get(group_id)
+            && group.user != socket.user
+        {
+            self.stats
+                .connections_refused_user
+                .fetch_add(1, Ordering::Relaxed);
+            return ConnectReply::Unauthorized {
+                reason: "Client groups are pinned to a single userID. Connection userID does \
+                         not match existing client group userID."
+                    .to_owned(),
+            };
+        }
         let offered = match base_cookie.as_deref().map(protocol::version_of) {
             None => 0,
             Some(Some(version)) => version,
@@ -862,7 +890,8 @@ impl Groups {
             }
         };
         if !self.groups.contains_key(group_id) {
-            self.groups.insert(group_id.to_owned(), Group::new());
+            self.groups
+                .insert(group_id.to_owned(), Group::new(socket.user.clone()));
             self.stats.client_groups.fetch_add(1, Ordering::Relaxed);
             log_info!("client group {group_id} opened");
         }
@@ -1919,6 +1948,8 @@ mod tests {
     struct Bench {
         core: Groups,
         commands: mpsc::UnboundedReceiver<Command<MultiTableReadQuery>>,
+        /// The user the next connection is opened as.
+        user: Option<String>,
     }
 
     /// One fake connection: what its socket was sent.
@@ -1989,7 +2020,11 @@ mod tests {
                 next_poke: 1,
                 next_generation: 0,
             };
-            Bench { core, commands }
+            Bench {
+                core,
+                commands,
+                user: None,
+            }
         }
 
         /// Connect `wsid` to group `g` with `cookie`; the tab when accepted,
@@ -2009,6 +2044,14 @@ mod tests {
             self.connect_full(wsid, cookie, lmids, Vec::new())
         }
 
+        /// [`Bench::connect`] with no cookie, as the connection of `user`.
+        fn connect_as(&mut self, wsid: &str, user: Option<&str>) -> Result<Tab, String> {
+            self.user = user.map(str::to_owned);
+            let outcome = self.connect(wsid, None);
+            self.user = None;
+            outcome
+        }
+
         /// [`Bench::connect_with`] with `results` as what the results table
         /// holds for the group at the moment of connecting.
         fn connect_full(
@@ -2021,6 +2064,7 @@ mod tests {
             let (sink, frames) = mpsc::unbounded_channel();
             let socket = Socket {
                 client: format!("client-{wsid}"),
+                user: self.user.clone(),
                 sink,
             };
             match self.core.connect(
@@ -2035,7 +2079,9 @@ mod tests {
                     wsid: wsid.to_owned(),
                     frames,
                 }),
-                ConnectReply::Reset { reason } => Err(reason),
+                ConnectReply::Reset { reason } | ConnectReply::Unauthorized { reason } => {
+                    Err(reason)
+                }
             }
         }
 
@@ -2349,6 +2395,56 @@ mod tests {
             let change = to_first.last().expect("a poke");
             assert_eq!(change.base.as_deref(), Some(at.as_str()));
             assert_eq!(change.puts, vec![(5, "five".to_owned())]);
+        });
+    }
+
+    /// A client group is its first connection's user's: a connection of
+    /// another user, or of none, is refused and sent nothing the group
+    /// holds, the group's own connections go on hearing, and the user's
+    /// next connection joins as before.
+    #[test]
+    fn a_group_admits_only_its_own_user() {
+        on_local(|| {
+            let mut bench = Bench::new("262144");
+            let mut owner = bench.connect_as("a", Some("alice")).expect("accepted");
+            bench.hydrate(&owner, "h1", 1, &[(1, "one")]);
+            owner.pokes();
+
+            for stranger in [Some("bob"), None] {
+                let reason = bench
+                    .connect_as("x", stranger)
+                    .expect_err("another user is refused");
+                assert!(reason.contains("pinned to a single userID"), "{reason}");
+            }
+            assert_eq!(bench.core.groups["g"].sockets.len(), 1);
+            assert_eq!(
+                bench
+                    .core
+                    .stats
+                    .connections_refused_user
+                    .load(Ordering::Relaxed),
+                2
+            );
+
+            let mut again = bench.connect_as("b", Some("alice")).expect("accepted");
+            let caught_up = again.pokes();
+            assert_eq!(caught_up.len(), 1, "{caught_up:?}");
+            assert_eq!(caught_up[0].puts, vec![(1, "one".to_owned())]);
+
+            bench.deliver(vec![put(1, 2, "two")]);
+            assert_eq!(owner.pokes(), again.pokes());
+        });
+    }
+
+    /// A group opened without a user stays without one: a connection the
+    /// application server vouched a user for is not let into it.
+    #[test]
+    fn a_group_without_a_user_admits_no_user() {
+        on_local(|| {
+            let mut bench = Bench::new("262144");
+            bench.connect_as("a", None).expect("accepted");
+            assert!(bench.connect_as("b", Some("alice")).is_err());
+            bench.connect_as("c", None).expect("accepted");
         });
     }
 
@@ -3411,6 +3507,7 @@ mod tests {
                         format!("ws-{g}"),
                         Socket {
                             client: format!("client-{g}"),
+                            user: None,
                             sink,
                         },
                         None,
@@ -4117,6 +4214,7 @@ mod tests {
                                     format!("ws-{g}"),
                                     Socket {
                                         client: format!("client-{g}"),
+                                        user: None,
                                         sink,
                                     },
                                     None,

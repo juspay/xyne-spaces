@@ -43,7 +43,7 @@ const app = createServer((request, response) => {
     const [tag, requests] = JSON.parse(body);
     if (tag !== 'transform') { response.writeHead(400).end(); return; }
     const answered = requests.map(({ id, name, args }) => (name === 'bucket' ? { id, name, ast: bucket(Number(args?.[0] ?? 0)) } : { error: 'app', id, name, message: `no query named ${name}` }));
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered }));
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered, userID: 'load' }));
   });
 });
 await new Promise((resolve, reject) => { app.once('error', reject); app.listen(APP_PORT, '127.0.0.1', resolve); });

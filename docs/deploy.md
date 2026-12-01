@@ -185,6 +185,18 @@ shipping a frontend that needs the change.
 
 The server sends the client's requests to your application server:
 
+- **Who a connection is.** Before a connection is sent anything, the server
+  posts an empty transform (`["transform", []]`) to `STREAMGRES_QUERY_URL`
+  with the connection's token and cookies. Your endpoint must answer with a
+  `QueryResponse` carrying `userID`: the user those credentials belong to,
+  or `null` when it serves the request without one. With Zero's server
+  helpers this is `handleQueryRequest({handler, schema, request, userID})`;
+  the older `handleQueryRequest(handler, schema, request)` returns no
+  `userID` and every connection is then refused. The connection is refused
+  with `Unauthorized` unless that `userID` is the one the client connected
+  with, and a client group belongs to the user of its first connection: no
+  other user's connection can join it. The check is made once, when the
+  connection opens.
 - **Queries.** A client asks for queries by name and arguments. The server
   posts them to `STREAMGRES_QUERY_URL`, forwarding the connection's cookies
   unless `STREAMGRES_FORWARD_COOKIES=false`, and receives query ASTs back.
