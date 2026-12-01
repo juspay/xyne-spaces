@@ -9,6 +9,7 @@
  */
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
+import { createLogger } from "../logger.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import type { SlackDeliveryTarget } from "../surfaces/slack/delivery.js";
@@ -17,8 +18,19 @@ import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
 
+const log = createLogger("session-context");
+
 
 export interface SessionContext {
+  /**
+   * The session this context was saved for. Stamped by setSession so a
+   * conversation-index hit can be told apart from the right context: the index
+   * key is (conversation, agent, mentionedUser), which two different senders in
+   * one thread share, so without this a later run's context is indistinguishable
+   * from the one being asked for. Absent on rows written before this field
+   * existed — see resolveSessionContext for how those are verified instead.
+   */
+  sessionId?: string;
   mentionedUserId: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
@@ -366,10 +378,13 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
-  const json = JSON.stringify(ctx);
+  // Stamp the owning session into both copies: the conv index is shared by every
+  // sender in the thread, so the reader needs to know whose context this is.
+  const stored: SessionContext = ctx.sessionId === sessionId ? ctx : { ...ctx, sessionId };
+  const json = JSON.stringify(stored);
   await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
-  if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
-    await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
+  if (!options.skipConversationIndex && stored.conversationId && stored.agentSlug) {
+    await redis.set(convKey(stored.conversationId, stored.agentSlug, stored.mentionedUserId), json, "EX", SESSION_TTL);
   }
 }
 
@@ -406,20 +421,121 @@ export async function getSessionByConv(
  *      chain hops, run-recovery, scheduled re-triggers)
  * On a conv-index hit we backfill the sessionId index so subsequent callbacks
  * for the same run resolve via the fast path.
+ *
+ * Steps 1 and 2 are keyed by the sessionId itself, so they can only return that
+ * run's own context. Step 3 is not: the index key is (conversation, agent,
+ * mentionedUser), and two senders mentioning the same agent in one thread share
+ * it, with the later run overwriting the earlier. So a late callback for a
+ * finished run can land on a DIFFERENT user's context — and the backfill below
+ * would then make that stick for every later callback. `verifyFallback` lets a
+ * caller that knows who the run belongs to reject that; pass it wherever the
+ * resolved identity is used for anything but delivery.
  */
 export async function resolveSessionContext(
   sessionId: string,
   conversationId?: string | null,
   agentSlug?: string | null,
   twinUserScopeId?: string | null,
+  verifyFallback?: (ctx: SessionContext) => Promise<boolean>,
 ): Promise<SessionContext | null> {
   let ctx = sessionId ? await getSession(sessionId) : null;
   if (!ctx && sessionId) ctx = await getRecoveryContextForSession(sessionId);
   if (!ctx && conversationId && agentSlug) {
-    ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
+    const hit = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
+    ctx = hit && (await fallbackBelongsTo(hit, sessionId, verifyFallback)) ? hit : null;
     if (ctx && sessionId) await setSession(sessionId, ctx);
   }
   return ctx;
+}
+
+/**
+ * Is this conversation-index hit really the context for `sessionId`?
+ *
+ * Rows written since setSession started stamping answer it outright. Older rows
+ * carry no session id, so there is nothing to compare and the caller's
+ * verifier decides — fail closed when one was supplied, since the point of
+ * supplying it is that a wrong identity matters here. Callers that don't pass
+ * one keep the original behaviour.
+ */
+async function fallbackBelongsTo(
+  ctx: SessionContext,
+  sessionId: string,
+  verifyFallback?: (ctx: SessionContext) => Promise<boolean>,
+): Promise<boolean> {
+  if (ctx.sessionId) {
+    if (ctx.sessionId === sessionId) return true;
+    log.warn(`conv-index hit belongs to session ${ctx.sessionId}, not ${sessionId} — discarding`);
+    return false;
+  }
+  if (!verifyFallback) return true;
+  // Wrapped rather than `verifyFallback(ctx).catch(...)`: a verifier that is not
+  // declared async throws before there is a promise to catch on, and that throw
+  // would escape into the caller instead of failing closed here.
+  return Promise.resolve()
+    .then(() => verifyFallback(ctx))
+    .catch(() => false);
+}
+
+/** The run fields that say who a run belonged to. Structural on purpose, so this
+ *  module doesn't take a dependency on the Prisma row type. */
+export interface RunOwnership {
+  conversationId: string | null;
+  agentSlug: string;
+  userId: string;
+  orgId: string;
+}
+
+export interface OwnershipAuthorities {
+  /** Spaces alias -> canonical Claw id, for contexts written before ids were canonical. */
+  canonicalUserId: (spacesUserId: string, workspaceId: string | null) => Promise<string | undefined>;
+  /** Agent id -> its org, used when the context predates agentOrgId. */
+  agentOrgId: (agentId: string) => Promise<string | undefined>;
+}
+
+/**
+ * Does `ctx` describe the run in `run`? Used to vet a conversation-index hit for
+ * a context that carries no session id of its own.
+ *
+ * All four of conversation, agent, owner and org must agree. Conversation and
+ * agent alone are not enough: the index key is (conversation, agent,
+ * mentionedUser), so two senders in one thread share it and both would pass.
+ *
+ * Fails closed — anything that cannot be positively confirmed is a mismatch.
+ */
+export async function contextMatchesRun(
+  ctx: SessionContext,
+  run: RunOwnership | null,
+  authorities: OwnershipAuthorities,
+): Promise<{ ok: true } | { ok: false; why: string }> {
+  if (!run) return { ok: false, why: "no run row" };
+
+  // A conv-index hit claims to describe a conversation run. A row without one is
+  // a different shape of run, so the hit cannot be about it.
+  if (!run.conversationId) return { ok: false, why: "run has no conversation" };
+  if (ctx.conversationId !== run.conversationId) return { ok: false, why: "conversation differs" };
+  if (ctx.agentSlug !== run.agentSlug) return { ok: false, why: "agent differs" };
+
+  // The run OWNER, not the sender: a twin USER_MENTIONED run is persisted under
+  // the MENTIONED user, so comparing senderId would reject every twin run.
+  const owner = ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
+  if (!owner) return { ok: false, why: "context has no owner" };
+  const ownerMatches =
+    owner === run.userId ||
+    (await authorities.canonicalUserId(owner, ctx.workspaceId ?? null).catch(() => undefined)) === run.userId;
+  if (!ownerMatches) return { ok: false, why: "owner differs" };
+
+  // A missing agentOrgId is legitimate, not suspicious: ensureSessionContextOrg
+  // exists to backfill it, so older contexts routinely arrive without one.
+  // Derive it from the agent row rather than skipping the check — that is the
+  // same org the run row was persisted from, so the two are comparable.
+  // Deriving from senderId instead would compare the USER's org against the
+  // AGENT's and could reject a legitimate cross-org run.
+  const ctxOrgId =
+    ctx.agentOrgId ?? (ctx.agentId ? await authorities.agentOrgId(ctx.agentId).catch(() => undefined) : undefined);
+  if (!ctxOrgId) return { ok: false, why: "org not determinable" };
+  if (ctxOrgId !== run.orgId) return { ok: false, why: "org differs" };
+
+  return { ok: true };
 }
 
 export async function ensureSessionContextOrg(ctx: SessionContext | null, sessionId?: string): Promise<SessionContext | null> {

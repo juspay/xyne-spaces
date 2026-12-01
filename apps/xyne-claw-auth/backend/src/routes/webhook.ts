@@ -499,6 +499,7 @@ import {
   getSession,
   getSessionByConv,
   resolveSessionContext,
+  contextMatchesRun,
   ensureSessionContextOrg,
   deleteSession,
   automationRunDedupKey,
@@ -3126,6 +3127,26 @@ router.post("/review-room", requireRuntime, async (req: Request, res: Response) 
   }
 });
 
+/**
+ * Vets a conversation-index hit for a context that carries no session id of its
+ * own — rows saved before setSession started stamping it. The AgentRun row is
+ * the authority: it is keyed by the session the result token signed, and holds
+ * the owner and org the run was persisted under. contextMatchesRun does the
+ * comparing; this just fetches what it needs.
+ */
+async function fallbackContextOwnsSession(ctx: SessionContext, sessionId: string): Promise<boolean> {
+  const run = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
+  const verdict = await contextMatchesRun(ctx, run, {
+    canonicalUserId: (spacesUserId, workspaceId) => resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId),
+    agentOrgId: async (agentId) =>
+      (await prisma.agent.findUnique({ where: { id: agentId }, select: { orgId: true } }))?.orgId ?? undefined,
+  });
+  if (!verdict.ok) {
+    clog.warn(`[webhook/result] unstamped conv-index context for ${sessionId} discarded: ${verdict.why}`);
+  }
+  return verdict.ok;
+}
+
 router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), async (req: Request, res: Response) => {
   const payload = req.body as {
     sessionId?: string;
@@ -3272,6 +3293,10 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // Twin runs are per-user: disambiguate the conv-index fallback by the
       // mentioned user claw echoes back, else two twins in one thread collide.
       payload.userId,
+      // This handler's ctx decides who the run belongs to, not just where to
+      // post, so an unstamped conv-index hit has to be proved against the run
+      // row before we use it.
+      (hit) => fallbackContextOwnsSession(hit, sessionId),
     );
     ctx = await ensureSessionContextOrg(ctx, sessionId);
     resultConversationId = ctx?.conversationId ?? resultConversationId;
