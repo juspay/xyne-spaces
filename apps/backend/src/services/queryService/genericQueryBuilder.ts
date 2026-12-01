@@ -22,8 +22,8 @@ import {
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
 
-/** Most entity ids a custom-field filter may resolve to; well under Postgres's bind limit. */
-const MAX_CUSTOM_FILTER_IDS = 20000;
+/** Most entity ids a custom-field filter may resolve to: the analytics query's own row limit, well under Postgres's bind limit. */
+const MAX_CUSTOM_FILTER_IDS = MAX_QUERY_LIMIT;
 
 /** A query refused for a reason the caller can fix. Its message is safe to return. */
 export class QueryRejectedError extends Error {}

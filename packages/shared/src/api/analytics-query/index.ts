@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { FormEntityType } from '../../zero/types.js';
 
 // ── Analytics query (/analytics-query): the query builder's field list, validate and run ──
-// Logged-in users with ANALYTICS read access, guests refused. Rows are still filtered by the
+// Logged-in users with ANALYTICS admin access, guests refused. Rows are still filtered by the
 // table's ACL. Numbers and plain columns only: nothing in the body is encrypted.
 
 /**
