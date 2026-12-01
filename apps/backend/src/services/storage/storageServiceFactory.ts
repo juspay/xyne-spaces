@@ -49,9 +49,14 @@ function buildStorageConfig(): StorageConfig {
  */
 const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([]);
 
+/** Whether this bucket's objects go through SafeStorageService (once the enc flags are on). */
+export function encryptsBucket(bucketName: string): boolean {
+  return storageProvider() === 'gcs' && !UNENCRYPTED_BUCKETS.has(bucketName);
+}
+
 function withEncryption(service: StorageService, bucketName: string): StorageService {
   const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;
-  if (storageProvider() !== 'gcs' || UNENCRYPTED_BUCKETS.has(bucketName)) return service;
+  if (!encryptsBucket(bucketName)) return service;
   if (!enableStorageEncryption && !enableStorageDecryption) return service;
   return new SafeStorageService(service, {
     encryptWrites: enableStorageEncryption,

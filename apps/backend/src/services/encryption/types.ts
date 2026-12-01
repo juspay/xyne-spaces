@@ -320,8 +320,8 @@ export interface EncryptionProvider {
   sealRecordingStorageKey(input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey>;
   /**
    * The storage key of what the transcription agent writes for a call, sealed to the agent's
-   * pinned key: one key per call under the workspace's storage key. The backend relaying
-   * `grant` can read neither the key nor the transcript.
+   * pinned key: one key per call under the workspace's storage key. Protects the object at
+   * rest; the backend reads it back by unwrapping the stored `wrappedKey`, as for any file.
    */
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
   /**

@@ -86,9 +86,12 @@ class KeyedGCSStorageBucket(GCSStorageBucket):
         existing = self._bucket.get_blob(filename)  # metadata needs no key
         if existing is None:
             return self._bucket.blob(filename).download_as_bytes()  # raises NotFound as before
-        # Same test as the backend's SafeStorageService: written in clear unless tagged CSEK.
-        if (existing.metadata or {}).get(_META_VERSION) != _CSEK_VERSION:
+        # Same tags as the backend's SafeStorageService: untagged is clear, enc-v=1 is CSEK.
+        version = (existing.metadata or {}).get(_META_VERSION)
+        if version is None:
             return existing.download_as_bytes()
+        if version != _CSEK_VERSION:  # e.g. a backend container (enc-v=2): never append to it
+            raise ValueError(f"transcript object has enc-v={version}, which the agent cannot read")
         return self._bucket.blob(filename, encryption_key=self._key).download_as_bytes()
 
     def upload_from_string(self, filename: str, content: str, content_type: str) -> None:

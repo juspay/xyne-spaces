@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { CallStorageKey, TransitCaller } from '@/services/encryption/types';
+import { encryptsBucket } from '@/services/storage/storageServiceFactory';
 import { logger } from '@/utils/logger';
 
 /**
@@ -211,16 +212,15 @@ class CallEncryptionService {
   }
 
   /**
-   * The key the agent encrypts the call's transcript with, when the backend encrypts what it
-   * stores (GCS only, like SafeStorageService). Sealed to the agent's pinned key, so the
-   * backend never holds it; readers unwrap `wrappedKey` from the object's metadata.
+   * The key the agent encrypts the call's transcript with, when the backend encrypts the
+   * transcription bucket. Protects the object at rest: the backend relays it sealed, but its
+   * readers still unwrap `wrappedKey` from the object's metadata, as for any stored file.
    */
   async transcriptStorageKeyForAgent(
     call: Pick<Call, 'externalId' | 'workspaceId'>,
     agentKeyVersion: number | undefined,
   ): Promise<CallStorageKey | undefined> {
-    const provider = config.fileStorage.provider;
-    if (!config.enc.enableStorageEncryption || provider === 's3' || provider === 'azure') return undefined;
+    if (!config.enc.enableStorageEncryption || !encryptsBucket(config.gcs.transcriptionBucketName)) return undefined;
     if (agentKeyVersion === undefined) {
       logger.warn(`[${call.externalId}] agent_transcript_key_unavailable | reason=no_agent_transit_key`);
       return undefined;

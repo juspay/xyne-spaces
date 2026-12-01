@@ -251,14 +251,20 @@ async def entrypoint(ctx: JobContext):
             logger.warning(f"gcs_bucket_not_available | project={config.gcs_project_id}, bucket={config.gcs_bucket_name}, fallback=local")
 
     # The backend encrypts what it stores: write the transcript under the call's storage key.
+    # Holding a key but unable to use it (no bucket, so local disk, or a bucket that takes no
+    # key) would write in clear, so do not join.
     transcript_key = call_session.transcript_key
-    if bucket is not None and transcript_key is not None:
-        keyed_bucket = bucket.with_object_key(transcript_key.key, transcript_key.wrapped_key)
+    if transcript_key is not None:
+        keyed_bucket = bucket.with_object_key(transcript_key.key, transcript_key.wrapped_key) if bucket is not None else None
         if keyed_bucket is None:
-            logger.error(f"transcript_key_unsupported | storage_provider={config.storage_provider}, action=write_plaintext")
-        else:
-            bucket = keyed_bucket
-            logger.info("transcript_encryption_enabled | mode=csek")
+            reason = "no_bucket" if bucket is None else "bucket_takes_no_key"
+            logger.error(
+                f"transcript_key_unusable | reason={reason}, storage_provider={config.storage_provider}, action=not_joining"
+            )
+            ctx.shutdown(reason="transcript_key_unusable")
+            return
+        bucket = keyed_bucket
+        logger.info("transcript_encryption_enabled | mode=csek")
 
     # Initialize transcription storage (GCS with buffer, or local fallback)
     use_buffer = bucket is not None  # Always buffer when GCS is available
