@@ -765,7 +765,7 @@ export const routes = implement(api, {
     usersOnboarded,
     topUsersByMessages,
   }),
-  analyticsQuery: group({ checks: { analytics: resourceAccess('ANALYTICS', AccessType.READ), member: workspaceMemberNotGuest() } }, {
+  analyticsQuery: group({ checks: { analytics: resourceAccess('ANALYTICS', AccessType.ADMIN), member: workspaceMemberNotGuest() } }, {
     fields: analyticsQueryFields,
     validate: analyticsQueryValidate,
     run: analyticsQueryRun,

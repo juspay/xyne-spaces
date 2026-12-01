@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger';
 /**
  * The analytics query API on the typed framework (a controller per route). The request has been
  * checked against its contract (limits included) and the access checks have run (routes.ts:
- * ANALYTICS read, then a workspace member who is not a guest), so a controller only checks the
+ * ANALYTICS admin, then a workspace member who is not a guest), so a controller only checks the
  * query against the entity's fields and runs it.
  */
 
