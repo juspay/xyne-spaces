@@ -18,8 +18,10 @@ import { deskMetricsRepository } from '../database/repositories/deskMetricsRepos
 import { EmailChannelPreferenceRepository } from '../database/repositories/emailChannelPreferenceRepository.js';
 import { ChannelRepository } from '../database/repositories/channelRepository.js';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository.js';
+import { ContractError } from '@/framework/api';
 import {
   assertChannelMembership,
+  assertChannelMembershipOf,
   canViewDeskInsights,
   getSupportAccessTypes,
 } from '@/utils/channelMembership';
@@ -103,8 +105,12 @@ type CustomFieldFilterArg = {
   perKeyFilters?: Record<string, { values?: string[]; textTerms?: string[] }>;
 };
 
-const getStringQueryParam = (req: Request, name: string): string | undefined => {
-  const value = req.query[name];
+type MetricsQuery = Record<string, unknown>;
+/** The caller as the metrics handlers need it (the typed route's user, or req.user). */
+type MetricsCaller = { id?: string; workspaceId?: string; role?: string } | undefined;
+
+const getStringQueryParam = (query: MetricsQuery, name: string): string | undefined => {
+  const value = query[name];
   return typeof value === 'string' ? value : undefined;
 };
 
@@ -114,7 +120,7 @@ export class DeskMetricsController {
   private channelParticipantRepo = new ChannelParticipantRepository();
 
   private parseMetricsQuery(
-    req: Request,
+    req: MetricsQuery,
   ):
     | {
         ok: true;
@@ -265,57 +271,58 @@ export class DeskMetricsController {
     });
   }
 
-  private guestVisibilityFor(req: Request, preference: { metricsGuestVisibility?: string | null }) {
-    return req.user?.role === WorkspaceRole.GUEST
+  private guestVisibilityFor(user: MetricsCaller, preference: { metricsGuestVisibility?: string | null }) {
+    return user?.role === WorkspaceRole.GUEST
       ? parseDeskMetricsGuestVisibility(preference.metricsGuestVisibility)
       : undefined;
   }
 
-  getMetrics = async (req: Request, res: Response): Promise<void> => {
-    const { channelId } = req.params;
-
+  /** GET /channels/:channelId/metrics (typed route; the SDK dispatcher calls it too). */
+  async metrics(input: { params: { channelId: string }; query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsResponse> {
+    const { channelId } = input.params;
     try {
-      const access = await assertChannelMembership(req, channelId);
-      if (!access.ok) {
-        res.status(access.status).json({ error: access.error });
-        return;
-      }
+      const access = await assertChannelMembershipOf(input.user, channelId);
+      if (!access.ok) throw new ContractError(access.status, { error: access.error });
 
       const preference = await this.preferenceRepo.findByChannelId(channelId);
-      if (!preference?.metricsEnabled) {
-        res.status(403).json({ error: 'Metrics are not enabled for this desk' });
-        return;
-      }
+      if (!preference?.metricsEnabled) throw new ContractError(403, { error: 'Metrics are not enabled for this desk' });
 
       // Guests keep trend-only metrics (XYNE-63224); everyone else manages the desk.
-      const isGuestUser = req.user?.role === WorkspaceRole.GUEST;
-      if (
-        !isGuestUser &&
-        !(await canViewDeskInsights(channelId, access.userId, preference.ownerUserId))
-      ) {
-        res.status(403).json({ error: 'Only the desk owner or a channel admin can view metrics for this desk' });
-        return;
+      const isGuestUser = input.user?.role === WorkspaceRole.GUEST;
+      if (!isGuestUser && !(await canViewDeskInsights(channelId, access.userId, preference.ownerUserId))) {
+        throw new ContractError(403, { error: 'Only the desk owner or a channel admin can view metrics for this desk' });
       }
 
-      const query = this.parseMetricsQuery(req);
-      if (!query.ok) {
-        res.status(400).json({ error: query.error });
-        return;
-      }
+      const query = this.parseMetricsQuery(input.query);
+      if (!query.ok) throw new ContractError(400, { error: query.error });
 
       const metrics = await this.metricsForChannel(channelId, preference, query);
-      res.json({ ...metrics, guestVisibility: this.guestVisibilityFor(req, preference) });
+      return { ...metrics, guestVisibility: this.guestVisibilityFor(input.user, preference) };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to compute metrics', { channelId, error });
-      res.status(500).json({ error: 'Failed to compute desk metrics' });
+      throw new ContractError(500, { error: 'Failed to compute desk metrics' });
     }
-  };
+  }
 
   /**
    * GET /desk-metrics/desks
    * No exemptions: every caller (agent or human, on either mount) is trimmed
    * to the desks they manage.
    */
+  async desks(input: { user: MetricsCaller }): Promise<DeskMetricsDeskListResponse> {
+    const userId = input.user?.id;
+    const workspaceId = input.user?.workspaceId;
+    if (!userId || !workspaceId) throw new ContractError(401, { error: 'Authentication required' });
+    try {
+      const desks = await deskMetricsRepository.listAccessibleDesks(workspaceId, userId);
+      return { desks: await this.filterToManagedDesks(desks, userId) };
+    } catch (error) {
+      logger.error('[DeskMetrics] Failed to list desks', { error });
+      throw new ContractError(500, { error: 'Failed to list desks' });
+    }
+  }
+
   listDesks = async (req: Request, res: Response): Promise<void> => {
     try {
       const userId = req.user?.id;
@@ -686,8 +693,9 @@ export class DeskMetricsController {
     return notes;
   }
 
-  getAggregateMetrics = async (req: Request, res: Response): Promise<void> => {
-    const rawIds = getStringQueryParam(req, 'channelIds') ?? '';
+  /** GET /desk-metrics/aggregate?channelIds=a,b (typed route; the SDK dispatcher calls it too). */
+  async aggregate(input: { query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsAggregateResponse> {
+    const rawIds = getStringQueryParam(input.query, 'channelIds') ?? '';
     const channelIds = [
       ...new Set(
         rawIds
@@ -697,25 +705,14 @@ export class DeskMetricsController {
       ),
     ];
 
-    if (channelIds.length === 0) {
-      res.status(400).json({ error: 'channelIds is required (comma-separated)' });
-      return;
-    }
+    if (channelIds.length === 0) throw new ContractError(400, { error: 'channelIds is required (comma-separated)' });
     if (channelIds.length > DESK_METRICS_MAX_AGGREGATE_DESKS) {
-      res
-        .status(400)
-        .json({
-          error: `Cannot aggregate more than ${DESK_METRICS_MAX_AGGREGATE_DESKS} desks at once`,
-        });
-      return;
+      throw new ContractError(400, { error: `Cannot aggregate more than ${DESK_METRICS_MAX_AGGREGATE_DESKS} desks at once` });
     }
 
     try {
-      const query = this.parseMetricsQuery(req);
-      if (!query.ok) {
-        res.status(400).json({ error: query.error });
-        return;
-      }
+      const query = this.parseMetricsQuery(input.query);
+      if (!query.ok) throw new ContractError(400, { error: query.error });
 
       const contributions: DeskMetricsContribution[] = [];
       const skipped: DeskMetricsSkippedDesk[] = [];
@@ -724,8 +721,8 @@ export class DeskMetricsController {
       // Guests skip role checks. Other callers get ONE batched
       // lookup for admin + owned desks rather than a per-desk findParticipant
       // round-trip in the loop below.
-      const isGuestUser = req.user?.role === WorkspaceRole.GUEST;
-      const userId = req.user?.id;
+      const isGuestUser = input.user?.role === WorkspaceRole.GUEST;
+      const userId = input.user?.id;
       let adminChannelIds = new Set<string>();
       let ownedChannelIds = new Set<string>();
       let supportAccessTypes: string[] = [];
@@ -740,7 +737,7 @@ export class DeskMetricsController {
       // Keep per-desk fan-out sequential to bound peak DB connections.
       for (const channelId of channelIds) {
         try {
-          const access = await assertChannelMembership(req, channelId);
+          const access = await assertChannelMembershipOf(input.user, channelId);
           if (!access.ok) {
             skipped.push({
               channelId,
@@ -767,7 +764,7 @@ export class DeskMetricsController {
 
           const channel = await this.channelRepo.findById(channelId);
           const metrics = await this.metricsForChannel(channelId, preference, query);
-          guestVisibility ??= this.guestVisibilityFor(req, preference);
+          guestVisibility ??= this.guestVisibilityFor(input.user, preference);
           contributions.push({ channelId, channelName: channel?.name ?? null, metrics });
         } catch (error) {
           logger.error('[DeskMetrics] Aggregate: desk failed, skipping', { channelId, error });
@@ -777,27 +774,19 @@ export class DeskMetricsController {
 
       if (contributions.length === 0) {
         if (skipped.some(desk => desk.reason === 'error')) {
-          res.status(500).json({
-            error: 'Failed to compute desk metrics',
-            skipped,
-          });
-          return;
+          throw new ContractError(500, { error: 'Failed to compute desk metrics', skipped });
         }
-
-        res.status(403).json({
-          error: 'None of the selected desks have metrics available',
-          skipped,
-        });
-        return;
+        throw new ContractError(403, { error: 'None of the selected desks have metrics available', skipped });
       }
 
       const aggregate = aggregateDeskMetrics(contributions);
-      res.json({ ...aggregate, skipped, guestVisibility } satisfies DeskMetricsAggregateResponse);
+      return { ...aggregate, skipped, guestVisibility } satisfies DeskMetricsAggregateResponse;
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to compute aggregate metrics', { channelIds, error });
-      res.status(500).json({ error: 'Failed to compute desk metrics' });
+      throw new ContractError(500, { error: 'Failed to compute desk metrics' });
     }
-  };
+  }
 }
 
 export const deskMetricsController = new DeskMetricsController();

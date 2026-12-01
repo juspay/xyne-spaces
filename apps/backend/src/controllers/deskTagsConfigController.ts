@@ -3,7 +3,7 @@ import { tagService, TagsConfigShapeSchema, DEFAULT_DESK_EMAIL_CONFIG } from '@/
 import { deskEmailConfigKey, DESK_EMAIL_SOURCE_TYPE } from '@/tags';
 import { getGroupedTagsWithConfig } from '@/tags/presentation';
 import { logger } from '../utils/logger';
-import { TAG_FORMAT_REGEX, ChannelRole } from '@xyne/shared';
+import { api, TAG_FORMAT_REGEX, ChannelRole } from '@xyne/shared';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { canViewDeskInsights } from '@/utils/channelMembership';
@@ -13,6 +13,7 @@ import { generateLlmTags } from '@/tags/generators/llm';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { syncTicketTagsFromEmail } from '@/tags/deskTicket';
 import { addDeskEmailTagTx } from '@/bypassAcl/transactions/deskTagsConfigController';
+import { ContractError, controller } from '@/framework/api';
 
 /**
  * Epoch-ms query param as a Date, or null when it is missing or unusable. The
@@ -41,42 +42,46 @@ export class DeskTagsConfigController {
   private classificationRepo = new EmailClassificationRepository();
   private emailRepo = new EmailRepository();
 
-  private async assertAccess(
-    req: Request,
-    res: Response,
+  /**
+   * The caller may read (a channel member) or manage (channel admin, channel creator or desk
+   * owner) this channel's tags: their user id, else a ContractError (401, 404 or 403).
+   */
+  private async checkAccess(
+    user: { id?: string; workspaceId?: string } | undefined,
     channelId: string,
     requireManageAccess = false,
-  ): Promise<string | null> {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return null;
-    }
+  ): Promise<string> {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
+    if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
 
     const channel = await this.channelRepo.findById(channelId);
-    if (!channel || channel.workspaceId !== workspaceId) {
-      res.status(404).json({ error: 'Channel not found' });
-      return null;
-    }
+    if (!channel || channel.workspaceId !== workspaceId) throw new ContractError(404, { error: 'Channel not found' });
 
     // Single query gives membership + role together
     const participant = await this.channelParticipantRepo.findParticipant(channelId, userId);
-    if (!participant) {
-      res.status(403).json({ error: 'Not a member of this channel' });
-      return null;
-    }
+    if (!participant) throw new ContractError(403, { error: 'Not a member of this channel' });
 
     if (requireManageAccess) {
       if (participant.role === ChannelRole.ADMIN) return userId;        // channel admin
       if (channel.createdBy === userId) return userId;                  // channel creator
       const preference = await this.classificationRepo.findRawPreferenceByChannelId(channelId);
       if (preference?.ownerUserId === userId) return userId;            // desk owner
-      res.status(403).json({ error: 'Only the desk owner or a channel admin can manage tag generation config' });
-      return null;
+      throw new ContractError(403, { error: 'Only the desk owner or a channel admin can manage tag generation config' });
     }
 
     return userId;
+  }
+
+  /** checkAccess for the untyped handlers below: writes the refusal and answers null. */
+  private async assertAccess(req: Request, res: Response, channelId: string, requireManageAccess = false): Promise<string | null> {
+    try {
+      return await this.checkAccess(req.user, channelId, requireManageAccess);
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      res.status(error.status).json(error.body);
+      return null;
+    }
   }
 
   /**
@@ -272,13 +277,10 @@ export class DeskTagsConfigController {
     }
   };
 
-  // Resolves emailId → channelId. Responds 404 if email not found.
-  private async getChannelIdFromEmail(emailId: string, res: Response): Promise<string | null> {
+  // Resolves emailId → channelId; 404 if the email is not found.
+  private async channelIdOfEmail(emailId: string): Promise<string> {
     const email = await this.emailRepo.findById(emailId);
-    if (!email) {
-      res.status(404).json({ error: 'Email not found' });
-      return null;
-    }
+    if (!email) throw new ContractError(404, { error: 'Email not found' });
     return email.channelId;
   }
 
@@ -287,54 +289,48 @@ export class DeskTagsConfigController {
    * Returns grouped tags + config options for a specific email.
    * ACL: user must be a channel member.
    */
-  getDeskEmailTags = async (req: Request, res: Response): Promise<void> => {
-    const { emailId } = req.params;
+  deskEmailTags = controller(api.tags.deskEmail, async (input) => {
+    const { emailId } = input.params;
 
-    const channelId = await this.getChannelIdFromEmail(emailId, res);
-    if (!channelId) return;
+    const channelId = await this.channelIdOfEmail(emailId);
 
-    const userId = await this.assertAccess(req, res, channelId);
-    if (!userId) return;
+    await this.checkAccess(input.user, channelId);
 
     try {
       const groups = await getGroupedTagsWithConfig(emailId, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey(channelId));
-      res.json({ groups });
+      return { groups };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DESK-TAGS] Failed to get email tags', { emailId, error });
-      res.status(500).json({ error: 'Failed to get email tags' });
+      throw new ContractError(500, { error: 'Failed to get email tags' });
     }
-  };
+  });
 
   /**
    * POST /api/tags/entity/desk-email/:emailId
    * Manually adds a tag to a specific email.
    * ACL: user must be desk owner, channel creator, or channel admin.
    */
-  addDeskEmailTag = async (req: Request, res: Response): Promise<void> => {
-    const { emailId } = req.params;
-    const { category, tag } = req.body ?? {};
+  addDeskEmailTag = controller(api.tags.deskEmailAdd, async (input, reply) => {
+    const { emailId } = input.params;
+    const { category, tag } = input.body ?? {};
 
     if (typeof category !== 'string' || typeof tag !== 'string') {
-      res.status(400).json({ error: 'category and tag are required' });
-      return;
+      throw new ContractError(400, { error: 'category and tag are required' });
     }
     if (!TAG_FORMAT_REGEX.test(category)) {
-      res.status(400).json({ error: `Tag category "${category}" does not match required format (lowercase, hyphen-separated, alphanumeric)` });
-      return;
+      throw new ContractError(400, { error: `Tag category "${category}" does not match required format (lowercase, hyphen-separated, alphanumeric)` });
     }
     if (!TAG_FORMAT_REGEX.test(tag)) {
-      res.status(400).json({ error: `Tag "${tag}" does not match required format (lowercase, hyphen-separated, alphanumeric)` });
-      return;
+      throw new ContractError(400, { error: `Tag "${tag}" does not match required format (lowercase, hyphen-separated, alphanumeric)` });
     }
 
-    const channelId = await this.getChannelIdFromEmail(emailId, res);
-    if (!channelId) return;
+    const channelId = await this.channelIdOfEmail(emailId);
 
-    const userId = await this.assertAccess(req, res, channelId, true);
-    if (!userId) return;
+    const userId = await this.checkAccess(input.user, channelId, true);
 
-    const workspaceId = req.user?.workspaceId;
-    if (!workspaceId) return; // assertAccess already guaranteed this; satisfies TS
+    const workspaceId = input.user?.workspaceId;
+    if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' }); // checkAccess already guaranteed this; satisfies TS
     const configKey = deskEmailConfigKey(channelId);
 
     try {
@@ -344,14 +340,12 @@ export class DeskTagsConfigController {
         : DEFAULT_DESK_EMAIL_CONFIG.categories;
       const catConfig = configCategories[category];
       if (!catConfig) {
-        res.status(400).json({ error: `Tag category "${category}" is not configured` });
-        return;
+        throw new ContractError(400, { error: `Tag category "${category}" is not configured` });
       }
 
       const allowedTags: string[] = catConfig.tags ?? [];
       if (!catConfig.is_new_tag_allowed && !allowedTags.includes(tag)) {
-        res.status(400).json({ error: `Tag "${tag}" is not in the allowed list for category "${category}"` });
-        return;
+        throw new ContractError(400, { error: `Tag "${tag}" is not in the allowed list for category "${category}"` });
       }
 
       // Advisory lock scoped to (sourceType, sourceId, category) serializes concurrent
@@ -361,51 +355,49 @@ export class DeskTagsConfigController {
       // Sync ticket tags outside the transaction — raw tx bypasses tagService hooks.
       void syncTicketTagsFromEmail(emailId);
 
-      res.status(201).json({ success: true });
+      reply.status(201);
+      return { success: true };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       if (error?.status === 409) {
         logger.debug('[DESK-TAGS] addDeskEmailTag: tag already exists (idempotent)', { emailId, category, tag });
-        res.status(200).json({ success: true, existed: true });
-        return;
+        return { success: true, existed: true };
       }
       logger.error('[DESK-TAGS] Failed to add email tag', { emailId, category, tag, error });
-      res.status(error?.status ?? 500).json({ error: error?.message ?? 'Failed to add tag' });
+      throw new ContractError(error?.status ?? 500, { error: error?.message ?? 'Failed to add tag' });
     }
-  };
+  });
 
   /**
    * DELETE /api/tags/entity/desk-email/:emailId
    * Removes a manually-added tag from a specific email.
    * ACL: user must be desk owner, channel creator, or channel admin.
    */
-  removeDeskEmailTag = async (req: Request, res: Response): Promise<void> => {
-    const { emailId } = req.params;
-    const { category, tag } = req.body ?? {};
+  removeDeskEmailTag = controller(api.tags.deskEmailRemove, async (input) => {
+    const { emailId } = input.params;
+    const { category, tag } = input.body ?? {};
 
     if (typeof category !== 'string' || typeof tag !== 'string') {
-      res.status(400).json({ error: 'category and tag are required' });
-      return;
+      throw new ContractError(400, { error: 'category and tag are required' });
     }
 
-    const channelId = await this.getChannelIdFromEmail(emailId, res);
-    if (!channelId) return;
+    const channelId = await this.channelIdOfEmail(emailId);
 
-    const userId = await this.assertAccess(req, res, channelId, true);
-    if (!userId) return;
+    const userId = await this.checkAccess(input.user, channelId, true);
 
     const configKey = deskEmailConfigKey(channelId);
 
     try {
       await tagService.deleteTag(emailId, DESK_EMAIL_SOURCE_TYPE, category, tag, userId, true, configKey);
-      res.json({ success: true });
+      return { success: true };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       if (error?.status === 404) {
-        res.status(404).json({ error: error.message });
-        return;
+        throw new ContractError(404, { error: error.message });
       }
       logger.error('[DESK-TAGS] Failed to remove email tag', { emailId, category, tag, error });
-      res.status(500).json({ error: 'Failed to remove tag' });
+      throw new ContractError(500, { error: 'Failed to remove tag' });
     }
-  };
+  });
 }
 

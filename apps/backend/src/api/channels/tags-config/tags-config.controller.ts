@@ -2,7 +2,7 @@ import { api, ChannelRole } from '@xyne/shared';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailClassificationRepository } from '@/database/repositories/emailClassificationRepository';
-import { ContractError, controller, type AccessCheck } from '@/framework/api';
+import { type AccessCheck, ContractError, controller } from '@/framework/api';
 import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG, deskEmailConfigKey, invalidateTagConfigCache, tagService } from '@/tags';
 import { TagsConfigShapeSchema } from '@/tags';
 import { internal } from '../../settings.helpers';
