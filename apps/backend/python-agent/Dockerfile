@@ -40,13 +40,22 @@ RUN case "$DIARIZATION_ENABLED" in \
             ;; \
     esac
 
+# The private build puts xyne_object_crypto's wheel here (transcript encryption); an open-source
+# build has none and stores transcripts in plaintext. Separate from the hash-pinned install.
+COPY vendor/ /tmp/vendor/
+RUN for whl in /tmp/vendor/*.whl; do \
+        [ -e "$whl" ] || continue; \
+        pip install --no-cache-dir --no-deps "$whl"; \
+    done \
+    && rm -rf /tmp/vendor
+
 COPY . .
 
 # Bake the model files into the image (turn detector, Silero VAD). The runtime image runs
 # with HF_HUB_OFFLINE=1, so a model missing here fails at startup instead of downloading later.
 RUN python download_models.py \
     && mkdir -p /app/transcriptions /app/.config/matplotlib \
-    && rm -f Dockerfile requirements-diarization.txt system.excalidraw
+    && rm -rf Dockerfile requirements-diarization.txt system.excalidraw vendor
 
 # Runtime: distroless Python 3.11 on Debian 12. No shell, no package manager, no curl.
 # The chart's health checks are httpGet probes run by the kubelet, so they need nothing here.

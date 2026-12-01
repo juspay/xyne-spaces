@@ -1340,7 +1340,8 @@ export class CallController {
       }
 
       // 4. Process the transcript and generate AI summary
-      await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript);
+      const report = hasTranscript ? await transcriptService.storedTranscriptReport(callId) : null;
+      await transcriptService.processCallWithSummary(callId, callMessage.messageId, report);
 
       logger.info(`Successfully processed transcript and AI summary for call ${callId}`);
       return { success: true, message: 'Transcript and summary processed successfully' };

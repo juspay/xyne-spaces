@@ -158,7 +158,7 @@ async def entrypoint(ctx: JobContext):
         return
     logger.info(
         f"call_session_ready | encrypted={call_session.call_key is not None}, "
-        f"transcript_encrypted={call_session.transcript_key is not None}"
+        f"transcript_encrypted={call_session.transcript_sealer is not None}"
     )
 
     # Initialize conversation store (Redis-backed, without OpenAI client yet)
@@ -250,29 +250,19 @@ async def entrypoint(ctx: JobContext):
         else:
             logger.warning(f"gcs_bucket_not_available | project={config.gcs_project_id}, bucket={config.gcs_bucket_name}, fallback=local")
 
-    # The backend encrypts what it stores: write the transcript under the call's storage key.
-    # Holding a key but unable to use it (no bucket, so local disk, or a bucket that takes no
-    # key) would write in clear, so do not join.
-    transcript_key = call_session.transcript_key
-    if transcript_key is not None:
-        keyed_bucket = bucket.with_object_key(transcript_key.key, transcript_key.wrapped_key) if bucket is not None else None
-        if keyed_bucket is None:
-            reason = "no_bucket" if bucket is None else "bucket_takes_no_key"
-            logger.error(
-                f"transcript_key_unusable | reason={reason}, storage_provider={config.storage_provider}, action=not_joining"
-            )
-            ctx.shutdown(reason="transcript_key_unusable")
-            return
-        bucket = keyed_bucket
-        logger.info("transcript_encryption_enabled | mode=csek")
+    # With the call's storage key, the transcript is sealed before it leaves the pod. It is
+    # never written in clear to local disk instead, so without a bucket the agent doesn't join.
+    sealer = call_session.transcript_sealer
+    if sealer is not None and bucket is None:
+        logger.error(f"transcript_key_unusable | reason=no_bucket, storage_provider={config.storage_provider}, action=not_joining")
+        ctx.shutdown(reason="transcript_key_unusable")
+        return
 
-    # Initialize transcription storage (GCS with buffer, or local fallback)
-    use_buffer = bucket is not None  # Always buffer when GCS is available
     transcription_storage = TranscriptionStorage(
         call_id=call_id,
         safe_call_id=safe_call_id,
         bucket=bucket,
-        use_buffer=use_buffer,
+        sealer=sealer,
         flush_every_n=config.transcript_flush_every_n,
         base_load_max_retries=config.transcript_base_load_max_retries,
         base_load_backoff_cap_s=config.transcript_base_load_backoff_cap_s,
@@ -280,12 +270,13 @@ async def entrypoint(ctx: JobContext):
 
     identified_storage = None
     if config.diarization_enabled:
-        # Initialize identified transcript storage (parallel to primary, written with real names)
+        # Speaker-identified transcript (voiceprint names): its own object, same key
         identified_storage = TranscriptionStorage(
             call_id=f"{call_id}_identified",
-            safe_call_id=f"{safe_call_id}_identified",
+            safe_call_id=safe_call_id,
             bucket=bucket,
-            use_buffer=use_buffer,
+            sealer=sealer,
+            identified=True,
             flush_every_n=config.transcript_flush_every_n,
             base_load_max_retries=config.transcript_base_load_max_retries,
             base_load_backoff_cap_s=config.transcript_base_load_backoff_cap_s,

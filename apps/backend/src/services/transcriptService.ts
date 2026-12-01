@@ -40,17 +40,14 @@ import { mapWithConcurrency } from '@/utils/concurrency';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
+import { formatTranscriptEntries, transcriptObjectPath, type TranscriptEntry } from './transcriptFormat';
+
 const SPEAKER_IDENTIFICATION_CAC_KEY = 'speaker_identification_config';
 
-export interface TranscriptEntry {
-  user: string;
-  text: string;
-  timestamp: number;
-  participant_identity: string;
-}
+export type { TranscriptEntry };
 
 // Shape of the metadata stored on a transcript message attachment. Written in
-// postCallTranscript/processCallWithSummary and read back by the reconcile dedup guard.
+// recordTranscript and read back by the reconcile dedup guard.
 export interface TranscriptAttachmentMetadata {
   callId: string;
   type: 'transcript' | 'identified_transcript';
@@ -58,12 +55,45 @@ export interface TranscriptAttachmentMetadata {
   participantCount: number;
   version: number;
   entryCount: number;
+  /** Sealed by the agent under the call's storage key: the backend cannot read it. */
+  encrypted?: boolean;
   createdAt?: string;
   lastUpdatedAt?: string;
 }
 
-// Consolidation gap: if same speaker speaks within this gap, merge into single entry
-const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
+/**
+ * A finished transcript in the transcription bucket, as the agent reports it (transcript-ready)
+ * or as its object metadata records it. The agent formats it line by line while the call runs,
+ * so it is stored ready to use; the backend never reformats or re-uploads it, and when
+ * `encrypted` it never reads it at all.
+ */
+export interface TranscriptObject {
+  path: string;
+  entryCount: number;
+  encrypted: boolean;
+  durationSeconds: number;
+  participantCount: number;
+}
+
+export interface TranscriptReport {
+  transcript: TranscriptObject;
+  /** The speaker-identified transcript (voiceprint names), when the agent wrote one. */
+  identified?: TranscriptObject;
+}
+
+export { transcriptObjectPath };
+
+/** Object metadata the agent writes (python-agent transcription/storage.py). */
+const OBJECT_META = {
+  entries: 'transcript-entries',
+  start: 'transcript-start',
+  end: 'transcript-end',
+  participants: 'transcript-participants',
+  version: 'enc-v',
+} as const;
+/** `enc-v` of an object the agent sealed: only the encryption service opens it. */
+const AGENT_SEALED_VERSION = '3';
+
 
 // AI Summary prompt for call transcripts - Markdown format
 const CALL_SUMMARY_PROMPT = `
@@ -414,215 +444,148 @@ export class TranscriptService {
   //   }
   
   /**
-   * Main entry point - attach transcript to existing call message when call ends
-   * @param callId - The external call ID
-   * @param messageId - The message ID of the call message from frontend
+   * Records where the call's transcript is: the transcript attachment on the call message
+   * (created or updated, with a version bump) and `Call.transcript`. Reads nothing from storage.
    */
-  async postCallTranscript(callId: string, messageId: string): Promise<void> {
-    try {
-      logger.info(`[${callId}] transcript_processing_started`, { message_id: messageId });
-
-      // 0. Check if transcript attachment already exists for this CALL (not just this message)
-      // This handles cases where multiple messages might be created for the same call
-      const existingTranscriptAttachment =
-        await repositories.messageAttachments.findTranscriptByCallId(callId);
-
-      const isUpdate = !!existingTranscriptAttachment;
-      if (isUpdate) {
-        logger.info(
-          `Transcript for call ${callId} already exists (attachment: ${existingTranscriptAttachment.id}). Will update with latest data.`
-        );
-      }
-
-      // 1. Get call details
-      logger.info(`[${callId}] call_lookup_started`);
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        logger.error(`[${callId}] call_not_found`);
-        return;
-      }
-      logger.info(`[${callId}] call_found`, { call_status: call.status, created_by: call.createdByUserId });
-
-      // Get channel for workspaceId
-      if (!call.channelId) {
-        logger.error(`[${callId}] channel_id_missing`);
-        return;
-      }
-      const channel = await repositories.channels.findById(call.channelId);
-      if (!channel) {
-        logger.error(`[${callId}] channel_not_found`, { channel_id: call.channelId });
-        return;
-      }
-
-      // Note: Status check removed - webhook only fires when room disconnects,
-      // which means all users have left (agent is always the last to leave)
-
-      // 2. Get the call message to retrieve conversationId
-      logger.info(`[${callId}] message_lookup_started`, { message_id: messageId });
-      const callMessage = await repositories.messages.findById(messageId);
-      if (!callMessage) {
-        logger.warn(`[${callId}] message_not_found`, { message_id: messageId });
-        return;
-      }
-      logger.info(`[${callId}] message_found`, { message_id: messageId, conversation_id: callMessage.conversationId });
-
-      // 3. Retrieve transcript from GCS or local file
-      const transcriptContent = await this.retrieveTranscript(callId);
-
-      if (!transcriptContent) {
-        logger.error(`Transcript file not found for call: ${callId}`);
-        throw new Error(`Transcript file not found for call: ${callId}`);
-      }
-
-      // 4. Parse JSONL entries
-      logger.info(`[${callId}] transcript_parsing_started`);
-      const entries = this.parseTranscriptEntries(transcriptContent);
-      if (entries.length === 0) {
-        logger.error(`[${callId}] transcript_parsing_failed`, { entries_count: 0 });
-        throw new Error(`No valid transcript entries found for call: ${callId}`);
-      }
-      const uniqueSpeakers = new Set(entries.map((e) => e.user)).size;
-      logger.info(`[${callId}] transcript_parsed`, { entries_count: entries.length, speakers_count: uniqueSpeakers });
-
-      // 5. Format as plain text (usernames are already included in transcript entries)
-      logger.info(`[${callId}] transcript_formatting_started`, { format: 'plain_text' });
-      const formattedTranscript = this.formatTranscript(entries, callId);
-      logger.info(`[${callId}] transcript_formatted`, { format: 'plain_text', characters_count: formattedTranscript.length });
-
-      // 6. Upload raw formatted transcript immediately (no translation yet - non-blocking)
-      const txtStoragePath = await this.uploadFormattedTranscript(callId, formattedTranscript);
-
-      // Drop any cached translations from a previous run — they're of the old content.
-      await this.purgeTranslatedTranscriptCache(callId);
-
-      // 7. Keep the original JSONL file for debugging/archival purposes
-      // Note: Not deleting the JSONL file as it may be useful for troubleshooting
-
-      // 8. Use plain path (storage abstraction handles bucket routing)
-      const storagePath = txtStoragePath;
-
-      // 9. Calculate metadata
-      const firstTimestamp = entries[0].timestamp;
-      const lastTimestamp = entries[entries.length - 1].timestamp;
-      const durationSeconds = Math.round(lastTimestamp - firstTimestamp);
-      const uniqueParticipants = Array.from(new Set(entries.map((e) => e.user))).filter(Boolean);
-
-      // 11. Update existing attachment or create new one
-      if (isUpdate && existingTranscriptAttachment) {
-        // Get existing version or start at 1
-        const existingMetadata = existingTranscriptAttachment.metadata as any;
-        const currentVersion = existingMetadata?.version || 1;
-
-        // IMPORTANT: Update entityId to point to current message
-        // This ensures the attachment shows up with the correct message in the UI
-        await repositories.messageAttachments.update(existingTranscriptAttachment.id, {
-          url: storagePath,
-          size: formattedTranscript.length,
-          metadata: {
-            callId,
-            type: 'transcript',
-            duration: durationSeconds,
-            participantCount: uniqueParticipants.length,
-            version: currentVersion + 1,
-            lastUpdatedAt: new Date().toISOString(),
-            entryCount: entries.length,
-          },
-        });
-        logger.info(`Updated transcript attachment ${existingTranscriptAttachment.id} to version ${currentVersion + 1}, linked to message ${messageId}`);
-      } else {
-        logger.info(`[${callId}] attachment_creation_started`, { message_id: messageId, attachment_type: 'transcript' });
-        const attachment = await repositories.messageAttachments.create({
-          entityId: messageId,
-          entityType: AttachmentEntityType.CHAT,
-          originalFilename: `call_transcript.txt`,
-          size: formattedTranscript.length,
-          mimetype: 'text/plain',
-          url: storagePath,
-          uploadedByUserId: call.createdByUserId,
-          createdBy: call.createdByUserId,
-          storageProvider: config.fileStorage.provider,
-          conversationId: callMessage.conversationId,
-          channelId: call.channelId,
-          workspaceId: channel.workspaceId,
-          metadata: {
-            callId,
-            type: 'transcript',
-            duration: durationSeconds,
-            participantCount: uniqueParticipants.length,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            entryCount: entries.length,
-          },
-        });
-        logger.info(`[${callId}] attachment_created`, { attachment_id: attachment.id, path: storagePath });
-      }
-
-      // 11. Save transcript URL to Call record for easier access (used by recordings feature)
-      await repositories.calls.update(call.id, {
-        transcript: storagePath,
-      });
-      logger.info(`[${callId}] call_record_updated`, { fields_updated: 'transcript' });
-
-      // 12. Update the call message to indicate it has an attachment
-      await repositories.messages.update(messageId, {
-        hasAttachment: true,
-      });
-
-      logger.info(`[${callId}] transcript_processing_completed`, { message_id: messageId });
-
-      // 13. Attach identified transcript (real-name labelled) as a second attachment when available.
-      // Written by the Python agent's RealtimeIdentifier during the call into
-      // transcriptions/{callId}_identified.jsonl — may not exist if no voiceprints were enrolled.
-      void this.attachIdentifiedTranscriptIfExists(callId, messageId, call.createdByUserId, callMessage.conversationId, call.channelId, channel.workspaceId);
-    } catch (error) {
-      logger.error(`[${callId}] transcript_processing_failed`, { message_id: messageId, error: error, stack: error instanceof Error ? error.stack : undefined });
-      // Throw error to allow controller to return proper error response
-      throw error;
+  async recordTranscript(callId: string, messageId: string, report: TranscriptReport): Promise<void> {
+    const call = await repositories.calls.findByExternalId(callId);
+    if (!call?.channelId) {
+      logger.error(`[${callId}] transcript_record_skipped`, { reason: call ? 'no_channel' : 'call_not_found' });
+      return;
     }
-  }
-
-  /**
-   * Retrieve transcript from dedicated transcript GCS bucket
-   * Returns raw JSONL content or null if not found
-   *
-   * TEST MODE: Set USE_TEST_TRANSCRIPT=true to use local transcript.json file
-   */
-  async retrieveTranscript(callId: string): Promise<string | null> {
-    const storagePath = `transcriptions/${callId}.jsonl`;
-    try {
-      logger.info(`[${callId}] transcript_fetch_started`, { path: storagePath });
-
-      const exists = await this.transcriptStorage.fileExists(storagePath);
-
-      if (!exists) {
-        logger.error(`[${callId}] transcript_download_failed`, { error: 'file_not_found', path: storagePath });
-        throw new Error(`Transcript file not found: ${storagePath}`);
-      }
-
-      logger.info(`[${callId}] transcript_download_started`);
-      const downloadStart = Date.now();
-      const buffer = await this.transcriptStorage.getFileBuffer(storagePath);
-      logger.info(`[${callId}] transcript_download_completed`, { bytes_downloaded: buffer.length, duration_ms: Date.now() - downloadStart });
-      return buffer.toString('utf-8');
-    } catch (error) {
-      logger.error(`[${callId}] transcript_download_failed`, { error: error, path: storagePath, stack: error instanceof Error ? error.stack : undefined });
-      throw error;
+    const channel = await repositories.channels.findById(call.channelId);
+    const callMessage = await repositories.messages.findById(messageId);
+    if (!channel || !callMessage) {
+      logger.error(`[${callId}] transcript_record_skipped`, { reason: channel ? 'message_not_found' : 'channel_not_found' });
+      return;
     }
-  }
-
-  /**
-   * Stores transcript entries as the call's raw JSONL transcript, where
-   * retrieveTranscript reads it. For transcripts that don't come from the
-   * transcription agent (e.g. Google Meet's own, services/meetTranscriptService.ts).
-   */
-  async storeRawTranscript(callId: string, entries: TranscriptEntry[]): Promise<void> {
-    const buffer = Buffer.from(entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n', 'utf-8');
-    await this.transcriptStorage.uploadFileV2(buffer, {
-      path: `transcriptions/${callId}.jsonl`,
-      contentType: 'application/x-ndjson',
-      metadata: { callId, type: 'transcript' },
+    const { transcript } = report;
+    const metadata = (version: number, stamp: Record<string, string>): TranscriptAttachmentMetadata & Record<string, unknown> => ({
+      callId,
+      type: 'transcript',
+      duration: transcript.durationSeconds,
+      participantCount: transcript.participantCount,
+      version,
+      entryCount: transcript.entryCount,
+      encrypted: transcript.encrypted,
+      ...stamp,
     });
-    logger.info(`[${callId}] raw_transcript_stored`, { entries_count: entries.length });
+
+    const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
+    if (existing) {
+      const version = ((existing.metadata as TranscriptAttachmentMetadata | null)?.version ?? 1) + 1;
+      await repositories.messageAttachments.update(existing.id, {
+        url: transcript.path,
+        metadata: metadata(version, { lastUpdatedAt: new Date().toISOString() }),
+      });
+      logger.info(`[${callId}] transcript_attachment_updated`, { attachment_id: existing.id, version });
+    } else {
+      const attachment = await repositories.messageAttachments.create({
+        entityId: messageId,
+        entityType: AttachmentEntityType.CHAT,
+        originalFilename: `call_transcript.txt`,
+        size: 0,
+        mimetype: 'text/plain',
+        url: transcript.path,
+        uploadedByUserId: call.createdByUserId,
+        createdBy: call.createdByUserId,
+        storageProvider: config.fileStorage.provider,
+        conversationId: callMessage.conversationId,
+        channelId: call.channelId,
+        workspaceId: channel.workspaceId,
+        metadata: metadata(1, { createdAt: new Date().toISOString() }),
+      });
+      logger.info(`[${callId}] transcript_attachment_created`, { attachment_id: attachment.id });
+    }
+
+    await repositories.calls.update(call.id, { transcript: transcript.path });
+    await repositories.messages.update(messageId, { hasAttachment: true });
+    // Any cached translation is of an older transcript.
+    await this.purgeTranslatedTranscriptCache(callId);
+    logger.info(`[${callId}] transcript_recorded`, {
+      path: transcript.path,
+      entry_count: transcript.entryCount,
+      encrypted: transcript.encrypted,
+    });
+
+    if (report.identified) {
+      await this.recordIdentifiedTranscript(callId, messageId, call.createdByUserId, callMessage.conversationId, call.channelId, channel.workspaceId, report.identified)
+        .catch((err) => logger.error(`[${callId}] identified_transcript_record_failed`, { error: err }));
+    }
+  }
+
+  /**
+   * The stored transcript for `callId` as its object metadata describes it (no content read);
+   * null when the agent has not stored one. Used when no transcript-ready report is at hand:
+   * the reconcile fallback, the manual process button, admin reprocess.
+   */
+  async storedTranscriptReport(callId: string): Promise<TranscriptReport | null> {
+    const transcript = await this.storedTranscriptObject(transcriptObjectPath(callId));
+    if (!transcript) return null;
+    const identified = await this.storedTranscriptObject(transcriptObjectPath(callId, true));
+    return identified ? { transcript, identified } : { transcript };
+  }
+
+  private async storedTranscriptObject(path: string): Promise<TranscriptObject | null> {
+    const info = await this.transcriptStorage.headObject(path);
+    if (!info) return null;
+    const meta = info.metadata ?? {};
+    const num = (key: string) => {
+      const value = Number(meta[key]);
+      return Number.isFinite(value) ? value : 0;
+    };
+    return {
+      path,
+      entryCount: num(OBJECT_META.entries),
+      encrypted: meta[OBJECT_META.version] === AGENT_SEALED_VERSION,
+      durationSeconds: Math.round(num(OBJECT_META.end) - num(OBJECT_META.start)),
+      participantCount: num(OBJECT_META.participants),
+    };
+  }
+
+  /**
+   * The text of a stored transcript, read once, for a plaintext object only. An encrypted one
+   * is never read here: only the encryption service opens it (for the LLM gateway).
+   */
+  async readTranscriptText(object: TranscriptObject): Promise<string | null> {
+    if (object.encrypted) return null;
+    const buffer = await this.transcriptStorage.getFileBuffer(object.path);
+    return buffer.toString('utf-8');
+  }
+
+  /**
+   * Stores a transcript that does not come from the transcription agent (Google Meet's own,
+   * services/meetTranscriptService.ts) the way the agent stores one: formatted, at
+   * transcriptObjectPath, with the same metadata.
+   */
+  async storeTranscriptEntries(callId: string, entries: TranscriptEntry[]): Promise<TranscriptReport> {
+    const path = transcriptObjectPath(callId);
+    const formatted = this.formatTranscript(entries, callId);
+    const start = entries[0]?.timestamp ?? 0;
+    const end = entries[entries.length - 1]?.timestamp ?? start;
+    const participantCount = new Set(entries.map((e) => e.user).filter(Boolean)).size;
+    await this.transcriptStorage.uploadFileV2(Buffer.from(formatted, 'utf-8'), {
+      path,
+      contentType: 'text/plain; charset=utf-8',
+      metadata: {
+        callId,
+        type: 'transcript',
+        [OBJECT_META.entries]: String(entries.length),
+        [OBJECT_META.start]: String(start),
+        [OBJECT_META.end]: String(end),
+        [OBJECT_META.participants]: String(participantCount),
+      },
+    });
+    logger.info(`[${callId}] transcript_stored`, { entries_count: entries.length, path });
+    return {
+      transcript: {
+        path,
+        entryCount: entries.length,
+        encrypted: false,
+        durationSeconds: Math.round(end - start),
+        participantCount,
+      },
+    };
   }
 
   /**
@@ -647,85 +610,10 @@ export class TranscriptService {
     return entries;
   }
 
-  /**
-   * Consolidate transcript entries by merging consecutive entries from the same speaker
-   * when they occur within TRANSCRIPT_CONSOLIDATION_GAP_SECONDS of each other.
-   * Speaker changes always create a new entry.
-   */
-  private consolidateEntries(entries: TranscriptEntry[], callId: string): TranscriptEntry[] {
-    if (entries.length === 0) {
-      return [];
-    }
-
-    const consolidated: TranscriptEntry[] = [];
-    let currentEntry: TranscriptEntry = { ...entries[0] };
-
-    for (let i = 1; i < entries.length; i++) {
-      const entry = entries[i];
-      const timeSinceLastEntry = entry.timestamp - currentEntry.timestamp;
-      const sameUser = entry.user === currentEntry.user;
-
-      // Merge if same speaker and within the consolidation gap
-      if (sameUser && timeSinceLastEntry <= TRANSCRIPT_CONSOLIDATION_GAP_SECONDS) {
-        // Append text to current entry (with space separator)
-        currentEntry.text = `${currentEntry.text} ${entry.text}`.trim();
-        // Keep the original timestamp (first entry's timestamp)
-      } else {
-        // Different speaker or gap too large - save current and start new
-        consolidated.push(currentEntry);
-        currentEntry = { ...entry };
-      }
-    }
-
-    // Don't forget the last entry
-    consolidated.push(currentEntry);
-
-    logger.info(`[${callId}] transcript_consolidated`, { original_entries: entries.length, consolidated_entries: consolidated.length });
-    return consolidated;
-  }
-
-  /**
-   * Format transcript entries into plain text
-   */
+  /** Formats entries as the agent does (transcriptFormat.ts); for transcripts the backend stores itself. */
   formatTranscript(entries: TranscriptEntry[], callId?: string): string {
-    if (entries.length === 0) {
-      return 'No transcript available.';
-    }
-
-    // Consolidate consecutive entries from same speaker within 30s gap
-    const consolidatedEntries = this.consolidateEntries(entries, callId || 'unknown');
-
-    const firstTimestamp = consolidatedEntries[0].timestamp;
-    let formatted = '';
-
-    consolidatedEntries.forEach((entry) => {
-      const time = this.formatTimestamp(entry.timestamp - firstTimestamp);
-      const speaker = entry.user || 'Unknown';
-      const text = entry.text || '';
-      formatted += `[${time}] ${speaker}: ${text}\n`;
-    });
-
-    return formatted;
-  }
-
-  /**
-   * Upload formatted transcript to transcript GCS bucket as .txt file
-   * Returns GCS path
-   */
-  async uploadFormattedTranscript(callId: string, content: string): Promise<string> {
-    const filepath = `attachments/${callId}_formatted.txt`;
-    const buffer = Buffer.from(content, 'utf-8');
-
-    logger.info(`[${callId}] transcript_upload_started`, { type: 'formatted_transcript', path: filepath });
-
-    await this.transcriptStorage.uploadFileV2(buffer, {
-      path: filepath,
-      contentType: 'text/plain',
-      metadata: { callId, type: 'transcript' },
-    });
-
-    logger.info(`[${callId}] transcript_upload_completed`, { type: 'formatted_transcript', path: filepath });
-    return filepath;
+    logger.debug(`[${callId ?? 'unknown'}] transcript_formatted`, { entries: entries.length });
+    return formatTranscriptEntries(entries);
   }
 
   async isSpeakerIdentificationEnabled(): Promise<boolean> {
@@ -733,143 +621,97 @@ export class TranscriptService {
     return cfg?.enabled === true;
   }
 
-  /**
-   * Check if the Python agent wrote an identified transcript for this call, and if so
-   * format it and attach it as a second message attachment.
-   * Fire-and-forget — call errors are logged but do not affect the primary transcript.
-   */
-  private async attachIdentifiedTranscriptIfExists(
+  /** The identified transcript's attachment, beside the plain one. DB only, like recordTranscript. */
+  private async recordIdentifiedTranscript(
     callId: string,
     messageId: string,
     createdByUserId: string,
     conversationId: string,
     channelId: string | null,
     workspaceId: string,
+    identified: TranscriptObject,
   ): Promise<void> {
-    try {
-      const speakerIdentificationEnabled = await this.isSpeakerIdentificationEnabled();
-      if (!speakerIdentificationEnabled) {
-        logger.info(`[${callId}] identified_transcript_skipped`, { reason: 'speaker_identification_disabled' });
-        return;
-      }
-
-      const identifiedGcsPath = `transcriptions/${callId}_identified.jsonl`;
-      const exists = await this.transcriptStorage.fileExists(identifiedGcsPath);
-      if (!exists) {
-        logger.info(`[${callId}] identified_transcript_not_found`, { action: 'skip_attachment' });
-        return;
-      }
-
-      const buffer = await this.transcriptStorage.getFileBuffer(identifiedGcsPath);
-      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'));
-      if (entries.length === 0) return;
-
-      const formatted = this.formatTranscript(entries, callId);
-
-      // Upload formatted identified transcript
-      const formattedPath = `attachments/${callId}_identified_formatted.txt`;
-      await this.transcriptStorage.uploadFileV2(Buffer.from(formatted, 'utf-8'), {
-        path: formattedPath,
-        contentType: 'text/plain',
-        metadata: { callId, type: 'identified_transcript' },
+    if (!(await this.isSpeakerIdentificationEnabled())) {
+      logger.info(`[${callId}] identified_transcript_skipped`, { reason: 'speaker_identification_disabled' });
+      return;
+    }
+    const url = `gs://${config.gcs.transcriptionBucketName}/${identified.path}`;
+    const metadata = (version: number, stamp: Record<string, string>) => ({
+      callId,
+      type: 'identified_transcript' as const,
+      duration: identified.durationSeconds,
+      participantCount: identified.participantCount,
+      version,
+      entryCount: identified.entryCount,
+      encrypted: identified.encrypted,
+      ...stamp,
+    });
+    const existing = await repositories.messageAttachments.findIdentifiedTranscriptByCallId(callId);
+    if (existing) {
+      await repositories.messageAttachments.update(existing.id, {
+        url,
+        metadata: metadata(((existing.metadata as TranscriptAttachmentMetadata | null)?.version ?? 1) + 1, {
+          lastUpdatedAt: new Date().toISOString(),
+        }),
       });
-      const gcsUrl = `gs://${config.gcs.transcriptionBucketName}/${formattedPath}`;
-
-      const durationSeconds = entries.length > 1
-        ? Math.round(entries[entries.length - 1].timestamp - entries[0].timestamp)
-        : 0;
-      const uniqueParticipants = Array.from(new Set(entries.map((e) => e.user))).filter(Boolean);
-
-      // Upsert: update existing identified attachment or create new one
-      const existing = await repositories.messageAttachments.findIdentifiedTranscriptByCallId(callId);
-      if (existing) {
-        await repositories.messageAttachments.update(existing.id, {
-          url: gcsUrl,
-          size: formatted.length,
-          metadata: {
-            callId,
-            type: 'identified_transcript',
-            duration: durationSeconds,
-            participantCount: uniqueParticipants.length,
-            version: ((existing.metadata as any)?.version ?? 1) + 1,
-            lastUpdatedAt: new Date().toISOString(),
-            entryCount: entries.length,
-          },
-        });
-        logger.info(`[${callId}] identified_transcript_attachment_updated`, { attachment_id: existing.id });
-      } else {
-        const attachment = await repositories.messageAttachments.create({
-          entityId: messageId,
-          entityType: AttachmentEntityType.CHAT,
-          workspaceId,
-          originalFilename: `call_identified_transcript.txt`,
-          size: formatted.length,
-          mimetype: 'text/plain',
-          url: gcsUrl,
-          uploadedByUserId: createdByUserId,
-          createdBy: createdByUserId,
-          storageProvider: 'gcs',
-          conversationId,
-          channelId,
-          metadata: {
-            callId,
-            type: 'identified_transcript',
-            duration: durationSeconds,
-            participantCount: uniqueParticipants.length,
-            version: 1,
-            createdAt: new Date().toISOString(),
-            entryCount: entries.length,
-          },
-        });
-        logger.info(`[${callId}] identified_transcript_attachment_created`, { attachment_id: attachment.id });
-      }
-    } catch (err) {
-      logger.error(`[${callId}] identified_transcript_attach_failed`, { error: err });
+      logger.info(`[${callId}] identified_transcript_attachment_updated`, { attachment_id: existing.id });
+      return;
     }
+    const attachment = await repositories.messageAttachments.create({
+      entityId: messageId,
+      entityType: AttachmentEntityType.CHAT,
+      workspaceId,
+      originalFilename: `call_identified_transcript.txt`,
+      size: 0,
+      mimetype: 'text/plain',
+      url,
+      uploadedByUserId: createdByUserId,
+      createdBy: createdByUserId,
+      storageProvider: 'gcs',
+      conversationId,
+      channelId,
+      metadata: metadata(1, { createdAt: new Date().toISOString() }),
+    });
+    logger.info(`[${callId}] identified_transcript_attachment_created`, { attachment_id: attachment.id });
   }
 
   /**
-   * Format timestamp (seconds from start) to MM:SS or HH:MM:SS
-   */
-  private formatTimestamp(secondsFromStart: number): string {
-    const hours = Math.floor(secondsFromStart / 3600);
-    const minutes = Math.floor((secondsFromStart % 3600) / 60);
-    const seconds = Math.floor(secondsFromStart % 60);
-
-    if (hours > 0) {
-      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    } else {
-      return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    }
-  }
-
-  /**
-   * Get formatted transcript content for a call
-   * Used by recordings feature to display transcript in detail view
-   * @param callId - The external call ID
-   * @returns Formatted transcript text or null if not found
+   * The call's formatted transcript, for the readers that show or cite it (recording detail,
+   * PRD, detailed summary, apps API, admin). Null when there is none, or when the agent stored
+   * it encrypted: the backend cannot read that one.
    */
   async getTranscriptContent(callId: string): Promise<string | null> {
+    return this.readFormattedTranscript(callId, false);
+  }
+
+  private async readFormattedTranscript(callId: string, identified: boolean): Promise<string | null> {
     try {
-      const formattedPath = `attachments/${callId}_formatted.txt`;
-      const formattedExists = await this.transcriptStorage.fileExists(formattedPath);
-
-      if (formattedExists) {
-        const buffer = await this.transcriptStorage.getFileBuffer(formattedPath);
-        return buffer.toString('utf-8');
+      const object = await this.storedTranscriptObject(transcriptObjectPath(callId, identified));
+      if (object) {
+        if (object.encrypted) {
+          logger.info(`[${callId}] transcript_read_skipped`, { reason: 'encrypted', identified });
+          return null;
+        }
+        return await this.readTranscriptText(object);
       }
-
-      const rawContent = await this.retrieveTranscript(callId);
-      if (!rawContent) return null;
-
-      const entries = this.parseTranscriptEntries(rawContent);
-      if (entries.length === 0) return null;
-
-      return this.formatTranscript(entries, callId);
+      return await this.readLegacyTranscript(callId, identified);
     } catch (error) {
       logger.error(`Failed to get transcript content for ${callId}:`, error);
       return null;
     }
+  }
+
+  /** Calls from before the agent stored the formatted transcript itself. */
+  private async readLegacyTranscript(callId: string, identified: boolean): Promise<string | null> {
+    const suffix = identified ? '_identified' : '';
+    const formattedPath = `attachments/${callId}${suffix}_formatted.txt`;
+    if (await this.transcriptStorage.fileExists(formattedPath)) {
+      return (await this.transcriptStorage.getFileBuffer(formattedPath)).toString('utf-8');
+    }
+    const rawPath = `transcriptions/${callId}${suffix}.jsonl`;
+    if (!(await this.transcriptStorage.fileExists(rawPath))) return null;
+    const entries = this.parseTranscriptEntries((await this.transcriptStorage.getFileBuffer(rawPath)).toString('utf-8'));
+    return entries.length === 0 ? null : this.formatTranscript(entries, callId);
   }
 
   private translatedTranscriptPath(callId: string, language: string): string {
@@ -893,59 +735,31 @@ export class TranscriptService {
   }
 
   async transcriptExists(callId: string): Promise<boolean> {
+    return this.anyTranscriptExists(callId, false);
+  }
+
+  async identifiedTranscriptExists(callId: string): Promise<boolean> {
+    return this.anyTranscriptExists(callId, true);
+  }
+
+  private async anyTranscriptExists(callId: string, identified: boolean): Promise<boolean> {
+    const suffix = identified ? '_identified' : '';
     try {
-      const [formatted, raw] = await Promise.all([
-        this.transcriptStorage.fileExists(`attachments/${callId}_formatted.txt`),
-        this.transcriptStorage.fileExists(`transcriptions/${callId}.jsonl`),
+      const found = await Promise.all([
+        this.transcriptStorage.fileExists(transcriptObjectPath(callId, identified)),
+        this.transcriptStorage.fileExists(`attachments/${callId}${suffix}_formatted.txt`),
+        this.transcriptStorage.fileExists(`transcriptions/${callId}${suffix}.jsonl`),
       ]);
-      return formatted || raw;
+      return found.some(Boolean);
     } catch (error) {
       logger.error(`Failed to check transcript existence for ${callId}:`, error);
       return false;
     }
   }
 
-  async identifiedTranscriptExists(callId: string): Promise<boolean> {
-    try {
-      const [formatted, raw] = await Promise.all([
-        this.transcriptStorage.fileExists(`attachments/${callId}_identified_formatted.txt`),
-        this.transcriptStorage.fileExists(`transcriptions/${callId}_identified.jsonl`),
-      ]);
-      return formatted || raw;
-    } catch (error) {
-      logger.error(`Failed to check identified transcript existence for ${callId}:`, error);
-      return false;
-    }
-  }
-
-  /**
-   * Fetch the real-time identified transcript (written by the Python agent during the call).
-   * Reads transcriptions/{callId}_identified.jsonl from GCS and formats it.
-   * Returns null if the file does not exist (call had no enrolled speakers or feature
-   * was not yet active when the call ran).
-   */
+  /** The real-time identified transcript (voiceprint speaker names), when there is one. */
   async getIdentifiedTranscriptContent(callId: string): Promise<string | null> {
-    try {
-      // Try pre-formatted file first (faster, no re-parsing)
-      const formattedPath = `attachments/${callId}_identified_formatted.txt`;
-      const formattedExists = await this.transcriptStorage.fileExists(formattedPath);
-      if (formattedExists) {
-        const buf = await this.transcriptStorage.getFileBuffer(formattedPath);
-        return buf.toString('utf-8');
-      }
-
-      // Fall back to raw JSONL
-      const gcsPath = `transcriptions/${callId}_identified.jsonl`;
-      const exists = await this.transcriptStorage.fileExists(gcsPath);
-      if (!exists) return null;
-      const buffer = await this.transcriptStorage.getFileBuffer(gcsPath);
-      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'));
-      if (entries.length === 0) return null;
-      return this.formatTranscript(entries, callId);
-    } catch (error) {
-      logger.error(`Failed to get identified transcript content for ${callId}:`, error);
-      return null;
-    }
+    return this.readFormattedTranscript(callId, true);
   }
 
   /**
@@ -1806,25 +1620,22 @@ export class TranscriptService {
         return;
       }
 
-      // What GCS currently holds (whatever the agent streamed before it stopped).
-      // Treat a missing/failed fetch as "nothing to reconcile" rather than an error.
-      let content: string | null = null;
+      // What the agent stored before it stopped, from the object's metadata (never its text).
+      let report: TranscriptReport | null = null;
       try {
-        content = await this.retrieveTranscript(callId);
-      } catch (retrieveError) {
-        // A GCS fetch failure is not the same as "the agent never wrote a transcript":
-        // log it so a transient storage error is distinguishable from an empty transcript.
-        logger.error(`[${callId}] transcript_reconcile_retrieve_failed`, {
-          error: retrieveError,
-          stack: retrieveError instanceof Error ? retrieveError.stack : undefined,
+        report = await this.storedTranscriptReport(callId);
+      } catch (lookupError) {
+        // A storage failure is not the same as "the agent never wrote a transcript".
+        logger.error(`[${callId}] transcript_reconcile_lookup_failed`, {
+          error: lookupError,
+          stack: lookupError instanceof Error ? lookupError.stack : undefined,
         });
-        content = null;
       }
-      if (!content) {
-        logger.info(`[${callId}] transcript_reconcile_skipped`, { reason: 'no_gcs_transcript' });
+      if (!report) {
+        logger.info(`[${callId}] transcript_reconcile_skipped`, { reason: 'no_stored_transcript' });
         return;
       }
-      const currentCount = this.parseTranscriptEntries(content).length;
+      const currentCount = report.transcript.entryCount;
 
       // What we last processed, read from the existing attachment's entryCount metadata.
       const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
@@ -1834,18 +1645,18 @@ export class TranscriptService {
       if (currentCount <= storedCount) {
         logger.info(`[${callId}] transcript_reconcile_skipped`, {
           reason: 'already_processed',
-          gcs_entry_count: currentCount,
+          stored_object_entry_count: currentCount,
           stored_entry_count: storedCount,
         });
         return;
       }
 
       logger.info(`[${callId}] transcript_reconcile_processing`, {
-        gcs_entry_count: currentCount,
+        stored_object_entry_count: currentCount,
         stored_entry_count: storedCount,
         message_id: callMessage.messageId,
       });
-      await this.processCallWithSummary(callId, callMessage.messageId, true);
+      await this.processCallWithSummary(callId, callMessage.messageId, report);
     } catch (error) {
       logger.error(`[${callId}] transcript_reconcile_failed`, {
         error: error,
@@ -1861,6 +1672,8 @@ export class TranscriptService {
    */
   async deleteTranscriptArtifacts(callId: string): Promise<void> {
     const paths = [
+      transcriptObjectPath(callId),
+      transcriptObjectPath(callId, true),
       `transcriptions/${callId}.jsonl`,
       `transcriptions/${callId}_identified.jsonl`,
       `attachments/${callId}_formatted.txt`,
@@ -1936,7 +1749,8 @@ export class TranscriptService {
   async processCallWithSummary(
     callId: string,
     messageId: string,
-    hasTranscript: boolean = true
+    /** Where the transcript is stored; null when the agent reported none. */
+    report: TranscriptReport | null,
   ): Promise<void> {
     // Serialize processing per call. The room_finished reconcile (deferred ~30s) can still
     // race the agent's transcript-ready webhook — itself fired twice (initial + post-STT-drain)
@@ -2001,20 +1815,17 @@ export class TranscriptService {
 
       await this.postNotesCanvasReplyIfPresent(callMessage.conversationId, callId);
 
-      if (!hasTranscript) {
+      if (!report) {
         logger.warn('transcript_processing_skipped', { call_id: callId, reason: 'agent_reported_no_transcript' });
         return;
       }
 
-      // First, process the transcript (existing functionality)
-      // Wrap individually so a GCS/DB failure here produces a stage-labelled log rather
-      // than the generic process_call_with_summary_failed from the outer catch.
+      // Record where the transcript is. Wrapped so a DB failure gets a stage-labelled log;
+      // the summary below works from the stored object, not these rows.
       try {
-        await this.postCallTranscript(callId, messageId);
+        await this.recordTranscript(callId, messageId, report);
       } catch (transcriptError) {
-        logger.error(`[${callId}] post_transcript_failed`, { stage: 'post_call_transcript', error: transcriptError, stack: transcriptError instanceof Error ? transcriptError.stack : undefined });
-        // Don't rethrow — retrieveTranscript below fetches raw content from GCS directly and
-        // may still succeed even if the DB-side attachment step inside postCallTranscript failed.
+        logger.error(`[${callId}] record_transcript_failed`, { stage: 'record_transcript', error: transcriptError, stack: transcriptError instanceof Error ? transcriptError.stack : undefined });
       }
 
       // Solo or very short calls: keep the transcript but skip every LLM output.
@@ -2036,19 +1847,18 @@ export class TranscriptService {
       const engine = isGatewayLlmEnabled() ? 'gateway' : 'direct';
       logger.info(`[${callId}] call_ai_engine_selected`, { engine, path: 'live_call' });
 
-      // Retrieve and format transcript for AI.
-      const transcriptContent = await this.retrieveTranscript(callId);
-      if (!transcriptContent) {
+      // The agent stored the transcript formatted; it is read once, as is. An encrypted one is
+      // never read here: its text reaches the LLM only through the encryption service.
+      if (report.transcript.encrypted) {
+        logger.info(`[${callId}] transcript_summary_pending_gateway`, { path: report.transcript.path, engine });
+        await this.queueTranscriptIndexing(call);
+        return;
+      }
+      const formattedTranscript = await this.readTranscriptText(report.transcript);
+      if (!formattedTranscript?.trim()) {
         logger.warn(`[${callId}] ai_summary_skipped`, { reason: 'no_transcript_content' });
         return;
       }
-
-      const entries = this.parseTranscriptEntries(transcriptContent);
-      if (entries.length === 0) {
-        logger.warn(`[${callId}] ai_summary_skipped`, { reason: 'no_transcript_entries' });
-        return;
-      }
-      const formattedTranscript = this.formatTranscript(entries, callId);
 
       // For CONVERSATION origin calls, combine conversation messages with transcript for title
       let titleInput = formattedTranscript;

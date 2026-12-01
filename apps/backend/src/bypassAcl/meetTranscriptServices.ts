@@ -3,7 +3,7 @@ import { CallOrigin, CallStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import { getCalendarSourceType } from '@/database/repositories/externalSourceRepository';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
-import { type TranscriptEntry, transcriptService } from '@/services/transcriptService';
+import { type TranscriptEntry, type TranscriptReport, transcriptService } from '@/services/transcriptService';
 import { asService, asSystem } from './base';
 
 /**
@@ -110,20 +110,20 @@ function asMeetTranscriptOwner<T>(call: OwnedCall, reason: string, fn: () => Pro
 export function storeMeetTranscriptAsOwner(
   call: OwnedCall & Pick<Call, 'externalId'>,
   entries: TranscriptEntry[],
-): Promise<void> {
+): Promise<TranscriptReport> {
   return asMeetTranscriptOwner(
     call,
     "meet transcript worker has no HTTP tenant context; saves the organiser's own meeting transcript on their call",
-    () => transcriptService.storeRawTranscript(call.externalId, entries),
+    () => transcriptService.storeTranscriptEntries(call.externalId, entries),
   );
 }
 
 /** Runs the transcript pipeline (attach, AI outputs, indexing) for a saved Meet transcript, as the organiser. */
-export function processMeetTranscriptAsOwner(call: Call): Promise<void> {
+export function processMeetTranscriptAsOwner(call: Call, report: TranscriptReport): Promise<void> {
   return asMeetTranscriptOwner(
     call,
     "meet transcript worker has no HTTP tenant context; runs the transcript pipeline on the organiser's own call",
-    () => noteTakerTranscriptService.processTranscript(call, true),
+    () => noteTakerTranscriptService.processTranscript(call, report),
   );
 }
 

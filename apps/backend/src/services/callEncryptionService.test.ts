@@ -30,7 +30,7 @@ jest.mock('@xyne/shared', () => ({
 }));
 
 import { createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, type KeyObject } from 'crypto';
-import { callEncryptionService, SERVICE_KEY_VERSION } from './callEncryptionService';
+import { AgentTranscriptKeyRequiredError, callEncryptionService, SERVICE_KEY_VERSION } from './callEncryptionService';
 
 /** A signed-in user's access token. */
 const user = 'jwt';
@@ -260,7 +260,7 @@ describe('callEncryptionService.transcriptStorageKeyForAgent', () => {
   it('fails an agent with no transit key once a transcript key is required', async () => {
     enc.enableStorageEncryption = true;
     enc.requireAgentTranscriptKey = true;
-    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, undefined)).rejects.toThrow();
+    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, undefined)).rejects.toThrow(AgentTranscriptKeyRequiredError);
     expect(sealCallStorageKey).not.toHaveBeenCalled();
   });
 });

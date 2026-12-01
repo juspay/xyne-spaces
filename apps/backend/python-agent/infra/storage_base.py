@@ -3,33 +3,17 @@ Abstract storage provider interface for transcript storage.
 Supports both GCS and S3 backends.
 """
 import abc
-import io
-from typing import Optional
+from dataclasses import dataclass, field
 
 
-class TranscriptUnreadableError(Exception):
-    """An existing object this bucket can never read (another format or key). Not transient:
-    callers must neither retry nor start fresh, which would overwrite it."""
-
-
-class BlobWriter(abc.ABC):
-    """Abstract writer for streaming writes to cloud storage."""
-
-    @abc.abstractmethod
-    def write(self, data: str) -> None:
-        ...
-
-    @abc.abstractmethod
-    def flush(self) -> None:
-        ...
-
-    @abc.abstractmethod
-    def close(self) -> None:
-        ...
+@dataclass(frozen=True)
+class StoredObject:
+    data: bytes
+    metadata: dict[str, str] = field(default_factory=dict)
 
 
 class StorageBucket(abc.ABC):
-    """Abstract cloud storage bucket interface."""
+    """Abstract cloud storage bucket interface: whole-object reads and writes."""
 
     @property
     @abc.abstractmethod
@@ -37,23 +21,11 @@ class StorageBucket(abc.ABC):
         ...
 
     @abc.abstractmethod
-    def blob_exists(self, filename: str) -> bool:
+    def read_object(self, filename: str) -> StoredObject | None:
+        """The object and its custom metadata; None when it does not exist."""
         ...
 
     @abc.abstractmethod
-    def download_as_bytes(self, filename: str) -> bytes:
+    def write_object(self, filename: str, data: bytes, content_type: str, metadata: dict[str, str]) -> None:
+        """Replace the object in one atomic PUT."""
         ...
-
-    @abc.abstractmethod
-    def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
-        ...
-
-    @abc.abstractmethod
-    def open_writer(self, filename: str, content_type: str) -> BlobWriter:
-        """Open a streaming writer for the given file."""
-        ...
-
-    def with_object_key(self, key: bytes, wrapped_key: str) -> Optional["StorageBucket"]:
-        """This bucket, writing every object encrypted under `key` with `wrapped_key` beside it.
-        None when the provider can't (only GCS can, as only GCS buckets are decrypted on read)."""
-        return None

@@ -14,24 +14,22 @@ Env, as for the transit proxies:
                              service's PROXY_TRANSIT_SERVER_KEYS.
 Neither set (a deploy without the encryption service): nothing loads, derived call keys only.
 
-The same key also opens the call's transcript storage key grant (`open_call_storage_grant`):
-the service encrypts `{k, call, wk, exp}` under a sibling key, HKDF info "call-storage/v1" || call id,
-so the transit-decrypt route never opens it.
+The same key also opens the call's transcript storage key grant, in the private
+`xyne_object_crypto` binding (infra/transcript_crypto); `open_with_key` hands it the key
+without the key ever leaving this object's methods.
 
 The key is decrypted once per pod, in the forkserver (agent_transit_preload), and kept only in that
 memory, which job processes inherit; see load_at_startup.
 """
 import base64
 import binascii
-import hashlib
 import json
 import logging
 import os
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Mapping, Optional
+from typing import Callable, Dict, Mapping, Optional, TypeVar
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -42,10 +40,7 @@ KMS_CIPHERTEXT_DIR = Path("/etc/secrets/kms")
 _CLIENT_KEY_ENV = "AGENT_TRANSIT_CLIENT_KEY"
 _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
-_CALL_STORAGE_INFO = b"call-storage/v1"
-# The service gives a grant 5 minutes; tolerate clock skew between it and agent pods.
-_GRANT_CLOCK_SKEW_MS = 30_000
-_STORAGE_KEY_LENGTH = 32
+T = TypeVar("T")
 _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
 _TAG_LENGTH = 16
@@ -98,29 +93,13 @@ class AgentTransit:
             raise AgentTransitError("call key payload has no key")
         return key
 
-    def open_call_storage_grant(self, room_name: str, grant: str, wrapped_key: str, server_version: int) -> bytes:
-        """The raw transcript storage key from a `/transcription/storage-key` grant, refused for any
-        other room, any other wrapped key, or once expired."""
-        key = self._derive(server_version, _CALL_STORAGE_INFO + room_name.encode("utf-8"))
-        try:
-            payload = json.loads(_decrypt(key, grant))
-        except json.JSONDecodeError:
-            raise AgentTransitError("storage key grant is not JSON") from None
-        if not isinstance(payload, dict) or payload.get("call") != room_name:
-            raise AgentTransitError("storage key grant is for another call")
-        wk = base64.b64encode(hashlib.sha256(wrapped_key.encode("utf-8")).digest()).decode("ascii")
-        if payload.get("wk") != wk:
-            raise AgentTransitError("storage key grant is for another wrapped key")
-        exp = payload.get("exp")
-        if not isinstance(exp, (int, float)) or exp + _GRANT_CLOCK_SKEW_MS <= time.time() * 1000:
-            raise AgentTransitError("storage key grant has expired")
-        try:
-            raw = base64.b64decode(payload.get("k") or "", validate=True)
-        except binascii.Error:
-            raw = b""
-        if len(raw) != _STORAGE_KEY_LENGTH:
-            raise AgentTransitError("storage key grant has no 32-byte key")
-        return raw
+    def open_with_key(self, server_version: int, opener: "Callable[[bytes, bytes], T]") -> "T":
+        """`opener(private scalar, server point)` for a grant made with server key `server_version`;
+        the scalar is built for the call and dropped with it, and is never returned or stored."""
+        server_point = self._server_points.get(server_version)
+        if server_point is None:
+            raise AgentTransitError(f"server key tk-{server_version} is not pinned")
+        return opener(self._private_key.private_numbers().private_value.to_bytes(32, "big"), server_point)
 
     def __reduce__(self):
         raise TypeError("AgentTransit holds a private key and is never pickled")

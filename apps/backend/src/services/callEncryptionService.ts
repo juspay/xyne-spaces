@@ -86,6 +86,14 @@ const decodeMasterKey = (value: string, label: string): Buffer => {
   return buffer;
 };
 
+/** The agent cannot seal the transcript while REQUIRE_AGENT_TRANSCRIPT_KEY is on: refuse its session (403). */
+export class AgentTranscriptKeyRequiredError extends Error {
+  constructor() {
+    super('agent cannot encrypt the transcript');
+    this.name = 'AgentTranscriptKeyRequiredError';
+  }
+}
+
 class CallEncryptionService {
   private ring: KeyRing | undefined;
 
@@ -212,9 +220,11 @@ class CallEncryptionService {
   }
 
   /**
-   * The key the agent encrypts the call's transcript with, when the backend encrypts the
-   * transcription bucket. Protects the object at rest: the backend relays it sealed, but its
-   * readers still unwrap `wrappedKey` from the object's metadata, as for any stored file.
+   * The call's storage key for the agent, which seals the transcript before it leaves the pod.
+   * Issued by the encryption service as a grant only the agent's pinned key opens: the backend
+   * relays it and never holds the key, and stores only the object's path.
+   * `agentKeyVersion` is undefined when the agent has no transit key or cannot seal (an
+   * open-source image): it then writes plaintext, unless REQUIRE_AGENT_TRANSCRIPT_KEY refuses it.
    */
   async transcriptStorageKeyForAgent(
     call: Pick<Call, 'externalId' | 'workspaceId'>,
@@ -222,9 +232,9 @@ class CallEncryptionService {
   ): Promise<CallStorageKey | undefined> {
     if (!config.enc.enableStorageEncryption || !encryptsBucket(config.gcs.transcriptionBucketName)) return undefined;
     if (agentKeyVersion === undefined) {
-      // Older agents during rollout; REQUIRE_AGENT_TRANSCRIPT_KEY closes this once all send one.
-      if (config.enc.requireAgentTranscriptKey) throw new Error('agent named no transit key for the transcript key');
-      logger.warn(`[${call.externalId}] agent_transcript_key_unavailable | reason=no_agent_transit_key`);
+      // Older agents during rollout; REQUIRE_AGENT_TRANSCRIPT_KEY closes this once all can seal.
+      if (config.enc.requireAgentTranscriptKey) throw new AgentTranscriptKeyRequiredError();
+      logger.warn(`[${call.externalId}] agent_transcript_key_unavailable | reason=agent_cannot_seal`);
       return undefined;
     }
     return getEncryptionProvider().sealCallStorageKey({

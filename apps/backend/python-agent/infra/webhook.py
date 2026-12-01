@@ -1,6 +1,6 @@
 """Webhook notification with retry logic"""
 import asyncio
-from typing import List
+from typing import List, Optional
 import aiohttp
 from config.logging import get_logger
 
@@ -15,7 +15,12 @@ class WebhookNotifier:
         self.api_key = api_key
         self.max_retries = max_retries
 
-    async def notify_transcript_ready(self, call_id: str, has_transcript: bool = True) -> bool:
+    async def notify_transcript_ready(
+        self, call_id: str, transcript: Optional[dict] = None, identified: Optional[dict] = None
+    ) -> bool:
+        """`transcript` / `identified`: `{path, entryCount, encrypted}` of the stored objects
+        (TranscriptionStorage.ready_payload). The backend only records where they are."""
+        has_transcript = transcript is not None
         if not self.backend_url or not self.api_key:
             logger.error("[WEBHOOK] API failed: backend URL or API key not configured")
             return False
@@ -25,7 +30,11 @@ class WebhookNotifier:
             "x-api-key": self.api_key,
             "Content-Type": "application/json",
         }
-        payload = {"hasTranscript": has_transcript}
+        payload: dict = {"hasTranscript": has_transcript}
+        if transcript is not None:
+            payload["transcript"] = transcript
+        if identified is not None:
+            payload["identifiedTranscript"] = identified
 
         for attempt in range(self.max_retries):
             try:
@@ -36,10 +45,10 @@ class WebhookNotifier:
                         json=payload,
                         timeout=aiohttp.ClientTimeout(total=30),
                     ) as response:
-                        if response.status in (200, 204):
+                        if response.status in (200, 202, 204):
                             logger.info(f"[WEBHOOK] API success for call {call_id}, has_transcript={has_transcript}")
                             return True
-                        if response.status == 401:
+                        if response.status in (400, 401, 404):  # final: retrying cannot help
                             break
             except (asyncio.TimeoutError, aiohttp.ClientError):
                 pass

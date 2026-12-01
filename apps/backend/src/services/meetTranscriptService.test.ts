@@ -12,10 +12,10 @@ jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
   findMeetTranscriptCall: jest.fn(),
   // As the real ones: run the operation (here the mocked services) as the call's owner.
   storeMeetTranscriptAsOwner: jest.fn((call: { externalId: string }, entries: unknown) =>
-    jest.requireMock('@/services/transcriptService').transcriptService.storeRawTranscript(call.externalId, entries),
+    jest.requireMock('@/services/transcriptService').transcriptService.storeTranscriptEntries(call.externalId, entries),
   ),
-  processMeetTranscriptAsOwner: jest.fn((call: unknown) =>
-    jest.requireMock('@/services/noteTakerTranscriptService').noteTakerTranscriptService.processTranscript(call, true),
+  processMeetTranscriptAsOwner: jest.fn((call: unknown, report: unknown) =>
+    jest.requireMock('@/services/noteTakerTranscriptService').noteTakerTranscriptService.processTranscript(call, report),
   ),
 }));
 jest.mock('@/services/calendarTokenRefresh', () => ({ getCalendarCredentialsBySourceId: jest.fn() }));
@@ -32,7 +32,7 @@ jest.mock('@/services/googleMeetApi', () => ({
 jest.mock('@/services/noteTakerTranscriptService', () => ({
   noteTakerTranscriptService: { processTranscript: jest.fn() },
 }));
-jest.mock('@/services/transcriptService', () => ({ transcriptService: { storeRawTranscript: jest.fn() } }));
+jest.mock('@/services/transcriptService', () => ({ transcriptService: { storeTranscriptEntries: jest.fn() } }));
 jest.mock('@/services/redisService', () => ({
   redisService: { set: jest.fn(), get: jest.fn(), sadd: jest.fn(), smembers: jest.fn(), expire: jest.fn() },
 }));
@@ -103,6 +103,8 @@ beforeEach(() => {
     { name: 'conferenceRecords/r-60/participants/p1', signedinUser: { displayName: 'Asha' } },
   ]);
 });
+
+const REPORT = { transcript: { path: 'transcriptions/gcal__u1__evt.txt', entryCount: 1, encrypted: false, durationSeconds: 0, participantCount: 1 } };
 
 describe('organisesMeeting', () => {
   it("is true only for the organiser's own calendar copy", () => {
@@ -188,6 +190,7 @@ describe('runOnce', () => {
     const full = { ...guest, status: 'SCHEDULED' };
     (findCalendarMeetCallsEnded as jest.Mock).mockResolvedValue([guest]);
     (findMeetTranscriptCall as jest.Mock).mockResolvedValue(full);
+    (transcriptService.storeTranscriptEntries as jest.Mock).mockResolvedValue(REPORT);
     (redisService.smembers as jest.Mock).mockResolvedValue(['conferenceRecords/r-60']);
     (getMeetConferenceRecord as jest.Mock).mockResolvedValue(record(-60));
     (listMeetTranscripts as jest.Mock).mockResolvedValue([{ name: 't1', state: 'ENDED' }]);
@@ -196,7 +199,7 @@ describe('runOnce', () => {
     await expect(meetTranscriptService.runOnce(NOW)).resolves.toEqual({ enabled: 0, saved: 1 });
     expect(listMeetConferenceRecords).not.toHaveBeenCalled();
     expect(getMeetConferenceRecord).toHaveBeenCalledWith('tok', 'conferenceRecords/r-60');
-    expect(noteTakerTranscriptService.processTranscript).toHaveBeenCalledWith(full, true);
+    expect(noteTakerTranscriptService.processTranscript).toHaveBeenCalledWith(full, REPORT);
   });
 
   it('skips an attendee meeting whose sitting was never captured', async () => {
@@ -217,15 +220,16 @@ describe('runOnce', () => {
     const full = { ...call(), status: 'SCHEDULED' };
     (findCalendarMeetCallsEnded as jest.Mock).mockResolvedValue([call()]);
     (findMeetTranscriptCall as jest.Mock).mockResolvedValue(full);
+    (transcriptService.storeTranscriptEntries as jest.Mock).mockResolvedValue(REPORT);
     (listMeetConferenceRecords as jest.Mock).mockResolvedValue([record(-60)]);
     (listMeetTranscripts as jest.Mock).mockResolvedValue([{ name: 't1', state: 'ENDED' }]);
     (listMeetTranscriptEntries as jest.Mock).mockResolvedValue([{ participant: 'p', text: 'hello', startTime: at(-55).toISOString() }]);
 
     await expect(meetTranscriptService.runOnce(NOW)).resolves.toEqual({ enabled: 0, saved: 1 });
-    expect(transcriptService.storeRawTranscript).toHaveBeenCalledWith('gcal__u1__evt', [
+    expect(transcriptService.storeTranscriptEntries).toHaveBeenCalledWith('gcal__u1__evt', [
       expect.objectContaining({ text: 'hello' }),
     ]);
-    expect(noteTakerTranscriptService.processTranscript).toHaveBeenCalledWith(full, true);
+    expect(noteTakerTranscriptService.processTranscript).toHaveBeenCalledWith(full, REPORT);
   });
 
   it('waits longer between tries, and saves nothing while there is no transcript', async () => {
@@ -234,6 +238,6 @@ describe('runOnce', () => {
     (listMeetConferenceRecords as jest.Mock).mockResolvedValue([]);
     await expect(meetTranscriptService.runOnce(NOW)).resolves.toEqual({ enabled: 0, saved: 0 });
     expect(redisService.set).toHaveBeenCalledWith('meet-transcript:wait:call-1', '1', 8 * 60, true);
-    expect(transcriptService.storeRawTranscript).not.toHaveBeenCalled();
+    expect(transcriptService.storeTranscriptEntries).not.toHaveBeenCalled();
   });
 });
