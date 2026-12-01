@@ -43,10 +43,14 @@ jobs:
 
       - uses: pnpm/action-setup@v4.3.0
 
+      # No dependency cache: this job publishes a release, so it must not restore
+      # a cache that other (less trusted) runs could have written. setup-node v5
+      # caches automatically when package.json has `packageManager`, hence the
+      # explicit opt-out.
       - uses: actions/setup-node@v5.0.0
         with:
           node-version: "22.23.4"
-          cache: pnpm
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --prod=false --filter xyne-spaces
