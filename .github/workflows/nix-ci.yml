@@ -33,13 +33,7 @@ on:
   #     - "release**"
   #     - "fix/nix-**"
 
-permissions:
-  contents: read
-  # Required by cache-nix-action `purge: true` — it calls the REST cache API to
-  # evict stale entries. Without it the save aborts and nothing is ever cached.
-  actions: write
-  # Required by the `image` job to push ghcr.io/juspay/xyne-spaces-dev.
-  packages: write
+permissions: {}
 
 concurrency:
   group: nix-ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -51,8 +45,16 @@ jobs:
     name: Nix build + runtime smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # actions: write for cache-nix-action `purge: true`, which calls the REST
+      # cache API to evict stale entries. Without it the save aborts and nothing
+      # is ever cached.
+      actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
         with:
@@ -96,7 +98,7 @@ jobs:
 
       - name: Upload smoke test logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nix-smoke-logs
           path: .logs/
@@ -110,6 +112,14 @@ jobs:
     name: Build, run and publish the dev image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      # actions: write for cache-nix-action `purge: true`, which calls the REST
+      # cache API to evict stale entries. Without it the save aborts and nothing
+      # is ever cached.
+      actions: write
+      # packages: write to push ghcr.io/juspay/xyne-spaces-dev.
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +131,9 @@ jobs:
             system: aarch64-linux
             arch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
         with:
@@ -213,6 +225,9 @@ jobs:
     name: Publish the multi-arch manifest
     needs: image
     runs-on: ubuntu-latest
+    permissions:
+      # packages: write to push the manifest to ghcr.io/juspay/xyne-spaces-dev.
+      packages: write
     if: github.ref == 'refs/heads/main' || inputs.publish == true
     steps:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
