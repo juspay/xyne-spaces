@@ -4,8 +4,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Bot, ChevronDown, MultipleCrossCancelDefault, SearchDefault } from '@xyne/icons';
 import { Popover } from '../ui/Popover';
 import { DEFAULT_AGENT_SLUG } from '../../hooks/useSelectedAgent';
+import { useUser } from '../../hooks/useUsers';
+import { getAvatarColorHex } from '../ui/Avatar/Avatar';
 import { cn } from '../../utils/classNames';
-import { TextMorph } from '../UnifiedComposer/TextMorph';
+import { TextSwap } from '../UnifiedComposer/TextSwap';
 import { useCarryOver } from '../UnifiedComposer/useCarryOver';
 import type { ComposerAgentControl } from './Composer.types';
 import {
@@ -17,15 +19,36 @@ import {
 
 const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
 
-const MORPH_EASE = [0.19, 1, 0.22, 1] as const;
+const SIZE_EASE = [0.32, 0.72, 0, 1] as const;
+const CHEVRON_WIDTH = 20;
+const RESET_WIDTH = 24;
 
 const TINT_TEXT =
-  'text-[color-mix(in_oklab,var(--composer-tint,hsl(var(--foreground)))_72%,hsl(var(--foreground)))]';
+  'text-[color-mix(in_oklab,var(--composer-tint,hsl(var(--foreground)))_55%,hsl(var(--foreground)))]';
 
-export function agentTint(agent: ComposerAgentControl | null | undefined): string | null {
+function pickedAgent(
+  agent: ComposerAgentControl | null | undefined,
+): ComposerAgentControl['agents'][number] | null {
   if (!agent?.selectedSlug || agent.selectedSlug === DEFAULT_AGENT_SLUG) return null;
-  const color = agent.agents.find(a => a.slug === agent.selectedSlug)?.color ?? '';
-  return HEX_COLOR.test(color) ? color : null;
+  return agent.agents.find(a => a.slug === agent.selectedSlug) ?? null;
+}
+
+export function agentTint(
+  agent: ComposerAgentControl | null | undefined,
+  botUserLoaded: boolean,
+): string | null {
+  const picked = pickedAgent(agent);
+  if (!picked) return null;
+  const avatarKey =
+    botUserLoaded && picked.botUserId ? picked.botUserId : picked.name.trim() || '?';
+  const avatarHex = getAvatarColorHex(avatarKey);
+  if (avatarHex) return avatarHex;
+  return HEX_COLOR.test(picked.color) ? picked.color : null;
+}
+
+export function useAgentTint(agent: ComposerAgentControl | null | undefined): string | null {
+  const botUser = useUser(pickedAgent(agent)?.botUserId ?? '');
+  return agentTint(agent, Boolean(botUser));
 }
 
 export function ComposerAgentLip({
@@ -78,7 +101,8 @@ export function ComposerAgentLip({
     setQuery('');
   };
 
-  const ease = reduceMotion ? { duration: 0 } : { duration: 0.32, ease: MORPH_EASE };
+  const sizeOut = reduceMotion ? { duration: 0 } : { duration: 0.28, ease: SIZE_EASE };
+  const sizeIn = reduceMotion ? { duration: 0 } : { duration: 0.32, ease: SIZE_EASE, delay: 0.05 };
   const fade = reduceMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' as const };
 
   const trigger = (
@@ -87,15 +111,15 @@ export function ComposerAgentLip({
       disabled={agent.disabled}
       aria-label={picked ? `Agent: ${shown.label}. Choose another agent` : 'Choose an agent'}
       className={cn(
-        'flex h-9 min-w-0 items-center gap-2 rounded-full px-2.5 text-sm transition-[color,background-color] duration-[620ms,120ms] ease-in-out disabled:pointer-events-none disabled:opacity-60 [@media(hover:hover)]:hover:bg-foreground/5',
-        picked ? cn('pe-1.5 font-medium', TINT_TEXT) : 'text-muted-foreground',
-        open && 'bg-foreground/5',
+        'flex h-7 min-w-0 items-center rounded-full ps-2 pe-2.5 text-sm transition-[color,background-color] duration-[620ms,120ms] ease-in-out disabled:pointer-events-none disabled:opacity-60 [@media(hover:hover)]:hover:bg-background/75',
+        picked ? TINT_TEXT : 'text-muted-foreground',
+        open && 'bg-background/75',
       )}
       data-testid='composer-agent'
       data-track-category='XyneAI'
       data-track-name='OPEN_AGENT_SELECTOR'
     >
-      <span className='relative grid size-5 shrink-0 place-items-center'>
+      <span className='relative grid size-[18px] shrink-0 place-items-center'>
         <AnimatePresence initial={false}>
           <motion.span
             key={picked ? shown.value : 'idle'}
@@ -105,22 +129,23 @@ export function ComposerAgentLip({
             exit={{ opacity: 0, scale: 0.8, filter: 'blur(2px)' }}
             transition={fade}
           >
-            {picked ? shown.icon(20) : <Bot className='size-[18px]' aria-hidden />}
+            {picked ? shown.icon(18) : <Bot className='size-4' aria-hidden />}
           </motion.span>
         </AnimatePresence>
       </span>
-      <TextMorph text={picked ? shown.label : 'Agent'} />
+      <TextSwap className='ms-2' text={picked ? shown.label : 'Agent'} />
       <AnimatePresence initial={false}>
         {!picked && (
           <motion.span
             key='chevron'
-            className='-ms-0.5 flex overflow-hidden'
+            className='flex shrink-0 overflow-hidden'
             initial={{ opacity: 0, width: 0 }}
-            animate={{ opacity: 1, width: 'auto' }}
-            exit={{ opacity: 0, width: 0 }}
-            transition={ease}
+            animate={{ opacity: 1, width: CHEVRON_WIDTH, transition: sizeIn }}
+            exit={{ opacity: 0, width: 0, transition: sizeOut }}
           >
-            <ChevronDown className='size-3.5 shrink-0 opacity-70' aria-hidden />
+            <span className='flex shrink-0 items-center ps-1.5'>
+              <ChevronDown className='size-3.5 shrink-0 opacity-70' aria-hidden />
+            </span>
           </motion.span>
         )}
       </AnimatePresence>
@@ -202,11 +227,10 @@ export function ComposerAgentLip({
         {picked && (
           <motion.span
             key='reset'
-            className='flex overflow-hidden'
+            className='flex shrink-0 overflow-hidden'
             initial={{ opacity: 0, width: 0, scale: 0.8 }}
-            animate={{ opacity: 1, width: 'auto', scale: 1 }}
-            exit={{ opacity: 0, width: 0, scale: 0.8 }}
-            transition={ease}
+            animate={{ opacity: 1, width: RESET_WIDTH, scale: 1, transition: sizeIn }}
+            exit={{ opacity: 0, width: 0, scale: 0.8, transition: sizeOut }}
           >
             <button
               type='button'
@@ -218,7 +242,7 @@ export function ComposerAgentLip({
               aria-label={`Back to ${fallback.label}`}
               title={`Back to ${fallback.label}`}
               className={cn(
-                'grid size-7 shrink-0 place-items-center rounded-full transition-[color,background-color] duration-[620ms,120ms] ease-in-out [@media(hover:hover)]:hover:bg-foreground/5 disabled:pointer-events-none disabled:opacity-60',
+                'grid size-6 shrink-0 place-items-center rounded-full transition-[color,background-color] duration-[620ms,120ms] ease-in-out [@media(hover:hover)]:hover:bg-background/75 disabled:pointer-events-none disabled:opacity-60',
                 TINT_TEXT,
               )}
               data-track-category='XyneAI'

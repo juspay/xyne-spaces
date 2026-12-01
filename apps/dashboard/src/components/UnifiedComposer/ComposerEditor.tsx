@@ -1,4 +1,4 @@
-import { useRef, type ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -126,6 +126,8 @@ export function ComposerEditor({
     lastUserMessage,
   };
   const editorRef = useRef<Editor | null>(null);
+  const placeholderRef = useRef(placeholder);
+  placeholderRef.current = placeholder;
   const lastTrigger = useRef<string>('null');
   const emitTrigger = (ed: Editor): void => {
     const next = latest.current.triggers.length ? readTrigger(ed, latest.current.triggers) : null;
@@ -149,7 +151,7 @@ export function ComposerEditor({
         HTMLAttributes: { rel: 'noopener noreferrer' },
       }),
       LinkSyncPlugin,
-      Placeholder.configure({ placeholder }),
+      Placeholder.configure({ placeholder: () => placeholderRef.current }),
       SlashCommandNode,
       ContextMention,
       VoiceShimmerMark,
@@ -222,6 +224,11 @@ export function ComposerEditor({
     onFocus: ({ editor: updated }) => emitTrigger(updated),
     onBlur: ({ editor: updated }) => emitTrigger(updated),
   });
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dispatch(editor.state.tr.setMeta('placeholder', placeholder));
+  }, [editor, placeholder]);
 
   return <EditorContent editor={editor} className={className} />;
 }

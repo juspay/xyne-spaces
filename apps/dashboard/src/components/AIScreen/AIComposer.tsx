@@ -102,6 +102,13 @@ export interface AIComposerHandle {
   setContext: (items: AttachedContextItem[]) => void;
 }
 
+interface QueuedMessage {
+  text: string;
+  attachments: AIComposerAttachment[];
+  context: ComposerContext;
+  trigger: 'button' | 'enter';
+}
+
 interface AIComposerProps {
   autoFocus?: boolean;
   onSubmit?: (
@@ -633,6 +640,52 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     setFolderScopes([]);
   }, []);
 
+  const [queued, setQueued] = useState<QueuedMessage | null>(null);
+
+  function queue(trigger: 'button' | 'enter'): void {
+    const text = applyStudioMode(value.trim());
+    const context = buildContext();
+    const files = [...attachments];
+    setQueued(prev =>
+      prev
+        ? {
+            text: `${prev.text}\n\n${text}`,
+            attachments: [...prev.attachments, ...files],
+            context,
+            trigger,
+          }
+        : { text, attachments: files, context, trigger },
+    );
+    setValue('');
+    setAttachments([]);
+    setDismissedStudioIntent(null);
+    clearPicked();
+  }
+
+  useEffect(() => {
+    if (pending || buddyWorking || !queued) return;
+    setQueued(null);
+    onSubmit?.(
+      queued.text,
+      queued.attachments.length > 0 ? queued.attachments : undefined,
+      queued.context,
+      queued.trigger,
+    );
+    const queuedFolder = queued.context.localFolders[0];
+    const queuedBranch =
+      queuedFolder?.workspaceMode === 'worktree' ? (queuedFolder.worktreeBranch ?? null) : null;
+    if (queuedBranch) setLockedWorktreeBranch(prev => prev ?? queuedBranch);
+  }, [pending, buddyWorking, queued, onSubmit]);
+
+  const removeQueued = (): void => {
+    if (!queued) return;
+    const restored = queued;
+    setQueued(null);
+    setValue(prev => (prev.trim() ? prev : restored.text));
+    setAttachments(prev => [...restored.attachments, ...prev]);
+    composerRef.current?.focus();
+  };
+
   function send(trigger: 'button' | 'enter'): void {
     onSubmit?.(
       applyStudioMode(value.trim()),
@@ -669,9 +722,13 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   }
 
   function submit(trigger: 'button' | 'enter'): void {
-    if (pending || buddyWorking) return;
+    if (buddyWorking) return;
     const trimmed = value.trim();
     if (!trimmed) return;
+    if (pending) {
+      queue(trigger);
+      return;
+    }
     // An explicit command is never re-routed by Auto.
     const isRoutable =
       isAutoOn &&
@@ -1036,6 +1093,16 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         }}
         fast={instant ? null : { enabled: fastMode, onToggle: toggleFastMode, disabled: pending }}
         localOnlyReason={localFolder ? 'Folder chats run on a local CLI on this computer.' : null}
+        queued={
+          queued
+            ? {
+                text: queued.text,
+                attachmentCount: queued.attachments.length,
+                onSendNow: handleStop,
+                onRemove: removeQueued,
+              }
+            : null
+        }
         footerExtra={
           localFolder ? (
             <ComposerPermissionPicker

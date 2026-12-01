@@ -122,7 +122,7 @@ export function ComposerSendButton({
           'absolute inset-0 grid place-items-center rounded-full text-background transition-[opacity,scale,background-color,box-shadow] duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           voice && 'pointer-events-none scale-75 opacity-0',
           hasContent || streaming
-            ? 'bg-foreground [@media(hover:hover)]:hover:bg-foreground/85 in-data-tinted:bg-(--composer-tint) in-data-tinted:duration-[150ms,150ms,620ms,120ms] in-data-tinted:[@media(hover:hover)]:hover:bg-(--composer-tint) in-data-tinted:[@media(hover:hover)]:hover:shadow-[inset_0_0_0_2rem_color-mix(in_oklab,var(--composer-tint)_88%,black)]'
+            ? 'bg-foreground [@media(hover:hover)]:hover:bg-foreground/85 in-data-tinted:bg-[color-mix(in_oklab,var(--composer-tint)_72%,hsl(var(--foreground)))] in-data-tinted:duration-[150ms,150ms,620ms,120ms] in-data-tinted:[@media(hover:hover)]:hover:bg-[color-mix(in_oklab,var(--composer-tint)_72%,hsl(var(--foreground)))] in-data-tinted:[@media(hover:hover)]:hover:shadow-[inset_0_0_0_2rem_color-mix(in_oklab,var(--composer-tint)_60%,hsl(var(--foreground)))]'
             : 'bg-muted-foreground/70 [@media(hover:hover)]:hover:bg-muted-foreground',
         )}
         data-track-category='Composer'

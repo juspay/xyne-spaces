@@ -23,7 +23,7 @@ import type {
 import { cleanEditorText, refKey } from '../Composer/Composer.utils';
 import { CollectionsSubmenu } from '../Composer/ComposerCollections';
 import { AgentsSubmenu, ModeChips, PlusMenu } from '../Composer/ComposerControls';
-import { ComposerAgentLip, agentTint } from '../Composer/ComposerAgentLip';
+import { ComposerAgentLip, useAgentTint } from '../Composer/ComposerAgentLip';
 import { ComposerGlow } from '../Composer/ComposerGlow';
 import {
   ComposerAttachButton,
@@ -42,6 +42,7 @@ import {
 } from '../UnifiedComposer';
 import { ListeningBars } from '../Composer/ListeningBars';
 import { useCarryOver } from '../UnifiedComposer/useCarryOver';
+import { ComposerQueuedMessage } from '../UnifiedComposer/ComposerQueuedMessage';
 
 /** Below this width the toolbar's mode chips drop their labels. */
 const COMPACT_WIDTH = 520;
@@ -64,6 +65,12 @@ export interface AIComposerBoxProps extends ComposerProps {
   below?: ReactNode;
   localOnlyReason?: string | null;
   footerExtra?: ReactNode;
+  queued?: {
+    text: string;
+    attachmentCount: number;
+    onSendNow: () => void;
+    onRemove: () => void;
+  } | null;
 }
 
 /**
@@ -100,12 +107,15 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
       below,
       localOnlyReason = null,
       footerExtra,
+      queued = null,
     } = props;
 
     const [defaultPlaceholder] = useState(
       () => PLACEHOLDERS[Math.floor(Math.random() * PLACEHOLDERS.length)] ?? PLACEHOLDERS[0]!,
     );
-    const placeholder = props.placeholder ?? defaultPlaceholder;
+    const placeholder = isStreaming
+      ? 'Type a follow-up. It sends when this reply finishes'
+      : (props.placeholder ?? defaultPlaceholder);
 
     // Editor callbacks are bound once, so they read props through a ref.
     const latest = useRef(props);
@@ -154,7 +164,7 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
     const submit = useCallback((trigger: 'button' | 'enter'): void => {
       const current = editorRef.current;
       const text = current ? editorText(current).trim() : '';
-      if (latest.current.isStreaming || !text) return;
+      if (!text) return;
       voiceRef.current?.abortForSend();
       latest.current.onSubmit(trigger);
     }, []);
@@ -252,29 +262,39 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
     };
 
     const menuOpen = slash.menu !== null || mentions.open;
-    const tint = useCarryOver('agent-lip-tint', agentTint(agent));
+    const tint = useCarryOver('agent-lip-tint', useAgentTint(agent));
     const agentLip =
       agent && !hideToolbar ? <ComposerAgentLip agent={agent} returnFocus={focusEditor} /> : null;
+    const queuedRow = queued ? (
+      <ComposerQueuedMessage
+        text={queued.text}
+        attachmentCount={queued.attachmentCount}
+        onSendNow={queued.onSendNow}
+        onRemove={queued.onRemove}
+      />
+    ) : null;
+    const restingLip = queuedRow || agentLip;
 
     return (
       <div ref={rootRef} className={cn('relative w-full', className)} data-testid='composer'>
         <ComposerGlow active={voice.isRecording}>
           <ComposerShell
-            lipTone={menuOpen || !agentLip ? 'surface' : 'muted'}
-            lipFlush={!menuOpen && Boolean(agentLip)}
+            lipTone={menuOpen || !restingLip ? 'surface' : 'muted'}
+            lipFlush={!menuOpen && Boolean(restingLip)}
             tint={tint}
             // The "@" picker stays mounted once opened (its search survives), so the lip
             // closes around it instead of unmounting it.
             lip={
-              agentLip || slash.menu || mentions.menu ? (
+              restingLip || slash.menu || mentions.menu ? (
                 <>
+                  {!menuOpen && queuedRow}
                   {!menuOpen && agentLip}
                   {slash.menu}
                   {mentions.menu}
                 </>
               ) : null
             }
-            lipOpen={menuOpen || Boolean(agentLip)}
+            lipOpen={menuOpen || Boolean(restingLip)}
             below={hideToolbar ? undefined : below}
             header={
               hasPills ? (

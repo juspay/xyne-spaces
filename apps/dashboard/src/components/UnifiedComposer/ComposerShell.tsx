@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
 } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { cn } from '@/utils/classNames';
+import { ComposerLatticeWave, latticeInk } from './ComposerLatticeWave';
 
 /** Height of an element's layout box, kept current; unaffected by CSS transforms. */
 function useLayoutHeight(): [React.RefObject<HTMLDivElement | null>, number | null] {
@@ -35,12 +37,14 @@ function ComposerLip({
   tinted,
   flush,
   open,
+  wave,
   children,
 }: {
   compact: boolean;
   tone: 'muted' | 'surface';
   tinted: boolean;
   flush: boolean;
+  wave: { count: number; ink: string | null } | null;
   /** Closed: springs shut behind the frame, its content kept mounted but hidden and inert. */
   open: boolean;
   children: ReactNode;
@@ -70,14 +74,22 @@ function ComposerLip({
           : cn('-mb-4', flush ? 'mx-0 rounded-t-[24px]' : 'mx-[15px] rounded-[20px]'),
       )}
     >
+      {wave && <ComposerLatticeWave wave={wave.count} ink={wave.ink} centreY={flush ? 18 : 24} />}
       <div
         ref={innerRef}
         inert={!open}
         aria-hidden={!open || undefined}
         className={cn(
-          'pt-1.5',
+          'relative',
+          flush ? 'pt-1' : 'pt-1.5',
           flush ? 'px-2.5' : 'px-1.5',
-          compact ? 'pb-[calc(0.375rem+0.75rem)]' : 'pb-[calc(0.375rem+1rem)]',
+          compact
+            ? flush
+              ? 'pb-[calc(0.25rem+0.75rem)]'
+              : 'pb-[calc(0.375rem+0.75rem)]'
+            : flush
+              ? 'pb-[calc(0.25rem+1rem)]'
+              : 'pb-[calc(0.375rem+1rem)]',
         )}
       >
         {children}
@@ -154,6 +166,13 @@ export const ComposerShell = forwardRef<HTMLDivElement, ComposerShellProps>(func
 ) {
   const compact = density === 'compact';
   const hasFooter = Boolean(footerStart || footerEnd);
+  const [wave, setWave] = useState<{ count: number; ink: string | null }>({ count: 0, ink: null });
+  const lastTint = useRef(tint);
+  useEffect(() => {
+    if (lastTint.current === tint) return;
+    lastTint.current = tint;
+    setWave(prev => ({ count: prev.count + 1, ink: latticeInk(tint) }));
+  }, [tint]);
 
   return (
     <div
@@ -173,6 +192,7 @@ export const ComposerShell = forwardRef<HTMLDivElement, ComposerShellProps>(func
             tinted={Boolean(tint)}
             flush={lipFlush}
             open={lipOpen}
+            wave={lipFlush && lipTone === 'muted' ? wave : null}
           >
             {lip}
           </ComposerLip>
