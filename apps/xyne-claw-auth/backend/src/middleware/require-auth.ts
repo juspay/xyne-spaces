@@ -440,6 +440,33 @@ export function requireResultToken(getSessionId: (req: Request) => string | stri
 }
 
 /**
+ * Same check as requireResultToken, but it never rejects — it only records what
+ * it saw.
+ *
+ * For a callback we want bound to its session but cannot yet prove every
+ * legitimate caller sends a matching token. /progress is that case: the runtime
+ * attaches `x-session-token` from the run's async-local store, and nothing in
+ * it ever re-scopes that token for a nested run (`withRunSessionToken` is
+ * defined and never called), so a subagent posting under its OWN session id
+ * would carry the PARENT's token and a strict guard would drop its progress.
+ *
+ * Run this first, read the logs, then swap it for requireResultToken once the
+ * mismatch rate is known to be zero. It is a measurement step, not a control —
+ * on its own it stops nothing.
+ */
+export function warnOnResultToken(getSessionId: (req: Request) => string | string[] | undefined) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const raw = getSessionId(req);
+    const sid = (Array.isArray(raw) ? raw[0] : raw) ?? "";
+    const check = checkResultCallbackToken(req.headers["x-session-token"] as string | undefined, sid);
+    if (!check.ok) {
+      log.warn(`[result-token] UNVERIFIED progress accepted (session=${sid || "?"}): ${check.reason}`);
+    }
+    next();
+  };
+}
+
+/**
  * Stricter form of requireAuth: ONLY accepts verified browser-cookie auth.
  * Rejects service assertions and run tokens.
  *
