@@ -9,6 +9,10 @@ on:
       check_images:
         type: boolean
         default: true
+    secrets:
+      CHART_RELEASE_TOKEN:
+        description: Token for the deployments branch push and tag; falls back to GITHUB_TOKEN
+        required: false
   workflow_dispatch:
     inputs:
       version_tag:

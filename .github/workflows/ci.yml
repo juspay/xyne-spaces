@@ -5,6 +5,18 @@ name: CI
 # Concurrency/cancellation policy is defined by the callers, not here.
 on:
   workflow_call:
+    # Callers pass these explicitly instead of `secrets: inherit`, so this
+    # workflow only ever sees the secrets it uses.
+    secrets:
+      NPM_MIRROR_SA_KEY:
+        description: GCP service account key for the Artifact Registry npm mirror (self-hosted runs only)
+        required: false
+      TESTCASES_JWT:
+        required: false
+      TESTCASES_CHANNELID:
+        required: false
+      SPACES_URL:
+        required: false
 
 permissions:
   contents: read

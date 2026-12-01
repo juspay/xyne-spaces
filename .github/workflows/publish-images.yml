@@ -171,4 +171,5 @@ jobs:
     with:
       version_tag: ${{ needs.prepare.outputs.version }}
       check_images: true
-    secrets: inherit
+    secrets:
+      CHART_RELEASE_TOKEN: ${{ secrets.CHART_RELEASE_TOKEN }}

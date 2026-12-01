@@ -21,7 +21,11 @@ concurrency:
 jobs:
   ci:
     uses: $/.github/workflows/ci.yml
-    secrets: inherit
+    secrets:
+      NPM_MIRROR_SA_KEY: ${{ secrets.NPM_MIRROR_SA_KEY }}
+      TESTCASES_JWT: ${{ secrets.TESTCASES_JWT }}
+      TESTCASES_CHANNELID: ${{ secrets.TESTCASES_CHANNELID }}
+      SPACES_URL: ${{ secrets.SPACES_URL }}
 
   semantic-release:
     name: "Prod: Semantic Release"
