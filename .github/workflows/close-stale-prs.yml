@@ -25,8 +25,9 @@ jobs:
   close-stale-prs:
     runs-on: ${{ vars.USE_SELF_HOSTED_CI == 'true' && 'ci-cluster-github-runners-mini' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Close stale PRs

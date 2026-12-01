@@ -25,8 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # fetch-depth: 0 so we can find the merge-base with the target branch.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # validate-schema-migrations.sh inspects `git diff --cached` (the staged
@@ -58,8 +59,9 @@ jobs:
     name: Raw SQL guard
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Raw SQL guard
@@ -74,8 +76,9 @@ jobs:
     name: Enum guard
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Enum guard
@@ -91,13 +94,15 @@ jobs:
     name: Exact dependency versions guard
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
 
       # package-manager-cache: false — setup-node v5 auto-enables caching from
       # package.json's "packageManager" (pnpm), which fails because pnpm is not
       # installed here. This job runs one dependency-free node script, so it
       # needs neither pnpm nor a cache.
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5.0.0
         with:
           node-version: 22
           package-manager-cache: false

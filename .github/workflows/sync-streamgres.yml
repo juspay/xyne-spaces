@@ -48,8 +48,9 @@ jobs:
     steps:
       # git subtree needs the commit graph, not the file contents: full history,
       # blobs fetched on demand.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           ref: ${{ env.SUBTREE_BRANCH }}
           fetch-depth: 0
           filter: blob:none
@@ -62,6 +63,10 @@ jobs:
 
       - name: Pull streamgres into the subtree branch
         id: pull
+        env:
+          # Checkout does not persist credentials; push with the same token it
+          # used. The token stays out of .git/config and is masked in logs.
+          PUSH_TOKEN: ${{ secrets.STREAMGRES_SYNC_TOKEN || github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -89,13 +94,14 @@ jobs:
             exit 1
           fi
 
-          git push origin "HEAD:refs/heads/${SUBTREE_BRANCH}"
+          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${SUBTREE_BRANCH}"
 
       - name: Build the PR branch from main
         id: prep
         env:
           UP: ${{ steps.pull.outputs.up }}
           SHORT: ${{ steps.pull.outputs.short }}
+          PUSH_TOKEN: ${{ secrets.STREAMGRES_SYNC_TOKEN || github.token }}
         run: |
           set -euo pipefail
           git fetch --quiet origin "$BASE_BRANCH"
@@ -121,7 +127,7 @@ jobs:
 
           title="chore: ${TICKET} sync streamgres to ${SHORT}"
           git commit -q -m "$title" -m "Mirrors https://github.com/${UPSTREAM_REPO}/commit/${UP}"
-          git push --force origin "HEAD:refs/heads/${PR_BRANCH}"
+          git push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"
 
           # PR body: upstream commits since the version main currently has (found by
           # matching main's folder against the upstream commit trees).
@@ -154,7 +160,7 @@ jobs:
       # has neither gh nor jq.
       - name: Open or update the PR into main
         if: steps.prep.outputs.open_pr == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v7.1.0
         env:
           PR_TITLE: ${{ steps.prep.outputs.title }}
           PR_BODY: ${{ steps.prep.outputs.body }}

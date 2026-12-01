@@ -1,0 +1,33 @@
+# zizmor configuration. The organisation's required zizmor workflow
+# (juspay/shared-ci-workflows) scans this repository's workflows and reads
+# this file. Every entry below needs a reason; prefer fixing over ignoring.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # CI-pr deliberately calls juspay/xyne-spaces/.github/workflows/ci.yml@main
+        # so a pull request cannot change the CI that grades it (f877588a6).
+        # Same-repository refs on our protected main branch may stay symbolic.
+        # actions.lock does not lock reusable workflows called by repo ref.
+        "juspay/xyne-spaces/*": ref-pin
+        # Everything else keeps zizmor's default blanket hash-pin policy
+        # (satisfied through .github/workflows/actions.lock).
+        "*": hash-pin
+
+  secrets-inherit:
+    ignore:
+      # TEMPORARY. CI-pr calls ci.yml@main, and GitHub rejects passing a secret
+      # the called workflow does not declare. ci.yml declares its secrets in the
+      # same change that adds this file; once that is on main, switch CI-pr to
+      # the explicit `secrets:` block CI-push uses and delete this entry.
+      - CI-pr.yml
+
+  artipacked:
+    ignore:
+      # The semantic-release checkout persists SEMANTIC_RELEASE_SSH_KEY because
+      # @semantic-release/git pushes the release commit and tag over SSH
+      # (package.json "repositoryUrl": "ssh://git@github.com/..."). The job runs
+      # only on pushes to main/release-* after CI passes and uploads no
+      # artifacts. Follow-up: load the key only in the semantic-release step
+      # (GIT_SSH_COMMAND) so it is not on disk during `pnpm install`.
+      - CI-push.yml

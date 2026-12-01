@@ -20,8 +20,12 @@ concurrency:
 
 jobs:
   ci:
-    uses: ./.github/workflows/ci.yml
-    secrets: inherit
+    uses: $/.github/workflows/ci.yml
+    secrets:
+      NPM_MIRROR_SA_KEY: ${{ secrets.NPM_MIRROR_SA_KEY }}
+      TESTCASES_JWT: ${{ secrets.TESTCASES_JWT }}
+      TESTCASES_CHANNELID: ${{ secrets.TESTCASES_CHANNELID }}
+      SPACES_URL: ${{ secrets.SPACES_URL }}
 
   semantic-release:
     name: "Prod: Semantic Release"
@@ -31,18 +35,22 @@ jobs:
     env:
       HUSKY: "0"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 0
           fetch-tags: true
           ssh-key: ${{ secrets.SEMANTIC_RELEASE_SSH_KEY }}
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4.3.0
 
-      - uses: actions/setup-node@v5
+      # No dependency cache: this job publishes a release, so it must not restore
+      # a cache that other (less trusted) runs could have written. setup-node v5
+      # caches automatically when package.json has `packageManager`, hence the
+      # explicit opt-out.
+      - uses: actions/setup-node@v5.0.0
         with:
           node-version: "22.23.4"
-          cache: pnpm
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --prod=false --filter xyne-spaces

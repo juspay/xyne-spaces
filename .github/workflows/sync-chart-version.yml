@@ -9,6 +9,10 @@ on:
       check_images:
         type: boolean
         default: true
+    secrets:
+      CHART_RELEASE_TOKEN:
+        description: Token for the deployments branch push and tag; falls back to GITHUB_TOKEN
+        required: false
   workflow_dispatch:
     inputs:
       version_tag:
@@ -40,8 +44,9 @@ jobs:
     name: Stamp charts and tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
           token: ${{ secrets.CHART_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
@@ -83,7 +88,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           owner_lc="$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')"
           missing=0
           for image in $(jq -r '.[].image' ci/images.json); do
@@ -118,12 +123,14 @@ jobs:
           sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64
           sudo chmod +x /usr/local/bin/yq
 
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - uses: azure/setup-helm@v4.3.1
         with:
           version: v3.16.2
 
       - name: Stamp chart versions
-        run: bash ci/scripts/bump-chart.sh "${{ steps.version.outputs.version }}" origin/main
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash ci/scripts/bump-chart.sh "${VERSION}" origin/main
 
       - name: Vendor chart dependencies
         run: |
@@ -149,6 +156,9 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
+          # Checkout does not persist credentials; push with the same token it
+          # used. The token stays out of .git/config and is masked in logs.
+          PUSH_TOKEN: ${{ secrets.CHART_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           git add helm-charts
           git add -f helm-charts/charts/*/charts helm-charts/charts/*/Chart.lock
@@ -158,7 +168,7 @@ jobs:
             git commit -m "chore(charts): sync charts to ${VERSION} [skip ci]"
           fi
           git tag "${TAG}"
-          git push origin "HEAD:${DEPLOYMENTS_BRANCH}" "${TAG}"
+          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${DEPLOYMENTS_BRANCH}" "${TAG}"
 
       - name: Push charts to GHCR (OCI)
         env:
@@ -166,7 +176,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           owner_lc="$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')"
-          echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           mkdir -p dist
           for chart in helm-charts/charts/*/; do
             helm package "${chart}" -d dist
@@ -176,11 +186,14 @@ jobs:
           done
 
       - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           {
-            echo "### Charts synced to ${{ steps.version.outputs.version }}"
+            echo "### Charts synced to ${VERSION}"
             echo ""
             echo "- Branch: \`${DEPLOYMENTS_BRANCH}\`"
-            echo "- Tag: \`${{ steps.version.outputs.tag }}\`"
-            echo "- OCI: \`oci://ghcr.io/${{ github.repository_owner }}/charts/<chart>\`"
+            echo "- Tag: \`${TAG}\`"
+            echo "- OCI: \`oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/<chart>\`"
           } >> "$GITHUB_STEP_SUMMARY"
