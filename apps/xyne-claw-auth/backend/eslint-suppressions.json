@@ -276,7 +276,7 @@
   },
   "src/routes/agent-chat.ts": {
     "no-restricted-globals": {
-      "count": 7
+      "count": 6
     }
   },
   "src/routes/agents.ts": {
