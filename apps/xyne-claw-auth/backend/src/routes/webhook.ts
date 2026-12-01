@@ -41,7 +41,6 @@ import { resolveProvidersForDispatch } from "../lib/provider-resolution.js";
 import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTarget } from "../lib/local-harness.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "../lib/mention-transform.js";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
-import { startRun } from "../lib/start-run.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
 import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
 import { handleTwinApprovalResult, withTwinSuffix } from "../services/twinResultDelivery.js";
@@ -49,6 +48,7 @@ import { recordTwinApprovalPending } from "../services/twinResponseFeedback.js";
 import { buildSpacesMentionLookups } from "../lib/mention-lookups.js";
 import { mintSessionToken } from "../lib/session-tokens.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { coerceAutomationForwardResult } from "../lib/automation-result.js";
 import { continueExperimentAfterResult } from "../loop-graph/specs/experiment.js";
@@ -1592,15 +1592,27 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         });
         body = { success: true, sessionId: dispatched.sessionId, status: 200 };
       } else {
-        const started = await startRun(
-          {
-            body: dispatchPayload as unknown as Record<string, unknown>,
-            isInternalRun: true,
-            isInternalS2SCaller: true,
-            wantsSse: false,
+        // Identity as an argument, not a body field. dispatchPayload itself is
+        // NOT modified — it is also stored for the queued-twin replay, the
+        // local-harness fallback and /goal turn-0 persistence, all of which
+        // still read userId/orgId out of it. Only the copy handed to the
+        // boundary has them stripped.
+        //
+        // userId is the run OWNER (the mentioned user on a twin run);
+        // verifiedSenderId is the sender the event token names. Both are
+        // resolved server-side above — never read back from the request body.
+        const started = await dispatchSpacesRun({
+          actor: {
+            kind: "spacesMention",
+            userId: targetUserId,
+            orgId: agent.orgId,
+            agentSlug: runAgentSlug,
+            verifiedSenderId: clawSenderId,
           },
-          {},
-        );
+          agent: { slug: runAgentSlug, config: agentRow?.config ?? null },
+          conversationId: payload.conversationId ?? "",
+          body: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
+        });
         body = started.ok
           ? {
               success: true,

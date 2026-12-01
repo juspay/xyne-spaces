@@ -117,7 +117,19 @@ export type SpacesActor =
    *  never be able to claim. App ownership is settled by resolveAppContext in
    *  the route, so the app's id is not carried here — nothing in the dispatch
    *  boundary would read it. */
-  | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string };
+  | { kind: "artifactApp"; userId: string; orgId: string; agentSlug: string }
+  /**
+   * A mention arriving on the signed Spaces webhook. `userId` is the RUN OWNER,
+   * which for a USER_MENTIONED twin run is the MENTIONED user — not the person
+   * who sent the event. `verifiedSenderId` is that sender, canonicalised from
+   * the ES256-verified `sub` claim.
+   *
+   * Both are resolved server-side; neither is ever read from the request body.
+   * The two differ only for twin runs, and what permits a sender to start a run
+   * owned by someone else is the route's digital-twin agent gate, NOT the event
+   * token — the token names the sender and nothing more.
+   */
+  | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

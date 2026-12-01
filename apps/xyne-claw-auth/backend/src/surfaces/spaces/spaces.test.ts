@@ -49,6 +49,7 @@ const ALL_ACTORS = [
   { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" },
   { kind: "continuation" as const, userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "p" },
   { kind: "artifactApp" as const, userId: "u", orgId: "o", agentSlug: "a" },
+  { kind: "spacesMention" as const, userId: "u", orgId: "o", agentSlug: "a", verifiedSenderId: "sender-1" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -284,6 +285,13 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["artifact_app"],
     }],
+    // The signed-webhook mention path. The skip is equivalence with the call
+    // site it replaced, which passed no authenticated user at all.
+    ["spacesMention", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["recordingRefs", "skills", "callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
+      eventTypes: ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"],
+    }],
   ];
 
   for (const [kind, expected] of matrix) {
@@ -424,6 +432,53 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
   });
 });
 
+describe("the boundary refuses body-supplied identity from every actor", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+
+  it("rejects userId and orgId whoever sends them", async () => {
+    // The mention path is the reason this matters most: before the migration it
+    // passed NO authenticated user and identity travelled in the body.
+    for (const actor of ALL_ACTORS) {
+      for (const field of ["userId", "orgId"]) {
+        state.startRunInputs = [];
+        const res = await dispatchSpacesRun({
+          actor, agent, conversationId: "c-1", body: { task: "hi", [field]: "victim" },
+        });
+        expect(res).toMatchObject({ ok: false, status: 400 });
+        if (!res.ok) expect(res.error).toContain(field);
+        expect(state.startRunInputs).toHaveLength(0);
+      }
+    }
+  });
+
+  it("carries the run owner and the verified sender separately for a mention", () => {
+    // Two different people on a twin run: the owner is the mentioned user, the
+    // sender is who the event token named. The boundary must not conflate them.
+    const caps = capabilitiesFor({
+      kind: "spacesMention", userId: "owner-1", orgId: "o",
+      agentSlug: "digital-twin", verifiedSenderId: "sender-1",
+    });
+    expect(caps.bodyTrust).toBe(true);
+    expect(caps.skipOwnershipBackstop).toBe(true);
+  });
+
+  it("passes the run owner as the authenticated user, not the sender", async () => {
+    state.startRunInputs = [];
+    const res = await dispatchSpacesRun({
+      actor: {
+        kind: "spacesMention", userId: "owner-1", orgId: "org-9",
+        agentSlug: "digital-twin", verifiedSenderId: "sender-1",
+      },
+      agent, conversationId: "c-1", body: { task: "hi", eventType: "USER_MENTIONED" },
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({
+      authenticatedUserId: "owner-1",
+      headerOrgId: "org-9",
+    });
+  });
+});
+
 describe("eventType — the value is checked, not just the field name", () => {
   const agent = { slug: "pokemon-dex", config: null };
   const dispatch = (actor: (typeof ALL_ACTORS)[number], eventType: unknown) =>
@@ -496,6 +551,19 @@ describe("eventType — the value is checked, not just the field name", () => {
     for (const value of ["automation", "scheduled_job", "APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"]) {
       state.startRunInputs = [];
       expect(await dispatch(app, value)).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("lets the mention actor claim only the three mention events", async () => {
+    const mention = ALL_ACTORS.find((a) => a.kind === "spacesMention")!;
+    for (const value of ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"]) {
+      state.startRunInputs = [];
+      expect((await dispatch(mention, value)).ok).toBe(true);
+    }
+    for (const value of ["automation", "scheduled_job", "artifact_app"]) {
+      state.startRunInputs = [];
+      expect(await dispatch(mention, value)).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
     }
   });

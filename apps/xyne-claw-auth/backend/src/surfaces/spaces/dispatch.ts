@@ -152,6 +152,19 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [ARTIFACT_APP_EVENT],
       };
+    // A mention on the signed Spaces webhook — the busiest run-start path.
+    // Everything it is granted is something its payload already sends.
+    //
+    // The skip is behavioural equivalence, nothing more: this call site passed
+    // no authenticated user at all, so the backstop's first conjunct was false
+    // and the check never ran. Passing identity as an argument would switch it
+    // on, which is a change this migration deliberately does not make.
+    case "spacesMention":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [RECORDING, SKILLS, CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: [...MENTION_EVENTS],
+      };
   }
 }
 
@@ -164,7 +177,10 @@ export interface SpacesDispatchInput {
 }
 
 export type SpacesDispatchResult =
-  | { ok: true; sessionId: string }
+  /** `queued`/`queuePosition` are forwarded from the run layer rather than
+   *  dropped: the Spaces webhook reports both back to the caller, so swallowing
+   *  them here would silently change what a busy conversation answers. */
+  | { ok: true; sessionId: string; queued?: boolean; queuePosition?: number }
   | { ok: false; status: number; error: string };
 
 export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<SpacesDispatchResult> {
@@ -220,5 +236,10 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
   if (!started.ok) {
     return { ok: false, status: started.status, error: started.error };
   }
-  return { ok: true, sessionId: started.sessionId };
+  return {
+    ok: true,
+    sessionId: started.sessionId,
+    ...(started.queued ? { queued: true } : {}),
+    ...(typeof started.queuePosition === "number" ? { queuePosition: started.queuePosition } : {}),
+  };
 }
