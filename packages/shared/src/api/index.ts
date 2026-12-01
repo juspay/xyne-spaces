@@ -54,6 +54,7 @@ import { analyticsQuery } from './analytics-query/index.js';
 import { xyneAi } from './xyne-ai/index.js';
 import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
+import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
 import { voiceInput } from './voice-input/index.js';
 import { ticketReports } from './ticket-reports/index.js';
@@ -157,6 +158,7 @@ export const api = route('', {
   query,
   memory,
   canvas,
+  meet,
 });
 
 /**
@@ -392,7 +394,17 @@ export const auth = defineAuth(api, {
   analyticsQuery: 'session',
   xyneAi: 'session',
   collections: 'session',
-  calls: { claw: 'user-or-app', admin: 'session' },
+  calls: {
+    claw: 'user-or-app',
+    admin: 'session',
+    series: 'session',
+    schedule: 'session',
+    recordings: 'session',
+    backgrounds: 'session',
+    chat: 'session',
+    user: 'session',
+    call: 'session',
+  },
   attachments: 'session',
   voiceInput: 'session',
   ticketReports: 'session',
@@ -424,10 +436,11 @@ export const auth = defineAuth(api, {
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
-  tickets: { claw: 'user-or-app' },
+  tickets: { claw: 'user-or-app', emails: 'session' },
   vespaSearch: { claw: 'user-or-app' },
   conversations: { claw: 'user-or-app' },
   query: { claw: 'user-or-app' },
   memory: { claw: 'user-or-app' },
   canvas: { claw: 'user-or-app' },
+  meet: 'sam-service',
 });

@@ -31,6 +31,7 @@ import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decry
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
+import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -127,6 +128,8 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `{ ok: false, error }`), as Slack SDKs expect.
  * - `user-or-app`: a bot token as `app` logs in, else a session (the Claw mounts, which the
  *   Claw MCP calls as the app or as the user; authenticateUserOrApp on the untyped routes).
+ * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
+ *   (verifySamCallback).
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
@@ -157,6 +160,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
   'user-or-app': [userOrApp],
+  'sam-service': [verifySamCallback as RequestHandler],
   public: [] };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
@@ -916,15 +920,16 @@ export type TypedAnswer = { status: number; body: unknown; headers?: Record<stri
  * routers' included), its controller, and the answer check. The caller has already logged the
  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
  *
- * Not for routes with encrypted fields (their encryption pipeline is Express middleware) or for
- * app-token routes (`app`, `slack-app`): those throw, so they fail loudly instead of running
- * without their steps.
+ * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
+ * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
+ * they fail loudly instead of running without their steps.
  */
 export async function callTyped(contract: AnyRouteContract, req: Request, raw: RequestParts): Promise<TypedAnswer> {
   const impl = mountedImpls.get(contract);
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
+  if (impl.auth === 'sam-service') throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
   const input: CheckInput<AnyRouteContract> = {

@@ -37,7 +37,7 @@ export class AppCallController {
       req.body.endsAt = endsAt;
 
       // Mark the new call as app-owned so its summary is delivered back to this
-      // app's webhook when it is ready. ScheduleCallSchema drops unknown body
+      // app's webhook when it is ready. The schedule contract (api.calls.schedule.create) drops unknown body
       // fields, so the id cannot be threaded through the request — capture the
       // created call off the response instead and stamp it here.
       const installedAppId = (req as unknown as { auth?: { installedAppId?: string } }).auth

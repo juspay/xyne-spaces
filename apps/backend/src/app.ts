@@ -111,7 +111,6 @@ import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handl
 import { CLAW_CALL_AI_CALLBACK_PATH } from '@/services/callAi/clawCallAiRunner';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import automationWebhookRoutes from '@/automations/routes/webhook-trigger.handler';
-import meetCallbackRoutes from '@/routes/meetCallback';
 import samRoutes from '@/routes/sam';
 import mettleUserSyncRoutes from '@/routes/mettleUserSync';
 // Disabled (LLM)
@@ -291,7 +290,6 @@ export class App {
     // this.app.use('/api/channels/:channelId/ai-retrigger', authMiddleware.authenticate, aiRetriggerRoutes);
 
     // Meet callback route (API key auth - called by SAM service)
-    this.app.use('/api/meet', meetCallbackRoutes);
 
     // SAM transcript ingestion route (API key auth - called by SAM/Pragati service)
     this.app.use('/api/sam/', samRoutes);
