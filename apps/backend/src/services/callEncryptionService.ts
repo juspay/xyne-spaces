@@ -49,13 +49,20 @@ const TRANSIT_CIPHERTEXT_PREFIX = 'ENC:v1|tk-';
 type KeyedCall = Pick<Call, 'id' | 'externalId' | 'metadata' | 'status' | 'workspaceId'>;
 
 /**
- * The access token of the signed-in user a call's E2EE key is released to: the encryption
- * service encrypts the key to the transit key registered for that session. Guests and the
- * agent have none, so they are refused a service-issued key for now.
+ * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the
+ * transcription agent's key pinned in the encryption service. The agent names the version it
+ * holds; the service only accepts versions ops pinned, so agents can roll keys one pod at a time.
+ * Guests have neither, so they are refused one for now.
  */
-const transitCallerOf = (authToken: string | undefined): TransitCaller => {
-  if (!authToken) throw new Error('A service-issued call key needs a signed-in recipient');
-  return { authToken };
+type KeyRecipient = { authToken: string | undefined } | { agentKeyVersion: number | undefined };
+
+const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
+  if ('agentKeyVersion' in recipient) {
+    if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
+    return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
+  }
+  if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
+  return { authToken: recipient.authToken };
 };
 
 export type { CallEncryptionCredentials };
@@ -101,12 +108,48 @@ class CallEncryptionService {
   /**
    * Encryption state for a call being created, decided once when its row is written
    * (every creator in callRepository, the automation transaction and the Zero mutator
-   * call this). HEADLESS recordings stay clear: their only participants are the
-   * recorder and the agent, neither of which holds a key. Rows written before this
-   * shipped have no state and run unencrypted, so in-flight calls survive a deploy.
+   * call this). Rows written before this shipped have no state and run unencrypted, so
+   * in-flight calls survive a deploy.
+   *
+   * A HEADLESS recording is encrypted only when its client says it joins encrypted
+   * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
+   * would publish plaintext into it) and the call can be recorded encrypted, since recording
+   * is all a HEADLESS call is for. Its other participants hold the key already: the agent
+   * (sealed to its job) and egress (the recording template, see canRecordEncryptedCalls).
    */
-  stateForNewCall(params: { callType: CallType }): CallEncryptionState | undefined {
-    return params.callType === CallType.HEADLESS ? undefined : { enabled: true };
+  stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
+    if (params.callType !== CallType.HEADLESS) return { enabled: true };
+    return params.clientSupportsEncryption === true && this.canRecordEncryptedCalls() ? { enabled: true } : undefined;
+  }
+
+  /**
+   * Whether egress can record the end-to-end encrypted calls created now. The recording
+   * template gets a call's key only from the encryption service, through the Xyne egress (its
+   * pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION): the backend
+   * never hands one out. So calls must be keyed by the service and the template configured.
+   */
+  canRecordEncryptedCalls(): boolean {
+    return (
+      Boolean(config.callRecording.templateUrl) &&
+      config.livekit.e2eeKeySource === 'encryption-service' &&
+      config.callRecording.segmentEncryption
+    );
+  }
+
+  /** Same, for one call: a call keeps the key source it was activated with. */
+  canRecordCall(call: Pick<Call, 'externalId' | 'metadata' | 'status'>): boolean {
+    if (!this.isCallEncrypted(call)) return true;
+    return (
+      Boolean(config.callRecording.templateUrl) &&
+      this.isServiceKeyed(call) &&
+      config.callRecording.segmentEncryption
+    );
+  }
+
+  /** An encrypted call keyed by the encryption service (the backend never holds its key). */
+  isServiceKeyed(call: Pick<Call, 'metadata'>): boolean {
+    const state = encryptionStateOf(call);
+    return state?.enabled === true && state.keyVersion === SERVICE_KEY_VERSION;
   }
 
   /**
@@ -150,18 +193,61 @@ class CallEncryptionService {
     pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
     authToken?: string,
   ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { authToken });
+  }
+
+  /**
+   * Same, for the transcription agent: a service-issued key comes back encrypted to the agent's
+   * pinned key, a derived one in clear (the controller seals it to the job's one-time key).
+   */
+  async credentialsForAgent(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+    agentKeyVersion: number | undefined,
+  ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agentKeyVersion });
+  }
+
+  private async keyVersionForJoin(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+  ): Promise<number | undefined> {
     const state = encryptionStateOf(call);
     if (state?.enabled !== true) return undefined;
-    let keyVersion = state.keyVersion;
-    if (keyVersion === undefined) {
-      if (isNotYetActivated(call)) {
-        const current = this.currentKeyVersion();
-        keyVersion = (await pinKeyVersion(call.id, current)) ?? current;
-      } else {
-        keyVersion = LEGACY_KEY_VERSION;
-      }
+    if (state.keyVersion !== undefined) return state.keyVersion;
+    if (!isNotYetActivated(call)) return LEGACY_KEY_VERSION;
+    const current = this.currentKeyVersion();
+    return (await pinKeyVersion(call.id, current)) ?? current;
+  }
+
+  /**
+   * The key of a call keyed by the encryption service, for the Xyne egress recording it:
+   * the service re-encrypts the call key to egress's pinned `recording` client key (version
+   * `clientVersion`, PROXY_RECORDING_CLIENT_KEYS), the same way the transcription agent gets
+   * its key, and the backend only relays the result. Egress opens it and hands it to the
+   * recording template. Null for any other call (unencrypted, or a key the backend derives).
+   */
+  async recordingClientCallKey(
+    call: Pick<Call, 'externalId' | 'metadata' | 'workspaceId'>,
+    clientVersion: number,
+  ): Promise<string | null> {
+    if (!this.isServiceKeyed(call)) return null;
+    const roomName = call.externalId;
+    try {
+      const provider = getEncryptionProvider();
+      const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
+      const { body } = await provider.transformResponse(
+        { encryptedKey: wrappedKey },
+        { proxyClient: { role: 'recording', version: clientVersion } },
+      );
+      if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
+      return body.encryptedKey;
+    } catch (error) {
+      logger.error(`[${roomName}] e2ee_key_unavailable | recipient=recording, client_version=${clientVersion}`, error);
+      throw error;
     }
-    return this.credentials(call, keyVersion, authToken);
   }
 
   /** Same, for a call whose row is being written in the same request (not activated yet). */
@@ -171,7 +257,7 @@ class CallEncryptionService {
     authToken: string | undefined,
   ): Promise<CallEncryptionCredentials | undefined> {
     if (state?.enabled !== true) return undefined;
-    return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), authToken);
+    return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), { authToken });
   }
 
   /**
@@ -221,14 +307,14 @@ class CallEncryptionService {
   private async credentials(
     call: Pick<Call, 'externalId' | 'workspaceId'>,
     keyVersion: number,
-    authToken: string | undefined,
+    recipient: KeyRecipient,
   ): Promise<CallEncryptionCredentials> {
     const roomName = call.externalId;
     try {
       if (keyVersion !== SERVICE_KEY_VERSION) {
         return { key: this.deriveKey(roomName, keyVersion).toString('base64') };
       }
-      const caller = transitCallerOf(authToken);
+      const caller = transitCallerOf(recipient);
       const provider = getEncryptionProvider();
       const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
       const { body } = await provider.transformResponse({ encryptedKey: wrappedKey }, caller);
@@ -237,7 +323,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, signed_in=${Boolean(authToken)}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

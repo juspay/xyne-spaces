@@ -40,6 +40,7 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
+import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
@@ -235,14 +236,13 @@ class WorkerService {
       }
 
       // HLS → MP4 stitch worker. Queue-based and CPU/disk-heavy (ffmpeg), so it
-      // is isolated behind its own flag: deploy a dedicated stitch node by enabling
-      // ONLY ENABLE_STITCH_WORKER. The API never consumes (enqueue is producer-only).
-      // Disabled (not yet brought up)
-      // if (appConfig.enableStitchWorker) {
-      //   logger.info('Starting recording stitch worker...');
-      //   const { stitchWorker } = await import('@/workers/stitchWorker');
-      //   stitchWorker.start();
-      // }
+      // is isolated behind its own flag (off by default): only a worker deployment that sets
+      // ENABLE_STITCH_WORKER consumes. The API never consumes (enqueue is producer-only).
+      if (appConfig.enableStitchWorker) {
+        logger.info('Starting recording stitch worker...');
+        const { stitchWorker } = await import('@/workers/stitchWorker');
+        stitchWorker.start();
+      }
 
       // Ozonetel call-recording transcription consumer. Holds a Bull job for up to ~45 min
       // while the Python agent works, so it runs only on pods with this flag set.
@@ -342,6 +342,12 @@ class WorkerService {
         } else {
           logger.warn('ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is push; not starting the Gmail pull worker');
         }
+      }
+
+      // X activity streams: one leased reader per tenant X app.
+      if (appConfig.enableXStreamWorker) {
+        logger.info('Starting X activity stream supervisor...');
+        await xStreamSupervisor.start();
       }
 
       // Calendar sync consumers. The API owns the Google/Microsoft webhook
@@ -565,6 +571,10 @@ class WorkerService {
       }
 
       await gmailPubSubPullWorker.shutdown();
+
+      if (appConfig.enableXStreamWorker) {
+        await xStreamSupervisor.stop();
+      }
 
       if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');

@@ -33,6 +33,8 @@ const callSessionBodySchema = z.object({
   publicKey: z.string().refine((value) => callEncryptionService.isUsableAgentPublicKey(value), 'publicKey must be a 32-byte X25519 key'),
   /** The LiveKit dispatch this job belongs to (`ctx.job.dispatch_id`). */
   dispatchId: z.string().min(1).max(128),
+  /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
+  transitKeyVersion: z.number().int().min(1).optional(),
 });
 
 /** A caller-supplied `limit` query param, parsed and bounded so one request can't pull a whole table. */
@@ -138,7 +140,8 @@ class TranscriptionAgentController {
    * POST /internal/transcription-agent/:callId/session
    * The agent calls this after LiveKit hands it a job and before it joins the room: it
    * joins an encrypted call only with the key from here, never anything LiveKit carried.
-   * The key is sealed to the job's one-time X25519 public key (body `publicKey`).
+   * A service-issued key comes back encrypted by the encryption service to the agent's pinned
+   * key (`encryptedKey`); a derived one is sealed to the job's one-time X25519 key (`sealedKey`).
    * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
    * session, bound to the first public key that claims it: a stolen agent API key can't
    * fetch keys on its own, and LiveKit can't invent a dispatch. Retries with the same key
@@ -166,7 +169,7 @@ class TranscriptionAgentController {
         return;
       }
 
-      const { dispatchId, publicKey } = parsed.data;
+      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
       const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
@@ -176,13 +179,18 @@ class TranscriptionAgentController {
         return;
       }
 
-      const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion);
+      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
         res.json({ success: true, encrypted: false });
         return;
       }
 
+      if (encryption.encryptedKey) {
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, dispatch_id=${dispatchId}`);
+        res.json({ success: true, encrypted: true, encryptedKey: encryption.encryptedKey });
+        return;
+      }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
       logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
       res.json({ success: true, encrypted: true, sealedKey });

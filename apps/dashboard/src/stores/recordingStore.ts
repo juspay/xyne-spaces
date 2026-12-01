@@ -12,6 +12,11 @@ import {
   type RemoteParticipant,
 } from 'livekit-client';
 import { recordingService } from '../services/Recording/recordingService';
+import {
+  applyRoomEncryption,
+  attachRoomEncryption,
+  createRoomEncryptionOptions,
+} from '../utils/callEncryption';
 import { getLocalVideoState, setLocalVideoMuted } from '../utils/recordingMedia';
 import { toast } from 'sonner';
 import { logger, Event } from '../utils/logger';
@@ -221,8 +226,14 @@ export const recordingStore = createStore({
           ...(threadChannelId ? { channelId: threadChannelId } : {}),
         })
         .then(async session => {
-          // Create LiveKit room
-          const room = new Room();
+          // Create LiveKit room; an end-to-end encrypted recording joins with the call key,
+          // which must be in the key provider before the first frame goes out.
+          const encryption = session.encryption ? createRoomEncryptionOptions() : null;
+          const room = new Room(encryption ? { encryption } : {});
+          if (encryption && session.encryption) {
+            attachRoomEncryption(room, encryption);
+            await applyRoomEncryption(room, session.encryption, session.externalId);
+          }
 
           // Connect to LiveKit
           const options: RoomConnectOptions = {

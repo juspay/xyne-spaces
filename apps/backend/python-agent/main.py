@@ -21,6 +21,7 @@ from transcription import (
 )
 from infra import WebhookNotifier, GCSBucketProvider, S3BucketProvider
 from infra.call_session import CallSessionError, fetch_call_session
+from infra.agent_transit import check_config as check_agent_transit_config
 from history import ConversationStore
 from ai import AISessionManager
 from orchestration import CleanupManager, ParticipantTracker, RoomLifecycle
@@ -640,6 +641,9 @@ def start_health_server_background():
 
 
 if __name__ == "__main__":
+    # A broken agent transit key config stops the worker here, not at the first encrypted call.
+    check_agent_transit_config()
+
     # Start health server in background
     start_health_server_background()
 
@@ -655,4 +659,6 @@ if __name__ == "__main__":
         agent_name=config.transcription_agent_name,
         shutdown_process_timeout=60.0,
         job_memory_warn_mb=4096,
+        # Decrypts the agent transit key once in the forkserver; job processes inherit it.
+        preload_modules=["infra.agent_transit_preload"],
     ))
