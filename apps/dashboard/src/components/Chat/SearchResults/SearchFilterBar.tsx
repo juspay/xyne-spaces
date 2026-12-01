@@ -171,7 +171,7 @@ function applyDocTypeChange(
   filters: SearchResultsFilters,
   docType: SearchResultsFilters['docType'],
 ): SearchResultsFilters {
-  const next = { ...filters, docType, rankProfile: '' };
+  const next = { ...filters, docType, rankProfile: '', alpha: '' };
   // Each registry entry declares which types can express it; the ones this type can't are
   // cleared, so the bar never shows an active filter the query won't apply.
   return { ...next, ...clearInapplicable(next) };
@@ -441,7 +441,11 @@ export function SearchFilterBar({
     i => {
       const opt = rankProfileOptions[i];
       if (!opt) return;
-      onFiltersChange({ ...filters, rankProfile: opt.value });
+      onFiltersChange({
+        ...filters,
+        rankProfile: opt.value,
+        alpha: opt.value === 'tunable' ? filters.alpha : '',
+      });
       setRankOpen(false);
     },
     () => setRankOpen(false),
@@ -782,7 +786,11 @@ export function SearchFilterBar({
                   key={opt.value || 'default'}
                   data-list-item
                   onClick={() => {
-                    onFiltersChange({ ...filters, rankProfile: opt.value });
+                    onFiltersChange({
+                      ...filters,
+                      rankProfile: opt.value,
+                      alpha: opt.value === 'tunable' ? filters.alpha : '',
+                    });
                     setRankOpen(false);
                   }}
                   onMouseEnter={() => rankNav.setActiveIndex(i)}
@@ -809,8 +817,8 @@ export function SearchFilterBar({
         </Popover.Root>
       )}
 
-      {/* Vector weight (alpha) chip — shown alongside the rank chip */}
-      {showRankProfile && (
+      {/* Vector weight (alpha) chip — only the tunable profile reads it */}
+      {showRankProfile && filters.rankProfile === 'tunable' && (
         <Popover.Root
           open={alphaOpen}
           onOpenChange={open => {
