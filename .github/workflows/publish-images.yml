@@ -167,7 +167,7 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: ./.github/workflows/sync-chart-version.yml
+    uses: $/.github/workflows/sync-chart-version.yml
     with:
       version_tag: ${{ needs.prepare.outputs.version }}
       check_images: true
