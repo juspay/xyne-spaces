@@ -1,3 +1,31 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * This is the front door. Every authenticated route in claw-auth goes through
+ * one of the middlewares here, and their job is the same: work out WHO is
+ * calling, from something the caller cannot forge, and put the answer on the
+ * request as `x-user-id` so handlers never have to ask again.
+ *
+ * The four ways in (requireAuth tries them in this order):
+ *   1. browser cookie  -> asked of the Spaces backend (/api/auth/me)
+ *   2. CLI / service bearer token -> verified against its hashed row
+ *   3. shared S2S key  -> one internal service calling another
+ *   4. nothing valid   -> refused
+ *
+ * Why identity has to be re-derived here and not trusted from the request:
+ * `x-user-id` and the `x-spaces-*` headers are what downstream code reads, so
+ * if a client could set them it could become anyone. The entry middleware in
+ * http/routes.ts strips them from inbound traffic, and these middlewares then
+ * stamp them back on from the verified credential. That is also why
+ * stripClientOrgHeaders runs FIRST in every path below.
+ *
+ * 401 vs 503 matters here: "Spaces says this session is invalid" is a 401, but
+ * "we could not reach Spaces to ask" is a 503. A 503 says nothing about the
+ * caller, so turning it into a 401 would log people out during a blip.
+ *
+ */
+
 import type { Request, Response, NextFunction } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { CONFIG } from "../config.js";
@@ -256,25 +284,47 @@ function snapshotS2SIdentityHeaders(req: Request): PinnedS2SHeaders {
 }
 
 /**
+ * Outcome of the S2S identity contract, kept as four cases because the caller
+ * must treat them differently. A single `undefined` conflated "pinned nothing"
+ * (a legitimate anonymous S2S call — the scheduled-job result callback and the
+ * runtime's memory recall-hit sink both do this) with "pinned an identity that
+ * did not verify", and let the second proceed as anonymous.
+ */
+type S2SIdentity =
+  | { kind: "resolved"; userId: string }
+  /** No identity pinned at all: an anonymous S2S call, allowed. */
+  | { kind: "none" }
+  /** An identity was pinned and is definitively unknown: reject. */
+  | { kind: "unresolved"; suppliedUserId: string }
+  /** An identity was pinned and the lookup itself failed: retryable. */
+  | { kind: "unavailable"; suppliedUserId: string };
+
+/**
  * Normalize the backwards-compatible Spaces S2S contract at the boundary.
  * Older callers put the raw workspace user id in `x-user-id`; newer callers
  * may additionally send `x-spaces-user-id` and workspace context. Downstream
  * Claw code must always see the canonical id in `x-user-id`.
  */
-async function canonicalizeS2SIdentity(req: Request, pinned: PinnedS2SHeaders): Promise<string | undefined> {
+async function canonicalizeS2SIdentity(req: Request, pinned: PinnedS2SHeaders): Promise<S2SIdentity> {
   const explicitSpacesUserId = pinned.spacesUserId;
   const suppliedUserId = explicitSpacesUserId ?? headerValue(req, "x-user-id");
-  if (!suppliedUserId) return undefined;
+  if (!suppliedUserId) return { kind: "none" };
 
   const workspaceId = pinned.spacesWorkspaceId ?? headerValue(req, "x-workspace-id");
   await ensureUserExists(suppliedUserId, "require-auth").catch((err) => {
     log.warn(`[require-auth] ensureUserExists(${suppliedUserId}) for S2S failed:`, err instanceof Error ? err.message : err);
   });
-  const clawUserId = await resolveClawUserIdForSpacesIdentity(suppliedUserId, workspaceId).catch((err) => {
+  // A throw and a miss are different answers: the lookup failing is transient
+  // and retryable, an unknown id is not. Collapsing them would turn a database
+  // blip into a 401 that internal callers do not retry.
+  let clawUserId: string | undefined;
+  try {
+    clawUserId = await resolveClawUserIdForSpacesIdentity(suppliedUserId, workspaceId);
+  } catch (err) {
     log.warn(`[require-auth] resolveClawUserIdForSpacesIdentity(${suppliedUserId}) for S2S failed:`, err instanceof Error ? err.message : err);
-    return undefined;
-  });
-  if (!clawUserId) return undefined;
+    return { kind: "unavailable", suppliedUserId };
+  }
+  if (!clawUserId) return { kind: "unresolved", suppliedUserId };
 
   req.headers["x-user-id"] = clawUserId;
   // Do not manufacture a raw Spaces id when a Claw-internal caller supplied
@@ -283,7 +333,7 @@ async function canonicalizeS2SIdentity(req: Request, pinned: PinnedS2SHeaders): 
     req.headers["x-spaces-user-id"] = suppliedUserId;
   }
   if (workspaceId) req.headers["x-spaces-workspace-id"] = workspaceId;
-  return clawUserId;
+  return { kind: "resolved", userId: clawUserId };
 }
 
 /**
@@ -378,11 +428,35 @@ export async function requireAuth(
   // 3. Service-to-service: x-s2s-key header
   const s2sKey = req.headers["x-s2s-key"] as string | undefined;
   if (s2sKeyMatches(s2sKey)) {
-    const pinnedUserId = await canonicalizeS2SIdentity(req, pinnedS2S);
-    if (pinnedUserId) {
-      await attachOrgContext(req, pinnedUserId);
+    // Admitting is spelled out per case, and anything unrecognized falls to the
+    // 401 below: the defect being fixed here was exactly an unhandled outcome
+    // reaching next(), so a case added later must be admitted deliberately.
+    const pinned = await canonicalizeS2SIdentity(req, pinnedS2S);
+    switch (pinned.kind) {
+      case "resolved":
+        await attachOrgContext(req, pinned.userId);
+        next();
+        return;
+      // No identity pinned: the anonymous S2S contract that result callbacks
+      // and the runtime's recall-hit sink rely on.
+      case "none":
+        next();
+        return;
+      case "unresolved":
+        log.warn(`[require-auth] S2S pinned an unknown identity: ${pinned.suppliedUserId}`);
+        break;
+      case "unavailable":
+        log.warn(`[require-auth] S2S identity lookup unavailable for ${pinned.suppliedUserId}`);
+        res.setHeader("Retry-After", "1");
+        res.status(503).json({
+          success: false,
+          error: "Authentication service unavailable",
+          code: "AUTH_UPSTREAM_UNAVAILABLE",
+          reason: "identity-lookup",
+        });
+        return;
     }
-    next();
+    res.status(401).json({ success: false, error: "Authentication required" });
     return;
   }
 
