@@ -4,7 +4,6 @@ import { activityAliases } from './activity-aliases/index.js';
 import { clientEvents } from './client-events/index.js';
 import { emojis } from './emojis/index.js';
 import { analytics } from './analytics/index.js';
-import { analyticsQuery } from './analytics-query/index.js';
 import { notifications } from './notifications/index.js';
 import { messages } from './messages/index.js';
 import { organizations } from './organizations/index.js';
@@ -89,7 +88,6 @@ export const api = route('', {
   clientEvents,
   emojis,
   analytics,
-  analyticsQuery,
   notifications,
   messages,
   organizations,
@@ -208,7 +206,6 @@ export const auth = defineAuth(api, {
   clientEvents: 'session',
   emojis: 'session',
   analytics: 'session',
-  analyticsQuery: 'session',
   notifications: 'session',
   messages: 'session',
   organizations: 'session',
