@@ -13839,24 +13839,39 @@ export function createMutators(
                 // newVisitIndex. Values at version <= maxVisitIndex are real prior visits and
                 // must never be moved or deleted — the old "updatedAt > prevLeftAt" heuristic
                 // could mis-flag them, collapsing two visits onto one version (lost submissions).
-                const staleValues = allFormValues.filter(
-                  fv =>
-                    (fv.version ?? 1) > maxVisitIndex &&
-                    (fv.version ?? 1) !== newVisitIndex,
-                );
+                const staleValues = allFormValues
+                  .filter(
+                    fv =>
+                      (fv.version ?? 1) > maxVisitIndex &&
+                      (fv.version ?? 1) !== newVisitIndex,
+                  )
+                  .sort((a, b) => (a.version ?? 1) - (b.version ?? 1));
+                // Rows a text edit has taken newVisitIndex over from, by field.
+                const replacedByField = new Map<string, (typeof allFormValues)[number]>();
                 for (const fv of staleValues) {
-                  const existingAtTarget = allFormValues.find(
-                    other =>
-                      other.id !== fv.id &&
-                      other.fieldId === fv.fieldId &&
-                      (other.version ?? 1) === newVisitIndex,
-                  );
+                  const existingAtTarget =
+                    replacedByField.get(fv.fieldId) ??
+                    allFormValues.find(
+                      other =>
+                        other.id !== fv.id &&
+                        other.fieldId === fv.fieldId &&
+                        (other.version ?? 1) === newVisitIndex,
+                    );
                   if (existingAtTarget) {
                     // newVisitIndex is already occupied for this field. NEW version: the
                     // occupant is a DIFFERENT visit's form — never overwrite it (leave this
                     // guessed row at its own version). REUSE: the occupant is the identical
-                    // prior-visit row — delete the redundant guess and bump the survivor.
-                    if (!isNewVersion) {
+                    // prior-visit row — delete the redundant guess and bump the survivor. Text
+                    // is compared by its hash, which ignores case, so there the guess is kept.
+                    if (!isNewVersion && fv.textHash) {
+                      await deleteFormEntityValue(tx, existingAtTarget.id);
+                      await moveFormEntityValue(tx, {
+                        id: fv.id,
+                        version: newVisitIndex,
+                        updatedAt: now,
+                      });
+                      replacedByField.set(fv.fieldId, fv);
+                    } else if (!isNewVersion) {
                       await deleteFormEntityValue(tx, fv.id);
                       await moveFormEntityValue(tx, {
                         id: existingAtTarget.id,
