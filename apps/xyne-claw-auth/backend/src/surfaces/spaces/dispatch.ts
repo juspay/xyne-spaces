@@ -30,7 +30,7 @@ import { startRunInProcess } from "../../lib/start-run.js";
 import { createLogger } from "../../logger.js";
 import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
 import type { SpacesActor } from "./identity.js";
-import { rejectIdentityFields, stripIdentityFields } from "./schema.js";
+import { rejectIdentityFields, stripIdentityFields, TRUST_BEARING_FIELDS } from "./schema.js";
 
 const log = createLogger("spaces-dispatch");
 
@@ -44,6 +44,18 @@ export interface ActorCapabilities {
    *  reason to stop validating conversation access. */
   skipOwnershipBackstop: boolean;
   privilegedFields: readonly string[];
+  /**
+   * Values this actor may put in `eventType`. Empty means the field itself is
+   * not granted, so nothing to constrain.
+   *
+   * A field-name grant is not enough here. eventType decides whether
+   * isScheduledOrAutomationEvent skips the conversation-ownership check, and the
+   * retry actor's value comes from a QUEUED ROW rather than a literal — the
+   * run-recovery requeue copies it out of a stored dispatch payload. So the set
+   * is not closed by reading call sites, and an allowlist is what turns an
+   * unbounded stored string into one of a known few.
+   */
+  eventTypes: readonly string[];
 }
 
 const RECORDING = "recordingRefs";
@@ -53,32 +65,78 @@ const AWAKENING = "awakening";
 const SKILLS = "skills";
 const CALLBACK = "callbackUrl";
 const PROGRESS = "progressUrl";
+const EVENT_TYPE = "eventType";
+const AGENT_CONFIG = "agentConfig";
+const PROVIDER_CONFIGS = "providerConfigs";
+const SESSION_TOKEN = "sessionToken";
 
 /** Body fields gated on bodyTrust inside prepareRun. */
 export const PRIVILEGED_BODY_FIELDS = [
   RECORDING, SLACK, CHANNEL, AWAKENING, SKILLS, CALLBACK, PROGRESS,
 ] as const;
 
+/**
+ * Everything the boundary will refuse unless the actor is granted it: the
+ * bodyTrust fields above plus the trust-bearing ones from the schema.
+ *
+ * The two lists overlap on callbackUrl and progressUrl, so this is a union
+ * rather than a concatenation. Deriving it from the schema's list means a field
+ * added there starts being refused by default instead of quietly passing.
+ */
+export const GATED_BODY_FIELDS: readonly string[] = [
+  ...new Set<string>([...PRIVILEGED_BODY_FIELDS, ...TRUST_BEARING_FIELDS]),
+];
+
+/** The run-start event types the Spaces surface produces. */
+const MENTION_EVENTS = ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"] as const;
+const AUTOMATION_EVENT = "automation";
+const SCHEDULED_EVENT = "scheduled_job";
+
 export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
   switch (actor.kind) {
-    // Unchanged from the S2S loopback this replaced; narrowing it is its own change.
+    // Unchanged from the S2S loopback this replaced; narrowing it is its own
+    // change. agentConfig and providerConfigs are both resolved server-side by
+    // the chat surfaces (there is no ...req.body spread) and both are needed.
+    // eventType is NOT granted: neither surface sends one, so withholding it
+    // stops a chat body ever claiming "automation" and the ownership skip.
     case "user":
-      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: true, privilegedFields: PRIVILEGED_BODY_FIELDS };
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [...PRIVILEGED_BODY_FIELDS, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: [],
+      };
     // A queued message was authorized once, when Spaces signed the event that
     // created it. Those permissions are NOT re-checked here, and were not over
     // the HTTP hop either — the skip preserves that, it does not justify it.
+    //
+    // Its eventType is replayed from the queued row, so the allowlist spans
+    // every run-start event that can be queued: the mention events, an
+    // automation that hit conversation contention, and scheduled_job, which
+    // reaches this actor when run-recovery requeues a scheduled run.
     case "retry":
-      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: true, privilegedFields: [RECORDING, CALLBACK, PROGRESS] };
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [RECORDING, CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: [...MENTION_EVENTS, AUTOMATION_EVENT, SCHEDULED_EVENT],
+      };
     // bodyTrust WITHOUT the ownership skip: that comes from eventType
     // "automation" in prepareRun, so an automation that stops setting it starts
     // being checked rather than riding on a body-field privilege.
     case "automation":
-      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: false, privilegedFields: [CALLBACK, PROGRESS] };
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: false,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS, SESSION_TOKEN],
+        eventTypes: [AUTOMATION_EVENT],
+      };
     // A follow-on run started from a completed run's result. The parent was
     // authorized and the /result token proves this is its completion, so the
     // skip is inherited from that rather than assumed.
     case "continuation":
-      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: true, privilegedFields: [CALLBACK, PROGRESS] };
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: ["APP_MENTIONED"],
+      };
   }
 }
 
@@ -120,7 +178,7 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
   }
 
   const caps = capabilitiesFor(input.actor);
-  const overreach = PRIVILEGED_BODY_FIELDS.filter(
+  const overreach = GATED_BODY_FIELDS.filter(
     (f) => input.body[f] !== undefined && !caps.privilegedFields.includes(f),
   );
   if (overreach.length > 0) {
@@ -129,6 +187,23 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
       ok: false,
       status: 400,
       error: `these fields are not accepted for a ${input.actor.kind} run: ${overreach.join(", ")}`,
+    };
+  }
+
+  // A granted field is not a blank cheque on its value. eventType is the one
+  // gated field whose VALUE carries privilege — "automation" and "scheduled_job"
+  // make prepareRun skip the conversation-ownership check — and the retry
+  // actor's arrives from a stored row, so the value is checked too.
+  // Compared as a string, never coerced into one: String(["automation"]) is
+  // "automation", so coercing would accept a value that prepareRun's own strict
+  // comparisons would then read differently.
+  const eventType = input.body[EVENT_TYPE];
+  if (eventType !== undefined && (typeof eventType !== "string" || !caps.eventTypes.includes(eventType))) {
+    log.warn(`[spaces-dispatch] ${input.actor.kind} actor sent eventType it is not granted: ${String(eventType)}`);
+    return {
+      ok: false,
+      status: 400,
+      error: `eventType "${String(eventType)}" is not accepted for a ${input.actor.kind} run`,
     };
   }
 

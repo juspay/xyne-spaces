@@ -32,14 +32,23 @@ vi.mock("../../lib/start-run.js", () => ({
   }),
 }));
 
-const { IDENTITY_FIELDS, rejectIdentityFields, stripIdentityFields } = await import("./schema.js");
+const { IDENTITY_FIELDS, TRUST_BEARING_FIELDS, rejectIdentityFields, stripIdentityFields } = await import("./schema.js");
 const {
   resolveSpacesActor,
   extractSpacesUserToken,
   extractSpacesWorkspaceId,
   resolveSpacesAuthFromRequest,
 } = await import("./identity.js");
-const { authorizeSpacesRun, capabilitiesFor, PRIVILEGED_BODY_FIELDS, dispatchSpacesRun } = await import("./dispatch.js");
+const { authorizeSpacesRun, capabilitiesFor, PRIVILEGED_BODY_FIELDS, GATED_BODY_FIELDS, dispatchSpacesRun } =
+  await import("./dispatch.js");
+
+/** One of every actor kind, for the checks that must hold across all of them. */
+const ALL_ACTORS = [
+  { kind: "user" as const, userId: "u", orgId: "o" },
+  { kind: "retry" as const, userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" },
+  { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" },
+  { kind: "continuation" as const, userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "p" },
+];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
 
@@ -294,12 +303,34 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
   // The whole point of the model: a call site picks a `kind` and gets exactly
   // the privileges that kind needs. Pinning the matrix here means widening a
   // grant has to be a deliberate edit to this table.
-  const matrix: Array<[string, { runShaping: boolean; bodyTrust: boolean; skip: boolean; fields: string[] }]> = [
-    ["user", { runShaping: true, bodyTrust: true, skip: true, fields: [...PRIVILEGED_BODY_FIELDS] }],
-    ["retry", { runShaping: true, bodyTrust: true, skip: true, fields: ["recordingRefs", "callbackUrl", "progressUrl"] }],
+  const matrix: Array<
+    [string, { runShaping: boolean; bodyTrust: boolean; skip: boolean; fields: string[]; eventTypes: string[] }]
+  > = [
+    // No eventType for the chat surfaces: neither sends one, and withholding it
+    // is what stops a chat body claiming "automation" and the ownership skip.
+    ["user", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: [...PRIVILEGED_BODY_FIELDS, "agentConfig", "providerConfigs"],
+      eventTypes: [],
+    }],
+    // scheduled_job is in the list because run-recovery requeues a scheduled
+    // run through this actor, replaying the eventType from the stored payload.
+    ["retry", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["recordingRefs", "callbackUrl", "progressUrl", "eventType"],
+      eventTypes: ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE", "automation", "scheduled_job"],
+    }],
     // bodyTrust WITHOUT the ownership skip — the point of splitting them.
-    ["automation", { runShaping: true, bodyTrust: true, skip: false, fields: ["callbackUrl", "progressUrl"] }],
-    ["continuation", { runShaping: true, bodyTrust: true, skip: true, fields: ["callbackUrl", "progressUrl"] }],
+    ["automation", {
+      runShaping: true, bodyTrust: true, skip: false,
+      fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs", "sessionToken"],
+      eventTypes: ["automation"],
+    }],
+    ["continuation", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "eventType"],
+      eventTypes: ["APP_MENTIONED"],
+    }],
   ];
 
   for (const [kind, expected] of matrix) {
@@ -317,8 +348,30 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       expect(caps.bodyTrust).toBe(expected.bodyTrust);
       expect(caps.skipOwnershipBackstop).toBe(expected.skip);
       expect([...caps.privilegedFields].sort()).toEqual([...expected.fields].sort());
+      expect([...caps.eventTypes].sort()).toEqual([...expected.eventTypes].sort());
     });
   }
+
+  it("grants triggerSource and sessionToken to nobody that doesn't send them", () => {
+    // triggerSource is the field that opens the Slack and messaging-channel
+    // gates in prepareRun by VALUE rather than by name, so no actor gets it.
+    // sessionToken is granted only to automation, which really does send one.
+    for (const actor of ALL_ACTORS) {
+      expect(capabilitiesFor(actor).privilegedFields).not.toContain("triggerSource");
+      if (actor.kind !== "automation") {
+        expect(capabilitiesFor(actor).privilegedFields).not.toContain("sessionToken");
+      }
+    }
+  });
+
+  it("lets no actor claim a scheduled or automation event it isn't meant to", () => {
+    // Both values make prepareRun skip the conversation-ownership check.
+    expect(capabilitiesFor({ kind: "user", userId: "u", orgId: "o" }).eventTypes).toEqual([]);
+    expect(capabilitiesFor({ kind: "continuation", userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "p" }).eventTypes)
+      .not.toContain("automation");
+    expect(capabilitiesFor({ kind: "automation", userId: "u", orgId: "o", agentSlug: "a" }).eventTypes)
+      .not.toContain("scheduled_job");
+  });
 
   it("retry is not granted slack, channel, awakening or body skills", () => {
     const caps = capabilitiesFor({ kind: "retry", userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" });
@@ -337,6 +390,136 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
     // list without being granted anywhere, this catches it.
     const caps = capabilitiesFor({ kind: "user", userId: "u", orgId: "o" });
     for (const f of PRIVILEGED_BODY_FIELDS) expect(caps.privilegedFields).toContain(f);
+  });
+
+  it("gates every trust-bearing field from the schema", () => {
+    // Derived rather than retyped, so a field added to the schema's list starts
+    // being refused by default instead of quietly passing the boundary.
+    for (const f of TRUST_BEARING_FIELDS) expect(GATED_BODY_FIELDS).toContain(f);
+    for (const f of PRIVILEGED_BODY_FIELDS) expect(GATED_BODY_FIELDS).toContain(f);
+    // callbackUrl and progressUrl are in both lists — union, not concatenation.
+    expect(GATED_BODY_FIELDS.filter((f) => f === "callbackUrl")).toHaveLength(1);
+  });
+});
+
+describe("trust-bearing fields — refused by name unless the actor is granted them", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const dispatch = (actor: (typeof ALL_ACTORS)[number], body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+
+  it("refuses triggerSource from every actor", async () => {
+    // The field prepareRun reads by VALUE to open the Slack and
+    // messaging-channel gates. No call site sends it, so nobody is granted it.
+    for (const actor of ALL_ACTORS) {
+      state.startRunInputs = [];
+      const res = await dispatch(actor, { triggerSource: "slack" });
+      expect(res).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain("triggerSource");
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses sessionToken from every actor except automation, which sends one", async () => {
+    for (const actor of ALL_ACTORS) {
+      state.startRunInputs = [];
+      const res = await dispatch(actor, { sessionToken: "tok" });
+      if (actor.kind === "automation") {
+        expect(res.ok).toBe(true);
+      } else {
+        expect(res).toMatchObject({ ok: false, status: 400 });
+        if (!res.ok) expect(res.error).toContain("sessionToken");
+      }
+    }
+  });
+
+  it("refuses agentConfig and providerConfigs from retry and continuation", async () => {
+    for (const actor of ALL_ACTORS.filter((a) => a.kind === "retry" || a.kind === "continuation")) {
+      for (const field of ["agentConfig", "providerConfigs"]) {
+        state.startRunInputs = [];
+        const res = await dispatch(actor, { [field]: {} });
+        expect(res).toMatchObject({ ok: false, status: 400 });
+        if (!res.ok) expect(res.error).toContain(field);
+        expect(state.startRunInputs).toHaveLength(0);
+      }
+    }
+  });
+
+  it("allows agentConfig and providerConfigs for the chat surfaces and automation", async () => {
+    for (const actor of ALL_ACTORS.filter((a) => a.kind === "user" || a.kind === "automation")) {
+      state.startRunInputs = [];
+      const res = await dispatch(actor, { agentConfig: { designSystem: "x" }, providerConfigs: { claude: {} } });
+      expect(res.ok).toBe(true);
+      expect(state.startRunInputs).toHaveLength(1);
+    }
+  });
+});
+
+describe("eventType — the value is checked, not just the field name", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const dispatch = (actor: (typeof ALL_ACTORS)[number], eventType: unknown) =>
+    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", eventType } });
+
+  it("refuses eventType outright from a chat surface", async () => {
+    // The escalation this closes: "automation" would make prepareRun skip the
+    // conversation-ownership check, and a chat body must never claim it.
+    const res = await dispatch(ALL_ACTORS[0]!, "automation");
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    if (!res.ok) expect(res.error).toContain("eventType");
+    expect(state.startRunInputs).toHaveLength(0);
+  });
+
+  it("accepts every event type a queued row can legitimately replay", async () => {
+    const retry = ALL_ACTORS[1]!;
+    // scheduled_job included deliberately: run-recovery requeues a scheduled
+    // run through this actor, replaying the eventType from the stored payload.
+    for (const value of ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE", "automation", "scheduled_job"]) {
+      state.startRunInputs = [];
+      expect((await dispatch(retry, value)).ok).toBe(true);
+    }
+  });
+
+  it("refuses a value no enqueue path produces", async () => {
+    for (const value of ["AGENT_SHARED", "REQUEST_CREATED", "mention", "", "awakening"]) {
+      state.startRunInputs = [];
+      const res = await dispatch(ALL_ACTORS[1]!, value);
+      expect(res).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("pins automation to its own event type and nothing else", async () => {
+    const automation = ALL_ACTORS[2]!;
+    expect((await dispatch(automation, "automation")).ok).toBe(true);
+    for (const value of ["scheduled_job", "APP_MENTIONED", "USER_MENTIONED"]) {
+      state.startRunInputs = [];
+      expect(await dispatch(automation, value)).toMatchObject({ ok: false, status: 400 });
+    }
+  });
+
+  it("pins a continuation to the mention event its call sites send", async () => {
+    const continuation = ALL_ACTORS[3]!;
+    expect((await dispatch(continuation, "APP_MENTIONED")).ok).toBe(true);
+    for (const value of ["automation", "scheduled_job", "DIRECT_MESSAGE"]) {
+      state.startRunInputs = [];
+      expect(await dispatch(continuation, value)).toMatchObject({ ok: false, status: 400 });
+    }
+  });
+
+  it("leaves a body with no eventType alone", async () => {
+    const res = await dispatchSpacesRun({
+      actor: ALL_ACTORS[3]!,
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", callbackUrl: "http://auth.local/cb" },
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("refuses a non-string eventType rather than coercing it past the check", async () => {
+    for (const value of [{ kind: "automation" }, ["automation"], 7, true]) {
+      state.startRunInputs = [];
+      expect(await dispatch(ALL_ACTORS[1]!, value)).toMatchObject({ ok: false, status: 400 });
+    }
   });
 });
 
@@ -452,8 +635,8 @@ describe("continuation actor — follow-on runs from a completed run's result", 
 
   it("is granted only the callback and progress URLs", () => {
     const caps = capabilitiesFor(actor);
-    expect([...caps.privilegedFields].sort()).toEqual(["callbackUrl", "progressUrl"]);
-    for (const f of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills"]) {
+    expect([...caps.privilegedFields].sort()).toEqual(["callbackUrl", "eventType", "progressUrl"]);
+    for (const f of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills", "agentConfig", "providerConfigs", "triggerSource", "sessionToken"]) {
       expect(caps.privilegedFields).not.toContain(f);
     }
   });
