@@ -11,6 +11,7 @@ import {
   clearAuthTokenTotal,
 } from '../otel';
 import { clearDynamicHeaders, getDynamicHeaders } from './dynamicHeaders';
+import { requestWorkspaceId } from './requestWorkspaceId';
 import {
   claimAxiosRetry,
   clearAccessTokenExpiry,
@@ -99,20 +100,11 @@ apiConfig.interceptors.request.use(
       config.headers['Access-Control-Allow-Credentials'] = 'true';
       config.headers['x-request-id'] = requestId;
 
-      // X-Workspace-Id for multi-workspace. Main routes are /:workspaceId/...; standalone
-      // /newWindow/* windows carry it as a query param (then fall back to lastActiveWorkspaceId).
-      const firstPathSegment = window.location.pathname.match(/^\/([^/]+)/)?.[1];
-      let workspaceId: string | undefined = firstPathSegment;
-      if (firstPathSegment === 'newWindow') {
-        const search = new URLSearchParams(window.location.search);
-        const userEmail = logger.emailId || localStorage.getItem('user_email');
-        workspaceId =
-          search.get('workspaceId') ||
-          (userEmail
-            ? localStorage.getItem(`lastActiveWorkspaceId_${userEmail}`) || undefined
-            : undefined);
-      }
-      if (workspaceId && workspaceId !== 'auth' && workspaceId !== 'sdk-sso') {
+      const workspaceId = requestWorkspaceId(
+        window.location,
+        () => logger.emailId || localStorage.getItem('user_email'),
+      );
+      if (workspaceId) {
         config.headers['x-workspace-id'] = workspaceId;
       }
 

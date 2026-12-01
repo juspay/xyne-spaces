@@ -1403,9 +1403,10 @@ export class AuthV2Controller {
          * (xs is only sent to /auth/refresh-session). Happens when a signed-in user picks
          * another workspace. Identity comes from the org member; any workspace user row of
          * theirs carries the provider identity. An expired JWT is a 401 TOKEN_EXPIRED so the
-         * client refreshes and retries.
+         * client refreshes and retries. The session is the last workspace's: x-workspace-id
+         * names the page the request came from (e.g. /workspaces), not the session.
          */
-        const jwtRead = readWorkspaceJwt(input);
+        const jwtRead = readWorkspaceJwt(input, input.cookies?.[LAST_WORKSPACE_COOKIE] ?? '');
         if (jwtRead.status !== 'valid') {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=no_auth, jwt=${jwtRead.status})`);
           throw new ContractError(401, {
