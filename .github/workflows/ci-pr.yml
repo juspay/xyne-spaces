@@ -13,6 +13,11 @@ on:
     types:
       - checks_requested
 
+# Nothing here writes to the repository: every job reads the source and no
+# more.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -30,7 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install lld
         run: |
@@ -38,13 +45,13 @@ jobs:
           sudo apt-get install -y lld
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
 
       - name: Install rust cache
-        uses: Swatinem/rust-cache@v2.7.7
+        uses: Swatinem/rust-cache@f0deed1e0edfc6a9be95417288c0e1099b1eeec3 # v2.7.7
 
       - name: Clippy, warnings denied
         run: cargo clippy --all-targets --locked -- -D warnings
@@ -56,7 +63,9 @@ jobs:
       STREAMGRES_PG_DSN: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install lld
         run: |
@@ -64,12 +73,12 @@ jobs:
           sudo apt-get install -y lld
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Install rust cache
-        uses: Swatinem/rust-cache@v2.7.7
+        uses: Swatinem/rust-cache@f0deed1e0edfc6a9be95417288c0e1099b1eeec3 # v2.7.7
 
       - name: Start PostgreSQL with logical replication
         run: |
@@ -88,8 +97,9 @@ jobs:
       STREAMGRES_BENCH_ONLY: routing,twins,window,join
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install lld
@@ -98,7 +108,7 @@ jobs:
           sudo apt-get install -y lld
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
@@ -107,12 +117,14 @@ jobs:
       # make the worktree step refuse a path that already exists; and the
       # cache key then sees the base branch's lock file too.
       - name: Check out the base branch beside the repository
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           git worktree remove --force ../base 2>/dev/null || rm -rf ../base
-          git worktree add --detach ../base "origin/${{ github.base_ref }}"
+          git worktree add --detach ../base "origin/${BASE_REF}"
 
       - name: Install rust cache
-        uses: Swatinem/rust-cache@v2.7.7
+        uses: Swatinem/rust-cache@f0deed1e0edfc6a9be95417288c0e1099b1eeec3 # v2.7.7
         with:
           workspaces: |
             . -> target
@@ -137,7 +149,7 @@ jobs:
 
       - name: Keep the runs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bench-runs
           path: bench-out
@@ -147,13 +159,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Build the image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: .
           file: docker/server/Dockerfile
@@ -165,9 +179,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=server
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22.23.4
+          # The smoke script has no dependencies, so no package manager's
+          # cache is wanted; v6 is the first release with this switch.
+          package-manager-cache: false
 
       - name: Start PostgreSQL and the collector
         run: |
