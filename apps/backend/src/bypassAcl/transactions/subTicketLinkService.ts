@@ -1,4 +1,5 @@
 import { db } from '@/database/client';
+import { settleOutgoingEdges } from './dependencySettle';
 import { touchTickets } from './dependencyTouch';
 import { linkedSubTicketId, WorkspaceRole, ActivityType, MessageType } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
@@ -101,6 +102,9 @@ export function linkExistingSubTicketTx(requestActor: SubTicketLinkActor, ticket
         data: { id: mappingId, workspaceId: actor.workspaceId, ticketId, subTicketId },
       });
       await touchTickets(tx, [ticketId, mappedTicketId]);
+      // A child that is already finished will never move into its satisfying stage, so the link is
+      // settled against where it is now.
+      await settleOutgoingEdges(tx, mappedTicketId);
 
       await tx.ticketActivity.create({
         data: {

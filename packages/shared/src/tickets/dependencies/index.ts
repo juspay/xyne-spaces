@@ -141,6 +141,66 @@ export function lockedStageIds(
     .map((stage) => stage.id);
 }
 
+const TERMINAL_STATUSES = new Set(['COMPLETED', 'CANCELLED']);
+
+/**
+ * The stage a ticket should be treated as being in. Normally that is the stage it names. A write
+ * that only set a terminal status leaves the stage name behind, so a ticket whose status is
+ * COMPLETED or CANCELLED while its stage is not counts as being in the board's first stage with
+ * that status: the same stage the gate assumes for that write. On a board with several such
+ * stages (NON_LINEAR boards can have more than one) the first by order stands in, and an edge
+ * that waits for one specific other terminal stage is not treated as met.
+ */
+export function resolveEnteredStage(
+  ticket: Pick<DependencyTicket, 'stageName' | 'statusV2'>,
+  board: DependencyBoard,
+  stages: readonly DependencyStage[],
+): DependencyStage | undefined {
+  const local = boardStages(board, stages);
+  const named = local.find((stage) => stage.name === ticket.stageName);
+  const status = ticket.statusV2;
+  if (
+    status != null &&
+    TERMINAL_STATUSES.has(status) &&
+    named?.defaultTicketStatusV2 !== status
+  ) {
+    return local.find((stage) => stage.defaultTicketStatusV2 === status) ?? named;
+  }
+  return named;
+}
+
+/** Marks an edge as met without claiming when: it was never stamped, only found to be satisfied. */
+const SATISFIED_BY_CURRENT_STAGE = new Date(0);
+
+/**
+ * Edges as they stand right now: an unsatisfied edge whose blocker already meets its rule counts
+ * as satisfied. The stamp normally arrives when the blocker moves, but a blocker that was already
+ * there when the edge was made, or a stamp that failed to write, would otherwise leave the
+ * dependent held for good. Pure: nothing is written, and a latched edge is returned unchanged.
+ * Only the blocker's current stage is known, so on a NON_LINEAR board a stage it passed through
+ * earlier does not count.
+ */
+export function withCurrentSatisfaction(
+  edges: readonly DependencyEdge[],
+  context: DependencyContext,
+): DependencyEdge[] {
+  return edges.map((edge) => {
+    if (edge.satisfiedAt != null) {
+      return edge;
+    }
+    const blocker = context.ticketsById.get(edge.blockerTicketId);
+    const board = blocker && context.boardsById.get(blocker.boardId);
+    if (!blocker || !board) {
+      return edge;
+    }
+    const stages = context.stagesByBoard.get(board.id) ?? [];
+    const entered = resolveEnteredStage(blocker, board, stages);
+    return entered && meetsSatisfiedWhen(edge, board, stages, entered)
+      ? { ...edge, satisfiedAt: SATISFIED_BY_CURRENT_STAGE }
+      : edge;
+  });
+}
+
 /** A latch is checked before the current stage; moving a blocker back cannot un-clear it. */
 export function meetsSatisfiedWhen(
   edge: DependencyEdge,

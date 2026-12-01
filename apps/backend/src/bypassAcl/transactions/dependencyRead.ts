@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { config } from '@/config/env';
 import { projectDependencyEdges } from '@/services/dependencies/projection';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { dependencyPolicy, deriveDependencyState } from '@xyne/shared';
+import { dependencyPolicy, deriveDependencyState, withCurrentSatisfaction } from '@xyne/shared';
 import { ACLFactory } from '@/database/acl';
 import { db } from '@/database/client';
 import { transaction } from '../base';
@@ -64,6 +64,9 @@ export function readDependencies(requestActor: SubTicketLinkActor, requestedIds:
       });
       const visible = new Set(tickets.map(ticket => ticket.id));
       const context = await loadDependencyContext(tx, actor.workspaceId, allIds);
+      // State is what the gate would see: an edge whose blocker already meets its rule is satisfied,
+      // even if the stamp has not been written yet.
+      const liveEdges = withCurrentSatisfaction(edges, context);
       const safeEdges = projectDependencyEdges(edges, visible, id =>
         createHmac('sha256', config.jwt.secret).update(JSON.stringify([actor.workspaceId, actor.userId, id])).digest('hex'),
       );
@@ -74,7 +77,7 @@ export function readDependencies(requestActor: SubTicketLinkActor, requestedIds:
         : new Map<string, { upstream: number; downstream: number }>();
       const states = Object.fromEntries(ids.map(id => {
         const ticket = context.ticketsById.get(id);
-        const state = ticket && deriveDependencyState(ticket, edges, context, Date.now());
+        const state = ticket && deriveDependencyState(ticket, liveEdges, context, Date.now());
         return [id, state ? {
           primary: state.primary,
           blockedBy: state.blockedBy.map(edge => publicIds.get(edge.id)!),

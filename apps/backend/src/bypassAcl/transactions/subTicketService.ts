@@ -1,4 +1,5 @@
 import { transaction } from '../base';
+import { settleOutgoingEdges } from './dependencySettle';
 import { touchTickets } from './dependencyTouch';
 import { db } from '@/database/client';
 import { CreateSubTicketInput, FLOW_MAPPING_NAMESPACE } from '@/services/subTicketService';
@@ -31,6 +32,9 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
       data: { id: mappingId, ticketId: parent.id, subTicketId, workspaceId: parent.workspaceId },
     });
     await touchTickets(tx, [parent.id, input.mappedTicketId]);
+    // A child that is already finished will never move into its satisfying stage, so the link is
+    // settled against where it is now.
+    if (input.mappedTicketId) await settleOutgoingEdges(tx, input.mappedTicketId);
 
     if (input.mappedTicketId) {
       await syncConversationSubTicketsMd(tx, parent.id);

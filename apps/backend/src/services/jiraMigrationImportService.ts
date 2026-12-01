@@ -2869,6 +2869,18 @@ export class JiraMigrationImportService {
       });
     }
 
+    // Imported sub-tasks are often already done. Settle their links now: nothing will move those
+    // tickets again, so without this a parent would ask for a reason to close over finished work.
+    if (mappingsToCreate.length > 0) {
+      for (const childId of new Set(candidates.map(candidate => candidate.childTicket.id))) {
+        try {
+          await applyBlockerProgress(childId);
+        } catch (error) {
+          logger.warn('[Jira import] Could not settle an imported sub-ticket link', { childId, error });
+        }
+      }
+    }
+
     if (activitiesToCreate.length > 0) {
       await db.ticketActivity.createMany({
         data: activitiesToCreate as any,

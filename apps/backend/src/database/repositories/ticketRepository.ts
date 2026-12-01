@@ -869,6 +869,7 @@ export class TicketRepository {
 
     let prevSnapshot: {
       workspaceId: string;
+      stageName: string | null;
       statusV2: TicketStatusV2 | null;
       title: string | null;
       description: string | null;
@@ -882,6 +883,7 @@ export class TicketRepository {
         where: { id: ticketId },
         select: {
           workspaceId: true,
+          stageName: true,
           statusV2: true,
           title: true,
           description: true,
@@ -894,6 +896,7 @@ export class TicketRepository {
       prevSnapshot = prev
         ? {
             workspaceId: prev.workspaceId,
+            stageName: prev.stageName,
             statusV2: prev.statusV2 as TicketStatusV2,
             title: prev.title,
             description: prev.description,
@@ -930,6 +933,13 @@ export class TicketRepository {
     await dependencyClearance?.commit();
     if (fields.isArchived === true && prevSnapshot?.isArchived !== true) {
       void onTicketArchived(ticketId, updatedBy);
+    } else if (enteringTerminal) {
+      // A status-only completion or cancellation never names a stage, so the stage-entered
+      // effects would not run, and the tickets waiting on this one would never be released.
+      void onTicketStageEntered(ticketId, updatedBy, {
+        stageName: prevSnapshot?.stageName ?? null,
+        eta: prevSnapshot?.eta ?? null,
+      });
     } else if (fields.eta !== undefined && prevSnapshot && prevSnapshot.eta?.getTime() !== fields.eta?.getTime()) {
       void onTicketEtaChanged(ticketId, updatedBy, prevSnapshot.eta);
     }

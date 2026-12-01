@@ -207,7 +207,12 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     // Dependencies: a blocker that entered a stage may satisfy edges; a changed stage or due date
     // may flip a dependent's At-risk state; an archived blocker sends its dependents to review.
     // Each is idempotent and swallows its own errors, so none can fail this side-effect job.
-    if (stageNameChanged) {
+    // A status-only completion or cancellation names no stage but still settles what waits on it.
+    const enteredTerminalByStatus =
+      args.stageName === undefined &&
+      (args.statusV2 === 'COMPLETED' || args.statusV2 === 'CANCELLED') &&
+      args.statusV2 !== prev.statusV2;
+    if (stageNameChanged || enteredTerminalByStatus) {
       void onTicketStageEntered(
         ticketId,
         actorId,

@@ -6,6 +6,7 @@ import { ACLFactory } from '@/database/acl';
 import { transaction } from '../base';
 import { tryAdvisoryXactLock } from '../lockServices';
 import { assertNoDependencyCycle } from '../dependencyGraph';
+import { settleOutgoingEdges } from './dependencySettle';
 import { touchTickets } from './dependencyTouch';
 import {
   canReadTicket, TICKET_SCOPE_SELECT, withWorkspaceRole, type SubTicketLinkActor,
@@ -63,8 +64,8 @@ async function endpoints(tx: Tx, actor: DependencyActor, blockerId: string, depe
 const isWorkspaceAdmin = (role: string): boolean => role === 'OWNER' || role === 'ADMIN';
 
 /**
- * A hard gate only means something if not everyone can lift it. Removing, satisfying or
- * softening a hard dependency needs a workspace admin, unless the blocker is already cancelled
+ * A hard gate only means something if not everyone can lift it. Changing, removing or
+ * satisfying a hard dependency needs a workspace admin, unless the blocker is already cancelled
  * or archived (`reviewNeededAt`), where nobody could ever satisfy it and the dependent would
  * be stuck for good.
  */
@@ -89,7 +90,7 @@ async function assertCanRelaxHard(
   if (hard) {
     throw new DependencyError(
       'DEPENDENCY_HARD_ADMIN_ONLY',
-      'Only a workspace admin can remove, satisfy or soften a hard dependency',
+      'Only a workspace admin can change, remove or satisfy a hard dependency',
       403,
     );
   }
@@ -170,6 +171,9 @@ export async function createBlocksTx(tx: Tx, actor: DependencyActor, input: Crea
     ...input, id, workspaceId: actor.workspaceId, relationType: 'BLOCKS', origin: 'MANUAL', createdBy: actor.userId,
   } });
   await recordDependencyChange(tx, actor, [blocker, dependent], 'added');
+  // A blocker that is already finished will never move into its satisfying stage, so the edge
+  // is settled against where it is now, not left waiting for a move.
+  await settleOutgoingEdges(tx, blocker.id);
   const blockerRow = await tx.ticket.findUnique({
     where: { id: blocker.id },
     select: { assignedTo: true },
@@ -181,9 +185,9 @@ export async function changeBlocksTx(tx: Tx, actor: DependencyActor, id: string,
   const row = await tx.ticketReferenceMapping.findFirst({ where: { id, workspaceId: actor.workspaceId, relationType: 'BLOCKS' } });
   if (!row) throw new DependencyError('DEPENDENCY_NOT_FOUND', 'Dependency not found', 404);
   const { blocker, dependent } = await endpoints(tx, actor, row.sourceTicketId, row.targetTicketId);
-  if (operation !== 'update' || (settings && settings.strength !== 'HARD')) {
-    await assertCanRelaxHard(tx, actor, dependent.boardId, row);
-  }
+  // Any change to a hard dependency needs an admin, whatever the new strength says: a "hard" edge
+  // that also moves its guarded stage later, or its satisfying stage earlier, is a softer gate.
+  await assertCanRelaxHard(tx, actor, dependent.boardId, row);
   if (operation === 'update') {
     if (!settings) throw new DependencyError('DEPENDENCY_SETTINGS', 'Dependency settings required', 400);
     await validateSettings(tx, blocker, dependent, settings);
@@ -191,6 +195,7 @@ export async function changeBlocksTx(tx: Tx, actor: DependencyActor, id: string,
     await assertNoDependencyCycle(tx, actor.workspaceId, candidate);
     // New settings are a new rule: an earlier override of the old rule does not carry over.
     await tx.ticketReferenceMapping.update({ where: { id }, data: { ...settings, ...CLEARED_OVERRIDE } });
+    await settleOutgoingEdges(tx, blocker.id);
   } else if (operation === 'delete') {
     await tx.ticketReferenceMapping.delete({ where: { id } });
   } else {
@@ -207,9 +212,8 @@ export async function updateSubTicketGatingTx(tx: Tx, actor: DependencyActor, id
   if (!mapping || !subTicket?.mappedTicketId) throw new DependencyError('DEPENDENCY_NOT_FOUND', 'Mapped sub-ticket not found', 404);
   const { blocker, dependent } = await endpoints(tx, actor, subTicket.mappedTicketId, mapping.ticketId);
   if (!(await canEditDependencyTicket(tx, actor, dependent))) throw new DependencyError('DEPENDENCY_FORBIDDEN', 'You must be able to edit the parent ticket', 403);
-  if (settings.strength !== 'HARD') {
-    await assertCanRelaxHard(tx, actor, dependent.boardId, mapping);
-  }
+  // As for BLOCKS edges: any change to a hard gate, not only a softer strength, needs an admin.
+  await assertCanRelaxHard(tx, actor, dependent.boardId, mapping);
   await validateSettings(tx, blocker, dependent, { ...settings, satisfiedStageId: null });
   const candidate = toEdges([], [{ ...mapping, ...settings }], [subTicket])[0]!;
   await assertNoDependencyCycle(tx, actor.workspaceId, candidate);

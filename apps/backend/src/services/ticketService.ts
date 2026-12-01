@@ -319,7 +319,12 @@ export class TicketService {
 
     await dependencyClearance?.commit();
     if (!flowStageChange && prevSnapshot) {
-      if (params.stage && prevSnapshot.stageName !== params.stage) {
+      // A status-only completion or cancellation names no stage but still settles what waits on it.
+      const enteredTerminalByStatus =
+        !params.stage &&
+        (params.status === 'COMPLETED' || params.status === 'CANCELLED') &&
+        prevSnapshot.statusV2 !== params.status;
+      if ((params.stage && prevSnapshot.stageName !== params.stage) || enteredTerminalByStatus) {
         void onTicketStageEntered(
           ticketId,
           userId,

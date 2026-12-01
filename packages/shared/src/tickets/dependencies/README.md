@@ -60,6 +60,17 @@ Rules that matter:
   edge clears the override, and a hard edge ignores it. An automation passing a gate is logged but
   not remembered, so it cannot pre-clear the gate for the next person.
 
+- **Satisfaction** is stamped when a blocker moves, and also when an edge is created, edited or
+  imported, because a blocker that is already finished will never "move into" the satisfying stage.
+  A write that only sets a terminal status counts as entering the first stage with that status
+  (`resolveEnteredStage`). The gate and the read also apply `withCurrentSatisfaction`, so an edge whose
+  blocker already meets its rule never gates, even if its stamp is missing. On a NON_LINEAR board only
+  the blocker's current stage is known, so a stage it passed through earlier does not count, and an edge
+  that waits for one specific stage needs the blocker to be there.
+- **Going forward only:** sub-ticket links that existed before dependencies are marked satisfied by the
+  `settle_existing_sub_ticket_dependencies` migration, so they never gate. New links start unsatisfied.
+- Changing, removing or satisfying a **hard** edge needs a workspace admin, whatever the new settings say.
+
 `tests/dependencies/stageWriters.test.ts` fails when a new file writes a ticket stage without being
 classified as gated or exempt. Add the gate call or an exemption with a reason.
 

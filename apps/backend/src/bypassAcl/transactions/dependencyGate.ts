@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import {
   decideDependencyGate,
   evaluateDependencyGate,
+  withCurrentSatisfaction,
   type DependencyEdge,
   type DependencyGateEvaluation,
   type DependencyOverrideInput,
@@ -84,10 +85,12 @@ async function evaluateGate(
   if (!contextTicket) {
     return null;
   }
+  // An edge whose blocker already meets its rule does not gate, even if its stamp is missing
+  // (a blocker that was finished before the edge was made, or an effect that failed to write).
   const evaluation = evaluateDependencyGate(
     contextTicket,
     { stageName: request.stageName, statusV2: request.statusV2 },
-    edges,
+    withCurrentSatisfaction(edges, context),
     context,
   );
   if (evaluation.hard.length === 0 && evaluation.soft.length === 0) {

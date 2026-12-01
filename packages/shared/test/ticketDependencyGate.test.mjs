@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveDependencyState } from '../dist/tickets/dependencies/index.js';
+import {
+  deriveDependencyState,
+  resolveEnteredStage,
+  withCurrentSatisfaction,
+} from '../dist/tickets/dependencies/index.js';
 import { buildDependencyContext } from '../dist/tickets/dependencies/context.js';
 import {
   AUTOMATION_OVERRIDE_REASON,
@@ -295,4 +299,85 @@ test('a linear board with no terminal stage guards its last stage', async () => 
   assert.deepEqual(lockedStageIds(board, stages, null), ['three']);
   const withCompleted = stages.map((s) => (s.id === 'two' ? { ...s, defaultTicketStatusV2: 'COMPLETED' } : s));
   assert.deepEqual(lockedStageIds(board, withCompleted, null), ['two']);
+});
+
+// --- Settling edges from where the blocker is now -----------------------------------------------
+
+const nlStages = [
+  stage('n1', 'nl', 1, 'STARTED', 'Triage'),
+  stage('n2', 'nl', 2, 'STARTED', 'Review'),
+  stage('n3', 'nl', 3, 'COMPLETED', 'Shipped'),
+  stage('n4', 'nl', 4, 'COMPLETED', 'Closed as done'),
+];
+const nlContext = (tickets) =>
+  buildDependencyContext({
+    tickets,
+    boards: [...boards, { id: 'nl', boardType: 'NON_LINEAR', metadata: {} }],
+    stages: [...stages, ...nlStages],
+    transitions: [],
+    activeVisits: [],
+  });
+const settled = (edges, ctx) => withCurrentSatisfaction(edges, ctx).map((e) => e.satisfiedAt != null);
+
+test('a status-only completion counts as entering the first stage with that status', () => {
+  const board = boards[1];
+  const pay = stages.filter((s) => s.boardId === 'pay');
+  const named = resolveEnteredStage({ stageName: 'In Dev', statusV2: 'COMPLETED' }, board, pay);
+  assert.equal(named?.id, 'p3');
+  // The stage it names wins when it already matches, or when the status is not terminal.
+  assert.equal(resolveEnteredStage({ stageName: 'Shipped', statusV2: 'COMPLETED' }, board, pay)?.id, 'p3');
+  assert.equal(resolveEnteredStage({ stageName: 'In Dev', statusV2: 'STARTED' }, board, pay)?.id, 'p1');
+});
+
+test('an edge whose blocker is already past its rule counts as satisfied, without a stamp', () => {
+  const done = { ...blocker, stageName: 'Shipped', statusV2: 'COMPLETED' };
+  const ctx = context([dependent, done]);
+  assert.deepEqual(settled([edge()], ctx), [true]);
+  const open = context([dependent, blocker]);
+  assert.deepEqual(settled([edge()], open), [false]);
+  // A latched edge is returned as it was.
+  const latched = edge({ satisfiedAt: NOW });
+  assert.equal(withCurrentSatisfaction([latched], open)[0], latched);
+  // Status-only completion: the stage name was left behind.
+  const statusOnly = { ...blocker, statusV2: 'COMPLETED' };
+  assert.deepEqual(settled([edge()], context([dependent, statusOnly])), [true]);
+  assert.deepEqual(settled([edge({ satisfiedStageId: null })], context([dependent, statusOnly])), [true]);
+});
+
+test('a cancelled blocker needs review rather than counting as satisfied', () => {
+  // The dev board has a Dropped (CANCELLED) stage and a Done (COMPLETED) one.
+  const devBlocker = (stageName, statusV2) => ({ id: 'blocker', boardId: 'dev', stageName, statusV2, eta: NOW });
+  const waiting = edge({ satisfiedStageId: null });
+  assert.deepEqual(settled([waiting], context([dependent, devBlocker('Dropped', 'CANCELLED')])), [false]);
+  // Cancelled by status alone lands on the same stage.
+  assert.deepEqual(settled([waiting], context([dependent, devBlocker('Dev', 'CANCELLED')])), [false]);
+  assert.deepEqual(settled([waiting], context([dependent, devBlocker('Done', 'COMPLETED')])), [true]);
+});
+
+test('a satisfied blocker no longer gates the dependent', () => {
+  const done = { ...blocker, stageName: 'Shipped', statusV2: 'COMPLETED' };
+  const ctx = context([dependent, done]);
+  const effective = withCurrentSatisfaction([edge()], ctx);
+  const result = evaluateDependencyGate(dependent, { stageName: 'Release' }, effective, ctx);
+  assert.equal(result.hard.length + result.soft.length, 0);
+  const stale = evaluateDependencyGate(dependent, { stageName: 'Release' }, [edge()], ctx);
+  assert.equal(stale.soft.length, 1, 'without the current-stage check the same edge would gate');
+});
+
+test('non-linear boards: only the exact stage satisfies a specific stage, and the status-only guess is cautious', () => {
+  const nlBlocker = (stageName, statusV2) => ({ id: 'blocker', boardId: 'nl', stageName, statusV2, eta: NOW });
+  const atReview = edge({ satisfiedStageId: 'n2' });
+  assert.deepEqual(settled([atReview], nlContext([dependent, nlBlocker('Review', 'STARTED')])), [true]);
+  // Passed through Review and finished: with no path order, "reached" is not provable.
+  assert.deepEqual(settled([atReview], nlContext([dependent, nlBlocker('Shipped', 'COMPLETED')])), [false]);
+  assert.deepEqual(settled([atReview], nlContext([dependent, nlBlocker('Triage', 'STARTED')])), [false]);
+  // No specific stage: any finishing stage will do.
+  const anyDone = edge({ satisfiedStageId: null });
+  assert.deepEqual(settled([anyDone], nlContext([dependent, nlBlocker('Shipped', 'COMPLETED')])), [true]);
+  assert.deepEqual(settled([anyDone], nlContext([dependent, nlBlocker('Closed as done', 'COMPLETED')])), [true]);
+  // Status-only COMPLETED stands in for the first finishing stage, so an edge that waits for the
+  // other one is left unsatisfied rather than guessed.
+  const statusOnly = nlBlocker('Triage', 'COMPLETED');
+  assert.deepEqual(settled([edge({ satisfiedStageId: 'n4' })], nlContext([dependent, statusOnly])), [false]);
+  assert.deepEqual(settled([edge({ satisfiedStageId: 'n3' })], nlContext([dependent, statusOnly])), [true]);
 });

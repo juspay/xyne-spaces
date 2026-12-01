@@ -1,30 +1,24 @@
 import type { Prisma } from '@prisma/client';
 import {
   dependencyLatenessDays,
-  meetsSatisfiedWhen,
   type DependencyContext,
   type DependencyDate,
 } from '@xyne/shared';
 import { db } from '@/database/client';
 import { TICKET_SCOPE_SELECT } from '@/services/subTicketLinkService';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
-import { touchTickets } from './dependencyTouch';
+import {
+  settleOutgoingEdges,
+  type DependencyNotice,
+  type DependencyNoticeKind,
+} from './dependencySettle';
 import { transaction } from '../base';
 import { loadDependencyContext, loadDependencyGraph } from '../dependencyGraph';
 import { recordDependencyChange } from './dependencyService';
 
 type Tx = Prisma.TransactionClient;
 
-/** What happened to a dependent ticket, in words that never name the other ticket. */
-export type DependencyNoticeKind = 'unblocked' | 'review' | 'at_risk' | 'recovered';
-
-export interface DependencyNotice {
-  kind: DependencyNoticeKind;
-  /** The ticket whose assignee and reporter should hear about it. */
-  dependentTicketId: string;
-  /** Whole days late, for at_risk. */
-  days?: number;
-}
+export type { DependencyNotice, DependencyNoticeKind } from './dependencySettle';
 
 const EFFECT_TABLES = [
   'Ticket', 'TicketReferenceMapping', 'TicketSubTicketMapping', 'SubTicket', 'Stage',
@@ -54,8 +48,8 @@ const NOTICE_TEXT: Record<DependencyNoticeKind, { action: string; message: (days
 
 /**
  * A blocker moved: stamp every edge it has just satisfied, flag BLOCKS edges whose blocker was
- * cancelled or archived, and say who needs to be told. Idempotent: every write is conditional on
- * the edge's current state, so a retried or duplicated call changes and reports nothing.
+ * cancelled or archived, and say who needs to be told. Idempotent, so a retried or duplicated
+ * call changes and reports nothing.
  */
 export async function applyBlockerProgress(
   ticketId: string,
@@ -65,69 +59,7 @@ export async function applyBlockerProgress(
     [...EFFECT_TABLES],
     'dependency satisfaction: stamp satisfiedAt / reviewNeededAt on edges where this ticket is the blocker; conditional updates keep it idempotent; tx is not ACL-wrapped',
     db,
-    async (tx) => {
-      const ticket = await tx.ticket.findUnique({
-        where: { id: ticketId },
-        select: { id: true, workspaceId: true, boardId: true, stageName: true, isArchived: true },
-      });
-      if (!ticket) {
-        return [];
-      }
-      const { edges } = await loadDependencyGraph(tx, ticket.workspaceId, [ticket.id]);
-      const outgoing = edges.filter(
-        (edge) => edge.blockerTicketId === ticket.id && edge.satisfiedAt == null,
-      );
-      if (outgoing.length === 0) {
-        return [];
-      }
-      const [board, stages] = await Promise.all([
-        tx.board.findUnique({
-          where: { id: ticket.boardId },
-          select: { id: true, boardType: true, metadata: true },
-        }),
-        tx.stage.findMany({ where: { boardId: ticket.boardId } }),
-      ]);
-      const entered = stages.find((stage) => stage.name === ticket.stageName);
-      if (!board || !entered) {
-        return [];
-      }
-      const archived = options.archived === true || ticket.isArchived;
-      const now = new Date();
-      const notices: DependencyNotice[] = [];
-      const changedDependents = new Set<string>();
-      for (const edge of outgoing) {
-        const satisfied = !archived && meetsSatisfiedWhen(edge, board, stages, entered);
-        const needsReview =
-          !satisfied &&
-          edge.kind === 'BLOCKS' &&
-          edge.reviewNeededAt == null &&
-          (archived || entered.defaultTicketStatusV2 === 'CANCELLED');
-        if (satisfied) {
-          const where = { id: edge.id, workspaceId: ticket.workspaceId, satisfiedAt: null };
-          const { count } =
-            edge.kind === 'BLOCKS'
-              ? await tx.ticketReferenceMapping.updateMany({ where, data: { satisfiedAt: now } })
-              : await tx.ticketSubTicketMapping.updateMany({ where, data: { satisfiedAt: now } });
-          // Sub-ticket completion already has its own timeline; only BLOCKS edges notify.
-          if (count === 1) changedDependents.add(edge.dependentTicketId);
-          if (count === 1 && edge.kind === 'BLOCKS') {
-            notices.push({ kind: 'unblocked', dependentTicketId: edge.dependentTicketId });
-          }
-        } else if (needsReview) {
-          const { count } = await tx.ticketReferenceMapping.updateMany({
-            where: { id: edge.id, workspaceId: ticket.workspaceId, satisfiedAt: null, reviewNeededAt: null },
-            data: { reviewNeededAt: now },
-          });
-          if (count === 1) {
-            changedDependents.add(edge.dependentTicketId);
-            notices.push({ kind: 'review', dependentTicketId: edge.dependentTicketId });
-          }
-        }
-      }
-      // Open boards re-read dependency state when a ticket row they hold changes.
-      await touchTickets(tx, [...changedDependents]);
-      return notices;
-    },
+    (tx) => settleOutgoingEdges(tx, ticketId, options),
     { timeout: 15_000 },
   );
 }
