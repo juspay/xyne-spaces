@@ -17,10 +17,9 @@ import { vespaFileWorker } from './workers/vespaFileWorker'
 // import { proactiveNudgeWorker } from './workers/proactiveNudgeWorker'
 // import { activityClassificationWorkerService } from '@/services/activity/activityClassificationWorkerService'
 // import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
-// Disabled (not yet brought up)
-// import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
+import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
 import { notificationService } from '@/notification-service'
-// import { redisService } from '@/services/redisService'
+import { redisService } from '@/services/redisService'
 import type Bull from 'bull';
 import {
   removeRetiredQueues,
@@ -28,8 +27,8 @@ import {
   startPersonalizationSyncQueue,
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
+import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 // Disabled (not yet brought up)
-// import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 // import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -100,8 +99,7 @@ class WorkerService {
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
       // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
-      // Disabled (not yet brought up)
-      // const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
+      const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
@@ -123,20 +121,19 @@ class WorkerService {
           logger.info('Worker scheduler is disabled (ENABLE_WORKER_SCHEDULER=false)')
         }
       }
-      // Disabled (not yet brought up)
-      // else if (notificationWorkerEnabled) {
-      //   logger.info('Starting notification worker service...')
-      //   // Redis connection is required for notification worker checks
-      //   await redisService.connect()
-      //
-      //   // Initialize real-time notification service (Producer) for CallTimeoutWorker
-      //   await realTimeNotificationService.initialize()
-      //
-      //   await notificationWorker.startWorker()
-      //
-      //   logger.info('Starting call timeout worker service...')
-      //   await callTimeoutWorker.startWorker()
-      // }
+      else if (notificationWorkerEnabled) {
+        logger.info('Starting notification worker service...')
+        // Redis connection is required for notification worker checks
+        await redisService.connect()
+
+        // Initialize real-time notification service (Producer) for CallTimeoutWorker
+        await notificationService.initialize()
+
+        await notificationWorker.startWorker()
+
+        logger.info('Starting call timeout worker service...')
+        await callTimeoutWorker.startWorker()
+      }
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.start()
@@ -475,8 +472,7 @@ class WorkerService {
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
       // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
-      // Disabled (not yet brought up)
-      // const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
+      const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
       // Disabled (not yet brought up)
@@ -493,12 +489,11 @@ class WorkerService {
           this.personalizationQueue = null
         }
       }
-      // Disabled (not yet brought up)
-      // else if (notificationWorkerEnabled) {
-      //   await notificationWorker.shutdown()
-      //   await callTimeoutWorker.shutdown()
-      //   await redisService.disconnect()
-      // }
+      else if (notificationWorkerEnabled) {
+        await notificationWorker.shutdown()
+        await callTimeoutWorker.shutdown()
+        await redisService.disconnect()
+      }
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.shutdown()
