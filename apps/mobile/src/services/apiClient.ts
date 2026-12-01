@@ -9,7 +9,7 @@ import {
   CLIENT_MANIFEST_STALE_CODE,
   decryptTransitFields,
   encryptBodyWithRule,
-  encryptField,
+  encryptFieldValue,
   findRequestRule,
   getClientManifest,
   refetchClientManifest,
@@ -47,8 +47,8 @@ async function encryptBodyByRule(
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
   const rule = findRequestRule(manifest, method, path);
   if (!rule) return body;
-  const encrypted = await encryptBodyWithRule(body, rule, (value, field) =>
-    encryptField(value, keyring, field),
+  const encrypted = await encryptBodyWithRule(body, rule, (field, name) =>
+    encryptFieldValue(field, keyring, name),
   );
   return encrypted.body as RequestBody;
 }

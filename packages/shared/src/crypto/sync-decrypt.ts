@@ -1,5 +1,6 @@
 import type { TransitKeyring } from './keyring.js';
-import { decryptField, fromDecryptedPlaintext, isEncryptedField } from './field-decrypt.js';
+import { decryptFieldValue, type JsonValue } from './field-codec.js';
+import { isEncryptedField } from './field-decrypt.js';
 import { parseTransitKeyId } from './keyring.js';
 import { getCryptoLogger } from './crypto-logger.js';
 import { Event as LogEvent } from '../logger/events.js';
@@ -42,13 +43,13 @@ const isTransitCiphertext = (value: unknown): value is string =>
 
 // A key lookup that failed (e.g. the refetch after a rotation) is retried once. A failed AES-GCM
 // check (OperationError) is final: retrying can't change it.
-const decryptValue = async (ciphertext: string, keyring: TransitKeyring): Promise<string> => {
+const decryptValue = async (ciphertext: string, keyring: TransitKeyring): Promise<JsonValue> => {
   try {
-    return await decryptField(ciphertext, keyring);
+    return await decryptFieldValue(ciphertext, keyring);
   } catch (error) {
     if (error instanceof Error && error.name === 'OperationError') throw error;
     await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
-    return decryptField(ciphertext, keyring);
+    return decryptFieldValue(ciphertext, keyring);
   }
 };
 
@@ -85,7 +86,7 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null, tab
       await Promise.all(
         fields.map(async ([field, value]) => {
           try {
-            decrypted[field] = fromDecryptedPlaintext(await decryptValue(value as string, keyring));
+            decrypted[field] = await decryptValue(value as string, keyring);
             changed = true;
           } catch (error) {
             failed += 1;

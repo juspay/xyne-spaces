@@ -1,4 +1,4 @@
-export { encryptField, decryptField, isCiphertextValue, isEncryptedField, toEncryptablePlaintext, fromDecryptedPlaintext } from './field-decrypt.js';
+export { encryptField, decryptField, isCiphertextValue, isEncryptedField } from './field-decrypt.js';
 export { decryptTransitFields } from './decrypt-transit-fields.js';
 export { decryptionCache } from './decryption-cache.js';
 export { decryptPokeMessage, createDecryptingWebSocket, installSyncDecryption, SYNC_DECRYPTED_TABLES } from './sync-decrypt.js';
@@ -40,6 +40,7 @@ export {
   findRequestRule,
   findMutatorRule,
   clientEncryptsField,
+  clientFieldType,
   encryptBodyWithRule,
   encryptFormDataWithRule,
 } from './manifest-encrypt.js';
@@ -69,3 +70,21 @@ export { webCryptoTransitCrypto } from './transit-crypto.js';
 export type { TransitCrypto, TransitAesKey } from './transit-crypto.js';
 export { setTransitPlatform, getTransitPlatform } from './transit-platform.js';
 export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-platform.js';
+export {
+  decodeFieldPlaintext,
+  decodeFieldValue,
+  decryptFieldValue,
+  encodeFieldValue,
+  encryptableFieldValue,
+  encryptedFieldType,
+  encryptFieldValue,
+  isJsonValue,
+} from './field-codec.js';
+export type {
+  EncryptedFieldType,
+  EncryptedFieldValue,
+  JsonArray,
+  JsonObject,
+  JsonPrimitive,
+  JsonValue,
+} from './field-codec.js';
