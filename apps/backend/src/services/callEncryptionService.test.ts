@@ -11,7 +11,7 @@ const livekit = {
 const generateKey = jest.fn();
 const transformResponse = jest.fn();
 const sealCallStorageKey = jest.fn();
-const enc = { enableStorageEncryption: false };
+const enc = { enableStorageEncryption: false, requireAgentTranscriptKey: false };
 const gcs = { transcriptionBucketName: 'transcripts' };
 const encryptsBucket = jest.fn((_bucket: string) => true);
 
@@ -237,6 +237,7 @@ describe('callEncryptionService.transcriptStorageKeyForAgent', () => {
   const call = { externalId: 'room-1', workspaceId: 'ws-1' };
   afterEach(() => {
     enc.enableStorageEncryption = false;
+    enc.requireAgentTranscriptKey = false;
     encryptsBucket.mockReturnValue(true);
   });
 
@@ -254,6 +255,12 @@ describe('callEncryptionService.transcriptStorageKeyForAgent', () => {
     encryptsBucket.mockReturnValue(false);
     await expect(callEncryptionService.transcriptStorageKeyForAgent(call, 2)).resolves.toBeUndefined();
     expect(encryptsBucket).toHaveBeenCalledWith('transcripts');
+    expect(sealCallStorageKey).not.toHaveBeenCalled();
+  });
+  it('fails an agent with no transit key once a transcript key is required', async () => {
+    enc.enableStorageEncryption = true;
+    enc.requireAgentTranscriptKey = true;
+    await expect(callEncryptionService.transcriptStorageKeyForAgent(call, undefined)).rejects.toThrow();
     expect(sealCallStorageKey).not.toHaveBeenCalled();
   });
 });

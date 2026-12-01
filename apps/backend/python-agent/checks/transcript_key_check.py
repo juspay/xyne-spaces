@@ -1,13 +1,16 @@
 """Transcript storage key: the agent opens a grant sealed exactly as the encryption service
-seals it (transit_keys.rs / crypto::encrypt_aes_gcm), and the keyed GCS bucket writes CSEK
-objects tagged the way the backend's SafeStorageService reads them.
+seals it (transit_keys.rs / crypto::encrypt_aes_gcm), the keyed GCS bucket writes CSEK objects
+tagged the way the backend's SafeStorageService reads them, and a rejoin never overwrites a
+prior transcript it cannot read.
 
-No test runner in python-agent yet; run from python-agent/:  python checks/transcript_key_check.py
+Plain test_* functions, so pytest collects them as-is. Until python-agent has a runner, run
+from python-agent/:  python checks/transcript_key_check.py
 Needs cryptography, google-cloud-storage and aiohttp (requirements.txt)."""
 import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import sys
 import time
@@ -15,129 +18,249 @@ import types
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# config.logging / livekit are heavy agent deps; stub what call_session imports.
-cfg = types.ModuleType("config"); cfg_log = types.ModuleType("config.logging")
-import logging
-cfg_log.get_logger = logging.getLogger; cfg.get_logger = logging.getLogger
-sys.modules.update({"config": cfg, "config.logging": cfg_log})
-lk = types.ModuleType("livekit"); lk.rtc = types.SimpleNamespace(E2EEOptions=object, KeyProviderOptions=object)
-sys.modules["livekit"] = lk
+
+
+def _stub_heavy_deps() -> None:
+    """config / livekit / aiofiles pull in the whole agent; stub what these modules import."""
+    cfg = types.ModuleType("config")
+    cfg.get_logger = logging.getLogger
+    cfg.set_call_id = lambda *_: None
+    cfg_log = types.ModuleType("config.logging")
+    cfg_log.get_logger = logging.getLogger
+    livekit = types.ModuleType("livekit")
+    livekit.rtc = types.SimpleNamespace(E2EEOptions=object, KeyProviderOptions=object)
+    for name, module in {"config": cfg, "config.logging": cfg_log, "livekit": livekit}.items():
+        sys.modules.setdefault(name, module)
+    sys.modules.setdefault("aiofiles", types.ModuleType("aiofiles"))
+
+
+_stub_heavy_deps()
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import storage
+from google.cloud.storage.blob import _get_encryption_headers
 
+from infra import call_session as cs
 from infra.agent_transit import AgentTransit, AgentTransitError
+from infra.gcs import GCSStorageBucket
+from infra.storage_base import TranscriptUnreadableError
 
-pt = lambda k: k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-server = ec.generate_private_key(ec.SECP256R1()); agent = ec.generate_private_key(ec.SECP256R1())
+
+def _load_storage_module():
+    """transcription/__init__ imports the LiveKit publisher; load storage.py on its own."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "transcription", "storage.py")
+    spec = importlib.util.spec_from_file_location("transcription_storage_under_check", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+TranscriptionStorage = _load_storage_module().TranscriptionStorage
+
 SERVER_VERSION = 3
-transit = AgentTransit(7, agent, {SERVER_VERSION: pt(server)})
+SERVER = ec.generate_private_key(ec.SECP256R1())
+AGENT = ec.generate_private_key(ec.SECP256R1())
+RAW = os.urandom(32)
+WRAPPED = "ENC:v1|ws-storage-key|abc"
+OBJECT = "transcriptions/room-1.jsonl"
 
 
-def es_key(info_parts):  # transit_keys.rs hkdf(): salt = client point || server point, info concatenated
-    shared = server.exchange(ec.ECDH(), agent.public_key())
-    return HKDF(hashes.SHA256(), 32, pt(agent) + pt(server), b"".join(info_parts)).derive(shared)
+def _point(key: ec.EllipticCurvePrivateKey) -> bytes:
+    return key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
 
 
-def es_seal(key, plain: str) -> str:  # crypto::encrypt_aes_gcm: base64(iv || ct || tag)
+TRANSIT = AgentTransit(7, AGENT, {SERVER_VERSION: _point(SERVER)})
+
+
+def _service_key(info: bytes) -> bytes:
+    """transit_keys.rs hkdf(): salt = client point || server point."""
+    shared = SERVER.exchange(ec.ECDH(), AGENT.public_key())
+    return HKDF(hashes.SHA256(), 32, _point(AGENT) + _point(SERVER), info).derive(shared)
+
+
+def _service_seal(key: bytes, plain: str) -> str:
+    """crypto::encrypt_aes_gcm: base64(iv || ct || tag)."""
     iv = os.urandom(12)
     return base64.b64encode(iv + AESGCM(key).encrypt(iv, plain.encode(), None)).decode()
 
 
-def es_grant(call_id, raw, wrapped, exp_ms=None, call_in_payload=None):
+def _grant(call_id="room-1", wrapped=WRAPPED, exp_ms=None, call_in_payload=None) -> str:
     wk = base64.b64encode(hashlib.sha256(wrapped.encode()).digest()).decode()
     exp = exp_ms if exp_ms is not None else int(time.time() * 1000) + 5 * 60 * 1000
-    plain = json.dumps({"k": base64.b64encode(raw).decode(), "call": call_in_payload or call_id, "wk": wk, "exp": exp})
-    return es_seal(es_key([b"call-storage/v1", call_id.encode()]), plain)
+    plain = json.dumps({"k": base64.b64encode(RAW).decode(), "call": call_in_payload or call_id, "wk": wk, "exp": exp})
+    return _service_seal(_service_key(b"call-storage/v1" + call_id.encode()), plain)
 
 
-raw = os.urandom(32); wrapped = "ENC:v1|ws-storage-key|abc"
-ok = 0
-def check(name, cond):
-    global ok
-    assert cond, name; ok += 1; print("ok", name)
-
-check("opens grant", transit.open_call_storage_grant("room-1", es_grant("room-1", raw, wrapped), wrapped, SERVER_VERSION) == raw)
-for name, args in [
-    ("rejects grant for another room (derived key differs)", ("room-2", es_grant("room-1", raw, wrapped), wrapped, SERVER_VERSION)),
-    ("rejects payload naming another call", ("room-1", es_grant("room-1", raw, wrapped, call_in_payload="room-9"), wrapped, SERVER_VERSION)),
-    ("rejects another wrapped key", ("room-1", es_grant("room-1", raw, wrapped), wrapped + "x", SERVER_VERSION)),
-    ("rejects expired grant", ("room-1", es_grant("room-1", raw, wrapped, exp_ms=int(time.time() * 1000) - 1), wrapped, SERVER_VERSION)),
-    ("rejects unpinned server version", ("room-1", es_grant("room-1", raw, wrapped), wrapped, 99)),
-]:
+def _rejects(*args) -> bool:
     try:
-        transit.open_call_storage_grant(*args); check(name, False)
+        TRANSIT.open_call_storage_grant(*args)
     except AgentTransitError:
-        check(name, True)
+        return True
+    return False
 
-# a transit grant key is not the transit field key: open() must not open a grant and vice versa
-field = "ENC:v1|tk-%d|%s" % (SERVER_VERSION, es_seal(es_key([b"transit/v1"]), json.dumps({"callId": "room-1", "key": "ck"})))
-check("transit field still opens (refactor kept open())", transit.open_call_key("room-1", field) == "ck")
 
-# call_session: storageKey in the /session response becomes CallSession.transcript_key
-from infra import call_session as cs
-class Resp:
+def test_opens_grant():
+    assert TRANSIT.open_call_storage_grant("room-1", _grant(), WRAPPED, SERVER_VERSION) == RAW
+
+
+def test_rejects_bad_grants():
+    now_ms = int(time.time() * 1000)
+    assert _rejects("room-2", _grant(), WRAPPED, SERVER_VERSION), "another room (derived key differs)"
+    assert _rejects("room-1", _grant(call_in_payload="room-9"), WRAPPED, SERVER_VERSION), "payload names another call"
+    assert _rejects("room-1", _grant(), WRAPPED + "x", SERVER_VERSION), "another wrapped key"
+    assert _rejects("room-1", _grant(exp_ms=now_ms - 60_000), WRAPPED, SERVER_VERSION), "expired"
+    assert _rejects("room-1", _grant(), WRAPPED, 99), "unpinned server version"
+
+
+def test_tolerates_small_clock_skew():
+    just_expired = int(time.time() * 1000) - 5_000
+    assert TRANSIT.open_call_storage_grant("room-1", _grant(exp_ms=just_expired), WRAPPED, SERVER_VERSION) == RAW
+
+
+def _transit_field() -> str:
+    sealed = _service_seal(_service_key(b"transit/v1"), json.dumps({"callId": "room-1", "key": "ck"}))
+    return f"ENC:v1|tk-{SERVER_VERSION}|{sealed}"
+
+
+def test_transit_field_still_opens():
+    assert TRANSIT.open_call_key("room-1", _transit_field()) == "ck"
+
+
+class _Resp:
     status = 200
-    def __init__(self, data): self._d = data
-    async def json(self): return self._d
-    async def __aenter__(self): return self
-    async def __aexit__(self, *a): return False
-class Sess:
-    def __init__(self, data): self._d = data
-    def post(self, *a, **k): return Resp(self._d)
-    async def __aenter__(self): return self
-    async def __aexit__(self, *a): return False
-data = {"success": True, "encrypted": True, "encryptedKey": field,
-        "storageKey": {"wrappedKey": wrapped, "grant": es_grant("room-1", raw, wrapped), "keyVersion": SERVER_VERSION}}
-with mock.patch.object(cs, "agent_transit", lambda: transit), mock.patch.object(cs.aiohttp, "ClientSession", lambda: Sess(data)):
-    s = asyncio.run(cs.fetch_call_session("http://b", "k", "room-1", "d-1"))
-check("session carries call key + transcript key", s.call_key == "ck" and s.transcript_key.key == raw and s.transcript_key.wrapped_key == wrapped)
-check("repr hides keys", "ck" not in repr(s) and raw.hex() not in repr(s.transcript_key))
-data_plain = {"success": True, "encrypted": False}
-with mock.patch.object(cs, "agent_transit", lambda: transit), mock.patch.object(cs.aiohttp, "ClientSession", lambda: Sess(data_plain)):
-    s = asyncio.run(cs.fetch_call_session("http://b", "k", "room-1", "d-1"))
-check("no storageKey -> no transcript key", s.transcript_key is None and s.call_key is None)
-data_bad = dict(data, storageKey={"wrappedKey": wrapped, "grant": es_grant("room-1", raw, wrapped, exp_ms=1), "keyVersion": SERVER_VERSION})
-with mock.patch.object(cs, "agent_transit", lambda: transit), mock.patch.object(cs.aiohttp, "ClientSession", lambda: Sess(data_bad)):
+
+    def __init__(self, data):
+        self._data = data
+
+    async def json(self):
+        return self._data
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+
+class _Session:
+    def __init__(self, data):
+        self._data = data
+
+    def post(self, *_, **__):
+        return _Resp(self._data)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+
+def _fetch(data):
+    with mock.patch.object(cs, "agent_transit", lambda: TRANSIT), \
+            mock.patch.object(cs.aiohttp, "ClientSession", lambda: _Session(data)):
+        return asyncio.run(cs.fetch_call_session("http://b", "k", "room-1", "d-1"))
+
+
+def test_session_carries_both_keys_and_hides_them():
+    storage_key = {"wrappedKey": WRAPPED, "grant": _grant(), "keyVersion": SERVER_VERSION}
+    session = _fetch({"success": True, "encrypted": True, "encryptedKey": _transit_field(), "storageKey": storage_key})
+    assert session.call_key == "ck"
+    assert session.transcript_key.key == RAW and session.transcript_key.wrapped_key == WRAPPED
+    assert "ck" not in repr(session) and RAW.hex() not in repr(session.transcript_key)
+
+
+def test_session_without_storage_key():
+    session = _fetch({"success": True, "encrypted": False})
+    assert session.transcript_key is None and session.call_key is None
+
+
+def test_bad_grant_means_not_joining():
+    storage_key = {"wrappedKey": WRAPPED, "grant": _grant(exp_ms=1), "keyVersion": SERVER_VERSION}
     try:
-        asyncio.run(cs.fetch_call_session("http://b", "k", "room-1", "d-1")); check("bad grant -> not joining", False)
+        _fetch({"success": True, "encrypted": True, "encryptedKey": _transit_field(), "storageKey": storage_key})
     except cs.CallSessionError:
-        check("bad grant -> not joining", True)
+        return
+    raise AssertionError("joined with an expired grant")
 
-# keyed GCS bucket: CSEK headers + SafeStorageService metadata on upload, keyed read only for CSEK objects
-from google.cloud import storage
-from google.auth.credentials import AnonymousCredentials
-from infra.gcs import GCSStorageBucket
-client = storage.Client(project="p", credentials=AnonymousCredentials())
-gb = GCSStorageBucket(client.bucket("b")).with_object_key(raw, wrapped)
-sent = {}
-def fake_upload(self, data, content_type=None, **kw):
-    sent.update(key=self._encryption_key, metadata=self.metadata, content_type=content_type)
-with mock.patch.object(storage.Blob, "upload_from_string", fake_upload):
-    gb.upload_from_string("transcriptions/room-1.jsonl", "{}\n", "application/x-ndjson")
-check("upload uses CSEK key", sent["key"] == raw)
-check("upload tags enc-v=1 + enc-wdek", sent["metadata"] == {"enc-v": "1", "enc-wdek": wrapped})
-# CSEK headers actually reach the request
-from google.cloud.storage.blob import _get_encryption_headers
-h = _get_encryption_headers(raw)
-check("CSEK headers carry sha256 of key", h["X-Goog-Encryption-Key-Sha256"] == base64.b64encode(hashlib.sha256(raw).digest()).decode())
 
-reads = []
-def fake_download(self, *a, **k):
-    reads.append(self._encryption_key); return b"x"
-for meta in (None, {"enc-v": "1", "enc-wdek": wrapped}):
-    existing = storage.Blob("transcriptions/room-1.jsonl", client.bucket("b"))
-    if meta: existing._properties["metadata"] = meta
-    with mock.patch.object(storage.Bucket, "get_blob", lambda self, n: existing), mock.patch.object(storage.Blob, "download_as_bytes", fake_download):
-        gb.download_as_bytes("transcriptions/room-1.jsonl")
-check("plaintext prior object read without key, CSEK one with it", reads == [None, raw])
-container = storage.Blob("transcriptions/room-1.jsonl", client.bucket("b"))
-container._properties["metadata"] = {"enc-v": "2"}
-with mock.patch.object(storage.Bucket, "get_blob", lambda self, n: container):
-    try:
-        gb.download_as_bytes("transcriptions/room-1.jsonl"); check("refuses to append to a backend container (enc-v=2)", False)
-    except ValueError:
-        check("refuses to append to a backend container (enc-v=2)", True)
-print(f"\n{ok} checks passed")
+def _keyed_bucket():
+    client = storage.Client(project="p", credentials=AnonymousCredentials())
+    return client, GCSStorageBucket(client.bucket("b")).with_object_key(RAW, WRAPPED)
+
+
+def test_upload_is_csek_with_backend_metadata():
+    _, bucket = _keyed_bucket()
+    sent = {}
+
+    def fake_upload(blob, data, content_type=None, **_):
+        sent.update(key=blob._encryption_key, metadata=blob.metadata)
+
+    with mock.patch.object(storage.Blob, "upload_from_string", fake_upload):
+        bucket.upload_from_string(OBJECT, "{}\n", "application/x-ndjson")
+    assert sent["key"] == RAW
+    assert sent["metadata"] == {"enc-v": "1", "enc-wdek": WRAPPED}
+    expected = base64.b64encode(hashlib.sha256(RAW).digest()).decode()
+    assert _get_encryption_headers(RAW)["X-Goog-Encryption-Key-Sha256"] == expected
+
+
+def _read_existing(metadata):
+    """Read OBJECT through the keyed bucket with that metadata on the stored object; returns
+    the key the download used, or the exception it raised."""
+    client, bucket = _keyed_bucket()
+    existing = storage.Blob(OBJECT, client.bucket("b"))
+    if metadata is not None:
+        existing._properties["metadata"] = metadata
+    used = []
+
+    def fake_download(blob, *_, **__):
+        used.append(blob._encryption_key)
+        return b"x"
+
+    with mock.patch.object(storage.Bucket, "get_blob", lambda *_: existing), \
+            mock.patch.object(storage.Blob, "download_as_bytes", fake_download):
+        try:
+            bucket.download_as_bytes(OBJECT)
+        except TranscriptUnreadableError as e:
+            return e
+    return used[0]
+
+
+def test_rejoin_reads_by_object_tag():
+    assert _read_existing(None) is None, "plaintext prior object is read without the key"
+    assert _read_existing({"enc-v": "1", "enc-wdek": WRAPPED}) == RAW, "CSEK object is read with the key"
+
+
+def test_rejoin_refuses_objects_it_cannot_read():
+    assert isinstance(_read_existing({"enc-v": "2"}), TranscriptUnreadableError), "backend container"
+    other = _read_existing({"enc-v": "1", "enc-wdek": "ENC:v1|ws-storage-key|other"})
+    assert isinstance(other, TranscriptUnreadableError), "object under another storage key"
+
+
+def test_unreadable_prior_transcript_is_never_overwritten():
+    bucket = mock.Mock()
+    bucket.blob_exists.return_value = True
+    bucket.download_as_bytes.side_effect = TranscriptUnreadableError("enc-v=2")
+
+    async def run():
+        store = TranscriptionStorage("room-1", "room-1", bucket=bucket, use_buffer=True, flush_every_n=0)
+        store.storage_buffer.append("{}\n")
+        await store._upload_current(stage="incremental")
+        await store._upload_current(stage="final")
+
+    asyncio.run(run())
+    assert bucket.download_as_bytes.call_count == 1, "deterministic: read once, no retries"
+    bucket.upload_from_string.assert_not_called()
+
+
+if __name__ == "__main__":
+    tests = [(name, fn) for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for name, fn in tests:
+        fn()
+        print("ok", name)
+    print(f"\n{len(tests)} checks passed")

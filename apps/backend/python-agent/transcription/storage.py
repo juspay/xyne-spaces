@@ -13,7 +13,7 @@ from typing import Optional, Any
 import aiofiles
 
 from config import set_call_id, get_logger
-from infra.storage_base import StorageBucket
+from infra.storage_base import StorageBucket, TranscriptUnreadableError
 
 logger = get_logger(__name__)
 
@@ -308,6 +308,8 @@ class TranscriptionStorage:
         # Prior-session transcript, downloaded once, so repeated full re-uploads append
         # to (rather than overwrite) content written before this session on rejoin.
         self._base_content: Optional[str] = None
+        # Set when the prior object can never be read: stop writing rather than overwrite it.
+        self._base_unreadable = False
         self._base_load_max_retries = max(1, base_load_max_retries)
         self._base_load_backoff_cap_s = base_load_backoff_cap_s
 
@@ -442,6 +444,15 @@ class TranscriptionStorage:
                 )
                 self._base_content = base
                 return
+            except TranscriptUnreadableError as e:
+                # Deterministic, so no retry, and no fresh start: that PUT would destroy it.
+                logger.error(
+                    f"[STORAGE:APPEND] base_unreadable | file={self.storage_filename}, error={e}, "
+                    f"action=not_writing"
+                )
+                self._base_unreadable = True
+                self._base_content = ""
+                return
             except Exception as e:
                 # The object may well exist — we just couldn't read it. Retry rather than
                 # risk overwriting a prior session's transcript with an empty base.
@@ -476,6 +487,8 @@ class TranscriptionStorage:
             return
 
         await self._ensure_base_loaded()
+        if self._base_unreadable:
+            return
 
         # Snapshot on the event loop before handing the string to the worker thread,
         # so concurrent appends to the buffer can't be observed half-written.

@@ -7,6 +7,11 @@ import io
 from typing import Optional
 
 
+class TranscriptUnreadableError(Exception):
+    """An existing object this bucket can never read (another format or key). Not transient:
+    callers must neither retry nor start fresh, which would overwrite it."""
+
+
 class BlobWriter(abc.ABC):
     """Abstract writer for streaming writes to cloud storage."""
 

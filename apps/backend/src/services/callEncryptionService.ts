@@ -222,6 +222,8 @@ class CallEncryptionService {
   ): Promise<CallStorageKey | undefined> {
     if (!config.enc.enableStorageEncryption || !encryptsBucket(config.gcs.transcriptionBucketName)) return undefined;
     if (agentKeyVersion === undefined) {
+      // Older agents during rollout; REQUIRE_AGENT_TRANSCRIPT_KEY closes this once all send one.
+      if (config.enc.requireAgentTranscriptKey) throw new Error('agent named no transit key for the transcript key');
       logger.warn(`[${call.externalId}] agent_transcript_key_unavailable | reason=no_agent_transit_key`);
       return undefined;
     }

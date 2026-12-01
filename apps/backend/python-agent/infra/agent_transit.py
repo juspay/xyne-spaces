@@ -43,6 +43,8 @@ _CLIENT_KEY_ENV = "AGENT_TRANSIT_CLIENT_KEY"
 _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
 _CALL_STORAGE_INFO = b"call-storage/v1"
+# The service gives a grant 5 minutes; tolerate clock skew between it and agent pods.
+_GRANT_CLOCK_SKEW_MS = 30_000
 _STORAGE_KEY_LENGTH = 32
 _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
@@ -110,7 +112,7 @@ class AgentTransit:
         if payload.get("wk") != wk:
             raise AgentTransitError("storage key grant is for another wrapped key")
         exp = payload.get("exp")
-        if not isinstance(exp, (int, float)) or exp <= time.time() * 1000:
+        if not isinstance(exp, (int, float)) or exp + _GRANT_CLOCK_SKEW_MS <= time.time() * 1000:
             raise AgentTransitError("storage key grant has expired")
         try:
             raw = base64.b64decode(payload.get("k") or "", validate=True)

@@ -8,7 +8,7 @@ from google.auth import load_credentials_from_file
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.cloud import storage
 from config import get_logger
-from .storage_base import StorageBucket, BlobWriter
+from .storage_base import StorageBucket, BlobWriter, TranscriptUnreadableError
 
 logger = get_logger(__name__)
 
@@ -91,7 +91,10 @@ class KeyedGCSStorageBucket(GCSStorageBucket):
         if version is None:
             return existing.download_as_bytes()
         if version != _CSEK_VERSION:  # e.g. a backend container (enc-v=2): never append to it
-            raise ValueError(f"transcript object has enc-v={version}, which the agent cannot read")
+            raise TranscriptUnreadableError(f"transcript object has enc-v={version}")
+        # One key per call, so a rejoin gets the same wrappedKey; any other was not ours to open.
+        if existing.metadata.get(_META_WRAPPED_KEY) != self._metadata[_META_WRAPPED_KEY]:
+            raise TranscriptUnreadableError("transcript object is under another storage key")
         return self._bucket.blob(filename, encryption_key=self._key).download_as_bytes()
 
     def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
