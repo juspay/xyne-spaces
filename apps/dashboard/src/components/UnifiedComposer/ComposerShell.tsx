@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -31,11 +32,15 @@ function useLayoutHeight(): [React.RefObject<HTMLDivElement | null>, number | nu
 function ComposerLip({
   compact,
   tone,
+  tinted,
+  flush,
   open,
   children,
 }: {
   compact: boolean;
   tone: 'muted' | 'surface';
+  tinted: boolean;
+  flush: boolean;
   /** Closed: springs shut behind the frame, its content kept mounted but hidden and inert. */
   open: boolean;
   children: ReactNode;
@@ -54,19 +59,26 @@ function ComposerLip({
         'relative z-0 overflow-hidden text-sm text-muted-foreground',
         // muted: a grey card behind the frame. surface: the frame's own white, with a
         // hairline so it still separates from the page.
-        tone === 'surface' ? 'border border-border/70 bg-background' : 'bg-secondary/50',
-        compact ? 'mx-3 -mb-3 rounded-2xl' : 'mx-[15px] -mb-4 rounded-[20px]',
+        'transition-[background-color] duration-[620ms] ease-in-out',
+        tone === 'surface'
+          ? 'border border-border/70 bg-background'
+          : tinted
+            ? 'bg-[color-mix(in_oklab,var(--composer-tint)_14%,hsl(var(--background)))]'
+            : 'bg-secondary/50',
+        compact
+          ? cn('-mb-3 rounded-2xl', flush ? 'mx-0' : 'mx-3')
+          : cn('-mb-4', flush ? 'mx-0 rounded-t-[24px]' : 'mx-[15px] rounded-[20px]'),
       )}
     >
       <div
         ref={innerRef}
         inert={!open}
         aria-hidden={!open || undefined}
-        className={
-          compact
-            ? 'px-1.5 pb-[calc(0.375rem+0.75rem)] pt-1.5'
-            : 'px-1.5 pb-[calc(0.375rem+1rem)] pt-1.5'
-        }
+        className={cn(
+          'pt-1.5',
+          flush ? 'px-2.5' : 'px-1.5',
+          compact ? 'pb-[calc(0.375rem+0.75rem)]' : 'pb-[calc(0.375rem+1rem)]',
+        )}
       >
         {children}
       </div>
@@ -101,6 +113,8 @@ export interface ComposerShellProps {
    * (a search) survives being closed. Defaults to open whenever there is a lip.
    */
   lipOpen?: boolean;
+  lipFlush?: boolean;
+  tint?: string | null;
   /** Inside the frame, above the editor. */
   header?: ReactNode;
   /** The editor. */
@@ -124,6 +138,8 @@ export const ComposerShell = forwardRef<HTMLDivElement, ComposerShellProps>(func
     lip,
     lipTone = 'muted',
     lipOpen = true,
+    lipFlush = false,
+    tint = null,
     header,
     children,
     footerStart,
@@ -140,11 +156,24 @@ export const ComposerShell = forwardRef<HTMLDivElement, ComposerShellProps>(func
   const hasFooter = Boolean(footerStart || footerEnd);
 
   return (
-    <div ref={ref} className={cn('relative w-full', className)} data-composer-shell=''>
+    <div
+      ref={ref}
+      className={cn('relative w-full', className)}
+      data-composer-shell=''
+      data-tinted={tint ? '' : undefined}
+      style={tint ? ({ '--composer-tint': tint } as CSSProperties) : undefined}
+    >
       {/* No lip content, no lip: it springs closed behind the frame and unmounts. */}
       <AnimatePresence initial={false}>
         {lip ? (
-          <ComposerLip key='lip' compact={compact} tone={lipTone} open={lipOpen}>
+          <ComposerLip
+            key='lip'
+            compact={compact}
+            tone={lipTone}
+            tinted={Boolean(tint)}
+            flush={lipFlush}
+            open={lipOpen}
+          >
             {lip}
           </ComposerLip>
         ) : null}
@@ -154,9 +183,11 @@ export const ComposerShell = forwardRef<HTMLDivElement, ComposerShellProps>(func
         data-density={density}
         aria-disabled={disabled || undefined}
         className={cn(
-          'relative z-10 flex flex-col border border-border/70 bg-background text-foreground',
-          'shadow-[0_2px_6px_-2px_rgba(0,0,0,0.06),0_12px_32px_-12px_rgba(0,0,0,0.10)] transition-[border-color,box-shadow,background-color] duration-150',
-          'focus-within:border-border',
+          'relative z-10 flex flex-col border bg-background text-foreground',
+          'shadow-[0_2px_6px_-2px_rgba(0,0,0,0.06),0_12px_32px_-12px_rgba(0,0,0,0.10)] transition-[border-color,box-shadow,background-color] duration-[620ms,150ms,150ms] ease-in-out',
+          tint
+            ? 'border-[color-mix(in_oklab,var(--composer-tint)_28%,hsl(var(--border)))] focus-within:border-[color-mix(in_oklab,var(--composer-tint)_45%,hsl(var(--border)))]'
+            : 'border-border/70 focus-within:border-border',
           compact ? 'rounded-2xl' : 'rounded-[22px]',
           dragActive && 'border-primary/60 bg-primary/5',
           disabled && 'pointer-events-none opacity-60',

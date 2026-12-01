@@ -22,7 +22,8 @@ import type {
 } from '../Composer/Composer.types';
 import { cleanEditorText, refKey } from '../Composer/Composer.utils';
 import { CollectionsSubmenu } from '../Composer/ComposerCollections';
-import { AgentPicker, AgentsSubmenu, ModeChips, PlusMenu } from '../Composer/ComposerControls';
+import { AgentsSubmenu, ModeChips, PlusMenu } from '../Composer/ComposerControls';
+import { ComposerAgentLip, agentTint } from '../Composer/ComposerAgentLip';
 import { ComposerGlow } from '../Composer/ComposerGlow';
 import {
   ComposerAttachButton,
@@ -40,6 +41,7 @@ import {
   type ModelChoice,
 } from '../UnifiedComposer';
 import { ListeningBars } from '../Composer/ListeningBars';
+import { useCarryOver } from '../UnifiedComposer/useCarryOver';
 
 /** Below this width the toolbar's mode chips drop their labels. */
 const COMPACT_WIDTH = 520;
@@ -249,22 +251,30 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
       if (fast && next.fast !== modelChoice.fast) fast.onToggle();
     };
 
+    const menuOpen = slash.menu !== null || mentions.open;
+    const tint = useCarryOver('agent-lip-tint', agentTint(agent));
+    const agentLip =
+      agent && !hideToolbar ? <ComposerAgentLip agent={agent} returnFocus={focusEditor} /> : null;
+
     return (
       <div ref={rootRef} className={cn('relative w-full', className)} data-testid='composer'>
         <ComposerGlow active={voice.isRecording}>
           <ComposerShell
-            lipTone='surface'
+            lipTone={menuOpen || !agentLip ? 'surface' : 'muted'}
+            lipFlush={!menuOpen && Boolean(agentLip)}
+            tint={tint}
             // The "@" picker stays mounted once opened (its search survives), so the lip
             // closes around it instead of unmounting it.
             lip={
-              slash.menu || mentions.menu ? (
+              agentLip || slash.menu || mentions.menu ? (
                 <>
+                  {!menuOpen && agentLip}
                   {slash.menu}
                   {mentions.menu}
                 </>
               ) : null
             }
-            lipOpen={slash.menu !== null || mentions.open}
+            lipOpen={menuOpen || Boolean(agentLip)}
             below={hideToolbar ? undefined : below}
             header={
               hasPills ? (
@@ -315,7 +325,6 @@ export const AIComposerBox = forwardRef<ComposerHandle, AIComposerBoxProps>(
                     returnFocus={focusEditor}
                   />
                   {footerExtra}
-                  {agent && <AgentPicker agent={agent} returnFocus={focusEditor} />}
                   <ModeChips plus={plus} compact={compact} />
                 </>
               )

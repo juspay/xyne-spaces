@@ -1211,17 +1211,19 @@ export function ModelMenu({
 const AGENT_ROW =
   'flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-sm text-foreground aria-selected:bg-accent';
 
-interface AgentOption {
+export interface AgentOption {
   /** Agent slug, or 'auto' / 'ask-ai'. */
   value: string;
   label: string;
+  description?: string;
+  color?: string;
   icon: (size: number) => ReactNode;
   instant: boolean;
   run: () => void;
 }
 
 /** The glyph for Auto / Ask AI, which have no avatar of their own. */
-function botGlyph(tone: string): (size: number) => ReactNode {
+export function botGlyph(tone: string): (size: number) => ReactNode {
   return function BotGlyph(size: number): ReactNode {
     return (
       <span
@@ -1240,7 +1242,7 @@ function botGlyph(tone: string): (size: number) => ReactNode {
  * the default. The default is the xyne agent when it is listed, else Auto
  * where it can route, else Ask AI.
  */
-function useAgentOptions(agent: ComposerAgentControl): {
+export function useAgentOptions(agent: ComposerAgentControl): {
   options: AgentOption[];
   current: AgentOption;
   fallback: AgentOption;
@@ -1249,6 +1251,8 @@ function useAgentOptions(agent: ComposerAgentControl): {
     const agentOption = (a: ComposerAgentControl['agents'][number]): AgentOption => ({
       value: a.slug,
       label: a.name,
+      ...(a.description?.trim() ? { description: a.description.trim() } : {}),
+      ...(a.color ? { color: a.color } : {}),
       icon: size => (
         <AgentGlyph color={a.color} name={a.name} userId={a.botUserId} size={size} rounded />
       ),
@@ -1294,7 +1298,7 @@ function useAgentOptions(agent: ComposerAgentControl): {
  * ranked by name match the way the agent search ranks them (rankAgentsByQuery
  * — an agent named "Xyne …" before one that only mentions Xyne).
  */
-function searchAgentOptions(
+export function searchAgentOptions(
   options: AgentOption[],
   agents: ComposerAgentControl['agents'],
   query: string,
