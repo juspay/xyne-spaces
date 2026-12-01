@@ -20,6 +20,7 @@ import { advanceSyncCursor } from '@/services/syncCursorRecovery';
 import { parseDlAliases } from '@/services/dlResolver';
 import { ExternalSourceAdapter } from '../../core/types';
 import { MessageDirection } from '@xyne/shared';
+import { isUnsettledSent, type CatchUpOptions, type CatchUpResult } from './mailboxPoll';
 
 const TAG = '[GoogleRefetch]';
 const transformer = new GoogleTransformer();
@@ -270,15 +271,26 @@ export async function catchUpFromCursor(
   source: ExternalSource,
   adapter: ExternalSourceAdapter,
   startHistoryId: string,
-): Promise<RefetchResult> {
+  options: CatchUpOptions = {},
+): Promise<CatchUpResult> {
   const google = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
   const { messages, historyId } = await google.listMessageRefsFromHistory(startHistoryId);
+  if (options.quietWhenEmpty && messages.length === 0) {
+    if (historyId) await advanceSyncCursor(source.id, historyId);
+    return { processed: 0, newTickets: 0, skipped: 0, errors: [], deferred: 0 };
+  }
+
+  // A workspace mailbox feeds several desks, so a reply stored for one may still be new to another.
+  const skipOutgoing = !!options.skipStoredOutgoing && !!source.channelId;
   const existing = await externalMessageRepo.findByExternalIds(
     source.id,
     messages.map(m => m.id),
   );
   const pending = messages.filter(
-    m => !existing.some(e => e.externalId === m.id && e.direction === MessageDirection.INCOMING),
+    m =>
+      !existing.some(
+        e => e.externalId === m.id && (skipOutgoing || e.direction === MessageDirection.INCOMING),
+      ),
   );
 
   const grouped = new Map<string, string[]>();
@@ -297,10 +309,15 @@ export async function catchUpFromCursor(
   let processed = 0;
   let newTickets = 0;
   let skipped = 0;
+  let deferred = 0;
   const errors: string[] = [];
 
   const ingestThread = async (messageIds: string[]): Promise<void> => {
-    for (const messageId of messageIds) {
+    for (const [index, messageId] of messageIds.entries()) {
+      if (options.shouldContinue && !options.shouldContinue()) {
+        deferred += messageIds.length - index;
+        return;
+      }
       try {
         const messageData = await google.getMessageById(messageId);
         if (!messageData) {
@@ -310,6 +327,11 @@ export async function catchUpFromCursor(
         if ((messageData.labelIds ?? []).includes('DRAFT')) {
           skipped += 1;
           continue;
+        }
+        // The rest of the thread waits too, so a reply is never ingested before what it answers.
+        if (options.sentSettleMs && isUnsettledSent(messageData, options.sentSettleMs, Date.now())) {
+          deferred += messageIds.length - index;
+          return;
         }
 
         const parsedEmail = google.parseEmailData(messageData);
@@ -362,13 +384,18 @@ export async function catchUpFromCursor(
         heldAt: source.lastSyncCursor,
         wouldHaveAdvancedTo: historyId,
       });
+    } else if (deferred > 0) {
+      logger.info(`${TAG} [CURSOR_HELD] ${deferred} message(s) left for a later run`, {
+        sourceName: source.name,
+        heldAt: source.lastSyncCursor,
+      });
     } else {
       await advanceSyncCursor(source.id, historyId);
     }
   }
 
   logger.info(
-    `${TAG} [CATCHUP] ${source.name}: processed=${processed} newTickets=${newTickets} skipped=${skipped} errors=${errors.length}`,
+    `${TAG} [CATCHUP] ${source.name}: processed=${processed} newTickets=${newTickets} skipped=${skipped} deferred=${deferred} errors=${errors.length}`,
   );
-  return { processed, newTickets, skipped, errors };
+  return { processed, newTickets, skipped, errors, deferred };
 }
