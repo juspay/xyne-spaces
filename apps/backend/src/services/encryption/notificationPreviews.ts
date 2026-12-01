@@ -21,8 +21,8 @@ export type NotificationPreviewSource = {
 };
 
 /** Previews and keyword matching go through the encryption service. */
-export function notificationPreviewEncryptionEnabled(): boolean {
-  return config.enc.notificationPreviewEncryptionEnabled;
+export function notificationEncryptionEnabled(): boolean {
+  return config.enc.notificationEncryptionEnabled;
 }
 
 /** Shown when the device cannot open its encrypted preview. */
@@ -44,7 +44,7 @@ export async function encryptNotificationPreviews(
   userIds: readonly string[],
 ): Promise<Map<string, Record<string, string>>> {
   const byUser = new Map<string, Record<string, string>>();
-  if (!source || !notificationPreviewEncryptionEnabled() || userIds.length === 0) return byUser;
+  if (!source || !notificationEncryptionEnabled() || userIds.length === 0) return byUser;
   for (const userId of userIds) byUser.set(userId, {});
   try {
     const sessions = await activeSessionsOf(userIds);
@@ -101,7 +101,7 @@ export async function matchNotificationKeywords(
   keywordsByUser: ReadonlyMap<string, readonly string[]>,
 ): Promise<Map<string, string[]>> {
   if (keywordsByUser.size === 0) return new Map();
-  if (notificationPreviewEncryptionEnabled()) {
+  if (notificationEncryptionEnabled()) {
     try {
       const matches = await getEncryptionProvider().matchKeywords({
         entityId: workspaceId,

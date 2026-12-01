@@ -10,7 +10,7 @@ import { resolveSdlcNavTarget } from '@/sdlc/sdlcNavTarget';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import * as notificationFilterService from './notificationFilterService';
 import type { PrefetchedFilterData } from './notificationFilterService';
-import { ENCRYPTED_PREVIEW_PLACEHOLDER, encryptNotificationPreviews, notificationBody, notificationPreviewEncryptionEnabled, type NotificationPreviewSource } from './encryption/notificationPreviews';
+import { ENCRYPTED_PREVIEW_PLACEHOLDER, encryptNotificationPreviews, notificationBody, notificationEncryptionEnabled, type NotificationPreviewSource } from './encryption/notificationPreviews';
 import { buildInitialMessageMd,
   isDeskChannelType,
   type InitialMessageSummary,
@@ -51,7 +51,7 @@ function buildTicketActionUrl(
  */
 async function fetchConversationForNotification(conversationId: string) {
   // It carries the first message and attachment names in plaintext; skipped once previews are encrypted.
-  if (notificationPreviewEncryptionEnabled()) return undefined;
+  if (notificationEncryptionEnabled()) return undefined;
   try {
     const conversation = await prisma.conversation.findUnique({
       where: { conversationId },
@@ -2947,7 +2947,7 @@ class NotificationService {
           realTimeNotificationService.queueMobilePush(senderId, session, {
             type: data.type,
             title: data.title,
-            message: notificationPreviewEncryptionEnabled() ? ENCRYPTED_PREVIEW_PLACEHOLDER : data.message,
+            message: notificationEncryptionEnabled() ? ENCRYPTED_PREVIEW_PLACEHOLDER : data.message,
             actionUrl: data.actionUrl,
             relatedEntityType: data.relatedEntityType,
             relatedEntityId: data.relatedEntityId,
