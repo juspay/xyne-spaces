@@ -43,9 +43,7 @@ router.post('/recordings/:callId/send-email', recordingEmailController.sendRecor
 router.post('/recordings/:callId/sharing', recordingSharingController.manage);
 router.get('/recordings/:callId', callController.getRecordingDetail);
 router.post('/recordings/:callId/participants', callController.manageRecordingParticipants);
-router.patch('/recordings/:callId', callController.updateRecordingTitle);
 router.post('/recordings/:callId/update', callController.updateRecordingTitle);
-router.delete('/recordings/:callId', callController.deleteRecording);
 router.post('/recordings/:callId/delete', callController.deleteRecording);
 // Disabled (LLM)
 // router.get('/summary-templates', summaryTemplateController.list);
@@ -105,9 +103,7 @@ router.get('/:callId/download-recording', callController.downloadRecording);
 // In-call recordings (call_recordings table) — list, per-recording download, rename, delete
 router.get('/:callId/recordings', callController.listCallRecordings);
 router.get('/:callId/recordings/:recordingId/download', callController.downloadCallRecording);
-router.patch('/:callId/recordings/:recordingId', callController.renameCallRecording);
 router.post('/:callId/recordings/:recordingId/update', callController.renameCallRecording);
-router.delete('/:callId/recordings/:recordingId', callController.deleteCallRecording);
 router.post('/:callId/recordings/:recordingId/delete', callController.deleteCallRecording);
 
 // Save in-call whiteboard PNG page - creates the MessageAttachment row at call end or page delete
