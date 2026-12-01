@@ -90,6 +90,13 @@ export const channels = route('/channels', {
     body: z.object({ channelIds: z.array(z.string()).max(10000, 'channelIds exceeds the maximum of 10000') }),
     response: z.object({ success: z.literal(true), data: z.object({ counts: z.record(z.string(), z.number()) }) }),
   },
+  /** Marks these channels read for the caller (never anyone else: the user comes from the login). */
+  markRead: {
+    method: 'POST',
+    path: '/mark-read',
+    body: z.object({ channelIds: z.array(z.string()).max(1000, 'channelIds exceeds the maximum of 1000') }),
+    response: z.object({ success: z.literal(true), data: z.object({ channelsUpdated: z.number(), activitiesRead: z.number() }) }),
+  },
   /** Channels the caller can publish docs to (default and document scope; no DMs). */
   publishTargets: {
     method: 'GET',

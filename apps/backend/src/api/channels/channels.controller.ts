@@ -11,6 +11,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_PLATFORMS, isMetaMessagingPlatform, isSocialMediaPlatform } from '@/integrations/social-media/constants';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { getPreShareStatus, ShareAgentConversationError, type ShareErrorCode } from '@/services/shareAgentConversationService';
+import { unreadService } from '@/services/unreadService';
 import { vespaService } from '@/services/vespaSearch';
 import { logger } from '@/utils/logger';
 
@@ -33,7 +34,7 @@ const internal = (error: unknown, logMessage: string, body: { error: string } & 
 /** The envelope some of these answer with: `{ success: false, error }`. */
 const failed = (error: string) => ({ success: false, error });
 
-// ─── check-duplicate, member-counts, publish-targets ────────────────────────
+// ─── check-duplicate, member-counts, mark-read, publish-targets ─────────────
 
 /** POST /channels/check-duplicate: is this channel name taken in the caller's workspace. */
 export const checkDuplicate = controller(api.channels.checkDuplicate, async (input) => {
@@ -63,6 +64,27 @@ export const memberCounts = controller(api.channels.memberCounts, async (input) 
     return { success: true as const, data: { counts } };
   } catch (error) {
     throw internal(error, 'Error in getChannelMemberCounts:', failed('Internal server error'));
+  }
+});
+
+/**
+ * POST /channels/mark-read: marks a set of channels viewed for the caller.
+ *
+ * Deliberately HTTP rather than a Zero mutator: Zero replays a mutator optimistically on
+ * the browser's main thread, which froze the UI for ~640ms when a section held 60
+ * channels. Over HTTP the client has no work to do, and Zero replication clears the
+ * sidebar when the rows land.
+ */
+export const markChannelsAsRead = controller(api.channels.markRead, async (input) => {
+  try {
+    const userId = input.user?.id;
+    if (!userId) throw new ContractError(401, failed('Unauthorized'));
+    const { channelIds } = input.body;
+    if (channelIds.length === 0) return { success: true as const, data: { channelsUpdated: 0, activitiesRead: 0 } };
+    const data = await unreadService.markChannelsAsViewed(channelIds, userId);
+    return { success: true as const, data };
+  } catch (error) {
+    throw internal(error, 'Error in markChannelsAsRead:', failed('Internal server error'));
   }
 });
 

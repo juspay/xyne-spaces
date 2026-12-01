@@ -33,7 +33,7 @@ export { googleCallback, init, microsoftCallback } from '@/api/calendar/oauth/oa
 export { calendarProvider, meetTranscripts, setMeetTranscripts, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
 export { disconnect, watchGoogle, watchMicrosoft, watchStatus } from '@/api/calendar/watch/watch.controller';
 
-export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
+export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, markChannelsAsRead, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
 export { autoAssignUnassigned } from '@/api/channels/desk/desk.controller';
 export { deskMetrics } from '@/api/channels/metrics/metrics.controller';
 export { getChannelTagsConfig, updateChannelTagsConfig } from '@/api/channels/tags-config/tags-config.controller';
