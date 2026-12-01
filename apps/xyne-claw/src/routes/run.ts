@@ -172,7 +172,7 @@ import {
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
 } from "xyne-claw-shared";
-import { SERVER, PATHS, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
+import { SERVER, PATHS, LITELLM, AGENT, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation } from "../chain-judge.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool } from "../memory-search.js";
@@ -2157,7 +2157,7 @@ export async function processTask(
     // sandbox subagent's palette via bonusToolsBySubagent below.
     // Answer from Context mounts no tools, so it never waits on Context7: a pod whose last load
     // failed retries it on the next run, and a load that times out holds that run for a minute.
-    const context7Group = answerFromContext ? null : await loadContext7Tools();
+    const context7Group = answerFromContext || !AGENT.context7Enabled ? null : await loadContext7Tools();
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
