@@ -103,7 +103,7 @@ import { gcsService } from "../services/storageService.js";
 import { spacesDbAvailable, getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
-import { requireResultToken } from "../middleware/require-auth.js";
+import { requireResultToken, warnOnResultToken } from "../middleware/require-auth.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -6479,7 +6479,13 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, async (req: Request, res: Response) => {
+// The session token is checked but NOT enforced here yet: see warnOnResultToken.
+// Progress is fire-and-forget on the runtime side, so a 401 cannot fail a run —
+// but it would silently drop a subagent's progress if nested runs post under
+// their own session id while carrying the parent's token, which nothing in the
+// runtime currently rules out. Promote to requireResultToken once the warn log
+// shows no mismatches.
+router.post("/progress", requireRuntime, warnOnResultToken((req) => (req.body as { sessionId?: string })?.sessionId), async (req: Request, res: Response) => {
   const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId, conversationId, agentSlug } = req.body as {
     sessionId?: string;
     toolLabel?: string;
@@ -6523,6 +6529,12 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
   }
 
   if (!sessionId) return;
+
+  // Every ctx below decides where a live event is published and who a sandbox
+  // artifact is attributed to, so an unstamped conv-index hit has to be proved
+  // against the run row rather than trusted — same verifier /result uses.
+  const verifyProgressFallback = (hit: SessionContext): Promise<boolean> =>
+    fallbackContextOwnsSession(hit, sessionId);
 
   // An answer nobody tagged the agent for stays a draft until the Spaces backend posts
   // it, if at all. Its tool calls are kept for the trace; nothing else it does on the way
@@ -6613,7 +6625,7 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
 
   if (body["kind"] === "interim" && typeof body["text"] === "string") {
     const interimText = body["text"];
-    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug).catch(() => null);
+    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug, null, verifyProgressFallback).catch(() => null);
     if (ctx?.channelDelivery) {
       await sendInterimMessage(sessionId, ctx.channelDelivery, interimText).catch((err) => {
         clog.warn(`[webhook/progress] interim message failed for ${sessionId}: ${errMsg(err)}`);
@@ -6635,7 +6647,7 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
     // appendToolInvocation above). Resolve ctx — getSession is a Redis read —
     // only when the feature is on. Best-effort; never blocks the ack.
     if (CONFIG.liveToolCallsEnabled) {
-      resolveSessionContext(sessionId, conversationId, agentSlug)
+      resolveSessionContext(sessionId, conversationId, agentSlug, null, verifyProgressFallback)
         .then((ctx) => {
           if (ctx && ctx.responseMode === "conversation" && ctx.conversationId) {
             publishLiveEvent(ctx.conversationId, {
@@ -6665,7 +6677,7 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
     // (sandbox started before the session was registered, Redis blip), a
     // run-recovery re-delivery would be dropped by the dedup and the preview
     // lost with no trace (XYNE-66341).
-    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug).catch((err) => {
+    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug, null, verifyProgressFallback).catch((err) => {
       clog.warn(`[webhook/progress] sandbox preview: session context lookup threw for ${sessionId}: ${errMsg(err)}`);
       return null;
     });
@@ -6751,7 +6763,7 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
   // Record progress for the Agent Control Center (fire-and-forget)
   agentRunRepository.updateProgress(sessionId, toolLabel).catch(() => {});
 
-  const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug).catch(() => null);
+  const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug, null, verifyProgressFallback).catch(() => null);
   if (!ctx) return;
   // Only publish progress for conversation mode (DM / app-mention) — approval mode has no live surface.
   if (ctx.responseMode !== "conversation") return;
