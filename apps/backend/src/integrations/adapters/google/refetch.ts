@@ -385,6 +385,12 @@ export async function catchUpFromCursor(
     const batch = threadGroups.slice(i, i + batchSize);
     await Promise.all(batch.map(([, ids]) => ingestThread(ids)));
 
+    const remaining = threadGroups.slice(i + batchSize);
+    if (remaining.length > 0 && options.shouldContinue && !options.shouldContinue()) {
+      deferred += remaining.reduce((count, [, ids]) => count + ids.length, 0);
+      break;
+    }
+
     if (batchDelayMs > 0 && i + batchSize < threadGroups.length) {
       await new Promise(resolve => setTimeout(resolve, batchDelayMs));
     }
