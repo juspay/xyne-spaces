@@ -48,7 +48,7 @@ jobs:
     steps:
       # git subtree needs the commit graph, not the file contents: full history,
       # blobs fetched on demand.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           ref: ${{ env.SUBTREE_BRANCH }}
           fetch-depth: 0
@@ -154,7 +154,7 @@ jobs:
       # has neither gh nor jq.
       - name: Open or update the PR into main
         if: steps.prep.outputs.open_pr == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v7.1.0
         env:
           PR_TITLE: ${{ steps.prep.outputs.title }}
           PR_BODY: ${{ steps.prep.outputs.body }}

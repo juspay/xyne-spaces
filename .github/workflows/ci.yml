@@ -30,11 +30,11 @@ jobs:
     env:
       NODE_OPTIONS: "--max-old-space-size=8192"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 2
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4.3.0
 
       # Early exit: skip every step below when nothing this job builds changed
       # (pull requests, and mobile-only merge queue entries; push always runs).
@@ -46,7 +46,7 @@ jobs:
           package: xyne-spaces-backend
           extra-paths: apps/backend/eslint-rules scripts/validate-zero-column-parity.mjs
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5.0.0
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI != 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -61,7 +61,7 @@ jobs:
       - name: Authenticate to GCP (npm mirror)
         id: gcp-auth
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v2.1.13
         with:
           credentials_json: ${{ secrets.NPM_MIRROR_SA_KEY }}
           token_format: access_token
@@ -118,11 +118,11 @@ jobs:
     env:
       NODE_OPTIONS: "--max-old-space-size=8192"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 2
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4.3.0
 
       # Early exit: skip every step below when nothing this job builds changed
       # (pull requests, and mobile-only merge queue entries; push always runs).
@@ -133,7 +133,7 @@ jobs:
         with:
           package: xyne-spaces-dashboard
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5.0.0
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI != 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -144,7 +144,7 @@ jobs:
       - name: Authenticate to GCP (npm mirror)
         id: gcp-auth
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v2.1.13
         with:
           credentials_json: ${{ secrets.NPM_MIRROR_SA_KEY }}
           token_format: access_token
@@ -184,7 +184,7 @@ jobs:
 
       - name: Restore tsc incremental state
         if: steps.affected.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v4.3.0
         with:
           path: apps/dashboard/node_modules/.tmp/tsconfig.app.tsbuildinfo
           key: dashboard-tsbuildinfo-${{ runner.os }}-${{ github.sha }}
@@ -210,11 +210,11 @@ jobs:
       # Gauge workers; forwarded into the automation container by the runner.
       PARALLEL: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 2
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4.3.0
 
       # Skips the suite only when a PR or merge queue entry touches nothing but
       # mobile and standalone claw code (neither is in the test stack); any other
@@ -236,7 +236,7 @@ jobs:
             helm-charts/charts/xyne-claw-auth/
             helm-charts/charts/xyne-claw-auth-frontend/
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5.0.0
         if: steps.affected.outputs.run == 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -325,11 +325,11 @@ jobs:
     name: xyne-claw typecheck
     runs-on: ${{ vars.USE_SELF_HOSTED_CI == 'true' && 'ci-cluster-github-runners-mini' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 2
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4.3.0
 
       # Early exit: skip every step below when nothing this job builds changed
       # (pull requests, and mobile-only merge queue entries; push always runs).
@@ -340,7 +340,7 @@ jobs:
         with:
           package: xyne-claw
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5.0.0
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI != 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -349,7 +349,7 @@ jobs:
       - name: Authenticate to GCP (npm mirror)
         id: gcp-auth
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v2.1.13
         with:
           credentials_json: ${{ secrets.NPM_MIRROR_SA_KEY }}
           token_format: access_token
@@ -382,11 +382,11 @@ jobs:
     name: Mobile checks
     runs-on: ${{ vars.USE_SELF_HOSTED_CI == 'true' && 'ci-cluster-github-runners-mini' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 2
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@v4.3.0
 
       # apps/mobile is outside the root workspace, so it is matched by path.
       - name: Check if affected
@@ -396,7 +396,7 @@ jobs:
           package: "@xyne/shared"
           extra-paths: apps/mobile
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5.0.0
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI != 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -408,7 +408,7 @@ jobs:
       - name: Authenticate to GCP (npm mirror)
         id: gcp-auth
         if: steps.affected.outputs.run == 'true' && vars.USE_SELF_HOSTED_CI == 'true'
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        uses: google-github-actions/auth@v2.1.13
         with:
           credentials_json: ${{ secrets.NPM_MIRROR_SA_KEY }}
           token_format: access_token
@@ -462,7 +462,7 @@ jobs:
     env:
       GITLEAKS_VERSION: "8.30.1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
 
       - name: Install gitleaks
         run: |
@@ -508,7 +508,7 @@ jobs:
       # secrets handled by gitleaks; scan deps (vuln) + IaC (misconfig) only.
       TRIVY_SCANNERS: "vuln,misconfig"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
 
       - name: Install Trivy
         run: |
@@ -527,7 +527,7 @@ jobs:
       # Vulnerability DB (~few hundred MB) changes ~every 6h; cache it per day so
       # reruns don't re-download. A cache miss just downloads fresh — never fatal.
       - name: Cache Trivy DB
-        uses: actions/cache@v4
+        uses: actions/cache@v4.3.0
         with:
           path: ~/.cache/trivy
           key: trivy-db-${{ github.run_id }}
@@ -548,7 +548,7 @@ jobs:
 
       - name: Upload Trivy report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: trivy-fs-report
           path: security-reports/trivy-fs.json
