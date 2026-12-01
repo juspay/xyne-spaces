@@ -80,10 +80,12 @@ ingesting. To go back to push or pull, set the mode back, set
 `ENABLE_GMAIL_POLL_WORKER=false` and trigger `POST /api/admin/gmail-watch-renewal`, because
 poll mode doesn't renew watches.
 
-- **One sync per mailbox**: each mailbox has one job, and a Redis lock keeps polls and
-  reconnect catch-ups apart across pods. Without Redis nothing is polled.
+- **One sync per mailbox**: each mailbox has one job, and a Redis lock keeps polls,
+  reconnect catch-ups and manual fetches apart across pods. Polling of a mailbox pauses while
+  a manual fetch of it runs. Without Redis nothing is polled.
 - **Desk replies**: a message sent less than 60 seconds ago waits for a later poll, with the
   rest of its thread, so the desk stores its own reply first. The cursor is held until then.
+  A manual fetch leaves such a message to the poller.
 - **Failures**: a failed poll, or one where a message couldn't be ingested, holds the cursor
   and backs off from 1 to 5 minutes for that mailbox. Mail already stored isn't ingested again.
 - **Dead credentials**: the source is disconnected and the desk's managers are notified, as

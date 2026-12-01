@@ -39,7 +39,12 @@ const BACKOFF_MAX_MS = 5 * 60_000;
 // One-off DL member backfills of a person's own mailbox; never synced continuously.
 const TEMPORARY_SOURCE = /^google-dl-sync/;
 
-export function isPollableSource(source: Pick<ExternalSource, 'name' | 'credentials' | 'workspaceId'>): boolean {
+export const GMAIL_SOURCE_TYPES = ['google', 'google-channel-email'];
+
+export function isPollableSource(
+  source: Pick<ExternalSource, 'name' | 'sourceType' | 'credentials' | 'workspaceId'>,
+): boolean {
+  if (!GMAIL_SOURCE_TYPES.includes(source.sourceType)) return false;
   return !TEMPORARY_SOURCE.test(source.name) && !!source.credentials && !!source.workspaceId;
 }
 

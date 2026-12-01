@@ -20,7 +20,13 @@ import { advanceSyncCursor } from '@/services/syncCursorRecovery';
 import { parseDlAliases } from '@/services/dlResolver';
 import { ExternalSourceAdapter } from '../../core/types';
 import { MessageDirection } from '@xyne/shared';
-import { isUnsettledSent, type CatchUpOptions, type CatchUpResult } from './mailboxPoll';
+import {
+  isPollableSource,
+  isUnsettledSent,
+  SENT_SETTLE_MS,
+  type CatchUpOptions,
+  type CatchUpResult,
+} from './mailboxPoll';
 
 const TAG = '[GoogleRefetch]';
 const transformer = new GoogleTransformer();
@@ -52,6 +58,8 @@ export class GoogleRefetch extends BaseRefetch {
       dlAddresses.length > 0
         ? `(${dlAddresses.map(a => `to:${a} OR cc:${a} OR from:${a}`).join(' OR ')})`
         : undefined;
+
+    const polled = config.google.pubsubDeliveryMode === 'poll' && isPollableSource(source);
 
     // Step 1: list messages in the window
     const messages = await google.listMessagesByDateRange({
@@ -114,17 +122,22 @@ export class GoogleRefetch extends BaseRefetch {
       messageIds: string[],
     ): Promise<void> => {
       try {
-        let skippedDrafts = 0;
+        let skippedMessages = 0;
         const fetched = await Promise.all(
           messageIds.map(async id => {
             const messageData = await google.getMessageById(id);
             if (!messageData) return null;
             if ((messageData.labelIds ?? []).includes('DRAFT')) {
-              skippedDrafts += 1;
+              skippedMessages += 1;
               logger.info(`${TAG} skipping Gmail draft message ${id}`, {
                 threadId,
                 labelIds: messageData.labelIds,
               });
+              return null;
+            }
+            // The poller ingests it once the desk has had time to store its own reply.
+            if (polled && isUnsettledSent(messageData, SENT_SETTLE_MS, Date.now())) {
+              skippedMessages += 1;
               return null;
             }
             logger.info(`${TAG} fetched new email for channel ${ingestChannelId}`, { messageId: id, threadId });
@@ -149,7 +162,7 @@ export class GoogleRefetch extends BaseRefetch {
             };
           }),
         );
-        skipped += skippedDrafts;
+        skipped += skippedMessages;
 
         const validParsed = fetched.filter(
           (d): d is NonNullable<typeof d> =>

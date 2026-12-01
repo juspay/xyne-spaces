@@ -13,6 +13,7 @@ import { config } from '@/config/env';
 import '@/integrations';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import {
+  GMAIL_SOURCE_TYPES,
   isFailedPoll,
   isPollableSource,
   pollBackoffMs,
@@ -20,7 +21,6 @@ import {
   POLL_CATCH_UP_OPTIONS,
   type PollDeps,
 } from '@/integrations/adapters/google/mailboxPoll';
-import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { catchUpEmailSource } from '@/bypassAcl/emailFetchServices';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { GmailWatchProvider } from '@/pubsub/providers/GmailWatchProvider';
@@ -78,7 +78,7 @@ class GmailPollWorker {
   private async enqueueMailboxes(queue: Bull.Queue): Promise<void> {
     if (this.stopping) return;
     const sources = await repo.findAll({
-      sourceType: { in: [ExternalSourcePlatform.GOOGLE, 'google-channel-email'] },
+      sourceType: { in: GMAIL_SOURCE_TYPES },
       isActive: true,
     });
     for (const source of sources) {
