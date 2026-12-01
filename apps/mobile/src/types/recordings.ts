@@ -3,6 +3,8 @@
 // Mirrors the dashboard's RecordingService types, adapted for React Native.
 // ---------------------------------------------------------------------------
 
+import type { CallEncryptionCredentials } from '@xyne/shared';
+
 export interface RecordingSession {
   id: string;
   externalId: string;
@@ -10,6 +12,8 @@ export interface RecordingSession {
   serverUrl: string;
   channelId: string;
   startTime: number;
+  /** The call key, when the backend made this recording end-to-end encrypted. */
+  encryption: CallEncryptionCredentials | null;
 }
 
 export type RecordingType = 'AUDIO_ONLY' | 'AUDIO_SCREEN' | 'AUDIO_VIDEO';
@@ -67,6 +71,7 @@ export interface InitiateCallResponse {
   livekitUrl: string;
   externalId: string;
   channelId: string;
+  encryption?: CallEncryptionCredentials;
 }
 
 export interface RecordingsResponse {

@@ -54,10 +54,13 @@ class BitbucketWebhookMiddleware {
           .update(req.body)
           .digest('hex');
 
-      if (!crypto.timingSafeEqual(
-        Buffer.from(signature),
-        Buffer.from(expectedSignature)
-      )) {
+      const signatureBuf = Buffer.from(signature, 'utf8');
+      const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+      // timingSafeEqual throws on unequal lengths, so check byte length first.
+      if (
+        signatureBuf.length !== expectedBuf.length ||
+        !crypto.timingSafeEqual(signatureBuf, expectedBuf)
+      ) {
         logger.warn('Invalid Bitbucket webhook signature');
         res.status(401).json({
           error: 'Unauthorized',

@@ -13,6 +13,11 @@ import { AudioSession } from '@livekit/react-native';
 import { AppState, Platform } from 'react-native';
 import { ensureLiveKitGlobals } from '@/src/services/LiveKitBootstrap';
 import { recordingService } from '@/src/services/recordingService';
+import {
+  applyRoomEncryption,
+  attachRoomEncryption,
+  createRoomEncryptionOptions,
+} from '@/src/utils/callEncryption';
 import { voipForegroundServiceModule } from '@/src/services/VoIPForegroundServiceModule';
 import { callRuntimeNativeService } from '@/src/services/CallRuntimeNativeService';
 import { recordingWidgetModule } from '@/src/services/RecordingWidgetModule';
@@ -257,7 +262,14 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
             }
           }
 
-          const room = new Room();
+          // An end-to-end encrypted recording joins with the call key, which must be in the
+          // key provider before the first frame goes out.
+          const encryption = session.encryption ? createRoomEncryptionOptions() : null;
+          const room = new Room(encryption ? { encryption } : {});
+          if (encryption && session.encryption) {
+            attachRoomEncryption(room, encryption);
+            await applyRoomEncryption(room, session.encryption);
+          }
           await room.connect(session.serverUrl, session.token, { autoSubscribe: true });
           await room.localParticipant.setMicrophoneEnabled(true);
 

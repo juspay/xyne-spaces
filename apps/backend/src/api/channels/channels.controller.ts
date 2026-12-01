@@ -193,7 +193,7 @@ export const connectedEmail = controller(api.channels.connectedEmail, async (inp
       outboundConfigured = Boolean(installedApp?.webhookUrl?.trim() && installedApp.app?.signingSecret);
     } else if (source?.sourceType === ExternalSourcePlatform.SLACK_DESK) {
       connectedLabel = extractSlackChannelId(source.name);
-    } else if (sourceType && isSocialMediaPlatform(sourceType) && !isMetaMessagingPlatform(sourceType)) {
+    } else if (sourceType && isSocialMediaPlatform(sourceType) && !isMetaMessagingPlatform(sourceType) && sourceType !== ExternalSourcePlatform.X) {
       const reviewSources = await db.externalSource.findMany({
         where: { channelId, workspaceId, sourceType: { in: [...SOCIAL_MEDIA_PLATFORMS] } },
         select: { id: true, displayName: true, externalIdentifier: true, isActive: true },
@@ -209,7 +209,8 @@ export const connectedEmail = controller(api.channels.connectedEmail, async (inp
         isActive: s.isActive,
       }));
       connectedLabel = active.map((s) => s.displayName).join(', ') || 'No active apps';
-    } else if (source && isMetaMessagingPlatform(source.sourceType)) {
+    } else if (source && (isMetaMessagingPlatform(source.sourceType) || source.sourceType === ExternalSourcePlatform.X)) {
+      // Multi-account social desks (Instagram, Facebook, X): one source per connected account.
       const igSources = await db.externalSource.findMany({
         where: { channelId, workspaceId, sourceType: source.sourceType },
         select: { id: true, displayName: true, externalIdentifier: true, isActive: true },
@@ -224,7 +225,8 @@ export const connectedEmail = controller(api.channels.connectedEmail, async (inp
         packageName: s.externalIdentifier,
         isActive: s.isActive,
       }));
-      const handlePrefix = source.sourceType === ExternalSourcePlatform.INSTAGRAM ? '@' : '';
+      const handlePrefix =
+        source.sourceType === ExternalSourcePlatform.INSTAGRAM || source.sourceType === ExternalSourcePlatform.X ? '@' : '';
       connectedLabel = active.map((s) => (s.displayName ? `${handlePrefix}${s.displayName}` : s.externalIdentifier)).join(', ') || null;
     }
 

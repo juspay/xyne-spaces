@@ -560,7 +560,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       className={
         compact
           ? 'flex items-center gap-0.5'
-          : 'absolute -top-7 right-4 z-50 p-1 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 rounded-lg border border-transparent'
+          : 'absolute -top-4 right-4 z-50 p-1 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 rounded-lg border border-transparent'
       }
     >
       {!compact && (
