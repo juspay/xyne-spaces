@@ -155,6 +155,9 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
+          # Checkout does not persist credentials; push with the same token it
+          # used. The token stays out of .git/config and is masked in logs.
+          PUSH_TOKEN: ${{ secrets.CHART_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           git add helm-charts
           git add -f helm-charts/charts/*/charts helm-charts/charts/*/Chart.lock
@@ -164,7 +167,7 @@ jobs:
             git commit -m "chore(charts): sync charts to ${VERSION} [skip ci]"
           fi
           git tag "${TAG}"
-          git push origin "HEAD:${DEPLOYMENTS_BRANCH}" "${TAG}"
+          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${DEPLOYMENTS_BRANCH}" "${TAG}"
 
       - name: Push charts to GHCR (OCI)
         env:

@@ -45,11 +45,14 @@ jobs:
       - name: Create and push branch from latest main
         env:
           BRANCH_NAME: ${{ steps.name.outputs.branch_name }}
+          # Checkout does not persist credentials, so authenticate the push
+          # explicitly. The token stays out of .git/config and is masked in logs.
+          PUSH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           MAIN_SHA="$(git rev-parse HEAD)"
           echo "Cutting ${BRANCH_NAME} from main @ ${MAIN_SHA}"
-          git push origin "${MAIN_SHA}:refs/heads/${BRANCH_NAME}"
+          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${MAIN_SHA}:refs/heads/${BRANCH_NAME}"
           echo "Pushed ${BRANCH_NAME} @ ${MAIN_SHA}"
 
       - name: Summary
