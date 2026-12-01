@@ -185,6 +185,7 @@ import {
   SOCIAL_MEDIA_SOURCE_TYPE,
   TicketPriority,
   parseFieldOptionValues,
+  readFormEntityValue,
 } from '@xyne/shared';
 import type { Ticket, FormFields, EmailChannelPreference } from '@xyne/shared';
 import { useShortcut, invokeShortcut } from '../../shortcuts';
@@ -205,7 +206,6 @@ import { PriorityPicker } from '../../components/Tickets/TicketListView/Priority
 import { EmailComposer } from '../../components/xyne-desk/EmailComposer/EmailComposer';
 import { ReplyPill } from '../../components/xyne-desk/EmailComposer/ReplyPill';
 import { ComposeEmailModal } from '../../components/xyne-desk/EmailComposer/ComposeEmailModal';
-import { getOzonetelConfig } from '../../services/clients/telephonyApi';
 import { AnimatePresence, motion } from 'framer-motion';
 import { parseFromField, stripHtml } from '../../components/xyne-desk/EmailComposer/helpers';
 import { EmailBodyRenderer } from '../../components/xyne-desk/EmailBody/EmailBodyRenderer';
@@ -220,6 +220,8 @@ import {
   connectGooglePlayDesk,
   startInstagramOAuth,
   startFacebookOAuth,
+  startXOAuth,
+  type XAppKeys,
 } from '../../services/clients/socialMediaDeskApi';
 import { InstagramCustomerHistory } from '../../components/xyne-desk/InstagramCustomerHistory/InstagramCustomerHistory';
 import { EmailThreadHeader } from '../../components/xyne-desk/EmailBody/EmailThreadHeader';
@@ -268,6 +270,8 @@ import {
   clearChannelConnectedEmailCache,
   fetchConnectedEmail,
 } from '../../hooks/useChannelConnectedEmail';
+import { xErrorMessage, xRedirectErrorMessage } from '../../utils/xErrors';
+import { openOAuthUrl } from '../../utils/oauthRedirect';
 import AddChannelForm, {
   isOAuthSocialProvider,
   type SocialProvider,
@@ -303,13 +307,13 @@ import { summarizeEmailThread } from '../../services/summarizeService';
 import { CallParticipantsSelectionModal } from '../../components/Call/CallParticipantsSelectionModal';
 import { ScheduleCallModal } from '../../components/Call/ScheduleCallModal/ScheduleCallModal';
 import { WorkspaceDeskEmailCard } from '../../components/xyne-desk/WorkspaceDeskEmailCard/WorkspaceDeskEmailCard';
-import { WorkspaceOzonetelCard } from '../../components/xyne-desk/WorkspaceOzonetelCard/WorkspaceOzonetelCard';
+import { WorkspaceTelephonyCard } from '../../components/xyne-desk/WorkspaceTelephony/WorkspaceTelephonyCard';
 import { CallButton } from '../../components/xyne-desk/CallButton/CallButton';
 import {
   CloudAgentDock,
   showCloudAgentOpenTicket,
 } from '../../components/xyne-desk/CloudAgentDock/CloudAgentDock';
-import { getOzonetelToolbar, getPhoneFieldNames } from '../../services/clients/telephonyApi';
+import { getSoftphone, TELEPHONY_QUERY_KEYS } from '../../services/clients/telephonyApi';
 import { AddThreadToCanvasDialog } from '../../components/xyne-desk/AddThreadToCanvasDialog';
 import { DeskCanvasesPanel } from '../../components/xyne-desk/DeskCanvasesPanel';
 
@@ -623,7 +627,7 @@ const EmailAttachmentsRow = ({
               className='group relative block rounded-lg overflow-hidden border border-border bg-muted hover:border-foreground/40 transition-colors'
             >
               <EmailImageThumbnail attachmentId={att.id} filename={att.originalFilename} />
-              <div className='absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent px-2 py-1 text-[10px] text-white opacity-0 group-hover:opacity-100 transition-opacity truncate text-left'>
+              <div className='absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 via-black/30 to-transparent px-2 py-1 text-[10px] text-white opacity-0 group-hover:opacity-100 transition-opacity truncate text-left'>
                 {att.originalFilename}
               </div>
             </button>
@@ -1958,6 +1962,28 @@ const SupportScreen = (): ReactElement => {
         },
         { replace: true },
       );
+    } else if (socialMediaOAuth === 'success' && socialMediaProvider === 'x') {
+      toast.success('X account connected successfully');
+      setSearchParams(
+        prev => {
+          const p = new URLSearchParams(prev);
+          p.delete('socialMediaOAuth');
+          p.delete('socialMediaProvider');
+          return p;
+        },
+        { replace: true },
+      );
+    } else if (socialMediaError && socialMediaProvider === 'x') {
+      toast.error(xRedirectErrorMessage(socialMediaError));
+      setSearchParams(
+        prev => {
+          const p = new URLSearchParams(prev);
+          p.delete('socialMediaError');
+          p.delete('socialMediaProvider');
+          return p;
+        },
+        { replace: true },
+      );
     } else if (socialMediaError && socialMediaProvider === 'facebook') {
       // payload formats: "facebook_page_mismatch:Page name", "facebook_page_disconnected:<sentence>"
       const separator = socialMediaError.indexOf(':');
@@ -2269,6 +2295,8 @@ const SupportScreen = (): ReactElement => {
   const isInstagramDesk = selectedChannelIntegration.sourceType === 'instagram';
   // Facebook is webhook-driven too, but its history can be pulled for a chosen time range.
   const isFacebookDesk = selectedChannelIntegration.sourceType === 'facebook';
+  // X is stream-driven; manual fetch polls mentions, DMs and XChat for a time range.
+  const isXDesk = selectedChannelIntegration.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.X;
   const isCallDesk = selectedChannelFull?.type === ChannelType.CALL;
 
   // Artifact apps added to this desk (channel_published_tabs). Every member sees
@@ -2312,7 +2340,7 @@ const SupportScreen = (): ReactElement => {
     refetchChannelId,
     isSocialMediaDesk,
     isCallDesk,
-    isFacebookDesk ? 'Facebook activity' : 'reviews',
+    isFacebookDesk ? 'Facebook activity' : isXDesk ? 'X activity' : 'reviews',
   );
   const canRefetch = !!refetchChannelId;
   const {
@@ -2721,7 +2749,9 @@ const SupportScreen = (): ReactElement => {
       channelType?: 'EMAIL' | 'SLACK' | 'APP' | 'CALL' | 'SOCIAL_MEDIA' | 'CHANNELS' | undefined;
       assigneeUserGroupId?: string;
       deskType?: 'EMAIL' | 'DL' | 'SLACK' | 'APP' | 'CALL' | 'SOCIAL_MEDIA' | 'CHANNELS';
-      callSource?: 'OZONETEL';
+      callConnectionId?: string;
+      callRoutingKeys?: string[];
+      callIsDefault?: boolean;
       dlEmail?: string;
       slackChannelId?: string;
       installedAppId?: string;
@@ -2733,12 +2763,15 @@ const SupportScreen = (): ReactElement => {
         privateKey: string;
         applications: Array<{ bundleId: string }>;
       };
+      xApp?: XAppKeys;
     },
   ) => {
     const {
       connector,
       deskType,
-      callSource,
+      callConnectionId,
+      callRoutingKeys,
+      callIsDefault,
       dlEmail,
       slackChannelId,
       installedAppId,
@@ -2746,6 +2779,7 @@ const SupportScreen = (): ReactElement => {
       applications,
       serviceAccountKey,
       appStore,
+      xApp,
       channelType: _submittedChannelType,
       ...rest
     } = data;
@@ -2827,33 +2861,52 @@ const SupportScreen = (): ReactElement => {
         return;
       }
 
-      if (socialProvider === 'INSTAGRAM' || socialProvider === 'FACEBOOK') {
-        const isFacebook = socialProvider === 'FACEBOOK';
-        void (isFacebook ? startFacebookOAuth : startInstagramOAuth)({
-          channelName: rest.name,
-          projectId: rest.projectId,
-          ...(rest.boardId ? { boardId: rest.boardId } : {}),
-          ...(rest.assigneeUserGroupId && {
-            assigneeUserGroupId: rest.assigneeUserGroupId,
-          }),
-          visibility: rest.visibility === 'public' ? 'PUBLIC' : 'PRIVATE',
-          platform: isElectron ? 'electron' : 'web',
-        })
+      // OAuth providers: start sign-in, then hand the browser to the provider. Starting can take
+      // seconds (X validates the customer's app keys against X first), so the form is blocked
+      // meanwhile.
+      const startOAuthDesk = (
+        start: () => Promise<string>,
+        errorMessage: (error: unknown) => string,
+      ): void => {
+        setIsConnectingReviewDesk(true);
+        void start()
           .then(authUrl => {
             setShowCreateChannelModal(false);
-            if (isElectron && window.electronAPI?.openExternal) {
-              window.electronAPI.openExternal(authUrl);
-            } else {
-              window.location.href = authUrl;
-            }
+            openOAuthUrl(authUrl);
           })
-          .catch(error => {
-            toast.error(
-              error instanceof Error
-                ? error.message
-                : `Failed to start ${isFacebook ? 'Facebook' : 'Instagram'} authorization`,
-            );
-          });
+          .catch(error => toast.error(errorMessage(error)))
+          .finally(() => setIsConnectingReviewDesk(false));
+      };
+      const oauthDeskInput = {
+        channelName: rest.name,
+        projectId: rest.projectId,
+        ...(rest.boardId ? { boardId: rest.boardId } : {}),
+        ...(rest.assigneeUserGroupId && { assigneeUserGroupId: rest.assigneeUserGroupId }),
+        visibility: rest.visibility === 'public' ? ('PUBLIC' as const) : ('PRIVATE' as const),
+        platform: isElectron ? ('electron' as const) : ('web' as const),
+      };
+
+      if (socialProvider === 'X') {
+        if (!xApp) {
+          toast.error('Enter all four X app keys');
+          return;
+        }
+        startOAuthDesk(
+          () => startXOAuth({ ...oauthDeskInput, app: xApp }),
+          error => xErrorMessage(error, 'Failed to start X authorization'),
+        );
+        return;
+      }
+
+      if (socialProvider === 'INSTAGRAM' || socialProvider === 'FACEBOOK') {
+        const isFacebook = socialProvider === 'FACEBOOK';
+        startOAuthDesk(
+          () => (isFacebook ? startFacebookOAuth : startInstagramOAuth)(oauthDeskInput),
+          error =>
+            error instanceof Error
+              ? error.message
+              : `Failed to start ${isFacebook ? 'Facebook' : 'Instagram'} authorization`,
+        );
         return;
       }
     }
@@ -2898,25 +2951,20 @@ const SupportScreen = (): ReactElement => {
     }
 
     if (deskType === 'CALL') {
-      void (async () => {
-        if (callSource === 'OZONETEL') {
-          try {
-            const ozonetel = await getOzonetelConfig();
-            if (!ozonetel.configured) {
-              toast.error('Ozonetel is not configured. Set it up in Desk Integrations first.');
-              return;
-            }
-          } catch {
-            // Ignore preflight issues; channel creation can still continue.
-          }
-        }
-
-        await createChannelMutation.mutateAsync({
-          ...rest,
-          channelType: 'CALL',
-          emailDeskOpts: { deskType: DeskType.CALL },
-        });
-      })();
+      createChannelMutation.mutate({
+        ...rest,
+        channelType: 'CALL',
+        emailDeskOpts: {
+          deskType: DeskType.CALL,
+          ...(callConnectionId
+            ? {
+                callConnectionId,
+                callRoutingKeys: callRoutingKeys ?? [],
+                callIsDefault: callIsDefault === true,
+              }
+            : {}),
+        },
+      });
       return;
     }
 
@@ -3161,11 +3209,16 @@ const SupportScreen = (): ReactElement => {
                     label: 'Facebook',
                     className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
                   }
-                : {
-                    label: 'Social',
-                    className:
-                      'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
-                  }
+                : socialSourceTypes[c.id] === SOCIAL_MEDIA_SOURCE_TYPE.X
+                  ? {
+                      label: 'X',
+                      className: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-500/20 dark:text-zinc-100',
+                    }
+                  : {
+                      label: 'Social',
+                      className:
+                        'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
+                    }
             : c.type === ChannelType.CALL
               ? {
                   label: 'Call',
@@ -3252,7 +3305,7 @@ const SupportScreen = (): ReactElement => {
           <span
             className={cn(
               'text-sm flex-1 truncate min-w-0',
-              shouldShowBold && '!font-semibold text-sidebar-unread-foreground',
+              shouldShowBold && 'font-semibold! text-sidebar-unread-foreground',
             )}
             style={shouldShowBold ? { fontWeight: 700 } : undefined}
           >
@@ -3261,7 +3314,7 @@ const SupportScreen = (): ReactElement => {
           <Badge
             variant='secondary'
             className={cn(
-              'flex-shrink-0 border-transparent px-1.5 py-0 text-[10px] font-medium leading-tight',
+              'shrink-0 border-transparent px-1.5 py-0 text-[10px] font-medium leading-tight',
               deskSource.className,
             )}
           >
@@ -3348,7 +3401,10 @@ const SupportScreen = (): ReactElement => {
               groupResizeBehavior='preserve-pixel-size'
             >
               <div
-                className={cn('h-full w-full flex flex-col outline-none', isMobile && 'bg-sidebar')}
+                className={cn(
+                  'h-full w-full flex flex-col outline-hidden',
+                  isMobile && 'bg-sidebar',
+                )}
               >
                 <div className='w-full h-[52px] shrink-0'>
                   <AppNavigator />
@@ -3413,7 +3469,7 @@ const SupportScreen = (): ReactElement => {
                   )}
                   <div className='py-3 w-full' />
                   {/* Scrollable channel list */}
-                  <div className='flex-1 min-h-0 overflow-y-scroll no-scrollbar pb-[calc(2.5rem+env(safe-area-inset-bottom))] px-0.5 pt-1 outline-none'>
+                  <div className='flex-1 min-h-0 overflow-y-scroll no-scrollbar pb-[calc(2.5rem+env(safe-area-inset-bottom))] px-0.5 pt-1 outline-hidden'>
                     {sortedEmailChannels.length === 0 ? (
                       <div className='flex flex-col items-center justify-center h-32 text-sidebar-foreground text-sm px-4 text-center'>
                         No channels available
@@ -3461,7 +3517,7 @@ const SupportScreen = (): ReactElement => {
         {!ticketId && (
           <Panel id='main'>
             <div className='h-full flex flex-col relative bg-background'>
-              <div className='flex-shrink-0 relative border-b border-border'>
+              <div className='shrink-0 relative border-b border-border'>
                 <div
                   className={cn(
                     'flex flex-col w-full transition-opacity duration-150',
@@ -3679,7 +3735,11 @@ const SupportScreen = (): ReactElement => {
                             leadingAction={
                               isSocialMediaDesk
                                 ? {
-                                    label: isFacebookDesk ? 'Fetch from Facebook' : 'Fetch reviews',
+                                    label: isFacebookDesk
+                                      ? 'Fetch from Facebook'
+                                      : isXDesk
+                                        ? 'Fetch from X'
+                                        : 'Fetch reviews',
                                     // No sourceId => the hook routes to the
                                     // review sync; the dialog supplies the range.
                                     onSelect: () => {
@@ -3717,11 +3777,13 @@ const SupportScreen = (): ReactElement => {
                                 ? 'Fetching latest…'
                                 : isFacebookDesk
                                   ? 'Fetch from Facebook'
-                                  : isSocialMediaDesk
-                                    ? 'Fetch reviews'
-                                    : isCallDesk
-                                      ? 'Fetch missed calls'
-                                      : 'Fetch latest emails'
+                                  : isXDesk
+                                    ? 'Fetch from X'
+                                    : isSocialMediaDesk
+                                      ? 'Fetch reviews'
+                                      : isCallDesk
+                                        ? 'Fetch missed calls'
+                                        : 'Fetch latest emails'
                             }
                             side='bottom'
                           >
@@ -3731,11 +3793,13 @@ const SupportScreen = (): ReactElement => {
                                   ? 'Fetching latest…'
                                   : isFacebookDesk
                                     ? 'Fetch from Facebook'
-                                    : isSocialMediaDesk
-                                      ? 'Fetch reviews'
-                                      : isCallDesk
-                                        ? 'Fetch missed calls'
-                                        : 'Fetch latest emails'
+                                    : isXDesk
+                                      ? 'Fetch from X'
+                                      : isSocialMediaDesk
+                                        ? 'Fetch reviews'
+                                        : isCallDesk
+                                          ? 'Fetch missed calls'
+                                          : 'Fetch latest emails'
                               }
                               onClick={() => {
                                 // Single-source desks skip the picker but still
@@ -3966,7 +4030,7 @@ const SupportScreen = (): ReactElement => {
                                 side='bottom'
                                 align='start'
                                 sideOffset={6}
-                                className='z-[60] min-w-[200px] bg-background border border-border rounded-lg shadow-lg'
+                                className='z-60 min-w-[200px] bg-background border border-border rounded-lg shadow-lg'
                               >
                                 <UserSubmenu
                                   key='assignee-popover-submenu'
@@ -3994,7 +4058,7 @@ const SupportScreen = (): ReactElement => {
                                 side='bottom'
                                 align='start'
                                 sideOffset={6}
-                                className='z-[60]'
+                                className='z-60'
                               >
                                 <PrioritySubmenu
                                   selectedPriorities={filters.priority || []}
@@ -4020,7 +4084,7 @@ const SupportScreen = (): ReactElement => {
                                 side='bottom'
                                 align='start'
                                 sideOffset={6}
-                                className='z-[60]'
+                                className='z-60'
                               >
                                 <StagesSubmenu
                                   selectedStages={filters.stages || []}
@@ -4232,7 +4296,7 @@ const SupportScreen = (): ReactElement => {
                                 onPointerDownCapture={e => {
                                   submenuPointerDownTargetRef.current = e.target;
                                 }}
-                                className='fixed z-[60]'
+                                className='fixed z-60'
                                 style={{
                                   left:
                                     (menuItemRefs.current[activeSubmenu]?.getBoundingClientRect()
@@ -4298,7 +4362,7 @@ const SupportScreen = (): ReactElement => {
                             side='bottom'
                             align='end'
                             sideOffset={6}
-                            className='z-[60] w-56 bg-background border border-border rounded-lg shadow-lg py-1 max-h-[400px] overflow-y-auto'
+                            className='z-60 w-56 bg-background border border-border rounded-lg shadow-lg py-1 max-h-[400px] overflow-y-auto'
                           >
                             {viewMode === 'table' ? (
                               <>
@@ -4499,7 +4563,10 @@ const SupportScreen = (): ReactElement => {
                         {isSelectedChannelJoined &&
                           selectedChannelFull &&
                           selectedChannelFull.type !== ChannelType.APP && (
-                            <CloudAgentDock buttonBehavior='floating' />
+                            <CloudAgentDock
+                              buttonBehavior='floating'
+                              channelId={selectedChannelId}
+                            />
                           )}
                         {isSelectedChannelJoined &&
                           selectedChannelId &&
@@ -4735,7 +4802,7 @@ const SupportScreen = (): ReactElement => {
                     <>
                       {/* Drafts banner — visible when there are saved-but-closed drafts */}
                       {savedDrafts.length > 0 && userID && (
-                        <div className='flex-shrink-0 border-b border-border'>
+                        <div className='shrink-0 border-b border-border'>
                           <div className='px-4 py-2 flex items-center gap-1.5'>
                             <span className='text-xs font-semibold text-muted-foreground uppercase tracking-wide mr-1'>
                               Drafts
@@ -4989,10 +5056,11 @@ const SupportScreen = (): ReactElement => {
               <div>
                 <h3 className='text-base font-semibold text-foreground'>Telephony</h3>
                 <p className='text-sm text-muted-foreground'>
-                  Configure Ozonetel and route campaigns to Call Desks.
+                  Connect call providers. Each call desk picks its connection and campaigns in Desk
+                  Settings → Telephony.
                 </p>
               </div>
-              <WorkspaceOzonetelCard />
+              <WorkspaceTelephonyCard />
             </section>
           </div>
         </div>
@@ -5012,21 +5080,28 @@ const SupportScreen = (): ReactElement => {
                 title: `Fetch from ${fetchTarget.sourceName}`,
                 subtitle: 'Choose how much history to pull from this source.',
               }
-            : isFacebookDesk
+            : isXDesk
               ? {
-                  title: 'Fetch from Facebook',
+                  title: 'Fetch from X',
                   subtitle:
-                    'Pull messages, comments and mentions from the connected Pages for a time range. Anything already on the desk is skipped. Messenger returns at most the 20 latest messages per conversation.',
-                  summaryLabel: 'Will fetch Facebook activity from',
+                    'Pull mentions, replies and DMs (including XChat, when enabled) for a time range. Anything already on the desk is skipped. X counts these reads against your X credits.',
+                  summaryLabel: 'Will fetch X activity from',
                 }
-              : isSocialMediaDesk
+              : isFacebookDesk
                 ? {
-                    title: 'Fetch reviews',
+                    title: 'Fetch from Facebook',
                     subtitle:
-                      'Pull new reviews or backfill a specific time range from the connected apps.',
-                    summaryLabel: 'Will fetch reviews posted',
+                      'Pull messages, comments and mentions from the connected Pages for a time range. Anything already on the desk is skipped. Messenger returns at most the 20 latest messages per conversation.',
+                    summaryLabel: 'Will fetch Facebook activity from',
                   }
-                : {})}
+                : isSocialMediaDesk
+                  ? {
+                      title: 'Fetch reviews',
+                      subtitle:
+                        'Pull new reviews or backfill a specific time range from the connected apps.',
+                      summaryLabel: 'Will fetch reviews posted',
+                    }
+                  : {})}
           {...(isCallDesk && {
             ...(!fetchTarget?.sourceName && {
               title: 'Fetch calls',
@@ -5333,11 +5408,14 @@ export const SupportTicketDetail = ({
     }),
     { enabled: (!!ticketId || !!ticketIdParam) && !!routeChannelId },
   );
-  const { data: ozonetelToolbar } = useQuery({
-    queryKey: ['workspace-ozonetel-toolbar'],
-    queryFn: getOzonetelToolbar,
+  // Phone fields are set per app desk (Desk Settings → Telephony).
+  const softphoneChannelId = ticket?.channelId || routeChannelId;
+  const { data: softphone } = useQuery({
+    queryKey: TELEPHONY_QUERY_KEYS.softphone(softphoneChannelId),
+    queryFn: () => getSoftphone(softphoneChannelId),
+    enabled: !!softphoneChannelId,
   });
-  const phoneFieldNames = useMemo(() => getPhoneFieldNames(ozonetelToolbar), [ozonetelToolbar]);
+  const phoneFieldNames = useMemo(() => softphone?.phoneFieldNames ?? [], [softphone]);
   const hasPhoneFields = phoneFieldNames.length > 0;
   const [ticketFormValues] = useCachedQuery(
     queries.getFormEntityValuesByEntityId({ entityId: ticket?.id ?? '' }),
@@ -5349,7 +5427,7 @@ export const SupportTicketDetail = ({
     const names = new Set(phoneFieldNames);
     return (ticketFormValues ?? [])
       .filter(entry => names.has(entry.globalField?.fieldName ?? entry.formField?.fieldName ?? ''))
-      .map(entry => entry.actualFieldValue ?? entry.fieldValue)
+      .map(entry => readFormEntityValue(entry))
       .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
       .map(value => value.trim());
   }, [ticketFormValues, phoneFieldNames]);
@@ -6052,7 +6130,7 @@ export const SupportTicketDetail = ({
           maxSize={isRightPanelOpen ? '70%' : '100%'}
         >
           <div className='h-full flex flex-col overflow-hidden relative'>
-            <div className='w-full px-6 py-4 flex flex-col gap-2.5 flex-shrink-0 sticky top-0 bg-background z-10 border-b border-border'>
+            <div className='w-full px-6 py-4 flex flex-col gap-2.5 shrink-0 sticky top-0 bg-background z-10 border-b border-border'>
               <div className='flex flex-wrap items-center gap-2 min-w-0 overflow-hidden'>
                 {/* Hidden in the search-results pane (showAdjacentNav=false): it hosts the ticket
                     with its own close header and has no ticket list to return to. */}
@@ -6086,10 +6164,10 @@ export const SupportTicketDetail = ({
                     mailboxOverlay={mailboxOverlay}
                   />
                 )}
-                {/* `min-w-[8rem]` (rem, so it tracks font scaling) is what makes the
+                {/* `min-w-32` (rem, so it tracks font scaling) is what makes the
                     row break its flex line instead of crushing the title to nothing. */}
                 <TruncatedTooltip content={title || 'Untitled Ticket'} side='bottom'>
-                  <span className='font-medium text-foreground flex-1 min-w-[8rem] truncate'>
+                  <span className='font-medium text-foreground flex-1 min-w-32 truncate'>
                     {title || 'Untitled Ticket'}
                   </span>
                 </TruncatedTooltip>
@@ -6156,7 +6234,9 @@ export const SupportTicketDetail = ({
                       </Tooltip>
                     </div>
                   )}
-                  {ticket && channel?.type === ChannelType.APP && <CallButton />}
+                  {ticket && channel?.type === ChannelType.APP && (
+                    <CallButton channelId={channelId} />
+                  )}
                   {/* Status pill */}
                   {ticket && (
                     <div
@@ -6409,7 +6489,7 @@ export const SupportTicketDetail = ({
                           onSelect={e => e.preventDefault()}
                           className='p-0 focus:bg-transparent'
                         >
-                          <CloudAgentDock buttonBehavior='floating' />
+                          <CloudAgentDock buttonBehavior='floating' channelId={channelId} />
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuSeparator />
@@ -6427,7 +6507,7 @@ export const SupportTicketDetail = ({
                   </DropdownMenu>
                 </div>
               </div>
-              <div className='flex flex-col gap-1 flex-shrink-0'>
+              <div className='flex flex-col gap-1 shrink-0'>
                 <div className='pl-9 flex items-center gap-0 flex-wrap'>
                   <TicketMetaRow ticket={ticket} />
                   {initiator && (
@@ -6520,7 +6600,7 @@ export const SupportTicketDetail = ({
                   emailSummaryState === 'done' ||
                   emailSummaryState === 'error') && (
                   <div
-                    className='absolute right-6 z-10 w-[26rem] max-w-[calc(100%-3rem)] rounded-2xl p-px shadow-xl'
+                    className='absolute right-6 z-10 w-104 max-w-[calc(100%-3rem)] rounded-2xl p-px shadow-xl'
                     style={{
                       bottom: composerOverlayHeight + 68,
                       background:
@@ -6837,7 +6917,9 @@ export const SupportTicketDetail = ({
                         ? 'Reply to this DM…'
                         : channelIntegrationInfo.sourceType === 'facebook'
                           ? 'Reply to this message…'
-                          : 'Reply to this review…'
+                          : channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.X
+                            ? 'Reply on X… (posts: 280 characters)'
+                            : 'Reply to this review…'
                     }
                     // Play caps replies at 350; Apple documents no maximum, so do not invent one.
                     {...(channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.INSTAGRAM
@@ -6846,7 +6928,10 @@ export const SupportTicketDetail = ({
                         ? { maxLength: 2000 }
                         : channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.GOOGLE_PLAY
                           ? { maxLength: 350 }
-                          : {})}
+                          : channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.X
+                            ? // X's DM limit; posts (280, weighted) are checked by the backend per thread.
+                              { maxLength: 10_000 }
+                            : {})}
                     trackingCategory='social-media-composer'
                   />
                 ) : null
@@ -6949,7 +7034,7 @@ export const SupportTicketDetail = ({
           <>
             {' '}
             <Separator className='w-1 hover:bg-blue-50 active:bg-blue-100 transition-colors duration-200 cursor-col-resize flex items-center justify-center group'>
-              <div className='w-[1px] h-full bg-border'></div>
+              <div className='w-px h-full bg-border'></div>
             </Separator>
             <Panel id='ticket-side-panel' defaultSize='35%' minSize='30%' maxSize='70%'>
               <div
@@ -7499,7 +7584,7 @@ const EmailThreadItem = ({
                   data-track-name='ReplyToSpecificEmail'
                   data-track-metadata={JSON.stringify({ emailId: email.id })}
                 >
-                  <ArrowUp size={12} className='rotate-[-90deg]' />
+                  <ArrowUp size={12} className='-rotate-90' />
                   Reply
                 </button>
                 <button

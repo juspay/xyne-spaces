@@ -109,6 +109,7 @@ const kanbanTicketsPageArgsSchema = z.object({
         type: z.literal('formField'),
         fieldId: z.string(),
         fieldName: z.string().optional(),
+        // Saved views from before the type was stored can omit it; the group then matches on actualFieldValue.
         fieldType: z.string().optional(),
       }),
     ])
@@ -120,6 +121,8 @@ const kanbanTicketsPageArgsSchema = z.object({
     .array(z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])),
+      // Optional until PR 4: old clients omit it and match on actualFieldValue.
+      fieldType: z.string().optional(),
     }))
     .optional(),
   filters: kanbanTicketPageFiltersSchema.optional(),
@@ -199,7 +202,8 @@ const supportDynamicFieldFiltersSchema = z
     z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
-      // When set, values match on the typed columns for this type; when omitted, the field only has to be set.
+      // Values match on the typed columns for this type; with no values or range, the field only has to be set.
+      // Optional until PR 4: old clients omit it and match on actualFieldValue.
       fieldType: z.string().optional(),
       dateRange: z.object({ start: z.number().optional(), end: z.number().optional() }).optional(),
     }),
@@ -208,7 +212,7 @@ const supportDynamicFieldFiltersSchema = z
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
 
-// Old clients filter on actualFieldValue, which every write still fills (dual write).
+// Requests without a fieldType match on actualFieldValue, which every write still fills (dual write).
 const toActualFieldValueQueryValue = (
   value: string | number | boolean,
 ): string | number | boolean =>
@@ -603,18 +607,25 @@ const applyKanbanTicketPageConditions = (
     for (const dynamicFieldFilter of dynamicFieldScalarFilters) {
       if (dynamicFieldFilter.values.length === 0) continue;
 
-      query = query.whereExists('formEntityValues', (formEntityValue: any) =>
-        formEntityValue
+      query = query.whereExists('formEntityValues', (formEntityValue: any) => {
+        const fevQuery = formEntityValue
           .where('entityType', 'TICKET')
-          .where('fieldId', dynamicFieldFilter.fieldId)
-          .where((helpers: any) =>
-            helpers.or(
-              ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
-                helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-              ),
+          .where('fieldId', dynamicFieldFilter.fieldId);
+        if (dynamicFieldFilter.fieldType) {
+          return applyTypedDynamicFieldFilter(
+            fevQuery,
+            { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
+            formEntityValueTextHash,
+          );
+        }
+        return fevQuery.where((helpers: any) =>
+          helpers.or(
+            ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
+              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
             ),
           ),
-      );
+        );
+      });
     }
   }
 
@@ -637,12 +648,13 @@ const applyKanbanTicketPageConditions = (
         ? query.where('merchantId', 'IS', null)
         : query.where('merchantId', groupKey);
   } else if (typeof groupBy === 'object' && groupBy.type === 'formField' && formFieldValue !== undefined) {
-    query = query.whereExists('formEntityValues', (formEntityValue: any) =>
-      formEntityValue
-        .where('entityType', 'TICKET')
-        .where('fieldId', groupBy.fieldId)
-        .where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue)),
-    );
+    query = query.whereExists('formEntityValues', (formEntityValue: any) => {
+      const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
+      if (!groupBy.fieldType) {
+        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+      }
+      return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, formEntityValueTextHash);
+    });
   }
 
   return query;
@@ -3394,6 +3406,21 @@ export const queries: AnyQueryRegistry = defineQueries({
       );
     }
   ),
+ 
+  starredCanvases: defineQuery(z.object({}), ({ ctx }) => {
+    return zql.canvas_user_status
+      .where('userId', ctx.userID)
+      .where('isStarred', true)
+      .whereExists('canvas', canvas =>
+        applyUserAndPublicChannelCanvasFilter(canvas.where('docType', DocType.Canvas), ctx.userID),
+      )
+      .related('canvas', canvas =>
+        includeCurrentUserCanvasStatus(canvas.related('participants'), ctx.userID),
+      )
+      // Most recently starred first; id is the tie-breaker so the order is stable.
+      .orderBy('updatedAt', 'desc')
+      .orderBy('id', 'desc');
+  }),
   userQuartoDocsPaginated: defineQuery(
     z.object({
       limit: z.number(),
@@ -6323,19 +6350,24 @@ dmChannelsLatestMessagesPaginated: defineQuery(
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       let query = zql.tickets
         .where('ticketType', BaseTicketType.Release)
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },
@@ -6345,8 +6377,11 @@ dmChannelsLatestMessagesPaginated: defineQuery(
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       // Exclude Release and Support tickets from regular search
       // Release tickets are managed separately, Support tickets are handled by IT Support Workflow
       let query = zql.tickets
@@ -6359,12 +6394,14 @@ dmChannelsLatestMessagesPaginated: defineQuery(
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },

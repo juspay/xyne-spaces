@@ -15,8 +15,8 @@ export interface DialogProps {
   className?: string;
   /**
    * Tailwind z-index class for the overlay + content. Defaults to `z-50`. Raise
-   * it (e.g. `z-[10000]`) when the dialog is opened from inside a higher-z
-   * surface such as the Cmd+K dialog (`z-[9999]`).
+   * it (e.g. `z-10000`) when the dialog is opened from inside a higher-z
+   * surface such as the Cmd+K dialog (`z-9999`).
    */
   zIndexClassName?: string;
   focusRef?: RefObject<HTMLElement | null>;
@@ -121,7 +121,7 @@ export const Dialog = ({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           className={cn(
-            'fixed inset-0 bg-black/50 backdrop-blur-sm',
+            'fixed inset-0 bg-black/50 backdrop-blur-xs',
             zIndexClassName,
             'data-[state=open]:animate-in data-[state=closed]:animate-out',
             'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -147,7 +147,9 @@ export const Dialog = ({
               })}
           onInteractOutside={event => {
             const target = (event.detail?.originalEvent?.target ?? null) as Element | null;
-            if (target?.closest?.('[data-sonner-toast], [data-sonner-toaster]')) {
+            if (
+              target?.closest?.('[data-sonner-toast], [data-sonner-toaster], [data-above-dialogs]')
+            ) {
               event.preventDefault();
               return;
             }
@@ -161,13 +163,11 @@ export const Dialog = ({
             'w-full',
             'max-w-md',
             'bg-popover text-popover-foreground rounded-lg shadow-lg',
-            'outline-none focus:outline-none',
+            'outline-hidden focus:outline-hidden',
             zIndexClassName,
             'data-[state=open]:animate-in data-[state=closed]:animate-out',
             'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
             'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-            'data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%]',
-            'data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]',
             'duration-200',
             className,
           )}

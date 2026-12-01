@@ -44,6 +44,21 @@ export const assertFormFieldType = (fieldType: unknown, fieldId: string): FormFi
   return fieldType as FormFieldType;
 };
 
+/**
+ * A saved field keeps its type: its stored values sit in the typed column for that type, so
+ * changing it would hide them. Definitions with no stored type (legacy rows linked to a global
+ * field) are not checked.
+ */
+export const assertFieldTypeUnchanged = (
+  savedType: string | null | undefined,
+  nextType: string,
+  fieldName: string,
+): void => {
+  if (savedType && savedType !== nextType) {
+    throw new Error(`The type of "${fieldName}" can't be changed once it's saved. Create a new field instead.`);
+  }
+};
+
 /** Lowercased and trimmed, so "Kalyan" and "kalyan " hash the same. */
 export const normalizeTextForHash = (value: string): string => value.trim().toLowerCase();
 
@@ -138,6 +153,22 @@ export const toTypedFormEntityValue = (
   }
 };
 
+const isBlankFormValue = (value: unknown): boolean =>
+  value === null ||
+  value === undefined ||
+  (typeof value === 'string' && value.trim() === '') ||
+  (Array.isArray(value) && value.every(isBlankFormValue));
+
+/**
+ * Throws when a value is set but its field type can't hold it ("Yes" for a BOOLEAN), which
+ * toTypedFormEntityValue would otherwise store as empty.
+ */
+export const assertFormEntityValueFitsType = (fieldType: string, value: unknown, typed: TypedFormEntityValue): void => {
+  if (isBlankFormValue(value)) return;
+  if (typed.items.length > 0 || Object.values(typed.columns).some(column => column !== null)) return;
+  throw new Error(`${JSON.stringify(value)} is not a valid ${fieldType} value`);
+};
+
 /** A custom-field value as callers work with it: text, number, boolean, ISO date, or a list. */
 export type FormEntityValueRead = string | string[] | number | boolean | null;
 
@@ -149,17 +180,6 @@ export type TypedFormEntityValueRow = {
   plainValue?: string | null;
   // Required so a reader cannot forget to load the items relation (MULTI_SELECT / USER values).
   items: ReadonlyArray<{ item: string }>;
-  // Old JSON value, read only for rows the typed-column backfill has not reached yet.
-  actualFieldValue?: unknown;
-};
-
-const legacyValue = (value: unknown): FormEntityValueRead => {
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
-  if (Array.isArray(value)) {
-    const items = value.filter((item): item is string => typeof item === 'string');
-    return items.length > 0 ? items : null;
-  }
-  return null;
 };
 
 /**
@@ -179,9 +199,18 @@ export const readFormEntityValue = (row: TypedFormEntityValueRow | null | undefi
   }
   // Items have no stored order, so they are always returned sorted; the same value reads back identically.
   if (row.items && row.items.length > 0) return row.items.map(entry => entry.item).sort();
-  // Every write fills the typed columns and actualFieldValue together, so an empty typed value
-  // with a set actualFieldValue only happens on rows written before the typed columns existed.
-  return legacyValue(row.actualFieldValue);
+  return null;
+};
+
+/**
+ * A value in the shape it reads back after being stored for this field type ("2026-11-20"
+ * becomes the ISO date, "42.50" becomes 42.5), so a submitted value compares equal to the
+ * stored one. A value that doesn't fit the type is returned unchanged.
+ */
+export const asStoredFormEntityValue = (fieldType: FormFieldType | string, value: unknown): unknown => {
+  const typed = toTypedFormEntityValue(fieldType, value);
+  const read = readFormEntityValue({ ...typed.columns, items: typed.items.map(item => ({ item })) });
+  return read === null ? value : read;
 };
 
 const canonicalFormEntityValue = (value: unknown): string => {

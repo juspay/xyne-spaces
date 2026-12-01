@@ -27,6 +27,7 @@ import {
 } from '../window/manager';
 import { setupMTLSIpcHandlers } from './mtls-handlers';
 import { setupSpacesMcpIpcHandlers } from './spaces-mcp-handlers';
+import { setupTransitKeyIpcHandlers } from './transit-key-handlers';
 import { config, ENABLE_LOCAL_HARNESS, FIRST_PARTY_HOSTS, isFirstPartyHostname } from '../app/config';
 import { performHardReload } from '../services/version-checker';
 import { Logger, errorLogger } from '../services/logger/Logger';
@@ -230,6 +231,9 @@ export function setupIpcHandlers(): void {
   // Spaces MCP sign-in and status for the Developers tab
   setupSpacesMcpIpcHandlers();
 
+  // Transit encryption key (Secure Enclave on macOS) for the dashboard's windows
+  setupTransitKeyIpcHandlers();
+
   // Webview preload path handler
   ipcMain.on('get-webview-preload-path', (event) => {
     // Return absolute path to webview preload script
@@ -283,10 +287,6 @@ export function setupIpcHandlers(): void {
   ipcMain.on('open-external', (_event, url: string) => {
     if (typeof url !== 'string') return;
     let newUrl = url.startsWith("/api/auth/login") ? `${config.MTLS_BACKEND_URL}${url}` : url;
-    if (newUrl.includes("/auth/login") && config.loginTempHeader) {
-      const separator = newUrl.includes("?") ? "&" : "?";
-      newUrl = `${newUrl}${separator}isNy=true`;
-    }
     newUrl = withLoginCodeChallenge(newUrl);
     const safeUrl = normalizeExternalUrl(newUrl);
     if (!safeUrl) {

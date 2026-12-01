@@ -1,7 +1,12 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { SelectMenuAlignment, SingleSelect } from '@juspay/blend-design-system';
-import { FormFieldType, isFieldActive, parseFieldOptionValues } from '@xyne/shared';
-import type { FormEntityValues, MessageAttachment } from '@xyne/shared';
+import {
+  FormFieldType,
+  isFieldActive,
+  parseFieldOptionValues,
+  readFormEntityValue,
+} from '@xyne/shared';
+import type { FormEntityValues, MessageAttachment, TypedFormEntityValueRow } from '@xyne/shared';
 import { StageFormDocField } from '../StageFormModal/StageFormDocField';
 import { MultiSelect } from '../../ui/MultiSelect/MultiSelect';
 import { TicketFieldSelector } from '../TicketFieldSelector/TicketFieldSelector';
@@ -18,11 +23,12 @@ import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDispl
 
 export type StageFormDocLocalChange = { file: File } | { removed: true };
 type FormEntityValueForRender = FormEntityValues & {
+  readonly items: TypedFormEntityValueRow['items'];
   readonly attachments?: readonly MessageAttachment[] | null;
 };
 
 export const stageFormControlClassName =
-  'w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-70 dark:[color-scheme:dark]';
+  'w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs outline-hidden transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-70 dark:scheme-dark';
 
 const stringValuesFromJson = (value: unknown): string[] => {
   if (Array.isArray(value)) {
@@ -83,7 +89,7 @@ export const StageFormFields = ({
         valuesForRender
           .filter(value => value.fieldId === field.id && value.contextId === targetStageId)
           .forEach(value => {
-            stringValuesFromJson(value.actualFieldValue).forEach(attachmentId => {
+            stringValuesFromJson(readFormEntityValue(value)).forEach(attachmentId => {
               attachmentIds.add(attachmentId);
             });
           });
@@ -383,7 +389,7 @@ export const StageFormFields = ({
                   const savedAttachmentId =
                     fieldValue[0] ??
                     (showPersistedDocValues
-                      ? stringValuesFromJson(latestValue?.actualFieldValue)[0]
+                      ? stringValuesFromJson(readFormEntityValue(latestValue))[0]
                       : undefined);
                   const persistedAttachment =
                     latestValue?.attachments?.[0] ??

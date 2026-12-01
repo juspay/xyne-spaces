@@ -1,0 +1,946 @@
+import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import type { IncomingHttpHeaders } from 'node:http';
+import { Readable, pipeline } from 'node:stream';
+import type { z } from 'zod';
+import {
+  deriveFactsFromPlaintext,
+  derivedNames,
+  isCiphertextValue,
+  makeUnreadable,
+  requestContractOf,
+  routeAllowsCookie,
+  type AnyRouteContract,
+  type RequestContract,
+  type RouteContract,
+  type SourceToDerived,
+  type RouteBody,
+  type RouteDerived,
+  type RouteParams,
+  type RouteTable,
+  type RouteQuery,
+  type RouteResponse,
+  type RouteAuth as SharedRouteAuth,
+  auth as apiAuth } from '@xyne/shared';
+import { authMiddleware } from '@/middleware/auth';
+import { workspaceScopedRoute } from '@/database/tenant/context';
+import { encryptedRoute } from '@/middleware/encryptedRoute';
+import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
+import { encryptResponseBodyMiddleware } from '@/middleware/decryptionMiddleware';
+import { AppError, errorHandler } from '@/middleware/errorHandler';
+import { authenticateApp } from '@/apps/middelware/authenticator';
+import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
+import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
+import type { AuthenticatedUser } from '@/types/express';
+import { logger } from '@/utils/logger';
+import { ROUTER_OPTIONS, registerContract } from './contractGate';
+import { isAllowedRedirect } from './redirectTargets';
+import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
+
+/**
+ * A cookie an answer sets or clears, with Express's cookie options. Only the cookies the route's
+ * contract lists (`cookies`) may be set or cleared; any other is refused when the answer is sent.
+ */
+export type CookieOp =
+  | { readonly set: string; readonly value: string; readonly options: CookieOptions }
+  | { readonly clear: string; readonly options?: CookieOptions };
+
+/**
+ * A handler's (or an access check's) answer when it is not the success response: the status
+ * and the JSON body, sent as they are. Thrown instead of writing to `res`, which they never get.
+ */
+export class ContractError extends Error {
+  /**
+   * `error` is the message, or a structured one where the API has always answered that way (a
+   * zod `flatten()` of the field errors, for example); an API that has always answered only a
+   * `message` keeps doing so. `cookies` are set or cleared with the error (a failed refresh
+   * clears the login cookies), as are the cookies the controller set on its reply before.
+   */
+  constructor(
+    readonly status: number,
+    readonly body: ({ error: string | Record<string, unknown> } | { message: string }) & { code?: string } & Record<string, unknown>,
+    readonly cookies?: readonly CookieOp[],
+    /** Headers sent with this refusal only (e.g. `Retry-After` on a 429). */
+    readonly headers?: Record<string, string>,
+  ) {
+    super(typeof body.error === 'string' ? body.error : body.error !== undefined ? JSON.stringify(body.error) : String(body.message));
+    this.name = 'ContractError';
+  }
+}
+
+/**
+ * An answer that sends the browser elsewhere (OAuth and login flows): `return redirect(url)`.
+ * Only for a contract with `redirect: true`, and only to an allowed target (redirectTargets.ts).
+ * Cookies go on the reply (`reply.cookie(...)`).
+ */
+export class Redirect {
+  constructor(
+    readonly url: string,
+    readonly status: number,
+  ) {}
+}
+export const redirect = (url: string, options: { status?: 301 | 302 | 303 | 307 | 308 } = {}): Redirect => new Redirect(url, options.status ?? 302);
+
+/** An answer that is an HTML page: `return html(markup)`. Only for a contract with `html: true`. */
+export class Html {
+  constructor(
+    readonly markup: string,
+    readonly status: number,
+  ) {}
+}
+export const html = (markup: string, options: { status?: number } = {}): Html => new Html(markup, options.status ?? 200);
+
+/**
+ * An answer that is a file (a download, an image, a PDF): `return file(buffer | stream)`. Only for a
+ * contract with `file: true`. Its headers (Content-Type, Content-Disposition, Range) and status are
+ * set on the reply, e.g. with utils/safeAttachmentDownload's helpers: `setSafeDownloadHeaders(reply, …)`.
+ * Without a Content-Type it is sent as `application/octet-stream`. A stream is piped and destroyed
+ * if the client goes away.
+ */
+export class FileAnswer {
+  constructor(readonly body: Buffer | Readable) {}
+}
+export const file = (body: Buffer | Readable): FileAnswer => new FileAnswer(body);
+
+/** Sets and clears the answer's cookies; refuses (throws) a cookie the contract does not list. */
+function applyCookies(res: Response, contract: AnyRouteContract, cookies: readonly CookieOp[]): void {
+  for (const op of cookies) {
+    const name = 'set' in op ? op.set : op.clear;
+    if (!routeAllowsCookie(contract, name)) {
+      throw new Error(`[api] ${contract.key} may not set or clear cookie "${name}": add it to the contract's cookies`);
+    }
+  }
+  for (const op of cookies) {
+    if ('set' in op) res.cookie(op.set, op.value, op.options);
+    else res.clearCookie(op.clear, op.options);
+  }
+}
+
+/**
+ * How the caller logs in. Default `session`; anything else is written on the route, so a
+ * `public` route stands out in review.
+ * - `session`: a dashboard user (authMiddleware.authenticate).
+ * - `app`: a Xyne App's bot token (authenticateApp).
+ * - `slack-app`: the same bot token, for the Slack-compatible API (/apps/slack/...):
+ *   slackAuthenticateApp, which also answers every error the Slack way (HTTP 200,
+ *   `{ ok: false, error }`), as Slack SDKs expect.
+ * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
+ */
+/** The login a route needs (the API's auth map gives each route its own). */
+export type RouteAuth = SharedRouteAuth;
+
+const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
+  session: [authMiddleware.authenticate as RequestHandler],
+  app: [authenticateApp as RequestHandler],
+  'slack-app': [slackAuthenticateApp as RequestHandler],
+  public: [] };
+
+/** The Xyne App behind an `app` route's bot token (authenticateApp). */
+export type AppCaller = {
+  appId: string;
+  installedAppId: string;
+  /** The permission scopes granted to the install, e.g. `chat:write`. */
+  permissions: string[];
+  /** The app's permissions changed and await a reinstall. */
+  permissionsStale: boolean;
+};
+
+/** What an access check gets: the checked request, never the raw one. */
+export type CheckInput<C> = {
+  params: RouteParams<C>;
+  query: RouteQuery<C>;
+  body: RouteBody<C>;
+  user: AuthenticatedUser | undefined;
+  app: AppCaller | undefined;
+  /** The request's method and full path (no query string), for checks that decide by route (the route ACL). */
+  route: { method: string; path: string };
+  /** The request headers (read only): device and app-version headers a few routes record. */
+  headers: Readonly<IncomingHttpHeaders>;
+  /** The request cookies (read only, cookie-parser): the pending-login cookie of the invitation routes. */
+  cookies: Readonly<Record<string, string | undefined>>;
+  /** The request's protocol (`http` / `https`, Express's req.protocol): the URL helpers' fallback behind the forwarded one. */
+  protocol: string;
+};
+
+/**
+ * One access check: runs after the request is checked against its contract, before the
+ * encryption pipeline and the handler. Throws ContractError to refuse; what it returns, the
+ * handler gets under `access.<name>` (e.g. the channel it resolved).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AccessCheck<T = unknown> = (input: CheckInput<any>) => Promise<T>;
+export type AccessChecks = Record<string, AccessCheck>;
+type AccessResults<A extends AccessChecks> = { [K in keyof A]: Awaited<ReturnType<A[K]>> };
+
+/** What the handler gets. No `req`, no `res`: everything it may read is here, checked. */
+export type HandlerInput<C, A extends AccessChecks> = CheckInput<C> & {
+  /** Facts the encryption service derived from the encrypted fields; absent when none. */
+  derived: RouteDerived<C>;
+  /** What the route's access checks returned, by name. */
+  access: AccessResults<A>;
+  /** Uploaded files (the route's `upload` step), else undefined. */
+  files: Express.Multer.File[] | undefined;
+  ip: string | undefined;
+  userAgent: string | undefined;
+};
+
+type EncryptionImpl = {
+  /** Workspace whose DEK the encrypted fields are stored under. */
+  resolveWorkspaceId: (req: Request) => Promise<string>;
+};
+
+/** Whether the contract's body has encrypted fields (its `facts` is a map, not undefined). */
+type HasEncryptedFields<C> =
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  C extends RouteContract<any, any, any, any, any, any, infer F> ? (F extends SourceToDerived ? true : false) : false;
+
+/**
+ * What cookie helpers write to: `res` itself on an untyped route, a typed route's `reply`. The two
+ * calls of Express's Response the helpers use.
+ */
+export type CookieWriter = {
+  cookie(name: string, value: string, options?: CookieOptions): unknown;
+  clearCookie(name: string, options?: CookieOptions): unknown;
+};
+
+/**
+ * What a controller may set on its answer, at runtime, as Express's `res` does: the success
+ * status (default 200), response headers, and cookies (only those the contract lists). Refusals
+ * are thrown ContractErrors, not set here.
+ *
+ *   reply.status(201);                               // created
+ *   reply.header('Cache-Control', 'private, no-cache');
+ *   reply.cookie('xyne_session', token, options);    // a login (the contract lists the cookie)
+ */
+export type Reply = CookieWriter & {
+  /** The success status: a 2xx (default 200). */
+  status(code: number): Reply;
+  /** A response header, sent with the answer: the success, or a ContractError thrown after it. */
+  header(name: string, value: string): Reply;
+  /** Sets a cookie with the answer (the success, a redirect, a page, or a ContractError thrown after it). */
+  cookie(name: string, value: string, options?: CookieOptions): Reply;
+  /** Clears a cookie with the answer, as `cookie` sets one. */
+  clearCookie(name: string, options?: CookieOptions): Reply;
+};
+
+type ReplyState = { status: number; headers: Record<string, string>; cookies: CookieOp[] };
+
+function newReply(contract: AnyRouteContract): { reply: Reply; state: ReplyState } {
+  const state: ReplyState = { status: 200, headers: {}, cookies: [] };
+  const reply: Reply = {
+    status(code) {
+      if (!Number.isInteger(code) || code < 200 || code > 299) {
+        throw new Error(`[api] ${contract.key}: reply.status(${code}) is not a success status; refuse with a ContractError`);
+      }
+      state.status = code;
+      return reply;
+    },
+    header(name, value) {
+      state.headers[name] = value;
+      return reply;
+    },
+    cookie(name, value, options = {}) {
+      state.cookies.push({ set: name, value, options });
+      return reply;
+    },
+    clearCookie(name, options) {
+      state.cookies.push(options ? { clear: name, options } : { clear: name });
+      return reply;
+    } };
+  return { reply, state };
+}
+
+/**
+ * What a controller may answer: the contract's JSON, and, only when the contract says so, a
+ * `redirect(...)` or an `html(...)` page.
+ */
+export type RouteAnswer<C> =
+  | RouteResponse<C>
+  | (C extends { readonly redirect: true } ? Redirect : never)
+  | (C extends { readonly html: true } ? Html : never)
+  | (C extends { readonly file: true } ? FileAnswer : never);
+
+/** A route's controller: the checked input and the reply in, the answer out (or a thrown ContractError). */
+export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>, reply: Reply) => Promise<RouteAnswer<C>>;
+
+/**
+ * A controller's own steps, when it has any: access checks (they run in this order, after the
+ * request is checked; their results are the input's `access`), upload parsing, the encryption
+ * setting (required when the contract has encrypted fields), and the answer to a request that
+ * breaks the contract when the API's wire format is not the default 400 `{ error: 'Validation
+ * error', code: 'VALIDATION_ERROR', details }` (e.g. Slack's 200 `{ ok: false, error:
+ * 'invalid_arguments' }`). No login: the API's auth map has every route's.
+ */
+export type ControllerOptions<C, A extends AccessChecks> = {
+  checks?: A;
+  /**
+   * Whether the route is mounted at all, decided once at startup (a deployment setting: the SDK's
+   * SSO when the SDK is on, the test login only in tests). When false it is not mounted, so it
+   * answers as an unknown address.
+   */
+  enabled?: () => boolean;
+  /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
+  upload?: RequestHandler;
+  /**
+   * The route acts FOR the workspace (admin sweeps, group and call administration): after login,
+   * database access is scoped to the workspace instead of the caller's own rows, while the caller
+   * stays the actor (database/tenant/context.ts workspaceScopedRoute).
+   */
+  workspaceScoped?: boolean;
+  invalidRequest?: () => ContractError;
+} & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
+
+/** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
+type RouteImpl = {
+  auth: RouteAuth;
+  workspaceScoped?: boolean;
+  upload?: RequestHandler;
+  checks?: AccessChecks;
+  invalidRequest?: () => ContractError;
+  encryption?: EncryptionImpl;
+  run: ControllerFn<AnyRouteContract, AccessChecks>;
+};
+
+declare const mountedBrand: unique symbol;
+/** A route built for contract `C`, ready to mount. Only `router` makes one. */
+export type MountedRoute<C extends AnyRouteContract> = {
+  readonly contract: C;
+  readonly handlers: RequestHandler[];
+  readonly [mountedBrand]: true;
+};
+
+/**
+ * The typed router: every typed route, and nothing else. Strict, case-sensitive. Not exported:
+ * only createApp mounts it (mountTypedRoutes), right after the contract gate and the steps
+ * every request gets, before any route app.ts adds.
+ */
+const typedRouter = express.Router(ROUTER_OPTIONS);
+
+/** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
+const parseBody: RequestHandler[] = [express.json({ limit: '10mb' }), express.urlencoded({ extended: true, limit: '10mb' })];
+
+/**
+ * The checked request parts. `body` is the checked body the access checks read; the handler reads
+ * `req.body` (for a contract with encrypted fields, the encryption service's checked answer).
+ */
+type Checked = { params: unknown; query: unknown; body: unknown; access: Record<string, unknown> };
+const checked = new WeakMap<Request, Checked>();
+
+function appCaller(req: Request): AppCaller | undefined {
+  const auth = (req as Request & { auth?: Partial<AppCaller> }).auth;
+  if (!auth?.appId) return undefined;
+  return {
+    appId: auth.appId,
+    installedAppId: auth.installedAppId ?? '',
+    permissions: Array.isArray(auth.permissions) ? auth.permissions : [],
+    permissionsStale: auth.permissionsStale === true };
+}
+
+/** The refusal of a request that breaks its contract: the route's own wire format, else the default. */
+function refusal(issues: z.core.$ZodIssue[], invalidRequest?: () => ContractError): ContractError {
+  if (invalidRequest) return invalidRequest();
+  // The shape the Xyne Apps controllers have always answered with.
+  return new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', details: issues });
+}
+
+type RequestParts = { params: unknown; query: unknown; body: unknown };
+
+/**
+ * Params, query and body checked against the contract (the checked copies), or the refusal as a
+ * ContractError. The one request check: the typed route's `validate` step and `callTyped` use it.
+ */
+function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: () => ContractError): RequestParts {
+  const params = contract.params ? (contract.params as z.ZodType).safeParse(raw.params) : undefined;
+  if (params && !params.success) throw refusal(params.error.issues, invalidRequest);
+  const query = contract.query ? (contract.query as z.ZodType).safeParse(raw.query) : undefined;
+  if (query && !query.success) throw refusal(query.error.issues, invalidRequest);
+  let body: unknown = raw.body;
+  if (contract.body) {
+    const parsed = checkBody(contract, raw.body);
+    if (!parsed.success) throw refusal(parsed.issues, invalidRequest);
+    body = parsed.body;
+  }
+  return { params: params?.data, query: query?.data, body };
+}
+
+/**
+ * The body checked against the contract: the parsed body, except the encrypted fields, which keep
+ * their value as sent (plaintext, or ciphertext) for the encryption service and the facts step;
+ * they are wrapped in UnreadableString after the encryption steps (makeUnreadable).
+ */
+function checkBody(
+  contract: AnyRouteContract,
+  rawBody: unknown,
+): { success: true; body: Record<string, unknown> } | { success: false; issues: z.core.$ZodIssue[] } {
+  const sent = (rawBody ?? {}) as Record<string, unknown>;
+  const parsed = (contract.body as z.ZodType).safeParse(sent);
+  if (!parsed.success) return { success: false, issues: parsed.error.issues };
+  const data = parsed.data as Record<string, unknown>;
+  for (const field of requestContractOf(contract)?.unreadableFields ?? []) {
+    if (field in sent) data[field] = sent[field];
+  }
+  return { success: true, body: data };
+}
+
+/** Runs the access checks in order; their results by name, or the first refusal thrown. */
+async function runChecks(checks: AccessChecks, input: CheckInput<AnyRouteContract>): Promise<Record<string, unknown>> {
+  const results: Record<string, unknown> = {};
+  for (const [name, check] of Object.entries(checks)) {
+    results[name] = await check(input);
+  }
+  return results;
+}
+
+/** Only the contract the gate matched may serve the request: a typed route is never reached past the gate. */
+function throughGate(contract: AnyRouteContract): RequestHandler {
+  return function throughGateMiddleware(req, res, next) {
+    if (req.apiContract !== contract) {
+      logger.error('[api] typed route reached without the contract gate matching it', {
+        route: contract.key,
+        matched: req.apiContract?.key ?? null });
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    next();
+  };
+}
+
+/** Checks params, query and body against the contract; everything after gets the checked copies. */
+function validate(contract: AnyRouteContract, invalidRequest?: () => ContractError): RequestHandler {
+  return function validateMiddleware(req, res, next) {
+    let parts: RequestParts;
+    try {
+      parts = checkRequest(contract, { params: req.params, query: req.query, body: req.body }, invalidRequest);
+    } catch (error) {
+      if (!(error instanceof ContractError)) return next(error);
+      res.status(error.status).json(error.body);
+      return;
+    }
+    // A body with encrypted fields goes to the encryption service as sent: the service's answer,
+    // not the client's body, is what the contract finally holds (contractFieldsAndFacts).
+    // Every other body is the checked copy from here on.
+    if (contract.body && !requestContractOf(contract)) req.body = parts.body;
+    checked.set(req, { params: parts.params, query: parts.query, body: parts.body, access: {} });
+    next();
+  };
+}
+
+function checkInput(req: Request): CheckInput<AnyRouteContract> {
+  const state = checked.get(req);
+  return {
+    params: state?.params as never,
+    query: state?.query as never,
+    body: (state ? state.body : req.body) as never,
+    user: req.user,
+    app: appCaller(req),
+    route: { method: req.method, path: req.originalUrl.split('?')[0] },
+    headers: req.headers,
+    cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
+    protocol: req.protocol };
+}
+
+function runAccess(checks: AccessChecks): RequestHandler {
+  return async function accessMiddleware(req, res, next) {
+    const state = checked.get(req);
+    try {
+      const results = await runChecks(checks, checkInput(req));
+      if (state) state.access = results;
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
+        return;
+      }
+      next(error);
+      return;
+    }
+    next();
+  };
+}
+
+/**
+ * The answer exactly as its contract describes it, in every environment: fields the contract does
+ * not list are removed (a controller handing back a whole row sends only the contract's fields),
+ * and a missing or wrong-type field is a server error, logged with the issues, not sent. The
+ * fields the contract marks `unreadableString()` are opened here, and only those
+ * (unreadableResponse.ts): an UnreadableString anywhere else, or readable text in a marked field,
+ * is a server error too.
+ */
+function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
+  try {
+    return openResponseFields(contract, answer, (opened) => {
+      const parsed = (contract.response as z.ZodType).safeParse(opened);
+      if (!parsed.success) {
+        logger.error('[api] answer does not match its contract; not sent', { route: contract.key, issues: parsed.error.issues });
+        throw new ContractError(500, { error: 'Internal server error', code: 'RESPONSE_CONTRACT_VIOLATION' });
+      }
+      return parsed.data;
+    });
+  } catch (error) {
+    if (!(error instanceof UnreadableResponseError)) throw error;
+    logger.error('[api] answer breaks its contract\'s encrypted fields; not sent', { route: contract.key, field: error.field, problem: error.problem });
+    throw new ContractError(500, { error: 'Internal server error', code: 'RESPONSE_CONTRACT_VIOLATION' });
+  }
+}
+
+/**
+ * The encryption service's answer against the contract, then the encrypted fields' form, then
+ * their facts, as for contracted mutators (the Zero validator on the transformed args,
+ * assertArgsMatchContract, deriveLocally): runs after the encryption service transformed the
+ * body and before the unreadable fields are wrapped.
+ *
+ * - Contract: the body the service answered is checked as the request was (checkBody) and is
+ *   the body from here on. It cannot fail for a valid request unless the service changed it.
+ *
+ * - Form: a field the contract keeps plain must not hold ciphertext, at any depth; an
+ *   `unreadableString()` field must be ciphertext once the encryption service transformed the
+ *   body (DEK passthrough). Without the transform (no gateway, encryption off) everything is
+ *   plaintext and is encrypted at rest on write.
+ * - Facts: when the encryption service extracted none (it did not run, or the body was plain),
+ *   they are computed here from the plaintext with the same shared extractors, so a handler
+ *   always decides on `derived` and never reads the text.
+ */
+function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestContract): RequestHandler {
+  const factNames = derivedNames(encryption);
+  return function contractFieldsAndFactsMiddleware(req, res, next) {
+    // The encryption service's answer (or, where it did not run, the body as sent) against the
+    // contract. The body as sent already passed the same check (validate), so an answer that
+    // does not fit is the service's doing: a server error, logged with the issues.
+    const checkedBody = checkBody(contract, req.body);
+    if (!checkedBody.success) {
+      logger.error('[api] the encryption service\'s request body does not match the contract', { route: contract.key, issues: checkedBody.issues });
+      res.status(500).json({ error: 'Internal server error', code: 'ENC_TRANSFORM_CONTRACT_VIOLATION' });
+      return;
+    }
+    const body = checkedBody.body;
+    req.body = body;
+    const transformed = isDekPassthrough();
+    for (const [field, value] of Object.entries(body)) {
+      const unreadable = encryption.unreadableFields.includes(field);
+      const problem =
+        !unreadable && containsCiphertext(value)
+          ? 'is plaintext in the contract but arrived encrypted'
+          : unreadable && transformed && typeof value === 'string' && value.length > 0 && !isCiphertextValue(value)
+            ? 'is encrypted in the contract but arrived as plaintext'
+            : undefined;
+      if (problem) {
+        logger.error('[api] request field does not match its type in the contract', { field, problem, path: req.path });
+        res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
+        return;
+      }
+    }
+    if (!req.derived) {
+      const derived = deriveFactsFromPlaintext(body, factNames);
+      if (derived) req.derived = derived;
+    }
+    next();
+  };
+}
+
+/** Whether `value` is, or holds at any depth, a ciphertext string. */
+function containsCiphertext(value: unknown): boolean {
+  if (typeof value === 'string') return isCiphertextValue(value);
+  if (Array.isArray(value)) return value.some(containsCiphertext);
+  if (value && typeof value === 'object') return Object.values(value).some(containsCiphertext);
+  return false;
+}
+
+/**
+ * The encryption pipeline (encryptedRoute) with the field check and facts step after its
+ * transform; where the pipeline does not run (an `app` route without the ingress proxy), the
+ * check and facts step alone, so the handler gets the same `derived` and wrapped fields.
+ */
+function encryptionSteps(
+  contract: AnyRouteContract,
+  encryption: { resolveWorkspaceId: (req: Request) => Promise<string> } | undefined,
+  auth: RouteAuth,
+): RequestHandler[] {
+  const requestContract = requestContractOf(contract);
+  if (!requestContract || !encryption) return [];
+  const fieldsAndFacts = contractFieldsAndFacts(contract, requestContract);
+  const steps = encryptedRoute(requestContract, {
+    resolveWorkspaceId: encryption.resolveWorkspaceId,
+    transitProxyIngress: auth === 'app' || auth === 'slack-app',
+    afterTransform: fieldsAndFacts });
+  return steps.length > 0 ? steps : [fieldsAndFacts];
+}
+
+function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
+  return async function respondMiddleware(req: Request, res: Response, next: NextFunction) {
+    const { reply, state } = newReply(contract);
+    try {
+      // Wrapped here as well as in encryptedRoute, so the handler gets UnreadableString
+      // fields whether or not the encryption pipeline ran.
+      const requestContract = requestContractOf(contract);
+      const body = requestContract ? makeUnreadable(requestContract, req.body ?? {}) : req.body;
+      // multer: `.array()` / `.fields()` fill req.files, `.single()` fills req.file.
+      const files = req.files ?? (req.file ? [req.file] : undefined);
+      const result = await impl.run(
+        {
+          ...checkInput(req),
+          body: body as never,
+          derived: req.derived as never,
+          access: checked.get(req)?.access ?? {},
+          files: Array.isArray(files) ? files : files ? Object.values(files).flat() : undefined,
+          ip: req.ip,
+          userAgent: req.get('user-agent') },
+        reply,
+      );
+      sendAnswer(req, res, contract, result, state);
+    } catch (error) {
+      if (error instanceof ContractError) {
+        try {
+          // What the controller set before refusing (a failed refresh clears the login cookies).
+          applyCookies(res, contract, [...state.cookies, ...(error.cookies ?? [])]);
+        } catch (cookieError) {
+          next(cookieError);
+          return;
+        }
+        res.set({ ...state.headers, ...(error.headers ?? {}) });
+        res.status(error.status).json(error.body);
+        return;
+      }
+      next(error);
+    }
+  };
+}
+
+/**
+ * Sends a controller's answer: a redirect (to an allowed target), an HTML page, or the JSON shaped
+ * by its contract, each with the reply's headers and cookies. A redirect or a page the contract
+ * does not allow, an unlisted cookie or a disallowed target is a server error (thrown), never sent.
+ */
+function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): void {
+  if (result instanceof Redirect) {
+    if (!contract.redirect) throw new Error(`[api] ${contract.key} answered a redirect, but its contract does not allow redirects`);
+    if (!isAllowedRedirect(result.url, req)) {
+      logger.error('[api] redirect to a target that is not allowed; not sent', { route: contract.key, target: result.url.split('?')[0] });
+      throw new Error(`[api] ${contract.key} redirected to a target that is not allowed`);
+    }
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    res.redirect(result.status, result.url);
+    return;
+  }
+  if (result instanceof Html) {
+    if (!contract.html) throw new Error(`[api] ${contract.key} answered an HTML page, but its contract does not allow HTML`);
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    res.status(result.status).type('html').send(result.markup);
+    return;
+  }
+  if (result instanceof FileAnswer) {
+    if (!contract.file) throw new Error(`[api] ${contract.key} answered a file, but its contract does not allow files`);
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    if (!res.get('Content-Type')) res.type('application/octet-stream');
+    res.status(state.status);
+    if (Buffer.isBuffer(result.body)) {
+      res.end(result.body);
+      return;
+    }
+    pipeline(result.body, res, (error) => {
+      if (error) logger.warn('[api] file answer stream ended early', { route: contract.key, error: error.message });
+    });
+    return;
+  }
+  const shaped = shapeAnswer(contract, result);
+  applyCookies(res, contract, state.cookies);
+  res.set(state.headers);
+  res.status(state.status).json(shaped);
+}
+
+/**
+ * The encryption pipeline always runs for a contract with encrypted fields. Routes cannot turn
+ * it off. The one deployment-wide exception is encryptedRoute's own `transitProxyIngress` rule,
+ * which the framework sets for every `app` route: on a stack without the Xyne Apps ingress
+ * transit proxy (TRANSIT_PROXY_INGRESS_ENABLED=false, e.g. prod today) bots call the backend
+ * directly and send plaintext, stored encrypted at rest as before.
+ */
+
+/**
+ * Xyne Apps addresses (`/apps/...`): with the ingress transit proxy deployed every call must
+ * come through it (requireTransitProxyIngress). Decided by the address, as infra routes all of
+ * /api/apps to the proxy, so no /apps route can leave it out.
+ */
+function isAppsAddress(path: string): boolean {
+  return path === '/apps' || path.startsWith('/apps/');
+}
+
+/**
+ * The handlers of one typed route, in this order and no other:
+ * gate check → Xyne Apps proxy check (/apps addresses) → body parsing → response encryption
+ * (encryptResponseBodyMiddleware) → login → upload parsing → validation → access checks →
+ * encryption pipeline (when the contract has encrypted fields) → handler → response,
+ * and the error answer for anything a step passes on.
+ */
+function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): MountedRoute<C> {
+  const auth = impl.auth;
+  const encryption = impl.encryption;
+  if (requestContractOf(contract) && !encryption) {
+    throw new Error(`[api] ${contract.key} has encrypted fields but its controller sets no \`encryption\``);
+  }
+  const handlers: RequestHandler[] = [
+    throughGate(contract),
+    ...(isAppsAddress(contract.path) ? [requireTransitProxyIngress] : []),
+    ...parseBody,
+    // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
+    encryptResponseBodyMiddleware as RequestHandler,
+    ...AUTH_STEPS[auth],
+    ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
+    ...(impl.upload ? [impl.upload] : []),
+    validate(contract, impl.invalidRequest),
+    ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks)] : []),
+    ...encryptionSteps(contract, encryption, auth),
+    respond(contract, impl),
+    // Last: an error any step passes on (anything not a ContractError) is answered here, in the
+    // route itself, so a typed request never reaches anything app.ts adds.
+    typedRouteErrors as unknown as RequestHandler,
+  ];
+  return { contract, handlers, impl } as unknown as MountedRoute<C>;
+}
+
+/**
+ * The answer to an error a typed route did not decide (anything not a ContractError). A
+ * deliberate client error keeps the app's answer (errorHandler): an AppError, or a body-parser
+ * error that is safe to show (bad JSON, a body over the limit). Anything else is logged in full
+ * and answers a fixed message, in the app's error shape: an exception's own text (a database
+ * error, an internal check) never reaches the client.
+ */
+function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextFunction): void {
+  const status = (err as { status?: unknown; statusCode?: unknown } | null)?.status ?? (err as { statusCode?: unknown } | null)?.statusCode;
+  const clientError =
+    err instanceof AppError ||
+    ((err as { expose?: unknown } | null)?.expose === true && typeof status === 'number' && status < 500);
+  if (clientError) {
+    errorHandler(err as Error, req, res, next);
+    return;
+  }
+  logger.error('[api] unexpected error in a typed route', {
+    route: req.apiContract?.key,
+    error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : err,
+  });
+  if (res.headersSent) return;
+  res.status(500).json({ success: false, error: 'Internal server error', timestamp: new Date().toISOString() });
+}
+
+/** Every mounted route's setup, with its routers' defaults merged in (access checks included), for callTyped. */
+const mountedImpls = new Map<AnyRouteContract, RouteImpl>();
+
+function mount(route: MountedRoute<AnyRouteContract>): void {
+  if (!registerContract(route.contract)) return;
+  const method = route.contract.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+  typedRouter[method](route.contract.path, ...route.handlers);
+  mountedImpls.set(route.contract, (route as unknown as { impl: RouteImpl }).impl);
+}
+
+/** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
+export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
+
+/**
+ * Runs a mounted typed route's own steps for another caller of the same API (the SDK
+ * dispatcher), so the two cannot drift: the request check, the route's access checks (its
+ * routers' included), its controller, and the answer check. The caller has already logged the
+ * user in and passes the raw params, query and body. A ContractError is the route's refusal.
+ *
+ * Not for routes with encrypted fields (their encryption pipeline is Express middleware) or for
+ * app-token routes (`app`, `slack-app`): those throw, so they fail loudly instead of running
+ * without their steps.
+ */
+export async function callTyped(contract: AnyRouteContract, req: Request, raw: RequestParts): Promise<TypedAnswer> {
+  const impl = mountedImpls.get(contract);
+  if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
+  if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
+  if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
+
+  const parts = checkRequest(contract, raw, impl.invalidRequest);
+  const input: CheckInput<AnyRouteContract> = {
+    params: parts.params as never,
+    query: parts.query as never,
+    body: parts.body as never,
+    user: req.user,
+    app: appCaller(req),
+    route: { method: req.method, path: req.originalUrl.split('?')[0] },
+    headers: req.headers,
+    cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
+    protocol: req.protocol,
+  };
+  const access = impl.checks ? await runChecks(impl.checks, input) : {};
+  const { reply, state } = newReply(contract);
+  const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
+  // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
+  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || state.cookies.length > 0) {
+    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file or cookies; callTyped serves JSON answers only`);
+  }
+  return {
+    status: state.status,
+    body: shapeAnswer(contract, result),
+    ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
+  };
+}
+
+// ─── Controllers and the routes file ────────────────────────────────────────────
+
+declare const controllerBrand: unique symbol;
+/** A controller made for contract `C` (`controller(api.…, fn)`): what the routes file places at C's name. */
+export type Controller<C extends AnyRouteContract> = {
+  readonly kind: 'CONTROLLER';
+  readonly contract: C;
+  readonly options: ControllerOptions<C, AccessChecks>;
+  readonly fn: ControllerFn<C, AccessChecks>;
+  readonly [controllerBrand]: C;
+};
+
+/** A contract with encrypted fields needs the options form, for its `encryption` setting. */
+type WithoutEncryptedFields<C> = HasEncryptedFields<C> extends true ? { 'has encrypted fields: pass options with `encryption`': never } : unknown;
+
+/**
+ * A route's controller, made from its contract: its input, its answer and `access` are typed from
+ * the route (and its checks), so the controller writes no types.
+ *
+ *   export const channelMembers = controller(api.channels.members, async ({ params, user }) => { … });
+ *
+ *   export const createApp = controller(api.apps.create, { checks: xyneApps(AccessType.WRITE) }, async ({ body, user }, reply) => {
+ *     …
+ *     reply.status(201);
+ *     return app;
+ *   });
+ */
+export function controller<C extends AnyRouteContract>(contract: C & WithoutEncryptedFields<C>, fn: ControllerFn<C, Record<never, never>>): Controller<C>;
+export function controller<C extends AnyRouteContract, A extends AccessChecks = Record<never, never>>(
+  contract: C,
+  options: ControllerOptions<C, A>,
+  fn: ControllerFn<C, A>,
+): Controller<C>;
+export function controller(contract: AnyRouteContract, optionsOrFn: unknown, maybeFn?: unknown): Controller<AnyRouteContract> {
+  const [options, fn] = typeof optionsOrFn === 'function' ? [{}, optionsOrFn] : [optionsOrFn, maybeFn];
+  return { kind: 'CONTROLLER', contract, options, fn } as unknown as Controller<AnyRouteContract>;
+}
+
+/**
+ * What a group sets for every route in it, at any depth: access checks (they add up: the outer
+ * group's run first, and an inner group or a controller cannot replace one) and the wire format
+ * for a bad request (a controller's own wins).
+ */
+export type GroupDefaults = {
+  checks?: AccessChecks;
+  invalidRequest?: () => ContractError;
+  /** Whether the group's routes are mounted at all, decided once at startup (see ControllerOptions.enabled). */
+  enabled?: () => boolean;
+  /** Every route in the group acts for the workspace (see ControllerOptions.workspaceScoped). */
+  workspaceScoped?: boolean;
+};
+
+declare const groupBrand: unique symbol;
+/** A part of the routes file with shared settings (`group`). */
+export type RouteGroupNode<T> = {
+  readonly kind: 'ROUTE_GROUP';
+  readonly defaults: GroupDefaults;
+  readonly tree: RoutesTree<T>;
+  readonly [groupBrand]: T;
+};
+
+/** The routes file's shape for API table `T`: a controller per contract, the same shape per nested route. */
+export type RoutesTree<T> = {
+  [K in keyof T]: T[K] extends AnyRouteContract ? Controller<T[K]> : RoutesTree<T[K]> | RouteGroupNode<T[K]>;
+};
+
+/** Settings shared by every route of a part of the API: `analytics: group({ checks: { … } }, { … })`. */
+export function group<T>(defaults: GroupDefaults, tree: RoutesTree<T>): RouteGroupNode<T> {
+  return { kind: 'ROUTE_GROUP', defaults, tree } as unknown as RouteGroupNode<T>;
+}
+
+declare const implementedBrand: unique symbol;
+/** The API and its routes file, checked against each other; `mountApi` mounts it. */
+export type ImplementedApi = { readonly api: RouteTable; readonly tree: unknown; readonly [implementedBrand]: true };
+
+/**
+ * The routes file: the controller of every route of the API, in the API's shape. No paths (the
+ * API has them), no logins (the API's auth map has them). A missing route, an extra one, or a
+ * controller made for another route is a type error, and stops startup.
+ */
+export function implement<T extends RouteTable>(apiTable: T, tree: RoutesTree<T>): ImplementedApi {
+  return { api: apiTable, tree } as unknown as ImplementedApi;
+}
+
+function mergeDefaults(parent: GroupDefaults, child: GroupDefaults, where: string): GroupDefaults {
+  const checks: AccessChecks = { ...(parent.checks ?? {}) };
+  for (const [name, check] of Object.entries(child.checks ?? {})) {
+    if (name in checks) {
+      // An inner group or a controller must not replace an outer check.
+      throw new Error(`[api] ${where}: access check "${name}" is already set by an outer group`);
+    }
+    checks[name] = check;
+  }
+  return {
+    checks,
+    invalidRequest: child.invalidRequest ?? parent.invalidRequest,
+    workspaceScoped: child.workspaceScoped || parent.workspaceScoped,
+  };
+}
+
+function isGroupNode(node: unknown): node is RouteGroupNode<RouteTable> {
+  return !!node && typeof node === 'object' && (node as { kind?: unknown }).kind === 'ROUTE_GROUP';
+}
+
+function isController(node: unknown): node is Controller<AnyRouteContract> {
+  return !!node && typeof node === 'object' && (node as { kind?: unknown }).kind === 'CONTROLLER';
+}
+
+/** A controller's route setup, with its login and its groups' settings. */
+function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: GroupDefaults): RouteImpl {
+  const options = ctrl.options as ControllerOptions<AnyRouteContract, AccessChecks> & { encryption?: EncryptionImpl };
+  const merged = mergeDefaults(defaults, { checks: options.checks, invalidRequest: options.invalidRequest, workspaceScoped: options.workspaceScoped }, ctrl.contract.key);
+  return {
+    auth,
+    workspaceScoped: merged.workspaceScoped,
+    upload: options.upload,
+    encryption: options.encryption,
+    checks: merged.checks,
+    invalidRequest: merged.invalidRequest,
+    run: ctrl.fn as RouteImpl['run'] };
+}
+
+/** Builds and mounts every route of `table`, in table order, with its groups' settings and its login from the auth map. */
+function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, where: string): void {
+  let entries = node as Record<string, unknown>;
+  let defaults = inherited;
+  while (isGroupNode(entries)) {
+    const groupDefaults = (entries as unknown as RouteGroupNode<RouteTable>).defaults;
+    // Off for this deployment: not mounted, so its routes answer as unknown addresses.
+    if (groupDefaults.enabled && !groupDefaults.enabled()) return;
+    defaults = mergeDefaults(defaults, groupDefaults, where);
+    entries = (entries as unknown as RouteGroupNode<RouteTable>).tree as unknown as Record<string, unknown>;
+  }
+  for (const [name, contractOrTable] of Object.entries(table)) {
+    const entry = entries?.[name];
+    if (!entry) throw new Error(`[api] the routes file has no entry for ${where}.${name}`);
+    if ((contractOrTable as { kind?: unknown }).kind !== 'ROUTE') {
+      mountTree(contractOrTable as RouteTable, entry, defaults, `${where}.${name}`);
+      continue;
+    }
+    const contract = contractOrTable as AnyRouteContract;
+    if (!isController(entry) || entry.contract !== contract) {
+      throw new Error(`[api] ${where}.${name}: the routes file must place the controller made for this route, controller(${where}.${name}, …)`);
+    }
+    const routeAuth = apiAuth.of(contract);
+    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in the API's auth map (packages/shared/src/api/index.ts)`);
+    const enabled = (entry.options as { enabled?: () => boolean }).enabled;
+    if (enabled && !enabled()) continue;
+    mount(build(contract, implOf(entry, routeAuth, defaults)));
+  }
+}
+
+/** Mounts the whole routes file. Called once, at startup. */
+export function mountApi(implemented: ImplementedApi): void {
+  mountTree(implemented.api, implemented.tree, {}, 'api');
+}
+
+/** Mount one controller outside the routes file (tests), with its login given here. */
+export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth: RouteAuth): void {
+  mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
+}
+
+/** createApp only: mounts the typed router at /api. */
+export function mountTypedRoutes(app: Application): void {
+  app.use('/api', typedRouter);
+}
+

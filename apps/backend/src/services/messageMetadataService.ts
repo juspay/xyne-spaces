@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { db } from '@/database/client';
 import { unwrapForColumn } from '@/database/unwrapUnreadable';
-import { compose } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/compose';
 import { seal, storedInputs } from '@/services/encryption/mdCompose';
 import { logger } from '@/utils/logger';
 import {
@@ -78,7 +78,7 @@ export class MessageMetadataService {
       select: { replies_md: true, workspaceId: true },
     });
     if (!conversation) return undefined;
-    const result = await compose(
+    const result = await composeSafe(
       {
         template: repliesMdAddReplierTemplate,
         inputs: storedInputs(repliesMdAddReplierTemplate, { repliesMd: conversation.replies_md, replierId: replierUserId }),
@@ -147,7 +147,7 @@ export class MessageMetadataService {
   }
   /** `initial_message_md` for a conversation not stored yet, built by compose from its first message (createdAt in ms). */
   async composeNewInitialMessageMd(message: object, workspaceId: string): Promise<string> {
-    const result = await compose(
+    const result = await composeSafe(
       { template: initialMessageMdTemplate, inputs: storedInputs(initialMessageMdTemplate, message) },
       { workspaceId },
     );
@@ -162,7 +162,7 @@ export class MessageMetadataService {
       select: { messageId: true, conversationId: true, senderId: true, content: true, msgType: true, createdAt: true },
     });
     if (!parent) return undefined;
-    const result = await compose(
+    const result = await composeSafe(
       { template: parentMessageMdTemplate, inputs: storedInputs(parentMessageMdTemplate, { ...parent, createdAt: parent.createdAt.getTime() }) },
       { workspaceId },
     );
@@ -188,7 +188,7 @@ export class MessageMetadataService {
     if (!message) return;
 
     // The message text is unreadable: the encryption service builds the md (initialMessageMd).
-    const result = await compose(
+    const result = await composeSafe(
       {
         template: initialMessageMdTemplate,
         inputs: storedInputs(initialMessageMdTemplate, { ...message, createdAt: message.createdAt.getTime() }),
@@ -231,7 +231,7 @@ export class MessageMetadataService {
 
     if (!message) return;
 
-    const result = await compose(
+    const result = await composeSafe(
       {
         template: parentMessageMdTemplate,
         inputs: storedInputs(parentMessageMdTemplate, { ...message, createdAt: message.createdAt.getTime() }),

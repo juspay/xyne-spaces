@@ -1,23 +1,13 @@
 import { Request, Response } from 'express';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
-import { ExternalSourcePlatform } from '@/integrations/core/types';
 import {
-  SOCIAL_MEDIA_PLATFORMS,
-  isSocialMediaPlatform,
-  isMetaMessagingPlatform,
-} from '@/integrations/social-media/constants';
-import {
-  buildSlackDeskSourceName,
-  resolveAppDeskInstalledAppId,
-  extractSlackChannelId,
-} from '../integrations/core/deskSources';
+  buildSlackDeskSourceName } from '../integrations/core/deskSources';
 import { ChannelRepository, CreateChannelInput } from '../database/repositories/channelRepository';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository';
 import { ConversationRepository, CreateConversationInput } from '../database/repositories/conversationRepository';
 import { MessageRepository, CreateMessageInput } from '../database/repositories/messageRepository';
 import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository';
 import { UserRepository } from '../database/repositories/users';
-import { UserGroupRepository } from '../database/repositories/userGroups';
 import { ProjectRepository } from '../database/repositories/projectRepository';
 import { type User } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
@@ -34,10 +24,10 @@ import {
   AppPermissionType,
   ActivityClassification,
   ActivityClassificationJobType, ChannelType, ChannelRole,
+  api,
   normalizeHistoryScope,
   type AddGroupDmParticipantsRequest,
-  type AddGroupDmParticipantsResponse,
-} from '@xyne/shared';
+  type AddGroupDmParticipantsResponse } from '@xyne/shared';
 import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
@@ -45,9 +35,7 @@ import { notificationService } from '../services/notificationService';
 import { ChannelParticipantsSideEffectHandler } from '../zero/side-effects/tables/channel-participants-handler';
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import {
-  CreateChannelResponse,
-  CheckDuplicateChannelResponse,
-} from '../api/types/ChannelTypes';
+  CreateChannelResponse } from '../api/types/ChannelTypes';
 import { websocketService } from '../services/websocketService';
 import { createChannelCreatedActivity } from '../utils/channelActivityUtils';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';
@@ -57,7 +45,6 @@ import { userActivityTrackingService } from '@/services/userActivityTrackingServ
 import { vespaQueue } from '@/queues/vespaQueue';
 import { channelSchema } from '@/vespa/src/types';
 import { db } from '@/database/client';
-import { hasProjectAdminAccess } from '@/database/acl/admin-access';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import {logger} from '@/utils/logger';
 import { messageMetadataService } from '@/services/messageMetadataService';
@@ -69,12 +56,14 @@ import { encrypt, decrypt } from '@/services/encryptionService';
 import { canManageApps, findInstalledApp, linkChannelsDesk } from '@/channelsDesk/admin';
 import { channelsDeskOf } from '@/channelsDesk/desk';
 
-import { vespaService } from '@/services/vespaSearch';
-import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { groupDmParticipantService } from '@/services/groupDmParticipantService';
 import { AppError } from '@/middleware/errorHandler';
+import { ContractError, controller } from '@/framework/api';
 import { sendForwardedMessageTx } from '@/bypassAcl/transactions/channelController';
+import { callConnectionService } from '@/services/telephony/callConnectionService';
+import { CallConfigError } from '@/services/telephony/callProvider';
+import { deskCallSettingsService } from '@/services/telephony/deskCallSettingsService';
 
 export class ChannelController {
   channelRepository: ChannelRepository;
@@ -83,12 +72,10 @@ export class ChannelController {
   private messageRepository: MessageRepository;
   private messageAttachmentRepository: MessageAttachmentRepository;
   private userRepository: UserRepository;
-  private userGroupRepository: UserGroupRepository;
   private channelUserStatusRepository: ChannelUserStatusRepository;
   private projectRepository: ProjectRepository;
   private emailChannelPreferenceRepository: EmailChannelPreferenceRepository;
   private externalSourceRepository: ExternalSourceRepository;
-  private channelEmailAliasService: ChannelEmailAliasService;
 
   constructor() {
     this.channelRepository = new ChannelRepository();
@@ -97,12 +84,10 @@ export class ChannelController {
     this.messageRepository = new MessageRepository();
     this.messageAttachmentRepository = new MessageAttachmentRepository();
     this.userRepository = new UserRepository();
-    this.userGroupRepository = new UserGroupRepository();
     this.channelUserStatusRepository = new ChannelUserStatusRepository();
     this.projectRepository = new ProjectRepository();
     this.emailChannelPreferenceRepository = new EmailChannelPreferenceRepository();
     this.externalSourceRepository = new ExternalSourceRepository();
-    this.channelEmailAliasService = new ChannelEmailAliasService();
   }
 
   // Helper method to get user info
@@ -187,8 +172,7 @@ export class ChannelController {
         operationType,
         participants: newParticipants,
         adminUserId: authData.id,
-        adminUserName: authData.name,
-      };
+        adminUserName: authData.name };
 
       // Create conversation for system message
       const conversationData: CreateConversationInput = {
@@ -206,15 +190,13 @@ export class ChannelController {
         content: systemContent,
         msgType: MessageType.SYSTEM,
         hasAttachment: false,
-        metadata: messageMetadata,
-      };
+        metadata: messageMetadata };
 
       const createdMessage = await this.messageRepository.create(messageData);
 
       // Update conversation with real initial message ID
       await this.conversationRepository.update(conversation.conversationId, {
-        initialMessageId: createdMessage.messageId,
-      });
+        initialMessageId: createdMessage.messageId });
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
 
       // Reopen DM for all participants so they can see the system message
@@ -235,8 +217,7 @@ export class ChannelController {
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
-        createdAt: createdMessage.createdAt,
-      };
+        createdAt: createdMessage.createdAt };
 
       await websocketService.broadcastToSession(channelId, 'new_conversation', conversationMessage);
       await redisService.broadcastMessageToSession(channelId, conversationMessage);
@@ -300,16 +281,12 @@ export class ChannelController {
             targetUserId: changes[0].userId,
             targetUserName: changes[0].userName,
             oldRole: changes[0].oldRole,
-            newRole: changes[0].newRole,
-          }),
+            newRole: changes[0].newRole }),
           changes,
           updatedBy: actor.id,
-          updatedByName: actor.name,
-        },
-      });
+          updatedByName: actor.name } });
       await this.conversationRepository.update(conversation.conversationId, {
-        initialMessageId: createdMessage.messageId,
-      });
+        initialMessageId: createdMessage.messageId });
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
       await this.channelUserStatusRepository.reopenForAllParticipants(channelId);
 
@@ -325,8 +302,7 @@ export class ChannelController {
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
-        createdAt: createdMessage.createdAt,
-      };
+        createdAt: createdMessage.createdAt };
       await websocketService.broadcastToSession(channelId, 'new_conversation', conversationMessage);
       await redisService.broadcastMessageToSession(channelId, conversationMessage);
     } catch (error) {
@@ -375,16 +351,14 @@ export class ChannelController {
 
       // Update conversation with real initial message ID
       await this.conversationRepository.update(conversation.conversationId, {
-        initialMessageId: createdMessage.messageId,
-      });
+        initialMessageId: createdMessage.messageId });
       const targetChannel = await this.channelRepository.findById(channelId);
       if (targetChannel) {
         await ensureDmConversationAuthorParticipant({
           channelId,
           conversationId: conversation.conversationId,
           senderId,
-          scopeType: targetChannel.scopeType as ChannelScopeType,
-        });
+          scopeType: targetChannel.scopeType as ChannelScopeType });
       }
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
 
@@ -481,8 +455,7 @@ export class ChannelController {
                 channelId,
                 isThreadActivity: false,
                 classification: ActivityClassification.PENDING,
-                classificationJobType: ActivityClassificationJobType.SPECIAL_MENTION_AUDIENCE,
-              })),
+                classificationJobType: ActivityClassificationJobType.SPECIAL_MENTION_AUDIENCE })),
             );
           }
         } else {
@@ -520,8 +493,7 @@ export class ChannelController {
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
-        createdAt: createdMessage.createdAt,
-      };
+        createdAt: createdMessage.createdAt };
 
       await websocketService.broadcastToSession(channelId, 'new_conversation', conversationMessage);
       await redisService.broadcastMessageToSession(channelId, conversationMessage);
@@ -535,8 +507,7 @@ export class ChannelController {
           hasAttachment: createdMessage.hasAttachment,
           attachments: [],
           createdAt: createdMessage.createdAt,
-          sender: senderInfo,
-        }
+          sender: senderInfo }
       };
     } catch (error) {
       logger.error('Error sending initial message:', error);
@@ -650,8 +621,7 @@ export class ChannelController {
         originalChannelId: originalConversation?.channelId || null,
         originalConversationId: originalMessage.conversationId,
         optionalText: forwardedMessage.optionalMessage || null,
-        content: forwardedContent,
-      });
+        content: forwardedContent });
 
       // Use transaction for all write operations to maintain atomicity
       const channelWorkspaceId = await this.channelRepository.getWorkspaceId(channelId);
@@ -691,8 +661,7 @@ export class ChannelController {
             if (mentioned.length > 0) {
               const members = await db.user.findMany({
                 where: { id: { in: channelParticipants.map(p => p.userId) } },
-                select: { id: true, name: true, displayName: true },
-              });
+                select: { id: true, name: true, displayName: true } });
               const nameById = new Map(members.map(u => [u.id, u.displayName || u.name]));
               mentioned.forEach(u => mentionedIds.add(u.userId));
               await notifyMentioned([...mentionedIds], {
@@ -706,15 +675,13 @@ export class ChannelController {
                 senderPicture: senderInfo.picture ?? '',
                 cleanContent,
                 isReply: false,
-                isGroupDM: true,
-              });
+                isGroupDM: true });
               await activityService.createActivities(
                 mentionActivities(mentioned, {
                   messageId: result.createdMessage.messageId,
                   channelId,
                   senderId,
-                  isThreadActivity: false,
-                }),
+                  isThreadActivity: false }),
               );
             }
           } catch (error) {
@@ -754,8 +721,7 @@ export class ChannelController {
         msgType: result.createdMessage.msgType,
         hasAttachment: result.createdMessage.hasAttachment,
         attachments: result.copiedAttachments,
-        createdAt: result.createdMessage.createdAt,
-      };
+        createdAt: result.createdMessage.createdAt };
 
       await websocketService.broadcastToSession(channelId, 'new_conversation', conversationMessage);
       await redisService.broadcastMessageToSession(channelId, conversationMessage);
@@ -770,9 +736,7 @@ export class ChannelController {
           attachments: result.copiedAttachments,
           createdAt: result.createdMessage.createdAt,
           sender: senderInfo,
-          metadata: {},
-        },
-      };
+          metadata: {} } };
     } catch (error) {
       logger.error('Error sending forwarded message:', error);
       // Don't fail the entire operation if message creation fails
@@ -798,6 +762,9 @@ export class ChannelController {
         slackChannelId,
         installedAppId,
         boardId,
+        callConnectionId,
+        callRoutingKeys,
+        callIsDefault,
       }: {
         scopeType: ChannelScopeType;
         scopeId?: string;
@@ -813,6 +780,9 @@ export class ChannelController {
         slackChannelId?: string;
         installedAppId?: string;
         boardId?: string;
+        callConnectionId?: string;
+        callRoutingKeys?: string[];
+        callIsDefault?: boolean;
       } = req.body;
 
       const userId = req.user!.id;
@@ -831,8 +801,7 @@ export class ChannelController {
           error: projectIdRequired ? 'ScopeType and projectId are required' : 'ScopeType is required',
           details: {
             scopeType: !scopeType ? 'ScopeType is required' : undefined,
-            projectId: projectIdRequired && !projectId ? 'ProjectId is required' : undefined,
-          }
+            projectId: projectIdRequired && !projectId ? 'ProjectId is required' : undefined }
         });
         return;
       }
@@ -881,8 +850,7 @@ export class ChannelController {
           const workspaceId = req.user!.workspaceId!;
           const sharedSource = await db.externalSource.findFirst({
             where: { workspaceId, ...WORKSPACE_LEVEL, sourceType: { in: ['google', 'microsoft'] }, isActive: true },
-            select: { displayName: true, isActive: true },
-          });
+            select: { displayName: true, isActive: true } });
           if (!sharedSource) {
             res.status(409).json({ error: 'Workspace has no shared desk email configured' });
             return;
@@ -893,8 +861,7 @@ export class ChannelController {
           }
           const claimants = await db.emailChannelPreference.findMany({
             where: { workspaceId, OR: [{ dlEmail: { not: null } }, { NOT: { dlAliases: null } }] },
-            select: { dlEmail: true, dlAliases: true },
-          });
+            select: { dlEmail: true, dlAliases: true } });
           const target = dlEmail.trim().toLowerCase();
           if (claimants.some(pref => dlAddressesFor(pref).includes(target))) {
             res.status(409).json({ error: 'A desk already exists for this DL' });
@@ -908,6 +875,40 @@ export class ChannelController {
           res.status(400).json({ error: 'deskType CALL is required for CALL channels' });
           return;
         }
+        // Optional: a call desk can also get its connection later in Desk Settings.
+        if (callConnectionId !== undefined) {
+          const validRoutingKeys =
+            callRoutingKeys === undefined ||
+            (Array.isArray(callRoutingKeys) && callRoutingKeys.every(key => typeof key === 'string'));
+          if (
+            typeof callConnectionId !== 'string' ||
+            !validRoutingKeys ||
+            (callIsDefault !== undefined && typeof callIsDefault !== 'boolean')
+          ) {
+            res.status(400).json({ error: 'Invalid call connection settings' });
+            return;
+          }
+          const callConnection = await callConnectionService.get(req.user!.workspaceId!, callConnectionId);
+          if (!callConnection) {
+            res.status(400).json({ error: 'Call connection not found' });
+            return;
+          }
+          // A taken campaign or default is rejected before the desk is created.
+          try {
+            await deskCallSettingsService.assertNewDeskRoutingFree(
+              req.user!.workspaceId!,
+              callConnection.id,
+              { routingKeys: callRoutingKeys ?? [], isDefault: callIsDefault === true },
+              callConnection.provider.routingKeyLabel,
+            );
+          } catch (error) {
+            if (error instanceof CallConfigError) {
+              res.status(error.statusCode).json({ error: error.message });
+              return;
+            }
+            throw error;
+          }
+        }
       }
 
       // SLACK channels — slackChannelId is required, workspace must have Slack connected.
@@ -917,8 +918,7 @@ export class ChannelController {
           return;
         }
         const slackWorkspaceSource = await db.externalSource.findFirst({
-          where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true },
-        });
+          where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true } });
         if (!slackWorkspaceSource) {
           res.status(503).json({ error: 'Slack is not connected for this workspace. Please connect Slack first.' });
           return;
@@ -931,8 +931,7 @@ export class ChannelController {
         // the create falls through to a truthful `name` unique violation.
         const existingSource = await db.externalSource.findFirst({
           where: { name: sourceName, workspaceId: req.user!.workspaceId! },
-          select: { id: true, isActive: true },
-        });
+          select: { id: true, isActive: true } });
         if (existingSource?.isActive) {
           res.status(409).json({ error: 'A desk already exists for this Slack channel' });
           return;
@@ -946,8 +945,7 @@ export class ChannelController {
         }
         const installedApp = await db.installedApps.findUnique({
           where: { id: installedAppId },
-          select: { id: true, userId: true, user: { select: { workspaceId: true } } },
-        });
+          select: { id: true, userId: true, user: { select: { workspaceId: true } } } });
         if (!installedApp || installedApp.user.workspaceId !== req.user!.workspaceId!) {
           res.status(404).json({ error: 'App is not installed in this workspace' });
           return;
@@ -956,10 +954,8 @@ export class ChannelController {
           where: {
             installedAppId,
             status: { in: [AppPermissionStatus.APPROVED, AppPermissionStatus.PENDINGDELETE] },
-            permission: { name: 'desk', type: AppPermissionType.WRITE },
-          },
-          select: { id: true },
-        });
+            permission: { name: 'desk', type: AppPermissionType.WRITE } },
+          select: { id: true } });
         if (!hasDeskWrite) {
           res.status(403).json({ error: 'App must have the desk:write permission to back a desk' });
           return;
@@ -1017,8 +1013,7 @@ export class ChannelController {
             id: existingDM.id,
             name: existingDM.name,
             scopeType: existingDM.scopeType,
-            createdAt: existingDM.createdAt,
-          });
+            createdAt: existingDM.createdAt });
           return;
         }
       }
@@ -1054,8 +1049,7 @@ export class ChannelController {
         workspaceId: req.user!.workspaceId!,
         type: (channelType || 'DEFAULT') as ChannelType,
         // Desk channels: honour the requested board as the default mapping (else oldest).
-        ...(boardId && { defaultBoardId: boardId }),
-      };
+        ...(boardId && { defaultBoardId: boardId }) };
 
       const channel = await this.channelRepository.create(channelData);
 
@@ -1122,8 +1116,7 @@ export class ChannelController {
           const firstBoard = await db.board.findFirst({
             where: { projectId: projectId },
             orderBy: { createdAt: 'asc' },
-            select: { id: true },
-          });
+            select: { id: true } });
           resolvedBoardId = firstBoard?.id;
           if (!resolvedBoardId) {
             logger.error('Cannot create DL desk: project has no boards', { projectId: projectId });
@@ -1142,9 +1135,7 @@ export class ChannelController {
             ...(isDl && {
               dlEmail: dlEmail!,
               workspaceId: req.user!.workspaceId!,
-              sendAsEmail: dlEmail!,
-            }),
-          });
+              sendAsEmail: dlEmail! }) });
         } catch (error) {
           if (isDl) {
             logger.error('Failed to create DL EmailChannelPreference, rolling back channel', error);
@@ -1171,8 +1162,7 @@ export class ChannelController {
             const firstBoard = await db.board.findFirst({
               where: { projectId: projectId },
               orderBy: { createdAt: 'asc' },
-              select: { id: true },
-            });
+              select: { id: true } });
             if (!firstBoard) {
               await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
               res.status(409).json({ error: 'Project has no boards configured — cannot create call desk' });
@@ -1187,13 +1177,26 @@ export class ChannelController {
             deskType: DeskType.CALL,
             boardId: callBoardId,
             emailMergeMode: EmailMergeMode.DISABLED,
-            ...(assigneeUserGroupId && { assigneeUserGroupId }),
-          });
+            ...(assigneeUserGroupId && { assigneeUserGroupId }) });
+
+          if (callConnectionId) {
+            await deskCallSettingsService.save(req.user!.workspaceId!, channel.id, {
+              connectionId: callConnectionId,
+              routingKeys: callRoutingKeys ?? [],
+              isDefault: callIsDefault === true,
+            });
+          }
         } catch (error) {
           logger.error('Failed to create call desk resources, rolling back channel', error);
+          await db.emailChannelPreference.deleteMany({ where: { channelId: channel.id } }).catch(() => {});
           await db.channel.delete({ where: { id: channel.id } }).catch(err => {
             logger.error(`Channel rollback failed for ${channel.id}`, err);
           });
+          // e.g. a campaign another desk already routes: tell the user why.
+          if (error instanceof CallConfigError) {
+            res.status(error.statusCode).json({ error: error.message });
+            return;
+          }
           res.status(500).json({ error: 'Failed to create call desk' });
           return;
         }
@@ -1215,15 +1218,13 @@ export class ChannelController {
             deskType: DeskType.CHANNELS,
             boardId: channelsDeskBoardId,
             emailMergeMode: EmailMergeMode.DISABLED,
-            ...(assigneeUserGroupId && { assigneeUserGroupId }),
-          });
+            ...(assigneeUserGroupId && { assigneeUserGroupId }) });
           await linkChannelsDesk({
             workspaceId: req.user!.workspaceId!,
             installedAppId: installedAppId!,
             appName: channelsDeskAppName,
             deskChannelId: channel.id,
-            linkedBy: userId,
-          });
+            linkedBy: userId });
         } catch (error) {
           logger.error('Failed to create channels desk, rolling back channel', error);
           await db.emailChannelPreference.deleteMany({ where: { channelId: channel.id } }).catch(() => {});
@@ -1243,8 +1244,7 @@ export class ChannelController {
             const firstBoard = await db.board.findFirst({
               where: { projectId: projectId },
               orderBy: { createdAt: 'asc' },
-              select: { id: true },
-            });
+              select: { id: true } });
             if (!firstBoard) {
               await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
               res.status(409).json({ error: 'Project has no boards configured — cannot create Slack desk' });
@@ -1259,14 +1259,12 @@ export class ChannelController {
             deskType: DeskType.SLACK,
             boardId: slackBoardId,
             emailMergeMode: EmailMergeMode.DISABLED,
-            ...(assigneeUserGroupId && { assigneeUserGroupId }),
-          });
+            ...(assigneeUserGroupId && { assigneeUserGroupId }) });
 
           const sourceName = buildSlackDeskSourceName(slackChannelId);
           // Read bot token from workspace-level Slack source
           const slackWorkspaceSource = await db.externalSource.findFirst({
-            where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true },
-          });
+            where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true } });
           if (!slackWorkspaceSource) {
             await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
             res.status(503).json({ error: 'Slack is not connected for this workspace' });
@@ -1275,21 +1273,18 @@ export class ChannelController {
           const slackCreds = JSON.parse(decrypt(slackWorkspaceSource.credentials));
           const credentials = encrypt(JSON.stringify({
             signingSecret: slackCreds.signingSecret,
-            botOauthToken: slackCreds.botOauthToken,
-          }));
+            botOauthToken: slackCreds.botOauthToken }));
 
           // Reactivate existing or create new ExternalSource. Workspace-scoped for
           // the same reason as the pre-check above.
           const existingSource = await db.externalSource.findFirst({
             where: { name: sourceName, workspaceId: req.user!.workspaceId! },
-            select: { id: true },
-          });
+            select: { id: true } });
 
           if (existingSource) {
             await db.externalSource.update({
               where: { id: existingSource.id },
-              data: { isActive: true, credentials, channelId: channel.id, displayName: name! },
-            });
+              data: { isActive: true, credentials, channelId: channel.id, displayName: name! } });
           } else {
             await db.externalSource.create({
               data: {
@@ -1299,9 +1294,7 @@ export class ChannelController {
                 channelId: channel.id,
                 credentials,
                 isActive: true,
-                workspaceId: req.user!.workspaceId!,
-              },
-            });
+                workspaceId: req.user!.workspaceId! } });
           }
         } catch (error) {
           logger.error('Failed to create Slack desk resources, rolling back channel', error);
@@ -1325,8 +1318,7 @@ export class ChannelController {
             const firstBoard = await db.board.findFirst({
               where: { projectId: projectId },
               orderBy: { createdAt: 'asc' },
-              select: { id: true },
-            });
+              select: { id: true } });
             if (!firstBoard) {
               await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
               res.status(409).json({ error: 'Project has no boards configured — cannot create app desk' });
@@ -1337,8 +1329,7 @@ export class ChannelController {
 
           const installedApp = await db.installedApps.findUnique({
             where: { id: installedAppId },
-            select: { id: true, userId: true, user: { select: { workspaceId: true } } },
-          });
+            select: { id: true, userId: true, user: { select: { workspaceId: true } } } });
           if (!installedApp || installedApp.user.workspaceId !== req.user!.workspaceId!) {
             await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
             res.status(404).json({ error: 'App is not installed in this workspace' });
@@ -1351,15 +1342,13 @@ export class ChannelController {
             deskType: DeskType.APP,
             boardId: appBoardId,
             emailMergeMode: EmailMergeMode.DISABLED,
-            ...(assigneeUserGroupId && { assigneeUserGroupId }),
-          });
+            ...(assigneeUserGroupId && { assigneeUserGroupId }) });
 
           await this.externalSourceRepository.connectAppToChannel({
             channelId: channel.id,
             installedAppId,
             workspaceId: req.user!.workspaceId!,
-            displayName: name!,
-          });
+            displayName: name! });
 
           await this.channelParticipantRepository.addParticipant(
             channel.id,
@@ -1391,8 +1380,7 @@ export class ChannelController {
       void userActivityTrackingService.trackChannelCreated(userId, {
         channelId: channel.id,
         name: channel.name,
-        scopeType: channel.scopeType,
-      });
+        scopeType: channel.scopeType });
 
       // Queue channel for Vespa ingestion AFTER participants are added
       //await this.channelRepository.queueChannelForVespa(channel.id, 'feed');
@@ -1406,8 +1394,7 @@ export class ChannelController {
         description: channel.description,
         visibility: channel.visibility as ChannelVisibility,
         projectId: projectId ?? '',
-        createdAt: channel.createdAt,
-      };
+        createdAt: channel.createdAt };
 
       // Include participant results if any were processed
       if (participantAddResults.length > 0) {
@@ -1438,8 +1425,7 @@ export class ChannelController {
         jobType: "feed",
         docId: channel.id,
         userId: userId,
-        workspaceId: req.user!.workspaceId!,
-      }).catch(async (error) => {
+        workspaceId: req.user!.workspaceId! }).catch(async (error) => {
         logger.error('Error queuing Vespa job for channel:', error);
         // Log failed insertion to Postgres for later retry
         try {
@@ -1456,9 +1442,7 @@ export class ChannelController {
                 errorDetails: JSON.stringify(error),
                 userId: userId,
                 createdAt: new Date(),
-                workspaceId: req.user!.workspaceId!,
-              },
-            });
+                workspaceId: req.user!.workspaceId! } });
           }
         } catch (dbError) {
           logger.error('Failed to log Vespa insertion error to database:', dbError);
@@ -1490,497 +1474,6 @@ export class ChannelController {
   };
 
   // POST /api/channels/check-duplicate - Check if channel name is duplicate
-  checkDuplicate = async (req: Request, res: Response): Promise<void> => {
-    try {
-      // projectId is accepted for backwards compatibility with older clients but
-      // is no longer required or used: duplicate-channel checks are workspace-scoped.
-      const { name, projectId }: { name: string; projectId?: string } = req.body;
-
-      // Validate required fields
-      if (!name) {
-        res.status(400).json({
-          error: 'Name is required',
-          details: {
-            name: 'Name is required',
-          }
-        });
-        return;
-      }
-
-      // Check if channel name exists within the workspace
-      const workspaceId = req.user?.workspaceId;
-      if (!workspaceId) {
-        res.status(400).json({ error: 'Missing workspaceId' });
-        return;
-      }
-      const isDuplicate = await this.channelRepository.checkDuplicateName(name.trim(), workspaceId);
-
-      const response: CheckDuplicateChannelResponse = {
-        isDuplicate,
-        name: name.trim(),
-        ...(projectId ? { projectId } : {}),
-      };
-
-      res.status(200).json(response);
-    } catch (error) {
-      logger.error('Error checking channel duplicate:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  getConnectedEmail = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { channelId } = req.params;
-      if (!channelId) {
-        res.status(400).json({ error: 'channelId is required' });
-        return;
-      }
-
-      // This endpoint returns the channel's connected desk mailbox / owner account
-      // email. Gate it with the same rule the socket layer uses (canAccessChannel):
-      // workspace boundary + participant-only for PRIVATE channels.
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
-      if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-      const channel = await this.channelRepository.findById(channelId);
-      if (!channel || channel.workspaceId !== workspaceId) {
-        res.status(404).json({ error: 'Channel not found' });
-        return;
-      }
-      if (channel.visibility === 'PRIVATE') {
-        const isParticipant = await this.channelParticipantRepository.isParticipant(channelId, userId);
-        if (!isParticipant) {
-          res.status(403).json({ error: 'Forbidden' });
-          return;
-        }
-      }
-
-      res.setHeader('Cache-Control', 'private, no-cache');
-
-      // Slack channels and apps can be bound onto any desk type; they must not shadow the desk's own source.
-      const source = await db.externalSource.findFirst({
-        where: {
-          channelId,
-          workspaceId,
-          NOT: {
-            sourceType: {
-              in: [
-                ...(channel.type === ChannelType.SLACK ? [] : [ExternalSourcePlatform.SLACK_DESK]),
-                ...(channel.type === ChannelType.APP ? [] : [ExternalSourcePlatform.APP_DESK]),
-              ],
-            },
-          },
-        },
-        select: { name: true, displayName: true, sourceType: true, isActive: true, externalIdentifier: true },
-        orderBy: { createdAt: 'desc' },
-      });
-      const hasSource = !!source;
-      let isConnected = source?.isActive === true;
-      const sourceType = source?.sourceType ?? null;
-
-      let connectedLabel: string | null = null;
-      let outboundConfigured = true;
-      let deskApps: Array<{
-        id: string;
-        displayName: string;
-        externalIdentifier: string | null;
-        packageName: string | null;
-        isActive: boolean;
-      }> = [];
-      if (source?.sourceType === ExternalSourcePlatform.APP_DESK) {
-        const installedAppId = resolveAppDeskInstalledAppId(source) ?? '';
-        const installedApp = await db.installedApps.findUnique({
-          where: { id: installedAppId },
-          select: { webhookUrl: true, app: { select: { name: true, signingSecret: true } } },
-        });
-        connectedLabel = installedApp?.app?.name ?? null;
-        outboundConfigured = Boolean(
-          installedApp?.webhookUrl?.trim() && installedApp.app?.signingSecret,
-        );
-      } else if (source?.sourceType === ExternalSourcePlatform.SLACK_DESK) {
-        connectedLabel = extractSlackChannelId(source.name);
-      } else if (sourceType && isSocialMediaPlatform(sourceType) && !isMetaMessagingPlatform(sourceType)) {
-        const reviewSources = await db.externalSource.findMany({
-          where: { channelId, workspaceId, sourceType: { in: [...SOCIAL_MEDIA_PLATFORMS] } },
-          select: {
-            id: true,
-            displayName: true,
-            externalIdentifier: true,
-            isActive: true,
-          },
-          orderBy: { createdAt: 'asc' },
-        });
-        const activeReviewSources = reviewSources.filter(reviewSource => reviewSource.isActive);
-        isConnected = activeReviewSources.length > 0;
-        deskApps = reviewSources.map(reviewSource => ({
-          id: reviewSource.id,
-          displayName: reviewSource.displayName,
-          externalIdentifier: reviewSource.externalIdentifier,
-          packageName: reviewSource.externalIdentifier,
-          isActive: reviewSource.isActive,
-        }));
-        connectedLabel = activeReviewSources
-          .map(reviewSource => reviewSource.displayName)
-          .join(', ') || 'No active apps';
-      } else if (source && isMetaMessagingPlatform(source.sourceType)) {
-        const igSources = await db.externalSource.findMany({
-          where: { channelId, workspaceId, sourceType: source.sourceType },
-          select: {
-            id: true,
-            displayName: true,
-            externalIdentifier: true,
-            isActive: true,
-          },
-          orderBy: { createdAt: 'asc' },
-        });
-        const activeIgSources = igSources.filter(s => s.isActive);
-        isConnected = activeIgSources.length > 0;
-        deskApps = igSources.map(s => ({
-          id: s.id,
-          displayName: s.displayName ?? s.externalIdentifier ?? '',
-          externalIdentifier: s.externalIdentifier,
-          packageName: s.externalIdentifier,
-          isActive: s.isActive,
-        }));
-        const handlePrefix = source.sourceType === ExternalSourcePlatform.INSTAGRAM ? '@' : '';
-        connectedLabel = activeIgSources.map(s => s.displayName ? `${handlePrefix}${s.displayName}` : s.externalIdentifier).join(', ') || null;
-      }
-
-      const fromDisplay = (source?.displayName ?? '').match(/[\w.+-]+@[\w.-]+\.[\w.-]+/)?.[0];
-      if (fromDisplay) {
-        const email = fromDisplay.toLowerCase();
-        res
-          .status(200)
-          .json({ email, isConnected, hasSource, sourceType, connectedLabel: connectedLabel ?? email, outboundConfigured, deskApps, googlePlayApps: deskApps });
-        return;
-      }
-
-      const preference = await db.emailChannelPreference.findUnique({
-        where: { channelId },
-        select: { ownerUserId: true },
-      });
-      if (preference?.ownerUserId) {
-        const owner = await db.user.findUnique({
-          where: { id: preference.ownerUserId },
-          select: { email: true },
-        });
-        if (owner?.email) {
-          const email = owner.email.toLowerCase();
-          res
-            .status(200)
-            .json({ email, isConnected, hasSource, sourceType, connectedLabel: connectedLabel ?? email, outboundConfigured, deskApps, googlePlayApps: deskApps });
-          return;
-        }
-      }
-
-      res.status(200).json({ email: null, isConnected, hasSource, sourceType, connectedLabel, outboundConfigured, deskApps, googlePlayApps: deskApps });
-    } catch (error) {
-      logger.error('Error in getConnectedEmail:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  getEmailAlias = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-      const { channelId } = req.params;
-
-      if (!userId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-
-      if (!channelId) {
-        res.status(400).json({ error: 'channelId is required' });
-        return;
-      }
-
-      const isParticipant = await this.channelParticipantRepository.isParticipant(channelId, userId);
-      if (!isParticipant) {
-        res.status(403).json({ error: 'Forbidden' });
-        return;
-      }
-
-      const channel = await this.channelRepository.findById(channelId);
-      if (!channel) {
-        res.status(404).json({ error: 'Channel not found' });
-        return;
-      }
-
-      const info = await this.channelEmailAliasService.getChannelEmailInfo(
-        channel.workspaceId,
-        channelId,
-      );
-      res.status(200).json(info);
-    } catch (error) {
-      logger.error('Error in getEmailAlias:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  // POST /api/channels/member-counts - Participant counts for a set of channels
-  getChannelMemberCounts = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      const { channelIds } = req.body as { channelIds?: unknown };
-      if (!Array.isArray(channelIds) || channelIds.some(id => typeof id !== 'string')) {
-        res.status(400).json({ success: false, error: 'channelIds must be an array of strings' });
-        return;
-      }
-
-      // Bound the input so a single request can't issue an unbounded IN query.
-      const MAX_CHANNEL_IDS = 10000;
-      if (channelIds.length > MAX_CHANNEL_IDS) {
-        res.status(400).json({
-          success: false,
-          error: `channelIds exceeds the maximum of ${MAX_CHANNEL_IDS}`,
-        });
-        return;
-      }
-
-      const counts: Record<string, number> = {};
-      if (channelIds.length === 0) {
-        res.status(200).json({ success: true, data: { counts } });
-        return;
-      }
-
-      const stats = await db.channelStats.findMany({
-        where: { channelId: { in: channelIds as string[] } },
-        select: { channelId: true, participantCount: true },
-      });
-
-      for (const stat of stats) counts[stat.channelId] = stat.participantCount;
-
-      res.status(200).json({ success: true, data: { counts } });
-    } catch (error) {
-      logger.error('Error in getChannelMemberCounts:', error);
-      res.status(500).json({ success: false, error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/channels/:channelId/vespa-participants - Channel participants (user IDs) from Vespa chat_container.permissions
-  getVespaParticipants = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user!.id;
-      const { channelId } = req.params;
-      if (!channelId) {
-        res.status(400).json({ success: false, error: 'channelId is required' });
-        return;
-      }
-      const userIds = await vespaService.channelService.getChannelParticipants(channelId, userId);
-      res.status(200).json({ success: true, data: { userIds } });
-    } catch (error) {
-      logger.error('Error in getVespaParticipants:', error);
-      res.status(500).json({ success: false, error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/channels/:channelId/members - channel members as { id, name }
-  getChannelMembers = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user!.id;
-      const { channelId } = req.params;
-      if (!channelId) {
-        res.status(400).json({ success: false, error: 'channelId is required' });
-        return;
-      }
-      // Only members of the channel may view its roster.
-      const isMember = await this.channelParticipantRepository.isParticipant(channelId, userId);
-      if (!isMember) {
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
-      }
-      const members = await this.channelParticipantRepository.getActiveChannelMembers(channelId);
-      res.status(200).json({ success: true, data: { members } });
-    } catch (error) {
-      logger.error('Error in getChannelMembers:', error);
-      res.status(500).json({ success: false, error: 'Internal server error' });
-    }
-  };
-  
-  canLinkChannelBoards = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user!.id;
-      const { channelId } = req.params;
-      if (!channelId) {
-        res.status(400).json({ success: false, error: 'channelId is required' });
-        return;
-      }
-
-      const role = await this.channelParticipantRepository.getParticipantRole(channelId, userId);
-      if (role === ChannelRole.ADMIN) {
-        res.status(200).json({ success: true, data: { canLinkBoards: true } });
-        return;
-      }
-
-      const isProjectAdmin = await hasProjectAdminAccess(db, userId);
-      res.status(200).json({ success: true, data: { canLinkBoards: isProjectAdmin } });
-    } catch (error) {
-      logger.error('Error in canLinkChannelBoards:', error);
-      res.status(500).json({ success: false, error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/channels/search - Unified search for users and groups
-  searchForMentions = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user!.id;
-      const { q, limit = '10', types = 'users,groups' } = req.query;
-
-      // Validate query parameter - allow 1+ characters for mentions
-      if (!q || typeof q !== 'string' || q.trim().length < 1) {
-        res.status(400).json({
-          error: 'Search query (q) is required and must be at least 1 character',
-          details: 'Provide a search term of minimum 1 character'
-        });
-        return;
-      }
-
-      // Parse and validate limit
-      const searchLimit = Math.min(parseInt(limit as string) || 10, 15); // Max 15 results
-
-      // Parse types parameter
-      const searchTypes = (types as string).split(',').map(type => type.trim());
-      const includeUsers = searchTypes.includes('users');
-      const includeGroups = searchTypes.includes('groups');
-
-      const results: any[] = [];
-
-      try {
-        // Parallel search promises
-        const searchPromises: Promise<any>[] = [];
-
-        // User search
-        if (includeUsers) {
-          const userSearchPromise = this.userRepository.findBySearch(q.trim(), {
-            page: 1,
-            pageSize: searchLimit
-          }).then(searchResults => {
-            const users = Array.isArray(searchResults) ? searchResults : searchResults.data;
-            return users
-              .filter(user => user.status === 'ACTIVE' && user.id !== userId)
-              .slice(0, searchLimit)
-              .map(user => ({
-                id: user.id,
-                name: user.displayName || user.name,
-                email: user.email,
-                picture: user.picture,
-                type: 'user'
-              }));
-          });
-          searchPromises.push(userSearchPromise);
-        }
-
-        // Group search
-        if (includeGroups) {
-          const groupSearchPromise = this.userGroupRepository.findBySearch(q.trim(), {
-            page: 1,
-            pageSize: searchLimit
-          }).then(async searchResults => {
-            const groups = Array.isArray(searchResults) ? searchResults : searchResults.data;
-            return await Promise.all(
-              groups.slice(0, searchLimit).map(async group => {
-                try {
-                  const memberCount = await this.userGroupRepository.getUserCount(group.id);
-                  return {
-                    id: group.id,
-                    name: group.name,
-                    alias: group.alias,
-                    description: group.description,
-                    memberCount,
-                    type: 'group'
-                  };
-                } catch (error) {
-                  logger.warn(`Failed to get member count for group ${group.id}:`, error);
-                  return {
-                    id: group.id,
-                    name: group.name,
-                    alias: group.alias,
-                    description: group.description,
-                    memberCount: 0,
-                    type: 'group'
-                  };
-                }
-              })
-            );
-          });
-          searchPromises.push(groupSearchPromise);
-        }
-
-        // Execute searches in parallel and combine results
-        const searchResults = await Promise.all(searchPromises);
-        searchResults.forEach(searchResult => {
-          results.push(...searchResult);
-        });
-
-        // Limit total results
-        const limitedResults = results.slice(0, searchLimit);
-
-        res.status(200).json({
-          results: limitedResults,
-          total: limitedResults.length,
-          query: q,
-          limit: searchLimit,
-          types: searchTypes
-        });
-      } catch (searchError) {
-        logger.error('Error during unified search:', searchError);
-        res.status(500).json({ error: 'Search failed' });
-      }
-    } catch (error) {
-      logger.error('Error in unified search for mentions:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/channels/publish-targets - Get channels where user can publish docs
-  // Returns DEFAULT scope channels (not DMs or GROUP_DMs)
-  getChannelsForDocs = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-
-      if (!userId) {
-        res.status(403).json({ error: 'Unauthorized - user not authenticated' });
-        return;
-      }
-
-      const userParticipations = await this.channelParticipantRepository.getUserChannels(userId);
-      const channelIds = userParticipations.map(p => p.channelId);
-
-      if (channelIds.length === 0) {
-        res.status(200).json({ channels: [] });
-        return;
-      }
-
-      const allChannels = await this.channelRepository.getChannelsByIds(channelIds);
-
-      const docsChannels = allChannels.filter(channel =>
-        channel.scopeType === ChannelScopeType.DEFAULT || channel.scopeType === ChannelScopeType.DOCUMENT
-      );
-
-      res.status(200).json({
-        channels: docsChannels.map(c => ({
-          id: c.id,
-          name: c.name,
-          projectId: c.projectId,
-          scopeType: c.scopeType,
-        })),
-      });
-    } catch (error) {
-      logger.error('Error getting channels for docs:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  // GET /api/users/me/dms - Get all user's DM channels
   getUserDMs = async (req: Request, res: Response): Promise<void> => {
     try {
       const userId = req.user!.id;
@@ -1995,8 +1488,7 @@ export class ChannelController {
       if (dmChannelIds.length === 0) {
         res.status(200).json({
           channels: [],
-          total: 0,
-        });
+          total: 0 });
         return;
       }
 
@@ -2010,8 +1502,7 @@ export class ChannelController {
       if (dmChannels.length === 0) {
         res.status(200).json({
           channels: [],
-          total: 0,
-        });
+          total: 0 });
         return;
       }
 
@@ -2126,8 +1617,7 @@ export class ChannelController {
 
       res.status(200).json({
         channels: dmChannelsWithCounts,
-        total: dmChannelsWithCounts.length,
-      });
+        total: dmChannelsWithCounts.length });
     } catch (error) {
       logger.error('Error getting user DMs:', error);
       res.status(500).json({ error: 'Internal server error' });
@@ -2143,8 +1633,7 @@ export class ChannelController {
         participantIds: string[],
         message?: string,
         forwardedMessage?: { originalMessageId: string; optionalMessage?: string }
-        silent?: boolean,
-      } = req.body;
+        silent?: boolean } = req.body;
 
       // When a DM is auto-created without an initial message, keep it hidden from
       // the creator's list until the first message is actually sent.
@@ -2273,8 +1762,7 @@ export class ChannelController {
           visibility: ChannelVisibility.PRIVATE,
           createdBy: currentUserId,
           projectId: dmProjectId,
-          workspaceId,
-        };
+          workspaceId };
 
         const channel = await this.channelRepository.create(channelData);
 
@@ -2322,8 +1810,7 @@ export class ChannelController {
           jobType: "feed",
           docId: channel.id,
           userId: currentUserId,
-          workspaceId: workspaceId,
-        }).catch(error => {
+          workspaceId: workspaceId }).catch(error => {
           logger.error('Error queuing Vespa job for self-DM:', error);
         });
         return;
@@ -2389,8 +1876,7 @@ export class ChannelController {
           visibility: ChannelVisibility.PRIVATE,
           createdBy: currentUserId,
           projectId: dmProjectId,
-          workspaceId,
-        };
+          workspaceId };
 
         const channel = await this.channelRepository.create(channelData);
 
@@ -2443,8 +1929,7 @@ export class ChannelController {
           jobType: "feed",
           docId: channel.id,
           userId: currentUserId,
-          workspaceId: workspaceId,
-        }).catch(error => {
+          workspaceId: workspaceId }).catch(error => {
           logger.error('Error queuing Vespa job for DM:', error);
         });
       } else {
@@ -2464,8 +1949,7 @@ export class ChannelController {
               userId: p.userId,
               role: p.role,
               joinedAt: p.joinedAt,
-              user: await this.getUserInfo(p.userId),
-            }))
+              user: await this.getUserInfo(p.userId) }))
           );
 
           // Send message or forwarded message if provided, even for existing Group DM
@@ -2507,8 +1991,7 @@ export class ChannelController {
           visibility: ChannelVisibility.PRIVATE,
           createdBy: currentUserId,
           projectId: dmProjectId,
-          workspaceId,
-        };
+          workspaceId };
 
         const channel = await this.channelRepository.create(channelData);
 
@@ -2575,8 +2058,7 @@ export class ChannelController {
           jobType: "feed",
           docId: channel.id,
           userId: currentUserId,
-          workspaceId: workspaceId,
-        }).catch(error => {
+          workspaceId: workspaceId }).catch(error => {
           logger.error('Error queuing Vespa job for Group DM:', error);
         });
       }
@@ -2595,12 +2077,12 @@ export class ChannelController {
     }
   };
 
-  getDmHistoryPreview = async (req: Request, res: Response): Promise<void> => {
+  getDmHistoryPreview = controller(api.users.dmHistoryPreview, async (input) => {
     try {
-      const currentUserId = req.user!.id;
-      const { channelId } = req.params;
-      const sinceParam = typeof req.query.since === 'string' ? Number(req.query.since) : NaN;
-      const limitParam = typeof req.query.limit === 'string' ? Number(req.query.limit) : NaN;
+      const currentUserId = input.user!.id;
+      const { channelId } = input.params;
+      const sinceParam = typeof input.query.since === 'string' ? Number(input.query.since) : NaN;
+      const limitParam = typeof input.query.limit === 'string' ? Number(input.query.limit) : NaN;
 
       const since = Number.isFinite(sinceParam) ? new Date(sinceParam) : null;
       const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 50) : 20;
@@ -2609,34 +2091,31 @@ export class ChannelController {
         channelId,
         currentUserId,
         since,
-        limit,
-      });
+        limit });
 
-      res.status(200).json({ conversations, total });
+      return { conversations, total };
     } catch (error) {
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({ error: error.message });
-        return;
+        throw new ContractError(error.statusCode, { error: error.message });
       }
       logger.error('Error building DM history preview:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 
-  addGroupDmParticipants = async (req: Request, res: Response): Promise<void> => {
+  addGroupDmParticipants = controller(api.users.addDmParticipants, async (input, reply) => {
     try {
-      const currentUserId = req.user!.id;
-      const workspaceId = req.user!.workspaceId!;
-      const { channelId } = req.params;
-      const body = req.body as AddGroupDmParticipantsRequest;
+      const currentUserId = input.user!.id;
+      const workspaceId = input.user!.workspaceId!;
+      const { channelId } = input.params;
+      const body: AddGroupDmParticipantsRequest = input.body;
 
       const result = await groupDmParticipantService.addParticipants({
         channelId,
         currentUserId,
         workspaceId,
         userIds: body.userIds,
-        historyScope: normalizeHistoryScope(body),
-      });
+        historyScope: normalizeHistoryScope(body) });
 
       const movedHistory = result.conversationsMoved > 0;
 
@@ -2668,8 +2147,7 @@ export class ChannelController {
               'conversation_moved_source',
               {
                 movedEverything: result.movedEverything,
-                destinationChannelId: result.channelId,
-              }
+                destinationChannelId: result.channelId }
             );
           }
         } catch (error) {
@@ -2680,11 +2158,10 @@ export class ChannelController {
 
         const handler = new ChannelParticipantsSideEffectHandler({
           userID: currentUserId,
-          workspaceId: req.user!.workspaceId,
-          role: req.user!.role,
-          orgRole: req.user!.orgRole,
-          memberId: req.user!.memberId,
-        });
+          workspaceId: input.user!.workspaceId,
+          role: input.user!.role,
+          orgRole: input.user!.orgRole,
+          memberId: input.user!.memberId });
         // Awaited so "added" lands before the mention the client's prompt delete delivers next.
         await Promise.all(result.addedParticipants.map(participant =>
           handler.onInsert({
@@ -2700,18 +2177,19 @@ export class ChannelController {
         isExisting: result.isExisting,
         participantsAdded: result.participantsAdded,
         conversationsMoved: result.conversationsMoved,
-        message: result.message,
-      };
+        message: result.message };
 
-      res.status(result.isExisting ? 200 : 201).json(response);
+      reply.status(result.isExisting ? 200 : 201);
+      return response;
     } catch (error) {
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({ error: error.message });
-        return;
+        throw new ContractError(error.statusCode, { error: error.message });
       }
       logger.error('Error adding GROUP_DM participants:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 }
 
+/** The shared instance the typed routes (api/routes.ts) mount: the DM history preview and add-people routes. */
+export const channelController = new ChannelController();

@@ -39,6 +39,9 @@ class RecordingService {
         isHeadless: true,
         callType: 'AUDIO',
         sttModel: params?.sttModel ?? 'google',
+        // This recorder joins with the call key, so the backend may make the recording
+        // end-to-end encrypted (older app builds without this stay unencrypted).
+        supportsEncryption: true,
       },
       token ? { token } : {},
     );
@@ -50,6 +53,7 @@ class RecordingService {
       serverUrl: response.livekitUrl,
       channelId: response.channelId,
       startTime: Date.now(),
+      encryption: response.encryption ?? null,
     };
   }
 

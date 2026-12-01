@@ -2,7 +2,7 @@ import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSh
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd, repliesMdAddReplierTemplate } from '@xyne/shared';
 import { unwrapForColumn } from '@/database/unwrapUnreadable';
-import { compose } from '@/services/encryption/compose';
+import { composeSafe } from '@/services/encryption/compose';
 import { seal, storedInputs } from '@/services/encryption/mdCompose';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
@@ -241,7 +241,7 @@ export function linkTicketTx(self: RecordingSharingService, callId: string, acto
     });
 
     // replies_md is unreadable: the encryption service adds the replier (repliesMdAddReplier).
-    const replies = await compose(
+    const replies = await composeSafe(
       {
         template: repliesMdAddReplierTemplate,
         inputs: storedInputs(repliesMdAddReplierTemplate, { repliesMd: conversation.replies_md, replierId: actor.userId }),

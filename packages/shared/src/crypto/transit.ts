@@ -1,7 +1,6 @@
-import { API_BASE_URL } from '../config.js';
 import type { EncryptedTableConfig } from '../zero/query-validation.js';
-import { generateTransitKeyPair } from './keyring.js';
-import type { TransitKeyPair, TransitKeyStore, TransitServerKeys } from './keyring.js';
+import type { TransitServerKeys } from './keyring.js';
+import { getTransitPlatform } from './transit-platform.js';
 
 export interface EncryptionConfig {
   encryptedFields: Record<string, EncryptedTableConfig>;
@@ -11,12 +10,24 @@ export interface EncryptionConfig {
   fileChunkSize: number;
 }
 
+/** A transit or manifest request the server answered with a non-2xx status (0: no answer at all). */
+export class TransitHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'TransitHttpError';
+  }
+}
+
 export async function fetchEncryptionConfig(): Promise<EncryptionConfig> {
-  const response = await fetch(`${API_BASE_URL}/transit/config`, {
-    credentials: 'include',
-  });
+  const response = await getTransitPlatform().http.request('/transit/config');
   if (!response.ok) {
-    throw new Error(`Encryption configuration request failed with status ${response.status}`);
+    throw new TransitHttpError(
+      `Encryption configuration request failed with status ${response.status}`,
+      response.status,
+    );
   }
   const data = (await response.json()) as Partial<EncryptionConfig>;
   return {
@@ -40,46 +51,29 @@ function parseServerKeys(data: unknown): TransitServerKeys {
   return { current: keys.current!, keys: keys.keys };
 }
 
-/**
- * Registers the client's public key with the session (the server stores it and sets the
- * `xk` cookie for websockets and the sync proxy) and returns the server's public keys,
- * the other half of every transit key derivation.
- */
+/** Registers the client's public key for the session and returns the server's public keys. */
 export async function registerTransitKey(publicKey: string): Promise<TransitServerKeys> {
-  const response = await fetch(`${API_BASE_URL}/transit/register`, {
+  const response = await getTransitPlatform().http.request('/transit/register', {
     method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ publicKey }),
+    body: { publicKey },
   });
   if (!response.ok) {
-    throw new Error(`Transit key registration failed with status ${response.status}`);
+    throw new TransitHttpError(
+      `Transit key registration failed with status ${response.status}`,
+      response.status,
+    );
   }
   return parseServerKeys(await response.json());
 }
 
 /** The server's current public keys, for a key id the keyring has not seen (a rotated key). */
 export async function fetchTransitServerKeys(): Promise<TransitServerKeys> {
-  const response = await fetch(`${API_BASE_URL}/transit/server-keys`, {
-    credentials: 'include',
-  });
+  const response = await getTransitPlatform().http.request('/transit/server-keys');
   if (!response.ok) {
-    throw new Error(`Transit server keys request failed with status ${response.status}`);
+    throw new TransitHttpError(
+      `Transit server keys request failed with status ${response.status}`,
+      response.status,
+    );
   }
   return parseServerKeys(await response.json());
 }
-
-let memoryPair: Promise<TransitKeyPair> | null = null;
-
-/** One key pair per page load, for hosts without a persistent store. */
-export const memoryTransitKeyStore: TransitKeyStore = {
-  getOrCreate(): Promise<TransitKeyPair> {
-    if (!memoryPair) {
-      memoryPair = generateTransitKeyPair();
-      memoryPair.catch(() => {
-        memoryPair = null;
-      });
-    }
-    return memoryPair;
-  },
-};

@@ -7,16 +7,23 @@ import {
   useMemo,
   useState,
 } from 'react';
-import axios from 'axios';
 import { useLocation } from 'react-router-dom';
 import { WorkspaceRole } from '@xyne/shared';
 import { toast } from 'sonner';
 import Dialog from '../ui/Dialog';
 import { Checkbox } from '../ui/Checkbox/Checkbox';
+import { SegmentedToggle } from '../ui/SegmentedToggle/SegmentedToggle';
 import GoogleLogo from '../../assets/icons/GoogleLogo';
 import MicrosoftLogo from '../../assets/icons/MicrosoftLogo';
+import { useAuth } from '../../hooks/useAuth';
+import {
+  InviteResult,
+  getInviteButtonLabel,
+  sendInvitations,
+  useBulkInvite,
+} from '../../hooks/useBulkInvite';
+import { InviteEmailField } from '../ui/InviteEmailField/InviteEmailField';
 
-import { apiInstance } from '../../services/clients/apiClient';
 import {
   getUserContacts,
   getUserContactsProvider,
@@ -37,39 +44,8 @@ interface WorkspaceInviteDialogProps {
   initialView?: WorkspaceInviteDialogView;
 }
 
-const EMAIL_SPLIT_PATTERN = /[\s,;]+/;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** The picker renders (and select-all applies to) at most this many rows. */
 const VISIBLE_CONTACTS_LIMIT = 200;
-
-const parseEmails = (value: string): string[] =>
-  Array.from(
-    new Set(
-      value
-        .split(EMAIL_SPLIT_PATTERN)
-        .map(email => email.trim().toLowerCase())
-        .filter(Boolean),
-    ),
-  );
-
-const getInviteErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError<{ error?: string; message?: string }>(error)) {
-    return (
-      error.response?.data?.error ??
-      error.response?.data?.message ??
-      error.message ??
-      'Failed to send invitation'
-    );
-  }
-
-  return error instanceof Error ? error.message : 'Failed to send invitation';
-};
-
-interface InviteResult {
-  email: string;
-  error?: string;
-  pending?: boolean;
-}
 
 /** "Invitation sent to X" / "2 invitations sent" / "…sent for admin approval". */
 const getSentToastMessage = (sent: InviteResult[]): string => {
@@ -86,6 +62,90 @@ const getSentToastMessage = (sent: InviteResult[]): string => {
   return pendingCount > 0 ? `${base} (${pendingCount} pending approval)` : base;
 };
 
+interface EmailInviteFormProps {
+  workspaceId: string | undefined;
+  onDone: () => void;
+}
+
+const EmailInviteForm = ({ workspaceId, onDone }: EmailInviteFormProps): ReactElement => {
+  const { user } = useAuth();
+  const canChooseRole = user?.role === WorkspaceRole.ADMIN || user?.role === WorkspaceRole.OWNER;
+  const invite = useBulkInvite({ workspaceId, enabled: canChooseRole });
+  const [inviteRole, setInviteRole] = useState<WorkspaceRole>(WorkspaceRole.MEMBER);
+
+  const handleInvite = async (event?: FormEvent<HTMLFormElement>): Promise<void> => {
+    event?.preventDefault();
+
+    if (!workspaceId) {
+      toast.error('No workspace selected');
+      return;
+    }
+
+    if (invite.isFinished && !invite.draft.trim()) {
+      onDone();
+      return;
+    }
+
+    await invite.submit(inviteRole);
+  };
+
+  return (
+    <form onSubmit={event => void handleInvite(event)} className='space-y-3'>
+      <label
+        htmlFor='workspace-invite-emails'
+        className='block text-[15px] font-medium leading-none text-muted-foreground'
+      >
+        Invite via Email
+      </label>
+      <InviteEmailField
+        invite={invite}
+        inputId='workspace-invite-emails'
+        hintId='workspace-invite-hint'
+        trackCategory='WorkspaceInviteDialog'
+        onSubmit={() => void handleInvite()}
+      />
+      <div className='flex items-center justify-between gap-3 pt-1'>
+        {canChooseRole ? (
+          <div className='flex items-center gap-2 text-[13px] font-medium text-muted-foreground'>
+            <span>Invite as</span>
+            <SegmentedToggle
+              options={[
+                {
+                  value: WorkspaceRole.MEMBER,
+                  label: 'Member',
+                  title: 'Members can chat, join channels and work on tickets and canvases',
+                },
+                {
+                  value: WorkspaceRole.ADMIN,
+                  label: 'Admin',
+                  title: 'Admins can also manage members, invitations and workspace settings',
+                },
+              ]}
+              value={inviteRole}
+              onChange={setInviteRole}
+              tone='primary'
+              trackCategory='WorkspaceInviteDialog'
+              trackPrefix='InviteRole'
+            />
+          </div>
+        ) : (
+          <span />
+        )}
+        <button
+          type='submit'
+          data-ph-capture-attribute-track-id='invite_workspace_member'
+          disabled={invite.isInviting}
+          className='h-10 shrink-0 rounded-[12px] bg-[#ff6368] px-5 text-[15px] font-semibold text-white tabular-nums transition-[background-color,transform] duration-150 hover:bg-[#f2555b] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-70'
+          data-track-category='WorkspaceInviteDialog'
+          data-track-name='InviteByEmail'
+        >
+          {getInviteButtonLabel(invite, invite.isFinished ? 'Done' : 'Invite')}
+        </button>
+      </div>
+    </form>
+  );
+};
+
 export const WorkspaceInviteDialog = ({
   open,
   onOpenChange,
@@ -93,9 +153,6 @@ export const WorkspaceInviteDialog = ({
   initialView = 'default',
 }: WorkspaceInviteDialogProps): ReactElement => {
   const location = useLocation();
-  const [emailsInput, setEmailsInput] = useState('');
-  const [isInviting, setIsInviting] = useState(false);
-
   const [contactsStep, setContactsStep] = useState<ContactsStep>('default');
   const [contactsProvider, setContactsProvider] = useState<UserContactsProvider | null>(null);
   const [contacts, setContacts] = useState<UserContact[]>([]);
@@ -107,7 +164,6 @@ export const WorkspaceInviteDialog = ({
   const [contactsError, setContactsError] = useState<string | null>(null);
 
   const providerLabel = contactsProvider === 'MICROSOFT' ? 'Microsoft' : 'Google';
-  const inviteRole = WorkspaceRole.MEMBER;
 
   const loadContacts = useCallback(async (): Promise<void> => {
     setIsLoadingContacts(true);
@@ -177,86 +233,6 @@ export const WorkspaceInviteDialog = ({
       void loadContacts();
     }
   }, [open, initialView, loadContacts]);
-
-  const sendInvites = useCallback(
-    async (emails: string[]): Promise<InviteResult[]> => {
-      if (!workspaceId || !emails.length) return [];
-
-      return Promise.all(
-        emails.map(async (email): Promise<InviteResult> => {
-          try {
-            const response = await apiInstance.post<{ pendingApproval?: boolean }>('/invitations', {
-              email,
-              role: inviteRole,
-              workspaceId,
-            });
-            return { email, pending: response.data?.pendingApproval === true };
-          } catch (error) {
-            return { email, error: getInviteErrorMessage(error) };
-          }
-        }),
-      );
-    },
-    [workspaceId, inviteRole],
-  );
-
-  const handleInvite = async (event?: FormEvent<HTMLFormElement>): Promise<void> => {
-    event?.preventDefault();
-
-    if (!workspaceId) {
-      toast.error('No workspace selected');
-      return;
-    }
-
-    const emails = parseEmails(emailsInput);
-
-    if (!emails.length) {
-      toast.error('Please enter an email address');
-      return;
-    }
-
-    const invalidEmail = emails.find(email => !EMAIL_PATTERN.test(email));
-    if (invalidEmail) {
-      toast.error(`Invalid email address: ${invalidEmail}`);
-      return;
-    }
-
-    setIsInviting(true);
-    try {
-      const results = await sendInvites(emails);
-
-      const failed = results.filter(result => result.error);
-      const sent = results.filter(result => !result.error);
-
-      if (sent.length > 0) {
-        toast.success(getSentToastMessage(sent));
-      }
-
-      if (failed.length > 0) {
-        const firstFailed = failed[0];
-        setEmailsInput(failed.map(result => result.email).join(', '));
-        toast.error(
-          failed.length === 1
-            ? (firstFailed?.error ?? 'Failed to send invitation')
-            : `${failed.length} invitations failed`,
-          {
-            description:
-              failed.length === 1
-                ? firstFailed?.email
-                : failed
-                    .slice(0, 3)
-                    .map(result => `${result.email}: ${result.error}`)
-                    .join('\n'),
-          },
-        );
-        return;
-      }
-
-      setEmailsInput('');
-    } finally {
-      setIsInviting(false);
-    }
-  };
 
   /** Current route minus the contacts OAuth return params, so the post-OAuth
       redirect lands back here without re-triggering the return handler. */
@@ -367,7 +343,7 @@ export const WorkspaceInviteDialog = ({
 
     setIsSendingInvites(true);
     try {
-      const results = await sendInvites(emails);
+      const results = await sendInvitations(emails, WorkspaceRole.MEMBER, workspaceId);
       const sent = results.filter(result => !result.error);
       const failed = results.filter(result => result.error);
 
@@ -409,9 +385,6 @@ export const WorkspaceInviteDialog = ({
   };
 
   const handleOpenChange = (nextOpen: boolean): void => {
-    if (!nextOpen) {
-      setIsInviting(false);
-    }
     onOpenChange(nextOpen);
   };
 
@@ -488,7 +461,7 @@ export const WorkspaceInviteDialog = ({
                 value={contactsSearch}
                 onChange={event => setContactsSearch(event.target.value)}
                 placeholder='Search contacts'
-                className='h-9 w-44 rounded-[10px] border border-border bg-background px-3 text-[14px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-muted-foreground/60'
+                className='h-9 w-44 rounded-[10px] border border-border bg-background px-3 text-[14px] text-foreground outline-hidden transition-colors placeholder:text-muted-foreground/70 focus:border-muted-foreground/60'
                 data-track-category='WorkspaceInviteDialog'
                 data-track-name='ContactsSearch'
               />
@@ -570,7 +543,7 @@ export const WorkspaceInviteDialog = ({
       open={open}
       onOpenChange={handleOpenChange}
       title='Invite people to Workspace'
-      description='Invite people by email or copy a workspace link.'
+      description='Invite people by email.'
       className='max-w-[460px] rounded-[18px] border border-border/70 bg-background p-0 shadow-2xl'
       testId='workspace-invite-dialog'
     >
@@ -591,72 +564,39 @@ export const WorkspaceInviteDialog = ({
           </button>
         </div>
 
-        {contactsStep !== 'default' ? (
-          renderContactsStep()
-        ) : (
-          <>
-            <form onSubmit={event => void handleInvite(event)} className='space-y-3'>
-              <label
-                htmlFor='workspace-invite-emails'
-                className='block text-[15px] font-medium leading-none text-muted-foreground'
-              >
-                Invite via Email
-              </label>
-              <div className='flex flex-col gap-3 sm:flex-row'>
-                <input
-                  id='workspace-invite-emails'
-                  type='text'
-                  value={emailsInput}
-                  onChange={event => setEmailsInput(event.target.value)}
-                  placeholder='jane@acme.com, jhon@acme.com'
-                  disabled={isInviting}
-                  className='h-10 min-w-0 flex-1 rounded-[13px] border border-border bg-background px-3.5 text-[15px] font-medium text-foreground shadow-none outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-muted-foreground/60 focus:ring-2 focus:ring-ring/10 disabled:cursor-not-allowed disabled:opacity-60'
-                  data-track-category='WorkspaceInviteDialog'
-                  data-track-name='EmailsInput'
-                />
+        {contactsStep !== 'default' && renderContactsStep()}
+        <div className={contactsStep !== 'default' ? 'hidden' : undefined}>
+          <EmailInviteForm workspaceId={workspaceId} onDone={() => handleOpenChange(false)} />
+
+          {contactsProvider && (
+            <>
+              <div className='my-5 h-px bg-border' />
+
+              <div className='space-y-3'>
+                <p className='text-[15px] font-medium leading-none text-muted-foreground'>
+                  Invite Contacts
+                </p>
                 <button
-                  type='submit'
-                  data-ph-capture-attribute-track-id='invite_workspace_member'
-                  disabled={isInviting || !emailsInput.trim()}
-                  className='h-10 shrink-0 rounded-[12px] bg-[#ff6368] px-6 text-[15px] font-semibold text-white transition-colors hover:bg-[#f2555b] disabled:cursor-not-allowed disabled:opacity-70'
+                  type='button'
+                  onClick={() => void handleOpenContactsImport()}
+                  disabled={isLoadingContacts}
+                  className='flex h-10 w-full items-center justify-center gap-2.5 rounded-[12px] border border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-70'
                   data-track-category='WorkspaceInviteDialog'
-                  data-track-name='InviteByEmail'
+                  data-track-name='OpenContactsImport'
                 >
-                  {isInviting ? 'Inviting...' : 'Invite'}
+                  {contactsProvider === 'MICROSOFT' ? (
+                    <MicrosoftLogo className='h-4 w-4' />
+                  ) : (
+                    <GoogleLogo className='h-4 w-4' />
+                  )}
+                  {isLoadingContacts
+                    ? 'Loading contacts...'
+                    : `Add from ${providerLabel} Workspace`}
                 </button>
               </div>
-            </form>
-
-            {contactsProvider && (
-              <>
-                <div className='my-5 h-px bg-border' />
-
-                <div className='space-y-3'>
-                  <p className='text-[15px] font-medium leading-none text-muted-foreground'>
-                    Invite Contacts
-                  </p>
-                  <button
-                    type='button'
-                    onClick={() => void handleOpenContactsImport()}
-                    disabled={isLoadingContacts}
-                    className='flex h-10 w-full items-center justify-center gap-2.5 rounded-[12px] border border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-70'
-                    data-track-category='WorkspaceInviteDialog'
-                    data-track-name='OpenContactsImport'
-                  >
-                    {contactsProvider === 'MICROSOFT' ? (
-                      <MicrosoftLogo className='h-4 w-4' />
-                    ) : (
-                      <GoogleLogo className='h-4 w-4' />
-                    )}
-                    {isLoadingContacts
-                      ? 'Loading contacts...'
-                      : `Add from ${providerLabel} Workspace`}
-                  </button>
-                </div>
-              </>
-            )}
-          </>
-        )}
+            </>
+          )}
+        </div>
       </div>
     </Dialog>
   );

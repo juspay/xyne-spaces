@@ -97,7 +97,7 @@ export type UnreadableTransaction = Tx extends infer X
     : never
   : never;
 
-/** A helper that both defineContractMutator and plain mutators call takes either transaction. */
+/** A helper that mutators and code holding the raw transaction (the ACL layer) both call takes either. */
 export type AnyTransaction = Tx | UnreadableTransaction;
 
 /** Wraps `row`'s unreadable columns; adds each column it wrapped to `wrappedColumns`. */
@@ -163,7 +163,13 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
   return undefined;
 }
 
-function unwrapForWrite(table: string, value: unknown): unknown {
+/**
+ * `value` (a row about to be written to `table`) with each UnreadableString as the value it
+ * holds: the write boundary. Only `table`'s unreadable columns may hold one; one nested in a
+ * value is refused (it would be stored as "<redacted>"). tx.mutate uses it, and so do the REST
+ * paths that save through conversationService (the Xyne Apps bot messages).
+ */
+export function unwrapForWrite(table: string, value: unknown): unknown {
   if (!value || typeof value !== 'object') return value;
   const columns = unreadableColumnsOf(table);
   let unwrapped: Record<string, unknown> | undefined;
@@ -205,10 +211,12 @@ function unreadableMutate(mutate: Tx['mutate']): UnreadableMutate {
 
 /**
  * The facts `spec` asks for, for each row, from the stored values (before they are wrapped).
- * With DB encryption on, one encryption-service call for all of them (a value may be
+ * tx.read uses it, and so do the REST paths that save a value they built with compose (the
+ * Xyne Apps bot messages: the facts the message insert side effects read).
+ * With client encryption on, one encryption-service call for all of them (a value may be
  * workspace-DEK ciphertext); off, extracted here from the plaintext.
  */
-async function deriveRowFacts(
+export async function deriveRowFacts(
   table: string,
   rows: unknown[],
   spec: Record<string, DerivedSpec | undefined>,
@@ -234,7 +242,7 @@ async function deriveRowFacts(
   if (items.length === 0) return facts;
 
   let results: FieldFacts[];
-  const source: FactsSource = config.enc.enableDbEncryption ? 'encryption-service' : 'local';
+  const source: FactsSource = config.enc.apiClientEncryptionEnabled ? 'encryption-service' : 'local';
   const metricSource = source === 'local' ? 'local' : 'enc-rust';
   try {
     if (source === 'encryption-service') {
@@ -248,7 +256,7 @@ async function deriveRowFacts(
       }
     } else {
       results = items.map(({ column, value, derive }) => {
-        if (isCiphertextValue(value)) throw new Error(`tx.read: ${table}.${column} is ciphertext and DB encryption is off`);
+        if (isCiphertextValue(value)) throw new Error(`tx.read: ${table}.${column} is ciphertext and client encryption is off`);
         return runExtractors(value, derive);
       });
     }

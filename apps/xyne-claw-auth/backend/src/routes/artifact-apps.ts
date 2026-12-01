@@ -829,13 +829,19 @@ artifactAppsRouter.get("/", async (req: Request, res: Response): Promise<void> =
     : [];
   const pinnedById = new Map(pinned.map((v) => [v.id, v]));
 
-  const latestByApp = new Map<string, { manifest: unknown; versionNumber: number }>();
+  // The owner's own list describes the version the owner runs: HEAD (which
+  // `restore` can move back), else the newest when no head is recorded.
+  const headByApp = new Map<string, { manifest: unknown; versionNumber: number }>();
   if (scope !== "workspace" && apps.length) {
     const all = await prisma.artifactAppVersion.findMany({
       where: { appId: { in: apps.map((a) => a.id) } },
       orderBy: { versionNumber: "desc" },
     });
-    for (const v of all) if (!latestByApp.has(v.appId)) latestByApp.set(v.appId, v);
+    const headIds = new Set(apps.map((a) => a.headVersionId).filter((id): id is string => Boolean(id)));
+    for (const v of all) {
+      if (headIds.has(v.id)) headByApp.set(v.appId, v);
+      else if (!headByApp.has(v.appId)) headByApp.set(v.appId, v);
+    }
   }
 
   // Owner display names for the library cards — an id is not an answer to "who
@@ -863,7 +869,7 @@ artifactAppsRouter.get("/", async (req: Request, res: Response): Promise<void> =
           ? a.publishedVersionId
             ? pinnedById.get(a.publishedVersionId)
             : undefined
-          : latestByApp.get(a.id);
+          : headByApp.get(a.id);
       return {
         id: a.id,
         title: a.title,

@@ -26,6 +26,7 @@ import {
   FolderRemove,
   CheckTickSingle,
   SidebarLeftClose,
+  WalletDefault,
 } from '@xyne/icons';
 import { Download, Server, X } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
@@ -178,6 +179,13 @@ export const NAV_ITEMS: AINavItem[] = [
     description: 'AI usage metrics',
     icon: Piechart01 as NavIcon,
     to: '/ai/metrics',
+  },
+  {
+    key: 'control-panel',
+    label: 'Control panel',
+    description: 'AI usage and cost',
+    icon: WalletDefault as NavIcon,
+    to: '/ai/control-panel',
   },
   {
     key: 'settings',
@@ -422,7 +430,7 @@ function SessionHistory({
                         setRenamingId(null);
                       }
                     }}
-                    className='min-w-0 flex-1 self-stretch bg-transparent pr-1 text-sm outline-none'
+                    className='min-w-0 flex-1 self-stretch bg-transparent pr-1 text-sm outline-hidden'
                     aria-label='Rename chat'
                     data-track-category='XyneAI'
                     data-track-name='RENAME_SESSION_INPUT'

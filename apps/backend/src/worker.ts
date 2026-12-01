@@ -17,10 +17,9 @@ import { vespaFileWorker } from './workers/vespaFileWorker'
 // import { proactiveNudgeWorker } from './workers/proactiveNudgeWorker'
 // import { activityClassificationWorkerService } from '@/services/activity/activityClassificationWorkerService'
 // import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
-// Disabled (not yet brought up)
-// import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
+import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
 import { notificationService } from '@/notification-service'
-// import { redisService } from '@/services/redisService'
+import { redisService } from '@/services/redisService'
 import type Bull from 'bull';
 import {
   removeRetiredQueues,
@@ -28,8 +27,8 @@ import {
   startPersonalizationSyncQueue,
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
+import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 // Disabled (not yet brought up)
-// import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 // import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -40,6 +39,7 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
+import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
@@ -99,8 +99,7 @@ class WorkerService {
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
       // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
-      // Disabled (not yet brought up)
-      // const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
+      const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
@@ -122,20 +121,19 @@ class WorkerService {
           logger.info('Worker scheduler is disabled (ENABLE_WORKER_SCHEDULER=false)')
         }
       }
-      // Disabled (not yet brought up)
-      // else if (notificationWorkerEnabled) {
-      //   logger.info('Starting notification worker service...')
-      //   // Redis connection is required for notification worker checks
-      //   await redisService.connect()
-      //
-      //   // Initialize real-time notification service (Producer) for CallTimeoutWorker
-      //   await realTimeNotificationService.initialize()
-      //
-      //   await notificationWorker.startWorker()
-      //
-      //   logger.info('Starting call timeout worker service...')
-      //   await callTimeoutWorker.startWorker()
-      // }
+      else if (notificationWorkerEnabled) {
+        logger.info('Starting notification worker service...')
+        // Redis connection is required for notification worker checks
+        await redisService.connect()
+
+        // Initialize real-time notification service (Producer) for CallTimeoutWorker
+        await notificationService.initialize()
+
+        await notificationWorker.startWorker()
+
+        logger.info('Starting call timeout worker service...')
+        await callTimeoutWorker.startWorker()
+      }
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.start()
@@ -227,15 +225,21 @@ class WorkerService {
       // const { recordingCleanupQueue } = await import('@/queues/recordingCleanupQueue');
       // await recordingCleanupQueue.initialize();
 
+      // Google Meet's own transcripts for opted-in organisers' meetings (every minute).
+      if (appConfig.meetTranscripts.enabled) {
+        logger.info('Initializing Meet transcript queue...');
+        const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
+        await meetTranscriptQueue.initialize();
+      }
+
       // HLS → MP4 stitch worker. Queue-based and CPU/disk-heavy (ffmpeg), so it
-      // is isolated behind its own flag: deploy a dedicated stitch node by enabling
-      // ONLY ENABLE_STITCH_WORKER. The API never consumes (enqueue is producer-only).
-      // Disabled (not yet brought up)
-      // if (appConfig.enableStitchWorker) {
-      //   logger.info('Starting recording stitch worker...');
-      //   const { stitchWorker } = await import('@/workers/stitchWorker');
-      //   stitchWorker.start();
-      // }
+      // is isolated behind its own flag (off by default): only a worker deployment that sets
+      // ENABLE_STITCH_WORKER consumes. The API never consumes (enqueue is producer-only).
+      if (appConfig.enableStitchWorker) {
+        logger.info('Starting recording stitch worker...');
+        const { stitchWorker } = await import('@/workers/stitchWorker');
+        stitchWorker.start();
+      }
 
       // Ozonetel call-recording transcription consumer. Holds a Bull job for up to ~45 min
       // while the Python agent works, so it runs only on pods with this flag set.
@@ -335,6 +339,12 @@ class WorkerService {
         } else {
           logger.warn('ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is push; not starting the Gmail pull worker');
         }
+      }
+
+      // X activity streams: one leased reader per tenant X app.
+      if (appConfig.enableXStreamWorker) {
+        logger.info('Starting X activity stream supervisor...');
+        await xStreamSupervisor.start();
       }
 
       // Calendar sync consumers. The API owns the Google/Microsoft webhook
@@ -462,8 +472,7 @@ class WorkerService {
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
       // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
-      // Disabled (not yet brought up)
-      // const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
+      const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
       // Disabled (not yet brought up)
@@ -480,12 +489,11 @@ class WorkerService {
           this.personalizationQueue = null
         }
       }
-      // Disabled (not yet brought up)
-      // else if (notificationWorkerEnabled) {
-      //   await notificationWorker.shutdown()
-      //   await callTimeoutWorker.shutdown()
-      //   await redisService.disconnect()
-      // }
+      else if (notificationWorkerEnabled) {
+        await notificationWorker.shutdown()
+        await callTimeoutWorker.shutdown()
+        await redisService.disconnect()
+      }
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.shutdown()
@@ -558,6 +566,15 @@ class WorkerService {
       }
 
       await gmailPubSubPullWorker.shutdown();
+
+      if (appConfig.enableXStreamWorker) {
+        await xStreamSupervisor.stop();
+      }
+
+      if (appConfig.meetTranscripts.enabled) {
+        const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
+        await meetTranscriptQueue.close();
+      }
 
       if (appConfig.enableCalendarSyncWorker) {
         await googleCalendarSyncQueue.close();

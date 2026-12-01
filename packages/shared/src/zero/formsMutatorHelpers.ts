@@ -4,12 +4,14 @@ import { AttachmentEntityType, FormEntityType, FormFieldType, type FormFieldValu
 import { stringFromFormValue } from '../tickets/utils.js';
 import { resolveParentOption } from '../utils/formFieldOptions.js';
 import {
+  assertFormEntityValueFitsType,
   assertFormFieldType,
   formEntityValueItemId,
   readFormEntityValue,
   toTypedFormEntityValue,
 } from '../utils/formEntityValueColumns.js';
 import { zql } from './builder.js';
+import { mutatorContracts } from '../enc-contracts/mutator-contracts.js';
 
 export type BranchableMutatorField = {
   fieldName: string;
@@ -264,7 +266,7 @@ export async function writeFormEntityValueCreate(
   const fieldName =
     globalField?.fieldName ?? legacyField?.globalField?.fieldName ?? legacyField?.fieldName ?? null;
 
-  const actualFieldValue = toStoredFormValue(fieldType, newValue);
+  const valueToStore = toStoredFormValue(fieldType, newValue);
   await insertFormEntityValue(tx, {
     id,
     workspaceId,
@@ -275,7 +277,7 @@ export async function writeFormEntityValueCreate(
     contextId,
     version: version ?? 1,
     fieldType: assertFormFieldType(fieldType, resolvedFieldId),
-    value: actualFieldValue,
+    value: valueToStore,
     timestamp,
   });
 
@@ -286,7 +288,7 @@ export async function writeFormEntityValueCreate(
     entityType,
     fieldName,
     activeCheckField: toActiveCheckField(membership, fieldName),
-    docCheck: toDocCheck(entityType, fieldType, actualFieldValue, id),
+    docCheck: toDocCheck(entityType, fieldType, valueToStore, id),
   };
 }
 
@@ -402,58 +404,8 @@ export async function assertFormEntityValueWrites(
   }
 }
 
-export const upsertManyFormEntityValuesArgs = z
-  .object({
-    entityId: z.string(),
-    entityType: z.nativeEnum(FormEntityType),
-    formId: z.string(),
-    timestamp: z.number(),
-    contextId: z.string().optional(),
-    version: z.number().optional(),
-    values: z
-      .array(
-        z.discriminatedUnion('op', [
-          z.object({
-            op: z.literal('create'),
-            id: z.string(),
-            fieldId: z.string(),
-            newValue: z.array(z.string()),
-          }),
-          z.object({
-            op: z.literal('update'),
-            formEntityValueId: z.string(),
-            newValue: z.array(z.string()),
-            expectedValueUpdatedAt: z.number().nullable().optional(),
-          }),
-        ]),
-      )
-      .min(1),
-  })
-  .superRefine(({ values }, ctx) => {
-    const seenValueIds = new Set<string>();
-    const seenCreateFieldIds = new Set<string>();
-    values.forEach((value, index) => {
-      const valueId = value.op === 'create' ? value.id : value.formEntityValueId;
-      if (seenValueIds.has(valueId)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['values', index],
-          message: `Form value ${valueId} appears more than once in this save`,
-        });
-      }
-      seenValueIds.add(valueId);
-
-      if (value.op !== 'create') return;
-      if (seenCreateFieldIds.has(value.fieldId)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['values', index],
-          message: `Field ${value.fieldId} appears more than once in this save`,
-        });
-      }
-      seenCreateFieldIds.add(value.fieldId);
-    });
-  });
+/** The args of `formEntityValue.upsertMany`: its contract's schema. */
+export const upsertManyFormEntityValuesArgs = mutatorContracts['formEntityValue.upsertMany'].schema;
 
 export type UpsertManyFormEntityValuesArgs = z.infer<typeof upsertManyFormEntityValuesArgs>;
 
@@ -518,6 +470,7 @@ const legacyJsonValue = (value: unknown): FormFieldValue => {
 // server's write fills it.
 const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string) => {
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
+  assertFormEntityValueFitsType(fieldType, value, typed);
   return { fields: { ...typed.columns, textHash: null, actualFieldValue: legacyJsonValue(value) }, items: typed.items };
 };
 

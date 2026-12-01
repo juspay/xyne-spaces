@@ -9,6 +9,7 @@ import type {
   EncryptedFieldConfig,
   EncryptionProvider,
   FileChunksResult,
+  GenerateKeyInput,
   GenerateStorageKeyInput,
   OpenFileChunksInput,
   ProvisionEntityInput,
@@ -21,7 +22,12 @@ import type {
   TransitCaller,
   TransitEncryptResult,
   TransitServerKeys,
+  WrappedKey,
   YSweetSocketKey,
+  YSweetDocKey,
+  SealYSweetDocKeyInput,
+  RecordingStorageKey,
+  SealRecordingStorageKeyInput,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -43,11 +49,6 @@ const provider: EncryptionProvider = {
   async getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>> {
     if (!config.enc.enableDbEncryption && !config.enc.enableDbDecryption) return {};
     return unsupported('getEncryptedFieldsConfig');
-  },
-
-  async getClientEncryptedMutators(): Promise<string[]> {
-    if (!config.enc.apiClientEncryptionEnabled) return [];
-    return unsupported('getClientEncryptedMutators');
   },
 
   async getTransitServerKeys(): Promise<TransitServerKeys> {
@@ -136,6 +137,14 @@ const provider: EncryptionProvider = {
     return unsupported('unwrapStorageKeys');
   },
 
+  async sealYSweetDocKey(_input: SealYSweetDocKeyInput): Promise<YSweetDocKey> {
+    return unsupported('sealYSweetDocKey');
+  },
+
+  async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {
+    return unsupported('sealRecordingStorageKey');
+  },
+
 
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');
@@ -148,6 +157,10 @@ const provider: EncryptionProvider = {
     return unsupported('openFileChunksForTransit');
   },
 
+
+  async generateKey(_input: GenerateKeyInput): Promise<WrappedKey> {
+    return unsupported('generateKey');
+  },
 
   async getTransitClientManifest(
     _params: { tag: string } & TransitCaller,
