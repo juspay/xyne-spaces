@@ -6,7 +6,8 @@
  */
 
 import { Request, Response } from 'express';
-import { MessageType } from '@xyne/shared';
+import { api, MessageType } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import {
   executionOrchestrator,
   unifiedDMService,
@@ -145,32 +146,33 @@ export async function chatWithBot(req: Request, res: Response): Promise<void> {
 
 /**
  * Execute/trigger a bot (async queue-based execution)
+ * POST /api/bots/:botId/execute
  */
-export async function executeBot(req: Request, res: Response): Promise<void> {
+export const executeBot = controller(api.bots.execute, async (input) => {
   try {
-    const { botId } = req.params;
-    const { channelId, conversationId, parameters } = req.body;
-    const user = (req as any).user;
+    const { botId } = input.params;
+    const channelId = input.body?.channelId;
+    const conversationId = input.body?.conversationId;
+    const parameters = input.body?.parameters as Record<string, any> | undefined;
+    const user = input.user;
 
     if (!user?.id) {
-      res.status(401).json({
+      throw new ContractError(401, {
         success: false,
         error: 'Authentication required',
       });
-      return;
     }
 
     if (!channelId || !conversationId) {
-      res.status(400).json({
+      throw new ContractError(400, {
         success: false,
         error: 'channelId and conversationId are required',
       });
-      return;
     }
 
     // Create a trigger message
     const triggerMessage = await messageRepository.create({
-      conversationId,
+      conversationId: conversationId as string,
       senderId: user.id,
       content: parameters?.message || `@${botId}`,
       msgType: MessageType.USER,
@@ -180,8 +182,8 @@ export async function executeBot(req: Request, res: Response): Promise<void> {
     const result = await executionOrchestrator.execute({
       botId,
       message: parameters?.message || '',
-      channelId,
-      conversationId,
+      channelId: channelId as string,
+      conversationId: conversationId as string,
       userMessageId: triggerMessage.messageId,
       userId: user.id,
       userEmail: user.email,
@@ -189,24 +191,25 @@ export async function executeBot(req: Request, res: Response): Promise<void> {
       parameters,
     });
 
-    res.json({
-      success: true,
+    return {
+      success: true as const,
       data: {
         executionId: triggerMessage.messageId,
         botId,
         channelId,
-        conversationId,
-        status: result.isStreaming ? 'streaming' : 'queued',
+        conversationId: conversationId as string,
+        status: result.isStreaming ? ('streaming' as const) : ('queued' as const),
       },
-    });
+    };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[UnifiedBotController] Error executing bot:', error);
-    res.status(500).json({
+    throw new ContractError(500, {
       success: false,
       error: 'Failed to execute bot',
     });
   }
-}
+});
 
 /**
  * Format BotEvent for SSE response

@@ -67,6 +67,7 @@ export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/ap
 export { createProject } from '@/api/projects/projects.controller';
 export { createScheduledMessage, deleteScheduledMessage, listScheduledMessages, updateScheduledMessage } from '@/api/scheduled-messages/scheduled-messages.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
+export { notionApproveImport, notionImportJob, notionMyImports, notionOAuthCallback, notionTokenImport } from '@/api/notion-migration/notion-migration.controller';
 export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
@@ -75,16 +76,29 @@ export { createUserGroup } from '@/api/user-groups/user-groups.controller';
 export { authPermissions, createGroup, currentPermissions, getGroup, groupPermissions, groups, resources, updateGroupPermissions, updateUserAccess, userAccess } from '@/api/user-management/user-management.controller';
 export { createSkill, deleteSkill, listSkills, setSkillEnabled, updateSkill } from '@/api/user-skills/user-skills.controller';
 export { getUser, guestUsers, myAffinity, revokeGuestAccess, searchUsers, updateCalendarVisibility } from '@/api/users/users.controller';
+export { transcribe } from '@/api/voice-input/voice-input.controller';
+export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig } from '@/api/zero/zero.controller';
+export { attachmentController } from '@/controllers/attachmentController';
+export { callAdminController } from '@/controllers/callAdminController';
+export { uploadCallBackground } from '@/controllers/callBackgroundController';
+export { channelController } from '@/controllers/channelController';
 export { channelsDeskController } from '@/controllers/channelsDeskController';
+export { collectionController } from '@/controllers/collectionController';
 export { csatController } from '@/controllers/csatController';
+export { customEmojiController } from '@/controllers/customEmojiController';
 export { deleteCustomInstruction, getCustomInstruction, saveCustomInstruction } from '@/controllers/customInstructionController';
 export { QueryController } from '@/controllers/queryController';
 export { searchFeedbackController } from '@/controllers/searchFeedbackController';
+export { shareAgentConversationController } from '@/controllers/shareAgentConversationController';
+export { ticketReportController } from '@/controllers/ticketReportController';
+export { executeBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
-export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
+export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
+export { zohoUploadController } from '@/controllers/zohoUploadController';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
+export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 
 export const dashboards = new DashboardController();
 

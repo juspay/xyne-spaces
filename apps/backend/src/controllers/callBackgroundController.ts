@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Request, Response } from 'express';
+import { Request, RequestHandler, Response } from 'express';
+import multer from 'multer';
 import z from 'zod';
+import { api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
+import { normalizeMulterError } from '@/middleware/upload';
 import { superpositionClient } from '@/services/superpositionClient';
 import { storageService } from '@/services/storage';
 import { callAdminAccessService } from '@/services/callAdminAccessService';
@@ -107,25 +111,45 @@ export const callBackgroundController = {
       if (!res.headersSent) res.status(404).json({ error: 'Background not found' });
     }
   },
+};
 
-  /**
-   * POST /api/calls/admin/backgrounds (multipart: `image`, `thumb`)
-   * SCRIBE admins only. Stores the pair and returns the id to add to Superposition.
-   */
-  upload: async (req: Request, res: Response): Promise<void> => {
-    const user = req.user;
+// Call background images (preset list itself is edited in Superposition).
+const parseBackgroundUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_BACKGROUND_BYTES, files: 2 },
+}).fields([
+  { name: 'image', maxCount: 1 },
+  { name: 'thumb', maxCount: 1 },
+]);
+
+/**
+ * The upload step of POST /api/calls/admin/backgrounds: parses the multipart body, mapping multer
+ * limit errors to 400/413 instead of letting them surface as a 500. (Workspace scope comes from the
+ * area's group in api/routes.ts.)
+ */
+const backgroundUpload: RequestHandler = (req, res, next) =>
+  parseBackgroundUpload(req, res, (err?: unknown) =>
+    err ? next(normalizeMulterError(err, MAX_BACKGROUND_BYTES)) : next()
+  );
+
+/**
+ * POST /api/calls/admin/backgrounds (multipart: `image`, `thumb`)
+ * SCRIBE admins only. Stores the pair and returns the id to add to Superposition.
+ */
+export const uploadCallBackground = controller(
+  api.calls.admin.uploadBackground,
+  { upload: backgroundUpload },
+  async (input) => {
+    const user = input.user;
     if (!user) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { error: 'Unauthorized' });
     }
     if ((await callAdminAccessService.getScope(user.id)) !== 'ORG') {
-      res.status(403).json({ error: 'Only workspace call admins can upload backgrounds' });
-      return;
+      throw new ContractError(403, { error: 'Only workspace call admins can upload backgrounds' });
     }
 
-    const files = req.files as Record<string, Express.Multer.File[] | undefined> | undefined;
-    const image = files?.image?.[0];
-    const thumb = files?.thumb?.[0];
+    const image = input.files?.find((file) => file.fieldname === 'image');
+    const thumb = input.files?.find((file) => file.fieldname === 'thumb');
     if (
       !image ||
       !thumb ||
@@ -133,14 +157,12 @@ export const callBackgroundController = {
       !isJpeg(image.buffer) ||
       !isJpeg(thumb.buffer)
     ) {
-      res.status(400).json({ error: 'Expected a JPEG image and thumbnail' });
-      return;
+      throw new ContractError(400, { error: 'Expected a JPEG image and thumbnail' });
     }
     if (!fitsWithin(image.buffer, MAX_IMAGE_SIZE) || !fitsWithin(thumb.buffer, MAX_THUMB_SIZE)) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: `Image must be at most ${MAX_IMAGE_SIZE.width}×${MAX_IMAGE_SIZE.height} and thumbnail at most ${MAX_THUMB_SIZE.width}×${MAX_THUMB_SIZE.height}`,
       });
-      return;
     }
 
     const id = randomUUID();
@@ -157,10 +179,10 @@ export const callBackgroundController = {
         });
       }
       logger.info(`[CallBackgrounds] Uploaded background ${id} by ${user.id}`);
-      res.json({ success: true, id });
+      return { success: true as const, id };
     } catch (error) {
       logger.error('[CallBackgrounds] Upload failed:', error);
-      res.status(500).json({ error: 'Failed to upload background' });
+      throw new ContractError(500, { error: 'Failed to upload background' });
     }
   },
-};
+);

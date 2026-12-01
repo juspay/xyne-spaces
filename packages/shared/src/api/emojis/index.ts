@@ -1,7 +1,7 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
-// ── Custom emojis (/emojis): reads and delete (upload and image streaming not moved) ──
+// ── Custom emojis (/emojis): reads, the image stream and delete (upload not moved) ──
 
 const emoji = z.object({
   id: z.string(),
@@ -18,6 +18,14 @@ export const emojis = route('/emojis', {
     method: 'GET',
     path: '',
     response: z.object({ success: z.literal(true), emojis: z.array(emoji) }),
+  },
+  /** The emoji's image (inline-safe headers); refusals are JSON `{ error }`. */
+  stream: {
+    method: 'GET',
+    path: '/:emojiId/stream',
+    params: z.object({ emojiId: z.string() }),
+    response: z.never(),
+    file: true,
   },
   get: {
     method: 'GET',

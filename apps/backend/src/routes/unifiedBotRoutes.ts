@@ -9,7 +9,6 @@ import { Router } from 'express';
 import { authMiddleware } from '@/middleware/auth';
 import {
   chatWithBot,
-  executeBot,
 } from '@/controllers/unifiedBotController';
 
 const router = Router();
@@ -26,11 +25,6 @@ router.use(authMiddleware.authenticate);
  */
 router.post('/:botId/chat', chatWithBot);
 
-/**
- * POST /bots/:botId/execute
- * Trigger/execute a bot (async queue-based)
- * Body: { channelId, conversationId, parameters? }
- */
-router.post('/:botId/execute', executeBot);
+// POST /bots/:botId/execute is a typed route (api.bots.execute), served by the API router.
 
 export default router;

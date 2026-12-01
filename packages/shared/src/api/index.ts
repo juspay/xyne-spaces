@@ -51,6 +51,13 @@ import { knowledge } from './knowledge/index.js';
 import { commitsAnalyze } from './commits-analyze/index.js';
 import { customInstruction } from './custom-instruction/index.js';
 import { analyticsQuery } from './analytics-query/index.js';
+import { xyneAi } from './xyne-ai/index.js';
+import { collections } from './collections/index.js';
+import { calls } from './calls/index.js';
+import { attachments } from './attachments/index.js';
+import { voiceInput } from './voice-input/index.js';
+import { ticketReports } from './ticket-reports/index.js';
+import { notionMigration } from './notion-migration/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -111,6 +118,13 @@ export const api = route('', {
   commitsAnalyze,
   customInstruction,
   analyticsQuery,
+  xyneAi,
+  collections,
+  calls,
+  attachments,
+  voiceInput,
+  ticketReports,
+  notionMigration,
 });
 
 /**
@@ -343,4 +357,17 @@ export const auth = defineAuth(api, {
   commitsAnalyze: 'session',
   customInstruction: 'session',
   analyticsQuery: 'session',
+  xyneAi: 'session',
+  collections: 'session',
+  calls: 'session',
+  attachments: 'session',
+  voiceInput: 'session',
+  ticketReports: 'session',
+  notionMigration: {
+    oauthCallback: 'public',
+    tokenImport: 'session',
+    mine: 'session',
+    job: 'session',
+    approve: 'session',
+  },
 });

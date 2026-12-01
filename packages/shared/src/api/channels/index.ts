@@ -133,6 +133,27 @@ export const channels = route('/channels', {
       channelScopeType: z.string(),
     }),
   },
+  /** Shares an agent conversation into the channel: 201 with the share result. The handler checks agentSlug/sourceConversationId itself (its own 400). */
+  shareAgentConversation: {
+    method: 'POST',
+    path: '/:channelId/share-agent-conversation',
+    params: channelId,
+    body: z.object({
+      agentSlug: z.unknown().optional(),
+      sourceConversationId: z.unknown().optional(),
+      addAgentConfirmed: z.unknown().optional(),
+      reShareConfirmed: z.unknown().optional(),
+      shareOperationId: z.unknown().optional(),
+      note: z.unknown().optional(),
+    }),
+    response: z.object({
+      conversationId: z.string(),
+      messageId: z.string(),
+      sharedMessageCount: z.number(),
+      agentAdded: z.boolean(),
+      reusedExisting: z.boolean(),
+    }),
+  },
   tagsConfig,
   desk,
   metrics,

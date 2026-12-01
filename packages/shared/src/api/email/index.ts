@@ -11,6 +11,13 @@ const channelId = z.object({ channelId: z.string().min(1) });
 const person = z.object({ name: z.string().nullable(), email: z.string(), count: z.number() });
 
 /** `/email`. Key order is the mount order (`/compose` and `/people` before the `/:id/...` ones). */
+/** The ids of the staged files, and the files that failed (only when some did). */
+const uploaded = z.object({
+  success: z.literal(true),
+  attachmentIds: z.array(z.string()),
+  failures: z.array(z.object({ filename: z.string(), error: z.string() })).optional(),
+});
+
 export const email = route('/email', {
   /** A new outbound email from an email channel. */
   composeEmail: {
@@ -66,5 +73,19 @@ export const email = route('/email', {
     params: conversationId,
     body: z.object({ channelId: field }),
     response: z.object({ conversationId: z.string(), agentSlug: z.string() }),
+  },
+  /** Attachments for a reply in a conversation. */
+  uploadAttachments: {
+    method: 'POST',
+    path: '/:conversationId/upload-attachments',
+    params: z.object({ conversationId: z.string() }),
+    response: uploaded,
+  },
+  /** Attachments for a new email in a channel (no conversation yet). */
+  uploadComposeAttachments: {
+    method: 'POST',
+    path: '/channels/:channelId/upload-attachments',
+    params: z.object({ channelId: z.string() }),
+    response: uploaded,
   },
 });

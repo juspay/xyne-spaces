@@ -1,4 +1,12 @@
-import { Response } from 'express';
+/**
+ * Where the headers go: an Express response (`res`), or a typed route's reply (`reply`, whose
+ * headers are sent with its answer).
+ */
+type HeaderTarget = { setHeader(name: string, value: string): unknown } | { header(name: string, value: string): unknown };
+
+function headerSetter(target: HeaderTarget): (name: string, value: string) => void {
+  return 'setHeader' in target ? (name, value) => void target.setHeader(name, value) : (name, value) => void target.header(name, value);
+}
 
 // MIME types that are safe to render inline in the browser.
 // Everything else (text/html, image/svg+xml, xhtml, …) is forced to download
@@ -53,9 +61,10 @@ interface SafeDownloadOptions {
  * always sent.
  */
 export function setSafeInlineImageHeaders(
-  res: Response,
+  target: HeaderTarget,
   contentType?: string | null,
 ): void {
+  const res = { setHeader: headerSetter(target) };
   const normalized = (contentType || '').split(';')[0].trim().toLowerCase();
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
@@ -83,9 +92,10 @@ export function setSafeInlineImageHeaders(
  * nosniff` is always sent so the browser cannot re-interpret the body as HTML.
  */
 export function setSafeDownloadHeaders(
-  res: Response,
+  target: HeaderTarget,
   { mimetype, filename }: SafeDownloadOptions,
 ): void {
+  const res = { setHeader: headerSetter(target) };
   const normalized = (mimetype || '').split(';')[0].trim().toLowerCase();
   const isSafeInline = SAFE_INLINE_MIME_TYPES.has(normalized);
   const encodedFilename = encodeURIComponent(filename || 'download');
