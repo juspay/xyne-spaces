@@ -15,11 +15,12 @@ export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = asy
 
   const { sealed } = await getEncryptionProvider().sealEvent({
     proxyClient,
-    body: options.body ?? (isGet ? '' : '{}'),
+    body: options.body ?? '{}',
     target: {
       type: 'gmail',
       path: url.pathname + url.search,
       authorization: options.headers!.Authorization,
+      method: isGet ? 'GET' : undefined,
     },
   });
   const response = await fetch(`${transitProxyEgressUrl}/deliver`, {
