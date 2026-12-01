@@ -192,6 +192,8 @@ export type FcmNotificationPayload = {
   // `prefetchOnly=1` FCM data field so clients can distinguish it from other
   // silent pushes (read/edit/delete) that mutate an existing tray.
   prefetchOnly?: boolean;
+  /** This session's preview as transit ciphertext; sent as `msg_body_enc` for the device to open. */
+  messageEnc?: string;
 };
 
 type SessionPushTarget = {
@@ -713,6 +715,7 @@ class FcmPushService {
       data.msg_title = payload.title;
       // Bound the body so one long message cannot dominate FCM's 4KB data budget.
       data.msg_body = truncateString(payload.message, MSG_BODY_MAX_CHARS);
+      if (payload.messageEnc) data.msg_body_enc = payload.messageEnc;
     }
     if (payload.notificationId) data.notificationId = payload.notificationId;
     if (payload.actionUrl) data.actionUrl = payload.actionUrl;
@@ -1012,6 +1015,12 @@ function enforceFcmByteBudget(
   if (fcmDataByteSize(data) > FCM_DATA_BYTE_BUDGET && data.msg_body !== undefined) {
     delete data.msg_body;
     trimmed.push('msg_body');
+  }
+
+  // 4. Then the encrypted preview; the device keeps the generic body.
+  if (fcmDataByteSize(data) > FCM_DATA_BYTE_BUDGET && data.msg_body_enc !== undefined) {
+    delete data.msg_body_enc;
+    trimmed.push('msg_body_enc');
   }
 
   try {

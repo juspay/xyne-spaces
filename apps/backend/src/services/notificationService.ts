@@ -10,7 +10,7 @@ import { resolveSdlcNavTarget } from '@/sdlc/sdlcNavTarget';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import * as notificationFilterService from './notificationFilterService';
 import type { PrefetchedFilterData } from './notificationFilterService';
-import { encryptNotificationPreviews, type NotificationPreviewSource } from './encryption/notificationPreviews';
+import { ENCRYPTED_PREVIEW_PLACEHOLDER, encryptNotificationPreviews, notificationBody, notificationPreviewEncryptionEnabled, type NotificationPreviewSource } from './encryption/notificationPreviews';
 import { buildInitialMessageMd,
   isDeskChannelType,
   type InitialMessageSummary,
@@ -375,7 +375,7 @@ class NotificationService {
                 const mobilePayload = {
                   type: data.type,
                   title: data.title,
-                  message: data.message,
+                  message: notificationBody(data.message, previews),
                   notificationId: sessionNotification.id,
                   actionUrl: data.actionUrl,
                   relatedEntityType: data.relatedEntityType,
@@ -388,7 +388,7 @@ class NotificationService {
                 await realTimeNotificationService.queueMobilePush(userId, session, {
                   type: data.type,
                   title: data.title,
-                  message: data.message,
+                  message: notificationBody(data.message, previews),
                   relatedEntityId: data.relatedEntityId,
                   metadata: data.metadata,
                   ...(previews?.[session.id] && { messageEnc: previews[session.id] }),
@@ -417,7 +417,9 @@ class NotificationService {
           userId,
           data.type,
           data.title,
-          (data.metadata?.scopeType !== ChannelScopeType.DM && data.metadata?.senderName) ? `${data.metadata.senderName}: ${data.message}` : data.message,
+          (data.metadata?.scopeType !== ChannelScopeType.DM && data.metadata?.senderName)
+            ? `${data.metadata.senderName}: ${notificationBody(data.message, previews)}`
+            : notificationBody(data.message, previews),
           {
             ...data.metadata,
             relatedEntityType: data.relatedEntityType,
@@ -2943,7 +2945,7 @@ class NotificationService {
           realTimeNotificationService.queueMobilePush(senderId, session, {
             type: data.type,
             title: data.title,
-            message: data.message,
+            message: notificationPreviewEncryptionEnabled() ? ENCRYPTED_PREVIEW_PLACEHOLDER : data.message,
             actionUrl: data.actionUrl,
             relatedEntityType: data.relatedEntityType,
             relatedEntityId: data.relatedEntityId,

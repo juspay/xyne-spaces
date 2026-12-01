@@ -25,10 +25,19 @@ export function notificationPreviewEncryptionEnabled(): boolean {
   return config.enc.notificationPreviewEncryptionEnabled;
 }
 
+/** Shown when the device cannot open its encrypted preview. */
+export const ENCRYPTED_PREVIEW_PLACEHOLDER = 'New message';
+
+/** The body the servers carry: the placeholder once a message's previews are encrypted, else the plaintext. */
+export function notificationBody(message: string, previews: Record<string, string> | undefined): string {
+  return previews ? ENCRYPTED_PREVIEW_PLACEHOLDER : message;
+}
+
 /**
  * Each user's preview ciphertext by session id (`userId → { sessionId: "ENC:v1|tk-<n>|…" }`),
  * built and encrypted to each active session by the encryption service. Empty when the flag is
- * off, there is no source, or the call fails: those devices show the generic text.
+ * off or there is no source; otherwise every user has an entry (empty when the call fails), so
+ * their notification carries the placeholder, never the plaintext.
  */
 export async function encryptNotificationPreviews(
   source: NotificationPreviewSource | undefined,
@@ -36,6 +45,7 @@ export async function encryptNotificationPreviews(
 ): Promise<Map<string, Record<string, string>>> {
   const byUser = new Map<string, Record<string, string>>();
   if (!source || !notificationPreviewEncryptionEnabled() || userIds.length === 0) return byUser;
+  for (const userId of userIds) byUser.set(userId, {});
   try {
     const sessions = await activeSessionsOf(userIds);
     for (let i = 0; i < sessions.length; i += MAX_SESSIONS_PER_CALL) {

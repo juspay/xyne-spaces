@@ -33,6 +33,7 @@ import { globalClickTracker } from '../../services/Analytics/globalClickTracker'
 import { setExternalMeeting, setMicBusy } from '../../stores/externalMeetingStore';
 import { confirmInterrupt } from '../InterruptGuard/InterruptGuard';
 import { prefixWorkspacePath } from '../../lib/workspacePath';
+import { openNotificationPreview } from '../../services/notificationPreview';
 import {
   isSdlcResourceKind,
   refreshSdlcResource,
@@ -86,6 +87,9 @@ interface NotificationData {
       notificationType?: string;
       ticketId?: string;
       sdlcTarget?: unknown;
+      scopeType?: string;
+      /** This tab's preview as transit ciphertext; opened before the notification shows. */
+      messageEnc?: string;
     };
     metadata?: {
       notificationType?: string;
@@ -94,6 +98,15 @@ interface NotificationData {
     createdAt: Date;
   };
   timestamp: string;
+}
+
+/** Swaps the generic body for the decrypted preview, sender-prefixed outside DMs like the server's text. */
+async function withOpenedPreview(n: NotificationData, messageEnc: string): Promise<NotificationData> {
+  const preview = await openNotificationPreview(messageEnc);
+  if (!preview) return n;
+  const { senderName, scopeType } = n.notification.data ?? {};
+  const message = senderName && scopeType !== 'DM' ? `${senderName}: ${preview}` : preview;
+  return { ...n, notification: { ...n.notification, message } };
 }
 
 // Router is /:workspaceId/... so cross-workspace deep links need the prefix.
@@ -810,9 +823,14 @@ export const NotificationHandler: React.FC = () => {
   }, [isElectron]);
 
   const handleNotificationRef = useRef(handleNotification);
-  const notificationReceivedListenerRef = useRef((n: NotificationData): void =>
-    handleNotificationRef.current(n),
-  );
+  const notificationReceivedListenerRef = useRef((n: NotificationData): void => {
+    const messageEnc = n.notification.data?.messageEnc;
+    if (!messageEnc) {
+      handleNotificationRef.current(n);
+      return;
+    }
+    void withOpenedPreview(n, messageEnc).then(opened => handleNotificationRef.current(opened));
+  });
   const runClientCommand = useDeferredClientCommand();
   const runClientCommandRef = useRef(runClientCommand);
   useEffect(() => {
