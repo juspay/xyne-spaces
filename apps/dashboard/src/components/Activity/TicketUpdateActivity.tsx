@@ -122,6 +122,48 @@ const getActivityConfig = (actorAction: string): ActivityConfig => {
         description: 'unlinked a related ticket in',
         label: 'Related Ticket Unlinked',
       };
+    case 'ticket_dependency_blocking':
+      return {
+        icon: <LinkHorizontal className='size-3 text-red-600' />,
+        badgeColor: 'bg-red-100',
+        description: 'made a ticket wait on yours in',
+        label: 'Now Blocking',
+      };
+    case 'ticket_dependency_unblocked':
+      return {
+        icon: <LinkHorizontal className='size-3 text-emerald-600' />,
+        badgeColor: 'bg-emerald-100',
+        description: 'finished a dependency, unblocking your ticket in',
+        label: 'Unblocked',
+      };
+    case 'ticket_dependency_review':
+      return {
+        icon: <AlertTriangle className='size-3 text-orange-600' />,
+        badgeColor: 'bg-orange-100',
+        description: 'cancelled a blocking ticket, so yours needs review in',
+        label: 'Needs Review',
+      };
+    case 'ticket_dependency_at_risk':
+      return {
+        icon: <ClockDefault className='size-3 text-orange-600' />,
+        badgeColor: 'bg-orange-100',
+        description: 'changed a date, putting your ticket at risk in',
+        label: 'At Risk',
+      };
+    case 'ticket_dependency_recovered':
+      return {
+        icon: <ClockDefault className='size-3 text-emerald-600' />,
+        badgeColor: 'bg-emerald-100',
+        description: 'changed a date, so your ticket is no longer at risk in',
+        label: 'No Longer At Risk',
+      };
+    case 'ticket_dependency_nudge':
+      return {
+        icon: <LinkHorizontal className='size-3 text-sky-600' />,
+        badgeColor: 'bg-sky-100',
+        description: 'asked for an update on a ticket blocking theirs in',
+        label: 'Update Requested',
+      };
     case 'ticket_multi_updated':
       return {
         icon: <TicketToken className='size-3 text-muted-foreground' />,

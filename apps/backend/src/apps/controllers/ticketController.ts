@@ -13,7 +13,9 @@ import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssig
 import { type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { DatabaseClient } from '@/database/client';
 import type { BoardMetadata } from '@xyne/shared';
+import { DependencyError, DependencyGateError } from '@/services/dependencies/types';
 import {
+  dependencyOverrideSchema,
   resolveParentOption,
   TicketPriority,
   TicketStatusV2,
@@ -113,6 +115,8 @@ const UpdateTicketBodySchema = z.object({
   assignedToEmail: z.string().email('Invalid email format').trim().optional(),
   stageName: z.string().trim().optional(),
   statusV2: z.nativeEnum(TicketStatusV2).optional(),
+  // Reason for passing through an unsatisfied dependency gate.
+  dependencyOverride: dependencyOverrideSchema.optional(),
   groupId: z.string().trim().nullable().optional(),
   assignedUserGroupAlias: z.string().trim().optional(),
   title: z.string().min(1, 'Title cannot be empty').trim().optional(),
@@ -833,6 +837,7 @@ export class TicketController {
         eta: etaString,
         ticketType,
         statusV2,
+        dependencyOverride,
         boardId,
         isArchived,
         tags,
@@ -994,7 +999,14 @@ export class TicketController {
 
       // Stage (updateTicketStageForWorkflow also updates statusV2 via defaultTicketStatusV2)
       if (stageName) {
-        await ticketService.updateTicketStageForWorkflow(ticketId, userId, stageName);
+        await ticketService.updateTicketStageForWorkflow(
+          ticketId,
+          userId,
+          stageName,
+          undefined,
+          undefined,
+          dependencyOverride ? { dependencyOverride } : {},
+        );
         logger.info(`[TicketController] Ticket stage updated: ${ticketId}`);
       }
 
@@ -1024,7 +1036,12 @@ export class TicketController {
       if (isArchived !== undefined) directUpdates.isArchived = isArchived;
 
       if (Object.keys(directUpdates).length > 0) {
-        await repositories.tickets.updateTicketFields(ticketId, directUpdates, userId);
+        await repositories.tickets.updateTicketFields(
+          ticketId,
+          directUpdates,
+          userId,
+          dependencyOverride ? { dependency: { override: dependencyOverride } } : {},
+        );
         logger.info(`[TicketController] Ticket direct fields updated: ${ticketId}`, { fields: Object.keys(directUpdates) });
       }
 
@@ -1097,6 +1114,16 @@ export class TicketController {
 
       res.status(200).json({ success: true });
     } catch (error) {
+      // A stage or status change refused by a dependency gate is the caller's to resolve, not a
+      // server fault: 409 with a machine-readable code so integrations can retry with a reason.
+      if (error instanceof DependencyError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          ...(error instanceof DependencyGateError ? { dependencyGate: error.details } : {}),
+        });
+        return;
+      }
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
       logger.error('[TicketController] Error updating ticket:', {

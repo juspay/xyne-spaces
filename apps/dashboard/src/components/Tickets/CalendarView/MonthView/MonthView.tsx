@@ -11,6 +11,7 @@ import {
 } from 'date-fns';
 import { CompactTicketBadge } from '../CompactTicketBadge';
 import { groupTicketsByDate } from './utils';
+import { useCalendarDateMode } from '../dateMode';
 import { DayTicketsModal } from '../DayTicketsModal';
 import type { MonthViewProps } from './types';
 
@@ -26,7 +27,8 @@ export function MonthView({
   const startDate = startOfWeek(monthStart);
   const endDate = endOfWeek(monthEnd);
   const days = eachDayOfInterval({ start: startDate, end: endDate });
-  const ticketsByDate = useMemo(() => groupTicketsByDate(tickets), [tickets]);
+  const dateMode = useCalendarDateMode();
+  const ticketsByDate = useMemo(() => groupTicketsByDate(tickets, dateMode), [tickets, dateMode]);
 
   const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 

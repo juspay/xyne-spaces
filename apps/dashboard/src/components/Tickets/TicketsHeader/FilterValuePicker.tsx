@@ -17,6 +17,8 @@ import {
   UserSubmenu,
 } from '../TicketFilters/Submenus';
 import type { DateRange, TicketFilters } from '../TicketFilters/types';
+import { DependencyFilterPicker } from '../Dependencies/DependencyFilterPicker';
+import type { DependencyFilterControl } from '../Dependencies/dependencyFilterOptions';
 import type { FilterFieldDef } from './filterChips';
 import type { FilterPickerContext } from './TicketsHeader.types';
 
@@ -30,6 +32,7 @@ interface FilterValuePickerProps {
   onFiltersChange: (filters: TicketFilters) => void;
   ctx: FilterPickerContext;
   onClose: () => void;
+  dependencyFilter?: DependencyFilterControl | null;
 }
 
 const TicketTypePicker = ({
@@ -64,6 +67,7 @@ export const FilterValuePicker = ({
   onFiltersChange,
   ctx,
   onClose,
+  dependencyFilter,
 }: FilterValuePickerProps): ReactElement | null => {
   const setKey = (key: keyof TicketFilters, value: unknown): void => {
     const next = { ...filters, [key]: value };
@@ -100,6 +104,10 @@ export const FilterValuePicker = ({
   };
 
   switch (field.id) {
+    case 'dependencies':
+      return dependencyFilter ? (
+        <DependencyFilterPicker control={dependencyFilter} onClose={onClose} />
+      ) : null;
     case 'priority':
       return (
         <PrioritySubmenu

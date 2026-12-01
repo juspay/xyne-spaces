@@ -34,6 +34,7 @@ const menuRowClass =
 
 export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
   const {
+    dependencyFilter,
     startSlot,
     endSlot,
     title,
@@ -220,6 +221,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
             showOverdueOnly={showOverdueOnly}
             onOverdueChange={onOverdueChange}
             onClearFilters={onClearFilters}
+            dependencyFilter={dependencyFilter ?? null}
           />
           {viewSave && viewSave.isDirty && (
             <>

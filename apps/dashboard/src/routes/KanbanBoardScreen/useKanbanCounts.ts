@@ -336,6 +336,7 @@ const matchesRequest = (
     return false;
   if (filters.merchantIds?.length && !filters.merchantIds.includes(snapshot.merchantId ?? ''))
     return false;
+  if (filters.ticketIds && !filters.ticketIds.includes(snapshot.id)) return false;
   if (filters.assigned !== undefined) {
     const isAssigned = Boolean(snapshot.assignedTo);
     if (filters.assigned !== isAssigned) return false;
@@ -605,6 +606,8 @@ const normalizeFilters = (filters?: TicketFilters): KanbanCountsFilters | undefi
 
   const merchantIds = sortUniqueValues(filters.merchantIds);
   if (merchantIds) normalized.merchantIds = merchantIds;
+
+  if (filters.ticketIds) normalized.ticketIds = [...filters.ticketIds].sort();
 
   const dynamicFields = normalizeDynamicFields(filters.dynamicFields);
   if (dynamicFields) normalized.dynamicFields = dynamicFields;

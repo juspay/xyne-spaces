@@ -5,6 +5,8 @@ import Avatar from '../../ui/Avatar/Avatar';
 import { StagePicker } from '../TicketListView/StagePicker';
 import { getPriorityIcon } from '../TicketCard/TicketCard.utils';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
+import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import { queries } from '../../../zero/queries';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { resolveAssigneeRef } from '../../../hooks/useTicketAssignee';
 import { useUserGroupById } from '../../../hooks/useUserGroup';
@@ -223,7 +225,15 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
 }
 
 /** A sub-ticket in a kanban column: the card's key facts, smaller. */
-export function SubTicketCard({ ticket, onOpen }: SubTicketCardProps): ReactElement {
+export function SubTicketCard({ ticket, parentBoardId, onOpen }: SubTicketCardProps): ReactElement {
+  const onOtherBoard = !!parentBoardId && ticket.boardId !== parentBoardId;
+  const [projectBoards] = useCachedQuery(
+    queries.boardsListByProject({ projectId: ticket.projectId ?? '' }),
+    { enabled: onOtherBoard && !!ticket.projectId },
+  );
+  const otherBoardName = onOtherBoard
+    ? projectBoards?.find(board => board.id === ticket.boardId)?.name
+    : undefined;
   const { isMobile } = usePlatform();
   const { userId, groupId } = resolveAssigneeRef(ticket.assignedTo, ticket.userGroupId);
   const group = useUserGroupById(groupId ?? '');
@@ -265,6 +275,14 @@ export function SubTicketCard({ ticket, onOpen }: SubTicketCardProps): ReactElem
           boardId={ticket.boardId}
         />
         <span className='flex-1' />
+        {otherBoardName && (
+          <span
+            className='max-w-[40%] truncate rounded-md border border-border px-1.5 text-[10px] text-muted-foreground'
+            title={`On the ${otherBoardName} board`}
+          >
+            {otherBoardName}
+          </span>
+        )}
         {getPriorityIcon(ticket.priority)}
       </div>
       <div className='flex min-w-0 items-center gap-2'>

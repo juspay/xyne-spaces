@@ -1,3 +1,4 @@
+import { confirmDependencyMove, dependencyOverrideArgs } from '../Dependencies/dependencyGateStore';
 import { ReactElement, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from '@xyne/icons';
 import { toast } from 'sonner';
@@ -350,7 +351,22 @@ export function StagePicker({
   const stagesRef = useRef(stages);
   stagesRef.current = stages;
 
+  // Asks about unfinished dependencies first, then runs the existing stage logic unchanged.
   const setStage = (next: string): void => {
+    if (next === currentStage) {
+      setOpen(false);
+      return;
+    }
+    void confirmDependencyMove({ ticketId, stageName: next }).then(proceed => {
+      if (proceed) {
+        performSetStage(next);
+      } else {
+        setOpen(false);
+      }
+    });
+  };
+
+  const performSetStage = (next: string): void => {
     if (next === currentStage) {
       setOpen(false);
       return;
@@ -364,7 +380,12 @@ export function StagePicker({
         // Outcome only once the server confirmed, like the two branches below.
         void surfaceMutationError(
           zero.mutate(
-            mutators.ticket.update({ id: ticketId, stageName: next, updatedAt: Date.now() }),
+            mutators.ticket.update({
+              id: ticketId,
+              stageName: next,
+              updatedAt: Date.now(),
+              ...dependencyOverrideArgs(ticketId, next),
+            }),
           ),
           'Failed to update stage',
         ).then(ok => {
@@ -541,7 +562,12 @@ export function StagePicker({
       const capturedTargetStageObj = targetStageObj;
       const capturedCurrentStageObj = currentStageObj;
       const transResult = zero.mutate(
-        mutators.nonLinear.transition({ ticketId, toStageName: next, now: Date.now() }),
+        mutators.nonLinear.transition({
+          ticketId,
+          toStageName: next,
+          now: Date.now(),
+          ...dependencyOverrideArgs(ticketId, next),
+        }),
       );
       void (
         transResult as {
@@ -657,6 +683,7 @@ export function StagePicker({
               statusV2: targetStageObj.defaultTicketStatusV2,
             }),
             updatedAt: Date.now(),
+            ...dependencyOverrideArgs(ticketId, next),
           }),
         ),
         'Failed to update stage',

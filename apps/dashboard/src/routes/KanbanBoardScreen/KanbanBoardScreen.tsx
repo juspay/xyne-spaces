@@ -15,7 +15,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useCanCreateTicket, usePermissions } from '../../hooks/usePermissions';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useRouteContext } from '../../hooks/useRouteContext';
-import { FileSpreadsheet, Archive, SkipForward } from 'lucide-react';
+import { FileSpreadsheet, Archive, SkipForward, Lock } from 'lucide-react';
 import {
   ChevronDown as ChevronDownIcon,
   ChevronRight,
@@ -84,6 +84,12 @@ import type { FormFieldGroup, GroupByType, Stage } from './KanbanBoardScreen.typ
 import { useHeaderSavedFilters } from './useHeaderSavedFilters';
 import type { TicketFilters } from '../../components/Tickets/TicketFilters/types';
 import { KanbanColumns } from '../../components/Tickets/KanbanColumns/KanbanColumns';
+import { DependencyStateProvider } from '../../components/Tickets/Dependencies/DependencyStateContext';
+import { useDependenciesEnabled } from '../../hooks/useDependencyState';
+import {
+  listTicketIdsByDependencyFilter,
+  type DependencyFilterKind,
+} from '../../services/clients/dependenciesApi';
 import { useHiddenKanbanColumns } from './useHiddenKanbanColumns';
 import { useViewStar } from '../../hooks/useViewStar';
 import { useDragAndDrop, type StageTransitionInfo } from '../../hooks/useDragAndDrop';
@@ -522,7 +528,12 @@ const availableColumns = [
   { key: 'channel', label: 'Channel', icon: <Hashtag className='h-4 w-4' /> },
   { key: 'type', label: 'Type', icon: <LayersTo className='h-4 w-4' /> },
   { key: 'merchantId', label: 'Merchant ID', icon: <Hashtag className='h-4 w-4' /> },
+  { key: 'blockedBy', label: 'Blocked by', icon: <Lock className='h-4 w-4' /> },
+  { key: 'blocking', label: 'Blocking', icon: <Lock className='h-4 w-4' /> },
+  { key: 'dependency', label: 'Dependency', icon: <Lock className='h-4 w-4' /> },
 ];
+
+const DEPENDENCY_COLUMN_KEYS = ['blockedBy', 'blocking', 'dependency'];
 
 const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> = ({
   viewMode: viewModeProp,
@@ -2448,12 +2459,57 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
     );
   }, [filters.boards, deferredFilters.boards]);
 
-  const queryFilters = useMemo(
+  const baseQueryFilters = useMemo(
     () =>
       !deferredFilters.boards?.length && channelScopeBoardIds?.length
         ? { ...deferredFilters, boards: channelScopeBoardIds }
         : deferredFilters,
     [deferredFilters, channelScopeBoardIds],
+  );
+
+  // Dependency filter. The matching ids come from the server (dependency links are not synced to
+  // clients). Kanban and table send them as a normal server-side filter, so their counts and pages
+  // stay correct; calendar and flow filter their in-memory list with the same ids.
+  const dependenciesEnabled = useDependenciesEnabled();
+  const [dependencyFilter, setDependencyFilter] = useState<DependencyFilterKind | null>(null);
+  const dependencyFilterQuery = useQuery({
+    queryKey: ['ticket-dependencies', 'filter', dependencyFilter, boardId ?? null],
+    queryFn: () =>
+      listTicketIdsByDependencyFilter(
+        dependencyFilter as DependencyFilterKind,
+        boardId ?? undefined,
+      ),
+    enabled: dependenciesEnabled && dependencyFilter !== null,
+    staleTime: 15_000,
+    refetchInterval: 60_000,
+  });
+  const dependencyFilterControl = useMemo(
+    () =>
+      dependenciesEnabled
+        ? {
+            value: dependencyFilter,
+            onChange: setDependencyFilter,
+            matchCount: dependencyFilterQuery.data
+              ? dependencyFilterQuery.data.ticketIds.length
+              : null,
+            truncated: dependencyFilterQuery.data?.truncated ?? false,
+          }
+        : null,
+    [dependenciesEnabled, dependencyFilter, dependencyFilterQuery.data],
+  );
+  const dependencyFilterIds = useMemo(
+    () =>
+      dependencyFilter && dependencyFilterQuery.data
+        ? new Set(dependencyFilterQuery.data.ticketIds)
+        : null,
+    [dependencyFilter, dependencyFilterQuery.data],
+  );
+  const queryFilters = useMemo(
+    () =>
+      dependencyFilterIds
+        ? { ...baseQueryFilters, ticketIds: [...dependencyFilterIds] }
+        : baseQueryFilters,
+    [baseQueryFilters, dependencyFilterIds],
   );
 
   const filteredTickets = useMemo(() => {
@@ -2475,8 +2531,13 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
       tickets = tickets.filter(ticket => isStageOverdue(ticket));
     }
 
+    if (dependencyFilterIds) {
+      tickets = tickets.filter(ticket => dependencyFilterIds.has(ticket.id));
+    }
+
     return tickets;
   }, [
+    dependencyFilterIds,
     legacyTicketsEnabled,
     allProjectTickets,
     deferredFilters,
@@ -4312,6 +4373,20 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
     ? processedGroups.length === 0
     : processedGroups.every(group => group.allTickets.length === 0);
   const tableGroups = isTableEmpty ? [] : processedGroups;
+  // One dependency lookup for every card on the board; the cards read it from context.
+  const dependencyTickets = useMemo(
+    () =>
+      processedGroups.flatMap(group =>
+        group.allTickets.map(ticket => ({
+          id: ticket.id,
+          stageName: ticket.stageName,
+          statusV2: ticket.statusV2,
+          eta: ticket.eta,
+          updatedAt: ticket.updatedAt,
+        })),
+      ),
+    [processedGroups],
+  );
 
   const hasScrolledToExpandedGroup = useRef(false);
   useEffect(() => {
@@ -4363,11 +4438,15 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
     // Columns only the AG-Grid table renders; the TicketCard-based views (kanban,
     // calendar, flow) have no cell for them, so keep them out of those pickers so
     // those views stay exactly as they were.
-    const tableOnly = ['board', 'channel', 'type'];
+    const tableOnly = ['board', 'channel', 'type', ...DEPENDENCY_COLUMN_KEYS];
     if (layoutView === 'table') {
       // Table view exposes every ticket field as a toggleable column. `stage` is
-      // force-added (see `tableVisibleColumns`), so keep it out of the picker.
-      return availableColumns.filter(col => col.key !== 'stage');
+      // force-added (see `tableVisibleColumns`), so keep it out of the picker. The dependency
+      // columns are offered only while dependencies are on for the workspace.
+      return availableColumns.filter(
+        col =>
+          col.key !== 'stage' && (dependenciesEnabled || !DEPENDENCY_COLUMN_KEYS.includes(col.key)),
+      );
     }
     if (layoutView === 'flow') {
       // In flow mode, hide TicketCard metadata columns
@@ -4381,7 +4460,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
       );
     }
     return availableColumns.filter(col => !['status', ...tableOnly].includes(col.key));
-  }, [layoutView]);
+  }, [layoutView, dependenciesEnabled]);
 
   const { toggleStar: toggleViewStar } = useViewStar();
   const [headerProject] = useCachedQuery(queries.projectById({ projectId: projectIdParam ?? '' }), {
@@ -4437,6 +4516,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
   const handleHeaderClearFilters = useCallback((): void => {
     setFilters(filters.boards?.length ? { boards: filters.boards } : {});
     if (showOverdueOnly) setShowOverdueOnly(false);
+    setDependencyFilter(null);
   }, [filters.boards, setFilters, showOverdueOnly, setShowOverdueOnly]);
   const handleResetColumns = useCallback((): void => {
     setVisibleColumns(new Set(DEFAULT_VISIBLE_COLUMNS));
@@ -4668,6 +4748,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
         showOverdueOnly={showOverdueOnly}
         onOverdueChange={setShowOverdueOnly}
         onClearFilters={handleHeaderClearFilters}
+        dependencyFilter={dependencyFilterControl}
         viewSave={headerViewSave}
         onExport={layoutView === 'table' && !isTrackView ? handleTicketExport : null}
         onOpenTicketReport={
@@ -5433,158 +5514,82 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
           </div>
         </div>
       ) : layoutView === 'table' ? (
-        <div
-          ref={setTableScrollElement}
-          className='flex-1 overflow-y-auto px-4 space-y-4 bg-background pb-14 before:block before:h-4'
-        >
-          {isTableEmpty && (
-            <div className='rounded-lg border border-border bg-muted p-4 text-sm text-muted-foreground'>
-              {/* Board-less workspace views disable the tickets query, so
-                  isTicketsSyncing never clears — check that case first. */}
-              {isWorkspaceViewWithoutBoards
-                ? 'Select at least one board to build your view.'
-                : isTicketsSyncing
-                  ? `Loading ${noun.plural}…`
-                  : `No ${noun.plural} match the current filters.`}
-            </div>
-          )}
-          {tableGroups.map(group => {
-            const isExpanded = expandedGroups.has(group.key);
-            const showGroupHeader = groupBy !== 'none';
-            return (
-              <div
-                key={group.key}
-                data-group-key={group.key}
-                className='flex flex-col rounded-lg border border-border overflow-clip'
-              >
-                {showGroupHeader && (
-                  <button
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleGroupExpansion(group.key)}
-                    className={`flex items-center gap-3 px-4 py-3 bg-muted transition-colors w-full text-left ${isExpanded ? 'border-b border-border' : 'border-none'} `}
-                    data-track-category='Tickets'
-                    data-track-name='ToggleGroupExpansion'
-                    data-track-metadata={JSON.stringify({ groupKey: group.key, isExpanded })}
-                  >
-                    {isExpanded ? (
-                      <ChevronDownIcon className='w-4 h-4 text-muted-foreground flex-shrink-0' />
-                    ) : (
-                      <ChevronRight className='w-4 h-4 text-muted-foreground flex-shrink-0' />
-                    )}
-                    <div className='flex items-center gap-4 flex-1'>
-                      <div className='flex items-center gap-2'>
-                        {/* Show avatar for user assignees */}
-                        {group.entityType === 'user' && group.entityId && (
-                          <Avatar userId={group.entityId} size='sm' className='rounded-md' />
-                        )}
-                        {/* Show group icon for group assignees */}
-                        {group.entityType === 'group' && (
-                          <div className='w-5 h-5 rounded-full bg-muted-foreground/50 flex items-center justify-center flex-shrink-0'>
-                            <User className='w-3 h-3 text-muted-foreground' />
-                          </div>
-                        )}
-                        {/* Show priority icon when grouping by priority */}
-                        {group.priority && (
-                          <div className='flex items-center justify-center'>
-                            {getPriorityIcon(group.priority)}
-                          </div>
-                        )}
-                        <h3
-                          className={cn(
-                            'font-semibold text-foreground text-sm',
-                            groupBy !== 'merchantId' && 'capitalize',
-                          )}
-                        >
-                          {group.displayName}
-                        </h3>
-                      </div>
-                      <span className='text-xs font-medium bg-background text-muted-foreground px-2 py-0.5 rounded-lg'>
-                        {group.count}
-                      </span>
-                    </div>
-                  </button>
-                )}
-
-                {(isExpanded || !showGroupHeader) && (
-                  <TableGroupSection
-                    args={{
-                      ...ticketsQueryParams,
-                      filters: queryFilters,
-                      formEntityValueFieldIds: fevFieldIds,
-                      dynamicFieldVespaTokens,
-                      dynamicFieldDateRanges,
-                      zeroOnlyDynamicFieldIds,
-                      dynamicFieldTypes,
-                      showOverdueOnly,
-                      // The synthetic 'All Tickets' fallback (search with no
-                      // derivable groups) spans every group.
-                      groupBy: group.key === 'All Tickets' ? 'none' : groupBy,
-                      ...(groupBy !== 'none' && group.key !== 'All Tickets'
-                        ? { groupKey: group.key }
-                        : {}),
-                    }}
-                    enabled={canUseTablePagination}
-                    pageSize={groupBy === 'none' ? 50 : 20}
-                    totalCount={group.count}
-                    internalScroll={groupBy !== 'none'}
-                    onTicketOpen={ticket => handleTicketClick({} as React.MouseEvent, ticket)}
-                    scrollElement={tableScrollElement}
-                    visibleColumns={tableVisibleColumns}
-                    isComfortView={isComfortView}
-                    availableTags={availableTags || []}
-                    layout={tableLayout}
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        /* Accordion-style Kanban View */
-        <div
-          className={`flex-1 min-h-0 overflow-auto relative ${groupBy !== 'none' ? 'p-4' : 'p-0'}`}
-        >
-          <DndContext
-            collisionDetection={closestCenter}
-            onDragStart={handleDragStart}
-            onDragEnd={event => void handleDragEnd(event)}
-            sensors={sensors}
+        <DependencyStateProvider tickets={dependencyTickets}>
+          <div
+            ref={setTableScrollElement}
+            className='flex-1 overflow-y-auto px-4 space-y-4 bg-background pb-14 before:block before:h-4'
           >
-            <div className={`h-full flex flex-col space-y-5 ${groupBy !== 'none' ? 'mb-12' : ''}`}>
-              {allColumnsHidden && (
-                <div className='flex h-full flex-col items-center justify-center gap-3.5 text-center'>
-                  <div className='flex size-[52px] items-center justify-center rounded-2xl bg-muted text-muted-foreground'>
-                    <EyeOff className='size-6' />
-                  </div>
-                  <p className='text-base font-semibold text-foreground'>Every column is hidden</p>
-                  <p className='max-w-[340px] text-[13.5px] leading-[1.6] text-muted-foreground'>
-                    Hidden columns keep their {noun.plural} out of the board and out of every count.
-                    Unhide one from the panel on the right.
-                  </p>
-                  <button
-                    type='button'
-                    onClick={showAllColumns}
-                    className='flex h-[34px] items-center rounded-[9px] bg-primary px-[15px] text-[13.5px] font-medium text-primary-foreground transition-colors hover:bg-blue-700'
-                    data-track-category='Tickets'
-                    data-track-name='ShowAllKanbanColumns'
-                  >
-                    Show all columns
-                  </button>
-                </div>
-              )}
-              {kanbanGroups.map(group => {
-                const isExpanded = expandedGroups.has(group.key);
-                const showGroupHeader = groupBy !== 'none';
-                const serverCountGroup = isKanbanLayout
-                  ? kanbanCounts.groupsByKey.get(group.key)
-                  : undefined;
-                const stageCounts = group.stageCounts ?? serverCountGroup?.stages;
-                const hiddenInGroup = countHiddenInGroup(group);
-                const groupCount = Math.max(0, group.count - hiddenInGroup);
-                const paginatedColumnConfig = canUseKanbanColumnPagination
-                  ? {
-                      columnType: shouldUseStatusColumns ? ('status' as const) : ('stage' as const),
-                      baseArgs: {
+            {isTableEmpty && (
+              <div className='rounded-lg border border-border bg-muted p-4 text-sm text-muted-foreground'>
+                {/* Board-less workspace views disable the tickets query, so
+                  isTicketsSyncing never clears — check that case first. */}
+                {isWorkspaceViewWithoutBoards
+                  ? 'Select at least one board to build your view.'
+                  : isTicketsSyncing
+                    ? `Loading ${noun.plural}…`
+                    : `No ${noun.plural} match the current filters.`}
+              </div>
+            )}
+            {tableGroups.map(group => {
+              const isExpanded = expandedGroups.has(group.key);
+              const showGroupHeader = groupBy !== 'none';
+              return (
+                <div
+                  key={group.key}
+                  data-group-key={group.key}
+                  className='flex flex-col rounded-lg border border-border overflow-clip'
+                >
+                  {showGroupHeader && (
+                    <button
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleGroupExpansion(group.key)}
+                      className={`flex items-center gap-3 px-4 py-3 bg-muted transition-colors w-full text-left ${isExpanded ? 'border-b border-border' : 'border-none'} `}
+                      data-track-category='Tickets'
+                      data-track-name='ToggleGroupExpansion'
+                      data-track-metadata={JSON.stringify({ groupKey: group.key, isExpanded })}
+                    >
+                      {isExpanded ? (
+                        <ChevronDownIcon className='w-4 h-4 text-muted-foreground flex-shrink-0' />
+                      ) : (
+                        <ChevronRight className='w-4 h-4 text-muted-foreground flex-shrink-0' />
+                      )}
+                      <div className='flex items-center gap-4 flex-1'>
+                        <div className='flex items-center gap-2'>
+                          {/* Show avatar for user assignees */}
+                          {group.entityType === 'user' && group.entityId && (
+                            <Avatar userId={group.entityId} size='sm' className='rounded-md' />
+                          )}
+                          {/* Show group icon for group assignees */}
+                          {group.entityType === 'group' && (
+                            <div className='w-5 h-5 rounded-full bg-muted-foreground/50 flex items-center justify-center flex-shrink-0'>
+                              <User className='w-3 h-3 text-muted-foreground' />
+                            </div>
+                          )}
+                          {/* Show priority icon when grouping by priority */}
+                          {group.priority && (
+                            <div className='flex items-center justify-center'>
+                              {getPriorityIcon(group.priority)}
+                            </div>
+                          )}
+                          <h3
+                            className={cn(
+                              'font-semibold text-foreground text-sm',
+                              groupBy !== 'merchantId' && 'capitalize',
+                            )}
+                          >
+                            {group.displayName}
+                          </h3>
+                        </div>
+                        <span className='text-xs font-medium bg-background text-muted-foreground px-2 py-0.5 rounded-lg'>
+                          {group.count}
+                        </span>
+                      </div>
+                    </button>
+                  )}
+
+                  {(isExpanded || !showGroupHeader) && (
+                    <TableGroupSection
+                      args={{
                         ...ticketsQueryParams,
                         filters: queryFilters,
                         formEntityValueFieldIds: fevFieldIds,
@@ -5593,137 +5598,223 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                         zeroOnlyDynamicFieldIds,
                         dynamicFieldTypes,
                         showOverdueOnly,
-                        groupBy,
-                        ...(groupBy !== 'none' ? { groupKey: group.key } : {}),
-                      },
-                    }
-                  : null;
-
-                return (
-                  <div
-                    key={group.key}
-                    data-group-key={group.key}
-                    className={isExpanded || !showGroupHeader ? 'h-full' : ''}
-                  >
-                    {showGroupHeader && (
-                      <button
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleGroupExpansion(group.key)}
-                        data-track-category='KANBAN'
-                        data-track-name='ToggleGroupExpansion'
-                        data-track-metadata={JSON.stringify({ groupKey: group.key, groupBy })}
-                        className={`flex items-center gap-3 p-4 bg-muted hover:bg-border transition-colors sticky left-0 z-10 w-full text-left border-b border-border ${isExpanded ? 'rounded-t-lg ' : 'rounded-lg'}`}
-                      >
-                        {isExpanded ? (
-                          <ChevronDownIcon className='w-4 h-4 text-muted-foreground' />
-                        ) : (
-                          <ChevronRight className='w-4 h-4 text-muted-foreground' />
-                        )}
-                        <div className='flex items-center gap-4'>
-                          <div className='flex items-center gap-2'>
-                            {/* Show avatar for user assignees */}
-                            {group.entityType === 'user' && group.entityId && (
-                              <Avatar userId={group.entityId} size='sm' className='rounded-lg' />
-                            )}
-                            {/* Show group icon for group assignees */}
-                            {group.entityType === 'group' && (
-                              <div className='w-5 h-5 rounded-full bg-muted-foreground/50 flex items-center justify-center flex-shrink-0'>
-                                <User className='w-3 h-3 text-muted-foreground' />
-                              </div>
-                            )}
-                            {/* Show priority icon when grouping by priority */}
-                            {group.priority && (
-                              <div className='flex items-center justify-center'>
-                                {getPriorityIcon(group.priority)}
-                              </div>
-                            )}
-                            <h3
-                              className={cn(
-                                'font-semibold text-foreground text-sm',
-                                groupBy !== 'merchantId' && 'capitalize',
-                              )}
-                            >
-                              {group.displayName}
-                            </h3>
-                          </div>
-                          <span
-                            className='text-xs font-medium bg-background text-muted-foreground px-2 py-0.5 rounded-lg'
-                            title={
-                              hiddenInGroup > 0
-                                ? `${groupCount} of ${group.count} shown — ${hiddenInGroup} in hidden columns`
-                                : undefined
-                            }
-                          >
-                            {groupCount}
-                            {hiddenInGroup > 0 && (
-                              <span className='text-muted-foreground/60'>{` / ${group.count}`}</span>
-                            )}
-                          </span>
-                        </div>
-                      </button>
-                    )}
-
-                    {/* Only show Kanban columns if expanded OR if no grouping is applied */}
-                    {(isExpanded || !showGroupHeader) && (
-                      <div
-                        className={
-                          showGroupHeader ? 'h-[calc(100vh-300px)] bg-background' : 'h-full'
-                        }
-                      >
-                        <KanbanColumns
-                          stages={stages}
-                          hiddenColumnIds={hiddenColumnIds}
-                          onHideColumn={handleHideColumn}
-                          onUnhideColumn={unhideColumn}
-                          ticketsByStage={group.columnData}
-                          {...(stageCounts ? { stageCounts } : {})}
-                          onTicketClick={handleTicketClick}
-                          expandableSubTickets
-                          visibleColumns={visibleColumns}
-                          availableTags={availableTags || []}
-                          onLoadMoreTags={handleLoadMoreTags}
-                          hasMoreTags={hasMoreZeroTags}
-                          onSearchTags={handleSearchTags}
-                          keyPrefix={`${group.key}::`}
-                          layoutScope={kanbanLayoutScope}
-                          onTicketsChange={handleKanbanTicketsChange}
-                          allKnownTickets={group.allTickets}
-                          {...(paginatedColumnConfig ? { paginatedColumnConfig } : {})}
-                          {...(canCreateTicket && (hasSeedableChannelContext || isWorkspaceView)
-                            ? {
-                                onAddTicketInColumn: (col: {
-                                  status?: TicketStatusV2 | undefined;
-                                  stageName?: string | undefined;
-                                }) => openCreateForColumn(group, col),
-                              }
-                            : {})}
-                          slaPolicies={kanbanSlaPolicies}
-                          formValuesByTicketId={formValuesByTicketId}
-                          userNamesById={userNamesById}
-                        />
-                      </div>
-                    )}
+                        // The synthetic 'All Tickets' fallback (search with no
+                        // derivable groups) spans every group.
+                        groupBy: group.key === 'All Tickets' ? 'none' : groupBy,
+                        ...(groupBy !== 'none' && group.key !== 'All Tickets'
+                          ? { groupKey: group.key }
+                          : {}),
+                      }}
+                      enabled={canUseTablePagination}
+                      pageSize={groupBy === 'none' ? 50 : 20}
+                      totalCount={group.count}
+                      internalScroll={groupBy !== 'none'}
+                      onTicketOpen={ticket => handleTicketClick({} as React.MouseEvent, ticket)}
+                      scrollElement={tableScrollElement}
+                      visibleColumns={tableVisibleColumns}
+                      isComfortView={isComfortView}
+                      availableTags={availableTags || []}
+                      layout={tableLayout}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </DependencyStateProvider>
+      ) : (
+        /* Accordion-style Kanban View */
+        <div
+          className={`flex-1 min-h-0 overflow-auto relative ${groupBy !== 'none' ? 'p-4' : 'p-0'}`}
+        >
+          <DependencyStateProvider tickets={dependencyTickets}>
+            <DndContext
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragEnd={event => void handleDragEnd(event)}
+              sensors={sensors}
+            >
+              <div
+                className={`h-full flex flex-col space-y-5 ${groupBy !== 'none' ? 'mb-12' : ''}`}
+              >
+                {allColumnsHidden && (
+                  <div className='flex h-full flex-col items-center justify-center gap-3.5 text-center'>
+                    <div className='flex size-[52px] items-center justify-center rounded-2xl bg-muted text-muted-foreground'>
+                      <EyeOff className='size-6' />
+                    </div>
+                    <p className='text-base font-semibold text-foreground'>
+                      Every column is hidden
+                    </p>
+                    <p className='max-w-[340px] text-[13.5px] leading-[1.6] text-muted-foreground'>
+                      Hidden columns keep their {noun.plural} out of the board and out of every
+                      count. Unhide one from the panel on the right.
+                    </p>
+                    <button
+                      type='button'
+                      onClick={showAllColumns}
+                      className='flex h-[34px] items-center rounded-[9px] bg-primary px-[15px] text-[13.5px] font-medium text-primary-foreground transition-colors hover:bg-blue-700'
+                      data-track-category='Tickets'
+                      data-track-name='ShowAllKanbanColumns'
+                    >
+                      Show all columns
+                    </button>
                   </div>
-                );
-              })}
-            </div>
+                )}
+                {kanbanGroups.map(group => {
+                  const isExpanded = expandedGroups.has(group.key);
+                  const showGroupHeader = groupBy !== 'none';
+                  const serverCountGroup = isKanbanLayout
+                    ? kanbanCounts.groupsByKey.get(group.key)
+                    : undefined;
+                  const stageCounts = group.stageCounts ?? serverCountGroup?.stages;
+                  const hiddenInGroup = countHiddenInGroup(group);
+                  const groupCount = Math.max(0, group.count - hiddenInGroup);
+                  const paginatedColumnConfig = canUseKanbanColumnPagination
+                    ? {
+                        columnType: shouldUseStatusColumns
+                          ? ('status' as const)
+                          : ('stage' as const),
+                        baseArgs: {
+                          ...ticketsQueryParams,
+                          filters: queryFilters,
+                          formEntityValueFieldIds: fevFieldIds,
+                          dynamicFieldVespaTokens,
+                          dynamicFieldDateRanges,
+                          zeroOnlyDynamicFieldIds,
+                          dynamicFieldTypes,
+                          showOverdueOnly,
+                          groupBy,
+                          ...(groupBy !== 'none' ? { groupKey: group.key } : {}),
+                        },
+                      }
+                    : null;
 
-            <DragOverlay>
-              {activeTicket && (
-                <TicketCard
-                  ticket={activeTicket}
-                  isCompact={true}
-                  tags={tagsByTicketId.get(activeTicket.id) || []}
-                  visibleColumns={visibleColumns}
-                  availableTags={availableTags || []}
-                  onLoadMoreTags={handleLoadMoreTags}
-                  hasMoreTags={hasMoreZeroTags}
-                  onSearchTags={handleSearchTags}
-                  slaPolicies={kanbanSlaPolicies}
-                />
-              )}
-            </DragOverlay>
-          </DndContext>
+                  return (
+                    <div
+                      key={group.key}
+                      data-group-key={group.key}
+                      className={isExpanded || !showGroupHeader ? 'h-full' : ''}
+                    >
+                      {showGroupHeader && (
+                        <button
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleGroupExpansion(group.key)}
+                          data-track-category='KANBAN'
+                          data-track-name='ToggleGroupExpansion'
+                          data-track-metadata={JSON.stringify({ groupKey: group.key, groupBy })}
+                          className={`flex items-center gap-3 p-4 bg-muted hover:bg-border transition-colors sticky left-0 z-10 w-full text-left border-b border-border ${isExpanded ? 'rounded-t-lg ' : 'rounded-lg'}`}
+                        >
+                          {isExpanded ? (
+                            <ChevronDownIcon className='w-4 h-4 text-muted-foreground' />
+                          ) : (
+                            <ChevronRight className='w-4 h-4 text-muted-foreground' />
+                          )}
+                          <div className='flex items-center gap-4'>
+                            <div className='flex items-center gap-2'>
+                              {/* Show avatar for user assignees */}
+                              {group.entityType === 'user' && group.entityId && (
+                                <Avatar userId={group.entityId} size='sm' className='rounded-lg' />
+                              )}
+                              {/* Show group icon for group assignees */}
+                              {group.entityType === 'group' && (
+                                <div className='w-5 h-5 rounded-full bg-muted-foreground/50 flex items-center justify-center flex-shrink-0'>
+                                  <User className='w-3 h-3 text-muted-foreground' />
+                                </div>
+                              )}
+                              {/* Show priority icon when grouping by priority */}
+                              {group.priority && (
+                                <div className='flex items-center justify-center'>
+                                  {getPriorityIcon(group.priority)}
+                                </div>
+                              )}
+                              <h3
+                                className={cn(
+                                  'font-semibold text-foreground text-sm',
+                                  groupBy !== 'merchantId' && 'capitalize',
+                                )}
+                              >
+                                {group.displayName}
+                              </h3>
+                            </div>
+                            <span
+                              className='text-xs font-medium bg-background text-muted-foreground px-2 py-0.5 rounded-lg'
+                              title={
+                                hiddenInGroup > 0
+                                  ? `${groupCount} of ${group.count} shown — ${hiddenInGroup} in hidden columns`
+                                  : undefined
+                              }
+                            >
+                              {groupCount}
+                              {hiddenInGroup > 0 && (
+                                <span className='text-muted-foreground/60'>{` / ${group.count}`}</span>
+                              )}
+                            </span>
+                          </div>
+                        </button>
+                      )}
+
+                      {/* Only show Kanban columns if expanded OR if no grouping is applied */}
+                      {(isExpanded || !showGroupHeader) && (
+                        <div
+                          className={
+                            showGroupHeader ? 'h-[calc(100vh-300px)] bg-background' : 'h-full'
+                          }
+                        >
+                          <KanbanColumns
+                            stages={stages}
+                            hiddenColumnIds={hiddenColumnIds}
+                            onHideColumn={handleHideColumn}
+                            onUnhideColumn={unhideColumn}
+                            ticketsByStage={group.columnData}
+                            {...(stageCounts ? { stageCounts } : {})}
+                            onTicketClick={handleTicketClick}
+                            expandableSubTickets
+                            visibleColumns={visibleColumns}
+                            availableTags={availableTags || []}
+                            onLoadMoreTags={handleLoadMoreTags}
+                            hasMoreTags={hasMoreZeroTags}
+                            onSearchTags={handleSearchTags}
+                            keyPrefix={`${group.key}::`}
+                            layoutScope={kanbanLayoutScope}
+                            onTicketsChange={handleKanbanTicketsChange}
+                            allKnownTickets={group.allTickets}
+                            {...(paginatedColumnConfig ? { paginatedColumnConfig } : {})}
+                            {...(canCreateTicket && (hasSeedableChannelContext || isWorkspaceView)
+                              ? {
+                                  onAddTicketInColumn: (col: {
+                                    status?: TicketStatusV2 | undefined;
+                                    stageName?: string | undefined;
+                                  }) => openCreateForColumn(group, col),
+                                }
+                              : {})}
+                            slaPolicies={kanbanSlaPolicies}
+                            formValuesByTicketId={formValuesByTicketId}
+                            userNamesById={userNamesById}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <DragOverlay>
+                {activeTicket && (
+                  <TicketCard
+                    ticket={activeTicket}
+                    isCompact={true}
+                    tags={tagsByTicketId.get(activeTicket.id) || []}
+                    visibleColumns={visibleColumns}
+                    availableTags={availableTags || []}
+                    onLoadMoreTags={handleLoadMoreTags}
+                    hasMoreTags={hasMoreZeroTags}
+                    onSearchTags={handleSearchTags}
+                    slaPolicies={kanbanSlaPolicies}
+                  />
+                )}
+              </DragOverlay>
+            </DndContext>
+          </DependencyStateProvider>
         </div>
       )}
 

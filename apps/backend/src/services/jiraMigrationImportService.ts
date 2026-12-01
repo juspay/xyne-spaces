@@ -8,6 +8,8 @@ import { logger } from '@/utils/logger';
 import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { randomUUID } from 'crypto';
+import { ActivitySource } from '../types/ticket';
+import { applyBlockerProgress } from '@/bypassAcl/transactions/dependencyEffects';
 import {
   buildInitialMessageMd,
   type InitialMessageSummary,
@@ -2382,6 +2384,8 @@ export class JiraMigrationImportService {
     jiraDirection: 'inward' | 'outward' | 'unknown';
     jiraLabel: string | null;
     jiraTypeName: string | null;
+    /** Set for Jira "blocks / is blocked by" links; which side blocks the other. */
+    blocksDirection: 'THIS_BLOCKS_LINKED' | 'LINKED_BLOCKS_THIS' | null;
   } {
     const linkedIssue = link.outwardIssue || link.inwardIssue || null;
     const jiraDirection = link.outwardIssue
@@ -2418,13 +2422,36 @@ export class JiraMigrationImportService {
       relationType = TicketReferenceRelation.DUPLICATE_POSSIBLE;
     }
 
+    let blocksDirection: 'THIS_BLOCKS_LINKED' | 'LINKED_BLOCKS_THIS' | null = null;
+    if (relationType === TicketReferenceRelation.LINKED && duplicateHints.some(value => value.includes('block'))) {
+      // "is blocked by" must be tested first: it contains "block" like "blocks" does.
+      if (normalizedLabel.includes('blockedby')) {
+        blocksDirection = 'LINKED_BLOCKS_THIS';
+      } else if (normalizedLabel.includes('blocks')) {
+        blocksDirection = 'THIS_BLOCKS_LINKED';
+      } else if (jiraDirection !== 'unknown') {
+        blocksDirection = jiraDirection === 'outward' ? 'THIS_BLOCKS_LINKED' : 'LINKED_BLOCKS_THIS';
+      }
+    }
+
     return {
       targetIssue: linkedIssue,
       relationType,
       jiraDirection,
       jiraLabel,
       jiraTypeName: link.type?.name || null,
+      blocksDirection,
     };
+  }
+
+  private dependencyEnabledByWorkspace = new Map<string, boolean>();
+
+  private async dependenciesEnabledFor(workspaceId: string): Promise<boolean> {
+    const cached = this.dependencyEnabledByWorkspace.get(workspaceId);
+    if (cached !== undefined) return cached;
+    const enabled = true;
+    this.dependencyEnabledByWorkspace.set(workspaceId, enabled);
+    return enabled;
   }
 
   private async importRelationships(
@@ -2465,20 +2492,28 @@ export class JiraMigrationImportService {
 	        if (!targetTicket || targetTicket.id === sourceTicket.id) continue;
 	        relationshipTicketIds.add(targetTicket.id);
 
-        const normalizedPair = normalizeTicketReferencePair(
-          sourceTicket.id,
-          targetTicket.id,
-          mappedLink.relationType,
-        );
+        // Jira "blocks" links become typed dependencies only where dependencies are enabled; elsewhere
+        // they stay plain links exactly as before, so nothing imports into a feature that is off.
+        const importAsBlocks =
+          mappedLink.blocksDirection !== null &&
+          (await this.dependenciesEnabledFor(sourceTicket.workspaceId));
+        const candidateRelationType = importAsBlocks
+          ? TicketReferenceRelation.BLOCKS
+          : mappedLink.relationType;
+        const normalizedPair = importAsBlocks
+          ? mappedLink.blocksDirection === 'THIS_BLOCKS_LINKED'
+            ? { sourceTicketId: sourceTicket.id, targetTicketId: targetTicket.id }
+            : { sourceTicketId: targetTicket.id, targetTicketId: sourceTicket.id }
+          : normalizeTicketReferencePair(sourceTicket.id, targetTicket.id, mappedLink.relationType);
 
 	        relationshipCandidates.push({
 	          sourceTicketId: normalizedPair.sourceTicketId,
 	          targetTicketId: normalizedPair.targetTicketId,
-	          relationType: mappedLink.relationType,
+	          relationType: candidateRelationType,
 	          workspaceId: sourceTicket.workspaceId,
 	          activityValue: {
             action: 'imported_from_jira',
-            relationType: mappedLink.relationType,
+            relationType: candidateRelationType,
             targetTicketId: targetTicket.id,
             targetTicketTitle: targetTicket.title,
             targetTicketXyneId: targetTicket.xyneId,
@@ -2517,6 +2552,7 @@ export class JiraMigrationImportService {
 	            sourceTicketId: true,
 	            targetTicketId: true,
 	            relationType: true,
+	            origin: true,
 	          },
 	        }),
 	      ),
@@ -2547,6 +2583,7 @@ export class JiraMigrationImportService {
       relationType: TicketReferenceRelation;
       createdBy: string;
       workspaceId: string;
+      origin?: string;
     }> = [];
     const activitiesToCreate: Array<{
       ticketId: string;
@@ -2569,6 +2606,7 @@ export class JiraMigrationImportService {
         relationType: candidate.relationType,
         createdBy: actorUserId,
         workspaceId: candidate.workspaceId,
+        ...(candidate.relationType === TicketReferenceRelation.BLOCKS ? { origin: 'IMPORT' } : {}),
       });
       activitiesToCreate.push({
         ticketId: candidate.sourceTicketId,
@@ -2585,6 +2623,19 @@ export class JiraMigrationImportService {
 	        skipDuplicates: true,
 	      });
 	    }
+
+    // An imported blocker may already be done or cancelled. Settle those edges now: nothing will
+    // move that ticket again, so without this its dependents would stay blocked forever.
+    const importedBlockerIds = new Set(
+      mappingsToCreate.filter(row => row.relationType === TicketReferenceRelation.BLOCKS).map(row => row.sourceTicketId),
+    );
+    for (const blockerId of importedBlockerIds) {
+      try {
+        await applyBlockerProgress(blockerId);
+      } catch (error) {
+        logger.warn(`${buildJiraMigrationProjectLogPrefix(jiraProjectKey)} Could not settle imported dependency`, { blockerId, error });
+      }
+    }
 
     // Remove stale reference mappings for Jira-migrated tickets when Jira links are removed.
     // Only removes mappings where BOTH endpoints are Jira-imported tickets for this externalSourceId.
@@ -2615,6 +2666,8 @@ export class JiraMigrationImportService {
 	    );
 
     const staleMappingsToDelete = existingMappings.filter(mapping => {
+      // A dependency someone created in Xyne is not Jira's to remove; only imported ones sync.
+      if (mapping.relationType === TicketReferenceRelation.BLOCKS && mapping.origin !== 'IMPORT') return false;
       if (!jiraImportedTicketIds.has(mapping.sourceTicketId)) return false;
       if (!jiraImportedTicketIds.has(mapping.targetTicketId)) return false;
       if (!migratedTicketIds.has(mapping.sourceTicketId) && !migratedTicketIds.has(mapping.targetTicketId)) return false;
@@ -3381,10 +3434,14 @@ export class JiraMigrationImportService {
 
                   // Stage/status sync
 		                  if (currentTicket.stageName !== mappedStage.name) {
+		                    // Historical state recreated from Jira: never gated by dependencies.
 		                    await this.ticketRepository.updateTicketStage(
 		                      ticketId,
 		                      mappedStage.name,
 		                      fallbackUserId,
+		                      ActivitySource.INTERNAL,
+		                      undefined,
+		                      { dependency: { skipGate: true } },
 		                    );
 		                    ticketTouched = true;
 		                  }
@@ -3414,7 +3471,9 @@ export class JiraMigrationImportService {
                   }
 
 	                  if (Object.keys(nextFields).length > 0) {
-	                    await this.ticketRepository.updateTicketFields(ticketId, nextFields as any, fallbackUserId);
+	                    await this.ticketRepository.updateTicketFields(ticketId, nextFields as any, fallbackUserId, {
+		                      dependency: { skipGate: true },
+		                    });
 	                    ticketTouched = true;
 	                  }
 

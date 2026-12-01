@@ -9,6 +9,33 @@ import { transaction } from '../base';
 import { loadDependencyContext, loadDependencyGraph } from '../dependencyGraph';
 import { withWorkspaceRole, type SubTicketLinkActor } from '@/services/subTicketLinkService';
 
+type ChainEdge = { blockerTicketId: string; dependentTicketId: string; satisfiedAt?: unknown };
+
+/** Transitive counts of unsatisfied blockers (upstream) and dependents (downstream) per ticket. */
+export function chainSizes(
+  ids: readonly string[],
+  edges: readonly ChainEdge[],
+): Map<string, { upstream: number; downstream: number }> {
+  const open = edges.filter(edge => edge.satisfiedAt == null);
+  const down = new Map<string, string[]>();
+  const up = new Map<string, string[]>();
+  for (const edge of open) {
+    down.set(edge.blockerTicketId, [...(down.get(edge.blockerTicketId) ?? []), edge.dependentTicketId]);
+    up.set(edge.dependentTicketId, [...(up.get(edge.dependentTicketId) ?? []), edge.blockerTicketId]);
+  }
+  const reach = (start: string, graph: Map<string, string[]>): number => {
+    const seen = new Set<string>([start]);
+    const stack = [start];
+    while (stack.length > 0) {
+      for (const next of graph.get(stack.pop()!) ?? []) {
+        if (!seen.has(next)) { seen.add(next); stack.push(next); }
+      }
+    }
+    return seen.size - 1;
+  };
+  return new Map(ids.map(id => [id, { upstream: reach(id, up), downstream: reach(id, down) }]));
+}
+
 /**
  * Zero row permissions cannot mask columns. BLOCKS is excluded from raw sync; this batch
  * transport never returns a hidden ticket id (including ids in paths, stage refs or errors).
@@ -41,6 +68,10 @@ export function readDependencies(requestActor: SubTicketLinkActor, requestedIds:
         createHmac('sha256', config.jwt.secret).update(JSON.stringify([actor.workspaceId, actor.userId, id])).digest('hex'),
       );
       const publicIds = new Map(edges.map((edge, index) => [edge.id, safeEdges[index]!.id]));
+      // Counts only, never ids: how much work sits upstream and downstream of each ticket.
+      const chains = edges.length > 0
+        ? chainSizes(ids, (await loadDependencyGraph(tx, actor.workspaceId)).edges)
+        : new Map<string, { upstream: number; downstream: number }>();
       const states = Object.fromEntries(ids.map(id => {
         const ticket = context.ticketsById.get(id);
         const state = ticket && deriveDependencyState(ticket, edges, context, Date.now());
@@ -49,6 +80,7 @@ export function readDependencies(requestActor: SubTicketLinkActor, requestedIds:
           blockedBy: state.blockedBy.map(edge => publicIds.get(edge.id)!),
           blocking: state.blocking.map(edge => publicIds.get(edge.id)!),
           ...(state.atRiskDays == null ? {} : { atRiskDays: state.atRiskDays }),
+          chain: chains.get(id) ?? { upstream: 0, downstream: 0 },
         } : null];
       }));
       const visibleBoards = new Set(tickets.map(ticket => ticket.boardId));

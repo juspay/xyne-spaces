@@ -1,3 +1,4 @@
+import type { DependencyFilterControl } from '../Dependencies/dependencyFilterOptions';
 import type { ReactElement, ReactNode } from 'react';
 import type { FormContextMapping, TicketPriority, TicketStatusV2 } from '@xyne/shared';
 import type { BoardOption, TicketFilters } from '../TicketFilters/types';
@@ -126,6 +127,8 @@ export interface TicketsHeaderProps {
   showOverdueOnly: boolean;
   onOverdueChange: (on: boolean) => void;
   onClearFilters: () => void;
+  /** The dependency filter, shown as a chip beside the other filters. Omit to hide it. */
+  dependencyFilter?: DependencyFilterControl | null;
   viewSave?: HeaderViewSave | null;
   onExport: ((action: 'download-csv' | 'download-json' | 'copy-csv' | 'copy-json') => void) | null;
   onOpenTicketReport?: (() => void) | null;

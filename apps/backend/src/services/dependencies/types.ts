@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dependencyGateErrorMessage, type DependencyGateCode } from '@xyne/shared';
 
 export const dependencySettingsSchema = z.object({
   strength: z.enum(['SOFT', 'HARD']).default('SOFT'),
@@ -22,5 +23,24 @@ export class DependencyError extends Error {
   ) {
     super(message);
     this.name = 'DependencyError';
+  }
+}
+
+/**
+ * A stage move refused because unsatisfied dependencies gate the target stage.
+ * The payload deliberately carries counts only: the other endpoints of an edge may be
+ * tickets the caller cannot read, so ids and titles come from the privacy-safe read endpoint.
+ */
+export class DependencyGateError extends DependencyError {
+  constructor(
+    public readonly gateCode: DependencyGateCode,
+    public readonly edgeCount: number,
+  ) {
+    super(gateCode, dependencyGateErrorMessage(gateCode, edgeCount), 409);
+    this.name = 'DependencyGateError';
+  }
+
+  get details(): { code: DependencyGateCode; count: number } {
+    return { code: this.gateCode, count: this.edgeCount };
   }
 }

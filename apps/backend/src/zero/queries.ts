@@ -83,6 +83,8 @@ const kanbanTicketPageFiltersSchema = z.object({
   stages: z.array(z.string()).optional(),
   ticketTypes: z.array(z.string()).optional(),
   merchantIds: z.array(z.string()).optional(),
+  // Dependency filter: ids evaluated server-side; an empty list matches nothing.
+  ticketIds: z.array(z.string()).max(2000).optional(),
   sourceChannels: z.array(z.string()).optional(),
 });
 
@@ -569,6 +571,9 @@ const applyKanbanTicketPageConditions = (
 
   if (filters?.merchantIds?.length) {
     query = query.where('merchantId', 'IN', filters.merchantIds);
+  }
+  if (filters?.ticketIds) {
+    query = query.where('id', 'IN', filters.ticketIds);
   }
 
   if (filters?.sourceChannels?.length) {

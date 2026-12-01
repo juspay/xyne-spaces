@@ -3,6 +3,7 @@ import { logger } from '@/utils/logger';
 import { redactSensitiveUrl } from '@/utils/redact';
 import { ApiResponse } from '@/types/express';
 import type { ZodError } from 'zod';
+import { DependencyError, DependencyGateError } from '@/services/dependencies/types';
 
 export class AppError extends Error {
   public statusCode: number;
@@ -33,6 +34,13 @@ export const errorHandler = (
   let error = err;
   const originalStack = err.stack;
 
+  // Dependency refusals (a gated stage move, a cycle, a missing edge) keep their own status and
+  // machine-readable code so API clients can tell "needs a reason" from "refused".
+  const dependencyError = err instanceof DependencyError ? err : null;
+  if (dependencyError) {
+    error = new AppError(dependencyError.message, dependencyError.status);
+  }
+
   if (!(error instanceof AppError)) {
     const isJsonParseError =
       err instanceof SyntaxError &&
@@ -57,10 +65,12 @@ export const errorHandler = (
     userAgent: req.get('User-Agent'),
   });
 
-  const response: ApiResponse = {
+  const response: ApiResponse & { code?: string; dependencyGate?: unknown } = {
     success: false,
     error: appError.message,
     timestamp: new Date().toISOString(),
+    ...(dependencyError ? { code: dependencyError.code } : {}),
+    ...(dependencyError instanceof DependencyGateError ? { dependencyGate: dependencyError.details } : {}),
   };
 
   res.status(appError.statusCode).json(response);

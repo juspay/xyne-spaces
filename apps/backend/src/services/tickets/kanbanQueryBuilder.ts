@@ -54,6 +54,7 @@ export type KanbanTicketFilters = {
   stages?: string[];
   ticketTypes?: string[];
   merchantIds?: string[];
+  ticketIds?: string[];
   dynamicFields?: Record<string, string[] | { start?: number; end?: number }>;
 };
 
@@ -289,6 +290,8 @@ export const buildKanbanTicketWhere = (
       hasItems(filters.stages) ? { stageName: { in: [...filters.stages] } } : undefined,
       hasItems(filters.ticketTypes) ? { ticketType: { in: [...filters.ticketTypes] } } : undefined,
       hasItems(filters.merchantIds) ? { merchantId: { in: [...filters.merchantIds] } } : undefined,
+      // An empty list means the dependency filter matched nothing, so it must match nothing.
+      filters.ticketIds ? { id: { in: [...filters.ticketIds] } } : undefined,
       context.showOverdueOnly
         ? ({
             statusV2: { notIn: [TicketStatusV2.COMPLETED, TicketStatusV2.CANCELLED] },

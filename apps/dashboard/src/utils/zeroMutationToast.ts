@@ -1,4 +1,5 @@
 import { toast } from 'sonner';
+import { parseDependencyGateErrorMessage } from '@xyne/shared';
 
 /**
  * The shape `zero.mutate(...)` returns. Zero applies the mutation optimistically
@@ -30,6 +31,20 @@ export async function settleMutation(mutation: ZeroMutationResult): Promise<bool
   }
 }
 
+/**
+ * Turns a dependency gate refusal into a sentence a person can act on. Stage moves from the
+ * board, the ticket and the list ask before moving; this covers the surfaces that do not, and
+ * races where a blocker changed between the question and the move.
+ */
+export function friendlyMutationMessage(message: string | undefined): string | undefined {
+  const gate = parseDependencyGateErrorMessage(message);
+  if (!gate) return message;
+  const waiting = `${gate.count} unfinished ${gate.count === 1 ? 'dependency' : 'dependencies'}`;
+  return gate.code === 'DEPENDENCY_GATE_HARD'
+    ? `This ticket can't move there yet: it is waiting on ${waiting}, and only a workspace admin can override a hard dependency.`
+    : `This ticket is waiting on ${waiting}. Open the ticket and move it from there to give a reason.`;
+}
+
 export async function surfaceMutationError(
   mutation: ZeroMutationResult,
   fallback = 'Something went wrong. Please try again.',
@@ -37,7 +52,7 @@ export async function surfaceMutationError(
   try {
     const result = await mutation.server;
     if (result?.type === 'error') {
-      toast.error(result.error?.message || fallback);
+      toast.error(friendlyMutationMessage(result.error?.message) || fallback);
       return false;
     }
     return true;

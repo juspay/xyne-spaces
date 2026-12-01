@@ -8,6 +8,8 @@ export function CalendarToolbar({
   viewMode,
   onViewModeChange,
   onNavigate,
+  dateMode,
+  onDateModeChange,
 }: CalendarToolbarProps) {
   const viewModes: { value: CalendarViewMode; label: string }[] = [
     { value: 'month', label: 'Month' },
@@ -68,25 +70,58 @@ export function CalendarToolbar({
         </div>
       </div>
 
-      {/* Right side - View mode toggle */}
-      <div className='flex items-center bg-muted rounded-xl p-1 border border-border'>
-        {viewModes.map(mode => (
-          <button
-            type='button'
-            key={mode.value}
-            onClick={() => onViewModeChange(mode.value)}
-            className={`relative px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
-              viewMode === mode.value
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            data-track-category='CALENDAR'
-            data-track-name='ChangeViewMode'
-            data-track-metadata={JSON.stringify({ viewMode: mode.value })}
+      {/* Right side - date basis and view mode toggles */}
+      <div className='flex items-center gap-3'>
+        {dateMode && onDateModeChange && (
+          <div
+            className='flex items-center bg-muted rounded-xl p-1 border border-border'
+            role='group'
+            aria-label='Place tickets by'
           >
-            {mode.label}
-          </button>
-        ))}
+            {(
+              [
+                { value: 'created', label: 'Created' },
+                { value: 'eta', label: 'Due' },
+              ] as const
+            ).map(option => (
+              <button
+                type='button'
+                key={option.value}
+                onClick={() => onDateModeChange(option.value)}
+                aria-pressed={dateMode === option.value}
+                className={`px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
+                  dateMode === option.value
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                data-track-category='CALENDAR'
+                data-track-name='ChangeDateMode'
+                data-track-metadata={JSON.stringify({ dateMode: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className='flex items-center bg-muted rounded-xl p-1 border border-border'>
+          {viewModes.map(mode => (
+            <button
+              type='button'
+              key={mode.value}
+              onClick={() => onViewModeChange(mode.value)}
+              className={`relative px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
+                viewMode === mode.value
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              data-track-category='CALENDAR'
+              data-track-name='ChangeViewMode'
+              data-track-metadata={JSON.stringify({ viewMode: mode.value })}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -3,7 +3,10 @@ import { ActivitySource } from '@/types/ticket';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import {  BoardType, TicketStageRequestStatus, ApproverType, TicketStatusV2 } from '@xyne/shared';
+import {  BoardType, TicketStageRequestStatus, ApproverType, TicketStatusV2, type DependencyOverrideInput } from '@xyne/shared';
+import { assertDependencyGate, type DependencyGateClearance } from '@/bypassAcl/transactions/dependencyGate';
+import { onTicketStageEntered } from '@/services/dependencies/effects';
+import { DependencyGateError } from '@/services/dependencies/types';
 import { maybeCreateEntryApprovalRequest } from './stageEntryApproval';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
 import {
@@ -20,6 +23,13 @@ interface TransitionOptions {
   // Provenance tag accepted from callers (e.g. automation steps). The stage move is recorded to
   // the activity timeline / thread by the caller, so this service does not consume it here.
   activitySource?: ActivitySource;
+  /** Reason for passing through an unsatisfied dependency gate. */
+  dependencyOverride?: DependencyOverrideInput;
+  /**
+   * Whether the dependency gate treats this move as an automation. Defaults to `isAutomation`,
+   * which also bypasses approvals; a user-driven move that skips approvals sets this to false.
+   */
+  dependencyAutomation?: boolean;
 }
 
 interface TransitionResult {
@@ -31,6 +41,8 @@ interface TransitionResult {
   approvalRequestId?: string;
   newVisitIndex?: number;
   message?: string;
+  /** Set when the move was refused by an unsatisfied dependency. */
+  dependencyGate?: { code: string; count: number };
 }
 
 export class TicketStageTransitionService {
@@ -295,6 +307,32 @@ export class TicketStageTransitionService {
       }
     }
 
+    // ── 7b. Dependency gate ─────────────────────────────────────────────────
+    // After the approval gate on purpose: an approver executing an approved move is gated here,
+    // while a requester who still needs approval is not blocked from asking.
+    let dependencyClearance: DependencyGateClearance;
+    try {
+      dependencyClearance = await assertDependencyGate({
+        ticketId,
+        workspaceId: ticket.workspaceId,
+        stageName: toStageName,
+        userId,
+        isAutomation: options.dependencyAutomation ?? isAutomation,
+        override: options.dependencyOverride,
+      });
+    } catch (error) {
+      if (error instanceof DependencyGateError) {
+        return {
+          success: false,
+          ticket,
+          transition: transition || undefined,
+          message: error.message,
+          dependencyGate: { code: error.gateCode, count: error.edgeCount },
+        };
+      }
+      throw error;
+    }
+
     // ── 8. Execute transition ───────────────────────────────────────────────
     // Resolved outside the transaction: a stable bot-user lookup, not part of the
     // transactional state, and best kept off the held connection.
@@ -304,6 +342,14 @@ export class TicketStageTransitionService {
 
     // Sync conversation ticket_md outside the transaction
     await syncConversationTicketMdFromPrismaTicket(prisma, result.updatedTicket);
+
+    // The move committed: persist any override, satisfy edges this blocker just cleared, notify.
+    await dependencyClearance.commit();
+    void onTicketStageEntered(
+      ticketId,
+      userId,
+      { stageName: ticket.stageName, eta: ticket.eta },
+    );
 
     logger.info(
       `[TicketStageTransitionService] Ticket ${ticketId} moved from "${ticket.stageName}" to "${toStageName}" (visitIndex=${result.newVisitIndex})`,

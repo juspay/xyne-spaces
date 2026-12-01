@@ -102,6 +102,12 @@ export const ActivityItem = memo(function ActivityItem({
     case 'ticket_subticket_added':
     case 'ticket_reference_added':
     case 'ticket_reference_removed':
+    case 'ticket_dependency_blocking':
+    case 'ticket_dependency_unblocked':
+    case 'ticket_dependency_review':
+    case 'ticket_dependency_at_risk':
+    case 'ticket_dependency_recovered':
+    case 'ticket_dependency_nudge':
     case 'ticket_multi_updated':
       return <TicketUpdateActivity activity={activity} isExpanded={isExpanded} />;
 

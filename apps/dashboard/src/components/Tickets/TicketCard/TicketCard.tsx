@@ -38,6 +38,17 @@ import { useAuthContextValues } from '../../../hooks/useAuth';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { SubTicketsToggle } from '../SubTickets/SubTickets';
 import type { SubTicketProgress } from '../SubTickets/SubTickets.types';
+import { DependencyBadge } from '../Dependencies/DependencyBadge';
+import { describePrimary, EDGE_CLASS } from '../Dependencies/dependencyPresentation';
+import { HIGHLIGHT_CLASS, useHighlightRole } from '../Dependencies/dependencyHighlightStore';
+import {
+  useTicketDependencyState,
+  type DependencySnapshot,
+  type TicketDependencyView,
+} from '../../../hooks/useDependencyState';
+import { useSharedDependencyView } from '../Dependencies/DependencyStateContext';
+import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import { queries } from '../../../zero/queries';
 
 const DEFAULT_VISIBLE_COLUMNS = new Set(['assignee', 'dueDate', 'priority', 'tags']);
 
@@ -219,6 +230,13 @@ interface TicketCardProps {
   slaPolicies?: BoardSlaPolicy[] | undefined;
   /** Sub-ticket counts from the column; when given, the compact card can open its sub-tickets. */
   subProgress?: SubTicketProgress | undefined;
+  /**
+   * Dependency state resolved once for the whole board or list. When omitted (chat, search
+   * results) the card reads its own, so only a surface that renders one card pays for a query.
+   */
+  dependency?:
+    | { view: TicketDependencyView | undefined; snapshot: DependencySnapshot | null }
+    | undefined;
 }
 
 export const TicketCard: React.FC<TicketCardProps> = ({
@@ -237,6 +255,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
   showEmailReads = false,
   slaPolicies: slaPoliciesProp,
   subProgress,
+  dependency,
 }) => {
   const zero = useZero();
   const { userID } = useAuthContextValues();
@@ -247,6 +266,49 @@ export const TicketCard: React.FC<TicketCardProps> = ({
   const [isEditingPriority, setIsEditingPriority] = useState(false);
   const [isEditingAssignee, setIsEditingAssignee] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
+
+  const shared = useSharedDependencyView(ticket.id);
+  // A card in chat or search is built from a summary frozen when the message was posted, so its
+  // stage and updatedAt never change. Dependency state hangs off those, so it would never refresh
+  // (a blocker finishing leaves the dependent's own stage alone). Watch the live row instead; Zero
+  // only returns tickets the viewer can read, so this leaks nothing.
+  const ownsDependencyState = !dependency && !shared.provided;
+  const [liveRows] = useCachedQuery(queries.ticketsByIds({ ticketIds: [ticket.id] }), {
+    enabled: ownsDependencyState,
+  });
+  const live = liveRows?.[0];
+  const ownDependency = useTicketDependencyState(
+    ownsDependencyState
+      ? {
+          id: ticket.id,
+          stageName: live?.stageName ?? ticket.stageName,
+          statusV2: live?.statusV2 ?? ticket.statusV2,
+          eta: live?.eta ?? ticket.eta,
+          updatedAt: live?.updatedAt ?? ticket.updatedAt,
+        }
+      : null,
+  );
+  const dependencyView = dependency
+    ? dependency.view
+    : shared.provided
+      ? shared.view
+      : ownDependency.view;
+  const dependencySnapshot = dependency
+    ? dependency.snapshot
+    : shared.provided
+      ? shared.snapshot
+      : ownDependency.snapshot;
+  const dependencyEdge = describePrimary(dependencyView)?.edge ?? null;
+  const highlightRole = useHighlightRole(ticket.id);
+  const dependencyBadge = (
+    <DependencyBadge
+      ticketId={ticket.id}
+      boardId={ticket.boardId || undefined}
+      view={dependencyView}
+      snapshot={dependencySnapshot}
+      size='compact'
+    />
+  );
 
   const isActiveKanbanTicket =
     !!activeTicketId && activeTicketId === (ticket as unknown as { xyneId?: string }).xyneId;
@@ -618,8 +680,11 @@ export const TicketCard: React.FC<TicketCardProps> = ({
           type='button'
           onClick={e => onClick?.(e)}
           data-testid={`ticket-card-${ticket.id}`}
+          data-dependency-ticket={ticket.id}
           className={cn(
-            `flex items-center gap-3 text-left ${releaseBoardBgColor} rounded-md border w-full px-3 py-1.5 hover:shadow-sm transition cursor-pointer group shadow-sm`,
+            `flex flex-wrap items-center gap-x-3 gap-y-1 text-left ${releaseBoardBgColor} rounded-md border w-full px-3 py-1.5 hover:shadow-sm transition cursor-pointer group shadow-sm`,
+            dependencyEdge && EDGE_CLASS[dependencyEdge],
+            highlightRole && HIGHLIGHT_CLASS[highlightRole],
           )}
           data-track-category='Tickets'
           data-track-name='OpenTicketCard'
@@ -635,7 +700,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
           <TruncatedTooltip content={ticket.title}>
             <h3
               data-testid='ticket-card-title'
-              className='flex-1 min-w-0 truncate text-sm font-medium text-foreground'
+              className='min-w-[7rem] flex-1 truncate text-sm font-medium text-foreground'
             >
               {ticketHighlight?.titleHtml ? (
                 <RenderMessageWithHTML message={ticketHighlight.titleHtml} />
@@ -644,7 +709,8 @@ export const TicketCard: React.FC<TicketCardProps> = ({
               )}
             </h3>
           </TruncatedTooltip>
-          <div className='flex items-center gap-2.5 shrink-0'>
+          <div className='ml-auto flex shrink-0 items-center gap-2.5'>
+            {dependencyBadge}
             <TicketStatusWithStages
               currentStageName={ticket.stageName}
               statusV2={ticket.statusV2}
@@ -672,11 +738,14 @@ export const TicketCard: React.FC<TicketCardProps> = ({
         onClick?.(e.nativeEvent);
       }}
       data-testid={`ticket-card-${ticket.id}`}
+      data-dependency-ticket={ticket.id}
       className={cn(
         width,
         `text-left ${releaseBoardBgColor} rounded-xl border w-full max-w-lg hover:shadow-sm transition cursor-pointer group shadow-sm relative container-type-inline overflow-hidden`,
         isCompact ? 'p-3' : 'p-0',
         isCompact && isEmailRead && 'email-read-card shadow-none',
+        dependencyEdge && EDGE_CLASS[dependencyEdge],
+        highlightRole && HIGHLIGHT_CLASS[highlightRole],
       )}
       data-track-category='Tickets'
       data-track-name='OpenTicketCard'
@@ -814,6 +883,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
                     <span className='text-[10px] font-medium text-red-600'>Stage Overdue</span>
                   </div>
                 )}
+                {dependencyBadge}
                 <div className='hidden sm:block'>
                   {!isCompact &&
                     showAssignee &&

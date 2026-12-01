@@ -64,6 +64,7 @@ export interface KanbanCountsFilters {
   stages?: string[];
   ticketTypes?: string[];
   merchantIds?: string[];
+  ticketIds?: string[];
   dynamicFields?: Record<string, string[] | { start?: number; end?: number }>;
 }
 

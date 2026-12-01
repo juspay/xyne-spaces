@@ -12,6 +12,8 @@ import type { SelectorOption } from '../../ui/EntitySelector/EntitySelector.type
 import { toast } from 'sonner';
 import { cn } from '../../../utils/classNames';
 import { BoardType, parseBoardEtaManagement } from '@xyne/shared';
+import { BoardDependencyPolicyPanel } from './BoardDependencyPolicyPanel';
+import { useDependenciesEnabled } from '../../../hooks/useDependencyState';
 
 interface BoardStageInfo {
   id: string;
@@ -172,6 +174,7 @@ const BoardRolesConfigScreen = ({
   >([]);
   const [prOpenedRoleId, setPrOpenedRoleId] = useState<string | null>(null);
   const [prMergedRoleId, setPrMergedRoleId] = useState<string | null>(null);
+  const dependenciesEnabled = useDependenciesEnabled();
   const [autoRecomputeEnabled, setAutoRecomputeEnabled] = useState(false);
   const [savingAutoRecompute, setSavingAutoRecompute] = useState(false);
   const [standardPathStageIds, setStandardPathStageIds] = useState<string[]>([]);
@@ -539,6 +542,16 @@ const BoardRolesConfigScreen = ({
               id='auto-eta-management-toggle'
             />
           </div>
+        )}
+
+        {dependenciesEnabled && boardId && boardType !== BoardType.FLOW && (
+          <BoardDependencyPolicyPanel
+            boardId={boardId}
+            metadata={
+              board && typeof board === 'object' && 'metadata' in board ? board.metadata : null
+            }
+            stages={boardStages}
+          />
         )}
 
         {boardType === BoardType.NON_LINEAR && (

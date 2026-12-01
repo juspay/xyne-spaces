@@ -3,6 +3,7 @@ import { format, startOfWeek, endOfWeek, eachDayOfInterval, isSameDay } from 'da
 import type { Ticket } from '@xyne/shared';
 import { CompactTicketBadge } from '../CompactTicketBadge';
 import { groupTicketsByDate } from './utils';
+import { useCalendarDateMode } from '../dateMode';
 import { DayTicketsModal } from '../DayTicketsModal';
 import type { WeekViewProps } from './types';
 import { useTicketNoun } from '../../../../contexts/TicketNounContext';
@@ -18,7 +19,8 @@ export function WeekView({
   const startDate = startOfWeek(currentDate);
   const endDate = endOfWeek(currentDate);
   const days = eachDayOfInterval({ start: startDate, end: endDate });
-  const ticketsByDate = useMemo(() => groupTicketsByDate(tickets), [tickets]);
+  const dateMode = useCalendarDateMode();
+  const ticketsByDate = useMemo(() => groupTicketsByDate(tickets, dateMode), [tickets, dateMode]);
 
   const selectedDateTickets = selectedDate
     ? ticketsByDate.get(format(selectedDate, 'yyyy-MM-dd')) || []

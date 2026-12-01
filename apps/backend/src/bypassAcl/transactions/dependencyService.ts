@@ -1,11 +1,12 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
-import { ActivityType, MessageType, toEdges } from '@xyne/shared';
+import { ActivityType, MessageType, dependencyPolicy, toEdges } from '@xyne/shared';
 import { db } from '@/database/client';
 import { ACLFactory } from '@/database/acl';
 import { transaction } from '../base';
 import { tryAdvisoryXactLock } from '../lockServices';
 import { assertNoDependencyCycle } from '../dependencyGraph';
+import { touchTickets } from './dependencyTouch';
 import {
   canReadTicket, TICKET_SCOPE_SELECT, withWorkspaceRole, type SubTicketLinkActor,
 } from '@/services/subTicketLinkService';
@@ -59,6 +60,41 @@ async function endpoints(tx: Tx, actor: DependencyActor, blockerId: string, depe
   return { blocker, dependent };
 }
 
+const isWorkspaceAdmin = (role: string): boolean => role === 'OWNER' || role === 'ADMIN';
+
+/**
+ * A hard gate only means something if not everyone can lift it. Removing, satisfying or
+ * softening a hard dependency needs a workspace admin, unless the blocker is already cancelled
+ * or archived (`reviewNeededAt`), where nobody could ever satisfy it and the dependent would
+ * be stuck for good.
+ */
+async function assertCanRelaxHard(
+  tx: Tx,
+  actor: DependencyActor,
+  dependentBoardId: string,
+  row: { strength?: string | null; gatedStageId?: string | null; reviewNeededAt?: Date | null },
+): Promise<void> {
+  if (isWorkspaceAdmin(actor.role) || row.reviewNeededAt != null) {
+    return;
+  }
+  const board = await tx.board.findFirst({
+    where: { id: dependentBoardId, workspaceId: actor.workspaceId },
+    select: { metadata: true },
+  });
+  const policy = dependencyPolicy(board?.metadata);
+  const hard =
+    row.strength === 'HARD' ||
+    policy.defaultStrength === 'HARD' ||
+    (row.gatedStageId != null && policy.hardGateStageIds.includes(row.gatedStageId));
+  if (hard) {
+    throw new DependencyError(
+      'DEPENDENCY_HARD_ADMIN_ONLY',
+      'Only a workspace admin can remove, satisfy or soften a hard dependency',
+      403,
+    );
+  }
+}
+
 async function validateSettings(tx: Tx, blocker: TicketScope, dependent: TicketScope, settings: DependencySettings) {
   if (blocker.id === dependent.id) throw new DependencyError('DEPENDENCY_SELF', 'A ticket cannot block itself', 400);
   const board = await tx.board.findFirst({ where: { id: dependent.boardId, workspaceId: dependent.workspaceId } });
@@ -71,18 +107,30 @@ async function validateSettings(tx: Tx, blocker: TicketScope, dependent: TicketS
 }
 
 /** Generic text is intentional: thread viewers may not share the actor's access to the other endpoint. */
-export async function recordDependencyChange(tx: Tx, actor: DependencyActor, tickets: readonly TicketScope[], action: string) {
+export async function recordDependencyChange(
+  tx: Tx,
+  actor: DependencyActor,
+  tickets: readonly TicketScope[],
+  action: string,
+  options: {
+    /** Extra activity fields for one ticket only, e.g. a free-text reason for the dependent. */
+    extra?: (ticket: TicketScope) => Record<string, unknown>;
+    /** Thread message text. Defaults to "Ticket dependency <action>". */
+    message?: string;
+  } = {},
+) {
   const now = new Date();
+  await touchTickets(tx, tickets.map((ticket) => ticket.id));
   for (const ticket of tickets) {
     await tx.ticketActivity.create({ data: {
       id: uuidv4(), workspaceId: actor.workspaceId, ticketId: ticket.id,
       updatedBy: actor.userId, timestamp: now, activityType: ActivityType.REFERENCE_TICKET,
-      channelId: ticket.channelId, value: { relationType: 'BLOCKS', action },
+      channelId: ticket.channelId, value: { relationType: 'BLOCKS', action, ...(options.extra?.(ticket) ?? {}) },
     } });
     await tx.message.create({ data: {
       messageId: uuidv4(), workspaceId: actor.workspaceId,
       conversationId: ticket.conversationId, senderId: actor.userId,
-      content: `Ticket dependency ${action}`, msgType: MessageType.SYSTEM,
+      content: options.message ?? `Ticket dependency ${action}`, msgType: MessageType.SYSTEM,
       hasAttachment: false, edited: false, isDeleted: false, isSent: true,
       showInChannel: false, createdAt: now,
       metadata: { activityType: ActivityType.REFERENCE_TICKET, isTicketActivity: true },
@@ -90,7 +138,7 @@ export async function recordDependencyChange(tx: Tx, actor: DependencyActor, tic
   }
 }
 
-export async function withDependencyWrite<T>(requestActor: DependencyActor, fn: (tx: Tx, actor: DependencyActor) => Promise<T>) {
+async function withDependencyWrite<T>(requestActor: DependencyActor, fn: (tx: Tx, actor: DependencyActor) => Promise<T>) {
   return transaction(
     ['Ticket', 'TicketReferenceMapping', 'TicketSubTicketMapping', 'SubTicket', 'Stage', 'Board', 'User', 'TicketActivity', 'Message', 'Resource', 'ResourceAccess', 'UserGroupMapping'],
     'dependency graph write: reauthorize both endpoints and serialize with sub-ticket linking', db,
@@ -106,6 +154,8 @@ export async function withDependencyWrite<T>(requestActor: DependencyActor, fn: 
   );
 }
 
+const CLEARED_OVERRIDE = { overriddenAt: null, overriddenBy: null, overrideReason: null } as const;
+
 export async function createBlocksTx(tx: Tx, actor: DependencyActor, input: CreateBlocksInput) {
   const { blocker, dependent } = await endpoints(tx, actor, input.sourceTicketId, input.targetTicketId);
   await validateSettings(tx, blocker, dependent, input);
@@ -120,19 +170,27 @@ export async function createBlocksTx(tx: Tx, actor: DependencyActor, input: Crea
     ...input, id, workspaceId: actor.workspaceId, relationType: 'BLOCKS', origin: 'MANUAL', createdBy: actor.userId,
   } });
   await recordDependencyChange(tx, actor, [blocker, dependent], 'added');
-  return { id: result.id };
+  const blockerRow = await tx.ticket.findUnique({
+    where: { id: blocker.id },
+    select: { assignedTo: true },
+  });
+  return { id: result.id, blockerTicketId: blocker.id, blockerAssignee: blockerRow?.assignedTo ?? null };
 }
 
 export async function changeBlocksTx(tx: Tx, actor: DependencyActor, id: string, operation: 'update' | 'delete' | 'satisfy', settings?: DependencySettings) {
   const row = await tx.ticketReferenceMapping.findFirst({ where: { id, workspaceId: actor.workspaceId, relationType: 'BLOCKS' } });
   if (!row) throw new DependencyError('DEPENDENCY_NOT_FOUND', 'Dependency not found', 404);
   const { blocker, dependent } = await endpoints(tx, actor, row.sourceTicketId, row.targetTicketId);
+  if (operation !== 'update' || (settings && settings.strength !== 'HARD')) {
+    await assertCanRelaxHard(tx, actor, dependent.boardId, row);
+  }
   if (operation === 'update') {
     if (!settings) throw new DependencyError('DEPENDENCY_SETTINGS', 'Dependency settings required', 400);
     await validateSettings(tx, blocker, dependent, settings);
     const candidate = toEdges([{ ...row, ...settings }], [], [])[0]!;
     await assertNoDependencyCycle(tx, actor.workspaceId, candidate);
-    await tx.ticketReferenceMapping.update({ where: { id }, data: settings });
+    // New settings are a new rule: an earlier override of the old rule does not carry over.
+    await tx.ticketReferenceMapping.update({ where: { id }, data: { ...settings, ...CLEARED_OVERRIDE } });
   } else if (operation === 'delete') {
     await tx.ticketReferenceMapping.delete({ where: { id } });
   } else {
@@ -149,10 +207,105 @@ export async function updateSubTicketGatingTx(tx: Tx, actor: DependencyActor, id
   if (!mapping || !subTicket?.mappedTicketId) throw new DependencyError('DEPENDENCY_NOT_FOUND', 'Mapped sub-ticket not found', 404);
   const { blocker, dependent } = await endpoints(tx, actor, subTicket.mappedTicketId, mapping.ticketId);
   if (!(await canEditDependencyTicket(tx, actor, dependent))) throw new DependencyError('DEPENDENCY_FORBIDDEN', 'You must be able to edit the parent ticket', 403);
+  if (settings.strength !== 'HARD') {
+    await assertCanRelaxHard(tx, actor, dependent.boardId, mapping);
+  }
   await validateSettings(tx, blocker, dependent, { ...settings, satisfiedStageId: null });
   const candidate = toEdges([], [{ ...mapping, ...settings }], [subTicket])[0]!;
   await assertNoDependencyCycle(tx, actor.workspaceId, candidate);
-  await tx.ticketSubTicketMapping.update({ where: { id }, data: { strength: settings.strength, gatedStageId: settings.gatedStageId } });
+  await tx.ticketSubTicketMapping.update({ where: { id }, data: { strength: settings.strength, gatedStageId: settings.gatedStageId, ...CLEARED_OVERRIDE } });
   await recordDependencyChange(tx, actor, [dependent], 'sub-ticket gating updated');
   return { id };
+}
+
+const NUDGE_COOLDOWN_MS = 60 * 60 * 1000;
+
+/**
+ * Asks the owner of a blocking ticket for an update. The caller must be able to read the ticket
+ * that is waiting (that is who has a reason to ask), but not necessarily the blocker, so the thread
+ * message is generic and names nobody. One nudge per person per blocker per hour.
+ */
+export async function nudgeBlockerTx(tx: Tx, actor: DependencyActor, edgeId: string) {
+  const reference = await tx.ticketReferenceMapping.findFirst({
+    where: { id: edgeId, workspaceId: actor.workspaceId, relationType: 'BLOCKS' },
+    select: { sourceTicketId: true, targetTicketId: true, satisfiedAt: true },
+  });
+  let blockerId = reference?.sourceTicketId;
+  let dependentId = reference?.targetTicketId;
+  let satisfied = reference?.satisfiedAt != null;
+  if (!reference) {
+    const mapping = await tx.ticketSubTicketMapping.findFirst({
+      where: { id: edgeId, workspaceId: actor.workspaceId },
+      select: { ticketId: true, subTicketId: true, satisfiedAt: true },
+    });
+    const sub = mapping
+      ? await tx.subTicket.findFirst({
+          where: { id: mapping.subTicketId, workspaceId: actor.workspaceId },
+          select: { mappedTicketId: true },
+        })
+      : null;
+    blockerId = sub?.mappedTicketId ?? undefined;
+    dependentId = mapping?.ticketId;
+    satisfied = mapping?.satisfiedAt != null;
+  }
+  if (!blockerId || !dependentId) {
+    throw new DependencyError('DEPENDENCY_NOT_FOUND', 'Dependency not found', 404);
+  }
+  const [blocker, dependent] = await Promise.all(
+    [blockerId, dependentId].map((id) =>
+      tx.ticket.findUnique({ where: { id }, select: { ...TICKET_SCOPE_SELECT, assignedTo: true } }),
+    ),
+  );
+  // The same error for a missing edge and an unreadable dependent: no existence oracle.
+  if (!blocker || !dependent || !(await canReadTicket(tx, actor, dependent))) {
+    throw new DependencyError('DEPENDENCY_NOT_FOUND', 'Dependency not found', 404);
+  }
+  if (satisfied) {
+    throw new DependencyError('DEPENDENCY_SATISFIED', 'This dependency is already satisfied', 409);
+  }
+  const recent = await tx.ticketActivity.findFirst({
+    where: {
+      ticketId: blocker.id,
+      updatedBy: actor.userId,
+      activityType: ActivityType.REFERENCE_TICKET,
+      timestamp: { gt: new Date(Date.now() - NUDGE_COOLDOWN_MS) },
+      value: { path: ['action'], equals: 'nudged' },
+    },
+    select: { id: true },
+  });
+  if (recent) {
+    throw new DependencyError('DEPENDENCY_NUDGE_RECENT', 'You already nudged this ticket in the last hour', 429);
+  }
+  await recordDependencyChange(tx, actor, [blocker], 'nudged', {
+    message: 'A ticket waiting on this one has asked for an update.',
+  });
+  return { blockerTicketId: blocker.id, blockerAssignee: blocker.assignedTo, channelId: blocker.channelId };
+}
+
+// Named operations. The transaction helper above takes a callback, so it stays private to this
+// file: every way into the database from here is a named operation that owns its logic.
+
+export const createBlocksOp = (actor: DependencyActor, input: CreateBlocksInput) =>
+  withDependencyWrite(actor, (tx, resolved) => createBlocksTx(tx, resolved, input));
+
+export const updateBlocksOp = (actor: DependencyActor, id: string, input: DependencySettings) =>
+  withDependencyWrite(actor, (tx, resolved) => changeBlocksTx(tx, resolved, id, 'update', input));
+
+export const deleteBlocksOp = (actor: DependencyActor, id: string) =>
+  withDependencyWrite(actor, (tx, resolved) => changeBlocksTx(tx, resolved, id, 'delete'));
+
+export const markSatisfiedOp = (actor: DependencyActor, id: string) =>
+  withDependencyWrite(actor, (tx, resolved) => changeBlocksTx(tx, resolved, id, 'satisfy'));
+
+export const updateSubTicketGatingOp = (actor: DependencyActor, id: string, input: DependencySettings) =>
+  withDependencyWrite(actor, (tx, resolved) => updateSubTicketGatingTx(tx, resolved, id, input));
+
+export function nudgeBlockerOp(actor: DependencyActor, edgeId: string) {
+  return transaction(
+    ['Ticket', 'TicketReferenceMapping', 'TicketSubTicketMapping', 'SubTicket', 'TicketActivity', 'Message', 'User', 'Channel'],
+    'dependency nudge: check the viewer can read the waiting ticket, rate-limit, then post a generic thread message on the blocker; tx is not ACL-wrapped',
+    db,
+    async (tx) => nudgeBlockerTx(tx, await withWorkspaceRole(tx, actor), edgeId),
+    { timeout: 15_000 },
+  );
 }

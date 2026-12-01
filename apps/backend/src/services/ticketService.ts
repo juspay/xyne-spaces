@@ -1,3 +1,7 @@
+import { assertDependencyGate } from '@/bypassAcl/transactions/dependencyGate';
+import { onTicketEtaChanged, onTicketStageEntered } from '@/services/dependencies/effects';
+import type { DependencyGateCode, DependencyOverrideInput } from '@xyne/shared';
+import { DependencyGateError } from '@/services/dependencies/types';
 import { TicketRepository } from '../database/repositories/ticketRepository';
 import { ActivitySource } from '@/types/ticket';
 import { DatabaseClient } from '@/database/client';
@@ -47,7 +51,8 @@ export class TicketService {
       pullRequestId?: string;
       prAuthor?: string;
       remainingOpenPRs?: number;
-    }
+    },
+    options: { dependencyOverride?: DependencyOverrideInput } = {},
   ): Promise<void> {
     try {
       // Get ticket with board information
@@ -96,7 +101,16 @@ export class TicketService {
       if (ticket.board?.boardType === BoardType.NON_LINEAR) {
         const result = await ticketStageTransitionService.transitionTicket(ticketId, userId, stage, {
           isAutomation: true,
+          // Approvals are bypassed above, but a person's move still needs a reason at a soft gate.
+          dependencyAutomation: source !== ActivitySource.INTERNAL,
+          ...(options.dependencyOverride ? { dependencyOverride: options.dependencyOverride } : {}),
         });
+        if (!result.success && result.dependencyGate && source === ActivitySource.INTERNAL) {
+          throw new DependencyGateError(
+            result.dependencyGate.code as DependencyGateCode,
+            result.dependencyGate.count,
+          );
+        }
         if (!result.success) {
           logger.warn(
             `[TicketService] NON_LINEAR stage transition failed for ticket ${ticketId} → "${stage}": ${result.message}`,
@@ -144,13 +158,19 @@ export class TicketService {
         stage,
         userId,
         source,
-        prActivityData
+        prActivityData,
+        options.dependencyOverride ? { dependency: { override: options.dependencyOverride } } : {},
       );
 
       logger.debug(
         `[TicketService] Successfully updated ticket ${ticketId} to "${stage}" stage.`
       );
     } catch (error) {
+      // A person's move refused by a dependency gate must reach them. Webhook and automation
+      // moves keep the swallow below: failing those would only fail the integration.
+      if (error instanceof DependencyGateError && source === ActivitySource.INTERNAL) {
+        throw error;
+      }
       // Log the error but don't throw it - we don't want to fail workflow creation
       // if stage update fails
       logger.error(
@@ -197,6 +217,8 @@ export class TicketService {
       status?: string;
       eta?: string;
       tags?: string[];
+      /** Reason for passing through an unsatisfied dependency gate. */
+      dependencyOverride?: DependencyOverrideInput;
     },
   ): Promise<string[]> {
     const updates: string[] = [];
@@ -256,6 +278,20 @@ export class TicketService {
     if (params.status && !flowStageChange) { data['statusV2'] = params.status; updates.push('status'); }
     if (params.eta) { data['eta'] = new Date(params.eta); updates.push('eta'); }
 
+    // Dependency gate for the direct stage/status write below. Throws DependencyGateError when
+    // an unsatisfied dependency locks the stage this call is entering.
+    const dependencyClearance =
+      !flowStageChange && (params.stage || params.status)
+        ? await assertDependencyGate({
+            ticketId,
+            workspaceId: existingTicket.workspaceId,
+            stageName: params.stage,
+            statusV2: params.status,
+            userId,
+            override: params.dependencyOverride,
+          })
+        : null;
+
     // Snapshot the fields that can change so we can emit TicketActivity
     // audit rows (old -> new) after the update, mirroring the activity model
     // used by the repository and Zero ticket-update paths.
@@ -280,6 +316,19 @@ export class TicketService {
       : await prisma.ticket.findUniqueOrThrow({ where: { id: ticketId } });
 
     await syncConversationTicketMdFromPrismaTicket(prisma, updatedTicket);
+
+    await dependencyClearance?.commit();
+    if (!flowStageChange && prevSnapshot) {
+      if (params.stage && prevSnapshot.stageName !== params.stage) {
+        void onTicketStageEntered(
+          ticketId,
+          userId,
+          { stageName: prevSnapshot.stageName, eta: prevSnapshot.eta },
+        );
+      } else if (params.eta && prevSnapshot.eta?.getTime() !== updatedTicket.eta?.getTime()) {
+        void onTicketEtaChanged(ticketId, userId, prevSnapshot.eta);
+      }
+    }
 
     let tagDiff: { added: string[]; removed: string[] } = { added: [], removed: [] };
     if (params.tags) {

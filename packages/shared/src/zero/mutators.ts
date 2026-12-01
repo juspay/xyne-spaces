@@ -1,5 +1,6 @@
 import { ReadonlyJSONValue, Transaction, defineMutators, defineMutator } from '@rocicorp/zero';
 import { assertGenericTicketReference } from '../tickets/dependencies/index.js';
+import { boardDependencyPolicySchema, dependencyOverrideSchema } from '../tickets/dependencies/gate.js';
 import {
   ChannelRole,
   AgentProactivityMode,
@@ -4543,6 +4544,8 @@ export const mutators = defineMutators({
         isArchived: z.boolean().optional(),
         kanbanPosition: z.string().nullable().optional(),
         updatedAt: z.number(),
+        // Reason for passing an unsatisfied dependency gate; enforced by the server mutator.
+        dependencyOverride: dependencyOverrideSchema.optional(),
       }),
       async ({
         tx,
@@ -5174,6 +5177,29 @@ export const mutators = defineMutators({
         });
       },
     ),
+    updateDependencyPolicy: defineMutator(
+      z.object({
+        boardId: z.string(),
+        policy: boardDependencyPolicySchema,
+        timestamp: z.number(),
+      }),
+      async ({ tx, ctx, args: { boardId, policy, timestamp } }) => {
+        const board = await tx.run(zql.boards.where('id', boardId).one());
+        if (!board) {
+          throw new Error('Board not found');
+        }
+        const metadata =
+          board.metadata && typeof board.metadata === 'object' && !Array.isArray(board.metadata)
+            ? (board.metadata as Record<string, unknown>)
+            : {};
+        await tx.mutate.boards.update({
+          id: boardId,
+          metadata: { ...metadata, dependencyPolicy: policy } as ReadonlyJSONValue,
+          updatedBy: ctx.userID,
+          updatedAt: timestamp,
+        });
+      },
+    ),
     update: defineMutator(
       z.object({
         boardId: z.string(),
@@ -5750,6 +5776,7 @@ export const mutators = defineMutators({
         rejectedActivityId: z.string().optional(),
         comment: z.string().optional(),
         commentMessageId: z.string().optional(),
+        dependencyOverride: dependencyOverrideSchema.optional(),
       }),
       async ({
         tx,
@@ -13248,6 +13275,7 @@ export const mutators = defineMutators({
         // consistent instead of each calling Date.now() and diverging.
         now: z.number(),
         formValuesJson: z.string().optional(),
+        dependencyOverride: dependencyOverrideSchema.optional(),
       }),
       async ({ tx, args: { ticketId, toStageName, now } }) => {
         const ticket = await tx.run(zql.tickets.where('id', ticketId).one());

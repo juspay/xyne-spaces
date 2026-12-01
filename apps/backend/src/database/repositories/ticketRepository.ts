@@ -32,6 +32,9 @@ import type { TicketLike } from '@/automations/triggers/ticket-context';
 import { dispatchCommittedTicketStatusChange } from '@/services/flowStatusChangeDispatcher';
 import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
+import { assertDependencyGate, type DependencyGateClearance } from '@/bypassAcl/transactions/dependencyGate';
+import { onTicketArchived, onTicketEtaChanged, onTicketStageEntered } from '@/services/dependencies/effects';
+import type { DependencyOverrideInput } from '@xyne/shared';
 import {
   
   
@@ -317,6 +320,16 @@ export class TicketRepository {
       cascadeFlow?: boolean;
       allowedCurrentStatuses?: readonly TicketStatusV2[];
       requiredActiveFlowRootId?: string;
+      /**
+       * Dependency gate controls. By default the move is gated like any other stage change, and a
+       * webhook-sourced move counts as an automation (it passes soft gates, stops at hard ones).
+       * `skipGate` is only for bulk imports that recreate historical state.
+       */
+      dependency?: {
+        override?: DependencyOverrideInput;
+        isAutomation?: boolean;
+        skipGate?: boolean;
+      };
     } = {},
   ) {
 
@@ -365,6 +378,22 @@ export class TicketRepository {
 
     if (!targetStage) {
       throw new Error(`Target stage "${newStageName}" not found in board ${currentTicket.boardId}`);
+    }
+
+    // Dependency gate: refuse (or require a reason for) a move into a stage locked by an
+    // unsatisfied dependency. A refusal throws DependencyGateError before anything is written.
+    let dependencyClearance: DependencyGateClearance | null = null;
+    if (stageChanged && options.dependency?.skipGate !== true) {
+      dependencyClearance = await assertDependencyGate({
+        ticketId,
+        workspaceId: currentTicket.workspaceId,
+        stageName: newStageName,
+        userId: updatedBy,
+        isAutomation:
+          options.dependency?.isAutomation ??
+          (source === ActivitySource.WEBHOOK || source === ActivitySource.AUTOMATION),
+        override: options.dependency?.override,
+      });
     }
 
     const newStatusV2 = targetStage.defaultTicketStatusV2 as TicketStatusV2;
@@ -429,6 +458,17 @@ export class TicketRepository {
     }
 
     await syncStageOverdueFlag(prisma, ticketId, now);
+
+    // The move committed: persist any override, satisfy the edges this blocker just cleared and
+    // notify. Both swallow their own errors, so neither can fail a committed move.
+    if (stageChanged) {
+      await dependencyClearance?.commit();
+      void onTicketStageEntered(
+        ticketId,
+        updatedBy,
+        { stageName: oldStageName, eta: currentTicket.eta },
+      );
+    }
 
     if (statusChanged && options.cascadeFlow !== false) {
       await dispatchCommittedTicketStatusChange({
@@ -796,7 +836,11 @@ export class TicketRepository {
       aiPriority?: string;
     },
     updatedBy: string,
-    options: { cascadeFlow?: boolean } = {},
+    options: {
+      cascadeFlow?: boolean;
+      /** Gate controls for a status-only move to COMPLETED/CANCELLED; see updateTicketStage. */
+      dependency?: { override?: DependencyOverrideInput; isAutomation?: boolean; skipGate?: boolean };
+    } = {},
   ): Promise<void> {
     const data: Record<string, unknown> = { updatedBy, updatedAt: new Date() };
     if (fields.title !== undefined) data.title = fields.title;
@@ -824,6 +868,7 @@ export class TicketRepository {
       fields.isArchived !== undefined;
 
     let prevSnapshot: {
+      workspaceId: string;
       statusV2: TicketStatusV2 | null;
       title: string | null;
       description: string | null;
@@ -836,6 +881,7 @@ export class TicketRepository {
       const prev = await prisma.ticket.findUnique({
         where: { id: ticketId },
         select: {
+          workspaceId: true,
           statusV2: true,
           title: true,
           description: true,
@@ -847,6 +893,7 @@ export class TicketRepository {
       });
       prevSnapshot = prev
         ? {
+            workspaceId: prev.workspaceId,
             statusV2: prev.statusV2 as TicketStatusV2,
             title: prev.title,
             description: prev.description,
@@ -862,7 +909,30 @@ export class TicketRepository {
       data.statusUpdatedAt = data.updatedAt;
     }
 
+    // Dependency gate: completing or cancelling a ticket is entering its terminal stage, so a
+    // status-only write cannot be used to skip a gate that locks the terminal stages.
+    const enteringTerminal =
+      (fields.statusV2 === TicketStatusV2.COMPLETED || fields.statusV2 === TicketStatusV2.CANCELLED) &&
+      fields.statusV2 !== previousStatus;
+    const dependencyClearance =
+      enteringTerminal && options.dependency?.skipGate !== true
+        ? await assertDependencyGate({
+            ticketId,
+            workspaceId: prevSnapshot?.workspaceId,
+            statusV2: fields.statusV2,
+            userId: updatedBy,
+            isAutomation: options.dependency?.isAutomation ?? false,
+            override: options.dependency?.override,
+          })
+        : null;
+
     const updatedTicket = await prisma.ticket.update({ where: { id: ticketId }, data });
+    await dependencyClearance?.commit();
+    if (fields.isArchived === true && prevSnapshot?.isArchived !== true) {
+      void onTicketArchived(ticketId, updatedBy);
+    } else if (fields.eta !== undefined && prevSnapshot && prevSnapshot.eta?.getTime() !== fields.eta?.getTime()) {
+      void onTicketEtaChanged(ticketId, updatedBy, prevSnapshot.eta);
+    }
     if (fields.description !== undefined) {
       await upsertTicketDescription(
         prisma,

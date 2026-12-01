@@ -1,120 +1,140 @@
-# XYNE-67487: dependency foundations
+# Ticket dependencies (XYNE-67487)
 
-This branch implements shared rules, nullable schema expansion, compatibility guards
-and disabled server scaffolding. **It does not implement the end-to-end dependency feature.**
-No dependency API, stage gate enforcement, state hook, badge or board policy UI is
-**enabled**. Dedicated API routes exist but authorized requests return 404 while
-`TICKET_DEPENDENCIES_ENFORCEMENT_READY` is false. Turning on the remote flag alone
-cannot enable the feature. Legacy reference access remains source-ticket scoped;
-raw BLOCKS rows are explicitly excluded from Zero and request-scoped Prisma reads.
+Typed, stage-aware dependencies between tickets. A ticket can block another, lock a chosen stage
+of it, and clear automatically when the blocker reaches a chosen stage. Sub-tickets use the same
+model. Design: the "Ticket Dependencies" design doc and PRD.
 
-## Rule contracts
+Dependencies are on for every workspace; there is no feature flag. The schema and this module are
+inert until a BLOCKS row exists, and a ticket with no edges is never gated.
 
-- `toEdges` normalizes only BLOCKS references and mapped sub-ticket rows. Other
-  reference types and unmapped sub-tickets are not dependency edges. It never
-  changes input rows; null legacy fields mean soft strength and terminal gating.
-- `lockedStageIds`, `meetsSatisfiedWhen`, `effectiveStrength` and `dependencyGate`
-  are pure classifiers. The caller owns authorization, transaction boundaries,
-  overrides and latch persistence. They cannot enforce a stage change on their own.
-- `deriveDependencyState` consumes an explicit `DependencyContext`: board types,
-  metadata policy, stage ordering, current-visit ETA and authorized NON_LINEAR
-  outgoing transitions cannot be inferred from ticket/stage ids alone. Dates accept
-  Prisma dates, Zero millisecond timestamps or ISO strings. Durations use hours.
-- `findCycle` checks combined BLOCKS and CHILD edges on stage nodes, with ordered
-  progress on DEFAULT/RELEASE and collapsed ticket nodes for NON_LINEAR. It replaces
-  the candidate's previous edge on edit, ignores latched edges, and is iterative.
-  The server must provide complete graph context under the existing workspace
-  sub-ticket advisory lock. A client-side check is never sufficient.
-- `assertGenericTicketReference` protects create/update/delete, including conversion
-  to or from BLOCKS, in both optimistic and server reference mutators. Existing
-  relationship types retain their current path. The add-link check ignores BLOCKS.
+## The model
 
-The returned edge objects and cycle ticket ids are **internal data**, not a safe
-API response for an arbitrary viewer. A missing related ticket does not erase an
-edge from gate/state calculations, but also does not establish its read permission.
+One edge says: the **dependent** cannot enter its **gated stage** until the **blocker** reaches
+its **satisfied-when stage**. Two tables hold edges and nothing new was added:
 
-## Disabled server scaffolding
+| Edge | Stored in | Blocker | Dependent |
+| --- | --- | --- | --- |
+| BLOCKS | `ticket_reference_mappings`, `relationType = 'BLOCKS'` | `sourceTicketId` | `targetTicketId` |
+| CHILD (sub-ticket) | `ticket_sub_ticket_mappings` | `SubTicket.mappedTicketId` | `ticketId` (the parent) |
 
-- Dedicated dependency create/edit/delete/manual-satisfaction and child-gating
-  routes use strict input schemas. Workspace and author identity come from the
-  authenticated request, not request data. Child gating rejects a satisfaction
-  stage rather than accepting and silently ignoring it.
-- Mutations re-resolve workspace role inside a bypass transaction, require both
-  endpoints readable and at least one editable, check resource WRITE/ADMIN grants,
-  validate board/stage ownership, and use the existing workspace sub-ticket
-  advisory lock for combined graph checks. Child gating additionally requires
-  parent edit permission. These paths still require live authorization tests.
-- The batched read computes state server-side, applies the ticket ACL and returns
-  explicit allow-listed fields. Restricted endpoints get placeholders; their stage
-  ids and free-text override attribution/reasons are omitted. Even legacy mapping
-  ids can encode a ticket id, so restricted edges use opaque HMAC identifiers scoped
-  to workspace and viewer. State edge references use those same public ids.
-- Raw Zero reference CRUD refuses BLOCKS and conversions to/from BLOCKS. Activities
-  and thread messages use generic text and never name the other endpoint. The
-  historical child-tree validator stays unchanged while enforcement is unready.
-- Context loading indexes stages, transitions and active visits instead of scanning
-  them separately for every ticket. Missing graph endpoints fail closed with a
-  generic error, not a path or ticket id.
+Both gain nullable gating columns. Null means the defaults: soft, gate the dependent's terminal
+stages, clear at the blocker's COMPLETED stage (any terminal stage for a sub-ticket). A BLOCKS row
+never replaces a LINKED row for the same pair; they sit side by side.
 
-## Required follow-up before enabling anything
+`toEdges` normalizes both into one `DependencyEdge`, and everything else reads only that.
 
-1. Integrate gates atomically in **every** stage writer and add an entry-point
-   allow-list regression test. Persist soft/admin override reasons with the move.
-   Audit generic Prisma/system writers and child-mapping mutations for bypasses.
-2. Finish automatic satisfaction/review/ETA-flip effects, merge repointing, parent
-   cancellation and notifications; make after-commit delivery retry-safe.
-3. Add the batched state hook, shared components, all requested ticket views,
-   calendar Created/ETA preference, filters and board policy controls. Map Jira
-   blocks-link directions without changing other import mappings.
-4. Validate actual database ACL behavior, workspace/guest/resource revocations,
-   concurrent mixed cycles, restricted CHILD transport, activity audiences and
-   Streamgres synchronization. Mocked transaction and projection tests are not
-   authorization or concurrency acceptance tests.
-5. Complete backend/dashboard flag rollout and genuine product UI E2E/POT. Only
-   then remove the enforcement interlock. Keep the PR draft until these pass.
+## What is in this module
 
-## Schema rollout
+| File | Purpose |
+| --- | --- |
+| `index.ts` | Pure rules: `toEdges`, `lockedStageIds`, `meetsSatisfiedWhen`, `effectiveStrength`, `dependencyGate`, `blockerReadyDate`, `deriveDependencyState`, `findCycle` |
+| `context.ts` | `buildDependencyContext`: one builder for the board, stage, transition and visit lookups the rules need |
+| `gate.ts` | Target-stage resolution (including a status-only completion), `evaluateDependencyGate`, `decideDependencyGate` (soft, hard, automation, admin), the gate error codec, `dependencyLatenessDays` |
+| `types.ts` | Shared types |
 
-Apply the expand-only Prisma migration before deploying the new Zero schema and
-regenerate Prisma clients as part of the normal build. The migration adds nullable
-columns and indexes, never backfills or rewrites existing relationships. Validate
-index-build duration/locking on a representative staging dataset before production.
-Validate the schema rollout with the deployed Streamgres/Zero version; the isolated
-SQL smoke test is not proof of live-sync DDL compatibility.
+All of it is pure and has no I/O, so the server, the Zero mutators and the dashboard apply the same
+rules.
 
-To roll application code back, leave the nullable columns and indexes in place.
-Do not drop them while any running clients/workers reference the expanded schema.
-Do not import or create BLOCKS rows until their dedicated writers, privacy-safe
-reads, effects and feature-flagged gates are implemented and tested together.
+## Where it is enforced
 
-## Validation commands
+Every writer that changes an existing ticket's stage calls `assertDependencyGate` before it
+writes (`apps/backend/src/bypassAcl/transactions/dependencyGate.ts`):
+
+- Zero mutators: `ticket.update`, `nonLinear.transition`, `ticketStageRequest.upsert` (the approved
+  move is gated when it executes, not when it is requested).
+- `TicketRepository.updateTicketStage` and `updateTicketFields` (automations, PR webhooks, REST/SDK).
+- `TicketStageTransitionService.transitionTicket` and `TicketService.updateTicket`.
+
+Rules that matter:
+
+- **Soft** gate: the move needs a reason. **Hard** gate: refused, for everyone including admins;
+  the way past it is to remove or soften the dependency (editing a hard edge needs an admin).
+  Board policy can only make an edge stricter.
+- **Automations** pass a soft gate with the reason "automation" when the board policy is PROCEED
+  (default) and stop at a hard one.
+- A **status-only** move to COMPLETED or CANCELLED counts as entering that terminal stage.
+- Moving **backwards** is never gated. FLOW boards are never gated. A board transfer is not gated.
+- A person's override is stamped on the edge **after** the move commits (`clearance.commit()`), so
+  a failed move leaves no override behind. It is remembered: the soft gate is not asked again at
+  later stages, and the edge stops counting as Blocked or Gated later (it stays listed). Editing the
+  edge clears the override, and a hard edge ignores it. An automation passing a gate is logged but
+  not remembered, so it cannot pre-clear the gate for the next person.
+
+`tests/dependencies/stageWriters.test.ts` fails when a new file writes a ticket stage without being
+classified as gated or exempt. Add the gate call or an exemption with a reason.
+
+## After a stage move
+
+`onTicketStageEntered` (and `onTicketEtaChanged`, `onTicketArchived`) run after commit, are
+idempotent and never throw:
+
+- A blocker that reaches its satisfied-when stage stamps `satisfiedAt` (latched: it never un-sets).
+- A BLOCKS blocker that is cancelled or archived stamps `reviewNeededAt` instead of unblocking.
+- A change to a stage or due date that flips a dependent's At-risk state notifies its people.
+
+They are called from the ticket side-effect handler (every Zero move) and from each non-Zero
+writer. Notices use generic text and never name the other ticket, because the people reading a
+thread may not be able to read it.
+
+## Privacy
+
+Zero cannot hide a column, so a raw BLOCKS row would reveal the id of a ticket the viewer cannot
+read. BLOCKS rows are therefore **not synced** to clients. The dashboard reads state through
+`POST /tickets/dependencies/read`, which computes it server-side and replaces any endpoint the
+viewer cannot read with an opaque id and no stage or free text. The gate preview, the filter and
+the cancel-open-children endpoints follow the same rule: restricted tickets are counted, never
+described.
+
+## Live updates without syncing links
+
+Edges are not synced, but the dashboard is still live. Every edge write, every satisfaction stamp
+and every sub-ticket link or unlink bumps `updatedAt` on the tickets at both ends
+(`touchTickets`). Zero delivers that to exactly the people who can read each ticket, and the
+dashboard re-reads dependency state when a ticket it shows changes. It also watches the tickets on
+the far side of an edge through Zero, which only returns tickets the viewer can read, so a blocker
+moving anywhere refreshes the board at once. Nothing about a hidden ticket is ever sent.
+
+## Compatibility with existing relationships
+
+- LINKED, DUPLICATE_*, MERGED_INTO and sub-tickets behave exactly as before.
+- The generic `ticketReference.*` Zero mutators refuse BLOCKS, and refuse converting to or from it.
+- Merging a ticket re-points its BLOCKS edges to the merge target; an edge that would become a
+  self-loop or a duplicate is removed. Unmerging does not restore them.
+- Jira `blocks` links import as BLOCKS tagged `origin = 'IMPORT'` (they used to import as LINKED);
+  only imported BLOCKS rows are ever removed by a Jira
+  re-sync, and satisfaction is settled right after import.
+
+## Known limits
+
+- The dependency filter returns at most 2000 ids; beyond that the bar says so.
+- Group-by and sort on dependency state are not offered; the Dependency column and filter cover it.
+- Cycle checks load the workspace's open edges under the existing sub-ticket advisory lock. That is
+  fine at current scale; a very large graph would want a bounded walk.
+- The release-board roll-up and spillover, the Timeline view, process rules that create blockers,
+  and escalation for long blocks are v2.
+
+## Rollout
+
+1. Apply the expand-only migration (`20261126160000_ticket_dependency_columns`) and deploy. Nothing
+   changes for tickets that have no dependency.
+2. Announce that a parent with open sub-tickets now shows a soft warning when someone closes it.
+   This is the one visible change to existing data.
+
+To back out, revert the deploy. Rows already created stay in the database; leave the nullable
+columns in place.
+
+## Validation
 
 ```sh
 pnpm --filter @xyne/shared build
 (cd packages/shared && node --test test/*.test.mjs)
-pnpm --filter xyne-spaces-backend test:ticket-dependency-compatibility
-pnpm --filter xyne-spaces-backend test:ticket-dependency-transport
-DATABASE_URL=postgresql://validation:validation@localhost:5432/validation \
-  pnpm --filter xyne-spaces-backend exec prisma validate --schema prisma/schema.prisma
+(cd apps/backend && pnpm test:ticket-dependency-compatibility && pnpm test:ticket-dependency-transport)
+(cd apps/dashboard && pnpm exec vitest run src/components/Tickets/Dependencies)
 pnpm --filter xyne-spaces-backend typecheck
 pnpm --filter xyne-spaces-dashboard typecheck
 ```
 
-The rule tests are pure unit tests. The reference-mutator tests exercise actual
-optimistic mutator functions against a minimal mocked transaction, not a live Zero
-server or an authorization policy. Migration SQL was smoke-tested on disposable
-PostgreSQL tables seeded with all four legacy reference types and a child mapping;
-legacy values stayed intact and a BLOCKS row coexisted with LINKED for the same pair.
-No production database or workspace data was modified.
-
-The server-scaffolding tests exercise projection allow-lists, opaque-id replacement,
-strict request schemas, graph/context adapters, missing-endpoint errors and actual
-Zero ACL early-rejection methods against mocked transactions/query builders. They
-do not execute the controller, feature-flag service, Prisma ACL SQL, a live Zero
-mutation, transaction contention or a user-visible stage move. UI acceptance remains
-unmet; no test-output recording should be described as a product walkthrough.
-
-The transport suite loads normal backend configuration via `.env.local` (or inherited
-CI environment) because the server Zero query registry imports configuration. Its
-unused text-hashing key has a deterministic test-only fallback; no tokens are minted
-and no database connection is made by these tests.
+The backend transport suite loads backend config, so it needs `.env.local` (or CI's environment).
+The backend and dashboard tests exercise the rules, the decision policy, the redaction, the writer
+allowlist and the dialog flow. They are not authorization or concurrency tests against a live
+database: those, and a walk-through of the dialogs in a browser, still need a staging workspace.

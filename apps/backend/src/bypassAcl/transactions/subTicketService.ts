@@ -1,4 +1,5 @@
 import { transaction } from '../base';
+import { touchTickets } from './dependencyTouch';
 import { db } from '@/database/client';
 import { CreateSubTicketInput, FLOW_MAPPING_NAMESPACE } from '@/services/subTicketService';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
@@ -29,6 +30,7 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
     await tx.ticketSubTicketMapping.create({
       data: { id: mappingId, ticketId: parent.id, subTicketId, workspaceId: parent.workspaceId },
     });
+    await touchTickets(tx, [parent.id, input.mappedTicketId]);
 
     if (input.mappedTicketId) {
       await syncConversationSubTicketsMd(tx, parent.id);

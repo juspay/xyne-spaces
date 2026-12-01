@@ -35,6 +35,10 @@ router.get('/board-fields', ticketController.getBoardTicketFields);
 
 // Batch reads are deliberately separate from raw Zero mapping rows (restricted endpoint redaction).
 router.post('/dependencies/read', dependencyController.read);
+router.post('/dependencies/:dependencyId/nudge', dependencyController.nudge);
+router.post('/dependencies/preview-move', dependencyController.previewMove);
+router.post('/dependencies/filter-ids', dependencyController.filterIds);
+router.post('/:ticketId/sub-tickets/cancel-open', authorize('TICKETS', AccessType.WRITE), dependencyController.cancelOpenSubTickets);
 router.post('/dependencies', authorize('TICKETS', AccessType.WRITE), dependencyController.create);
 router.patch('/dependencies/:dependencyId', authorize('TICKETS', AccessType.WRITE), dependencyController.update);
 router.delete('/dependencies/:dependencyId', authorize('TICKETS', AccessType.WRITE), dependencyController.remove);

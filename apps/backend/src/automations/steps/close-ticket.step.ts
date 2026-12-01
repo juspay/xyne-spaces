@@ -40,6 +40,7 @@ export class CloseTicketStep extends BaseActionStep<typeof CloseTicketConfigSche
       ticketId,
       { statusV2: TicketStatusV2.COMPLETED, closedAt, closedBy: updatedBy },
       updatedBy,
+      { dependency: { isAutomation: true } },
     );
     return { ticketId, closedAt };
   }

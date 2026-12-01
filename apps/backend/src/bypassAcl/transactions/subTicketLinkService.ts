@@ -1,4 +1,5 @@
 import { db } from '@/database/client';
+import { touchTickets } from './dependencyTouch';
 import { linkedSubTicketId, WorkspaceRole, ActivityType, MessageType } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import { SubTicketLinkActor, withWorkspaceRole, SubTicketLinkError, TICKET_SCOPE_SELECT, canDeleteTicketMapping, hasGuestTicketAccess, canCreateTicketMapping, assertManualBoard, canReadTicket, assertNoCycle } from '@/services/subTicketLinkService';
@@ -99,6 +100,7 @@ export function linkExistingSubTicketTx(requestActor: SubTicketLinkActor, ticket
       await tx.ticketSubTicketMapping.create({
         data: { id: mappingId, workspaceId: actor.workspaceId, ticketId, subTicketId },
       });
+      await touchTickets(tx, [ticketId, mappedTicketId]);
 
       await tx.ticketActivity.create({
         data: {
@@ -206,6 +208,7 @@ export function unlinkSubTicketTx(requestActor: SubTicketLinkActor, mappingId: s
       if (count === 0) {
         throw new SubTicketLinkError('Sub-ticket link not found', 404);
       }
+      await touchTickets(tx, [mapping.ticketId, subTicket.mappedTicketId]);
 
       // Only drop the row once nothing points at it.
       const remainingMappings = await tx.ticketSubTicketMapping.count({

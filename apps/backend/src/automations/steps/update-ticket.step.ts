@@ -124,7 +124,9 @@ export class UpdateTicketStep extends BaseActionStep<typeof UpdateTicketConfigSc
     if (config.status !== undefined) fields.statusV2 = config.status;
 
     if (Object.keys(fields).length > 0) {
-      await repositories.tickets.updateTicketFields(ticketId, fields, updatedBy);
+      await repositories.tickets.updateTicketFields(ticketId, fields, updatedBy, {
+        dependency: { isAutomation: true },
+      });
     }
 
     return { ticketId };

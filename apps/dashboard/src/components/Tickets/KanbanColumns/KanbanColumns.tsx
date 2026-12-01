@@ -54,6 +54,7 @@ import { useColumnReorder } from './useColumnReorder';
 import { SubTicketCard, SubTicketsTree } from '../SubTickets/SubTickets';
 import { useSubTicketProgress } from '../SubTickets/useSubTickets';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
+import { StageLockMark } from '../Dependencies/StageLockMark';
 
 // Re-exported for the many call sites that already import it from here.
 export { KanbanIcon };
@@ -342,6 +343,7 @@ const VirtualizedStageList: React.FC<{
                   renderItem={subTicket => (
                     <SubTicketCard
                       ticket={subTicket}
+                      parentBoardId={ticket.boardId}
                       onOpen={event => onTicketClick(event, subTicket)}
                     />
                   )}
@@ -802,6 +804,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
   return (
     <div
       ref={reorder.stripRef}
+      data-dependency-canvas
       className={cn(
         'flex gap-1 sm:gap-4 p-2 sm:p-3 h-full bg-background overflow-x-auto min-w-screen',
         containerClassName,
@@ -853,6 +856,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
                   <h3 className='text-xs font-medium truncate uppercase text-foreground'>
                     {stage.name}
                   </h3>
+                  <StageLockMark stageId={stage.id} />
                   <span className='text-xs px-2 py-0.5 rounded-full text-muted-foreground bg-muted-foreground/10'>
                     {stageCount}
                   </span>

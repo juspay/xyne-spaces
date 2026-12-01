@@ -1,7 +1,7 @@
 /** Dependency rules accept both Prisma dates and Zero epoch-millisecond dates. */
 export type DependencyDate = Date | number | string;
 export type DependencyStrength = 'SOFT' | 'HARD';
-export type DependencyOrigin = 'MANUAL' | 'BOARD_RULE' | 'PROCESS_RULE' | 'AI';
+export type DependencyOrigin = 'MANUAL' | 'BOARD_RULE' | 'PROCESS_RULE' | 'AI' | 'IMPORT';
 
 export interface BoardDependencyPolicy {
   defaultStrength: DependencyStrength;

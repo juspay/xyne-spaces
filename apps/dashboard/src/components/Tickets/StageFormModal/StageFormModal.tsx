@@ -7,6 +7,7 @@ import { Dialog } from '../../ui/Dialog';
 import Button from '../../ui/Button';
 import Tooltip from '../../ui/Tooltip';
 import { mutators } from '../../../zero/mutators';
+import { confirmDependencyMove, dependencyOverrideArgs } from '../Dependencies/dependencyGateStore';
 import { useAuth } from '../../../hooks/useAuth';
 import { TicketStageRequestStatus } from '@xyne/shared';
 import type { Ticket, TicketStageRequest, ReenterMode } from '@xyne/shared';
@@ -145,6 +146,13 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
       toast.error('Please add a comment explaining the rejection');
       return;
     }
+    // The approved move goes through the dependency gate, so the approver answers it here.
+    if (
+      status === TicketStageRequestStatus.APPROVED &&
+      !(await confirmDependencyMove({ ticketId: ticket.id, stageName: targetStage.name }))
+    ) {
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -181,6 +189,9 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
           ...(rejectedActivityId && { rejectedActivityId }),
           ...(commentMessageId && { commentMessageId, comment: trimmedComment }),
           updatedAt: timestamp,
+          ...(status === TicketStageRequestStatus.APPROVED
+            ? dependencyOverrideArgs(ticket.id, targetStage.name)
+            : {}),
         }),
       );
 

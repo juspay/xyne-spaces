@@ -8,6 +8,8 @@ import { htmlToFormattedText } from '../../../utils/clipboardUtils';
 import { useUser } from '../../../hooks/useUsers';
 import { useUserGroupById } from '../../../hooks/useUserGroup';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { DependencyHoverCardContent } from '../Dependencies/DependencyHoverCardContent';
+import { useSharedDependencyView } from '../Dependencies/DependencyStateContext';
 
 const shortDate = (value: number | string | Date): string | null => {
   const date = new Date(value);
@@ -72,6 +74,12 @@ export const TicketHoverCard = ({ ticket }: { ticket: Ticket }): ReactElement =>
     : null;
   const dueShort = ticket.eta ? shortDate(ticket.eta) : null;
 
+  const dependency = useSharedDependencyView(ticket.id);
+  const hasDependencies =
+    !!dependency.view &&
+    !!dependency.snapshot &&
+    dependency.view.blockedBy.length + dependency.view.blocking.length > 0;
+
   // Descriptions can carry HTML — clamp the plain text, not the markup.
   const descriptionText = useMemo(
     () => htmlToFormattedText(ticket.description || '').trim(),
@@ -125,6 +133,13 @@ export const TicketHoverCard = ({ ticket }: { ticket: Ticket }): ReactElement =>
           </span>
         )}
       </div>
+
+      {hasDependencies && dependency.view && dependency.snapshot && (
+        <>
+          <div className='h-px bg-border' />
+          <DependencyHoverCardContent view={dependency.view} snapshot={dependency.snapshot} />
+        </>
+      )}
     </div>
   );
 };

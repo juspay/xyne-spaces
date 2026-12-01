@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
 import { toast } from 'sonner';
 import type { Ticket, TicketStatusV2 } from '@xyne/shared';
@@ -15,6 +15,11 @@ import { logger, Event as LoggerEvent } from '../utils/logger';
 import { useCurrentUserRoleIds } from './useRoles';
 import { v4 as uuidv4 } from 'uuid';
 import { findMatchingTransition } from '../utils/stageTransitionUtils';
+import { useDependencyDragStore } from '../components/Tickets/Dependencies/dependencyDragStore';
+import {
+  confirmDependencyMove,
+  dependencyOverrideArgs,
+} from '../components/Tickets/Dependencies/dependencyGateStore';
 
 export interface StageTransitionInfo {
   id: string;
@@ -84,6 +89,13 @@ export const useDragAndDrop = ({
   } | null>(null);
   const { user: currentUser } = useAuth();
   const currentUserRoleIds = useCurrentUserRoleIds();
+
+  // Columns read this to show which ones the dragged ticket is locked out of.
+  const setDraggingId = useDependencyDragStore(state => state.setDraggingId);
+  useEffect(() => {
+    setDraggingId(activeTicket?.id ?? null);
+    return () => setDraggingId(null);
+  }, [activeTicket, setDraggingId]);
 
   // Always-current ref so the async .server.then() handler sees up-to-date transitions.
   const transitionsRef = useRef(transitions ?? []);
@@ -189,6 +201,23 @@ export const useDragAndDrop = ({
             return;
           }
           const currentStage = stages.find(s => s.name === activeTicket.stageName);
+
+          // Dependencies: ask before moving into a stage an unfinished dependency gates, and
+          // remember the reason so the mutations below (and any stage form) can send it. Skipped
+          // when the board's own transition rules already refuse the move, so the user hears
+          // about that instead of a question that cannot matter.
+          const refusedByTransitionRules =
+            isNonLinearBoard &&
+            !!transitions?.length &&
+            !!currentStage &&
+            !!targetStage &&
+            !findMatchingTransition(transitions, currentStage.id, targetStage.id);
+          if (
+            !refusedByTransitionRules &&
+            !(await confirmDependencyMove({ ticketId: activeTicket.id, stageName: newStageName }))
+          ) {
+            return;
+          }
 
           if (currentStage && targetStage) {
             if (transitions) {
@@ -363,6 +392,14 @@ export const useDragAndDrop = ({
                       });
                       return;
                     } else if (!existingRequest) {
+                      if (
+                        !(await confirmDependencyMove({
+                          ticketId: activeTicket.id,
+                          stageName: targetStage.name,
+                        }))
+                      ) {
+                        return;
+                      }
                       void zero.mutate(
                         mutators.ticketStageRequest.upsert({
                           id: existingForStageId ?? uuidv4(),
@@ -373,6 +410,7 @@ export const useDragAndDrop = ({
                           reviewedBy: currentUser?.id || '',
                           updatedAt: Date.now(),
                           approvedActivityId: uuidv4(),
+                          ...dependencyOverrideArgs(activeTicket.id, targetStage.name),
                         }),
                       );
                       toast.success('Request approved');
@@ -455,6 +493,7 @@ export const useDragAndDrop = ({
                 ticketId: activeTicket.id,
                 toStageName: newStageName,
                 now: Date.now(),
+                ...dependencyOverrideArgs(activeTicket.id, newStageName),
               }),
             );
             // MutatorResult is { client: Promise, server: Promise }, not a Promise itself.
@@ -601,6 +640,7 @@ export const useDragAndDrop = ({
                   ...(newStatus && { statusV2: newStatus }),
                   ...(kanbanPosition !== undefined && { kanbanPosition }),
                   updatedAt: Date.now(),
+                  ...dependencyOverrideArgs(activeTicket.id, newStageName),
                 }),
               );
             }
@@ -614,6 +654,7 @@ export const useDragAndDrop = ({
                   ...(newStatus && { statusV2: newStatus }),
                   ...(kanbanPosition !== undefined && { kanbanPosition }),
                   updatedAt: Date.now(),
+                  ...dependencyOverrideArgs(activeTicket.id, newStageName),
                 }),
               )
               .server.then(result => {
@@ -753,31 +794,40 @@ export const useDragAndDrop = ({
     const { ticket, targetStage, requestId } = rejectedApprovalConfirm;
     const timestamp = Date.now();
 
-    void zero.mutate(
-      mutators.ticketStageRequest.upsert({
-        id: requestId,
-        ticketId: ticket.id,
-        stageId: targetStage.id,
-        status: TicketStageRequestStatus.APPROVED,
-        updatedBy: currentUser?.id || '',
-        reviewedBy: currentUser?.id || '',
-        updatedAt: timestamp,
-        approvedActivityId: uuidv4(),
-      }),
-    );
+    void confirmDependencyMove({ ticketId: ticket.id, stageName: targetStage.name }).then(
+      proceed => {
+        if (!proceed) return;
+        void zero.mutate(
+          mutators.ticketStageRequest.upsert({
+            id: requestId,
+            ticketId: ticket.id,
+            stageId: targetStage.id,
+            status: TicketStageRequestStatus.APPROVED,
+            updatedBy: currentUser?.id || '',
+            reviewedBy: currentUser?.id || '',
+            updatedAt: timestamp,
+            approvedActivityId: uuidv4(),
+            ...dependencyOverrideArgs(ticket.id, targetStage.name),
+          }),
+        );
 
-    // Also update ticket stage
-    void zero.mutate(
-      mutators.ticket.update({
-        id: ticket.id,
-        stageName: targetStage.name,
-        ...(targetStage.defaultTicketStatusV2 && { statusV2: targetStage.defaultTicketStatusV2 }),
-        updatedAt: timestamp,
-      }),
-    );
+        // Also update ticket stage
+        void zero.mutate(
+          mutators.ticket.update({
+            id: ticket.id,
+            stageName: targetStage.name,
+            ...(targetStage.defaultTicketStatusV2 && {
+              statusV2: targetStage.defaultTicketStatusV2,
+            }),
+            updatedAt: timestamp,
+            ...dependencyOverrideArgs(ticket.id, targetStage.name),
+          }),
+        );
 
-    toast.success('Request approved');
-    setRejectedApprovalConfirm(null);
+        toast.success('Request approved');
+        setRejectedApprovalConfirm(null);
+      },
+    );
   }, [rejectedApprovalConfirm, zero, currentUser]);
 
   // Cancel rejected approval confirmation

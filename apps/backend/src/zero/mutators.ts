@@ -1,8 +1,12 @@
+import { assertDependencyGate, type DependencyGateRequest } from '@/bypassAcl/transactions/dependencyGate';
+import { DependencyGateError } from '@/services/dependencies/types';
 import { ReadonlyJSONValue, Transaction, defineMutator, defineMutators, ApplicationError } from '@rocicorp/zero';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
 import {
+  boardDependencyPolicySchema,
+  dependencyOverrideSchema,
   assertGenericTicketReference,
   ChannelRole,
   AgentProactivityMode,
@@ -973,6 +977,28 @@ async function assignFullRoles(
     }
 
     logger.info(`[AUTO-ASSIGN] Full role assignment complete for ticket ${ticketId}`);
+  }
+}
+
+/**
+ * Runs the dependency gate for a stage move inside a Zero mutator. A refused move is surfaced as an
+ * ApplicationError whose details carry the gate code, so the client can open the gate dialog.
+ * An override is only persisted after the mutation commits, via the post-commit queue.
+ */
+async function enforceDependencyGate(
+  request: DependencyGateRequest,
+  awaitedPostCommitTasks: Array<() => Promise<void>>,
+): Promise<void> {
+  try {
+    const clearance = await assertDependencyGate(request);
+    if (clearance.overridden.length > 0) {
+      awaitedPostCommitTasks.push(() => clearance.commit());
+    }
+  } catch (error) {
+    if (error instanceof DependencyGateError) {
+      throw new ApplicationError(error.message, { details: error.details });
+    }
+    throw error;
   }
 }
 
@@ -6385,6 +6411,8 @@ export function createMutators(
           isArchived: z.boolean().optional(),
           kanbanPosition: z.string().nullable().optional(),
           updatedAt: z.number(),
+          // Reason for passing through an unsatisfied dependency gate (see dependencyGate).
+          dependencyOverride: dependencyOverrideSchema.optional(),
           // Optional optimistic-concurrency guard + audit reason for a manual `eta` edit.
         }),
         async ({ tx, args: params }) => {
@@ -6565,6 +6593,26 @@ export function createMutators(
             if (!permission.allowed) {
               throw new Error(permission.reason ?? 'Not authorized to modify this ticket');
             }
+          }
+
+          // Dependency gate: a stage move, or a status-only move to COMPLETED/CANCELLED, into a stage
+          // locked by an unsatisfied dependency is refused or needs a reason. A board transfer resets
+          // the ticket to the new board's first stage and is not gated.
+          if (
+            !isBoardChanging &&
+            (isStageChanging || (params.stageName === undefined && isEnteringTerminal))
+          ) {
+            await enforceDependencyGate(
+              {
+                ticketId: params.id,
+                workspaceId: authData.workspaceId,
+                stageName: params.stageName,
+                statusV2: params.statusV2,
+                userId: authData.sub,
+                override: params.dependencyOverride,
+              },
+              awaitedPostCommitTasks,
+            );
           }
 
           const updateData: any = { updatedAt: params.updatedAt, updatedBy: authData.sub };
@@ -8938,6 +8986,39 @@ export function createMutators(
           });
           awaitedPostCommitTasks.push(async () => {
             await onFlowPlanUpdated({ boardId, actorUserId: authData.sub });
+          });
+        },
+      ),
+      updateDependencyPolicy: defineMutator(
+        z.object({
+          boardId: z.string(),
+          policy: boardDependencyPolicySchema,
+          timestamp: z.number(),
+        }),
+        async ({ tx, args: { boardId, policy, timestamp } }) => {
+          const board = await tx.run(zql.boards.where('id', boardId).one());
+          if (!board) {
+            throw new Error('Board not found');
+          }
+          // Only stages of this board can be hard gates; a stale or foreign id would silently
+          // never match, which is worse than refusing it.
+          const boardStages = await tx.run(zql.stages.where('boardId', boardId));
+          const known = new Set(boardStages.map(stage => stage.id));
+          const unknown = policy.hardGateStageIds.filter(id => !known.has(id));
+          if (unknown.length > 0) {
+            throw new Error('Hard-gate stages must belong to this board');
+          }
+          // Merge into the freshly read metadata so a stale client snapshot cannot overwrite
+          // sibling keys such as the ETA configuration.
+          const metadata =
+            board.metadata && typeof board.metadata === 'object' && !Array.isArray(board.metadata)
+              ? (board.metadata as Record<string, unknown>)
+              : {};
+          await tx.mutate.boards.update({
+            id: boardId,
+            metadata: { ...metadata, dependencyPolicy: policy } as ReadonlyJSONValue,
+            updatedBy: authData.sub,
+            updatedAt: timestamp,
           });
         },
       ),
@@ -14538,6 +14619,7 @@ export function createMutators(
           rejectedActivityId: z.string().optional(),
           comment: z.string().optional(),
           commentMessageId: z.string().optional(),
+          dependencyOverride: dependencyOverrideSchema.optional(),
         }),
         async ({
           tx,
@@ -14555,6 +14637,7 @@ export function createMutators(
             rejectedActivityId,
             comment,
             commentMessageId,
+            dependencyOverride,
           },
         }) => {
           let existingApproval = await tx.run(zql.ticket_stage_requests.where('id', id).one());
@@ -14748,6 +14831,17 @@ export function createMutators(
             approvedActivityId
           ) {
             // Move the ticket to the approved stage.
+            // The gate applies when the approved move executes, not when it is requested.
+            await enforceDependencyGate(
+              {
+                ticketId: ticket.id,
+                workspaceId: authData.workspaceId,
+                stageName: stage.name,
+                userId: authData.sub,
+                override: dependencyOverride,
+              },
+              awaitedPostCommitTasks,
+            );
             // For NON_LINEAR boards also manage visit ETAs; for DEFAULT/RELEASE boards a simple update suffices.
             const board = await tx.run(zql.boards.where('id', ticket.boardId).one());
             if (board?.boardType === BoardType.NON_LINEAR) {
@@ -18851,8 +18945,9 @@ export function createMutators(
           now: z.number(),
           // JSON-encoded Record<string, unknown> — encoding avoids ReadonlyJSONValue incompatibility
           formValuesJson: z.string().optional(),
+          dependencyOverride: dependencyOverrideSchema.optional(),
         }),
-        async ({ tx, args: { ticketId, toStageName, now, formValuesJson } }) => {
+        async ({ tx, args: { ticketId, toStageName, now, formValuesJson, dependencyOverride } }) => {
           const formValues: Record<string, unknown> | undefined = formValuesJson
             ? (JSON.parse(formValuesJson) as Record<string, unknown>)
             : undefined;
@@ -19056,6 +19151,17 @@ export function createMutators(
               details: { formId: effectiveFormId },
             });
           }
+
+          await enforceDependencyGate(
+            {
+              ticketId,
+              workspaceId: authData.workspaceId,
+              stageName: toStageName,
+              userId: authData.sub,
+              override: dependencyOverride,
+            },
+            awaitedPostCommitTasks,
+          );
 
           // `now` is supplied by the caller (see args schema) so client + server runs agree.
 

@@ -1,3 +1,4 @@
+import { repointBlocksOnMerge } from './dependencyMerge';
 import { transaction } from '../base';
 import { MessageAttachment } from '@prisma/client';
 import { Ticket } from '@prisma/client';
@@ -771,6 +772,14 @@ export function mergeTicketTx(ticketId: string, targetTicketId: any, userId: str
   return transaction(['Ticket', 'TicketActivity', 'TicketReferenceMapping'], 'mergeTicket: merge mapping, source archive and both timeline entries must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     const created = await tx.ticketReferenceMapping.create({
       data: { sourceTicketId: ticketId, targetTicketId, relationType: TicketReferenceRelation.MERGED_INTO, createdBy: userId, workspaceId: source.workspaceId },
+    });
+    // Dependencies follow the merge target, before the source is archived.
+    await repointBlocksOnMerge(tx, {
+      workspaceId: source.workspaceId,
+      mergedTicketId: ticketId,
+      targetTicketId,
+      channelId: target.channelId ?? null,
+      userId,
     });
     await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: true, updatedBy: userId } });
 

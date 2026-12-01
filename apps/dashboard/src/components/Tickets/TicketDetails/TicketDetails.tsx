@@ -71,6 +71,19 @@ import {
   readFormEntityValue,
 } from '@xyne/shared';
 import { useNavigate, Link, useLocation, useNavigationType } from 'react-router-dom';
+import { DependenciesSection } from '../Dependencies/DependenciesSection';
+import {
+  confirmDependencyMove,
+  dependencyOverrideArgs,
+  dependencyOverrideForUpdate,
+} from '../Dependencies/dependencyGateStore';
+import { DependencyHeaderChips } from '../Dependencies/DependencyHeaderChips';
+import { CancelChildrenDialog } from '../Dependencies/CancelChildrenDialog';
+import {
+  cancelOpenSubTickets,
+  dependencyErrorMessage,
+} from '../../../services/clients/dependenciesApi';
+import { useTicketDependencyState } from '../../../hooks/useDependencyState';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useCurrentUserRoleIds } from '../../../hooks/useRoles';
 import { useRouteContext } from '../../../hooks/useRouteContext';
@@ -834,6 +847,17 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     }
     const isApprove = nonFormReviewDialog.kind === 'APPROVE';
     const commentMessageId = trimmedComment ? uuidv4() : undefined;
+    const approvedStageName = stagesWithFormInfo?.find(
+      stage => stage.id === nonFormReviewDialog.stageId,
+    )?.name;
+    // The approved move runs through the dependency gate now, so the approver is the one asked.
+    if (
+      isApprove &&
+      approvedStageName &&
+      !(await confirmDependencyMove({ ticketId: ticket.id, stageName: approvedStageName }))
+    ) {
+      return;
+    }
     try {
       const result = await zero.mutate(
         mutators.ticketStageRequest.upsert({
@@ -846,6 +870,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           updatedAt: Date.now(),
           ...(isApprove ? { approvedActivityId: uuidv4() } : { rejectedActivityId: uuidv4() }),
           ...(commentMessageId && { commentMessageId, comment: trimmedComment }),
+          ...(isApprove ? dependencyOverrideArgs(ticket.id, approvedStageName) : {}),
         }),
       ).server;
       if (result.type === 'error') {
@@ -2068,6 +2093,62 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     referencesOut,
   });
 
+  // Dependencies live in their own group. A pair that is both linked and a dependency shows once,
+  // under Dependencies with an "Also linked" hint, so the Linked list skips it.
+  const [dependencyPickerOpen, setDependencyPickerOpen] = useState(false);
+  const [cancelChildrenPrompt, setCancelChildrenPrompt] = useState<{
+    stageName: string;
+    count: number;
+  } | null>(null);
+  const [isCancellingChildren, setIsCancellingChildren] = useState(false);
+  const {
+    enabled: dependenciesEnabled,
+    snapshot: dependencySnapshot,
+    view: dependencyView,
+  } = useTicketDependencyState(
+    ticket
+      ? {
+          id: ticket.id,
+          stageName: ticket.stageName,
+          statusV2: ticket.statusV2,
+          eta: ticket.eta,
+          updatedAt: ticket.updatedAt,
+        }
+      : null,
+  );
+  const dependencyPartnerIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const edge of [
+      ...(dependencyView?.blockedBy ?? []),
+      ...(dependencyView?.blocking ?? []),
+    ]) {
+      if (edge.kind !== 'BLOCKS') continue;
+      ids.add(edge.blockerTicketId === ticket?.id ? edge.dependentTicketId : edge.blockerTicketId);
+    }
+    return ids;
+  }, [dependencyView, ticket?.id]);
+  const linkedReferenceIdByTicketId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const reference of referencesOut) {
+      if (reference.relationType === TicketReferenceRelation.LINKED) {
+        map.set(reference.targetTicketId, reference.id);
+      }
+    }
+    for (const reference of referencesIn) {
+      if (reference.relationType === TicketReferenceRelation.LINKED) {
+        map.set(reference.sourceTicketId, reference.id);
+      }
+    }
+    return map;
+  }, [referencesOut, referencesIn]);
+  const ownStageOptions = useMemo(
+    () =>
+      [...(stages ?? [])]
+        .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
+        .map(stage => ({ id: stage.id, name: stage.name })),
+    [stages],
+  );
+
   // Check if search query matches exactly with any filtered tag
   const exactMatch = useMemo(() => {
     return filteredTags.some(tag => tag.toLowerCase() === tagSearchQuery.toLowerCase());
@@ -2213,7 +2294,23 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
       const before = ticketRef.current;
       const stagesBefore = outcomeStagesRef.current;
       try {
-        const result = await zero.mutate(mutators.ticket.update(update)).server;
+        // A status-only completion or cancellation names no stage, so ask here; a stage move was
+        // already asked about by handleStageChange and this returns at once for it.
+        const isStatusOnlyTerminal =
+          update.stageName === undefined &&
+          (update.statusV2 === 'COMPLETED' || update.statusV2 === 'CANCELLED');
+        if (
+          isStatusOnlyTerminal &&
+          !(await confirmDependencyMove({
+            ticketId: update.id,
+            statusV2: update.statusV2 as 'COMPLETED' | 'CANCELLED',
+          }))
+        ) {
+          return false;
+        }
+        const result = await zero.mutate(
+          mutators.ticket.update({ ...update, ...dependencyOverrideForUpdate(update) }),
+        ).server;
         if (result.type === 'error') {
           toast.error(result.error.message || errorFallback);
           return false;
@@ -2631,7 +2728,86 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     );
   };
 
+  // True when moving to this stage only files an approval request for the current user. The
+  // dependency gate is checked when an approver approves, so asking the requester would collect a
+  // reason nobody reads.
+  const movesByApprovalRequest = (stageName: string): boolean => {
+    if (!ticket) return false;
+    const target = stagesWithFormInfo?.find(stage => stage.name === stageName);
+    if (!target) return false;
+    const current = stagesWithFormInfo?.find(stage => stage.name === ticket.stageName);
+    const approvers = isNonLinearBoard
+      ? stageTransitions
+          .filter(
+            t => t.fromStageId === current?.id && t.toStageId === target.id && t.requiresApproval,
+          )
+          .flatMap(t => t.transitionApprovers ?? [])
+      : (target.approvers ?? []);
+    if (approvers.length === 0) return false;
+    const iApprove = approvers.some(approver => {
+      const type = (approver.approverType ?? ApproverType.USER) as string;
+      if (type === String(ApproverType.ROLE)) {
+        return !!approver.roleId && currentUserRoleIds.includes(approver.roleId);
+      }
+      return approver.userId === currentUser?.id;
+    });
+    return !iApprove;
+  };
+
+  // Asks about unfinished dependencies first, then runs the existing stage-change logic unchanged.
   const handleStageChange = (stageName: string): void => {
+    if (!ticket) return;
+    if (stageName === ticket.stageName || movesByApprovalRequest(stageName)) {
+      performStageChange(stageName);
+      return;
+    }
+    // Cancelling a ticket with open sub-tickets: offer to cancel them too, before anything else.
+    // Their cancellation also clears this ticket's own gate, so it comes first.
+    const openChildren = subTickets.filter(subTicket => {
+      const status = subTicket.mappedTicket?.statusV2;
+      return (
+        !!subTicket.mappedTicket &&
+        status !== TicketStatusV2.COMPLETED &&
+        status !== TicketStatusV2.CANCELLED
+      );
+    }).length;
+    const targetStatus = stages?.find(stage => stage.name === stageName)?.defaultTicketStatusV2;
+    if (dependenciesEnabled && targetStatus === TicketStatusV2.CANCELLED && openChildren > 0) {
+      setCancelChildrenPrompt({ stageName, count: openChildren });
+      return;
+    }
+    moveThroughGate(stageName);
+  };
+
+  const moveThroughGate = (stageName: string): void => {
+    if (!ticket) return;
+    void confirmDependencyMove({ ticketId: ticket.id, stageName }).then(proceed => {
+      if (proceed) performStageChange(stageName);
+    });
+  };
+
+  const cancelChildrenThenMove = async (): Promise<void> => {
+    if (!ticket || !cancelChildrenPrompt) return;
+    setIsCancellingChildren(true);
+    try {
+      const result = await cancelOpenSubTickets(ticket.id);
+      const left = result.skipped.length + result.restrictedCount;
+      if (left > 0) {
+        toast.warning(
+          `Cancelled ${result.cancelled}; ${left} could not be cancelled and ${left === 1 ? 'is' : 'are'} still open.`,
+        );
+      }
+    } catch (error) {
+      toast.error(dependencyErrorMessage(error, 'Could not cancel the sub-tickets'));
+    } finally {
+      setIsCancellingChildren(false);
+    }
+    const { stageName } = cancelChildrenPrompt;
+    setCancelChildrenPrompt(null);
+    moveThroughGate(stageName);
+  };
+
+  const performStageChange = (stageName: string): void => {
     if (!ticket) return;
     // Re-selecting the current stage has no edge to itself — skip the edge gate below.
     // Scoped to NON_LINEAR so the linear flow is untouched.
@@ -2735,6 +2911,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           ticketId: ticket.id,
           toStageName: stageName,
           now: Date.now(),
+          ...dependencyOverrideArgs(ticket.id, stageName),
         }),
       );
       void (
@@ -2842,6 +3019,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             ticketId: ticket.id,
             toStageName: stageName,
             now: Date.now(),
+            ...dependencyOverrideArgs(ticket.id, stageName),
           }),
         );
       }
@@ -3995,6 +4173,16 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 {...(hideRelationships ? {} : { onClick: handleShowDuplicates })}
               />
             )}
+            {expandedView && (
+              <DependencyHeaderChips
+                ticketId={ticket.id}
+                boardId={ticket.boardId}
+                view={dependencyView}
+                snapshot={dependencySnapshot}
+                onOpenTicket={navigateToTicket}
+                compact
+              />
+            )}
             {metaPinned && (
               <button
                 type='button'
@@ -4288,6 +4476,13 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   {...(hideRelationships ? {} : { onClick: handleShowDuplicates })}
                 />
               )}
+              <DependencyHeaderChips
+                ticketId={ticket.id}
+                boardId={ticket.boardId}
+                view={dependencyView}
+                snapshot={dependencySnapshot}
+                onOpenTicket={navigateToTicket}
+              />
             </>
           )}
 
@@ -5618,7 +5813,8 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     {subTickets.length +
                       (parentTickets?.length ?? 0) +
                       referencesOut.length +
-                      referencesIn.length}
+                      referencesIn.length +
+                      dependencyPartnerIds.size}
                   </span>
                 </button>
                 <div className='h-px flex-1 bg-border/60' />
@@ -5627,6 +5823,44 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
             {(relationshipsOnly || relationshipsOpen) && (
               <div className='flex flex-col gap-1.5 pt-2'>
+                <DependenciesSection
+                  ticket={{
+                    id: ticket.id,
+                    boardId: ticket.boardId,
+                    stageName: ticket.stageName,
+                    statusV2: ticket.statusV2,
+                    eta: ticket.eta,
+                    updatedAt: ticket.updatedAt,
+                  }}
+                  ownStages={ownStageOptions}
+                  linkedReferenceIdByTicketId={linkedReferenceIdByTicketId}
+                  onUnlinkReference={handleRemoveReference}
+                  onOpenTicket={navigateToTicket}
+                  renderTicketPicker={(onSelect, placeholder) => (
+                    <EntitySelector
+                      options={referenceTicketOptions}
+                      selectedValue={null}
+                      onSelect={value => {
+                        if (value) onSelect(value);
+                      }}
+                      placeholder={placeholder}
+                      searchPlaceholder='Search by ID or name'
+                      isOpen={dependencyPickerOpen}
+                      onOpenChange={open => {
+                        setDependencyPickerOpen(open);
+                        handleAddTicketMenuOpenChange(open);
+                      }}
+                      onSearchChange={handleAddTicketMenuSearchChange}
+                      onScrollEnd={handleAddTicketMenuScrollEnd}
+                      hasMore={projectTicketHasMore}
+                      isLoading={
+                        isLoadingProjectTickets && (!projectTickets || projectTickets.length === 0)
+                      }
+                      disableClientFiltering={true}
+                      width='100%'
+                    />
+                  )}
+                />
                 {parentTickets && parentTickets.length > 0 && (
                   <>
                     <div className='flex items-center gap-2 py-0.5'>
@@ -5684,32 +5918,48 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 </div>
 
                 <div className='flex flex-col gap-1.5'>
-                  {referencesOut.map(reference =>
-                    renderRelatedTicketRow(
-                      reference,
-                      reference.targetTicket,
-                      formatReferenceLabel(reference.relationType),
-                      reference.relationType !== TicketReferenceRelation.MERGED_INTO,
-                    ),
-                  )}
-                  {referencesIn.map(reference => {
-                    const unmergeSourceTicketId = reference.sourceTicket?.id;
-                    return renderRelatedTicketRow(
-                      reference,
-                      reference.sourceTicket,
-                      formatIncomingReferenceLabel(reference.relationType),
-                      false,
-                      reference.relationType === TicketReferenceRelation.MERGED_INTO &&
-                        unmergeSourceTicketId
-                        ? () => {
-                            void handleUnmerge(
-                              unmergeSourceTicketId,
-                              reference.sourceTicket?.xyneId,
-                            );
-                          }
-                        : undefined,
-                    );
-                  })}
+                  {referencesOut
+                    .filter(
+                      reference =>
+                        !(
+                          reference.relationType === TicketReferenceRelation.LINKED &&
+                          dependencyPartnerIds.has(reference.targetTicketId)
+                        ),
+                    )
+                    .map(reference =>
+                      renderRelatedTicketRow(
+                        reference,
+                        reference.targetTicket,
+                        formatReferenceLabel(reference.relationType),
+                        reference.relationType !== TicketReferenceRelation.MERGED_INTO,
+                      ),
+                    )}
+                  {referencesIn
+                    .filter(
+                      reference =>
+                        !(
+                          reference.relationType === TicketReferenceRelation.LINKED &&
+                          dependencyPartnerIds.has(reference.sourceTicketId)
+                        ),
+                    )
+                    .map(reference => {
+                      const unmergeSourceTicketId = reference.sourceTicket?.id;
+                      return renderRelatedTicketRow(
+                        reference,
+                        reference.sourceTicket,
+                        formatIncomingReferenceLabel(reference.relationType),
+                        false,
+                        reference.relationType === TicketReferenceRelation.MERGED_INTO &&
+                          unmergeSourceTicketId
+                          ? () => {
+                              void handleUnmerge(
+                                unmergeSourceTicketId,
+                                reference.sourceTicket?.xyneId,
+                              );
+                            }
+                          : undefined,
+                      );
+                    })}
 
                   <div
                     className={cn(
@@ -5891,6 +6141,17 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         </Dialog>
       )}
       {/* Backward movement confirmation dialog */}
+      <CancelChildrenDialog
+        openCount={cancelChildrenPrompt?.count ?? null}
+        busy={isCancellingChildren}
+        onCancelChildren={() => void cancelChildrenThenMove()}
+        onKeepOpen={() => {
+          const stageName = cancelChildrenPrompt?.stageName;
+          setCancelChildrenPrompt(null);
+          if (stageName) moveThroughGate(stageName);
+        }}
+        onBack={() => setCancelChildrenPrompt(null)}
+      />
       {backwardStageChange && (
         <Dialog
           open={showBackwardConfirmDialog}

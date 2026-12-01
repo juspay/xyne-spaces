@@ -11,6 +11,11 @@ import { websocketService } from '@/services/websocketService';
 import { maybeCreateEntryApprovalRequest } from '@/services/stageTransition/stageEntryApproval';
 import { getFormFieldUserActors } from '@/utils/ticketActorUtils';
 import {
+  onTicketArchived,
+  onTicketEtaChanged,
+  onTicketStageEntered,
+} from '@/services/dependencies/effects';
+import {
   dispatchEtaNotifications,
   drainEtaActivityOutbox,
   drainedOutboxTimestamp,
@@ -197,6 +202,22 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     // so awaiting would only delay the side-effect worker.
     if (stageNameChanged && args.stageName) {
       void maybeCreateEntryApprovalRequest(ticketId, actorId, args.stageName);
+    }
+
+    // Dependencies: a blocker that entered a stage may satisfy edges; a changed stage or due date
+    // may flip a dependent's At-risk state; an archived blocker sends its dependents to review.
+    // Each is idempotent and swallows its own errors, so none can fail this side-effect job.
+    if (stageNameChanged) {
+      void onTicketStageEntered(
+        ticketId,
+        actorId,
+        { stageName: prev.stageName, eta: prev.eta },
+      );
+    } else if (etaChanged) {
+      void onTicketEtaChanged(ticketId, actorId, prev.eta ?? null);
+    }
+    if (args.isArchived === true) {
+      void onTicketArchived(ticketId, actorId);
     }
 
     // Fetch ticket details for notifications and activities

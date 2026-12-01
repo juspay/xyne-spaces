@@ -1,4 +1,7 @@
 import React, { ReactNode, useEffect, useRef, useState } from 'react';
+import { DependencyTraceLegend } from '../components/Tickets/Dependencies/DependencyTraceLegend';
+import { DependencyTraceOverlay } from '../components/Tickets/Dependencies/DependencyTraceOverlay';
+import { DependencyGateHost } from '../components/Tickets/Dependencies/DependencyGateHost';
 import { useConnectionState } from '@rocicorp/zero/react';
 import { useZero } from '../hooks/useZero';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
@@ -516,6 +519,9 @@ const InitialStateLoader: React.FC<InitialStateLoaderProps> = ({
             >
               {areAllQueriesCompleted && <DeferredLoader />}
               {children}
+              <DependencyGateHost />
+              <DependencyTraceOverlay />
+              <DependencyTraceLegend />
             </ChannelServiceProvider>
           </AffinityServiceProvider>
         </HttpClientProvider>

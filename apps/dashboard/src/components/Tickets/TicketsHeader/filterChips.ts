@@ -4,6 +4,7 @@ import {
   Circle,
   ClockDefault,
   Hashtag,
+  LinkChainSlant,
   LayerTwo,
   Tag,
   UserDefault,
@@ -18,6 +19,10 @@ import {
 } from '../../../utils/board/resolveDisplayFormFields';
 import { getIconForFieldType } from '../TicketFilters/fieldTypeIcons';
 import type { TicketFilters } from '../TicketFilters/types';
+import {
+  dependencyFilterLabel,
+  type DependencyFilterControl,
+} from '../Dependencies/dependencyFilterOptions';
 import type { FilterChipNames, FilterPickerContext } from './TicketsHeader.types';
 
 type IconComponent = typeof BarchartDefault;
@@ -52,6 +57,13 @@ const STATIC_FIELDS: FilterFieldDef[] = [
   { id: 'merchantIds', label: 'Merchant ID', icon: Hashtag, noun: 'merchant IDs' },
   { id: 'sourceChannels', label: 'Source channels', icon: Hashtag, noun: 'channels' },
 ];
+
+const DEPENDENCY_FIELD: FilterFieldDef = {
+  id: 'dependencies',
+  label: 'Dependencies',
+  icon: LinkChainSlant,
+  noun: 'states',
+};
 
 const FLAG_FIELDS = {
   overdue: {
@@ -157,6 +169,7 @@ export const getFilterFields = (
     hideAssigneeFilter: boolean;
     showFlagFilters: boolean;
     dynamicFields: ResolvedDisplayFormField[];
+    showDependencies?: boolean;
   },
 ): FilterFieldDef[] => {
   const hasBoardScope = (filters.boards?.length ?? 0) > 0;
@@ -183,6 +196,11 @@ export const getFilterFields = (
   const flags: FilterFieldDef[] = options.showFlagFilters
     ? [FLAG_FIELDS.assigned, FLAG_FIELDS.created, FLAG_FIELDS.overdue]
     : [FLAG_FIELDS.overdue];
+  // Near the top: the menu scrolls, and a field past the fold looks like it is missing.
+  if (options.showDependencies) {
+    const afterPriority = fields.findIndex(field => field.id === 'priority') + 1;
+    fields.splice(afterPriority, 0, DEPENDENCY_FIELD);
+  }
   return [...fields, ...dynamic, ...flags];
 };
 
@@ -191,6 +209,7 @@ export const buildFilterChips = (
   filters: TicketFilters,
   names: FilterChipNames,
   showOverdueOnly: boolean,
+  dependency?: DependencyFilterControl | null,
 ): FilterChipDef[] => {
   const chips: FilterChipDef[] = [];
   const userLabel = (id: string): string =>
@@ -309,6 +328,18 @@ export const buildFilterChips = (
             values.map(id => `#${names.channelNamesById.get(id) ?? 'unknown'}`),
             field.noun,
           ),
+        });
+        return;
+      }
+      case 'dependencies': {
+        if (!dependency?.value) return;
+        const count =
+          dependency.matchCount === null
+            ? ''
+            : ` · ${dependency.matchCount}${dependency.truncated ? '+' : ''}`;
+        push(field, {
+          operator: 'is',
+          value: `${dependencyFilterLabel(dependency.value)}${count}`,
         });
         return;
       }

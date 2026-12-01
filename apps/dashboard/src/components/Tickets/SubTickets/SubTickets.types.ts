@@ -50,5 +50,7 @@ export type SubTicketsTreeProps = SubTicketsTreeBaseProps &
 
 export interface SubTicketCardProps {
   ticket: Ticket;
+  /** The parent's board: a sub-ticket on any other board is tagged with its own board's name. */
+  parentBoardId?: string | undefined;
   onOpen: (event: MouseEvent | KeyboardEvent) => void;
 }

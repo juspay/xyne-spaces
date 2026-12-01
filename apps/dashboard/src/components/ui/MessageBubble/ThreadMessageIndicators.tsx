@@ -1,7 +1,8 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChannelScopeType, type ConversationAnchorType } from '@xyne/shared';
-import { useChannel } from '../../../hooks/useChannels';
+import { Lock } from 'lucide-react';
+import { ChannelScopeType, ChannelVisibility, type ConversationAnchorType } from '@xyne/shared';
+import { useChannel, useChannelParticipation } from '../../../hooks/useChannels';
 import { Button } from '../Button/Button';
 
 const ANCHOR_LABELS: Record<ConversationAnchorType, string> = {
@@ -31,7 +32,28 @@ export const ThreadInfoIndicator: React.FC<ThreadInfoIndicatorProps> = ({
   const navigate = useNavigate();
   const targetChannelId = threadInfo.channelId ?? channelId;
   const channel = useChannel(targetChannelId);
-  const canOpen = !threadInfo.channelId || !!channel;
+  const participation = useChannelParticipation(targetChannelId);
+  // A workspace admin can see a private channel's record without being in it, and opening its
+  // thread would never load. Say so up front instead: no title (it belongs to the members), no
+  // click. Only sub-ticket links are judged this way; other thread links behave as before.
+  const isPrivateNonMember =
+    threadInfo.anchorType === 'SUBTICKET' &&
+    channel?.visibility === ChannelVisibility.PRIVATE &&
+    !participation;
+  const canOpen = (!threadInfo.channelId || !!channel) && !isPrivateNonMember;
+
+  if (isPrivateNonMember) {
+    return (
+      <div
+        className='inline-flex max-w-[60%] cursor-default items-center gap-1 text-xs text-muted-foreground'
+        title="This ticket is in a private channel you're not a member of"
+        data-testid='private-subticket-indicator'
+      >
+        <Lock className='size-3 shrink-0' aria-hidden />
+        <span className='truncate'>{ANCHOR_LABELS.SUBTICKET} a private ticket</span>
+      </div>
+    );
+  }
 
   return (
     <div

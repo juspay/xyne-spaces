@@ -23,6 +23,7 @@ type TicketFilterChipsProps = Pick<
   | 'showOverdueOnly'
   | 'onOverdueChange'
   | 'onClearFilters'
+  | 'dependencyFilter'
 >;
 
 export const TicketFilterChips = ({
@@ -35,6 +36,7 @@ export const TicketFilterChips = ({
   showOverdueOnly,
   onOverdueChange,
   onClearFilters,
+  dependencyFilter,
 }: TicketFilterChipsProps): ReactElement => {
   const [addOpen, setAddOpen] = useState(false);
   const [openChipId, setOpenChipId] = useState<string | null>(null);
@@ -50,15 +52,16 @@ export const TicketFilterChips = ({
         hideAssigneeFilter,
         showFlagFilters,
         dynamicFields,
+        showDependencies: !!dependencyFilter,
       }),
-    [filters, pickerContext, hideAssigneeFilter, showFlagFilters, dynamicFields],
+    [filters, pickerContext, hideAssigneeFilter, showFlagFilters, dynamicFields, dependencyFilter],
   );
   const chips = useMemo(
-    () => buildFilterChips(fields, filters, names, showOverdueOnly),
-    [fields, filters, names, showOverdueOnly],
+    () => buildFilterChips(fields, filters, names, showOverdueOnly, dependencyFilter),
+    [fields, filters, names, showOverdueOnly, dependencyFilter],
   );
   const inUse = useMemo(() => new Map(chips.map(chip => [chip.id, chip.value])), [chips]);
-  const hasChips = hasAnyFilterChip(filters, showOverdueOnly);
+  const hasChips = hasAnyFilterChip(filters, showOverdueOnly) || !!dependencyFilter?.value;
 
   useEffect(() => {
     if (pendingField && inUse.has(pendingField.id)) setPendingField(null);
@@ -92,6 +95,10 @@ export const TicketFilterChips = ({
     }
     if (field.id === 'overdue') {
       onOverdueChange(false);
+      return;
+    }
+    if (field.id === 'dependencies') {
+      dependencyFilter?.onChange(null);
       return;
     }
     onFiltersChange(removeFilterField(field.id, filters, field.field?.id));
@@ -129,6 +136,7 @@ export const TicketFilterChips = ({
                       filters={filters}
                       onFiltersChange={onFiltersChange}
                       ctx={pickerContext}
+                      dependencyFilter={dependencyFilter ?? null}
                       onClose={() => handleChipOpenChange(chip.id, false)}
                     />
                   ),

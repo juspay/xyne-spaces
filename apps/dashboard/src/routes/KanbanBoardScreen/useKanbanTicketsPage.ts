@@ -287,6 +287,7 @@ export const toQueryFilters = (
     stages: filters.stages,
     ticketTypes: filters.ticketTypes,
     merchantIds: filters.merchantIds,
+    ticketIds: filters.ticketIds,
     sourceChannels: filters.sourceChannels,
   };
 };

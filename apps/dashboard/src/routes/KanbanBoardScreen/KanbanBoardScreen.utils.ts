@@ -483,6 +483,10 @@ export const applyTicketFilters = (
       }
     }
 
+    if (filters.ticketIds && !filters.ticketIds.includes(ticket.id)) {
+      return false;
+    }
+
     // Merchant ID filter (exact match)
     if (filters.merchantIds && filters.merchantIds.length > 0) {
       if (!ticket.merchantId || !filters.merchantIds.includes(ticket.merchantId)) {

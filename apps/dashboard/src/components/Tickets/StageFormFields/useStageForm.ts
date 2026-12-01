@@ -1,3 +1,4 @@
+import { dependencyOverrideArgs } from '../Dependencies/dependencyGateStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { toast } from 'sonner';
@@ -729,6 +730,7 @@ export const useStageForm = ({
             toStageName: targetStage.name,
             now: timestamp,
             formValuesJson: JSON.stringify(formValuesByName),
+            ...dependencyOverrideArgs(ticket.id, targetStage.name),
           }),
         );
         await mutationResult.client;
@@ -741,6 +743,7 @@ export const useStageForm = ({
               statusV2: targetStage.defaultTicketStatusV2,
             }),
             updatedAt: timestamp,
+            ...dependencyOverrideArgs(ticket.id, targetStage.name),
           }),
         );
         await mutationResult.client;

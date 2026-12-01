@@ -2,7 +2,6 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import * as dependencies from '@/services/dependencies/dependencyService';
-import { ticketDependenciesEnabled } from '@/services/dependencies/featureFlag';
 import { createBlocksSchema, dependencySettingsSchema, subTicketGatingSchema, DependencyError } from '@/services/dependencies/types';
 import type { SubTicketLinkActor } from '@/services/subTicketLinkService';
 
@@ -11,9 +10,6 @@ function endpoint(fn: (req: Request, actor: SubTicketLinkActor) => Promise<unkno
     const userId = req.user?.id;
     const workspaceId = req.user?.workspaceId;
     if (!userId || !workspaceId) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!(await ticketDependenciesEnabled(workspaceId))) {
-      res.status(404).json({ error: 'Ticket dependencies are not enabled' }); return;
-    }
     try {
       res.json(await fn(req, { userId, workspaceId, role: '' }));
     } catch (error) {
@@ -38,5 +34,26 @@ export const dependencyController = {
   update: endpoint((req, actor) => dependencies.updateBlocks(actor, req.params.dependencyId!, dependencySettingsSchema.parse(req.body))),
   remove: endpoint((req, actor) => dependencies.deleteBlocks(actor, req.params.dependencyId!)),
   satisfy: endpoint((req, actor) => dependencies.markSatisfied(actor, req.params.dependencyId!)),
+  previewMove: endpoint((req, actor) =>
+    dependencies.previewMove(
+      actor,
+      z.object({
+        ticketId: z.string().min(1),
+        stageName: z.string().min(1).optional(),
+        statusV2: z.enum(['COMPLETED', 'CANCELLED']).optional(),
+      }).strict().parse(req.body),
+    ),
+  ),
+  filterIds: endpoint((req, actor) => {
+    const { kind, boardId } = z.object({
+      kind: z.enum(['HAS_OPEN_BLOCKERS', 'BLOCKING_OTHERS', 'WAITING_ON_ME', 'NEEDS_REVIEW']),
+      boardId: z.string().min(1).optional(),
+    }).strict().parse(req.body);
+    return dependencies.listTicketIdsByDependencyFilter(actor, kind, boardId);
+  }),
+  nudge: endpoint((req, actor) => dependencies.nudgeBlocker(actor, req.params.dependencyId!)),
+  cancelOpenSubTickets: endpoint((req, actor) =>
+    dependencies.cancelOpenSubTickets(actor, req.params.ticketId!),
+  ),
   updateChild: endpoint((req, actor) => dependencies.updateSubTicketGating(actor, req.params.mappingId!, { ...subTicketGatingSchema.parse(req.body), satisfiedStageId: null })),
 };

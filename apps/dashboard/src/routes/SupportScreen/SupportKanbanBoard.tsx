@@ -1,3 +1,4 @@
+import { DependencyStateProvider } from '../../components/Tickets/Dependencies/DependencyStateContext';
 import React, {
   ReactElement,
   useCallback,
@@ -483,6 +484,19 @@ export const SupportKanbanBoard = ({
     [],
   );
 
+  // One dependency lookup for every card on this board; the cards read it from context.
+  const dependencyTickets = useMemo(
+    () =>
+      localTickets.map(ticket => ({
+        id: ticket.id,
+        stageName: ticket.stageName,
+        statusV2: ticket.statusV2,
+        eta: ticket.eta,
+        updatedAt: ticket.updatedAt,
+      })),
+    [localTickets],
+  );
+
   const { activeTicket, handleDragStart, handleDragEnd } = useDragAndDrop({
     localTickets,
     setLocalTickets,
@@ -514,44 +528,46 @@ export const SupportKanbanBoard = ({
 
   return (
     <>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragStart={handleDragStart}
-        onDragEnd={event => void handleDragEnd(event)}
-      >
-        <KanbanColumns
-          stages={stageColumns}
-          ticketsByStage={ticketsByStage}
-          {...(stageCounts ? { stageCounts } : {})}
-          onTicketsChange={handleColumnTicketsChange}
-          deskPaginationConfig={{
-            pageArgs,
-            dynamicFieldEntries,
-            onPageComplete: setCompletedPageArgs,
-          }}
-          onTicketClick={onTicketClick}
-          containerClassName='h-full'
-          showEmailReads={true}
-          visibleColumns={DESK_KANBAN_VISIBLE_COLUMNS}
-          {...(activeTicketId !== undefined && { activeTicketId })}
-          slaPolicies={slaPolicies}
-        />
-        <DragOverlay>
-          {activeTicket ? (
-            <TicketCard
-              ticket={activeTicket}
-              isCompact={true}
-              visibleColumns={DESK_KANBAN_VISIBLE_COLUMNS}
-              onClick={() => {}}
-              data-track-category='Support'
-              data-track-name='DragOverlayTicketClick'
-              data-track-metadata={JSON.stringify({ ticketId: activeTicket?.id })}
-              slaPolicies={slaPolicies}
-            />
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+      <DependencyStateProvider tickets={dependencyTickets}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={event => void handleDragEnd(event)}
+        >
+          <KanbanColumns
+            stages={stageColumns}
+            ticketsByStage={ticketsByStage}
+            {...(stageCounts ? { stageCounts } : {})}
+            onTicketsChange={handleColumnTicketsChange}
+            deskPaginationConfig={{
+              pageArgs,
+              dynamicFieldEntries,
+              onPageComplete: setCompletedPageArgs,
+            }}
+            onTicketClick={onTicketClick}
+            containerClassName='h-full'
+            showEmailReads={true}
+            visibleColumns={DESK_KANBAN_VISIBLE_COLUMNS}
+            {...(activeTicketId !== undefined && { activeTicketId })}
+            slaPolicies={slaPolicies}
+          />
+          <DragOverlay>
+            {activeTicket ? (
+              <TicketCard
+                ticket={activeTicket}
+                isCompact={true}
+                visibleColumns={DESK_KANBAN_VISIBLE_COLUMNS}
+                onClick={() => {}}
+                data-track-category='Support'
+                data-track-name='DragOverlayTicketClick'
+                data-track-metadata={JSON.stringify({ ticketId: activeTicket?.id })}
+                slaPolicies={slaPolicies}
+              />
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      </DependencyStateProvider>
 
       {/* Stage Form Modal — shown when a ticket is moved to a stage that has a form */}
       {stageFormModal && (

@@ -60,6 +60,8 @@ const kanbanCountsBodyObject = z.object({
       stages: z.array(z.string()).optional(),
       ticketTypes: z.array(z.string()).optional(),
       merchantIds: z.array(z.string()).optional(),
+      // Dependency filter: the ids a dependency query matched (see /tickets/dependencies/filter-ids).
+      ticketIds: z.array(z.string()).max(2000).optional(),
       dynamicFields: z
         .record(z.string(), 
           z.union([

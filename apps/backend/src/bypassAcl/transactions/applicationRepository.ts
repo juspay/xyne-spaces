@@ -1,4 +1,5 @@
 import { transaction } from '../base';
+import { touchTickets } from './dependencyTouch';
 import { ApplicationRepository, CreateApplicationSubTicketsOpts, prisma } from '@/database/repositories/applicationRepository';
 import { TicketPriority, ActivityType } from '@xyne/shared';
 import { dualWriteTicketTag } from '@/services/ticketTagDualWriteService';
@@ -82,6 +83,7 @@ export function createApplicationSubTicketsLockedTx(projectId: string, prLinksBy
     await tx.ticketSubTicketMapping.create({
       data: { ticketId: parentTicketId, subTicketId: subTicket.id, workspaceId: ticketWorkspaceId },
     });
+    await touchTickets(tx, [parentTicketId, ticket.id]);
 
     await tx.ticketActivity.create({
       data: {

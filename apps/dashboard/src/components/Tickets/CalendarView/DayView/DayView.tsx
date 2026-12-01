@@ -2,13 +2,15 @@ import { useMemo } from 'react';
 import { format } from 'date-fns';
 import { CompactTicketBadge } from '../CompactTicketBadge';
 import { groupTicketsByDate } from './utils';
+import { useCalendarDateMode } from '../dateMode';
 import { CalendarDefault as Calendar, ClockDefault as Clock } from '@xyne/icons';
 import type { DayViewProps } from './types';
 import { useTicketNoun } from '../../../../contexts/TicketNounContext';
 
 export function DayView({ currentDate, tickets, onTicketClick }: DayViewProps): React.ReactElement {
   const noun = useTicketNoun();
-  const ticketsByDate = useMemo(() => groupTicketsByDate(tickets), [tickets]);
+  const dateMode = useCalendarDateMode();
+  const ticketsByDate = useMemo(() => groupTicketsByDate(tickets, dateMode), [tickets, dateMode]);
   const dateKey = format(currentDate, 'yyyy-MM-dd');
   const dayTickets = ticketsByDate.get(dateKey) || [];
 

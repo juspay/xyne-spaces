@@ -18,6 +18,18 @@ import { fullTimestamp, shortDate } from './TicketListRow';
 import { SubTicketsToggle } from '../SubTickets/SubTickets';
 import type { SubTicketProgress } from '../SubTickets/SubTickets.types';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
+import { DependencyBadge } from '../Dependencies/DependencyBadge';
+import { useSharedDependencyView } from '../Dependencies/DependencyStateContext';
+import { otherTicket, RESTRICTED_LABEL } from '../Dependencies/dependencyPresentation';
+import type { DependencySnapshot } from '../../../hooks/useDependencyState';
+
+const EMPTY_SNAPSHOT: DependencySnapshot = {
+  byTicket: new Map(),
+  edgesById: new Map(),
+  ticketsById: new Map(),
+  stagesById: new Map(),
+  boardsById: new Map(),
+};
 
 export type TicketTableColumn = { key: string; label: string; width: number };
 
@@ -40,6 +52,10 @@ const BUILTIN_COLUMNS: readonly TicketTableColumn[] = [
   { key: 'type', label: 'Type', width: 140 },
   { key: 'tags', label: 'Labels', width: 260 },
   { key: 'merchantId', label: 'Merchant ID', width: 150 },
+  // Only offered, and only filled, while dependencies are on for the workspace.
+  { key: 'blockedBy', label: 'Blocked by', width: 170 },
+  { key: 'blocking', label: 'Blocking', width: 110 },
+  { key: 'dependency', label: 'Dependency', width: 150 },
 ];
 
 const CUSTOM_COLUMN_WIDTH = 170;
@@ -90,6 +106,40 @@ export const TicketTableHeader: React.FC<{ columns: readonly TicketTableColumn[]
     ))}
   </div>
 );
+
+/** One of the three dependency columns, read from the board's shared dependency state. */
+const DependencyCell: React.FC<{
+  kind: 'blockedBy' | 'blocking' | 'dependency';
+  ticketId: string;
+  boardId?: string | undefined;
+}> = ({ kind, ticketId, boardId }) => {
+  const { view, snapshot } = useSharedDependencyView(ticketId);
+  if (!view) return EMPTY;
+  if (kind === 'dependency') {
+    return (
+      <DependencyBadge
+        ticketId={ticketId}
+        boardId={boardId}
+        view={view}
+        snapshot={snapshot}
+        showBlocking={false}
+      />
+    );
+  }
+  const edges = kind === 'blockedBy' ? view.blockedBy : view.blocking;
+  if (edges.length === 0) return EMPTY;
+  if (kind === 'blocking') {
+    return <span className={mutedText}>{edges.length}</span>;
+  }
+  const first = edges[0] ? otherTicket(edges[0], ticketId, snapshot ?? EMPTY_SNAPSHOT) : null;
+  const label = first?.xyneId ?? RESTRICTED_LABEL;
+  return (
+    <span className={mutedText}>
+      {label}
+      {edges.length > 1 ? ` +${edges.length - 1}` : ''}
+    </span>
+  );
+};
 
 const UserCell: React.FC<{ userId: string | null | undefined }> = ({ userId }) => {
   const user = useUser(userId || '');
@@ -167,6 +217,10 @@ const TicketColumnsRowBase: React.FC<TicketColumnsRowProps> = ({
 
   const renderCell = (key: string): React.ReactNode => {
     switch (key) {
+      case 'blockedBy':
+      case 'blocking':
+      case 'dependency':
+        return <DependencyCell kind={key} ticketId={ticket.id} boardId={ticket.boardId} />;
       case 'createdAt': {
         if (!ticket.createdAt) return EMPTY;
         return (

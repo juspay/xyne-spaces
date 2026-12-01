@@ -107,9 +107,16 @@ function boardStages(
   board: DependencyBoard,
   stages: readonly DependencyStage[],
 ): DependencyStage[] {
-  return stages
+  const local = stages
     .filter((stage) => stage.boardId === board.id)
     .sort((a, b) => a.sequenceNumber - b.sequenceNumber || a.id.localeCompare(b.id));
+  // A linear board with no Completed or Cancelled stage would otherwise have nothing to guard,
+  // so its last stage counts as the finish line.
+  const last = local[local.length - 1];
+  if (last && isLinear(board) && !local.some(isDependencyTerminal)) {
+    local[local.length - 1] = { ...last, defaultTicketStatusV2: 'COMPLETED' };
+  }
+  return local;
 }
 
 /** Deleted stages and stages from a previous board fall back to terminal stages. */
@@ -214,7 +221,13 @@ export function dependencyGate(
     }
     // For a default or stale gate, the actual entered terminal stage supplies the policy key.
     const gatedId = stages.find((stage) => stage.id === edge.gatedStageId)?.id ?? target.id;
-    result[effectiveStrength(edge, policy, gatedId) === 'HARD' ? 'hard' : 'soft'].push(edge);
+    const strength = effectiveStrength(edge, policy, gatedId);
+    // Someone already moved past this soft gate and said why. Asking again at every later stage
+    // helps nobody; a hard gate has no override, so it is never skipped.
+    if (strength === 'SOFT' && edge.override != null) {
+      continue;
+    }
+    result[strength === 'HARD' ? 'hard' : 'soft'].push(edge);
   }
   return result;
 }
@@ -279,8 +292,15 @@ export function deriveDependencyState(
           .filter((stage) => current && stage.sequenceNumber === current.sequenceNumber + 1)
           .map((stage) => stage.id)
       : (context.nextStageIdsByTicket?.get(ticket.id) ?? []);
+  const policy = dependencyPolicy(board?.metadata);
+  // A soft edge that was overridden stays listed, but it no longer holds the ticket anywhere.
+  const holding = blockedBy.filter(
+    (edge) =>
+      edge.override == null ||
+      effectiveStrength(edge, policy, edge.gatedStageId ?? '') === 'HARD',
+  );
   const locked = new Set(
-    blockedBy.flatMap((edge) => (board ? lockedStageIds(board, stages, edge.gatedStageId) : [])),
+    holding.flatMap((edge) => (board ? lockedStageIds(board, stages, edge.gatedStageId) : [])),
   );
   const eta = milliseconds(ticket.eta);
   const lateBy = blockedBy.map((edge) => {
@@ -291,14 +311,14 @@ export function deriveDependencyState(
   const nowMs = milliseconds(now);
   if (next.length > 0 && next.every((id) => locked.has(id))) {
     result.primary = 'Blocked';
-  } else if (blockedBy.some((edge) => edge.reviewNeededAt != null)) {
+  } else if (holding.some((edge) => edge.reviewNeededAt != null)) {
     result.primary = 'Needs review';
   } else if (risk > 0) {
     result.primary = 'At risk';
     result.atRiskDays = Math.ceil(risk / DAY_MS);
   } else if ((current?.defaultTicketStatusV2 ?? ticket.statusV2) === 'PAUSED') {
     result.primary = 'Paused';
-  } else if (blockedBy.length > 0 && board?.boardType !== 'FLOW') {
+  } else if (holding.length > 0 && board?.boardType !== 'FLOW') {
     result.primary = 'Gated later';
   } else if (
     nowMs != null &&

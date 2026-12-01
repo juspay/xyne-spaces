@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { DependencyEdge } from '@xyne/shared';
-import { ticketDependenciesEnabled, TICKET_DEPENDENCIES_ENFORCEMENT_READY } from '../../src/services/dependencies/featureFlag';
 import { projectDependencyEdges } from '../../src/services/dependencies/projection';
 import { createBlocksSchema, dependencySettingsSchema, subTicketGatingSchema } from '../../src/services/dependencies/types';
 import { assertNoDependencyCycle, loadDependencyGraph, loadDependencyContext } from '../../src/bypassAcl/dependencyGraph';
@@ -124,7 +123,3 @@ test('context resolves current-board stages, outgoing transitions and latest act
   assert.deepEqual(context.nextStageIdsByTicket!.get('t'), ['next', 'global']);
 });
 
-test('unready enforcement cannot be enabled and does not load the native flag provider', async () => {
-  assert.equal(TICKET_DEPENDENCIES_ENFORCEMENT_READY, false);
-  assert.equal(await ticketDependenciesEnabled('workspace'), false);
-});
