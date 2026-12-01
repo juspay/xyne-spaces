@@ -244,3 +244,46 @@ describe("/webhook/progress sandbox preview failures are not silent (XYNE-66341)
     expect(failureBranch).toContain("return;");
   });
 });
+
+describe("/webhook/progress is bound to the session it names", () => {
+  /** The /progress handler body, from its mount to the next route. */
+  function progressHandler(): string {
+    const start = webhook.indexOf('router.post("/progress"');
+    expect(start).toBeGreaterThan(-1);
+    const next = webhook.indexOf("\nrouter.", start + 1);
+    return webhook.slice(start, next === -1 ? undefined : next);
+  }
+
+  it("checks the per-run session token on the mount", () => {
+    // requireRuntime alone proves WHICH SERVICE is calling, never which run, so
+    // a body could name any session in any conversation. Warn-only for now
+    // (see warnOnResultToken) — this pins that the check is wired at all.
+    const mount = progressHandler().split("\n")[0] ?? "";
+    expect(mount).toMatch(/warnOnResultToken|requireResultToken/);
+    expect(mount).toContain("requireRuntime");
+  });
+
+  it("reads the token's session id from the body, like /result", () => {
+    const mount = progressHandler().split("\n")[0] ?? "";
+    expect(mount).toMatch(/\(req\.body as \{ sessionId\?: string \}\)\?\.sessionId/);
+  });
+
+  it("passes the ownership verifier to every session resolution", () => {
+    // The conversation index is keyed by (conversation, agent, mentionedUser),
+    // which every sender in a thread shares — so an unverified hit publishes a
+    // live event into the wrong conversation and attributes a sandbox artifact
+    // to the wrong user. A fifth call added without the verifier fails here.
+    const calls = progressHandler().match(/resolveSessionContext\(/g) ?? [];
+    const verified = progressHandler().match(/resolveSessionContext\([^)]*verifyProgressFallback/g) ?? [];
+    expect(calls.length).toBeGreaterThan(0);
+    expect(verified.length).toBe(calls.length);
+  });
+
+  it("derives that verifier from the session the handler was called for", () => {
+    // Not from a body-supplied conversationId or userId: the point is that the
+    // AgentRun row for THIS session is the authority.
+    expect(progressHandler()).toMatch(
+      /const verifyProgressFallback[^=]*=[^;]*fallbackContextOwnsSession\(hit, sessionId\)/s,
+    );
+  });
+});
