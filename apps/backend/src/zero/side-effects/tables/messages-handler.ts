@@ -50,7 +50,7 @@ import { Platform,
   NotificationType,
   UserStatus,
   UserType, MessageType, parseSlashCommandArtifactMessage,
-  getNotificationPreviewContent, getPlainTextNotificationContent } from '@xyne/shared';
+  getKeywordScanText, getNotificationPreviewContent, matchKeywordsForUsers } from '@xyne/shared';
 import { handleEventSubscriptionsForUsers } from '@/apps/core/eventSubscriptionUtils';
 import { BaseAppEvent, AppEventType, AppMentionEventPayload, DMEventPayload, UserMentionedEventPayload } from '@/apps/types';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -63,11 +63,7 @@ import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
 import { extractBotMentions, executeBotForMention, CHAT_ENABLED_BOT_IDS } from '@/services/bots';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
-import {
-  flowMessageSearchText,
-  getFlowJsonRawTextForMentions,
-} from '@/utils/flowJson';
-import { matchKeywordsForUsers } from '@/utils/keywordMatchUtils';
+import { getFlowJsonRawTextForMentions } from '@/utils/flowJson';
 import type { BotDefinition } from '@/bots/unified/types/unified-bot';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { prefetchFilterData, type PrefetchedFilterData } from '@/services/notificationFilterService';
@@ -86,13 +82,6 @@ import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServi
 const messageAttachmentRepository = new MessageAttachmentRepository();
 const channelRepository = new ChannelRepository();
 const installedAppsRepository = new InstalledAppsRepository();
-
-/**
- * Plain text to scan for keyword notifications.
- */
-function getKeywordScanText(content: string): string {
-  return flowMessageSearchText(content) ?? getPlainTextNotificationContent(content);
-}
 
 export function formatDmChannelName(names: string[], maxVisible: number = 2): string {
   const visible = names.slice(0, maxVisible);

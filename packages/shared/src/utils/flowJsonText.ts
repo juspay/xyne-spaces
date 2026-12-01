@@ -71,3 +71,12 @@ export function flowMessagePreviewText(content: string): string | null {
   if (label) return label;
   return extractCleanTextFromFlowJson(content) || flowFallbackLabel(flow);
 }
+
+/** A FlowJSON message's text for search and keyword alerts: card label and body; null for non-flow content. */
+export function flowMessageSearchText(content: string): string | null {
+  if (!content.includes('data-flow-json')) return null;
+  const flow = decodeFlowJsonAttribute(content);
+  const label = flow ? flowCardLabel(flow) : null;
+  const body = extractCleanTextFromFlowJson(content);
+  return [label, body].filter(Boolean).join(' — ') || flowFallbackLabel(flow);
+}

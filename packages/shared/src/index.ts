@@ -47,6 +47,7 @@ export * from './utils/flowCardLabel';
 export * from './utils/flowJsonText';
 export * from './utils/htmlPlainText';
 export * from './utils/notificationPreview';
+export * from './utils/keywordMatch';
 export * from './utils/ticketMetadata';
 export * from './utils/ticketDescription';
 export * from './utils/fileTypes';

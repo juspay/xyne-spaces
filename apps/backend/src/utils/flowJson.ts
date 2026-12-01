@@ -1,15 +1,13 @@
 import {
   cleanNotificationText,
-  decodeFlowJsonAttribute,
   extractCleanTextFromFlowJson,
   extractTextFromFlowJson,
-  flowCardLabel,
-  flowFallbackLabel,
   flowMessagePreviewText,
+  flowMessageSearchText,
 } from '@xyne/shared';
 
 // The text helpers live in @xyne/shared so the encryption extractor builds notification previews the same way.
-export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlowJson, flowMessagePreviewText };
+export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlowJson, flowMessagePreviewText, flowMessageSearchText };
 
 /**
  * Shared FlowJSON text extraction helpers.
@@ -24,14 +22,6 @@ export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlo
 export function getFlowJsonContentForNotification(content: string): string | null {
   if (!content.includes('data-flow-json')) return null;
   return extractCleanTextFromFlowJson(content) || null;
-}
-
-export function flowMessageSearchText(content: string): string | null {
-  if (!content.includes('data-flow-json')) return null;
-  const flow = decodeFlowJsonAttribute(content);
-  const label = flow ? flowCardLabel(flow) : null;
-  const body = extractCleanTextFromFlowJson(content);
-  return [label, body].filter(Boolean).join(' — ') || flowFallbackLabel(flow);
 }
 
 /** Returns raw FlowJSON text with tokens intact (for mention scanning). */
