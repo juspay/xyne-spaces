@@ -7,6 +7,7 @@ export {
   fetchEncryptionConfig,
   registerTransitKey,
   fetchTransitServerKeys,
+  TransitHttpError,
 } from './transit.js';
 export type { EncryptionConfig } from './transit.js';
 export {
@@ -24,6 +25,8 @@ export type { TransitKeyPair, TransitKeyStore, TransitServerKey, TransitServerKe
 export { indexedDbTransitKeyStore } from './transit-key-stores.js';
 export {
   getClientManifest,
+  getClientManifestRaw,
+  restoreClientManifest,
   refreshClientManifest,
   clearClientManifest,
   setClientManifestKeyring,

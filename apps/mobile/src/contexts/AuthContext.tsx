@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import CookieManager from '@react-native-cookies/cookies';
 import { clearAllAuthCookies } from '@/src/utils/clearAllAuthCookies';
 import { isRestoredFromAnotherInstall } from '@/src/services/authDeviceId';
+import { clearTransitBootstrapSnapshot } from '@/src/services/encryption/bootstrapCache';
 import {
   runBestEffortCleanup,
   summarizeAuthCleanup,
@@ -509,6 +510,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         {
           stage: 'delete_mmkv_user_cache',
           run: (): void => deleteKeys([USER_CACHE_KEY]),
+        },
+        {
+          stage: 'delete_transit_bootstrap_snapshot',
+          run: clearTransitBootstrapSnapshot,
         },
         {
           stage: 'delete_protected_auth_token',
@@ -1032,6 +1037,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(committedOperation)) {
       return false;
     }
+    // The new session has registered no transit key yet, so the next setup must not start from
+    // a saved one (say, left by a sign-out the app was killed during).
+    clearTransitBootstrapSnapshot();
     commitAuthSession();
     updateCachedAuthSnapshot(nextUser, nextToken);
     setString(USER_ID_KEY, nextUser.user_id);
