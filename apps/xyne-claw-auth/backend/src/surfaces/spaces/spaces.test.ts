@@ -299,6 +299,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
     ["retry", { runShaping: true, bodyTrust: true, skip: true, fields: ["recordingRefs", "callbackUrl", "progressUrl"] }],
     // bodyTrust WITHOUT the ownership skip — the point of splitting them.
     ["automation", { runShaping: true, bodyTrust: true, skip: false, fields: ["callbackUrl", "progressUrl"] }],
+    ["continuation", { runShaping: true, bodyTrust: true, skip: true, fields: ["callbackUrl", "progressUrl"] }],
   ];
 
   for (const [kind, expected] of matrix) {
@@ -308,7 +309,9 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
           ? { kind: "user" as const, userId: "u", orgId: "o" }
           : kind === "retry"
             ? { kind: "retry" as const, userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" }
-            : { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" };
+            : kind === "automation"
+              ? { kind: "automation" as const, userId: "u", orgId: "o", agentSlug: "a" }
+              : { kind: "continuation" as const, userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "parent-1" };
       const caps = capabilitiesFor(actor);
       expect(caps.runShaping).toBe(expected.runShaping);
       expect(caps.bodyTrust).toBe(expected.bodyTrust);
@@ -434,5 +437,74 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
     const body = (state.startRunInputs[0] as { body: Record<string, unknown> }).body;
     expect(body["userId"]).toBeUndefined();
     expect(body["orgId"]).toBeUndefined();
+  });
+});
+
+describe("continuation actor — follow-on runs from a completed run's result", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const actor = {
+    kind: "continuation" as const,
+    userId: "u",
+    orgId: "o",
+    agentSlug: "pokemon-dex",
+    parentSessionId: "parent-1",
+  };
+
+  it("is granted only the callback and progress URLs", () => {
+    const caps = capabilitiesFor(actor);
+    expect([...caps.privilegedFields].sort()).toEqual(["callbackUrl", "progressUrl"]);
+    for (const f of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills"]) {
+      expect(caps.privilegedFields).not.toContain(f);
+    }
+  });
+
+  it("refuses a privileged field it is not granted", async () => {
+    const res = await dispatchSpacesRun({
+      actor,
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", channelDelivery: { chatId: "x" } },
+    });
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    expect(state.startRunInputs).toHaveLength(0);
+  });
+
+  it("dispatches with the callback and progress URLs it does need", async () => {
+    const res = await dispatchSpacesRun({
+      actor,
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", callbackUrl: "http://auth.local/cb", progressUrl: "http://auth.local/pr" },
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({
+      isInternalRun: true,
+      isInternalS2SCaller: true,
+      // Inherited from the parent run, which the /result token proves was authorized.
+      skipOwnershipBackstop: true,
+      authenticatedUserId: "u",
+      headerOrgId: "o",
+    });
+  });
+
+  it("still strips identity fields from the body", async () => {
+    await dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi" } });
+    const body = (state.startRunInputs[0] as { body: Record<string, unknown> }).body;
+    expect(body["userId"]).toBeUndefined();
+    expect(body["orgId"]).toBeUndefined();
+  });
+
+  it("cannot run as a different user by putting one in the body", async () => {
+    // The actor is the only identity source. A body userId is refused outright
+    // rather than silently losing to the actor, so a call site that still
+    // carries identity fails loudly instead of looking like it worked.
+    const res = await dispatchSpacesRun({
+      actor,
+      agent,
+      conversationId: "c-1",
+      body: { task: "hi", userId: "victim" },
+    });
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    expect(state.startRunInputs).toHaveLength(0);
   });
 });

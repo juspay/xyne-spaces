@@ -74,6 +74,11 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
     // being checked rather than riding on a body-field privilege.
     case "automation":
       return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: false, privilegedFields: [CALLBACK, PROGRESS] };
+    // A follow-on run started from a completed run's result. The parent was
+    // authorized and the /result token proves this is its completion, so the
+    // skip is inherited from that rather than assumed.
+    case "continuation":
+      return { runShaping: true, bodyTrust: true, skipOwnershipBackstop: true, privilegedFields: [CALLBACK, PROGRESS] };
   }
 }
 

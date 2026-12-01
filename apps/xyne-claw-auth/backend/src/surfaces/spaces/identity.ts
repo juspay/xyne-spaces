@@ -110,7 +110,8 @@ export async function resolveSpacesAuth(req: Request, userId: string): Promise<S
 export type SpacesActor =
   | { kind: "user"; userId: string; orgId: string }
   | { kind: "retry"; userId: string; orgId: string; conversationId: string; agentSlug: string }
-  | { kind: "automation"; userId: string; orgId: string; agentSlug: string };
+  | { kind: "automation"; userId: string; orgId: string; agentSlug: string }
+  | { kind: "continuation"; userId: string; orgId: string; agentSlug: string; parentSessionId: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

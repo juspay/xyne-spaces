@@ -3886,28 +3886,29 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         }
 
         if (chain?.onFailure?.triggerAgent) {
-          const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
           const failureTask = `The agent "${ctx.agentSlug}" failed with error: ${payload.error ?? "unknown"}. Original task was: ${ctx.task}. Please investigate and resolve.`;
           const failureAgentRow = await agentRepository.findBySlug(chain.onFailure.triggerAgent, ctx.agentOrgId);
           const failureOrgId = failureAgentRow?.orgId ?? ctx.agentOrgId;
-          const runRes = await fetch(runUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...internalServiceHeaders("POST", runUrl),
-            },
-            body: JSON.stringify({
+          const failureDispatched = await dispatchSpacesRun({
+            actor: {
+              kind: "continuation",
               userId: ctx.senderId,
+              orgId: failureOrgId,
+              agentSlug: chain.onFailure.triggerAgent,
+              parentSessionId: sessionId,
+            },
+            agent: { slug: chain.onFailure.triggerAgent, config: failureAgentRow?.config ?? null },
+            conversationId: ctx.conversationId ?? "",
+            body: {
               task: failureTask,
               agentSlug: chain.onFailure.triggerAgent,
-              orgId: failureOrgId,
               channelId: ctx.channelId,
               callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
               progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-            }),
+            },
           });
-          if (!runRes.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${runRes.status}`); return; }
-          const runBody = (await runRes.json()) as { success: boolean; sessionId?: string };
+          if (!failureDispatched.ok) { clog.error(`[webhook/result] Failure chain trigger refused (${failureDispatched.status}): ${failureDispatched.error}`); return; }
+          const runBody = { success: true as const, sessionId: failureDispatched.sessionId };
           const failureBot: BotRef | undefined = failureAgentRow ? { clawAgentId: failureAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
           const failureBotUserId = failureBot ? await botUserIdFor(failureBot) : "";
           if (runBody.success && runBody.sessionId && failureAgentRow && failureBot && failureBotUserId) {
@@ -4442,15 +4443,21 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             ...(pendingPlan.document ? { document: pendingPlan.document } : {}),
           }).catch(() => {});
         }
-        const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-          },
-          body: JSON.stringify(dispatchPayload),
+        const { userId: planUserId, orgId: planOrgId, ...planBody } = dispatchPayload as {
+          userId: string; orgId: string; [k: string]: unknown;
+        };
+        const planDispatched = await dispatchSpacesRun({
+          actor: { kind: "continuation", userId: planUserId, orgId: planOrgId, agentSlug: ctx.agentSlug ?? "", parentSessionId: sessionId },
+          // No agent row in scope here; the authoritative invocability check
+          // runs in prepareRun regardless, so this pre-check stays permissive
+          // rather than paying for an extra lookup.
+          agent: { slug: ctx.agentSlug ?? "", config: null },
+          conversationId: ctx.conversationId ?? "",
+          body: planBody,
         });
-        const runBody = (await runRes.json().catch(() => null)) as { success?: boolean; sessionId?: string } | null;
+        const runBody = planDispatched.ok
+          ? { success: true as const, sessionId: planDispatched.sessionId }
+          : null;
         if (runBody?.success && runBody.sessionId) {
           // Register Turn 2's session so its /result resolves agent context and
           // its todo-write updates the SAME plan card (carry planMessageId). The
@@ -4478,7 +4485,9 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           log.info(`Auto-dispatched trivial plan Turn 2 session=${runBody.sessionId} conv=${ctx.conversationId}`);
         } else {
-          log.warn(`Trivial plan Turn 2 dispatch failed conv=${ctx.conversationId}`, { runBody });
+          // planDispatched, not runBody: runBody is null on the failure path,
+          // so it would log nothing — the status and error live on the result.
+          log.warn(`Trivial plan Turn 2 dispatch failed conv=${ctx.conversationId}`, { planDispatched });
         }
       }
     } catch (err) {
@@ -4960,29 +4969,31 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
 
-          const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-            },
-            body: JSON.stringify({
+          const handoffDispatched = await dispatchSpacesRun({
+            actor: {
+              kind: "continuation",
               userId: ctx.senderId,
+              orgId: targetAgentRow.orgId,
+              agentSlug: targetAgentSlug,
+              parentSessionId: sessionId,
+            },
+            agent: { slug: targetAgentSlug, config: targetAgentRow.config },
+            conversationId: ctx.conversationId ?? "",
+            body: {
               task: interpolatedTask,
               context: handoffContext,
               ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
               agentSlug: targetAgentSlug,
-              orgId: targetAgentRow.orgId,
               eventType: "APP_MENTIONED",
               channelId: ctx.channelId,
               ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
               callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
               progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-            }),
+            },
           });
 
-          if (!runRes.ok) { log.error(`Chain trigger HTTP ${runRes.status}`); return; }
-          const runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+          if (!handoffDispatched.ok) { log.error(`Chain trigger refused (${handoffDispatched.status}): ${handoffDispatched.error}`); return; }
+          const runBody = { success: true as const, sessionId: handoffDispatched.sessionId };
 
           if (runBody.success && runBody.sessionId) {
             const targetContext: SessionContext = {
@@ -5043,8 +5054,6 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-          } else if (!runBody.success) {
-            log.error(`Chain: failed to trigger ${targetAgentSlug}: ${runBody.error ?? "unknown"}`);
           }
         } catch (chainErr) {
           log.error("Chain trigger failed (non-fatal):", { error: errMsg(chainErr) });
