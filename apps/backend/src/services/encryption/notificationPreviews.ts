@@ -33,32 +33,46 @@ export function notificationBody(message: string, previews: Record<string, strin
   return previews ? ENCRYPTED_PREVIEW_PLACEHOLDER : message;
 }
 
+/** One user's notification ciphertext (`ENC:v1|tk-<n>|…`) by session id. */
+export type UserNotificationCiphertext = {
+  previews: Record<string, string>;
+  /** The conversation's `initial_message_md`, when its first message was given. */
+  initialMessageMd?: Record<string, string>;
+};
+
 /**
- * Each user's preview ciphertext by session id (`userId → { sessionId: "ENC:v1|tk-<n>|…" }`),
- * built and encrypted to each active session by the encryption service. Empty when the flag is
- * off or there is no source; otherwise every user has an entry (empty when the call fails), so
- * their notification carries the placeholder, never the plaintext.
+ * Each user's preview ciphertext by session id, built and encrypted to each active session by the
+ * encryption service; with `initialMessage` (the conversation's first message row) its
+ * `initial_message_md` too, in the same call. Empty when the flag is off or there is no source;
+ * otherwise every user has an entry (empty when the call fails), so their notification carries
+ * the placeholder, never the plaintext.
  */
 export async function encryptNotificationPreviews(
   source: NotificationPreviewSource | undefined,
   userIds: readonly string[],
-): Promise<Map<string, Record<string, string>>> {
-  const byUser = new Map<string, Record<string, string>>();
+  initialMessage?: Record<string, unknown>,
+): Promise<Map<string, UserNotificationCiphertext>> {
+  const byUser = new Map<string, UserNotificationCiphertext>();
   if (!source || !notificationEncryptionEnabled() || userIds.length === 0) return byUser;
-  for (const userId of userIds) byUser.set(userId, {});
+  for (const userId of userIds) byUser.set(userId, { previews: {} });
   try {
     const sessions = await activeSessionsOf(userIds);
     for (let i = 0; i < sessions.length; i += MAX_SESSIONS_PER_CALL) {
       const chunk = sessions.slice(i, i + MAX_SESSIONS_PER_CALL);
-      const previews = await getEncryptionProvider().notificationPreviews({
+      const result = await getEncryptionProvider().notificationPreviews({
         entityId: source.workspaceId,
         entityType: WORKSPACE_ENTITY_TYPE,
         inputs: { content: source.content, msgType: source.msgType, hasAttachment: source.hasAttachment },
+        ...(initialMessage && { initialMessage }),
         sessionIds: chunk.map(s => s.sessionId),
       });
       for (const { sessionId, userId } of chunk) {
-        const preview = previews[sessionId];
-        if (preview) byUser.set(userId, { ...byUser.get(userId), [sessionId]: preview });
+        const entry = byUser.get(userId);
+        if (!entry) continue;
+        const preview = result.previews[sessionId];
+        if (preview) entry.previews[sessionId] = preview;
+        const initialMd = result.initialMessageMd?.[sessionId];
+        if (initialMd) entry.initialMessageMd = { ...entry.initialMessageMd, [sessionId]: initialMd };
       }
     }
   } catch (error) {

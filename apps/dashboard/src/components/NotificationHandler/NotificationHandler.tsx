@@ -90,6 +90,8 @@ interface NotificationData {
       scopeType?: string;
       /** This tab's preview as transit ciphertext; opened before the notification shows. */
       messageEnc?: string;
+      /** This tab's `conversation.initial_message_md` as transit ciphertext; opened before caching. */
+      initialMessageMdEnc?: string;
     };
     metadata?: {
       notificationType?: string;
@@ -100,13 +102,29 @@ interface NotificationData {
   timestamp: string;
 }
 
-/** Swaps the generic body for the decrypted preview, sender-prefixed outside DMs like the server's text. */
-async function withOpenedPreview(n: NotificationData, messageEnc: string): Promise<NotificationData> {
-  const preview = await openNotificationPreview(messageEnc);
-  if (!preview) return n;
-  const { senderName, scopeType } = n.notification.data ?? {};
-  const message = senderName && scopeType !== 'DM' ? `${senderName}: ${preview}` : preview;
-  return { ...n, notification: { ...n.notification, message } };
+/**
+ * Opens this tab's ciphertext: the preview replaces the generic body (sender-prefixed outside DMs,
+ * like the server's text) and the md goes into the conversation that gets cached.
+ */
+async function withOpenedCiphertext(n: NotificationData): Promise<NotificationData> {
+  const data = n.notification.data ?? {};
+  const [preview, initialMd] = await Promise.all([
+    openNotificationPreview(data.messageEnc),
+    openNotificationPreview(data.initialMessageMdEnc),
+  ]);
+  const { senderName, scopeType, conversation } = data;
+  const message = !preview
+    ? n.notification.message
+    : senderName && scopeType !== 'DM'
+      ? `${senderName}: ${preview}`
+      : preview;
+  const opened =
+    // eslint-disable-next-line @typescript-eslint/naming-convention -- the Zero column name
+    conversation && initialMd ? { ...conversation, initial_message_md: initialMd } : conversation;
+  return {
+    ...n,
+    notification: { ...n.notification, message, data: { ...data, conversation: opened } },
+  };
 }
 
 // Router is /:workspaceId/... so cross-workspace deep links need the prefix.
@@ -226,7 +244,10 @@ export const NotificationHandler: React.FC = () => {
         // This pre-populates the cache so navigating to the channel is instant
         const conversationPayload = data.notification.data?.conversation;
         const channelId = data.notification.data?.channelId;
-        if (conversationPayload && channelId) {
+        // Skip a conversation whose first message did not come through (its md could not be opened).
+        const conversationComplete =
+          !conversationPayload?.initialMessageId || !!conversationPayload.initial_message_md;
+        if (conversationPayload && channelId && conversationComplete) {
           queryCacheActor.send({
             type: 'MERGE_CONVERSATION',
             channelId,
@@ -824,12 +845,12 @@ export const NotificationHandler: React.FC = () => {
 
   const handleNotificationRef = useRef(handleNotification);
   const notificationReceivedListenerRef = useRef((n: NotificationData): void => {
-    const messageEnc = n.notification.data?.messageEnc;
-    if (!messageEnc) {
+    const { messageEnc, initialMessageMdEnc } = n.notification.data ?? {};
+    if (!messageEnc && !initialMessageMdEnc) {
       handleNotificationRef.current(n);
       return;
     }
-    void withOpenedPreview(n, messageEnc).then(opened => handleNotificationRef.current(opened));
+    void withOpenedCiphertext(n).then(opened => handleNotificationRef.current(opened));
   });
   const runClientCommand = useDeferredClientCommand();
   const runClientCommandRef = useRef(runClientCommand);

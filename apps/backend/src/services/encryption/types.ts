@@ -239,11 +239,17 @@ export type NotificationPreviewsInput = {
   entityType: string;
   /** The `notificationPreview` template's inputs; `content` as held (stored ciphertext or plaintext). */
   inputs: { content: string; msgType: string; hasAttachment: boolean };
+  /** The conversation's first message row (the `initialMessageMd` template's inputs), to also get its `initial_message_md`. */
+  initialMessage?: Record<string, unknown>;
   sessionIds: string[];
 };
 
-/** Preview ciphertext (`ENC:v1|tk-<n>|…`) by session id; sessions with no transit key are left out. */
-export type NotificationPreviews = Record<string, string>;
+/** Ciphertext (`ENC:v1|tk-<n>|…`) by session id; sessions with no transit key are left out. */
+export type NotificationPreviews = {
+  previews: Record<string, string>;
+  /** Present when `initialMessage` was sent. */
+  initialMessageMd?: Record<string, string>;
+};
 
 /** Users' notification keywords to match against a message the backend may hold encrypted. */
 export type MatchKeywordsInput = {

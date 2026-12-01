@@ -1442,13 +1442,16 @@ class WebSocketService {
         NotificationDeliveryMethod.BROWSER
       );
       
-      // Emit with the new specific ID; this tab gets only its own session's preview ciphertext.
-      const { previews, ...data } = event.data?.data ?? {};
+      // Emit with the new specific ID; this tab gets only its own session's ciphertext.
+      const { previews, initialMessageMd, ...data } = event.data?.data ?? {};
       const messageEnc: string | undefined = sessionId ? previews?.[sessionId] : undefined;
+      const initialMessageMdEnc: string | undefined = sessionId ? initialMessageMd?.[sessionId] : undefined;
       this.io?.to(socketId).emit(event.type, {
         notification: {
           ...event.data,
-          ...(event.data?.data && { data: { ...data, ...(messageEnc && { messageEnc }) } }),
+          ...(event.data?.data && {
+            data: { ...data, ...(messageEnc && { messageEnc }), ...(initialMessageMdEnc && { initialMessageMdEnc }) },
+          }),
           id: notificationEntry.id, 
         },
         timestamp: event.timestamp

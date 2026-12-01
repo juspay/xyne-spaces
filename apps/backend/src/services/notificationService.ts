@@ -50,27 +50,31 @@ function buildTicketActionUrl(
  * eliminating the loader when navigating to the channel.
  */
 async function fetchConversationForNotification(conversationId: string) {
-  // It carries the first message and attachment names in plaintext; skipped once previews are encrypted.
-  if (notificationEncryptionEnabled()) return undefined;
+  // With encryption on, initial_message_md is not built here: the first message row is returned
+  // instead, and the encryption service builds and encrypts the md per device.
+  const encrypted = notificationEncryptionEnabled();
   try {
     const conversation = await prisma.conversation.findUnique({
       where: { conversationId },
     });
-    if (!conversation) return undefined;
+    if (!conversation) return { conversation: undefined, initialMessage: undefined };
 
     // Build initial_message_md from the message since MessageMetadataService
     // hasn't run yet at notification time
     let initialMessageMd: string | null = null;
+    let initialMessage: Record<string, unknown> | undefined;
     if (conversation.initialMessageId) {
       const message = await prisma.message.findUnique({
         where: { messageId: conversation.initialMessageId },
       });
       if (message) {
-        initialMessageMd = buildInitialMessageMd({
+        const row = {
           ...message,
           msgType: message.msgType as InitialMessageSummary['msgType'],
           createdAt: message.createdAt.getTime(),
-        });
+        };
+        if (encrypted) initialMessage = row;
+        else initialMessageMd = buildInitialMessageMd(row);
       }
     }
 
@@ -82,7 +86,7 @@ async function fetchConversationForNotification(conversationId: string) {
         })
       : [];
 
-    return {
+    const payload = {
       conversationId: conversation.conversationId,
       channelId: conversation.channelId,
       createdBy: conversation.createdBy,
@@ -107,9 +111,10 @@ async function fetchConversationForNotification(conversationId: string) {
       })),
       initialMessageNudgeCounts: [],
     };
+    return { conversation: payload, initialMessage };
   } catch (error) {
     logger.warn('[NOTIFICATION] Failed to fetch conversation for notification payload', { conversationId, error });
-    return undefined;
+    return { conversation: undefined, initialMessage: undefined };
   }
 }
 
@@ -326,12 +331,15 @@ class NotificationService {
       sendMobile,
       isSilent,
       previews,
+      initialMessageMd,
     }: {
       sendDesktop: boolean;
       sendMobile: boolean;
       isSilent?: boolean;
       /** This user's preview ciphertext by session id (encrypted notification previews). */
       previews?: Record<string, string>;
+      /** This user's conversation `initial_message_md` ciphertext by session id. */
+      initialMessageMd?: Record<string, string>;
     } = { sendDesktop: true, sendMobile: true, isSilent: false }
   ): Promise<{ deliveredViaApp: boolean }> {
     let deliveredViaApp = false;
@@ -427,6 +435,7 @@ class NotificationService {
             relatedEntityType: data.relatedEntityType,
             relatedEntityId: data.relatedEntityId,
             ...(previews && { previews }),
+            ...(initialMessageMd && { initialMessageMd }),
           },
           data.actionUrl
         );
@@ -492,7 +501,7 @@ class NotificationService {
       channelId,
     });
 
-    const conversationData = await fetchConversationForNotification(conversationId);
+    const { conversation: conversationData, initialMessage } = await fetchConversationForNotification(conversationId);
 
     const notificationData = {
       title: `New message in #${channelName}`,
@@ -515,7 +524,7 @@ class NotificationService {
     };
 
     // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
-    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers], initialMessage);
 
     getNotificationJobsExpected().add(desktopUsers.length, {
       platform: 'desktop',
@@ -526,7 +535,7 @@ class NotificationService {
         const result = await this.createNotification(userId, notificationData, {
           sendDesktop: true,
           sendMobile: false,
-          previews: previews.get(userId),
+          ...previews.get(userId),
         });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       }),
@@ -541,7 +550,7 @@ class NotificationService {
         const result = await this.createNotification(userId, notificationData, {
           sendDesktop: false,
           sendMobile: true,
-          previews: previews.get(userId),
+          previews: previews.get(userId)?.previews,
         });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       }),
@@ -621,7 +630,7 @@ class NotificationService {
       ? `${mentionRouteBase}/${conversationId}#origin=${conversationId}&messageId=${messageId}`
       : `${mentionRouteBase}#origin=${conversationId}&messageId=${messageId}`;
 
-    const conversationData = await fetchConversationForNotification(conversationId);
+    const { conversation: conversationData, initialMessage } = await fetchConversationForNotification(conversationId);
 
     const notificationData = {
       title,
@@ -644,13 +653,13 @@ class NotificationService {
     };
 
     // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
-    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers], initialMessage);
 
     // Send desktop-only notifications (pauseFilter already determined these users should get desktop)
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'channel' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false, previews: previews.get(userId) });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false, ...previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -659,7 +668,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'channel' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(userId) });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(userId)?.previews });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -726,7 +735,7 @@ class NotificationService {
       ? `/${workspaceId}/chat/dir/${channelId}/${conversationId}#origin=${conversationId}&messageId=${messageId}`
       : `/${workspaceId}/chat/dir/${channelId}#origin=${conversationId}&messageId=${messageId}`;
 
-    const conversationData = await fetchConversationForNotification(conversationId);
+    const { conversation: conversationData, initialMessage } = await fetchConversationForNotification(conversationId);
 
     const buildNotificationData = (userId: string) => ({
       title: `Matched a keyword in #${channelName}`,
@@ -750,12 +759,12 @@ class NotificationService {
     });
 
     // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
-    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers], initialMessage);
 
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'channel' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async userId => {
-        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: true, sendMobile: false, previews: previews.get(userId) });
+        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: true, sendMobile: false, ...previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -763,7 +772,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'channel' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async userId => {
-        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: false, sendMobile: true, previews: previews.get(userId) });
+        const result = await this.createNotification(userId, buildNotificationData(userId), { sendDesktop: false, sendMobile: true, previews: previews.get(userId)?.previews });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1169,7 +1178,7 @@ class NotificationService {
       channelId,
     });
 
-    const conversationData = await fetchConversationForNotification(conversationId);
+    const { conversation: conversationData, initialMessage } = await fetchConversationForNotification(conversationId);
 
     const notificationData = {
       title: isDMChannel ? `New reply from ${senderName}` : `New reply in #${channelName}`,
@@ -1192,13 +1201,13 @@ class NotificationService {
     };
 
     // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
-    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers], initialMessage);
 
     // Send desktop-only notifications (pauseFilter already determined these users should get desktop)
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'channel' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false, previews: previews.get(userId) });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: true, sendMobile: false, ...previews.get(userId) });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1207,7 +1216,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'channel' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async userId => {
-        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(userId) });
+        const result = await this.createNotification(userId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(userId)?.previews });
         return { userId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1272,7 +1281,7 @@ class NotificationService {
       channelId,
     });
 
-    const conversationData = await fetchConversationForNotification(conversationId);
+    const { conversation: conversationData, initialMessage } = await fetchConversationForNotification(conversationId);
 
     const notificationData = {
       title: scopeType === 'DM' ? `${senderName}` : (channelName ? `${channelName}` : `New Message from ${senderName}`),
@@ -1295,13 +1304,13 @@ class NotificationService {
     };
 
     // Each device's preview, encrypted to its transit key (empty when notification encryption is off).
-    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers]);
+    const previews = await encryptNotificationPreviews(previewSource, [...desktopUsers, ...mobileUsers], initialMessage);
 
     // Send desktop-only notifications (pauseFilter already determined these users should get desktop)
     getNotificationJobsExpected().add(desktopUsers.length, { platform: 'desktop', message_type: 'dm' });
     const desktopResults = await Promise.allSettled(
       desktopUsers.map(async recipientId => {
-        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: true, sendMobile: false, previews: previews.get(recipientId) });
+        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: true, sendMobile: false, ...previews.get(recipientId) });
         return { userId: recipientId, deliveredViaApp: result.deliveredViaApp };
       })
     );
@@ -1310,7 +1319,7 @@ class NotificationService {
     getNotificationJobsExpected().add(mobileUsers.length, { platform: 'mobile', message_type: 'dm' });
     const mobileResults = await Promise.allSettled(
       mobileUsers.map(async recipientId => {
-        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(recipientId) });
+        const result = await this.createNotification(recipientId, notificationData, { sendDesktop: false, sendMobile: true, previews: previews.get(recipientId)?.previews });
         return { userId: recipientId, deliveredViaApp: result.deliveredViaApp };
       })
     );
