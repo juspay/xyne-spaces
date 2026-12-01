@@ -369,7 +369,7 @@ class IncomingWebhookController {
   /**
    * Complete the SNS handshake for the "Do Confirmation" button.
    *
-   * The submit lands on /api/apps/flow/action, which flowController routes here
+   * The submit lands on /api/flow/action, which flowController routes here
    * rather than proxying — an incoming webhook has no outbound webhookUrl to
    * proxy to. The card is left as-is; the renderer toasts on success.
    *

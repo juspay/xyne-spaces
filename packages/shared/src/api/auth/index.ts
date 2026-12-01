@@ -57,7 +57,6 @@ const createdOrgAndWorkspace = {
 
 const loginQuery = z.object({
   platform: z.string().optional(),
-  isNy: z.string().optional(),
   enterpriseLogin: z.string().optional(),
   code_challenge: z.string().optional(),
   redirect_to: z.string().optional(),

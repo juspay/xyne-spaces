@@ -137,6 +137,8 @@ export {
 export type {
   EncryptionBootstrapState,
   EncryptionBootstrapContextValue,
+  EncryptionBootstrapSnapshot,
+  EncryptionBootstrapCache,
 } from "./useEncryptionBootstrap.js";
 export { setCryptoLogger } from "../crypto/crypto-logger.js";
 

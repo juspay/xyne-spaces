@@ -250,7 +250,6 @@ export const auth = defineAuth(api, {
       connectWorkspace: 'session',
       connectWorkspaceInit: 'session',
     },
-    ozonetel: 'session',
     slackDesk: 'session',
     slackUser: {
       callback: 'public',

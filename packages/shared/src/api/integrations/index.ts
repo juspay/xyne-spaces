@@ -9,12 +9,11 @@ import { integrationsSlackDesk } from './slack-desk/index.js';
 import { integrationsAppDesk } from './app-desk/index.js';
 import { integrationsWorkspaceDesk } from './workspace-desk/index.js';
 import { integrationsDesk } from './desk/index.js';
-import { integrationsOzonetel } from './ozonetel/index.js';
 
 const dateish = z.union([z.date(), z.string()]);
 
 // Desks fed by an integration: Slack, Xyne Apps, the workspace's shared mailbox, email desks
-// (Google / Microsoft), and Ozonetel telephony. All need a login; who may manage a desk is checked
+// (Google / Microsoft). All need a login; who may manage a desk is checked
 // by its handler.
 
 /** A Slack or app desk reply, as posted. */
@@ -38,7 +37,6 @@ const mailboxStatus = z.object({
 });
 const authUrl = z.object({ authUrl: z.string() });
 /** Saving the configuration or subscribing to live events; `subscribeMessage` when telephony was (re)subscribed. */
-const ozonetelMutation = z.object({ ok: z.literal(true), subscribeMessage: z.string().optional() });
 
 const channelId = z.object({ channelId: z.string() });
 const conversationId = z.object({ conversationId: z.string() });
@@ -53,7 +51,6 @@ const deskReplyBody = z.object({ body: z.string().optional(), attachmentIds: z.a
 
 // ─── Email desks (`/integrations/desk`) ────────────────────────────────────────
 
-// ─── Ozonetel telephony (`/integrations/ozonetel`) ─────────────────────────────
 // Support read (toolbar, linking a call) or support admin (configuration). The configuration and
 // link bodies are checked by the handlers' own schemas.
 
@@ -139,5 +136,4 @@ export const integrations = route('/integrations', {
   appDesk: integrationsAppDesk,
   workspaceDesk: integrationsWorkspaceDesk,
   desk: integrationsDesk,
-  ozonetel: integrationsOzonetel,
 });

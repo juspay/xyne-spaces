@@ -1,4 +1,4 @@
-import { ReactElement, useState, useMemo, useRef, useEffect } from 'react';
+import { ReactElement, useState, useMemo, useEffect } from 'react';
 import {
   MailPlus,
   Send,
@@ -12,7 +12,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button/Button';
-import Input from '../../components/ui/Input/Input';
+import { InviteEmailField } from '../../components/ui/InviteEmailField/InviteEmailField';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,7 +29,11 @@ import { cn } from '../../utils/classNames';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { mutators } from '../../zero/mutators';
-import { apiInstance } from '../../services/clients/apiClient';
+import {
+  MAX_INVITES_PER_BATCH,
+  getInviteButtonLabel,
+  useBulkInvite,
+} from '../../hooks/useBulkInvite';
 import Dialog from '../../components/ui/Dialog';
 import { usePlatform } from '../../hooks/usePlatform';
 
@@ -52,14 +56,19 @@ interface InvitationsTabProps {
 export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): ReactElement => {
   const self = useSelf();
   const z = useZero();
-  const [email, setEmail] = useState('');
   const [role, setRole] = useState<WorkspaceRole>(WorkspaceRole.MEMBER);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [confirmEmails, setConfirmEmails] = useState<string[]>([]);
   const [entityType, setEntityType] = useState<string>('');
   const [entityId, setEntityId] = useState('');
   const { isMobile } = usePlatform();
-  const emailInputRef = useRef<HTMLInputElement>(null);
+  const invite = useBulkInvite({
+    workspaceId: self?.workspaceId,
+    entity:
+      role === WorkspaceRole.GUEST && entityType && entityId ? { entityId, entityType } : undefined,
+    enabled: true,
+  });
+  const isSubmitting = invite.isInviting;
 
   const allChannels = useAllChannels();
 
@@ -103,8 +112,9 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
   }, [allInvitations, self?.workspaceId]);
 
   const validateForm = (): boolean => {
-    if (!email.trim()) {
+    if (!invite.entries.length && !invite.draft.trim()) {
       toast.error('Please enter an email address');
+      invite.inputRef.current?.focus();
       return false;
     }
     if (!self?.workspaceId) {
@@ -126,38 +136,25 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
 
   const openConfirmDialog = (): void => {
     if (!validateForm()) return;
+    const emails = invite.sendableEmails();
+    invite.commitDraft();
+    if (!emails.length) {
+      invite.inputRef.current?.focus();
+      return;
+    }
+    setConfirmEmails(emails);
     setShowConfirmDialog(true);
   };
 
   const handleSendInvitation = async (): Promise<void> => {
     if (!validateForm()) return;
 
-    setIsSubmitting(true);
-    try {
-      const payload: Record<string, unknown> = {
-        email: email.trim(),
-        role,
-        workspaceId: self!.workspaceId,
-      };
-
-      if (role === WorkspaceRole.GUEST) {
-        payload['entityId'] = entityId.trim();
-        payload['entityType'] = entityType;
-      }
-
-      await apiInstance.post('/invitations', payload);
-
-      toast.success(`Invitation sent to ${email}`);
-      setEmail('');
+    const result = await invite.submit(role);
+    setShowConfirmDialog(false);
+    if (result && !result.counts.failed && !result.remaining) {
       setRole(WorkspaceRole.MEMBER);
       setEntityType('');
       setEntityId('');
-      setShowConfirmDialog(false);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to send invitation';
-      toast.error(message);
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -193,10 +190,10 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
   useEffect((): (() => void) | void => {
     if (!isActive || isMobile) return;
     const rafId = requestAnimationFrame(() => {
-      emailInputRef.current?.focus();
+      invite.inputRef.current?.focus();
     });
     return () => cancelAnimationFrame(rafId);
-  }, [isActive, isMobile]);
+  }, [isActive, isMobile, invite.inputRef]);
 
   return (
     <div className='space-y-6'>
@@ -219,20 +216,14 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
         </div>
 
         <div className='space-y-3'>
-          <div className='flex gap-3 flex-wrap'>
-            <Input
-              ref={emailInputRef}
-              type='email'
-              placeholder='Enter email address...'
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !isSubmitting) {
-                  void handleSendInvitation();
-                }
-              }}
-              className='flex-1 min-w-[200px]'
-            />
+          <InviteEmailField
+            invite={invite}
+            inputId='workspace-invite-emails-admin'
+            hintId='workspace-invite-hint-admin'
+            trackCategory='workspace-management'
+            onSubmit={openConfirmDialog}
+          />
+          <div className='flex gap-3 flex-wrap pt-1'>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -283,15 +274,15 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
               onClick={openConfirmDialog}
               data-track-category='workspace-management'
               data-track-name='OPEN_INVITE_CONFIRM'
-              disabled={isSubmitting || !email.trim()}
-              className='gap-2'
+              disabled={isSubmitting}
+              className='ml-auto gap-2 tabular-nums'
             >
               {isSubmitting ? (
                 <Loader2 className='w-4 h-4 animate-spin' />
               ) : (
                 <Send className='w-4 h-4' />
               )}
-              {isSubmitting ? 'Sending...' : 'Send'}
+              {getInviteButtonLabel(invite, 'Send')}
             </Button>
           </div>
 
@@ -353,8 +344,13 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
             <div className='flex items-center gap-3'>
               <Mail className='w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0' />
               <div>
-                <p className='text-xs text-amber-700 dark:text-amber-300'>Email</p>
-                <p className='text-sm font-semibold text-amber-900 dark:text-amber-100'>{email}</p>
+                <p className='text-xs text-amber-700 dark:text-amber-300'>
+                  {confirmEmails.length === 1 ? 'Email' : `${confirmEmails.length} emails`}
+                </p>
+                <p className='text-sm font-semibold text-amber-900 dark:text-amber-100 break-all'>
+                  {confirmEmails.slice(0, 3).join(', ')}
+                  {confirmEmails.length > 3 && ` +${confirmEmails.length - 3} more`}
+                </p>
               </div>
             </div>
             <div className='border-t border-amber-200 dark:border-amber-800' />
@@ -375,7 +371,8 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
                   <div>
                     <p className='text-xs text-amber-700 dark:text-amber-300'>Access</p>
                     <p className='text-sm font-semibold text-amber-900 dark:text-amber-100 capitalize'>
-                      {entityType.toLowerCase()}: {entityId}
+                      {entityType.toLowerCase()}:{' '}
+                      {entityOptions.find(option => option.value === entityId)?.label ?? entityId}
                     </p>
                   </div>
                 </div>
@@ -385,8 +382,8 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
 
           <p className='text-xs text-amber-700 dark:text-amber-400'>
             {role === WorkspaceRole.GUEST
-              ? `Once accepted, this user will join as a guest with access limited to the selected ${entityType.toLowerCase()}.`
-              : `Once accepted, this user will become a workspace member with role ${role.toLowerCase()}.`}
+              ? `Once accepted, ${confirmEmails.length === 1 ? 'this user' : 'these users'} will join as guests with access limited to the selected ${entityType.toLowerCase()}.`
+              : `Once accepted, ${confirmEmails.length === 1 ? 'this user' : 'these users'} will become workspace members with role ${role.toLowerCase()}.`}
           </p>
 
           <div className='flex gap-3 justify-end pt-2'>
@@ -404,19 +401,18 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
               data-track-category='workspace-management'
               data-track-name='SEND_INVITATION'
               disabled={isSubmitting}
-              className='gap-2'
+              className='gap-2 tabular-nums'
             >
               {isSubmitting ? (
-                <>
-                  <Loader2 className='w-4 h-4 animate-spin' />
-                  Sending...
-                </>
+                <Loader2 className='w-4 h-4 animate-spin' />
               ) : (
-                <>
-                  <Send className='w-4 h-4' />
-                  Send Invitation
-                </>
+                <Send className='w-4 h-4' />
               )}
+              {isSubmitting
+                ? getInviteButtonLabel(invite, 'Sending...')
+                : confirmEmails.length > 1
+                  ? `Send ${confirmEmails.length} Invitations`
+                  : 'Send Invitation'}
             </Button>
           </div>
         </div>
@@ -483,6 +479,10 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
             <h3 className='font-medium text-foreground'>How invitations work</h3>
             <ul className='mt-2 text-sm text-muted-foreground space-y-1 list-disc list-inside'>
               <li>Invited users will receive an email with a link to join</li>
+              <li>
+                Paste up to {MAX_INVITES_PER_BATCH} emails at once. Anyone already in the workspace
+                or already invited is skipped
+              </li>
               <li>They can accept the invitation to join your workspace</li>
               <li>You can revoke invitations at any time before they are accepted</li>
               <li>Once accepted, users become workspace members with the assigned role</li>

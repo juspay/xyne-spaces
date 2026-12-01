@@ -40,6 +40,8 @@ import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
+import telephonyRoutes from '@/integrations/routes/telephony';
+import xSocialMediaRoutes from '@/integrations/routes/social-media/x';
 import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
 // Disabled (all workers)
@@ -57,10 +59,12 @@ import ttsRoutes from '@/routes/tts';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import transcriptionAgentRoutes from '@/routes/transcriptionAgent';
 import livekitWebhookRoutes from '@/routes/livekitWebhook';
+import recordingTemplateRoutes from '@/routes/recordingTemplate';
 import zeroRoutes from '@/routes/zero';
 import encryptionRoutes from '@/routes/encryption';
 import encryptionManifestRoutes from '@/routes/encryptionManifest';
 import transitRoutes from '@/routes/transit';
+import flowRoutes from '@/routes/flow';
 import attachmentRoutes from '@/routes/attachments';
 import draftAttachmentRoutes from '@/routes/draftAttachments';
 import { notificationService } from '@/notification-service';
@@ -73,6 +77,7 @@ import auditLogRoutes from '@/routes/auditLogs';
 import recordingPointerBackfillRoutes from '@/routes/recordingPointerBackfill';
 import formEntityValueBackfillRoutes from '@/routes/formEntityValueBackfill';
 import sdlcRepoCredentialBackfillRoutes from '@/routes/sdlcRepoCredentialBackfill';
+import callRoutingBackfillRoutes from '@/routes/callRoutingBackfill';
 import searchMetricsRoutes from '@/routes/searchMetrics';
 import searchFeedbackRoutes from '@/routes/searchFeedback';
 // Disabled (LLM)
@@ -257,6 +262,9 @@ export class App {
 
     // LiveKit webhook routes (MUST be before body parser for raw body signature verification)
     this.app.use('/api/livekit', livekitWebhookRoutes);
+    // The page egress opens to record an encrypted call; authenticated by egress's LiveKit
+    // recorder token, not a session, so it sits before the session-bound body middlewares.
+    this.app.use('/api/recording-template', webhookLimiter, recordingTemplateRoutes);
     this.app.use('/api/workflows-v2', workflowsPublicRouter);
 
     // Body parsing for all other routes (10mb limit)
@@ -362,6 +370,8 @@ export class App {
     // (runs as the system actor), and the '-backfill' suffix puts it behind backfillMountGuard.
     this.app.use('/api/admin/form-entity-value-backfill', formEntityValueBackfillRoutes);
     this.app.use('/api/admin/sdlc-repo-credential-backfill', sdlcRepoCredentialBackfillRoutes);
+    // Moves call routing saved on connections before per-desk settings onto the desks; caller's workspace only.
+    this.app.use('/api/admin/call-routing-backfill', callRoutingBackfillRoutes);
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
     // so it opens its own runAsSystem scope rather than taking workspaceScopedRoute.
 
@@ -404,6 +414,10 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
+    this.app.use('/api/integrations/telephony', authMiddleware.authenticate, telephonyRoutes);
+    // X (Twitter) desks: still Express. The rest of /api/integrations/social-media is typed; these
+    // routes log in per route and got their body parsers from the old social-media router.
+    this.app.use('/api/integrations/social-media', express.json(), express.urlencoded({ extended: false }), xSocialMediaRoutes);
     this.app.use('/api/channels', authMiddleware.authenticate, channelRoutes);
     // Claw MCP route (user + app auth) — must be before /api/conversations
     this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
@@ -416,6 +430,8 @@ export class App {
     this.app.use('/api/encryption', authMiddleware.authenticate, encryptionRoutes);
     this.app.use('/api/encryption-manifest', authMiddleware.authenticate, encryptionManifestRoutes);
     this.app.use('/api/transit', authMiddleware.authenticate, transitRoutes);
+    // Flow card actions (user auth). Not under /api/apps, which belongs to bots behind the transit proxy.
+    this.app.use('/api/flow', authMiddleware.authenticate, flowRoutes);
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
     this.app.use('/api/calls/admin', authMiddleware.authenticate, callAdminRoutes);

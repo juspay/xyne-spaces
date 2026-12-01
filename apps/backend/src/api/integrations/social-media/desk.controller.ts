@@ -15,6 +15,7 @@ import {
   authorizeSocialMediaManager,
   canAccessSocialMediaChannel,
 } from '@/integrations/routes/social-media/access';
+import { teardownXSource } from '@/integrations/routes/social-media/x';
 import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[SocialMediaRoutes]';
@@ -163,6 +164,19 @@ export const disconnectSocialMediaDesk = controller(api.integrations.socialMedia
         },
         data: { credentials: '' },
       });
+
+      // X: stop event delivery (X bills per delivered event) and revoke tokens; keep app keys.
+      const xSources = await db.externalSource.findMany({
+        where: { channelId: input.params.channelId, workspaceId, sourceType: ExternalSourcePlatform.X },
+        select: { id: true },
+      });
+      for (const source of xSources) {
+        try {
+          await teardownXSource(source.id);
+        } catch (error) {
+          logger.warn(`${TAG} X teardown failed during desk disconnect`, { sourceId: source.id, error: String(error) });
+        }
+      }
 
       return { message: 'Social media desk disconnected', sourceCount: result.count };
     } catch (error) {

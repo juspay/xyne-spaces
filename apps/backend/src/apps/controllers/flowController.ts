@@ -67,7 +67,7 @@ function parseAppIdFromContent(content: string): string | null {
 export class FlowController {
   /**
    * Execute a flow action — synchronous, stateless.
-   * POST /api/apps/flow/action
+   * POST /api/flow/action
    *
    * The full current screen JSON (context.flowJSON) travels in the request body,
    * so this endpoint needs no DB read to process the action.

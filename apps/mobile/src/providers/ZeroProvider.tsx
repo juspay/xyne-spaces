@@ -67,8 +67,9 @@ const resolvedAccessTokenMatchesWorkspace = (
 
 const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement | null => {
   const { user, token } = useAuth();
-  // Zero opens only once the transit key is registered and its cookie set (never on a failed
-  // setup): the sync proxy reads the key once, when the websocket connects.
+  // Zero opens only once the transit key is set up from the last registration (or registered,
+  // when there is none) and its cookie set, never on a failed setup: the sync proxy reads the
+  // key once, when the websocket connects.
   const {
     isReady: encryptionReady,
     error: encryptionError,

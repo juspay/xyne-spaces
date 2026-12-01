@@ -49,7 +49,6 @@ export { health, healthDetails, liveness, readiness } from '@/api/health/health.
 export { connectChannelApp, disconnectAppDesk, disconnectChannelApp, listChannelApps, listDeskApps, reconnectAppDesk, replyFromAppDesk } from '@/api/integrations/app-desk.controller';
 export { disconnectDesk, dlMemberSyncInit, dlMemberSyncStatus, reconnectInit } from '@/api/integrations/desk.controller';
 export { callback, connect as connect_integrations, connectChannelEmailWorkspace as connectChannelEmailWorkspace_integrations, connectChannelEmailWorkspaceInit as connectChannelEmailWorkspaceInit_integrations, connectInit as connectInit_integrations, connectWorkspace as connectWorkspace_integrations, connectWorkspaceInit as connectWorkspaceInit_integrations } from '@/api/integrations/microsoft.controller';
-export { campaigns, getConfig as getConfig_integrations, linkCall, saveConfig as saveConfig_integrations, subscribeLiveEvents, toolbar } from '@/api/integrations/ozonetel.controller';
 export { connectChannelSlack, disconnectSlackDesk, getChannelSlack, listSlackChannels, listSlackUsers, replyFromSlackDesk, setSlackTriggerMode } from '@/api/integrations/slack-desk.controller';
 export { callback as callback_slackUser, connect as connect_slackUser, disconnect as disconnect_slackUser, status } from '@/api/integrations/slack-user.controller';
 export { addAppStoreApps, connectAppStoreDesk, disconnectAppStoreApp, reconnectAppStoreApp, replaceAppStoreCredentials } from '@/api/integrations/social-media/app-store.controller';

@@ -34,6 +34,7 @@ import { findDuplicateEmailConversation } from '../../utils/vespaDuplicateDetect
 import { collectDlCandidates, dlAddressesFor } from '@/services/dlResolver';
 import { db } from '@/database/client';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
+import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import {
   buildChannelEmailMessageMetadata,
@@ -306,7 +307,7 @@ export class ExternalSourceCore {
 
     if (existingExtMsg && isDeskChannel) {
       const existingEmail =
-        source.sourceType === 'ozonetel' &&
+        isCallProviderSourceType(source.sourceType) &&
         existingExtMsg.entityType === ExternalEntityType.EMAIL &&
         existingExtMsg.entityId
           ? await this.emailRepo.findById(existingExtMsg.entityId)
@@ -398,9 +399,12 @@ export class ExternalSourceCore {
           ? MessageDirection.OUTGOING
           : MessageDirection.INCOMING,
         entityType: isDeskChannel ? ExternalEntityType.EMAIL : ExternalEntityType.MESSAGE,
-        // Override createdAt with the real event time for Instagram/Facebook only (24h window check).
-        // Other adapters keep @default(now()) to avoid reordering historical imports.
-        ...(isMetaMessagingPlatform(source.sourceType) && { createdAt: normalizedData.metadata.timestamp }),
+        // Override createdAt with the real event time for Instagram/Facebook (24h window check) and X
+        // (its reply sender picks the channel the customer last wrote on, and polled backfill
+        // arrives out of order). Other adapters keep @default(now()) to avoid reordering historical imports.
+        ...((isMetaMessagingPlatform(source.sourceType) || source.sourceType === ExternalSourcePlatform.X) && {
+          createdAt: normalizedData.metadata.timestamp,
+        }),
       });
     }
 
@@ -411,6 +415,7 @@ export class ExternalSourceCore {
         entityId: resolvedEntityId,
         sourceId: source.id,
         normalizedData,
+        isNew,
       });
     }
 
@@ -434,10 +439,10 @@ export class ExternalSourceCore {
     normalizedData: NormalizedData,
   ): Promise<string[]> {
     const workspaceId = source.workspaceId;
-    if (source.sourceType === 'ozonetel') {
+    if (isCallProviderSourceType(source.sourceType)) {
       const channelId =
-        typeof normalizedData.metadata.ozonetelChannelId === 'string'
-          ? normalizedData.metadata.ozonetelChannelId.trim()
+        typeof normalizedData.metadata.telephonyChannelId === 'string'
+          ? normalizedData.metadata.telephonyChannelId.trim()
           : '';
       if (!channelId) return [];
 
