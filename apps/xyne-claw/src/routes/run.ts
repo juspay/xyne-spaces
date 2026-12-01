@@ -594,6 +594,18 @@ function refuseWhileDraining(_req: Request, res: Response, next: NextFunction): 
   next();
 }
 
+/**
+ * POST /run — claw-auth starts a run here.
+ *
+ * The two middlewares before the handler do the shape checking that used to be
+ * written by hand at the top of this function: reportUndeclaredBodyKeys logs
+ * body keys the schema has not declared yet, then validate rejects a malformed
+ * body with a 400 naming the field. The shapes live in schema/run.ts.
+ *
+ * What deliberately stayed here: the cwd check below. isAllowedCwd reads
+ * XYNE_CLAW_ALLOWED_CWD_ROOTS when the request arrives, so it cannot be
+ * expressed as a static schema rule.
+ */
 router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclaredBodyKeys(internalRunPayloadSchema, "run"), validate({ body: internalRunPayloadSchema }), async (req, res: Response) => {
 
   const {

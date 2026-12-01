@@ -1,9 +1,37 @@
 /**
- * Wire contracts for the routes in run.ts.
  *
- * Loose, not strict: claw-auth spreads opaque objects into these bodies and
- * replays stored payloads, so unknown keys must pass through.
- * `reportUndeclaredBodyKeys` logs them until the declared set can be closed.
+ * Human explanation of this file :
+ *
+ * One schema per route in run.ts — the shape each endpoint will accept.
+ *
+ * internalRunPayloadSchema   -> POST /run, the big one claw-auth sends to start a run
+ * clearSessionSchema         -> POST /clear-session
+ * cloneSessionSchema         -> POST /clone-session
+ * runSessionParamsSchema     -> the :sessionId in POST /run/:sessionId/cancel
+ *                               and POST /run/:sessionId/interrupt-with-reply
+ * chainJudgeSchema           -> POST /chain-judge
+ * providerProbeSchema        -> POST /internal/provider-probe
+ * generatePromptSchema       -> POST /generate-prompt
+ * generateRoutingCardSchema  -> POST /generate-routing-card
+ * generateOutputFormatSchema -> POST /generate-output-format
+ * suggestToolsSchema         -> POST /suggest-tools
+ *
+ * Why this is required : these bodies arrived unvalidated, so a malformed
+ * field became a confusing failure deep inside a handler instead of a 400 at
+ * the door naming what was wrong.
+ *
+ * Why every object is loose rather than strict : claw-auth spreads opaque
+ * objects into these bodies and replays stored payloads, so an unknown key has
+ * to pass through rather than reject the whole request.
+ * `reportUndeclaredBodyKeys` logs those keys until the declared set can be
+ * closed and the objects tightened.
+ *
+ * Why some checks are deliberately NOT here : anything that depends on
+ * request-time state stays in the handler. `cwd` is the clearest case —
+ * isAllowedCwd reads XYNE_CLAW_ALLOWED_CWD_ROOTS when the request arrives, so
+ * it cannot be a static rule. The comments on individual schemas below say
+ * which other checks stayed behind, and why moving them would change
+ * behaviour.
  */
 import { z } from "zod";
 import { boundedText, nonBlankString, safeId, trimmedSafeId, truncatedText } from "./common.js";

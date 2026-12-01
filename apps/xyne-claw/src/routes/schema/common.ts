@@ -1,8 +1,34 @@
 /**
- * Shared request-validation primitives for the runtime's routes.
  *
- * Callers are internal and authenticated, so a body that fails to parse is a
- * bug or an attack, never routine traffic: reject loudly, naming the field.
+ * Human explanation of this file :
+ *
+ * The small building blocks every route schema is made from, plus the
+ * middleware that actually runs them.
+ *
+ * nonEmptyString   -> text that is present after trimming
+ * safeId           -> an id safe to put in a file path or a URL
+ * trimmedSafeId    -> same, for a value the handler trimmed before checking
+ * nonBlankString   -> present once trimmed, but passed through untrimmed
+ * sessionId        -> bounded and present, with no charset check
+ * boundedText(n)   -> reject anything longer than n
+ * truncatedText(n) -> cut to n instead of rejecting
+ *
+ * validate         -> the middleware: parses body / query / params, or 400s
+ * validatedQuery   -> read the parsed query a handler was given
+ * validatedParams  -> read the parsed params a handler was given
+ * reportUndeclaredBodyKeys -> log body keys no schema declares, without rejecting
+ *
+ * Why this is required : callers are internal and authenticated, so a body
+ * that fails to parse is a bug or an attack, never ordinary traffic. Rejecting
+ * loudly and naming the offending field is what makes that findable.
+ *
+ * Why there is both a bounded and a truncated text helper : some fields can
+ * safely 400 on oversize input; others are reached from a browser wizard,
+ * where a long prompt must not turn into an error.
+ *
+ * Why query and params land in res.locals rather than back on the request :
+ * under Express 5 req.query is a getter with no setter, and this package is
+ * typed against Express 5 while running on Express 4.
  */
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
