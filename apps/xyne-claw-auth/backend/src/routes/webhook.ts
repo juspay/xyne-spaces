@@ -46,7 +46,6 @@ import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
 import { handleTwinApprovalResult, withTwinSuffix } from "../services/twinResultDelivery.js";
 import { recordTwinApprovalPending } from "../services/twinResponseFeedback.js";
 import { buildSpacesMentionLookups } from "../lib/mention-lookups.js";
-import { mintSessionToken } from "../lib/session-tokens.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
@@ -2557,15 +2556,6 @@ export async function handleAutomationWebhook(
           ...(sdlcProfile ? { sdlcContext: payload.sdlcContext } : {}),
         }
       : undefined;
-  const resultToken = interpose
-    ? mintSessionToken({
-        sessionId: sessionId!,
-        userId: clawUserId,
-        agentSlug,
-        ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
-        ttlSeconds: 3600,
-      })
-    : undefined;
   const fastModeEnabled = await resolveFastMode(payload.conversationId, agentSlug, forwardedAgentConfig);
 
   // Resolve the agent's configured provider so an automation run uses the same
@@ -2675,9 +2665,8 @@ export async function handleAutomationWebhook(
           ...(sdlcProfile ? { detached: true } : {}),
           callbackUrl: clawCallbackUrl,
           // No sessionToken: the shared run layer mints its own for this run and
-          // forwards THAT one, so a body value is never read. resultToken is
-          // still stored on the recovery payload below, which is replayed by a
-          // different path.
+          // forwards THAT one, so a body value is never read — on this path or on
+          // the recovery replay.
           ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
           fastMode: fastModeEnabled,
           // Primary provider — the pod keys its model off `provider` (defaults to
@@ -2767,7 +2756,13 @@ export async function handleAutomationWebhook(
       progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       channelId: payload.channelId ?? "",
       ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
-      ...(resultToken ? { sessionToken: resultToken } : {}),
+      // No sessionToken stored. It was the result token, and nothing read it
+      // back: prepareRun mints its own per dispatch and forwards THAT one, so a
+      // body-supplied sessionToken appears in neither its destructure nor its
+      // body type on any path, replay included. Storing it only parked a
+      // credential in Redis for the recovery TTL — and the dispatch boundary
+      // lists sessionToken in TRUST_BEARING_FIELDS, so a replayed payload
+      // carrying one is refused once recovery moves onto the boundary.
       ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
       fastMode: fastModeEnabled,
       ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
