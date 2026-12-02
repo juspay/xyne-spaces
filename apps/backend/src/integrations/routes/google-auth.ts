@@ -675,7 +675,7 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
     }
     logger.info(`${TAG} Tokens obtained successfully`);
 
-    if (isRecording) {
+    if (stateData.mode === 'recording-email' || stateData.mode === 'recording-doc') {
       const isRecordingDoc = stateData.mode === 'recording-doc';
       if (!stateData.userId || !stateData.workspaceId || !stateData.expectedEmail || !tokens.id_token) {
         throw new Error(`Invalid recording ${isRecordingDoc ? 'Google Docs' : 'email'} OAuth state`);
