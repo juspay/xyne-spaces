@@ -660,7 +660,7 @@ const envSchema = Joi.object({
   ENABLE_PROVIDER_REVOCATION_CHECK: Joi.boolean().default(true),
   // Email fetch
   EMAIL_FETCH_BATCH_SIZE: Joi.number().integer().default(10),
-  EMAIL_FETCH_BATCH_DELAY_MS: Joi.number().integer().default(5000),
+  EMAIL_FETCH_BATCH_DELAY_MS: Joi.number().integer().default(2000),
   GMAIL_WEBHOOK_MAX_BATCH: Joi.number().integer().min(1).default(50),
   EMAIL_MERGE_MODE_DEFAULT: Joi.string().valid('DISABLED', 'ENABLED').default('ENABLED'),
   // Docling Configuration
