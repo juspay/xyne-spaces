@@ -1,7 +1,9 @@
 locals {
   all_buckets = ["main", "docs", "canvas", "recordings", "workflows", "transcription", "bundles", "claw"]
 
-  identities = {
+  identities = merge(local.base_identities, { for k, v in local.redis_only_identities : k => v if var.redis_iam })
+
+  base_identities = {
     backend = {
       account_id = "${var.name}-backend"
       ksa_names  = ["xyne-backend"]
@@ -39,6 +41,17 @@ locals {
     }
   }
 
+  # Identities that exist only to log in to Memorystore for Valkey.
+  redis_only_identities = {
+    lighton = {
+      account_id = "${var.name}-lighton"
+      ksa_names  = ["xyne-lighton-ocr"]
+      buckets    = {}
+    }
+  }
+
+  redis_identities = ["backend", "worker", "claw", "claw_auth", "transcription", "lighton"]
+
   bucket_bindings = merge([
     for identity, spec in local.identities : {
       for bucket, role in spec.buckets : "${identity}:${bucket}" => {
@@ -73,6 +86,14 @@ resource "google_storage_bucket_iam_member" "this" {
   bucket = each.value.bucket
   role   = each.value.role
   member = google_service_account.this[each.value.identity].member
+}
+
+resource "google_project_iam_member" "redis" {
+  for_each = var.redis_iam ? toset(local.redis_identities) : toset([])
+
+  project = var.project
+  role    = "roles/memorystore.dbConnectionUser"
+  member  = google_service_account.this[each.key].member
 }
 
 resource "google_service_account_iam_member" "workload_identity" {

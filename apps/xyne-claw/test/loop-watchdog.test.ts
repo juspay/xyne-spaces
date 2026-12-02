@@ -199,6 +199,11 @@ describe("redisWorkerConfig", () => {
     expect(cfg?.refreshScript).toContain("redis.call('GET', KEYS[1])");
   });
 
+  it("leaves TLS off when REDIS_TLS is false", () => {
+    const cfg = redisWorkerConfig({ REDIS_HOST: "redis.internal", REDIS_TLS: "false" });
+    expect(cfg?.options).not.toHaveProperty("tls");
+  });
+
   it("refreshes the alive key well inside its own TTL", () => {
     expect(POD_ALIVE_REFRESH_INTERVAL_MS * 3).toBeLessThan(POD_ALIVE_TTL_SECONDS * 1_000);
     expect(OWNERSHIP_REFRESH_INTERVAL_MS * 3).toBeLessThan(OWNERSHIP_TTL_SECONDS * 1_000);

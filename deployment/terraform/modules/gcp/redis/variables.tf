@@ -66,3 +66,34 @@ variable "labels" {
   type    = map(string)
   default = {}
 }
+
+variable "engine" {
+  type    = string
+  default = "redis"
+
+  validation {
+    condition     = contains(["redis", "valkey"], var.engine)
+    error_message = "engine must be redis or valkey."
+  }
+}
+
+variable "subnetwork" {
+  description = "Subnetwork for the Private Service Connect endpoint; required for engine valkey."
+  type        = string
+  default     = ""
+}
+
+variable "valkey_version" {
+  type    = string
+  default = "VALKEY_7_2"
+}
+
+variable "valkey_node_type" {
+  type    = string
+  default = "STANDARD_SMALL"
+}
+
+variable "valkey_replica_count" {
+  type    = number
+  default = 1
+}

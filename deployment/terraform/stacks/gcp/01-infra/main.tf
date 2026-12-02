@@ -15,8 +15,14 @@ locals {
     "monitoring.googleapis.com",
   ] : []
 
+  valkey_services = var.enable_apis && local.redis_valkey ? [
+    "memorystore.googleapis.com",
+    "networkconnectivity.googleapis.com",
+  ] : []
+
   postgres_managed = var.postgres_mode == "managed"
   redis_managed    = var.redis_mode == "managed"
+  redis_valkey     = local.redis_managed && var.redis_engine == "valkey"
   storage_managed  = var.storage_mode == "managed"
 
   worker_ksa_names = [for w in var.worker_names : "xyne-worker-${w}"]
@@ -92,7 +98,7 @@ module "contract" {
 }
 
 resource "google_project_service" "this" {
-  for_each = toset(local.services)
+  for_each = toset(concat(local.services, local.valkey_services))
 
   project            = var.project
   service            = each.key
@@ -196,12 +202,17 @@ module "redis" {
   project                    = var.project
   region                     = var.region
   name                       = var.name
+  engine                     = var.redis_engine
   network                    = module.network.network_id
+  subnetwork                 = module.network.subnet_id
   private_service_range_name = module.network.private_service_range_name
   tier                       = var.redis_tier
   memory_size_gb             = var.redis_memory_size_gb
   redis_version              = var.redis_version
   tls                        = var.redis_tls
+  valkey_version             = var.valkey_version
+  valkey_node_type           = var.valkey_node_type
+  valkey_replica_count       = var.valkey_replica_count
   maintenance_window         = var.redis_maintenance_window
   redis_configs              = var.redis_configs
   labels                     = var.labels
@@ -237,6 +248,7 @@ module "iam" {
   namespace    = var.namespace
   worker_names = var.worker_names
   buckets      = local.storage_managed ? module.storage[0].bucket_names : {}
+  redis_iam    = local.redis_valkey
 
   depends_on = [google_project_service.this]
 }

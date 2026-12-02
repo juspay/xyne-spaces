@@ -31,6 +31,7 @@
     "@types/pdfkit": "0.17.6",
     "@xyne/icons": "workspace:*",
     "@whiskeysockets/baileys": "6.7.24",
+    "@xyne/redis-iam": "workspace:*",
     "@xyne/shared": "workspace:*",
     "@xyne/storage": "workspace:*",
     "bullmq": "5.81.2",

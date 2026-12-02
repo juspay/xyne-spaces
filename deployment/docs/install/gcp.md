@@ -130,6 +130,7 @@ The variables that only exist on GCP, or behave differently here:
 | `dns_zone` | the Cloud DNS managed zone *name* (`xyne-example-com`), not the DNS name |
 | `ingress_static_ip` | default `true`: reserve `xyne-ingress` and pin the gateway Service to it |
 | `redis_tls` | keep `false`; the Memorystore CA is not handed to the apps ([Known limits](#known-limits)) |
+| `redis_engine` | `redis` (default, Memorystore for Redis, AUTH string) or `valkey` (Memorystore for Valkey, IAM auth) ([Memorystore for Valkey](#memorystore-for-valkey)) |
 | `sandbox_enabled` | a pool with `UBUNTU_CONTAINERD` and nested virtualization on N1/N2 machines |
 
 GCP has no GPU pool yet, so the [OCR](../features/ocr.md) model server and the
@@ -282,6 +283,23 @@ Largest first, for the defaults: the `general` pool (three `e2-standard-4` at mi
 the GKE cluster fee, Cloud Storage by volume. LiveKit adds two `n2-standard-4` VMs and a global
 load balancer; Vespa adds `n2-standard-8` nodes with `pd-ssd`; `postgres_read_replica` adds a
 second Cloud SQL instance. The bastion (`e2-small`) is negligible.
+
+## Memorystore for Valkey
+
+`redis_engine = "valkey"` creates Memorystore for Valkey (cluster mode off, one shard) instead of
+Memorystore for Redis:
+
+- **Auth**: IAM only, no password. The backend, worker, claw, claw-auth, transcription and lighton
+  service accounts get `roles/memorystore.dbConnectionUser`, and the apps get
+  `REDIS_IAM_AUTH=true`, which makes them fetch a fresh access token on every connect.
+- **Network**: Private Service Connect through a service connection policy on the cluster subnet,
+  so it needs `memorystore.googleapis.com` and `networkconnectivity.googleapis.com` (enabled by
+  `enable_apis`) and the Network Connectivity Service Connection Policy Admin role.
+- **TLS**: always on; the apps do not verify the server certificate.
+- **LiveKit**: not supported, LiveKit only authenticates with a password. The plan fails when
+  `livekit_enabled` is set with it.
+- **Switching** an existing install between `redis` and `valkey` creates the new instance and
+  deletes the old one with its data, and the apps get a new address. Drain the queues first.
 
 ## Known limits
 

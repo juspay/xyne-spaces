@@ -163,14 +163,18 @@ The other scripts all take `--env` and `--env-dir`:
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
 | `redis_mode` | string | `managed` | `managed` (Memorystore), `incluster`, `external` |
+| `redis_engine` | string | `redis` | `managed` only. `redis`: Memorystore for Redis with an AUTH string. `valkey`: Memorystore for Valkey with service-account IAM auth and TLS. Changing it on an existing install replaces the instance and its data |
 | `redis_tier` | string | `STANDARD_HA` | `BASIC` or `STANDARD_HA` |
 | `redis_memory_size_gb` | number | `4` | |
 | `redis_version` | string | `REDIS_7_2` | |
 | `redis_tls` | bool | `false` | server TLS (`SERVER_AUTHENTICATION`); the CA is not distributed to the apps, keep false |
+| `valkey_version` | string | `VALKEY_7_2` | `redis_engine = "valkey"` only |
+| `valkey_node_type` | string | `STANDARD_SMALL` | `redis_engine = "valkey"` only; `SHARED_CORE_NANO`, `STANDARD_SMALL`, `HIGHMEM_MEDIUM`, `HIGHMEM_XLARGE` |
+| `valkey_replica_count` | number | `1` | `redis_engine = "valkey"` only |
 | `redis_maintenance_window` | object{day, hour, minutes} | Sunday 03:00 | |
 | `redis_configs` | map(string) | `{}` | Redis configuration parameters |
 | `external_redis` | object{host, port=6379, tls=false} | `{}` | for `external` mode |
-| `redis_auth` | string, sensitive | `""` | required for `incluster` and `external` with AUTH; ignored for `managed` (Memorystore generates the AUTH string) |
+| `redis_auth` | string, sensitive | `""` | required for `incluster` and `external` with AUTH; ignored for `managed` (Memorystore for Redis generates the AUTH string; Memorystore for Valkey uses IAM) |
 
 ### Storage
 
