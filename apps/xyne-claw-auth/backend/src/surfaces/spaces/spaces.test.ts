@@ -56,6 +56,7 @@ const ALL_ACTORS = [
   { kind: "providerRetry" as const, userId: "u", agentSlug: "a" },
   { kind: "agentTrigger" as const, userId: "u", agentSlug: "a" },
   { kind: "experimentRun" as const, userId: "u", agentSlug: "a" },
+  { kind: "aiCardContinuation" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -340,6 +341,13 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["APP_MENTIONED"],
+    }],
+    // flowCard's identity model plus the two server-derived config fields. Its
+    // own arm precisely so flowCard's four other sites don't inherit those.
+    ["aiCardContinuation", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "agentConfig", "providerConfigs"],
+      eventTypes: [],
     }],
   ];
 
@@ -805,6 +813,89 @@ describe("experiment-run actor — an epoch or checker run from a loop sequence"
     const res = await send({ callbackUrl: "http://auth.local/claw/api/v1/webhook/result" });
     expect(res.ok).toBe(true);
     expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
+    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
+  });
+
+  it("refuses a body that carries its own identity", async () => {
+    for (const field of ["userId", "orgId", "senderId"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "someone-else" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+});
+
+describe("ai-card-continuation actor — a Xyne AI card continuing its task", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const card = ALL_ACTORS.find((a) => a.kind === "aiCardContinuation")!;
+  const send = (body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor: card, agent, conversationId: "chat-1", body: { task: "hi", ...body } });
+
+  it("accepts exactly the four fields the continuation sends", async () => {
+    state.startRunInputs = [];
+    const res = await send({
+      callbackUrl: "http://auth.local/claw/api/v1/internal/agent-chat/a/chat/c/callback",
+      progressUrl: "http://auth.local/claw/api/v1/internal/agent-chat/a/chat/c/progress",
+      agentConfig: { tools: ["x"] },
+      providerConfigs: { claude: {} },
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("accepts no event type at all", async () => {
+    // The absence is load-bearing: the runtime withholds ask-user-question
+    // without one, so granting any value would change what the agent can do.
+    for (const value of ["APP_MENTIONED", "automation", "scheduled_job", "artifact_app", "chat", ""]) {
+      state.startRunInputs = [];
+      const res = await send({ eventType: value });
+      expect(res, `eventType "${value}" must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses triggerSource, skills and recordingRefs", async () => {
+    // triggerSource "chat" is real for this path, but it belongs on the AgentRun
+    // row the caller writes — in the run body it would open prepareRun's Slack
+    // and messaging-channel gates by value.
+    for (const field of ["triggerSource", "skills", "recordingRefs",
+                         "slackDelivery", "channelDelivery", "awakening", "sessionToken"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "x" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain(field);
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("is the only card actor allowed the two config fields", async () => {
+    // The whole reason this is a separate arm: flowCard and agentCall must not
+    // inherit agentConfig/providerConfigs by having them added to a shared one.
+    for (const kind of ["flowCard", "agentCall"] as const) {
+      const other = ALL_ACTORS.find((a) => a.kind === kind)!;
+      for (const field of ["agentConfig", "providerConfigs"]) {
+        expect(capabilitiesFor(other).privilegedFields, `${kind} must not get ${field}`).not.toContain(field);
+      }
+    }
+    for (const field of ["agentConfig", "providerConfigs"]) {
+      expect(capabilitiesFor(card).privilegedFields).toContain(field);
+    }
+  });
+
+  it("shapes the run as internal and trusted, which the idempotency key depends on", async () => {
+    // runShaping false would make prepareRun mint a random idempotencyKey and
+    // silently drop the card's own; bodyTrust false would reject its internal
+    // callback origin outright.
+    state.startRunInputs = [];
+    const res = await send({ idempotencyKey: "write_continue_abc" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({
+      isInternalRun: true,
+      isInternalS2SCaller: true,
+      skipOwnershipBackstop: true,
+      authenticatedUserId: "u",
+    });
     expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
   });
 

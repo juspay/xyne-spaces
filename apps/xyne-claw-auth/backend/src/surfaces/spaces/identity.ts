@@ -201,7 +201,27 @@ export type SpacesActor =
    * resolves from the owner's user record. The run row's own org is not the
    * value to pin here.
    */
-  | { kind: "experimentRun"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "experimentRun"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * A Xyne AI card continuing its task — an approved write tool, or answers to
+   * a question card.
+   *
+   * `userId` is the card's BAKED TARGET id, not a freshly authenticated user.
+   * What makes it safe to act on is the route's per-request gate, which runs
+   * before this actor is ever built: the clicker arrives in Flow's signed
+   * context and must either match the baked id (matchesCallerUserId) or, for an
+   * owner-signed automation card, be in the automation owner's org — both 403
+   * fail-closed. So: card-baked and clicker-gated.
+   *
+   * The conversation is NOT re-checked. Its id also comes off the card, and
+   * nothing verifies the actor can reach it — a pre-existing gap shared with
+   * every flow-card path, preserved here rather than introduced.
+   *
+   * `orgId` is omitted: the call site sends no x-org-id, so the agent lookup
+   * resolves from the owner's user record — which is the same value the route
+   * already computed for its own non-run uses.
+   */
+  | { kind: "aiCardContinuation"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

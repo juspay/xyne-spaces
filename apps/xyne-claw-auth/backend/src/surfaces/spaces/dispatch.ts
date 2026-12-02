@@ -258,6 +258,34 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
       };
+    // A Xyne AI card continuing its task. Its own arm rather than flowCard,
+    // which it otherwise matches on identity: it needs agentConfig and
+    // providerConfigs, and adding those to flowCard would hand them to four
+    // other card sites that send neither.
+    //
+    // Both config fields are resolved server-side from the agent row —
+    // withAiScreenPresentationTools over the stored config with a freshly read
+    // delegationTier, and resolveAgentProviderConfigs — so neither is a value a
+    // caller can choose.
+    //
+    // NO eventType, matching the other card paths: the absence is what keeps
+    // ask-user-question withheld in the runtime, so granting one to tidy the
+    // migration would change what the agent can do.
+    //
+    // runShaping is load-bearing beyond the usual gates here: this is the only
+    // caller that sends its own idempotencyKey, and prepareRun only honours a
+    // body-supplied key for an internal run — otherwise it mints a random one
+    // and the card's replay protection silently disappears.
+    //
+    // The skip is equivalence: the call site sends a service assertion, so
+    // isInternalS2SCaller was true and skipOwnershipBackstop defaulted to it.
+    // That matters here because the payload DOES carry a conversationId.
+    case "aiCardContinuation":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: [],
+      };
   }
 }
 

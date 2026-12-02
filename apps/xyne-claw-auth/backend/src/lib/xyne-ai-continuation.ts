@@ -6,7 +6,7 @@ import { redisService } from "../redis.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { errMsg } from "./errors.js";
 import { resolveFastMode } from "./fast-mode.js";
-import { selfAuthHeaders } from "./internal-call.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 
 const log = createLogger("xyne-ai-continuation");
 
@@ -106,18 +106,18 @@ export async function dispatchXyneAiContinuationRun(input: {
       ? withAiScreenPresentationTools(storedConfig, storedConfig["tools"], delegationTier)
       : null;
 
-    const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: input.userId }),
-      },
-      body: JSON.stringify({
-        userId: input.userId,
+    // Identity goes as an argument. input.userId is the card's baked target,
+    // already gated against the verified clicker by the route; input.orgId stays
+    // out of the body (nothing reads it there) but is still used for the chat row
+    // above and the run row below.
+    const dispatched = await dispatchSpacesRun({
+      actor: { kind: "aiCardContinuation", userId: input.userId, agentSlug: input.agentSlug },
+      agent: { slug: input.agentSlug, config: input.agent?.config ?? null },
+      conversationId: input.conversationId,
+      body: {
         task: input.prompt,
         ...(input.context ? { context: input.context } : {}),
         agentSlug: input.agentSlug,
-        orgId: input.orgId,
         conversationId: input.conversationId,
         traceId: input.conversationId,
         callbackUrl: `${base}/callback?${query}`,
@@ -135,19 +135,19 @@ export async function dispatchXyneAiContinuationRun(input: {
           ? { providerOrder: providers.providerOrder }
           : {}),
         fastMode: fastModeEnabled,
-      }),
+      },
     });
 
-    const runBody = (await runRes.json().catch(() => null)) as
-      | { success?: boolean; sessionId?: string; error?: string }
-      | null;
-    if (!runRes.ok || !runBody?.success || !runBody.sessionId) {
+    if (!dispatched.ok) {
       await chatMessageRepository
         .update(assistantMsg.id, { status: "failed", content: input.failureMessage })
         .catch(() => {});
-      log.error(`[continuation] xyne-ai run failed: ${runBody?.error ?? `HTTP ${runRes.status}`}`);
+      // Same two-part message: the refusal reason, falling back to the status
+      // the way the HTTP path did when the response carried no error text.
+      log.error(`[continuation] xyne-ai run failed: ${dispatched.error || `HTTP ${dispatched.status}`}`);
       return;
     }
+    const runBody = { sessionId: dispatched.sessionId };
 
     await agentRunRepository
       .start({

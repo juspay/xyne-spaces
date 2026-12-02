@@ -129,11 +129,6 @@
       "count": 2
     }
   },
-  "src/lib/xyne-ai-continuation.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/mcp/adapters/bitbucket.ts": {
     "no-restricted-globals": {
       "count": 5
