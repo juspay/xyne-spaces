@@ -94,7 +94,7 @@ function typedEquals(fieldType: string | undefined, value: unknown): Record<stri
   if (target.column === 'items') {
     return { AND: target.value.map(item => ({ items: { some: { item } } })) };
   }
-  // textValue is encrypted at rest; equality goes through its hash.
+  // Equality on text goes through textHash (indexed with fieldId; same case-insensitive rule).
   if (target.column === 'textValue') return { textHash: formEntityValueTextHash(target.value) };
   return { [target.column]: target.value };
 }
