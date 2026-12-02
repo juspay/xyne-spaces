@@ -43,6 +43,7 @@ export interface CanvasEditorProps {
   canvasCreatedBy?: string | undefined;
   /** Effective role of current user on this canvas */
   currentUserRole?: CanvasRole | null;
+  onShareCanvas?: ((canvasId: string) => void) | undefined;
   /** Scrolls with the document, above its first block. */
   header?: React.ReactNode;
   /** Shows the headings as an "On this page" list on the right. */

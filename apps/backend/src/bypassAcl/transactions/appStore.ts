@@ -1,8 +1,7 @@
 import { transaction } from '../base';
-import type { Request } from 'express';
 import { db } from '@/database/client';
 import { newConnectId, createConnectGroupForEntity, ConnectEntityType } from '@/database/connectGroup';
-import { reactivateOrCreateSources } from '@/integrations/routes/social-media/app-store';
+import { reactivateOrCreateSources } from '@/api/integrations/social-media/app-store.controller';
 import { BoardType, ChannelType, ChannelScopeType, ChannelVisibility, ChannelRole, DeskType, EmailMergeMode } from '@xyne/shared';
 
 
@@ -87,7 +86,7 @@ export function postAppStoreConnectTx(input: { keyId: string; privateKey: string
     return channel.id;
   });
 }
-export function postAppStoreAppsTx(workspaceId: string, req: Request, existing: any, applications: { appId: string; displayName: string; }[]) {
+export function postAppStoreAppsTx(workspaceId: string, req: { params: { channelId: string }; user?: { id: string } }, existing: any, applications: { appId: string; displayName: string; }[]) {
   return transaction(['ExternalSource'], 'postAppStoreApps: app-store source reactivate-or-create batch must commit atomically; tx is not ACL-wrapped', db, (tx) =>
     reactivateOrCreateSources(tx, {
       workspaceId,

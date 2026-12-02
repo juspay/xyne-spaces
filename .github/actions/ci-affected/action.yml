@@ -7,8 +7,7 @@ description: >-
   ignore-paths) skip. With ignore-paths, a PR changing anything outside those
   paths also runs the job. Always runs on other events, and on any failure to decide.
 
-# Referenced from ci.yml as juspay/xyne-spaces/.github/actions/ci-affected@main
-# (not ./), so a pull request cannot alter it and skip its own checks.
+# Referenced from ci.yml as $/.github/actions/ci-affected.
 # Needs a checkout with fetch-depth >= 2 and pnpm on PATH.
 
 inputs:

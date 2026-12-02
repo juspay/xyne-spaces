@@ -8,7 +8,6 @@ import {
   handleQueriesZqlToSql,
 } from '../zero/server.js';
 import { redisService } from '../services/redisService.js';
-import { websocketService } from '../services/websocketService.js';
 import { logger } from '@/utils/logger';
 import { mutationEncryptionContext } from '@/middleware/decryptionMiddleware';
 
@@ -231,57 +230,6 @@ export const handleQueryZqlToSql = async (req: Request, res: Response): Promise<
     res.status(500).json({
       error: 'Internal server error',
       message: error instanceof Error ? error.message : 'Unknown error'
-    });
-  }
-};
-
-export const getZeroFallbackConfig = async (_req: Request, res: Response): Promise<void> => {
-  try {
-    const config = await redisService.getZeroFallbackConfig();
-    res.json(config);
-  } catch (error) {
-    logger.error('Failed to get zero fallback config', error);
-    res.status(500).json({
-      error: 'Internal server error',
-      message: error instanceof Error ? error.message : 'Unknown error',
-    });
-  }
-};
-
-export const setZeroFallbackConfig = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { fallbackEnabled, allowMutations, pollIntervalMs } = req.body as {
-      fallbackEnabled: boolean;
-      allowMutations: boolean;
-      pollIntervalMs: number;
-    };
-
-    if (typeof fallbackEnabled !== 'boolean' || typeof allowMutations !== 'boolean') {
-      res.status(400).json({
-        error: 'Invalid request',
-        message: 'Both fallbackEnabled and allowMutations must be boolean values',
-      });
-      return;
-    }
-
-    if (pollIntervalMs !== undefined && (typeof pollIntervalMs !== 'number' || pollIntervalMs < 7000)) {
-      res.status(400).json({
-        error: 'Invalid request',
-        message: 'pollIntervalMs must be a number greater than or equal to 7000',
-      });
-      return;
-    }
-
-    const config = { fallbackEnabled, allowMutations, pollIntervalMs };
-    await redisService.setZeroFallbackConfig(config);
-    websocketService.broadcastZeroFallbackConfig(config);
-
-    res.json({ success: true, ...config });
-  } catch (error) {
-    logger.error('Failed to set zero fallback config', error);
-    res.status(500).json({
-      error: 'Internal server error',
-      message: error instanceof Error ? error.message : 'Unknown error',
     });
   }
 };

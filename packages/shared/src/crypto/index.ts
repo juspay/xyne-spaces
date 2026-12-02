@@ -1,12 +1,14 @@
 export { encryptField, decryptField, isCiphertextValue, isEncryptedField } from './field-decrypt.js';
 export { decryptTransitFields } from './decrypt-transit-fields.js';
 export { decryptionCache } from './decryption-cache.js';
-export { decryptPokeMessage, createDecryptingWebSocket, installSyncDecryption, SYNC_DECRYPTED_TABLES } from './sync-decrypt.js';
+export { decryptPokeMessage, createDecryptingWebSocket, installSyncDecryption } from './sync-decrypt.js';
+export type { SyncEncryptedFields, SyncKeyring } from './sync-decrypt.js';
 export { getCryptoLogger, setCryptoLogger } from './crypto-logger.js';
 export {
   fetchEncryptionConfig,
   registerTransitKey,
   fetchTransitServerKeys,
+  TransitHttpError,
 } from './transit.js';
 export type { EncryptionConfig } from './transit.js';
 export {
@@ -24,6 +26,8 @@ export type { TransitKeyPair, TransitKeyStore, TransitServerKey, TransitServerKe
 export { indexedDbTransitKeyStore } from './transit-key-stores.js';
 export {
   getClientManifest,
+  getClientManifestRaw,
+  restoreClientManifest,
   refreshClientManifest,
   clearClientManifest,
   setClientManifestKeyring,

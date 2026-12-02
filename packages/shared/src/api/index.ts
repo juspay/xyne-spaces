@@ -12,6 +12,62 @@ import { subTickets } from './sub-tickets/index.js';
 import { conversationLabels } from './conversation-labels/index.js';
 import { channels } from './channels/index.js';
 import { dailyBrief } from './daily-brief/index.js';
+import { health } from './health/index.js';
+import { lotusConfig } from './lotus-config/index.js';
+import { activity } from './activity/index.js';
+import { bots } from './bots/index.js';
+import { zero } from './zero/index.js';
+import { boards } from './boards/index.js';
+import { projects } from './projects/index.js';
+import { userActivation } from './user-activation/index.js';
+import { userActivity } from './user-activity/index.js';
+import { userAssignmentState } from './user-assignment-state/index.js';
+import { userGroups } from './user-groups/index.js';
+import { forms } from './forms/index.js';
+import { deskMetrics } from './desk-metrics/index.js';
+import { users } from './users/index.js';
+import { userManagement } from './user-management/index.js';
+import { calendar } from './calendar/index.js';
+import { invitations } from './invitations/index.js';
+import { userSkills } from './user-skills/index.js';
+import { scheduledMessages } from './scheduled-messages/index.js';
+import { searchFeedback } from './search-feedback/index.js';
+import { email } from './email/index.js';
+import { tags } from './tags/index.js';
+import { automations } from './automations/index.js';
+import { dashboard } from './dashboard/index.js';
+import { dashboards } from './dashboards/index.js';
+import { csat } from './csat/index.js';
+import { drive } from './drive/index.js';
+import { userContacts } from './user-contacts/index.js';
+import { integrations } from './integrations/index.js';
+import { test } from './test/index.js';
+import { sdk } from './sdk/index.js';
+import { auth as authArea } from './auth/index.js';
+import { authV2 } from './auth-v2/index.js';
+import { channelsDesks } from './channels-desks/index.js';
+import { proactivity } from './proactivity/index.js';
+import { knowledge } from './knowledge/index.js';
+import { commitsAnalyze } from './commits-analyze/index.js';
+import { customInstruction } from './custom-instruction/index.js';
+import { analyticsQuery } from './analytics-query/index.js';
+import { xyneAi } from './xyne-ai/index.js';
+import { collections } from './collections/index.js';
+import { calls } from './calls/index.js';
+import { attachments } from './attachments/index.js';
+import { voiceInput } from './voice-input/index.js';
+import { ticketReports } from './ticket-reports/index.js';
+import { notionMigration } from './notion-migration/index.js';
+import { callLobby } from './call-lobby/index.js';
+import { queues } from './queues/index.js';
+import { admin } from './admin/index.js';
+import { auditLogs } from './audit-logs/index.js';
+import { transit } from './transit/index.js';
+import { encryption } from './encryption/index.js';
+import { mettle } from './mettle/index.js';
+import { linkPreview } from './link-preview/index.js';
+import { searchMetrics } from './search-metrics/index.js';
+import { merchants } from './merchants/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -33,6 +89,62 @@ export const api = route('', {
   conversationLabels,
   channels,
   dailyBrief,
+  health,
+  lotusConfig,
+  activity,
+  bots,
+  zero,
+  boards,
+  projects,
+  userActivation,
+  userActivity,
+  userAssignmentState,
+  userGroups,
+  forms,
+  deskMetrics,
+  users,
+  userManagement,
+  calendar,
+  invitations,
+  userSkills,
+  scheduledMessages,
+  searchFeedback,
+  email,
+  tags,
+  automations,
+  dashboard,
+  dashboards,
+  csat,
+  drive,
+  userContacts,
+  integrations,
+  test,
+  sdk,
+  auth: authArea,
+  authV2,
+  channelsDesks,
+  proactivity,
+  knowledge,
+  commitsAnalyze,
+  customInstruction,
+  analyticsQuery,
+  xyneAi,
+  collections,
+  calls,
+  attachments,
+  voiceInput,
+  ticketReports,
+  notionMigration,
+  callLobby,
+  queues,
+  admin,
+  auditLogs,
+  transit,
+  encryption,
+  mettle,
+  linkPreview,
+  searchMetrics,
+  merchants,
 });
 
 /**
@@ -88,4 +200,216 @@ export const auth = defineAuth(api, {
   conversationLabels: 'session',
   channels: 'session',
   dailyBrief: 'session',
+  health: {
+    details: 'session',
+    health: 'public',
+    liveness: 'public',
+    readiness: 'public',
+  },
+  lotusConfig: 'session',
+  activity: 'session',
+  bots: 'session',
+  zero: 'session',
+  boards: 'session',
+  projects: 'session',
+  userActivation: 'session',
+  userActivity: 'session',
+  userAssignmentState: 'session',
+  userGroups: 'session',
+  forms: 'session',
+  deskMetrics: 'session',
+  users: 'session',
+  userManagement: 'session',
+  calendar: {
+    oauth: {
+      googleCallback: 'public',
+      init: 'session',
+      microsoftCallback: 'public',
+    },
+    sync: 'session',
+    watch: 'session',
+  },
+  invitations: {
+    approve: 'session',
+    create: 'session',
+    pendingApprovals: 'session',
+    provisionOrg: 'session',
+    reject: 'session',
+    verify: 'public',
+    accept: 'public',
+  },
+  userSkills: 'session',
+  scheduledMessages: 'session',
+  searchFeedback: 'session',
+  email: 'session',
+  tags: 'session',
+  automations: 'session',
+  dashboard: 'session',
+  dashboards: 'session',
+  csat: {
+    form: 'public',
+    record: 'public',
+    recordExternal: 'public',
+  },
+  drive: {
+    googleCallback: 'public',
+    googleInit: 'session',
+  },
+  userContacts: {
+    list: 'session',
+    oauthGoogleCallback: 'public',
+    oauthInit: 'session',
+    oauthMicrosoftCallback: 'public',
+    provider: 'session',
+  },
+  integrations: {
+    appDesk: 'session',
+    desk: 'session',
+    google: {
+      authCallback: 'public',
+      connect: 'session',
+      connectChannelEmailWorkspace: 'session',
+      connectChannelEmailWorkspaceInit: 'session',
+      connectInit: 'session',
+      connectRecordingDocInit: 'session',
+      connectRecordingEmailInit: 'session',
+      connectWorkspace: 'session',
+      connectWorkspaceInit: 'session',
+    },
+    microsoft: {
+      callback: 'public',
+      connect: 'session',
+      connectChannelEmailWorkspace: 'session',
+      connectChannelEmailWorkspaceInit: 'session',
+      connectInit: 'session',
+      connectWorkspace: 'session',
+      connectWorkspaceInit: 'session',
+    },
+    slackDesk: 'session',
+    slackUser: {
+      callback: 'public',
+      connect: 'session',
+      disconnect: 'session',
+      status: 'session',
+    },
+    socialMedia: {
+      appStoreAddApps: 'session',
+      appStoreAppDisconnect: 'session',
+      appStoreAppReconnect: 'session',
+      appStoreConnect: 'session',
+      appStoreCredentials: 'session',
+      facebookAddPage: 'session',
+      facebookDataDeletion: 'public',
+      facebookDataDeletionStatus: 'public',
+      facebookOAuthCallback: 'public',
+      facebookOAuthStart: 'session',
+      facebookPageDisconnect: 'session',
+      facebookPageReconnect: 'session',
+      googlePlayAddApps: 'session',
+      googlePlayAppDisconnect: 'session',
+      googlePlayAppReconnect: 'session',
+      googlePlayConnect: 'session',
+      googlePlayCredentials: 'session',
+      instagramAccountDisconnect: 'session',
+      instagramAccountReconnect: 'session',
+      instagramAddAccount: 'session',
+      instagramDataDeletion: 'public',
+      instagramDataDeletionStatus: 'public',
+      instagramDeskDisconnect: 'session',
+      instagramDeskReconnect: 'session',
+      instagramOAuthCallback: 'public',
+      instagramOAuthStart: 'session',
+      socialMediaCustomerHistory: 'session',
+      socialMediaDisconnect: 'session',
+      socialMediaReply: 'session',
+      socialMediaSync: 'session',
+    },
+    workspaceDesk: 'session',
+  },
+  test: {
+    channelParticipants: 'public',
+    login: 'public',
+    logout: 'public',
+  },
+  sdk: {
+    authSso: {
+      approve: 'session',
+      consent: 'public',
+      status: 'session',
+    },
+  },
+  auth: {
+    createOrg: 'public',
+    createWorkspace: 'session',
+    exchange: 'public',
+    exchangeElectron: 'public',
+    login: 'public',
+    loginWorkspace: 'public',
+    logout: 'session',
+    logoutGet: 'session',
+    me: 'session',
+    permissions: 'session',
+    refreshSession: 'public',
+    roles: 'session',
+    switchWorkspace: 'session',
+    validate: 'session',
+    workspaces: 'session',
+  },
+  authV2: {
+    callback: 'public',
+    emailChangePassword: 'session',
+    emailForgotPassword: 'public',
+    emailLogin: 'public',
+    emailResetPassword: 'public',
+    exchangeElectron: 'public',
+    exchangeMobile: 'public',
+    login: 'public',
+    logout: 'session',
+    me: 'session',
+    microsoftCallback: 'public',
+    microsoftExchangeMobile: 'public',
+    microsoftLogin: 'public',
+    providers: 'public',
+    validate: 'session',
+  },
+  channelsDesks: 'session',
+  proactivity: 'session',
+  knowledge: 'session',
+  commitsAnalyze: 'session',
+  customInstruction: 'session',
+  analyticsQuery: 'session',
+  xyneAi: 'session',
+  collections: 'session',
+  calls: 'session',
+  attachments: 'session',
+  voiceInput: 'session',
+  ticketReports: 'session',
+  notionMigration: {
+    oauthCallback: 'public',
+    tokenImport: 'session',
+    mine: 'session',
+    job: 'session',
+    approve: 'session',
+  },
+  callLobby: {
+    resolveInternal: 'public',
+    info: 'public',
+    request: 'public',
+    status: 'public',
+    join: 'public',
+    rejoin: 'public',
+    sendMessage: 'public',
+    messages: 'public',
+    participants: 'public',
+    recordingState: 'public',
+  },
+  queues: 'session',
+  admin: 'session',
+  auditLogs: 'session',
+  transit: 'session',
+  encryption: 'session',
+  mettle: 'session',
+  linkPreview: 'session',
+  searchMetrics: 'session',
+  merchants: 'session',
 });

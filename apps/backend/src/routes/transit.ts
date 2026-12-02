@@ -1,6 +1,5 @@
 import { Router, type Request, type Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 
@@ -26,18 +25,8 @@ function serviceUnavailable(res: Response, what: string, req: Request, err: unkn
   res.status(502).json({ error: 'Encryption service unavailable' });
 }
 
-// The router is mounted behind authMiddleware.authenticate; only `register` needs the session.
-router.get('/config', async (_req: Request, res: Response) => {
-  try {
-    res.json({
-      ...(await getEncryptionProvider().getClientConfig()),
-      fileChunkSize: config.enc.enableStorageEncryption ? config.enc.storageFileChunkSize : 0,
-    });
-  } catch {
-    res.status(502).json({ error: 'Encryption service unavailable' });
-  }
-});
-
+// Typed routes: GET /config and GET /server-keys moved to src/api/transit (contracts in @xyne/shared).
+// Not moved: register (rate limited).
 // The client's P-256 public key, kept by the encryption service under the auth session id; every transit key for the session is derived from it.
 router.post('/register', registerLimiter, async (req: Request, res: Response) => {
   const sid = req.user?.sid;
@@ -57,16 +46,6 @@ router.post('/register', registerLimiter, async (req: Request, res: Response) =>
     res.json(serverKeys);
   } catch (err) {
     serviceUnavailable(res, 'key registration', req, err);
-  }
-});
-
-// The encryption service's public keys, for a client that meets a key id it has not
-// derived yet (a server key added by rotation).
-router.get('/server-keys', async (req: Request, res: Response) => {
-  try {
-    res.json(await getEncryptionProvider().getTransitServerKeys());
-  } catch (err) {
-    serviceUnavailable(res, 'server keys fetch', req, err);
   }
 });
 

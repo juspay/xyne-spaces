@@ -1,14 +1,30 @@
 import { z } from 'zod';
-import { CategoryConfigSchema, TAG_FORMAT_MESSAGE, TAG_FORMAT_REGEX, TagMethod, TagsConfigShapeSchema } from '@xyne/shared';
-
-export const TagMethodSchema = z.nativeEnum(TagMethod);
-
-
-const TagNameSchema = z.string().regex(TAG_FORMAT_REGEX, TAG_FORMAT_MESSAGE);
+import {
+  CategoryConfigSchema,
+  CreateTagBodySchema,
+  CreateTagsConfigBodySchema,
+  DeleteTagBodySchema,
+  SetManualTagsBodySchema,
+  TagMethodSchema,
+  TagsConfigShapeSchema,
+  UpdateTagBodySchema,
+  UpdateTagsConfigBodySchema,
+} from '@xyne/shared';
 
 // CategoryConfigSchema and TagsConfigShapeSchema live in @xyne/shared (tags/index.ts), so the
 // typed route for a channel's tags config validates its body with them.
 export { CategoryConfigSchema, TagsConfigShapeSchema };
+
+// The request bodies of the tag routes are their contracts' (packages/shared/src/api/tags).
+export {
+  CreateTagBodySchema,
+  CreateTagsConfigBodySchema,
+  DeleteTagBodySchema,
+  SetManualTagsBodySchema,
+  TagMethodSchema,
+  UpdateTagBodySchema,
+  UpdateTagsConfigBodySchema,
+};
 
 export const GeneratedTagSchema = z.object({
   category: z.string().min(1),
@@ -45,56 +61,8 @@ export const TagGenerationErrorSchema = z.object({
   error: z.string(),
 });
 
-export const CreateTagBodySchema = z.object({
-  sourceId: z.string().min(1),
-  sourceType: z.string().min(1),
-  tagCategory: TagNameSchema,
-  tag: TagNameSchema,
-  method: TagMethodSchema,
-  override: z.boolean().optional(),
-  configKey: z.string().min(1).nullable().optional(),
-});
-
-export const UpdateTagBodySchema = z.object({
-  sourceId: z.string().min(1),
-  sourceType: z.string().min(1),
-  tagCategory: TagNameSchema,
-  oldTag: TagNameSchema,
-  newTag: TagNameSchema,
-  override: z.boolean().optional(),
-  configKey: z.string().min(1).nullable().optional(),
-});
-
-export const DeleteTagBodySchema = z.object({
-  sourceId: z.string().min(1),
-  sourceType: z.string().min(1),
-  tagCategory: TagNameSchema,
-  tag: TagNameSchema,
-  override: z.boolean().optional(),
-  configKey: z.string().min(1).nullable().optional(),
-});
-
 export const ConfirmTagBodySchema = z.object({
   tagId: z.string().min(1),
-});
-
-export const SetManualTagsBodySchema = z.object({
-  sourceId: z.string().min(1),
-  sourceType: z.string().min(1),
-  tagCategory: TagNameSchema,
-  tags: z.array(TagNameSchema),
-  override: z.boolean().optional(),
-  configKey: z.string().min(1).nullable().optional(),
-});
-
-export const CreateTagsConfigBodySchema = z.object({
-  configKey: z.string().min(1),
-  sourceType: z.string().min(1),
-  config: TagsConfigShapeSchema,
-});
-
-export const UpdateTagsConfigBodySchema = z.object({
-  config: TagsConfigShapeSchema,
 });
 
 export type CreateTagsConfigBody = z.infer<typeof CreateTagsConfigBodySchema>;

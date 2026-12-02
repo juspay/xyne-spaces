@@ -147,6 +147,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
       canvasParticipants: preloadedParticipants,
       canvasCreatedBy,
       currentUserRole,
+      onShareCanvas,
       header,
       pinnedOutline = false,
     },
@@ -688,6 +689,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
                 onSelectBlock={focusCommentBlock}
                 onBeforeCreateThread={applyCommentAnchorStyle}
                 onCreateThreadCreated={clearActiveCommentAnchor}
+                onShareCanvas={onShareCanvas}
                 onCreateThreadFailed={removeCommentAnchorStyle}
               />
             )}
@@ -709,6 +711,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
               onClose={closeInlineCommentThread}
               onBeforeCreateThread={applyCommentAnchorStyle}
               onCreateThreadCreated={finishInlineCommentDraft}
+              onShareCanvas={onShareCanvas}
               onCreateThreadFailed={removeCommentAnchorStyle}
             />
           )}

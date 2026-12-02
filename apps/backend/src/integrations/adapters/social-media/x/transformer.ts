@@ -6,9 +6,22 @@ import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/cons
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { xApiClient } from './client';
-import { X_AUTHOR_ID_FIELD, X_DM_THREAD_PREFIX, X_POST_LINK_FIELD, X_POST_THREAD_PREFIX } from './constants';
+import {
+  X_ACCOUNT_FIELD,
+  X_AUTHOR_ID_FIELD,
+  X_CUSTOMER_NAME_FIELD,
+  X_DM_THREAD_PREFIX,
+  X_HANDLE_FIELD,
+  X_MESSAGE_TYPES,
+  X_POST_LINK_FIELD,
+  X_POST_THREAD_PREFIX,
+  X_PROFILE_LINK_FIELD,
+  X_TYPE_FIELD,
+  type XMessageType,
+} from './constants';
+import { xDeskAccounts, type XDeskAccount } from './deskAccounts';
 import { xchatAccountFor, xTokenService } from './tokenService';
-import type { XChatPayload, XInboundItem, XUser } from './types';
+import type { XChatPayload, XInboundItem, XPost, XUser } from './types';
 import { dmConversationIdFromChat, xchatService } from './xchat';
 
 const TAG = '[XTransformer]';
@@ -49,7 +62,8 @@ export const xDmExternalId = (sourceId: string, dmEventId: string) => `${sourceI
 
 /**
  * One ticket per customer per public conversation. Keying on conversation_id alone would merge
- * every customer who replies under the same brand Post into one ticket.
+ * every customer who replies under the same brand Post into one ticket. Shared by all accounts of a
+ * desk (core matches threads by channel): a customer talking to two of them has one ticket.
  */
 export const xPostThreadId = (conversationId: string, authorId: string) =>
   `${X_POST_THREAD_PREFIX}${conversationId}:${authorId}`;
@@ -57,6 +71,27 @@ export const xDmThreadId = (dmConversationId: string) => `${X_DM_THREAD_PREFIX}$
 
 export const xPostUrl = (postId: string, username?: string) =>
   `https://x.com/${username ?? 'i/web'}/status/${postId}`;
+
+/** A repost of someone's Post: X raises a mention for it when that Post mentions the account. */
+const isRepost = (post: XPost): boolean => !!post.referenced_tweets?.some((r) => r.type === 'retweeted');
+
+/** Fields every X ticket gets; what X did not tell us is left out rather than blanked. */
+function commonFields(
+  source: Pick<ExternalSource, 'displayName'>,
+  type: XMessageType,
+  customerId: string,
+  customer: XUser | undefined,
+): NonNullable<NormalizedData['ticketCustomFields']> {
+  const values: Array<[string, string | undefined]> = [
+    [X_ACCOUNT_FIELD, source.displayName && `@${source.displayName}`],
+    [X_TYPE_FIELD, type],
+    [X_AUTHOR_ID_FIELD, customerId],
+    [X_HANDLE_FIELD, customer?.username && `@${customer.username}`],
+    [X_CUSTOMER_NAME_FIELD, customer?.name],
+    [X_PROFILE_LINK_FIELD, customer?.username && `https://x.com/${customer.username}`],
+  ];
+  return values.flatMap(([fieldName, value]) => (value ? [{ fieldName, fieldType: FormFieldType.STRING, value }] : []));
+}
 
 export function transformXInbound(
   item: XReadyItem,
@@ -69,14 +104,15 @@ export function transformXInbound(
     const { post, author } = item;
     const handle = author?.username ? `@${author.username}` : post.author_id;
     const link = xPostUrl(post.id, author?.username);
-    const isReplyToBrand = item.eventType === 'post.reply.create' || post.referenced_tweets?.some((r) => r.type === 'replied_to');
+    const isReply = item.eventType === 'post.reply.create' || post.referenced_tweets?.some((r) => r.type === 'replied_to');
+    const type = isRepost(post) ? X_MESSAGE_TYPES.REPOST : isReply ? X_MESSAGE_TYPES.REPLY : X_MESSAGE_TYPES.MENTION;
     return {
       externalId: xPostExternalId(source.id, post.id),
       externalThreadId: xPostThreadId(post.conversation_id ?? post.id, post.author_id),
       author: { name: handle, externalId: post.author_id },
       content: post.text,
       emailData: {
-        subject: `X ${isReplyToBrand ? 'reply' : 'mention'} from ${handle}`,
+        subject: `X ${type.toLowerCase()} from ${handle}`,
         from: handle,
         to: brand,
         type: EmailType.DEFAULT,
@@ -92,7 +128,7 @@ export function transformXInbound(
         ...(post.conversation_id && { conversationId: post.conversation_id }),
       },
       ticketCustomFields: [
-        { fieldName: X_AUTHOR_ID_FIELD, fieldType: FormFieldType.STRING, value: post.author_id },
+        ...commonFields(source, type, post.author_id, author),
         { fieldName: X_POST_LINK_FIELD, fieldType: FormFieldType.STRING, value: link },
       ],
     };
@@ -123,11 +159,11 @@ export function transformXInbound(
       dmEventId: item.id,
       ...(isXChat && { xchat: true }),
     },
-    ticketCustomFields: [{ fieldName: X_AUTHOR_ID_FIELD, fieldType: FormFieldType.STRING, value: item.senderId }],
+    ticketCustomFields: commonFields(source, isXChat ? X_MESSAGE_TYPES.XCHAT : X_MESSAGE_TYPES.DM, item.senderId, item.sender),
   };
 }
 
-/** Sender handles for XChat (its payload carries ids only). Small, process-wide. */
+/** Users looked up because the event did not include them. Small, process-wide. */
 const senderCache = new Map<string, XUser>();
 const SENDER_CACHE_MAX = 5_000;
 
@@ -196,14 +232,42 @@ export async function decryptXChatPayload(payload: XChatPayload, source: Externa
   }
 }
 
+const senderIdOf = (item: XInboundItem): string =>
+  item.kind === 'post' ? item.post.author_id : item.kind === 'dm' ? item.senderId : item.payload.sender_id;
+
+/** Whether another account of the desk already received this Post (it mentions both). */
+async function receivedByAnotherAccount(postId: string, others: XDeskAccount[]): Promise<boolean> {
+  if (others.length === 0) return false;
+  const stored = await db.externalMessage.findFirst({
+    where: { externalId: { in: others.map((a) => xPostExternalId(a.id, postId)) } },
+    select: { id: true },
+  });
+  return !!stored;
+}
+
 export class XTransformer extends BaseTransformer<XInboundItem, NormalizedData[]> {
   async transform(item: XInboundItem, source?: ExternalSource): Promise<ParseResult<NormalizedData[]>> {
     if (!source) return { success: false, error: 'Missing source for X transform' };
-    if (item?.kind === 'xchat') {
+    if (item?.kind !== 'post' && item?.kind !== 'dm' && item?.kind !== 'xchat') {
+      return { success: false, error: 'Invalid X inbound item' };
+    }
+    const others = (await xDeskAccounts(source.channelId)).filter((a) => a.id !== source.id);
+    // Written by another connected account of this desk, e.g. our own reply to a customer who
+    // mentioned both: not a customer message.
+    if (others.some((a) => a.isActive && a.externalIdentifier === senderIdOf(item))) return { success: true, data: [] };
+    // Answers another connected account of this desk: that one receives it too, and should keep it,
+    // so the conversation stays with the account the customer answered. Unless it was connected
+    // later than the Post: it never reads that far back.
+    if (item.kind === 'post') {
+      const { in_reply_to_user_id: answered, created_at: postedAt } = item.post;
+      const keeper = others.find((a) => a.isActive && a.externalIdentifier === answered);
+      if (keeper && postedAt && keeper.createdAt <= new Date(postedAt)) return { success: true, data: [] };
+    }
+    if (item.kind === 'xchat') {
       const items = await decryptXChatPayload(item.payload, source);
       return { success: true, data: (await Promise.all(items.map((i) => this.toNormalized(i, source)))).flat() };
     }
-    if (item?.kind !== 'post' && item?.kind !== 'dm') return { success: false, error: 'Invalid X inbound item' };
+    if (item.kind === 'post' && (await receivedByAnotherAccount(item.post.id, others))) return { success: true, data: [] };
     return { success: true, data: await this.toNormalized(item, source, { resolveSender: true }) };
   }
 
@@ -224,9 +288,12 @@ export class XTransformer extends BaseTransformer<XInboundItem, NormalizedData[]
     const readableXChat = item.kind === 'dm' && item.channel === 'xchat' && !isPlaceholderText(item.text);
     const replacesPlaceholder = stored === 'placeholder' && readableXChat;
     if (stored !== 'none' && !replacesPlaceholder) return [];
-    // Polled XChat messages carry ids only; resolve the handle so the ticket shows @customer.
+    // Polled XChat messages carry ids only, and a reply event may come without its author: resolve
+    // the handle so the ticket shows @customer.
     if (opts.resolveSender && item.kind === 'dm' && !item.sender) {
       item = { ...item, sender: await lookupSender(source, item.senderId) };
+    } else if (opts.resolveSender && item.kind === 'post' && !item.author) {
+      item = { ...item, author: await lookupSender(source, item.post.author_id) };
     }
     return [transformXInbound(item, source, { replacesPlaceholder })];
   }

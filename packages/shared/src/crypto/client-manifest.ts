@@ -1,4 +1,5 @@
 import { getTransitPlatform } from './transit-platform.js';
+import { TransitHttpError } from './transit.js';
 import type { ClientEncryptionManifest } from '../enc-contracts/manifest.js';
 import { decryptField, isEncryptedField } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';
@@ -16,6 +17,8 @@ export const CLIENT_MANIFEST_STALE_CODE = 'ENC_MANIFEST_STALE';
 // Module-level store: the manifest is independent of the transit keyring, so it
 // is kept here rather than in EncryptionConfig or key storage.
 let currentManifest: ClientEncryptionManifest | null = null;
+/** The manifest as the server sent it (still encrypted for the transit key), for a host to keep. */
+let currentRaw: string | null = null;
 let inFlight: Promise<ClientEncryptionManifest | null> | null = null;
 /** Decrypts the manifest, which the backend sends encrypted with the transit key. */
 let keyring: TransitKeyring | null = null;
@@ -27,6 +30,11 @@ export function setClientManifestKeyring(next: TransitKeyring | null): void {
 
 export function getClientManifest(): ClientEncryptionManifest | null {
   return currentManifest;
+}
+
+/** The current manifest as received, so a host can keep it for an offline start. */
+export function getClientManifestRaw(): string | null {
+  return currentRaw;
 }
 
 function isManifest(value: unknown): value is ClientEncryptionManifest {
@@ -61,15 +69,21 @@ export function refreshClientManifest(): Promise<ClientEncryptionManifest | null
 
     if (response.status === 404) {
       currentManifest = null;
+      currentRaw = null;
       return null;
     }
 
     if (!response.ok) {
-      throw new Error(`Client encryption manifest request failed with status ${response.status}`);
+      throw new TransitHttpError(
+        `Client encryption manifest request failed with status ${response.status}`,
+        response.status,
+      );
     }
 
     const data = (await response.json()) as { clientManifest?: unknown };
-    currentManifest = await parseManifest(data.clientManifest);
+    const raw = data.clientManifest;
+    currentManifest = await parseManifest(raw);
+    currentRaw = typeof raw === 'string' ? raw : null;
     return currentManifest;
   })().finally(() => {
     inFlight = null;
@@ -97,7 +111,18 @@ export async function refetchClientManifest(version?: number): Promise<boolean> 
   return false;
 }
 
+/**
+ * Restores a manifest kept from an earlier session (getClientManifestRaw), decrypted with the
+ * keyring already set; throws when it is not for that keyring or is malformed.
+ */
+export async function restoreClientManifest(raw: string): Promise<ClientEncryptionManifest | null> {
+  currentManifest = await parseManifest(raw);
+  currentRaw = raw;
+  return currentManifest;
+}
+
 export function clearClientManifest(): void {
   currentManifest = null;
+  currentRaw = null;
   keyring = null;
 }

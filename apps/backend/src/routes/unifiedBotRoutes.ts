@@ -8,10 +8,7 @@
 import { Router } from 'express';
 import { authMiddleware } from '@/middleware/auth';
 import {
-  listBots,
-  getBot,
   chatWithBot,
-  executeBot,
 } from '@/controllers/unifiedBotController';
 
 const router = Router();
@@ -19,18 +16,7 @@ const router = Router();
 // All routes require authentication
 router.use(authMiddleware.authenticate);
 
-/**
- * GET /bots
- * List all available bots
- * Query params: scope, category, capability, q (search)
- */
-router.get('/', listBots);
-
-/**
- * GET /bots/:botId
- * Get a specific bot's info
- */
-router.get('/:botId', getBot);
+// GET /bots and GET /bots/:botId are typed routes (src/api/bots).
 
 /**
  * POST /bots/:botId/chat
@@ -39,11 +25,6 @@ router.get('/:botId', getBot);
  */
 router.post('/:botId/chat', chatWithBot);
 
-/**
- * POST /bots/:botId/execute
- * Trigger/execute a bot (async queue-based)
- * Body: { channelId, conversationId, parameters? }
- */
-router.post('/:botId/execute', executeBot);
+// POST /bots/:botId/execute is a typed route (api.bots.execute), served by the API router.
 
 export default router;

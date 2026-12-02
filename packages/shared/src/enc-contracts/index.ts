@@ -15,5 +15,10 @@ export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, 
 export { api, auth } from '../api/index.js';
 
 // The API folders' schemas and types (packages/shared/src/api: one folder per hop; the routes reach clients through `api`).
+export type { AccessibleNode } from '../api/collections/index.js';
 export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageFields, refineAppsChatPostMessage, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from '../api/apps/chat/index.js';
 export { appsSlackChatDeleteBodySchema, appsSlackChatDeleteResponseSchema, appsSlackChatPostMessageBodySchema, appsSlackChatPostEphemeralBodySchema, appsSlackChatUpdateBodySchema } from '../api/apps/slack/index.js';
+export { activityPayloadSchema } from '../api/activity/index.js';
+export { authUser } from '../api/auth/index.js';
+export { deskMetricsQuery, deskMetricsResponse } from '../api/desk-metrics/index.js';
+export { TagMethodSchema, CreateTagBodySchema, UpdateTagBodySchema, DeleteTagBodySchema, SetManualTagsBodySchema, CreateTagsConfigBodySchema, UpdateTagsConfigBodySchema } from '../api/tags/index.js';

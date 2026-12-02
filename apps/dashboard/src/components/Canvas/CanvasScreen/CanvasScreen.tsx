@@ -251,6 +251,12 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [showSendConfirmation, setShowSendConfirmation] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const canShareCanvas = Boolean(
+    selectedCanvas &&
+    (selectedCanvas.createdBy === user?.id ||
+      selectedCanvas.accessLevel === CanvasRole.OWNER ||
+      selectedCanvas.accessLevel === CanvasRole.EDITOR),
+  );
   const [selectedTheme, setSelectedTheme] = useState('white');
   const [collaborators, setCollaborators] = useState<CollaboratorInfo[]>([]);
   const {
@@ -278,6 +284,9 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   const titleAutoFocusCanvasIdRef = useRef<string | null>(null);
   const titleAutoFocusConsumedCanvasIdRef = useRef<string | null>(null);
   const selectedCanvasRef = useRef(selectedCanvas);
+  const openCommentShareModal = (commentCanvasId: string): void => {
+    if (selectedCanvasRef.current?.id === commentCanvasId) setShowShareModal(true);
+  };
   const isCreatingRef = useRef(isCreating);
   const isSavingRef = useRef(isSaving);
   const isEditingMessageRef = useRef(isEditingMessage);
@@ -1794,6 +1803,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     trackEditedRecordingSummaryBlocks={Boolean(isCallDetailedSummaryCanvas)}
                     onFileUpload={handleFileUpload}
                     onChange={handleCollaborativeContentChange}
+                    onShareCanvas={canShareCanvas ? openCommentShareModal : undefined}
                     onCollaboratorsChange={handleCollaboratorsChange}
                     initialLegacyContent={selectedCanvas.content}
                     initialBlockIdToFocus={blockIdFromUrl}
@@ -1813,6 +1823,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     content={displayedContent}
                     onChange={handleContentChange}
                     onSave={handleSave}
+                    onShareCanvas={canShareCanvas ? openCommentShareModal : undefined}
                     onFileUpload={handleFileUpload}
                     editable={canEdit}
                     placeholder='Start writing your canvas...'

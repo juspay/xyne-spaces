@@ -196,6 +196,7 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
       offset = 0,
       limit,
       rankProfile,
+      alpha,
       // Frontend-compatible filters
       type,        // 'messages' | 'attachments' | 'channels' | 'tickets' | 'files'
       subApp,      // 'canvas' | 'transcript' | 'RCA' - sub-app filter for files
@@ -712,6 +713,10 @@ export const searchHandler = async (req: Request, res: Response): Promise<void> 
     
      if (rankProfile) {
       options.rankProfile = rankProfile as string;
+    }
+
+    if (alpha !== undefined) {
+      options.alpha = Number(alpha);
     }
 
     if (typeof groupBy === 'string') {

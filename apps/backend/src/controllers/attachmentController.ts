@@ -14,7 +14,7 @@ import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { getVideoRendition, isVideoMimetype } from '../services/videoRenditionService';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
 import { MessageAttachment } from '@prisma/client';
-import { AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
+import { api, AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
 import {
   isAllowedSdlcUpload,
   SDLC_TRACK_FLAT_RELATION,
@@ -30,10 +30,13 @@ import { DatabaseClient } from '../database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { isSupportedMimeType } from '@/services/fileProcessor';
 import { cacheManager } from '../utils/cacheManager';
-import { pipeline } from 'node:stream/promises';
+import type { IncomingHttpHeaders } from 'node:http';
+import type { Readable } from 'node:stream';
 import { findFormEntityValue } from '@/database/repositories/formEntityValueRepository';
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { SafeStorageService, type EncryptedLayout } from '@/services/storage/safeStorageService';
+import { currentRequest } from '@/database/tenant/context';
+import { ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
 
 const db = DatabaseClient.getInstance();
 
@@ -50,13 +53,60 @@ const getAttachmentStorage = (attachment: MessageAttachment): typeof storageServ
     : storageService;
 
 /** Transcripts can be rewritten, so they are never cached; other files are. */
-const setAttachmentCacheHeaders = (res: Response, attachment: MessageAttachment): void => {
+const setAttachmentCacheHeaders = (reply: Reply, attachment: MessageAttachment): void => {
   if (NO_CACHE_TYPES.has(getAttachmentType(attachment))) {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
+    reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+    reply.header('Pragma', 'no-cache');
+    reply.header('Expires', '0');
   } else {
-    res.setHeader('Cache-Control', 'private, max-age=3600');
+    reply.header('Cache-Control', 'private, max-age=3600');
+  }
+};
+
+/** An error body as the access/resolve helpers give it (`{ error, code? }`), for a ContractError. */
+type ErrorBody = ConstructorParameters<typeof ContractError>[1];
+
+/** Whether the current request's files travel as transit containers (clientFileEncryption). */
+const isClientFileEncryptionRequest = (): boolean => {
+  const req = currentRequest();
+  return req !== null && isClientFileEncryption(req);
+};
+
+const normalizeOrigin = (value: string): string => value.replace(/\/+$/, '');
+
+const resolveRequestOrigin = (headers: Readonly<IncomingHttpHeaders>): string | null => {
+  const rawOrigin = headers.origin;
+  if (typeof rawOrigin === 'string' && rawOrigin.length > 0) {
+    return normalizeOrigin(rawOrigin);
+  }
+
+  const rawReferer = headers.referer;
+  if (typeof rawReferer !== 'string' || rawReferer.length === 0) {
+    return null;
+  }
+
+  try {
+    return normalizeOrigin(new URL(rawReferer).origin);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Cross-origin headers for media streaming (formerly the stream route's middleware in
+ * routes/attachments.ts). Allows only whitelisted origins from environment variables.
+ */
+const setCrossOriginHeaders = (headers: Readonly<IncomingHttpHeaders>, reply: Reply): void => {
+  const requestOrigin = resolveRequestOrigin(headers);
+  const allowedOrigins = new Set(
+    config.cors.allowedMediaOrigins.map((origin: string) => normalizeOrigin(origin))
+  );
+
+  if (requestOrigin && allowedOrigins.has(requestOrigin)) {
+    reply.header('Access-Control-Allow-Origin', requestOrigin);
+    reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
+    reply.header('Access-Control-Allow-Credentials', 'true');
+    reply.header('Vary', 'Origin');
   }
 };
 
@@ -205,35 +255,31 @@ export class AttachmentController {
    * GET /api/attachments/:attachmentId/download
    * Stream file from GCS to client
    */
-  downloadAttachment = async (req: Request, res: Response): Promise<void> => {
+  downloadAttachment = controller(api.attachments.download, async (input, reply) => {
     try {
-      const { attachmentId } = req.params;
-      const userId = req.user?.id;
+      const { attachmentId } = input.params;
+      const userId = input.user?.id;
 
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized - user not authenticated' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized - user not authenticated' });
       }
 
       // Get attachment metadata from database
       const attachment = await this.messageAttachmentRepository.findById(attachmentId);
 
       if (!attachment) {
-        res.status(404).json({ error: 'Attachment not found'});
-        return;
+        throw new ContractError(404, { error: 'Attachment not found'});
       }
 
       // Authorization: tenant + participant/creator checks
-      const access = await this.assertAttachmentAccess(attachment, userId, req.user?.workspaceId);
+      const access = await this.assertAttachmentAccess(attachment, userId, input.user?.workspaceId);
       if (!access.ok) {
-        res.status(access.status).json(access.body);
-        return;
+        throw new ContractError(access.status, access.body as ErrorBody);
       }
 
       const filePath = normalizeStoragePath(attachment.url);
       if (!filePath) {
-        res.status(404).json({ error: 'Attachment not yet uploaded' });
-        return;
+        throw new ContractError(404, { error: 'Attachment not yet uploaded' });
       }
 
       const service = getAttachmentStorage(attachment);
@@ -241,26 +287,23 @@ export class AttachmentController {
       // Opt-in browser-renderable rendition: the original HEIC stays the
       // canonical bytes; ?format=webp serves a lossy (q85) WebP derivative
       // (generated + cached on first request).
-      if (req.query.format === 'webp' && isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
+      if (input.query.format === 'webp' && isHeicAttachment(attachment.mimetype, attachment.originalFilename)) {
         try {
           const webpBuffer = await getHeicRendition(service, filePath, 'full');
 
-          res.setHeader('Content-Length', webpBuffer.length);
-          setSafeDownloadHeaders(res, {
+          reply.header('Content-Length', String(webpBuffer.length));
+          setSafeDownloadHeaders(reply, {
             mimetype: 'image/webp',
             filename: toWebpFilename(attachment.originalFilename),
           });
-          setAttachmentCacheHeaders(res, attachment);
+          setAttachmentCacheHeaders(reply, attachment);
 
-          res.send(webpBuffer);
-          return;
+          return file(webpBuffer);
         } catch (error) {
           const code = error instanceof HeicRenditionError ? error.code : 'CONVERSION_FAILED';
           if (code === 'PENDING') {
             void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
-            res.setHeader('Retry-After', '2');
-            res.status(503).json({ error: 'WebP rendition is being generated', code: 'PENDING' });
-            return;
+            throw new ContractError(503, { error: 'WebP rendition is being generated', code: 'PENDING' }, undefined, { 'Retry-After': '2' });
           }
           if (code === 'NOT_HEIC' || code === 'TOO_LARGE') {
             logger.info('[AttachmentController] HEIC rendition unavailable, serving original', {
@@ -273,8 +316,7 @@ export class AttachmentController {
               code,
               error: error instanceof Error ? error.message : String(error),
             });
-            res.status(502).json({ error: 'Failed to generate WebP rendition', code });
-            return;
+            throw new ContractError(502, { error: 'Failed to generate WebP rendition', code });
           }
         }
       }
@@ -284,50 +326,48 @@ export class AttachmentController {
       const buffer = await service.getFileBuffer(filePath);
 
       // Set response headers (safe disposition/type to prevent stored XSS)
-      res.setHeader('Content-Length', buffer.length);
-      setSafeDownloadHeaders(res, {
+      reply.header('Content-Length', String(buffer.length));
+      setSafeDownloadHeaders(reply, {
         mimetype: attachment.mimetype,
         filename: attachment.originalFilename,
       });
 
-      setAttachmentCacheHeaders(res, attachment);
+      setAttachmentCacheHeaders(reply, attachment);
 
-      // Stream the file
-      res.send(buffer);
+      // Send the file
+      return file(buffer);
 
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error downloading attachment:', error);
-      res.status(500).json({ error: 'Failed to download attachment' });
+      throw new ContractError(500, { error: 'Failed to download attachment' });
     }
-  };
+  });
 
   /**
    * GET /api/attachments/:attachmentId/thumbnail
    * Download thumbnail for an attachment (if available)
    */
-  downloadThumbnail = async (req: Request, res: Response): Promise<void> => {
+  downloadThumbnail = controller(api.attachments.thumbnail, async (input, reply) => {
     try {
-      const { attachmentId } = req.params;
-      const userId = req.user?.id;
+      const { attachmentId } = input.params;
+      const userId = input.user?.id;
 
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized - user not authenticated' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized - user not authenticated' });
       }
 
       // Get attachment metadata from database
       const attachment = await this.messageAttachmentRepository.findById(attachmentId);
 
       if (!attachment) {
-        res.status(404).json({ error: 'Attachment not found' });
-        return;
+        throw new ContractError(404, { error: 'Attachment not found' });
       }
 
       // Authorization: tenant + participant/creator checks
-      const access = await this.assertAttachmentAccess(attachment, userId, req.user?.workspaceId);
+      const access = await this.assertAttachmentAccess(attachment, userId, input.user?.workspaceId);
       if (!access.ok) {
-        res.status(access.status).json(access.body);
-        return;
+        throw new ContractError(access.status, access.body as ErrorBody);
       }
 
       // Check if thumbnail exists
@@ -342,22 +382,19 @@ export class AttachmentController {
             const service = getAttachmentStorage(attachment);
             const thumbBuffer = await getHeicRendition(service, filePath, 'thumb');
 
-            res.setHeader('Content-Length', thumbBuffer.length);
-            setSafeDownloadHeaders(res, {
+            reply.header('Content-Length', String(thumbBuffer.length));
+            setSafeDownloadHeaders(reply, {
               mimetype: 'image/webp',
               filename: 'thumbnail.webp',
             });
-            res.setHeader('Cache-Control', 'private, max-age=3600');
+            reply.header('Cache-Control', 'private, max-age=3600');
 
-            res.send(thumbBuffer);
-            return;
+            return file(thumbBuffer);
           } catch (error) {
             const code = error instanceof HeicRenditionError ? error.code : 'CONVERSION_FAILED';
             if (code === 'PENDING') {
               void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
-              res.setHeader('Retry-After', '2');
-              res.status(503).json({ error: 'Thumbnail is being generated', code: 'PENDING' });
-              return;
+              throw new ContractError(503, { error: 'Thumbnail is being generated', code: 'PENDING' }, undefined, { 'Retry-After': '2' });
             }
             if (code === 'NOT_HEIC' || code === 'TOO_LARGE') {
               logger.info('[AttachmentController] HEIC thumbnail unavailable', {
@@ -369,14 +406,12 @@ export class AttachmentController {
                 attachmentId,
                 error: error instanceof Error ? error.message : String(error),
               });
-              res.status(500).json({ error: 'Failed to generate thumbnail' });
-              return;
+              throw new ContractError(500, { error: 'Failed to generate thumbnail' });
             }
           }
         }
 
-        res.status(404).json({ error: 'Thumbnail not available for this attachment' });
-        return;
+        throw new ContractError(404, { error: 'Thumbnail not available for this attachment' });
       }
 
       const thumbnailPath = normalizeStoragePath(attachment.thumbnailUrl);
@@ -386,33 +421,27 @@ export class AttachmentController {
       const fileExists = await storageService.fileExists(thumbnailPath);
       if (!fileExists) {
         logger.error(`Thumbnail file not found: ${thumbnailPath}`);
-        res.status(404).json({ error: 'Thumbnail file not found in storage' });
-        return;
+        throw new ContractError(404, { error: 'Thumbnail file not found in storage' });
       }
 
       const metadata = await storageService.getFileMetadata(thumbnailPath);
       const fileSize = parseInt(String(metadata.size || '0'), 10);
 
-      res.setHeader('Content-Type', 'image/jpeg');
+      reply.header('Content-Type', 'image/jpeg');
       // An encrypted file goes out as the caller's transit container, not the stored size.
-      if (!isClientFileEncryption(req)) res.setHeader('Content-Length', fileSize);
-      res.setHeader('Content-Disposition', `inline; filename="thumbnail.jpg"`);
-      res.setHeader('Cache-Control', 'private, max-age=3600');
+      if (!isClientFileEncryptionRequest()) reply.header('Content-Length', String(fileSize));
+      reply.header('Content-Disposition', `inline; filename="thumbnail.jpg"`);
+      reply.header('Cache-Control', 'private, max-age=3600');
 
+      // The framework pipes the stream and logs/destroys it if it fails mid-way.
       const stream = await storageService.createReadStream(thumbnailPath);
-      stream.pipe(res);
-
-      stream.on('error', (error) => {
-        logger.error('Thumbnail stream error:', error);
-        if (!res.headersSent) {
-          res.status(500).json({ error: 'Failed to stream thumbnail' });
-        }
-      });
+      return file(stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error downloading thumbnail:', error);
-      res.status(500).json({ error: 'Failed to download thumbnail' });
+      throw new ContractError(500, { error: 'Failed to download thumbnail' });
     }
-  };
+  });
 
   /**
    * Look up, authorize and size an attachment for streaming.
@@ -583,11 +612,6 @@ export class AttachmentController {
   }
 
   /**
-   * GET /api/attachments/:attachmentId/stream
-   * Stream video/audio files with range request support (HTTP 206 Partial Content)
-   * This enables seeking in video players
-   */
-  /**
    * The chunks of an encrypted file that cover the requested plaintext range, re-encrypted for
    * the caller: a transit container whose first chunk is `x-file-chunk-start`. The dashboard's
    * service worker (public/sw.js) decrypts them and answers the player with exactly
@@ -596,33 +620,28 @@ export class AttachmentController {
    * answered with at most RANGE_CHUNK_SIZE bytes, as for a plain file.
    */
   private async streamEncryptedRange(
-    req: Request,
-    res: Response,
+    range: string | undefined,
+    reply: Reply,
     service: SafeStorageService,
     filePath: string,
     layout: EncryptedLayout,
     mimetype: string | null | undefined,
-  ): Promise<void> {
+  ): Promise<FileAnswer> {
     const size = layout.plaintextSize;
     let start = 0;
     let end = size - 1;
-    const range = req.headers.range;
     if (range) {
       const parts = range.replace(/bytes=/, '').split('-');
       start = parseInt(parts[0] ?? '', 10);
       if (isNaN(start) || start < 0) {
-        res.status(400).json({ error: 'Invalid Range header' });
-        return;
+        throw new ContractError(400, { error: 'Invalid Range header' });
       }
       if (size <= 0 || start >= size) {
-        res.setHeader('Content-Range', `bytes */${size}`);
-        res.status(416).json({ error: 'Requested range not satisfiable' });
-        return;
+        throw new ContractError(416, { error: 'Requested range not satisfiable' }, undefined, { 'Content-Range': `bytes */${size}` });
       }
       end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + RANGE_CHUNK_SIZE - 1, size - 1);
       if (parts[1] && (isNaN(end) || end < start)) {
-        res.status(400).json({ error: 'Invalid Range header' });
-        return;
+        throw new ContractError(400, { error: 'Invalid Range header' });
       }
       end = Math.min(end, size - 1);
     }
@@ -641,49 +660,49 @@ export class AttachmentController {
       'x-file-range-end': String(end),
       'x-file-content-type': contentType,
     };
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Cache-Control', 'private, no-store');
-    for (const [name, value] of Object.entries(layoutHeaders)) res.setHeader(name, value);
+    reply.header('Content-Type', 'application/octet-stream');
+    reply.header('Cache-Control', 'private, no-store');
+    for (const [name, value] of Object.entries(layoutHeaders)) reply.header(name, value);
     // The service worker reads them cross-origin (the API is another origin in dev and desktop).
-    res.setHeader('Access-Control-Expose-Headers', Object.keys(layoutHeaders).join(', '));
+    reply.header('Access-Control-Expose-Headers', Object.keys(layoutHeaders).join(', '));
 
-    try {
-      await pipeline(stream, res);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === 'ERR_STREAM_PREMATURE_CLOSE') return;
-      logger.error('Encrypted stream error:', error);
-      if (!res.headersSent && !res.destroyed) res.status(500).json({ error: 'Stream error' });
-      else if (!res.destroyed) res.destroy();
-    }
+    // The framework pipes the stream; it is destroyed if the client goes away (a seek).
+    return file(stream);
   }
 
-  streamAttachment = async (req: Request, res: Response): Promise<void> => {
+  /**
+   * GET /api/attachments/:attachmentId/stream
+   * Stream video/audio files with range request support (HTTP 206 Partial Content)
+   * This enables seeking in video players
+   */
+  streamAttachment = controller(api.attachments.stream, async (input, reply) => {
+    // Cross-origin headers for video/audio playback from whitelisted origins, sent with every
+    // answer (formerly the route's setCrossOriginHeaders middleware).
+    setCrossOriginHeaders(input.headers, reply);
     try {
-      const { attachmentId } = req.params;
-      const userId = req.user?.id;
+      const { attachmentId } = input.params;
+      const userId = input.user?.id;
 
       // Verify user is authenticated
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized - user not authenticated' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized - user not authenticated' });
       }
 
-      const resolved = await this.resolveStreamTarget(attachmentId, userId, req.user?.workspaceId);
+      const resolved = await this.resolveStreamTarget(attachmentId, userId, input.user?.workspaceId);
       if (!resolved.ok) {
-        res.status(resolved.status).json(resolved.body);
-        return;
+        throw new ContractError(resolved.status, resolved.body as ErrorBody);
       }
 
       const { attachment } = resolved.target;
       const service = getAttachmentStorage(attachment);
+      const range = input.headers.range;
 
       // An encrypted file for a client that decrypts it: the chunks covering the range, still
       // encrypted (for the dashboard's service worker to open), never the plaintext.
-      if (isClientFileEncryption(req) && service instanceof SafeStorageService) {
+      if (isClientFileEncryptionRequest() && service instanceof SafeStorageService) {
         const layout = await service.encryptedLayout(resolved.target.filePath);
         if (layout) {
-          await this.streamEncryptedRange(req, res, service, resolved.target.filePath, layout, attachment.mimetype);
-          return;
+          return await this.streamEncryptedRange(range, reply, service, resolved.target.filePath, layout, attachment.mimetype);
         }
       }
 
@@ -696,70 +715,36 @@ export class AttachmentController {
         mimetype: attachment.mimetype,
         filename: attachment.originalFilename,
       };
-      if (req.query.variant === 'compat') {
+      if (input.query.variant === 'compat') {
         const compat = await this.resolveCompatRendition(attachment, resolved.target.filePath);
         if (!compat.ok) {
-          if (compat.retryAfterSeconds) {
-            res.setHeader('Retry-After', String(compat.retryAfterSeconds));
-          }
-          res.setHeader('Cache-Control', 'no-store');
-          res.status(compat.status).json(compat.body);
-          return;
+          throw new ContractError(compat.status, compat.body as ErrorBody, undefined, {
+            ...(compat.retryAfterSeconds ? { 'Retry-After': String(compat.retryAfterSeconds) } : {}),
+            'Cache-Control': 'no-store',
+          });
         }
         served = compat.file;
       }
       const filePath = served.path;
       const fileSize = served.size;
 
-      const pipeToResponse = async (options?: { start: number; end: number }): Promise<void> => {
-        const stream = await service.createReadStream(filePath, options);
-
-        // Opening the stream is itself a round trip, and a scrubbing player can
-        // abort within it. The response would then already have closed before
-        // anything could be attached to it, so check before handing the stream
-        // to pipeline — otherwise it drains to a dead socket, which is the leak
-        // this endpoint is meant to avoid.
-        if (res.destroyed || res.writableEnded) {
-          (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
-          return;
-        }
-
-        try {
-          // pipeline destroys the storage stream when the response closes — a
-          // seek mid-transfer no longer leaves it draining — and routes every
-          // failure through one catch.
-          await pipeline(stream, res);
-        } catch (error) {
-          // The client going away first is ordinary during seeking, not a fault.
-          if ((error as NodeJS.ErrnoException)?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
-            return;
-          }
-          logger.error('Stream error:', error);
-          // pipeline destroys the response when the source fails, so there may
-          // be nothing left to answer on.
-          if (!res.headersSent && !res.destroyed) {
-            res.status(500).json({ error: 'Stream error' });
-          } else if (!res.destroyed) {
-            res.destroy();
-          }
-        }
-      };
+      // The framework pipes the storage stream into the response and destroys it when the
+      // response closes first (a seek mid-transfer), so nothing is left draining.
+      const openStream = async (options?: { start: number; end: number }) =>
+        file((await service.createReadStream(filePath, options)) as Readable);
 
       // Parse Range header (e.g., "bytes=0-1023")
-      const range = req.headers.range;
-
       if (!range) {
         // No range requested - send entire file
-        setSafeDownloadHeaders(res, {
+        setSafeDownloadHeaders(reply, {
           mimetype: served.mimetype,
           filename: served.filename,
         });
-        res.setHeader('Content-Length', fileSize);
-        res.setHeader('Accept-Ranges', 'bytes');
-        setAttachmentCacheHeaders(res, attachment);
+        reply.header('Content-Length', String(fileSize));
+        reply.header('Accept-Ranges', 'bytes');
+        setAttachmentCacheHeaders(reply, attachment);
 
-        await pipeToResponse();
-        return;
+        return await openStream();
       }
 
       const parts = range.replace(/bytes=/, '').split('-');
@@ -767,17 +752,14 @@ export class AttachmentController {
 
       // Validate start value
       if (isNaN(start) || start < 0) {
-        res.status(400).json({ error: 'Invalid Range header' });
-        return;
+        throw new ContractError(400, { error: 'Invalid Range header' });
       }
 
       // A start at or past the end of the file is unsatisfiable. Answering 206
       // with a negative Content-Length instead leaves the player waiting for
       // bytes that never arrive.
       if (fileSize <= 0 || start >= fileSize) {
-        res.setHeader('Content-Range', `bytes */${fileSize}`);
-        res.status(416).json({ error: 'Requested range not satisfiable' });
-        return;
+        throw new ContractError(416, { error: 'Requested range not satisfiable' }, undefined, { 'Content-Range': `bytes */${fileSize}` });
       }
 
       // An open-ended range is answered with at most RANGE_CHUNK_SIZE bytes.
@@ -787,8 +769,7 @@ export class AttachmentController {
 
       // Validate end value if it was parsed
       if (parts[1] && (isNaN(end) || end < start)) {
-        res.status(400).json({ error: 'Invalid Range header' });
-        return;
+        throw new ContractError(400, { error: 'Invalid Range header' });
       }
 
       if (end >= fileSize) {
@@ -798,24 +779,23 @@ export class AttachmentController {
       const chunkSize = end - start + 1;
 
       // Set headers for partial content
-      res.status(206); // Partial Content
-      setSafeDownloadHeaders(res, {
+      reply.status(206); // Partial Content
+      setSafeDownloadHeaders(reply, {
         mimetype: served.mimetype,
         filename: served.filename,
       });
-      res.setHeader('Content-Length', chunkSize);
-      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
-      res.setHeader('Accept-Ranges', 'bytes');
-      setAttachmentCacheHeaders(res, attachment);
+      reply.header('Content-Length', String(chunkSize));
+      reply.header('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+      reply.header('Accept-Ranges', 'bytes');
+      setAttachmentCacheHeaders(reply, attachment);
 
-      await pipeToResponse({ start, end });
+      return await openStream({ start, end });
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error streaming attachment:', error);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Failed to stream attachment' });
-      }
+      throw new ContractError(500, { error: 'Failed to stream attachment' });
     }
-  };
+  });
 
   /**
    * POST /api/attachments/upload
@@ -1076,3 +1056,7 @@ export class AttachmentController {
     }
   };
 }
+
+
+/** The instance whose typed controllers (stream, download, thumbnail) the API routes file places. */
+export const attachmentController = new AttachmentController();

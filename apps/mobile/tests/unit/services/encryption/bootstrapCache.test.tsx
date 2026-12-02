@@ -1,0 +1,67 @@
+/**
+ * The encryption setup snapshot in MMKV: kept for one user and workspace, ignored for any
+ * other or when unreadable, and removed on sign-out, on sign-in and when cleared for its scope.
+ */
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+const mockStore = new Map<string, string>();
+
+jest.mock('@/src/services/localStorage', () => ({
+  lotusStorage: {
+    getString: (key: string) => mockStore.get(key),
+    set: (key: string, value: string) => mockStore.set(key, value),
+    remove: (key: string) => mockStore.delete(key),
+  },
+}));
+
+const { transitBootstrapCache, clearTransitBootstrapSnapshot } =
+  require('@/src/services/encryption/bootstrapCache') as typeof import('@/src/services/encryption/bootstrapCache');
+
+const SCOPE = '["ws1","u1"]';
+const SNAPSHOT = {
+  publicKey: 'BPUB',
+  config: {
+    encryptedFields: {},
+    clientEncryptionEnabled: true,
+    apiClientEncryptionEnabled: true,
+    fileChunkSize: 0,
+  },
+  serverKeys: { current: 1, keys: [{ version: 1, publicKey: 'SPUB' }] },
+  manifestRaw: 'ENC:v1|tk-1|AAAA',
+};
+
+beforeEach(() => mockStore.clear());
+
+describe('transitBootstrapCache', () => {
+  it('returns the snapshot saved for the same scope', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    expect(transitBootstrapCache.load(SCOPE)).toEqual(SNAPSHOT);
+  });
+
+  it('returns nothing for another user or workspace', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    expect(transitBootstrapCache.load('["ws2","u1"]')).toBeNull();
+    expect(transitBootstrapCache.load('["ws1","u2"]')).toBeNull();
+  });
+
+  it('returns nothing for an unreadable entry', () => {
+    mockStore.set('transit-bootstrap:v1', '{not json');
+    expect(transitBootstrapCache.load(SCOPE)).toBeNull();
+    mockStore.set('transit-bootstrap:v1', JSON.stringify({ scopeKey: SCOPE }));
+    expect(transitBootstrapCache.load(SCOPE)).toBeNull();
+  });
+
+  it('is gone after sign-out', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    clearTransitBootstrapSnapshot();
+    expect(transitBootstrapCache.load(SCOPE)).toBeNull();
+  });
+
+  it('is gone once cleared for its scope, and kept when cleared for another', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    transitBootstrapCache.clear('["ws2","u1"]');
+    expect(transitBootstrapCache.load(SCOPE)).toEqual(SNAPSHOT);
+    transitBootstrapCache.clear(SCOPE);
+    expect(transitBootstrapCache.load(SCOPE)).toBeNull();
+  });
+});

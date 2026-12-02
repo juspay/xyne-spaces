@@ -1,4 +1,6 @@
-import { Request, Response } from 'express';
+import { AccessType, api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
+import { resourceAccess } from '@/framework/dashboardAccess';
 import { logger } from '@/utils/logger';
 import { stageEtaDeadlineQueue } from '@/queues/stageEtaDeadlineQueue';
 import { etaDeadlineQueue } from '@/queues/etaDeadlineQueue';
@@ -15,14 +17,17 @@ interface RepeatableJob {
   next: number;
 }
 
+/** CLEAR-QUEUE admins only (was `authorize('CLEAR-QUEUE', AccessType.ADMIN)` on each route). */
+const clearQueueAdmin = { clearQueueAdmin: resourceAccess('CLEAR-QUEUE', AccessType.ADMIN) };
+
 export class ClearqueueManagementController {
-  static async getQueueStats(req: Request, res: Response) {
+  static getQueueStats = controller(api.queues.stats, { checks: clearQueueAdmin }, async (input) => {
     try {
-      const { queueName } = req.params;
+      const { queueName } = input.params;
       const queueInstance = QUEUE_MAP[queueName];
 
       if (!queueInstance) {
-        return res.status(404).json({
+        throw new ContractError(404, {
           success: false,
           error: `Unknown queue: ${queueName}. Available: ${Object.keys(QUEUE_MAP).join(', ')}`
         });
@@ -43,8 +48,8 @@ export class ClearqueueManagementController {
         queue.getRepeatableJobs(),
       ]);
 
-      res.json({
-        success: true,
+      return {
+        success: true as const,
         queue: queueName,
         counts: {
           waiting,
@@ -60,23 +65,22 @@ export class ClearqueueManagementController {
           cron: j.cron,
           next: new Date(j.next).toISOString(),
         })),
-      });
-      return;
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[QUEUE-MGMT] Error getting queue stats:', error);
-      res.status(500).json({ success: false, error: String(error) });
-      return;
+      throw new ContractError(500, { success: false, error: String(error) });
     }
-  }
+  });
 
-  static async clearQueue(req: Request, res: Response) {
+  static clearQueue = controller(api.queues.clear, { checks: clearQueueAdmin }, async (input) => {
     try {
-      const { queueName } = req.params;
-      const { repeatableOnly = false } = req.body;
+      const { queueName } = input.params;
+      const { repeatableOnly = false } = input.body;
       const queueInstance = QUEUE_MAP[queueName];
 
       if (!queueInstance) {
-        return res.status(404).json({
+        throw new ContractError(404, {
           success: false,
           error: `Unknown queue: ${queueName}. Available: ${Object.keys(QUEUE_MAP).join(', ')}`
         });
@@ -114,20 +118,19 @@ export class ClearqueueManagementController {
         results.failedRemoved = failed.length;
       }
 
-      res.json({
-        success: true,
+      return {
+        success: true as const,
         queue: queueName,
         results,
-      });
-      return;
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[QUEUE-MGMT] Error clearing queue:', error);
-      res.status(500).json({ success: false, error: String(error) });
-      return;
+      throw new ContractError(500, { success: false, error: String(error) });
     }
-  }
+  });
 
-  static async getAllStats(_req: Request, res: Response) {
+  static getAllStats = controller(api.queues.allStats, { checks: clearQueueAdmin }, async () => {
     try {
       const results: Record<string, any> = {};
 
@@ -161,10 +164,10 @@ export class ClearqueueManagementController {
         }
       }
 
-      res.json({ success: true, queues: results });
+      return { success: true as const, queues: results };
     } catch (error) {
       logger.error('[QUEUE-MGMT] Error getting all stats:', error);
-      res.status(500).json({ success: false, error: String(error) });
+      throw new ContractError(500, { success: false, error: String(error) });
     }
-  }
+  });
 }
