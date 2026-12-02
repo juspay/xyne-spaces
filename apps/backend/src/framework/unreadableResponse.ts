@@ -1,12 +1,12 @@
-import { reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/shared';
+import { isCiphertextValue, reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/shared';
 
 /**
  * The response boundary, as unreadableTransaction.ts is the database write's: the one place an
  * answer's UnreadableString fields are opened, right before the answer is sent. A controller
  * hands back what it holds (e.g. the bot's own `text`, echoed in a Slack answer) without
  * reading it; the framework opens only the fields the contract's response schema marks
- * `unreadableString()`, and the response encryption step then re-encrypts ciphertext for the
- * caller (DEK -> CEK). scripts/validate-unreadable-boundaries.sh lists this file.
+ * `unreadableString()`, and the answer step (answerEncryption.ts) then re-encrypts ciphertext for
+ * the caller (DEK -> CEK, or the gateway's key). scripts/validate-unreadable-boundaries.sh lists this file.
  *
  * - An UnreadableString in a field the contract does not mark is refused: nothing is sent that
  *   the contract does not say may go out.
@@ -33,7 +33,9 @@ const fieldName = (path: readonly (string | number)[]) => path.join('.') || '(an
 function openAt(value: unknown, path: ResponseFieldPath, at: number, where: (string | number)[]): unknown {
   if (at === path.length) {
     if (value instanceof UnreadableString) return reveal(value);
-    if (typeof value === 'string') throw new UnreadableResponseError(fieldName(where), 'is encrypted in the contract but holds readable text');
+    // Ciphertext as it was read (a read replica row): sent as it is, and the answer step
+    // re-encrypts it for the caller. Only readable text is refused.
+    if (typeof value === 'string' && !isCiphertextValue(value)) throw new UnreadableResponseError(fieldName(where), 'is encrypted in the contract but holds readable text');
     return value; // absent or null: the answer check decides
   }
   const segment = path[at];

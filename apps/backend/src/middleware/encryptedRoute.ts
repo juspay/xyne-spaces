@@ -49,7 +49,7 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
     transformRequest({ contract, ...options }),
     ...(options.afterTransform ? [options.afterTransform] : []),
     makeBodyUnreadable(contract),
-    transformResponse,
+    ...(options.transformAnswer === false ? [] : [transformResponse]),
   ];
 }
 
@@ -70,6 +70,11 @@ export type EncryptedRouteOptions = {
    * where the typed framework checks the fields' form and derives facts of plaintext ones.
    */
   afterTransform?: (req: Request, res: Response, next: NextFunction) => void;
+  /**
+   * Whether step 4 (transformResponse) is added. The typed framework passes false: it re-encrypts
+   * every answer itself as it sends it (framework/answerEncryption.ts), so this would do it twice.
+   */
+  transformAnswer?: boolean;
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */

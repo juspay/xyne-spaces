@@ -35,6 +35,7 @@ import { logger } from '@/utils/logger';
 import { ROUTER_OPTIONS, registerContract } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
+import { answerForCaller } from './answerEncryption';
 
 /**
  * A cookie an answer sets or clears, with Express's cookie options. Only the cookies the route's
@@ -454,7 +455,11 @@ function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHan
           return;
         }
         if (error.headers) res.set(error.headers);
-        res.status(error.status).json(error.body);
+        try {
+          await sendJson(req, res, error.status, error.body);
+        } catch (sendError) {
+          next(sendError);
+        }
         return;
       }
       next(error);
@@ -462,6 +467,28 @@ function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHan
     }
     next();
   };
+}
+
+/** The refusal of an answer that must be encrypted for its caller when the request names no key to encrypt it to. */
+const TRANSIT_KEY_REQUIRED = {
+  error: 'This answer is encrypted for its caller, and the request names no transit key',
+  code: 'TRANSIT_KEY_REQUIRED',
+};
+
+/**
+ * Sends a JSON body through the answer step (answerEncryption.ts): storage (DEK) ciphertext in
+ * it is re-encrypted to the caller's key first, or the request is refused when it names no key.
+ * Every JSON body a typed route sends goes through here: answers and refusals alike. Throws when
+ * the encryption service fails; nothing is sent then.
+ */
+async function sendJson(req: Request, res: Response, status: number, body: unknown): Promise<void> {
+  const answer = await answerForCaller(req, body);
+  if (answer.kind === 'no-key') {
+    logger.warn('[api] answer holds stored ciphertext but the request names no transit key; refused', { route: req.apiContract?.key });
+    res.status(400).json(TRANSIT_KEY_REQUIRED);
+    return;
+  }
+  res.status(status).json(answer.body);
 }
 
 /**
@@ -567,7 +594,9 @@ function encryptionSteps(
   const steps = encryptedRoute(requestContract, {
     resolveWorkspaceId: encryption.resolveWorkspaceId,
     transitProxyIngress: auth === 'app' || auth === 'slack-app',
-    afterTransform: fieldsAndFacts });
+    afterTransform: fieldsAndFacts,
+    // The answer step (sendJson) re-encrypts the answer as it is sent.
+    transformAnswer: false });
   return steps.length > 0 ? steps : [fieldsAndFacts];
 }
 
@@ -592,18 +621,17 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           userAgent: req.get('user-agent') },
         reply,
       );
-      sendAnswer(req, res, contract, result, state);
+      await sendAnswer(req, res, contract, result, state);
     } catch (error) {
       if (error instanceof ContractError) {
         try {
           // What the controller set before refusing (a failed refresh clears the login cookies).
           applyCookies(res, contract, [...state.cookies, ...(error.cookies ?? [])]);
-        } catch (cookieError) {
-          next(cookieError);
-          return;
+          res.set({ ...state.headers, ...(error.headers ?? {}) });
+          await sendJson(req, res, error.status, error.body);
+        } catch (sendError) {
+          next(sendError);
         }
-        res.set({ ...state.headers, ...(error.headers ?? {}) });
-        res.status(error.status).json(error.body);
         return;
       }
       next(error);
@@ -615,8 +643,9 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
  * Sends a controller's answer: a redirect (to an allowed target), an HTML page, or the JSON shaped
  * by its contract, each with the reply's headers and cookies. A redirect or a page the contract
  * does not allow, an unlisted cookie or a disallowed target is a server error (thrown), never sent.
+ * The JSON goes out through the answer step (sendJson): its stored ciphertext encrypted for the caller.
  */
-function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): void {
+async function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): Promise<void> {
   if (result instanceof Redirect) {
     if (!contract.redirect) throw new Error(`[api] ${contract.key} answered a redirect, but its contract does not allow redirects`);
     if (!isAllowedRedirect(result.url, req)) {
@@ -653,7 +682,7 @@ function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, res
   const shaped = shapeAnswer(contract, result);
   applyCookies(res, contract, state.cookies);
   res.set(state.headers);
-  res.status(state.status).json(shaped);
+  await sendJson(req, res, state.status, shaped);
 }
 
 /**
@@ -677,7 +706,8 @@ function isAppsAddress(path: string): boolean {
  * The handlers of one typed route, in this order and no other:
  * gate check → Xyne Apps proxy check (/apps addresses) → body parsing → response encryption
  * (encryptResponseBodyMiddleware) → login → upload parsing → validation → access checks →
- * encryption pipeline (when the contract has encrypted fields) → handler → response,
+ * encryption pipeline (when the contract has encrypted fields) → handler → response (its stored
+ * ciphertext re-encrypted for the caller: answerEncryption.ts),
  * and the error answer for anything a step passes on.
  */
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): MountedRoute<C> {
@@ -778,9 +808,12 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || state.cookies.length > 0) {
     throw new Error(`[api] ${contract.key} answered a redirect, a page, a file or cookies; callTyped serves JSON answers only`);
   }
+  // The answer step, as sendJson: the caller sends this body as it is.
+  const answer = await answerForCaller(req, shapeAnswer(contract, result));
+  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
   return {
     status: state.status,
-    body: shapeAnswer(contract, result),
+    body: answer.body,
     ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
   };
 }
