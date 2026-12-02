@@ -1,198 +1,23 @@
 /**
  * Meet Callback Controller
- * Handles callbacks from SAM service when Google Meet processing is complete
- * Posts the response as a reply in the xyne-spaces conversation thread
+ * Formats the SAM service's Google Meet result (the callback itself is the typed route
+ * api/meet: POST /api/meet/callback), posted as a reply in the xyne-spaces conversation thread
  * 
  * Uses Markdown format matching the existing Xyne call summary style
  * (see transcriptService.ts for reference)
  */
 
-import { Request, Response } from 'express';
-import { z } from 'zod';
-import { logger } from '@/utils/logger';
-import { repositories } from '@/database/repositories';
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
-import { meetLinkService } from '@/services/meetLinkService';
-import { insertMeetCallbackSummaryMessage } from '@/bypassAcl/callServices';
+import type { api, RouteBody } from '@xyne/shared';
 
-/**
- * Zod schema for validating SAM Meet callback payloads
- * Ensures type safety and prevents runtime errors from malformed data
- */
-const MeetCallbackResultSchema = z.object({
-  summary: z.string().optional(),
-  keyOutcomes: z.array(z.string()).optional(),
-  actionItems: z.array(z.string()).optional(),
-  participants: z.array(z.string()).optional(),
-  duration: z.number().optional(),
-  transcript: z.string().optional(),
-}).passthrough(); // Allow additional fields for forward compatibility
-
-const MeetCallbackSchema = z.object({
-  status: z.enum(['completed', 'failed', 'processing']),
-  result: MeetCallbackResultSchema.optional(),
-  error: z.string().optional(),
-  message: z.string().optional(),
-});
-
-export type MeetCallbackPayload = z.infer<typeof MeetCallbackSchema>;
+/** The SAM callback's payload, as its contract checks it (unknown `result` fields kept). */
+export type MeetCallbackPayload = RouteBody<typeof api.meet.callback>;
 
 export class MeetCallbackController {
-  /**
-   * POST /api/meet/callback
-   * Called by SAM service when Google Meet processing is complete
-   * 
-   * Query params:
-   *   - xyneTicketId: XYNE ticket ID (e.g., "XYNE-123")
-   *   - threadId: External thread ID (for reference)
-   *   - meetCode: The Google Meet code
-   */
-  handleMeetCallback = async (req: Request, res: Response): Promise<void> => {
-    try {
-      // Validate payload using Zod schema
-      const validationResult = MeetCallbackSchema.safeParse(req.body);
-      if (!validationResult.success) {
-        logger.warn('[MeetCallbackController] Invalid payload received', {
-          errors: validationResult.error.flatten(),
-        });
-        res.status(400).json({
-          error: 'Invalid payload format',
-        });
-        return;
-      }
-      const payload = validationResult.data;
-
-      // Extract identifiers from query params
-      const xyneTicketId = req.query.xyneTicketId as string;
-      const workspaceId = req.query.workspaceId as string;
-      const threadId = req.query.threadId as string;
-      const meetCode = req.query.meetCode as string;
-
-      logger.info('[MeetCallbackController] Received callback from SAM', {
-        xyneTicketId,
-        workspaceId,
-        threadId,
-        meetCode,
-        status: payload.status,
-      });
-
-      if (!xyneTicketId) {
-        res.status(400).json({
-          error: 'Missing required parameter: xyneTicketId',
-        });
-        return;
-      }
-
-      if (!workspaceId) {
-        res.status(400).json({
-          error: 'Missing required parameter: workspaceId',
-        });
-        return;
-      }
-
-      if (!meetCode) {
-        res.status(400).json({
-          error: 'Missing required parameter: meetCode',
-        });
-        return;
-      }
-
-      let targetConversationId: string | null = null;
-      let targetWorkspaceId = workspaceId;
-
-      const conversationIdFromPrefix = xyneTicketId.startsWith(meetLinkService.CHAT_CONVERSATION_PREFIX)
-        && xyneTicketId.length > meetLinkService.CHAT_CONVERSATION_PREFIX.length
-        ? xyneTicketId.slice(meetLinkService.CHAT_CONVERSATION_PREFIX.length)
-        : null;
-
-      const chatConversation = conversationIdFromPrefix
-        ? await repositories.conversations.findByIdAndWorkspace(conversationIdFromPrefix, workspaceId)
-        : null;
-      if (chatConversation) {
-        targetConversationId = chatConversation.conversationId;
-      } else {
-        const ticket = await repositories.tickets.findByXyneIdForMeet(xyneTicketId, workspaceId);
-        if (!ticket) {
-          logger.warn('[MeetCallbackController] Ticket or conversation not found', { xyneTicketId });
-          res.status(404).json({
-            error: 'Ticket or conversation not found',
-            xyneTicketId,
-          });
-          return;
-        }
-
-        if (!ticket.conversationId) {
-          logger.warn('[MeetCallbackController] Ticket has no conversation', { xyneTicketId });
-          res.status(404).json({
-            error: 'Ticket has no associated conversation',
-            xyneTicketId,
-          });
-          return;
-        }
-
-        targetConversationId = ticket.conversationId;
-        targetWorkspaceId = ticket.workspaceId;
-      }
-
-      if (!targetConversationId) {
-        res.status(500).json({
-          error: 'Failed to resolve target conversation',
-        });
-        return;
-      }
-
-      // Format the message content as Markdown (matching Xyne call summary format)
-      const messageContent = this.formatMeetResponseMarkdown(payload, meetCode);
-
-      // Get the Xyne Automatic bot user for posting the message (same as call summaries)
-      const botUser = await unifiedBotUserService.getBotByEmail('xyne-automatic@bot.xyne.ai', targetWorkspaceId);
-      if (!botUser) {
-        logger.error('[MeetCallbackController] Xyne Automatic bot not found');
-        res.status(500).json({
-          error: 'Bot user not found',
-          message: 'Xyne Automatic bot is not registered',
-        });
-        return;
-      }
-      const senderId = botUser.id;
-
-      const now = new Date();
-      // SAM webhook → no HTTP tenant context. Open one from the resolved workspace so the system
-      // message insert gets workspaceId stamped instead of leaking NULL.
-      const message = await insertMeetCallbackSummaryMessage({
-        workspaceId: targetWorkspaceId,
-        conversationId: targetConversationId,
-        senderId,
-        content: messageContent,
-        now,
-      });
-
-      logger.info('[MeetCallbackController] Successfully posted SAM response to thread', {
-        xyneTicketId,
-        conversationId: targetConversationId,
-        messageId: message.messageId,
-      });
-
-      res.status(200).json({
-        success: true,
-        message: 'Callback processed successfully',
-        messageId: message.messageId,
-        conversationId: targetConversationId,
-      });
-    } catch (error) {
-      logger.error('[MeetCallbackController] Error processing callback:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        message: 'Failed to process callback',
-      });
-    }
-  };
-
   /**
    * Format the SAM response into Markdown (matching Xyne call summary format)
    * This format is rendered by the frontend's Markdown component with special styling
    */
-  private formatMeetResponseMarkdown(payload: MeetCallbackPayload, meetCode: string): string {
+  formatMeetResponseMarkdown(payload: MeetCallbackPayload, meetCode: string): string {
     const meetUrl = `https://meet.google.com/${meetCode}`;
 
     if (payload.status === 'failed') {

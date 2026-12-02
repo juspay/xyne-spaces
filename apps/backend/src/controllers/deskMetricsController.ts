@@ -3,7 +3,7 @@
  * Hardcoded per-desk-channel metrics (FRT, RT, CSAT, counts, priority,
  * activity), computed from ticket_activities. The dashboard endpoints are
  * gated on the per-desk metricsEnabled preference so desks that never opted in
- * cost nothing; the agent-facing query endpoint is not (see queryMetrics).
+ * cost nothing; the agent-facing query endpoint is not (see query).
  *
  * Access rule: no exemptions — every caller, agent or human, must be the
  * desk owner, a channel admin, or meet the desk's metricsMinAccess SUPPORT
@@ -13,18 +13,17 @@
  */
 
 import { Request, Response } from 'express';
-import { z } from 'zod';
 import { deskMetricsRepository } from '../database/repositories/deskMetricsRepository.js';
 import { EmailChannelPreferenceRepository } from '../database/repositories/emailChannelPreferenceRepository.js';
 import { ChannelRepository } from '../database/repositories/channelRepository.js';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository.js';
-import { ContractError } from '@/framework/api';
 import {
-  assertChannelMembership,
   assertChannelMembershipOf,
   canViewDeskInsights,
   getSupportAccessTypes,
 } from '@/utils/channelMembership';
+import { ContractError } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import {
   aggregateDeskMetrics,
   fillDeskMetrics,
@@ -42,6 +41,8 @@ import {
   parseDeskMetricsGuestVisibility,
   TicketPriority,
   WorkspaceRole,
+  type api,
+  type RouteBody,
 } from '@xyne/shared';
 import type {
   DeskMetricKey,
@@ -63,42 +64,8 @@ const MAX_CUSTOM_RANGE_DAYS = 90;
 // 90-day selection spans a hair under 90 * DAY_MS + the trailing day.
 const MAX_CUSTOM_RANGE_MS = (MAX_CUSTOM_RANGE_DAYS + 1) * DAY_MS;
 
-/** Cap on cohort rows the agent surface will return in one call. */
-const MAX_TICKET_ROWS = 50;
-
-/** Each requested field is a GROUP BY over the cohort's form values. */
-const MAX_BREAKDOWN_FIELDS = 5;
-
-const queryBodySchema = z
-  .object({
-    channelIds: z.array(z.string().min(1)).min(1).max(DESK_METRICS_MAX_AGGREGATE_DESKS),
-    timeRange: z.string().min(1).optional(),
-    lastDays: z.number().int().positive().max(MAX_CUSTOM_RANGE_DAYS).optional(),
-    metrics: z.array(z.enum(DESK_METRIC_KEYS)).min(1).optional(),
-    includeTickets: z.number().int().nonnegative().max(MAX_TICKET_ROWS).optional(),
-    customFieldBreakdown: z.array(z.string().min(1)).max(MAX_BREAKDOWN_FIELDS).optional(),
-    assigneeIds: z.array(z.string().min(1)).optional(),
-    stageNames: z.array(z.string().min(1)).optional(),
-    priorities: z.array(z.nativeEnum(TicketPriority)).optional(),
-    userGroupIds: z.array(z.string().min(1)).optional(),
-    tagValues: z.array(z.string().min(1)).optional(),
-    aiCategories: z.array(z.string().min(1)).optional(),
-    aiSubCategories: z.array(z.string().min(1)).optional(),
-    customFieldFilter: z
-      .object({
-        keys: z.array(z.string().min(1)).min(1),
-        perKeyFilters: z
-          .record(z.string(), 
-            z.object({
-              values: z.array(z.string()).optional(),
-              textTerms: z.array(z.string().min(1)).optional(),
-            }),
-          )
-          .optional(),
-      })
-      .optional(),
-  })
-  .strict();
+/** The agent-facing query's checked body (its contract: api.deskMetrics.claw.query). */
+type DeskMetricsQueryBody = RouteBody<typeof api.deskMetrics.claw.query>;
 
 type CustomFieldFilterArg = {
   keys: string[];
@@ -325,21 +292,25 @@ export class DeskMetricsController {
 
   listDesks = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
-      if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'Authentication required' });
+      res.json(await this.desksFor(req.user));
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
         return;
       }
-
-      let desks = await deskMetricsRepository.listAccessibleDesks(workspaceId, userId);
-      desks = await this.filterToManagedDesks(desks, userId);
-      res.json({ desks } satisfies DeskMetricsDeskListResponse);
-    } catch (error) {
       logger.error('[DeskMetrics] Failed to list desks', { error });
       res.status(500).json({ error: 'Failed to list desks' });
     }
   };
+
+  /** The desks the user manages (listDesks, and the agent-facing GET /desk-metrics/claw/desks). */
+  async desksFor(user: AuthenticatedUser | undefined): Promise<DeskMetricsDeskListResponse> {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
+    if (!userId || !workspaceId) throw new ContractError(401, { error: 'Authentication required' });
+    const desks = await deskMetricsRepository.listAccessibleDesks(workspaceId, userId);
+    return { desks: await this.filterToManagedDesks(desks, userId) };
+  }
 
   /** Keep only desks the user can view insights for. */
   private async filterToManagedDesks(
@@ -362,25 +333,13 @@ export class DeskMetricsController {
   }
 
   /**
-   * POST /desk-metrics/claw/query
+   * POST /desk-metrics/claw/query (typed: api/desk-metrics/claw), with the checked body.
+   * Refusals are thrown ContractErrors.
    */
-  queryMetrics = async (req: Request, res: Response): Promise<void> => {
+  async query(user: AuthenticatedUser | undefined, body: DeskMetricsQueryBody): Promise<DeskMetricsQueryResponse> {
     try {
-      const parsed = queryBodySchema.safeParse(req.body ?? {});
-      if (!parsed.success) {
-        res.status(400).json({
-          error: `Invalid request: ${parsed.error.issues
-            .map(i => `${i.path.join('.') || 'body'}: ${i.message}`)
-            .slice(0, 3)
-            .join('; ')}`,
-        });
-        return;
-      }
-      const body = parsed.data;
-
       if (body.timeRange && body.lastDays !== undefined) {
-        res.status(400).json({ error: 'Provide either timeRange or lastDays, not both.' });
-        return;
+        throw new ContractError(400, { error: 'Provide either timeRange or lastDays, not both.' });
       }
 
       const channelIds = [...new Set(body.channelIds)];
@@ -396,12 +355,10 @@ export class DeskMetricsController {
         !Number.isFinite(toMs) ||
         fromMs > toMs
       ) {
-        res.status(400).json({ error: 'Invalid timeRange. Use startMs_endMs' });
-        return;
+        throw new ContractError(400, { error: 'Invalid timeRange. Use startMs_endMs' });
       }
       if (toMs - fromMs > MAX_CUSTOM_RANGE_MS) {
-        res.status(400).json({ error: `Time range cannot exceed ${MAX_CUSTOM_RANGE_DAYS} days` });
-        return;
+        throw new ContractError(400, { error: `Time range cannot exceed ${MAX_CUSTOM_RANGE_DAYS} days` });
       }
 
       const includeTickets = body.includeTickets ?? 0;
@@ -422,7 +379,7 @@ export class DeskMetricsController {
 
       // No exemptions: every caller — agent or human, whatever token it
       // carries — must manage each requested desk (owner or channel admin).
-      const userId = req.user?.id;
+      const userId = user?.id;
       let adminChannelIds = new Set<string>();
       let ownedChannelIds = new Set<string>();
       let minAccessByChannel = new Map<string, string | null>();
@@ -450,7 +407,7 @@ export class DeskMetricsController {
       // Sequential, matching getAggregateMetrics — bounds peak DB connections.
       for (const channelId of channelIds) {
         try {
-          const access = await assertChannelMembership(req, channelId);
+          const access = await assertChannelMembershipOf(user, channelId);
           if (!access.ok) {
             skipped.push({ channelId, reason: access.status === 404 ? 'not_found' : 'forbidden' });
             continue;
@@ -510,7 +467,7 @@ export class DeskMetricsController {
         const hasError = skipped.some(desk => desk.reason === 'error');
         const hasForbidden = skipped.some(desk => desk.reason === 'forbidden');
         const status = hasError ? 500 : hasForbidden ? 403 : 404;
-        res.status(status).json({
+        throw new ContractError(status, {
           error: hasError
             ? 'Failed to compute desk metrics'
             : hasForbidden
@@ -518,7 +475,6 @@ export class DeskMetricsController {
               : 'No such desk. Check the channelId, or list the available desks first.',
           skipped,
         });
-        return;
       }
 
       // Aggregate even for a single desk so the merge path is exercised
@@ -559,12 +515,13 @@ export class DeskMetricsController {
         ),
       };
 
-      res.json(response);
+      return response;
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to run metrics query', { error });
-      res.status(500).json({ error: 'Failed to compute desk metrics' });
+      throw new ContractError(500, { error: 'Failed to compute desk metrics' });
     }
-  };
+  }
 
   private parseFrtStageNames(preference: { frtStageNames?: string | null }): string[] {
     try {

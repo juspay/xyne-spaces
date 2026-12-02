@@ -116,10 +116,28 @@ export class MemoryController {
    * POST /api/memory/search
    * Search documents in the memory schema
    */
+  /**
+   * The search itself, from the checked body (POST /memory/search, and the typed
+   * POST /memory/claw/search).
+   */
+  searchFor = async (userId: string, body: Record<string, any>) => {
+    const { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary, docId } = body;
+
+    logger.info('Searching memory documents', {
+      query: query?.substring(0, 100),
+      scope,
+      limit,
+      offset,
+    });
+
+    return searchMemory(
+      { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary , docId },
+      userId,
+    );
+  };
+
   searchMemoryDocuments = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary, docId } = req.body;
-
       const userId = req.user?.id;
 
       if (!userId) {
@@ -127,17 +145,7 @@ export class MemoryController {
         return;
       }
 
-      logger.info('Searching memory documents', {
-        query: query?.substring(0, 100),
-        scope,
-        limit,
-        offset,
-      });
-
-      const result = await searchMemory(
-        { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary , docId },
-        userId,
-      );
+      const result = await this.searchFor(userId, req.body);
 
       res.status(200).json({
         success: true,

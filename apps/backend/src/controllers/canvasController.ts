@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import type { AuthenticatedUser } from '@/types/express';
 import type { Tag } from '@prisma/client';
 import {
   AttachmentEntityType,
@@ -615,131 +616,144 @@ export class CanvasController {
 
   createCanvas = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(403).json({ error: 'Unauthorized' });
-        return;
-      }
-
-      const { title, markdown, visibility, channelId, sdlcFolderId } = req.body;
-      if (!title || !markdown) {
-        res.status(400).json({ error: 'Title and markdown are required' });
-        return;
-      }
-      const prisma = DatabaseClient.getInstance();
-      const now = new Date();
-
-      // USE THE AUTHENTICATED USER, NOT A BOT
-      const creatorId = userId;
-
-      const canvasId = uuidv4();
-      const participantId = uuidv4();
-      const connectId = newConnectId();
-
-      const blocks = await convertMarkdownToBlockNote(markdown);
-
-      await prisma.$transaction([
-        prisma.canvas.create({
-          data: {
-            id: canvasId,
-            title,
-            content: [],
-            workspaceId: req.user!.workspaceId!,
-            createdBy: creatorId, // <-- AUTHENTICATED USER
-            channelId: channelId || null, // <-- ASSOCIATE WITH CHANNEL IF PROVIDED
-            visibility: visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
-            isTemplate: false,
-            isCollaborative: true,
-            lastEditedBy: creatorId,
-            lastEditedAt: now,
-            createdAt: now,
-            updatedAt: now,
-            connectId,
-          },
-        }),
-        prisma.connectGroup.create({
-          data: {
-            entityType: ConnectEntityType.CANVAS,
-            entityId: canvasId,
-            hostWorkspaceId: req.user!.workspaceId!,
-            invitedEntityId: null,
-            invitedWorkspaceId: null,
-            connectId,
-            status: 'ACTIVE',
-            createdAt: now,
-            updatedAt: now,
-          },
-        }),
-        prisma.canvasParticipant.create({
-          data: {
-            id: participantId,
-            canvasId,
-            workspaceId: req.user!.workspaceId!,
-            userId: creatorId, // <-- AUTHENTICATED USER IS OWNER
-            role: CanvasRole.OWNER,
-            joinedAt: now,
-            updatedAt: now,
-            canvasConnectId: connectId,
-          },
-        }),
-      ]);
-
-      // File it where the user is working. Written here, in the same request,
-      // for the reason the attachment path documents: a Zero mutator would have
-      // to read the row this request just created, and the replica has not
-      // caught up yet.
-      if (channelId && typeof sdlcFolderId === 'string' && sdlcFolderId) {
-        const parentTrack = await prisma.sdlcEntityLink.findFirst({
-          where: {
-            channelId,
-            sourceType: 'TRACK',
-            targetType: 'FOLDER',
-            targetId: sdlcFolderId,
-            relationType: SDLC_TRACK_FLAT_RELATION,
-          },
-          select: { sourceId: true },
-        });
-        if (parentTrack) {
-          await fileTrackItemsTx(
-            prisma,
-            {
-              channelId,
-              trackId: parentTrack.sourceId,
-              parent: { type: 'FOLDER', id: sdlcFolderId },
-              items: [{ type: 'CANVAS', id: canvasId }],
-            },
-            { workspaceId: req.user!.workspaceId!, userId: creatorId },
-          );
-        } else {
-          const safeSdlcFolderId = sanitizeForLog(sdlcFolderId);
-          const safeChannelId = sanitizeForLog(channelId);
-          const safeCanvasId = sanitizeForLog(canvasId);
-          logger.warn(
-            `[CanvasController] SDLC folder ${safeSdlcFolderId} is not in a track of ${safeChannelId}; canvas ${safeCanvasId} left unplaced`,
-          );
-        }
-      }
-
-      const ysweetInitialized = await initializeYSweetDoc(canvasId, blocks, creatorId);
-      if (!ysweetInitialized) {
-        res.status(500).json({ error: 'Failed to initialize canvas content' });
-        return;
-      }
-
-      const canvasUrl = getCanvasUrl(canvasId, req.user?.workspaceId);
-
-      res.status(201).json({
-        id: canvasId,
-        title,
-        url: canvasUrl,
-        visibility: visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
-        channelId: channelId || null,
-      });
+      const outcome = await this.createFromMarkdown(req.user, req.body ?? {});
+      res.status(outcome.status).json(outcome.body);
     } catch (error) {
       logger.error('[CANVAS-CREATE] Error:', error);
       res.status(500).json({ error: 'Failed to create canvas' });
     }
   };
+
+  /**
+   * A canvas from markdown (POST /canvas/create, and the typed POST /canvas/claw/create). `title`
+   * is plaintext or workspace-DEK ciphertext and is stored as given; `markdown` becomes the canvas
+   * document in Y-Sweet. The answer is returned, never written: refusals as their status and body.
+   */
+  async createFromMarkdown(
+    user: AuthenticatedUser | undefined,
+    body: Record<string, any>,
+  ): Promise<{ status: number; body: unknown }> {
+    const userId = user?.id;
+    if (!user || !userId) {
+      return { status: 403, body: { error: 'Unauthorized' } };
+    }
+
+    const { title, markdown, visibility, channelId, sdlcFolderId } = body;
+    if (!title || !markdown) {
+      return { status: 400, body: { error: 'Title and markdown are required' } };
+    }
+    const prisma = DatabaseClient.getInstance();
+    const now = new Date();
+
+    // USE THE AUTHENTICATED USER, NOT A BOT
+    const creatorId = userId;
+
+    const canvasId = uuidv4();
+    const participantId = uuidv4();
+    const connectId = newConnectId();
+
+    const blocks = await convertMarkdownToBlockNote(markdown);
+
+    await prisma.$transaction([
+      prisma.canvas.create({
+        data: {
+          id: canvasId,
+          title,
+          content: [],
+          workspaceId: user.workspaceId!,
+          createdBy: creatorId, // <-- AUTHENTICATED USER
+          channelId: channelId || null, // <-- ASSOCIATE WITH CHANNEL IF PROVIDED
+          visibility: visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
+          isTemplate: false,
+          isCollaborative: true,
+          lastEditedBy: creatorId,
+          lastEditedAt: now,
+          createdAt: now,
+          updatedAt: now,
+          connectId,
+        },
+      }),
+      prisma.connectGroup.create({
+        data: {
+          entityType: ConnectEntityType.CANVAS,
+          entityId: canvasId,
+          hostWorkspaceId: user.workspaceId!,
+          invitedEntityId: null,
+          invitedWorkspaceId: null,
+          connectId,
+          status: 'ACTIVE',
+          createdAt: now,
+          updatedAt: now,
+        },
+      }),
+      prisma.canvasParticipant.create({
+        data: {
+          id: participantId,
+          canvasId,
+          workspaceId: user.workspaceId!,
+          userId: creatorId, // <-- AUTHENTICATED USER IS OWNER
+          role: CanvasRole.OWNER,
+          joinedAt: now,
+          updatedAt: now,
+          canvasConnectId: connectId,
+        },
+      }),
+    ]);
+
+    // File it where the user is working. Written here, in the same request,
+    // for the reason the attachment path documents: a Zero mutator would have
+    // to read the row this request just created, and the replica has not
+    // caught up yet.
+    if (channelId && typeof sdlcFolderId === 'string' && sdlcFolderId) {
+      const parentTrack = await prisma.sdlcEntityLink.findFirst({
+        where: {
+          channelId,
+          sourceType: 'TRACK',
+          targetType: 'FOLDER',
+          targetId: sdlcFolderId,
+          relationType: SDLC_TRACK_FLAT_RELATION,
+        },
+        select: { sourceId: true },
+      });
+      if (parentTrack) {
+        await fileTrackItemsTx(
+          prisma,
+          {
+            channelId,
+            trackId: parentTrack.sourceId,
+            parent: { type: 'FOLDER', id: sdlcFolderId },
+            items: [{ type: 'CANVAS', id: canvasId }],
+          },
+          { workspaceId: user.workspaceId!, userId: creatorId },
+        );
+      } else {
+        const safeSdlcFolderId = sanitizeForLog(sdlcFolderId);
+        const safeChannelId = sanitizeForLog(channelId);
+        const safeCanvasId = sanitizeForLog(canvasId);
+        logger.warn(
+          `[CanvasController] SDLC folder ${safeSdlcFolderId} is not in a track of ${safeChannelId}; canvas ${safeCanvasId} left unplaced`,
+        );
+      }
+    }
+
+    const ysweetInitialized = await initializeYSweetDoc(canvasId, blocks, creatorId);
+    if (!ysweetInitialized) {
+      return { status: 500, body: { error: 'Failed to initialize canvas content' } };
+    }
+
+    const canvasUrl = getCanvasUrl(canvasId, user.workspaceId);
+
+    return {
+      status: 201,
+      body: {
+        id: canvasId,
+        title,
+        url: canvasUrl,
+        visibility: visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
+        channelId: channelId || null,
+      },
+    };
+  }
 
   uploadFile = async (req: Request, res: Response): Promise<void> => {
     try {

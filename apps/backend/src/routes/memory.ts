@@ -1,5 +1,5 @@
 import { Router} from 'express';
-import { AccessType } from '@xyne/shared';
+import { AccessType, api } from '@xyne/shared';
 import { memoryController } from '@/controllers/memoryController';
 import { documentController } from '@/controllers/documentController';
 import { authMiddleware } from '@/middleware/auth';
@@ -10,27 +10,8 @@ import { z } from 'zod';
 
 const router = Router();
 
-/**
-  * Validation schema for POST /memory/search
-  */
-const memorySearchSchema = z.object({
-  query: z.string().nullable().optional(),
-  docId: z.string().optional(),
-  scope: z.enum(['my', 'all']).default('all'),
-  limit: z.number().int().min(1).max(100).default(20),
-  offset: z.number().int().min(0).default(0),
-  docType: z.enum(['fact', 'sop']).optional(),
-  tags: z.array(z.string()).optional(),
-  repoUrl: z.string().optional(),
-  includeSummary: z.boolean().default(true),
-  includeQuery: z.boolean().default(true),
-  commitId: z.string().optional(),
-  sessionId: z.string().optional(),
-  filePointers: z.string().optional(),
-  ticketId: z.string().optional(),
-  parentRef: z.string().optional(),
-  reviewStatus: z.enum(['pending', 'verified', 'rejected']).optional(),
-});
+/** Validation schema for POST /memory/search: the same as the typed POST /memory/claw/search. */
+const memorySearchSchema = api.memory.claw.search.body;
 
 /**
   * Validation schema for PATCH /memory/:docId
@@ -68,7 +49,6 @@ const memoryUpdateSchema = z.object({
 router.post('/search', authMiddleware.authenticate, validateZod(memorySearchSchema), memoryController.searchMemoryDocuments);
 
 
-router.post('/claw/search', authenticateUserOrApp, validateZod(memorySearchSchema), memoryController.searchMemoryDocuments);
 
 /**
   * @route PATCH /api/memory/:docId

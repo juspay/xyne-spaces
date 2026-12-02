@@ -1,4 +1,5 @@
 import { route } from '../../enc-contracts/api-route.js';
+import { claw } from './claw/index.js';
 import { z } from 'zod';
 import { dashboardDataSource } from './datasource/index.js';
 import { dashboardQuery } from './query/index.js';
@@ -56,6 +57,8 @@ const dataSourceRow = z.object({
 
 /** `/dashboard`: data sources, queries, the AI chat. */
 export const dashboard = route('/dashboard', {
+  /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
   datasource: dashboardDataSource,
   query: dashboardQuery,
   ai: dashboardAi,
