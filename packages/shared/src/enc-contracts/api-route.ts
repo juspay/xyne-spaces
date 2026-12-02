@@ -1,6 +1,7 @@
 import type { z } from 'zod';
-import type { DerivedSpec, RequestContract, RequestDerived, SourceToDerived } from './define.js';
-import { isUnreadableSchema, type UnreadableString } from './unreadable-string.js';
+import type { DerivedSpecFor, RequestContract, RequestDerived, SourceToDerived } from './define.js';
+import { unreadableFieldKinds, unreadableKindOf, type KindOfUnreadable } from './unreadable.js';
+import type { UnreadableKind } from './unreadable-kind.js';
 
 /**
  * The methods a route contract may use. No `all`, no `head` (Express answers HEAD from the
@@ -16,8 +17,8 @@ declare const routeBrand: unique symbol;
  * body), the shape of what goes out, and, when the body has encrypted fields, the facts
  * derived from each of them.
  *
- * The body is ONE schema: a field marked `unreadableString()` is encrypted (the handler gets it
- * as `UnreadableString`), every other field is plain. `sourceToDerived` names, per encrypted field, the
+ * The body is ONE schema: a field marked `unreadable.<kind>()` is encrypted (the handler gets it
+ * as `Unreadable`), every other field is plain. `sourceToDerived` names, per encrypted field, the
  * facts the handler reads instead of its text.
  *
  * `path` is the address without the `/api` prefix, exactly as the manifest rules name it
@@ -46,7 +47,7 @@ export interface RouteContract<
   readonly body: Body;
   /** The success response. Checked in non-prod only, and a mismatch is only logged. */
   readonly response: Res;
-  /** Per encrypted (`unreadableString()`) body field, the facts derived from it; undefined when none is encrypted. */
+  /** Per encrypted (`unreadable.<kind>()`) body field, the facts derived from it; undefined when none is encrypted. */
   readonly sourceToDerived: F;
   /**
    * The route may answer by redirecting the browser (OAuth and login flows): its controller
@@ -73,23 +74,20 @@ export interface RouteContract<
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyRouteContract = RouteContract<RouteMethod, string, any, any, any, any, any>;
 
-type IsAny<T> = 0 extends 1 & T ? true : false;
-
-/** The body fields a schema marks `unreadableString()` (its output type is `UnreadableString`). */
+/** The body fields a schema marks `unreadable.<kind>()` (its output type is `Unreadable<kind>`). */
 export type UnreadableKeys<B> = B extends z.ZodType
   ? {
-      [K in keyof z.output<B>]-?: IsAny<z.output<B>[K]> extends true
-        ? never
-        : [NonNullable<z.output<B>[K]>] extends [never]
-          ? never
-          : [NonNullable<z.output<B>[K]>] extends [UnreadableString]
-            ? K
-            : never;
+      [K in keyof z.output<B>]-?: [KindOfUnreadable<z.output<B>[K]>] extends [never] ? never : K;
     }[keyof z.output<B>]
   : never;
 
-/** One facts entry per encrypted field of `B`: `{}` when nothing is derived from that field. */
-export type FactsFor<B> = { readonly [K in UnreadableKeys<B>]: DerivedSpec };
+/**
+ * One facts entry per encrypted field of `B`: `{}` when nothing is derived from that field. A
+ * field's facts come only from extractors of its kind.
+ */
+export type FactsFor<B> = B extends z.ZodType
+  ? { readonly [K in UnreadableKeys<B>]: DerivedSpecFor<KindOfUnreadable<z.output<B>[K]>> }
+  : never;
 
 type RouteSpec<
   M extends RouteMethod,
@@ -122,7 +120,7 @@ type RouteSpec<
 } & FactsSpec<Body, F>;
 
 /**
- * `sourceToDerived` is required when the body has `unreadableString()` fields: one entry per encrypted field
+ * `sourceToDerived` is required when the body has `unreadable.<kind>()` fields: one entry per encrypted field
  * (`{}` when nothing is derived from it), and no other key (a key that is not an encrypted field
  * of the body is a type error). Leaving it out would also leave the route without its encryption
  * steps, so it is a type error too. A body without encrypted fields may leave it out.
@@ -137,10 +135,15 @@ function bodyShape(body: unknown): Record<string, unknown> | undefined {
   return shape && typeof shape === 'object' ? (shape as Record<string, unknown>) : undefined;
 }
 
-/** The body's top-level `unreadableString()` fields. */
-function unreadableFieldsOf(body: unknown): string[] {
+/** The kind of each of the body's top-level `unreadable.<kind>()` fields. */
+function unreadableFieldKindsOf(body: unknown): Record<string, UnreadableKind> {
   const shape = bodyShape(body);
-  return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
+  return shape ? unreadableFieldKinds(shape) : {};
+}
+
+/** The body's top-level `unreadable.<kind>()` fields. */
+function unreadableFieldsOf(body: unknown): string[] {
+  return Object.keys(unreadableFieldKindsOf(body));
 }
 
 /** A field of an answer: object keys, and `[]` for every element of an array (`items`, `[]`, `text`). */
@@ -149,7 +152,7 @@ export type ResponseFieldPath = readonly string[];
 const responsePaths = new WeakMap<object, ResponseFieldPath[]>();
 
 function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPath[]): void {
-  if (isUnreadableSchema(schema)) {
+  if (unreadableKindOf(schema)) {
     out.push(path);
     return;
   }
@@ -168,15 +171,15 @@ function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPa
       collectUnreadable(def.element, [...path, '[]'], out);
       return;
     default:
-      // Unions, records and the rest are not looked into: an UnreadableString there is not a
+      // Unions, records and the rest are not looked into: an Unreadable there is not a
       // listed field, so the backend refuses to send it.
       return;
   }
 }
 
 /**
- * The answer's `unreadableString()` fields, at any depth (`message.text`, `items[].text`): the
- * fields a controller hands back as an UnreadableString, which the backend opens only as the
+ * The answer's `unreadable.<kind>()` fields, at any depth (`message.text`, `items[].text`): the
+ * fields a controller hands back as an Unreadable, which the backend opens only as the
  * answer goes out (framework/unreadableResponse.ts). Looks through objects, arrays,
  * `.optional()`, `.nullable()` and `.default()`.
  */
@@ -206,7 +209,7 @@ export function routeSpecProblems(spec: { method: string; path: string; body?: u
   const withoutFacts = encrypted.filter((field) => !factKeys.includes(field));
   if (withoutFacts.length > 0) problems.push(`encrypted fields without a sourceToDerived entry: ${withoutFacts.join(', ')}`);
   const notEncrypted = factKeys.filter((field) => !encrypted.includes(field));
-  if (notEncrypted.length > 0) problems.push(`sourceToDerived for fields that are not unreadableString() in the body: ${notEncrypted.join(', ')}`);
+  if (notEncrypted.length > 0) problems.push(`sourceToDerived for fields that are not unreadable in the body: ${notEncrypted.join(', ')}`);
   for (const name of spec.cookies ?? []) {
     if (!/^[A-Za-z0-9_-]+\*?$/.test(name)) problems.push(`cookie ${name} must be a cookie name, with at most one trailing * for a prefix`);
   }
@@ -225,7 +228,7 @@ export function routeAllowsCookie(contract: { cookies?: readonly string[] }, nam
  *   export const postMessage = defineRoute({
  *     method: 'POST',
  *     path: '/postMessage',
- *     body: z.object({ channelId: z.string(), text: unreadableString().optional() }),
+ *     body: z.object({ channelId: z.string(), text: unreadable.string().optional() }),
  *     sourceToDerived: { text: { userIds: derive.userIds } },
  *     response: chatActionResponseSchema,
  *   });
@@ -335,7 +338,7 @@ export type RouteEntriesBuilt<T> = {
   readonly [K in keyof T]: T[K] extends AnyRouteContract ? T[K] : T[K] extends InlineSpec ? ContractOf<T[K]> : T[K];
 };
 
-/** An inline spec whose body has `unreadableString()` fields must give their `sourceToDerived` (as `defineRoute` requires). */
+/** An inline spec whose body has `unreadable.<kind>()` fields must give their `sourceToDerived` (as `defineRoute` requires). */
 type FactsCheck<S> = [UnreadableKeys<SpecSchema<S, 'body'>>] extends [never] ? unknown : { readonly sourceToDerived: FactsFor<SpecSchema<S, 'body'>> };
 type EntriesCheck<T> = { readonly [K in keyof T]: T[K] extends AnyRouteContract ? unknown : T[K] extends InlineSpec ? FactsCheck<T[K]> : unknown };
 
@@ -419,7 +422,8 @@ const requestContracts = new WeakMap<object, RequestContract | null>();
 export function requestContractOf(contract: AnyRouteContract): RequestContract | undefined {
   const cached = requestContracts.get(contract);
   if (cached !== undefined) return cached ?? undefined;
-  const unreadableFields = unreadableFieldsOf(contract.body);
+  const fieldKinds = unreadableFieldKindsOf(contract.body);
+  const unreadableFields = Object.keys(fieldKinds);
   const built: RequestContract | null =
     unreadableFields.length === 0
       ? null
@@ -428,6 +432,7 @@ export function requestContractOf(contract: AnyRouteContract): RequestContract |
           schema: contract.body as z.ZodObject,
           sourceToDerived: (contract.sourceToDerived ?? {}) as SourceToDerived,
           unreadableFields,
+          fieldKinds,
         };
   requestContracts.set(contract, built);
   return built ?? undefined;
@@ -439,7 +444,7 @@ type Out<S> = S extends z.ZodType ? z.output<S> : undefined;
 
 export type RouteParams<C> = C extends RouteContract<RouteMethod, string, infer Params> ? Out<Params> : never;
 export type RouteQuery<C> = C extends RouteContract<RouteMethod, string, z.ZodType | undefined, infer Q> ? Out<Q> : never;
-/** The checked body: `unreadableString()` fields are `UnreadableString` (the schema's output type). */
+/** The checked body: `unreadable.<kind>()` fields are `Unreadable` (the schema's output type). */
 export type RouteBody<C> = C extends RouteContract<RouteMethod, string, z.ZodType | undefined, z.ZodType | undefined, infer B> ? Out<B> : never;
 /** What the client sends as the body, before parsing (defaults, trims and the like not applied). */
 export type RouteBodyInput<C> = C extends RouteContract<RouteMethod, string, z.ZodType | undefined, z.ZodType | undefined, infer B>

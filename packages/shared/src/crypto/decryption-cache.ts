@@ -1,4 +1,5 @@
-import { decryptField } from './field-decrypt.js';
+import { decryptFieldValue } from './field-codec.js';
+import type { JsonValue } from '../enc-contracts/unreadable-kind.js';
 import type { TransitKeyring } from './keyring.js';
 import { Event } from '../logger/events.js';
 import { getCryptoLogger } from './crypto-logger.js';
@@ -8,21 +9,21 @@ const MAX_ENTRIES = 10_000;
 /**
  * LRU cache for decrypted field values.
  *
- * - .get(ciphertext) -> plaintext | undefined (sync read)
- * - .set(ciphertext, plaintext) -> void (with LRU eviction)
+ * - .get(ciphertext) -> decrypted field value | undefined (sync read)
+ * - .set(ciphertext, value) -> void (with LRU eviction)
  * - .prefetch(ciphertext, keyring) -> Promise<void> (async decrypt + cache)
  * - .clear() -> void (on key change or disconnect)
  * - .subscribe(cb) -> unsubscribe fn (notified on new cache entries)
  * - .size -> number
  */
 class DecryptionCache {
-  private cache = new Map<string, string>();
+  private cache = new Map<string, JsonValue>();
   private subscribers = new Set<() => void>();
 
   /**
    * Sync read from cache. Returns undefined on miss.
    */
-  get(ciphertext: string): string | undefined {
+  get(ciphertext: string): JsonValue | undefined {
     const logger = getCryptoLogger();
     const value = this.cache.get(ciphertext);
     if (value !== undefined) {
@@ -45,7 +46,7 @@ class DecryptionCache {
   /**
    * Store a decrypted value in the cache with LRU eviction.
    */
-  set(ciphertext: string, plaintext: string): void {
+  set(ciphertext: string, value: JsonValue): void {
     const logger = getCryptoLogger();
     const format = ciphertext.split('|')[0] || 'unknown';
 
@@ -66,7 +67,7 @@ class DecryptionCache {
       }
     }
 
-    this.cache.set(ciphertext, plaintext);
+    this.cache.set(ciphertext, value);
     logger.info(Event.ENCRYPTION_CACHE_HIT, {
       message: '[encryptionlog] Cache set - decrypted value stored',
       format,
@@ -87,8 +88,7 @@ class DecryptionCache {
     const format = ciphertext.split('|')[0] || 'unknown';
 
     try {
-      const plaintext = await decryptField(ciphertext, keyring);
-      this.set(ciphertext, plaintext);
+      this.set(ciphertext, await decryptFieldValue(ciphertext, keyring));
       logger.info(Event.ENCRYPTION_FIELD_DECRYPT, {
         message: '[encryptionlog] Decryption successful',
         format,

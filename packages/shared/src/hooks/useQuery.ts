@@ -19,6 +19,8 @@ import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
 import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { zeroColumnKind } from '../zero/column-kind.js';
+import type { EncryptedTableConfig } from '../zero/query-validation.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { wasInterrupted } from './metricValidity.js';
 import type { MetricsRecorder } from '../logger/index.js';
@@ -31,7 +33,7 @@ import type { MetricsRecorder } from '../logger/index.js';
 function decryptResultData<TData>(
   data: TData,
   keyring: TransitKeyring | null,
-  encryptedFields: Record<string, { fields: string[]; enforceClientEncryption: boolean }>,
+  encryptedFields: Record<string, EncryptedTableConfig>,
   metrics?: MetricsRecorder,
   queryName?: string,
 ): [TData, boolean] {
@@ -88,6 +90,12 @@ function decryptResultData<TData>(
           modified = true;
           cacheHits++;
         } else {
+          // A JSON field is never handed out as its ciphertext string: code reading into it
+          // (`row.sections.map`) would break, so it reads as empty until decrypted.
+          if (zeroColumnKind(tableName, field) === 'json') {
+            copy[field] = null;
+            modified = true;
+          }
           if (keyring) {
             const prefetchStart = performance.now();
             void decryptionCache.prefetch(encryptedValue, keyring);
