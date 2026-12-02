@@ -6,6 +6,7 @@ import type { z } from 'zod';
 import {
   deriveFactsFromPlaintext,
   derivedFactsSchema,
+  isCiphertextValue,
   derivedNames,
   Unreadable,
   isMutatorName,
@@ -182,6 +183,17 @@ async function transformMutationArgs(
     throw new Error('Failed to transform encrypted mutation');
   }
 
+  // Every unreadable arg, of any kind, is ciphertext once transformed: a JSON value sent as it
+  // is was never encrypted.
+  const body = transformed.body as Record<string, unknown>;
+  for (const field of contract.unreadableFields) {
+    const value = body[field];
+    if (value !== undefined && value !== null && value !== '' && !isCiphertextValue(value)) {
+      getCryptoOperations().add(1, { operation: 'transform_mutation', status: 'error', reason: 'plaintext_unreadable_arg' });
+      throw new MutationEncryptionError('ENC_CONTRACT_VIOLATION', `${name}: ${field} is encrypted in the contract but arrived as plaintext`);
+    }
+  }
+
   let derived: DerivedFacts | undefined;
   if (transformed.derived !== undefined) {
     const parsed = derivedFactsSchema.safeParse(transformed.derived);
@@ -194,7 +206,7 @@ async function transformMutationArgs(
     }
     derived = parsed.data;
   }
-  return { body: transformed.body as Record<string, unknown>, derived };
+  return { body, derived };
 }
 
 /**

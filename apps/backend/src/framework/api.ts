@@ -628,9 +628,10 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
  *   the body from here on. It cannot fail for a valid request unless the service changed it.
  *
  * - Form: a field the contract keeps plain must not hold ciphertext, at any depth; an
- *   `unreadable.string()` field must be ciphertext once the encryption service transformed the
- *   body (DEK passthrough). Without the transform (no gateway, encryption off) everything is
- *   plaintext and is encrypted at rest on write.
+ *   `unreadable.<kind>()` field, of any kind, must be ciphertext once the encryption service
+ *   transformed the body (DEK passthrough): a JSON value sent as it is was never encrypted.
+ *   Without the transform (no gateway, encryption off) everything is plaintext and is
+ *   encrypted at rest on write.
  * - Facts: when the encryption service extracted none (it did not run, or the body was plain),
  *   they are computed here from the plaintext with the same shared extractors, so a handler
  *   always decides on `derived` and never reads the text.
@@ -655,7 +656,7 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
       const problem =
         !unreadable && containsCiphertext(value)
           ? 'is plaintext in the contract but arrived encrypted'
-          : unreadable && transformed && typeof value === 'string' && value.length > 0 && !isCiphertextValue(value)
+          : unreadable && transformed && value !== undefined && value !== null && value !== '' && !isCiphertextValue(value)
             ? 'is encrypted in the contract but arrived as plaintext'
             : undefined;
       if (problem) {
