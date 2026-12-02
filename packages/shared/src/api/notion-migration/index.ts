@@ -4,15 +4,6 @@ import { z } from 'zod';
 // ── Notion migration (/notion-migration): OAuth callback, token import, history, Organise, import, discard ──
 // (GET /connect stays on Express: its redirect target, api.notion.com, is not an allowed redirect host.)
 
-const notionSection = z.object({
-  key: z.string(),
-  title: z.string(),
-  pages: z.number(),
-  databases: z.number(),
-  notionOwner: z.object({ name: z.string(), email: z.string().optional() }).optional(),
-  spacesOwner: z.object({ id: z.string(), name: z.string(), email: z.string(), display: z.string() }).optional(),
-});
-
 const importSummary = z.object({
   created: z.number(),
   updated: z.number(),
@@ -69,11 +60,9 @@ const importJob = z.object({
   userEmail: z.string(),
   workspaceId: z.string(),
   status: z.enum(['collecting', 'awaiting_review', 'ingesting', 'completed', 'failed', 'cancelled']),
-  channel: z.string().optional(),
   notionWorkspace: z.string().optional(),
   notionWorkspaceId: z.string().optional(),
   log: z.array(z.string()),
-  sections: z.array(notionSection).optional(),
   pages: z.array(notionPage).optional(),
   summary: importSummary.optional(),
   error: z.string().optional(),
