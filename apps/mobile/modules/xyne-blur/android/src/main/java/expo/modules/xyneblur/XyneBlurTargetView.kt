@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.ScrollView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.lang.ref.WeakReference
@@ -44,14 +48,57 @@ class XyneBlurTargetView(context: Context, appContext: AppContext) : ExpoView(co
     canvas.drawRenderNode(node)
   }
 
+  /**
+   * The list inside, whose scroll a surface keeps its capture lined up with.
+   * Looked for again after a layout, and only while there is none: a list
+   * mounts after its target, and a screen without one should not be searched
+   * every frame.
+   */
+  private var scroller: View? = null
+  private var scrollerStale = true
+  private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { scrollerStale = true }
+
+  /** How far the list inside has scrolled down, in px; 0 when there is none. */
+  internal val contentScrollY: Int
+    get() {
+      val current = scroller
+      if (current == null || !current.isAttachedToWindow) {
+        if (current != null || scrollerStale) {
+          scroller = findScroller(this)
+          scrollerStale = false
+        }
+      }
+      return scroller?.scrollY ?: 0
+    }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     BlurTargets.add(this)
+    viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+    scrollerStale = true
   }
 
   override fun onDetachedFromWindow() {
+    viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
+    scroller = null
     BlurTargets.remove(this)
     super.onDetachedFromWindow()
+  }
+
+  private companion object {
+    /** The outermost vertical scroll view inside [root]: React Native's lists are ScrollViews. */
+    fun findScroller(root: ViewGroup): View? {
+      val queue = ArrayDeque<View>()
+      for (index in 0 until root.childCount) queue.addLast(root.getChildAt(index))
+      while (queue.isNotEmpty()) {
+        val view = queue.removeFirst()
+        if (view is ScrollView) return view
+        if (view is ViewGroup) {
+          for (index in 0 until view.childCount) queue.addLast(view.getChildAt(index))
+        }
+      }
+      return null
+    }
   }
 }
 

@@ -315,7 +315,10 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   ) {
     val node = RenderNode("XyneBlurSurface")
 
-    /** Where the node's top-left corner sits, relative to the surface. */
+    /**
+     * Where the node's top-left corner is drawn, relative to the surface: the
+     * capture area's corner, raised by the scroll shift (see [update]).
+     */
     var originX = 0
       private set
     var originY = 0
@@ -359,7 +362,13 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
      * whether it did, so the caller can redraw at the new origin.
      *
      * Scrolling inside a target is not a move: the node already points at the
-     * target's content, which updates by itself.
+     * target's content, which updates by itself. Only the scroll's remainder
+     * over [downscale] is. The capture keeps one in every [downscale] pixels,
+     * and a list scrolls a pixel at a time: left alone, the same text lands on
+     * different kept pixels from one frame to the next, and the blur shimmers
+     * as it scrolls. So the content is recorded that remainder lower, which
+     * puts it on the same pixels every frame, and the node is drawn that much
+     * higher, which puts it back where it is on screen.
      */
     fun update(surface: View): Boolean {
       val width = surface.width
@@ -375,13 +384,15 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       val smallWidth = ceilDiv(right - left, downscale)
       val smallHeight = ceilDiv(bottom - top, downscale)
 
-      originX = left - surfaceLocation[0]
-      originY = top - surfaceLocation[1]
+      // The first target behind sets the shift; the others are moved by the same
+      // amount and moved back, which leaves them where they were.
+      var shift = -1
 
       // What would be recorded, reduced to one number. Equal means nothing moved.
       var key = mix(mix(mix(mix(17L, left), top), smallWidth), smallHeight)
       var waiting = false
       forEachTargetBehind(surface, left, top, right, bottom) { target, x, y ->
+        if (shift < 0) shift = Math.floorMod(target.contentScrollY, downscale)
         if (target.renderNode?.hasDisplayList() != true) {
           waiting = true
         } else {
@@ -389,6 +400,11 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         }
       }
       waitingForTarget = waiting
+      if (shift < 0) shift = 0
+      key = mix(key, shift)
+
+      originX = left - surfaceLocation[0]
+      originY = top - surfaceLocation[1] - shift
 
       if (recorded && key == recordedKey && node.hasDisplayList()) return false
       recordedKey = key
@@ -406,7 +422,7 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
           val targetNode = target.renderNode
           if (targetNode != null && targetNode.hasDisplayList()) {
             canvas.save()
-            canvas.translate(x.toFloat(), y.toFloat())
+            canvas.translate(x.toFloat(), (y + shift).toFloat())
             canvas.drawRenderNode(targetNode)
             canvas.restore()
           }
