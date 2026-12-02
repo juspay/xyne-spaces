@@ -12,8 +12,6 @@ set -euo pipefail
 #   DEK -> new DEK       encryption provider compose            services/encryption/compose.ts (composeBatch)
 #   UnreadableString ->  reveal()                               zero/unreadableTransaction.ts (the write unwrap),
 #   its value                                                    services/encryption/compose.ts (composeBatch),
-#                                                                database/unwrapUnreadable.ts (unwrapForColumn: the
-#                                                                Prisma write unwrap),
 #                                                                framework/unreadableResponse.ts (the answer fields
 #                                                                the contract marks unreadableString(), as it is sent),
 #                                                                services/websocketService.ts (openForSocket: an
@@ -47,7 +45,7 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # files, comma-separated, relative to the scanned directory | what to do instead.
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
 RULES=$(cat <<'EOF'
-apps/backend/src|reveal|word|zero/unreadableTransaction.ts,database/unwrapUnreadable.ts,services/encryption/compose.ts,framework/unreadableResponse.ts,services/websocketService.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
+apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/compose.ts,framework/unreadableResponse.ts,services/websocketService.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|zero/unreadableTransaction.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/compose.ts|Build the value with composeSafe() from services/encryption/compose.ts.

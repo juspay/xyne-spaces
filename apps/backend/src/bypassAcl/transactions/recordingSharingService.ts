@@ -1,7 +1,7 @@
 import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSharingError, RecordingShareTarget, RECORDING_SHARE_INTENT, asSharePost, targetData, targetWhere, canvasRoleFor } from '@/services/recordingSharingService';
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd, repliesMdAddReplierTemplate } from '@xyne/shared';
-import { unwrapForColumn } from '@/database/unwrapUnreadable';
+import { unwrapForWrite } from '@/zero/unreadableTransaction';
 import { composeSafe } from '@/services/encryption/compose';
 import { seal, storedInputs } from '@/services/encryption/mdCompose';
 import { randomUUID } from 'node:crypto';
@@ -254,7 +254,7 @@ export function linkTicketTx(self: RecordingSharingService, callId: string, acto
       data: {
         lastActivityAt: now,
         replyCount: { increment: 1 },
-        ...(!replies.unchanged && { replies_md: unwrapForColumn('conversations', 'replies_md', replies.value) }),
+        ...(!replies.unchanged && { replies_md: (unwrapForWrite('conversations', { replies_md: replies.value }) as { replies_md: string }).replies_md }),
       },
     });
     await tx.conversationParticipant.updateMany({

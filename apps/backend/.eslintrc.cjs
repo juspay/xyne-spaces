@@ -116,13 +116,13 @@ module.exports = {
       },
     },
     {
-      // The files allowed to reveal an UnreadableString: the Zero transaction wrapper and the Prisma
-      // write unwrap (unwrapForColumn), each right before the database write; compose, which sends
-      // stored values to the encryption service as they are held; and the response boundary, which
-      // opens only the answer fields the contract marks unreadableString(), right before the answer
-      // is sent; and the socket exit (openForSocket), for an ephemeral bot message right before it
-      // is published. scripts/validate-unreadable-boundaries.sh holds the same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/database/unwrapUnreadable.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts'],
+      // The files allowed to reveal an UnreadableString: the Zero transaction wrapper, which
+      // unwraps right before the database write; compose, which sends stored values to the
+      // encryption service as they are held; and the response boundary, which opens only the
+      // answer fields the contract marks unreadableString(), right before the answer is sent; and
+      // the socket exit (openForSocket), for an ephemeral bot message right before it is published.
+      // scripts/validate-unreadable-boundaries.sh holds the same list.
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: GCS_IMPORT_PATHS, patterns: GCS_IMPORT_PATTERNS }],
       },

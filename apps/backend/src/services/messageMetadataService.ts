@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { db } from '@/database/client';
-import { unwrapForColumn } from '@/database/unwrapUnreadable';
+import { unwrapForWrite } from '@/zero/unreadableTransaction';
 import { composeSafe } from '@/services/encryption/compose';
 import { seal, storedInputs } from '@/services/encryption/mdCompose';
 import { logger } from '@/utils/logger';
@@ -13,7 +13,15 @@ import {
   initialMessageMdTemplate,
   parentMessageMdTemplate,
   repliesMdAddReplierTemplate,
+  type UnreadableString,
 } from '@xyne/shared';
+
+type MdColumn = 'initial_message_md' | 'parent_message_md' | 'replies_md';
+
+/** A composed md as stored in `conversations.<column>`, opened at the write boundary (unwrapForWrite). */
+function mdForStorage(column: MdColumn, value: UnreadableString): string {
+  return (unwrapForWrite('conversations', { [column]: value }) as Record<MdColumn, string>)[column];
+}
 
 export class MessageMetadataService {
   constructor(private prisma: PrismaClient) {}
@@ -86,7 +94,7 @@ export class MessageMetadataService {
       },
       { workspaceId: conversation.workspaceId },
     );
-    return result.unchanged ? undefined : unwrapForColumn('conversations', 'replies_md', result.value);
+    return result.unchanged ? undefined : mdForStorage('replies_md', result.value);
   }
 
 
@@ -152,7 +160,7 @@ export class MessageMetadataService {
       { workspaceId },
     );
     if (result.unchanged) throw new Error('compose initialMessageMd: unchanged without a current value');
-    return unwrapForColumn('conversations', 'initial_message_md', result.value);
+    return mdForStorage('initial_message_md', result.value);
   }
 
   /** `parent_message_md` for a conversation not stored yet, hanging off `parentMessageId`; undefined without it. */
@@ -167,7 +175,7 @@ export class MessageMetadataService {
       { workspaceId },
     );
     if (result.unchanged) throw new Error('compose parentMessageMd: unchanged without a current value');
-    return unwrapForColumn('conversations', 'parent_message_md', result.value);
+    return mdForStorage('parent_message_md', result.value);
   }
 
   /**
@@ -200,7 +208,7 @@ export class MessageMetadataService {
 
     await this.prisma.conversation.update({
       where: { conversationId },
-      data: { initial_message_md: unwrapForColumn('conversations', 'initial_message_md', result.value) },
+      data: { initial_message_md: mdForStorage('initial_message_md', result.value) },
     });
 
     logger.info('[MessageMetadataService] Synced initial_message_md', { conversationId });
@@ -243,7 +251,7 @@ export class MessageMetadataService {
 
     await this.prisma.conversation.update({
       where: { conversationId },
-      data: { parent_message_md: unwrapForColumn('conversations', 'parent_message_md', result.value) },
+      data: { parent_message_md: mdForStorage('parent_message_md', result.value) },
     });
 
     logger.info('[MessageMetadataService] Synced parent_message_md', { conversationId });

@@ -1,7 +1,7 @@
 import { transaction } from '../base';
 import { CallWhiteboardRepository, SaveCallWhiteboardAttachmentInput } from '@/database/repositories/callWhiteboardRepository';
 import { AttachmentEntityType, MessageType, repliesMdAddReplierTemplate } from '@xyne/shared';
-import { unwrapForColumn } from '@/database/unwrapUnreadable';
+import { unwrapForWrite } from '@/zero/unreadableTransaction';
 import { composeSafe } from '@/services/encryption/compose';
 import { seal, storedInputs } from '@/services/encryption/mdCompose';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
@@ -119,7 +119,7 @@ export function saveCallWhiteboardAttachmentTx(self: CallWhiteboardRepository, l
         data: {
           replyCount: { increment: 1 },
           lastActivityAt: now,
-          ...(!replies.unchanged && { replies_md: unwrapForColumn('conversations', 'replies_md', replies.value) }),
+          ...(!replies.unchanged && { replies_md: (unwrapForWrite('conversations', { replies_md: replies.value }) as { replies_md: string }).replies_md }),
         },
       });
 
