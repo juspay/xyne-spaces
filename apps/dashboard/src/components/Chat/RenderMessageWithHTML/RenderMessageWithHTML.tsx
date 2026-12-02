@@ -505,7 +505,10 @@ export function ChannelMentionRenderer({
         data-channel-id={channelId}
         data-channel-name={channelName}
         data-is-private={isPrivate.toString()}
-        className='text-(--mention-color) bg-(--mention-channel-bg) hover:bg-(--mention-channel-hover-bg) px-1 py-[2px] rounded-[4px] font-normal no-underline transition-colors duration-200 inline whitespace-nowrap align-baseline'
+        // Stays `inline` so a long name wraps across lines mid-chip, keeping its
+        // pill background, the way Slack renders one. `overflow-wrap:anywhere`
+        // only engages for names with no hyphen or underscore to break at.
+        className='text-(--mention-color) bg-(--mention-channel-bg) hover:bg-(--mention-channel-hover-bg) px-1 py-[2px] rounded-[4px] font-normal no-underline transition-colors duration-200 inline align-baseline [overflow-wrap:anywhere]'
       >
         {isPrivate ? <Lock className='h-3 w-3 inline-block mr-0.5 mb-1' /> : '#'}
         {channelName}
