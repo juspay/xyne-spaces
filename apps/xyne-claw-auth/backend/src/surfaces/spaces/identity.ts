@@ -158,7 +158,19 @@ export type SpacesActor =
    * sends no x-org-id, so the agent lookup resolves from the owner's record. The
    * job row's own org is NOT the value to pin here.
    */
-  | { kind: "scheduledJob"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "scheduledJob"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * A provider-capacity retry re-dispatching a run after the model came back.
+   * Identity is replayed from the BullMQ job row captured at failure time, so
+   * nothing here is re-derived — the owner stays whoever the original run
+   * belonged to, and is not re-checked for continued access.
+   *
+   * `orgId` is omitted for the same reason as the arms above, and the job row
+   * does carry one: the HTTP call this replaces sent no x-org-id, so the agent
+   * lookup resolved from the OWNER's user record. Pinning the row's org here
+   * would change which row a cross-org lookup finds.
+   */
+  | { kind: "providerRetry"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

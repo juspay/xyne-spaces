@@ -23,6 +23,7 @@ import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
 import { selfAuthHeaders } from "../lib/internal-call.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 
 const log = createLogger("provider-retry");
 
@@ -179,39 +180,56 @@ async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | 
   }
 }
 
-/** Re-POST the original run. Idempotency key = conversation+task so a run that
- *  actually completed elsewhere isn't double-executed. */
+/** Re-run the original task through the shared dispatch boundary. Identity comes
+ *  from the job row captured at failure time and is passed as an argument, which
+ *  is why the body below carries none: a userId in it would be refused. */
 async function redispatch(job: ProviderRetryJob): Promise<boolean> {
   const r = job.redispatch;
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, r.userId ? { userId: r.userId } : undefined),
-      },
-      body: JSON.stringify({
-        userId: r.userId,
-        task: r.task,
-        agentSlug: r.agentSlug,
-        orgId: r.orgId,
+    // The HTTP hop this replaces bounded itself with AbortSignal.timeout(30s).
+    // An in-process call has no equivalent, so the race keeps that bound — a
+    // dispatch that wedges must not hold a queue worker open indefinitely.
+    const dispatched = await Promise.race([
+      dispatchSpacesRun({
+        actor: { kind: "providerRetry", userId: r.userId, agentSlug: r.agentSlug },
+        agent: { slug: r.agentSlug, config: null },
         conversationId: r.conversationId,
-        channelId: r.channelId,
-        callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-        progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-        ...(r.eventType ? { eventType: r.eventType } : {}),
-        ...(r.provider ? { provider: r.provider } : {}),
-        ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
-        ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
-        ...(r.experiment ? { experiment: r.experiment } : {}),
+        // Built field-by-field, exactly as the POST body was, minus userId and
+        // orgId. Not run through stripIdentityFields on purpose: this body is a
+        // literal, so letting the boundary REJECT an identity field keeps a
+        // future mistake loud instead of silently dropping it.
+        body: {
+          task: r.task,
+          agentSlug: r.agentSlug,
+          conversationId: r.conversationId,
+          channelId: r.channelId,
+          callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+          progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+          ...(r.eventType ? { eventType: r.eventType } : {}),
+          ...(r.provider ? { provider: r.provider } : {}),
+          ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
+          ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
+          ...(r.experiment ? { experiment: r.experiment } : {}),
+        },
       }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as { success?: boolean };
-    return res.ok && body.success === true;
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("in-process dispatch timed out after 30000ms")), 30_000);
+        timer.unref();
+      }),
+    ]);
+    // Same two outcomes the HTTP check had (res.ok && success === true), with
+    // the refusal reason logged — it used to be discarded with the response.
+    if (!dispatched.ok) {
+      log.error(`[capacity-retry] redispatch refused token=${job.retryToken} (${dispatched.status}): ${dispatched.error}`);
+      return false;
+    }
+    return true;
   } catch (err) {
     log.error(`[capacity-retry] redispatch failed token=${job.retryToken}: ${errMsg(err)}`);
     return false;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

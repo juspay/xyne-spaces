@@ -202,6 +202,28 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [SCHEDULED_EVENT],
       };
+    // A provider-capacity retry, firing once the model serves again. Its own
+    // kind rather than "retry" despite both replaying a stored row: that actor
+    // replays a queued Spaces MESSAGE and also carries recordingRefs and the
+    // mention events, none of which this payload has ever held.
+    //
+    // eventType is narrowed to "automation" alone. The single producer writes
+    // that literal, and only for a result-forwarding run — it is there because
+    // claw's read-only tool gating keys on it, so dropping it would hand the
+    // retry write tools the original never had. Pinned to one value because the
+    // string arrives from a queued row: "scheduled_job" would reach the same
+    // ownership skip through a payload this worker should not be able to claim.
+    //
+    // The skip is equivalence, not a new grant: the call site this replaces sent
+    // an internal service assertion, so isInternalS2SCaller was true and
+    // skipOwnershipBackstop defaulted to it. (isServiceTokenCaller was NOT the
+    // reason — that flag means an org-issued API token, which this never used.)
+    case "providerRetry":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: [AUTOMATION_EVENT],
+      };
   }
 }
 

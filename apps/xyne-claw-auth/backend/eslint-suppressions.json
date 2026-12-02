@@ -261,7 +261,7 @@
   },
   "src/queue/provider-retry-worker.ts": {
     "no-restricted-globals": {
-      "count": 3
+      "count": 2
     }
   },
   "src/queue/run-recovery-worker.ts": {

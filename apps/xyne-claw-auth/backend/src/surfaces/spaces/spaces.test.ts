@@ -53,6 +53,7 @@ const ALL_ACTORS = [
   { kind: "flowCard" as const, userId: "u", agentSlug: "a" },
   { kind: "agentCall" as const, userId: "u", agentSlug: "a" },
   { kind: "scheduledJob" as const, userId: "u", agentSlug: "a" },
+  { kind: "providerRetry" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -316,6 +317,13 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["scheduled_job"],
     }],
+    // Narrower than both scheduledJob and retry: no agentConfig, no
+    // providerConfigs, no recordingRefs, and one permitted event value.
+    ["providerRetry", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "eventType"],
+      eventTypes: ["automation"],
+    }],
   ];
 
   for (const [kind, expected] of matrix) {
@@ -568,6 +576,84 @@ describe("scheduled-job actor — the scheduler firing a cron or one-shot job", 
     expect(res.ok).toBe(true);
     expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
     expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
+  });
+});
+
+describe("provider-retry actor — re-running a run after the model came back", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const retry = ALL_ACTORS.find((a) => a.kind === "providerRetry")!;
+  const send = (body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor: retry, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+
+  it("accepts the three gated fields the worker sends", async () => {
+    state.startRunInputs = [];
+    const res = await send({
+      eventType: "automation",
+      callbackUrl: "http://auth.local/cb",
+      progressUrl: "http://auth.local/pr",
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("accepts an interactive retry, which sends no event type at all", async () => {
+    // The producer writes eventType only when the run forwards its result, so an
+    // absent value is the normal interactive case and must not be refused.
+    state.startRunInputs = [];
+    const res = await send({ callbackUrl: "http://auth.local/cb", progressUrl: "http://auth.local/pr" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("accepts only automation as the event type", async () => {
+    // scheduled_job is the one that matters: it reaches the same ownership skip,
+    // and the value arrives from a stored row rather than a literal.
+    for (const value of ["scheduled_job", "APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE", "artifact_app", ""]) {
+      state.startRunInputs = [];
+      const res = await send({ eventType: value });
+      expect(res, `eventType "${value}" must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses an array event type, which a String() cast would have admitted", async () => {
+    // String(["automation"]) === "automation". Array.includes compares strictly,
+    // so this is refused today; the test exists to keep it refused if the
+    // comparison is ever rewritten to coerce.
+    state.startRunInputs = [];
+    const res = await send({ eventType: ["automation"] });
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    expect(state.startRunInputs).toHaveLength(0);
+  });
+
+  it("refuses every gated field the retry payload never carries", async () => {
+    // agentConfig and providerConfigs separate this from scheduledJob;
+    // recordingRefs separates it from retry.
+    for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills",
+                         "agentConfig", "providerConfigs", "triggerSource", "sessionToken"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: {} });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain(field);
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("pins no org, so the agent lookup resolves from the owner's record", async () => {
+    // The HTTP call this replaced sent no x-org-id, so passing the job row's org
+    // would change which agent a cross-org lookup finds.
+    state.startRunInputs = [];
+    const res = await send({ callbackUrl: "http://auth.local/cb" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
+    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
+  });
+
+  it("shapes the run as internal, which is what keeps the idempotency key the session id", async () => {
+    state.startRunInputs = [];
+    const res = await send({ eventType: "automation" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({ isInternalRun: true, skipOwnershipBackstop: true });
   });
 });
 
