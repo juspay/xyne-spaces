@@ -20,7 +20,6 @@ import { attachmentsInternalRouter } from "../routes/attachments.js";
 import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
 import { agentsRouter } from "../routes/agents.js";
-import { chainWorkflowsRouter } from "../routes/chain-workflows.js";
 import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
@@ -184,8 +183,6 @@ function mountCoreApi(app: Express): void {
   // Messaging channels (WhatsApp, Telegram, …): admin API is user-authed inside
   // the router; the per-account webhook ingress self-authenticates per plugin.
   app.use(`${BASE}/surfaces/:channel`, messagingRouter);
-  // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(`${BASE}/chain-workflows`, requireAuth, requireNoAccessToken, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, requireNoAccessToken, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, requireNoAccessToken, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, allowScopedAccessToken({ write: "skills:write" }), skillsRouter);
