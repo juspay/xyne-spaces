@@ -3,8 +3,9 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 
 /**
- * Transport for Gmail clients: each request leaves sealed through the egress proxy, and a GET's
- * answer comes back encrypted. Nothing is sent directly while the gateway is on.
+ * Transport for a desk mailbox's Google clients (set on its OAuth client, so Gmail, People and token
+ * calls): each request leaves sealed through the egress proxy, and a GET's or a token's answer comes
+ * back encrypted. Nothing is sent directly while the gateway is on.
  */
 export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = async (options, direct) => {
   const { deskGatewayEnabled, transitProxyEgressUrl, transitProxyEgressKeyVersion } = config.internal;
@@ -15,7 +16,8 @@ export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = asy
 
   const { sealed } = await getEncryptionProvider().sealEvent({
     proxyClient,
-    body: options.body ?? '{}',
+    // Sent as JSON, which Google's token endpoint takes too.
+    body: options.headers!['Content-Type'] === 'application/x-www-form-urlencoded' ? JSON.stringify(Object.fromEntries(new URLSearchParams(options.body))) : options.body ?? '{}',
     target: {
       type: 'gmail',
       path: url.pathname + url.search,
@@ -33,13 +35,13 @@ export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = asy
   if (!response.ok) throw new Error(`Egress proxy answered ${response.status}`);
 
   const answer = (await response.json()) as { status: number; body: string };
-  const { status, body } = isGet ? await getEncryptionProvider().decryptRequest(answer, { proxyClient }) : answer;
+  const { status, body } = isGet || url.pathname === '/token' ? await getEncryptionProvider().decryptRequest(answer, { proxyClient }) : answer;
   // Read as gaxios reads a JSON answer: parsed when it is JSON, else the text (an error's may not be).
   let data: any = body; // any, as JSON.parse's: the client's own type for its answer
   try {
     data = JSON.parse(body);
   } catch {
-    // not JSON: kept as text
+    // not JSON text, or a token's answer (already parsed): kept as is
   }
   return { config: options, data, status, statusText: '', headers: {}, request: { responseURL: url.href } };
 };

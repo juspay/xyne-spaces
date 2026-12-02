@@ -108,8 +108,8 @@ export type SealEventTarget =
    * The egress proxy encrypts every string of the answer for this lane.
    */
   | { type: 'call-litellm'; path: string }
-  /** A desk mailbox's Gmail API call, POST by default; a GET's answer is encrypted for this lane. */
-  | { type: 'gmail'; path: string; authorization: string; method?: 'GET' };
+  /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
+  | { type: 'gmail'; path: string; authorization?: string; method?: 'GET' };
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };

@@ -638,8 +638,9 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
-  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL).
-  DESK_GATEWAY_ENABLED: Joi.boolean().default(false),
+  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
+  // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
+  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard

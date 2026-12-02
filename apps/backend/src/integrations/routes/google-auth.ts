@@ -9,6 +9,7 @@ import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { GoogleService } from '@/services/googleService';
+import { gmailGatewayAdapter } from '@/services/gmailGateway';
 import { ExternalSourcePlatform } from '../core/types';
 import { authMiddleware } from '@/middleware/auth';
 import { authorize } from '@/middleware/authorize';
@@ -171,13 +172,15 @@ export function getGoogleIntegrationRedirectUri(req: UrlRequest | null = null): 
 }
 
 export function createOAuth2Client(
-  redirectUri?: string
+  redirectUri?: string,
+  adapter?: typeof gmailGatewayAdapter
 ): InstanceType<typeof google.auth.OAuth2> {
-  return new google.auth.OAuth2(
-    config.email.clientId,
-    config.email.clientSecret,
-    redirectUri || config.email.redirectUri || getGoogleIntegrationRedirectUri()
-  );
+  return new google.auth.OAuth2({
+    clientId: config.email.clientId,
+    clientSecret: config.email.clientSecret,
+    redirectUri: redirectUri || config.email.redirectUri || getGoogleIntegrationRedirectUri(),
+    transporterOptions: { adapter },
+  });
 }
 
 function buildPostOAuthRedirect(
@@ -663,7 +666,8 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
 
     // Exchange code for tokens
     logger.info(`${TAG} Exchanging code for tokens`);
-    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input));
+    const isRecording = stateData.mode === 'recording-email' || stateData.mode === 'recording-doc';
+    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input), isRecording ? undefined : gmailGatewayAdapter);
     const { tokens } = await oauth2Client.getToken(code as string);
 
     if (!tokens.access_token || !tokens.refresh_token) {
@@ -671,7 +675,7 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
     }
     logger.info(`${TAG} Tokens obtained successfully`);
 
-    if (stateData.mode === 'recording-email' || stateData.mode === 'recording-doc') {
+    if (isRecording) {
       const isRecordingDoc = stateData.mode === 'recording-doc';
       if (!stateData.userId || !stateData.workspaceId || !stateData.expectedEmail || !tokens.id_token) {
         throw new Error(`Invalid recording ${isRecordingDoc ? 'Google Docs' : 'email'} OAuth state`);

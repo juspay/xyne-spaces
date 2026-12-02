@@ -150,7 +150,7 @@ export class GoogleService {
       });
     }
 
-    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any, adapter: gmailGatewayAdapter });
+    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any });
   }
 
   static fromEncryptedCredentials(encryptedCredentials: string, sourceId: string): GoogleService {
@@ -1123,7 +1123,7 @@ export class GoogleService {
       }
     });
 
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any, adapter: gmailGatewayAdapter });
+    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
 
     return {
       async replyToConversation(params: ReplyParams): Promise<ReplyResult> {
@@ -1196,11 +1196,12 @@ export class GoogleService {
   // ─── Private helpers ─────────────────────────────────────────────────────
 
   private static createOAuth2Client(credentials: GoogleCredentials): OAuth2Client {
-    const client = new google.auth.OAuth2(
-      appConfig.email.clientId,
-      appConfig.email.clientSecret,
-      appConfig.email.redirectUri,
-    ) as unknown as OAuth2Client;
+    const client = new google.auth.OAuth2({
+      clientId: appConfig.email.clientId,
+      clientSecret: appConfig.email.clientSecret,
+      redirectUri: appConfig.email.redirectUri,
+      transporterOptions: { adapter: gmailGatewayAdapter },
+    }) as unknown as OAuth2Client;
 
     client.setCredentials({
       access_token: credentials.accessToken,
