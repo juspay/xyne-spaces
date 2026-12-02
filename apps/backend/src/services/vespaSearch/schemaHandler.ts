@@ -12,8 +12,11 @@ if (!appConfig.vespa.configServerUrl) {
   logger.warn('[schemaHandler] VESPA_CONFIG_SERVER_URL is not set — falling back to http://127.0.0.1:19071');
 }
 
-export const schemaHandler = async (req: Request, res: Response): Promise<void> => {
-  const schemaName = req.query['schema'] as string;
+/**
+ * The raw .sd schema definition: `ok` with the schema text, or the status and plain-text message
+ * to answer. Shared by the typed route (GET /api/vespaSearch/schema) and the SDK dispatcher.
+ */
+export async function fetchVespaSchema(schemaName: string): Promise<{ ok: boolean; status: number; text: string }> {
   const url = `${SCHEMA_BASE_URL}/${schemaName}.sd`;
 
   try {
@@ -21,13 +24,23 @@ export const schemaHandler = async (req: Request, res: Response): Promise<void> 
     if (!response.ok) {
       const text = await response.text().catch(() => '');
       logger.error('[schemaHandler] Vespa config server returned error', { schemaName, status: response.status, text });
-      res.status(response.status).send(`Failed to fetch schema "${schemaName}"`);
-      return;
+      return { ok: false, status: response.status, text: `Failed to fetch schema "${schemaName}"` };
     }
     const content = await response.text();
-    res.type('text/plain').send(content);
+    return { ok: true, status: 200, text: content };
   } catch (error) {
     logger.error('[schemaHandler] Failed to reach Vespa config server', { schemaName, url, error });
-    res.status(503).send('Vespa config server unavailable');
+    return { ok: false, status: 503, text: 'Vespa config server unavailable' };
   }
+}
+
+/** For the SDK dispatcher (api/sdk/direct.ts); the product route is typed (vespaSchema). */
+export const schemaHandler = async (req: Request, res: Response): Promise<void> => {
+  const schemaName = req.query['schema'] as string;
+  const result = await fetchVespaSchema(schemaName);
+  if (result.ok) {
+    res.type('text/plain').send(result.text);
+    return;
+  }
+  res.status(result.status).send(result.text);
 };

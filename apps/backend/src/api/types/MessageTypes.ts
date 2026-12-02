@@ -50,7 +50,7 @@ export interface ApiPagination {
 // API Response Types for each endpoint
 
 // POST /conversations/:conversationId/messages
-export interface SendMessageResponse {
+export type SendMessageResponse = {
   messageId: string;
   conversationId: string;
   content: string;
@@ -61,7 +61,7 @@ export interface SendMessageResponse {
   attachments?: ApiMessageAttachment[];
   createdAt: Date;
   sender: ApiMessageUser;
-}
+};
 
 // GET /conversations/:conversationId/messages
 export interface GetMessagesResponse {

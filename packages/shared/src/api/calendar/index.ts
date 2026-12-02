@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { calendarSync } from './sync/index.js';
 import { calendarWatch } from './watch/index.js';
 import { calendarOAuth } from './oauth/index.js';
+import { calendarWebhooks } from './webhooks/index.js';
 
 const dateish = z.union([z.date(), z.string()]);
 
@@ -22,4 +23,5 @@ export const calendar = route('/calendar', {
   sync: calendarSync,
   watch: calendarWatch,
   oauth: calendarOAuth,
+  webhooks: calendarWebhooks,
 });

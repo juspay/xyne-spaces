@@ -1,12 +1,10 @@
 import { Request, Response } from 'express';
 import { logger } from '@/utils/logger';
-import { searchMemory, getMemoryById, updateMemory, deleteMemory, insertMemory } from '@/services/memoryService';
-import { vespaKnowledgeIngestionService } from '@/services/vespaKnowledgeIngestionService';
+import { searchMemory, getMemoryById, insertMemory } from '@/services/memoryService';
 import { VespaDocType, VespaMemoryDocument } from '@/vespa/src/types';
 import { DatabaseClient } from '@/database/client';
 import { redisService } from '@/services/redisService';
 import { buildSessionRecordingKey, SESSION_RECORDING_KEYS_SET } from '@/utils/sessionRecordingKeys';
-import { sessionHistoryService } from '@/services/sessionHistory/sessionHistoryService';
 
 export interface SessionTurnPayload {
   sessionId: string;
@@ -19,32 +17,40 @@ export interface SessionTurnPayload {
   startTime?: string;
 }
 
+/** A memory route's answer: its status and JSON body (the Express handlers send it; typed controllers return it). */
+export type MemoryAnswer = { status: number; body: { success: boolean; error?: string } & Record<string, unknown> };
+
+
 /**
  * Controller for memory/knowledge base operations
  * Used by external services (e.g., Electron) to interact with Vespa memory schema
  */
 export class MemoryController {
   /**
-   * POST /api/memory/index
+   * POST /api/memory/index (and Claw's /api/memory/claw/index)
    * Index a new document in the memory schema
    */
   indexMemoryDocument = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const document: VespaMemoryDocument = req.body;
-      const userId = req.user?.id;
+    const { status, body } = await this.indexFor(req.body, req.user?.id);
+    res.status(status).json(body);
+  };
 
+  /** The index behind indexMemoryDocument (and the typed POST /memory/index): its status and body. */
+  indexFor = async (document: VespaMemoryDocument, userId: string | undefined): Promise<MemoryAnswer> => {
+    try {
       if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
+        return { status: 401, body: { success: false, error: 'Unauthorized' } };
       }
 
       // Validate required fields
       if (!document.docId) {
-        res.status(400).json({
-          success: false,
-          error: 'docId is required'
-        });
-        return;
+        return {
+          status: 400,
+          body: {
+            success: false,
+            error: 'docId is required',
+          },
+        };
       }
 
       // Get user from database to get email
@@ -54,11 +60,13 @@ export class MemoryController {
       });
 
       if (!user) {
-        res.status(404).json({
-          success: false,
-          error: 'User not found'
-        });
-        return;
+        return {
+          status: 404,
+          body: {
+            success: false,
+            error: 'User not found',
+          },
+        };
       }
 
       // Replace document userId with user's email
@@ -76,8 +84,7 @@ export class MemoryController {
           docId: document.docId,
           owner: existingDoc.userId,
         });
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
+        return { status: 403, body: { success: false, error: 'Forbidden' } };
       }
 
       logger.info('Indexing memory document', {
@@ -93,32 +100,34 @@ export class MemoryController {
         docId: document.docId,
       });
 
-      res.status(200).json({
-        success: true,
-        docId: document.docId,
-        message: 'Document indexed successfully',
-      });
+      return {
+        status: 200,
+        body: {
+          success: true,
+          docId: document.docId,
+          message: 'Document indexed successfully',
+        },
+      };
     } catch (error) {
       logger.error('Error indexing memory document', {
         error: error instanceof Error ? error.message : 'Unknown error',
         stack: error instanceof Error ? error.stack : undefined,
       });
 
-      res.status(500).json({
-        success: false,
-        error: 'Failed to index document',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
+      return {
+        status: 500,
+        body: {
+          success: false,
+          error: 'Failed to index document',
+          message: error instanceof Error ? error.message : 'Unknown error',
+        },
+      };
     }
   };
 
   /**
-   * POST /api/memory/search
-   * Search documents in the memory schema
-   */
-  /**
-   * The search itself, from the checked body (POST /memory/search, and the typed
-   * POST /memory/claw/search).
+   * The memory search, from the checked body (the typed POST /memory/search and POST
+   * /memory/claw/search).
    */
   searchFor = async (userId: string, body: Record<string, any>) => {
     const { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary, docId } = body;
@@ -134,35 +143,6 @@ export class MemoryController {
       { query, scope, limit, offset, docType, tags, repoUrl, commitId, sessionId, filePointers, ticketId, parentRef, reviewStatus, includeQuery, includeSummary , docId },
       userId,
     );
-  };
-
-  searchMemoryDocuments = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-
-      if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      const result = await this.searchFor(userId, req.body);
-
-      res.status(200).json({
-        success: true,
-        data: result,
-      });
-    } catch (error) {
-      logger.error('Error searching memory documents', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-
-      res.status(500).json({
-        success: false,
-        error: 'Failed to search documents',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
   };
 
   /**
@@ -210,114 +190,6 @@ export class MemoryController {
       res.status(500).json({
         success: false,
         error: 'Failed to get document',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
-
-  /**
-   * PATCH /api/memory/:docId
-   * Update a memory document (partial update)
-   */
-  updateMemoryDocument = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { docId } = req.params;
-
-      if (!docId) {
-        res.status(400).json({
-          success: false,
-          error: 'docId is required'
-        });
-        return;
-      }
-
-      logger.info('Updating memory document', { docId });
-
-      // Only the owner may modify a memory document. The doc's `userId` field stores the
-      // owner's email (buildMemoryYql scope 'my'); accept the caller's email OR id to match
-      // the stored convention.
-      const existingDoc = await getMemoryById(docId);
-      if (!existingDoc) {
-        res.status(404).json({ success: false, error: 'Memory document not found' });
-        return;
-      }
-      if (existingDoc.userId !== req.user?.email && existingDoc.userId !== req.user?.id) {
-        logger.warn('Blocked cross-user memory update', { docId, owner: existingDoc.userId });
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
-      }
-
-      const updated = await updateMemory(docId, req.body);
-
-      if (!updated) {
-        res.status(404).json({
-          success: false,
-          error: 'Memory document not found'
-        });
-        return;
-      }
-
-      res.status(200).json({
-        success: true,
-        data: updated,
-      });
-    } catch (error) {
-      logger.error('Error updating memory document', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-
-      res.status(500).json({
-        success: false,
-        error: 'Failed to update document',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
-
-  /**
-   * DELETE /api/memory/:docId
-   * Delete a memory document
-   */
-  deleteMemoryDocument = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { docId } = req.params;
-
-      if (!docId) {
-        res.status(400).json({
-          success: false,
-          error: 'docId is required'
-        });
-        return;
-      }
-
-      logger.info('Deleting memory document', { docId });
-
-      // Only the owner may delete a memory document (see updateMemoryDocument). The doc's
-      // `userId` holds the owner's email.
-      const docToDelete = await getMemoryById(docId);
-      if (!docToDelete) {
-        res.status(404).json({ success: false, error: 'Memory document not found' });
-        return;
-      }
-      if (docToDelete.userId !== req.user?.email && docToDelete.userId !== req.user?.id) {
-        logger.warn('Blocked cross-user memory delete', { docId, owner: docToDelete.userId });
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
-      }
-
-      await deleteMemory(docId);
-
-      res.status(204).send();
-    } catch (error) {
-      logger.error('Error deleting memory document', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-
-      res.status(500).json({
-        success: false,
-        error: 'Failed to delete document',
         message: error instanceof Error ? error.message : 'Unknown error',
       });
     }
@@ -457,145 +329,6 @@ export class MemoryController {
       res.status(500).json({
         success: false,
         error: 'Failed to buffer messages',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
-
-  /**
-   * POST /api/memory/replaceSession
-   * Atomically replace all SOPs and Facts for a session.
-   *
-   * Flow:
-   *   1. Fetch one existing doc for the session → inherit repoUrl/commitId/ticketId
-   *   2. Delete all current docs for the session
-   *   3. Re-insert each provided doc with backend-derived fields
-   *
-   * Caller sends only the agent-editable fields:
-   *   docType, rawContent, userQuery, tags, filePointers
-   */
-  replaceSessionMemory = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      const { sessionId, reviewStatus, docs } = req.body as {
-        sessionId: string;
-        reviewStatus: 'pending' | 'verified' | 'rejected';
-        docs: Array<{
-          docType: 'fact' | 'sop';
-          rawContent: string;
-          userQuery?: string;
-          tags: string[];
-          filePointers: string[];
-        }>;
-      };
-
-      const prisma = DatabaseClient.getInstance();
-      const user = await prisma.user.findUnique({ where: { id: userId } });
-      if (!user) {
-        res.status(404).json({ success: false, error: 'User not found' });
-        return;
-      }
-
-      // Fetch one existing doc to inherit repoUrl/commitId/ticketId
-      const existing = await searchMemory(
-        { query: '', scope: 'all', limit: 1, offset: 0, sessionId },
-        userId,
-      );
-      const contextDoc = existing.documents[0];
-
-      // Verify this session's memory belongs to the caller before replacing it. replaceSession
-      // deletes the existing docs for `sessionId`. The doc's `userId` field stores the owner's
-      // email; contextDoc is the session's first existing doc.
-      if (contextDoc && !contextDoc.userId) {
-        logger.warn('replaceSession on a memory doc with no owner', { sessionId });
-      }
-      if (
-        contextDoc?.userId &&
-        contextDoc.userId !== user.email &&
-        contextDoc.userId !== userId
-      ) {
-        logger.warn('Blocked cross-user replaceSession', { sessionId, owner: contextDoc.userId });
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
-      }
-
-      const repoUrl  = contextDoc?.repoUrl  ?? '';
-      const commitId = contextDoc?.commitId ?? '';
-      const ticketId = contextDoc?.ticketId ?? '';
-
-      await vespaKnowledgeIngestionService.replaceSession(
-        sessionId,
-        user.email,
-        docs.map((d) => ({ ...d, repoUrl, commitId, ticketId, reviewStatus })),
-      );
-
-      res.status(200).json({
-        success: true,
-        sessionId,
-        count: docs.length,
-        message: `Replaced session memory with ${docs.length} document(s).`,
-      });
-    } catch (error) {
-      logger.error('Error replacing session memory', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-      res.status(500).json({
-        success: false,
-        error: 'Failed to replace session memory',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
-
-  /**
-   * GET /api/memory/sessionHistory
-   * Returns the normalized session history for a given sessionId and agent.
-   */
-  getSessionHistory = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      const { sessionId } = req.query;
-
-      if (!sessionId || typeof sessionId !== 'string') {
-        res.status(400).json({ success: false, error: 'sessionId is required' });
-        return;
-      }
-
-      const prisma = DatabaseClient.getInstance();
-      const record = await (prisma as any).sessionRecordingFile.findUnique({
-        where:  { sessionId },
-        select: { url: true, userId: true },
-      });
-
-      // Require the session recording to belong to the caller; sessionRecordingFile is keyed by
-      // a caller-supplied sessionId. Return 404 (not 403) so a foreign id is indistinguishable
-      // from a missing one.
-      if (!record?.url || record.userId !== userId) {
-        res.status(404).json({ success: false, error: `No recording found for sessionId=${sessionId}` });
-        return;
-      }
-
-      const history = await sessionHistoryService.extractSessionHistory(record.url);
-
-      res.status(200).json({ success: true, sessionId, data: history });
-    } catch (error) {
-      logger.error('Error fetching session history', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-      res.status(500).json({
-        success: false,
-        error: 'Failed to fetch session history',
         message: error instanceof Error ? error.message : 'Unknown error',
       });
     }

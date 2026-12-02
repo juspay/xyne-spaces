@@ -1,4 +1,5 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { MultiPullRequestService } from '../services/multiPullRequestService.js';
 import { MultiBitbucketConfig, RepositoryConfig } from '../types/bitbucket.js';
 import {logger} from '@/utils/logger';
@@ -43,24 +44,25 @@ export class MultiPullRequestController {
   /**
    * Get pull requests from all repositories
    * GET /api/analytics/multi-pull-requests?days=3
+   * Typed (api.analytics.multiPullRequests): the analytics group's checks (workspace, route ACL,
+   * ANALYTICS admin) have run.
    */
-  getAllPullRequests = async (req: Request, res: Response): Promise<void> => {
+  getAllPullRequests = controller(api.analytics.multiPullRequests, async ({ query }) => {
+    const days = parseInt(query.days as string) || 3;
+
+    if (days < 1 || days > 30) {
+      throw new ContractError(400, {
+        success: false,
+        error: 'Days parameter must be between 1 and 30',
+        timestamp: new Date().toISOString()
+      });
+    }
+
     try {
-      const days = parseInt(req.query.days as string) || 3;
-
-      if (days < 1 || days > 30) {
-        res.status(400).json({
-          success: false,
-          error: 'Days parameter must be between 1 and 30',
-          timestamp: new Date().toISOString()
-        });
-        return;
-      }
-
       const pullRequests = await this.multiPullRequestService.getAllPullRequestsFromLastDays(days);
 
-      res.json({
-        success: true,
+      return {
+        success: true as const,
         data: pullRequests,
         metadata: {
           count: pullRequests.length,
@@ -72,17 +74,17 @@ export class MultiPullRequestController {
           }
         },
         timestamp: new Date().toISOString()
-      });
+      };
     } catch (error) {
       logger.error('Error fetching all pull requests:', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         success: false,
         error: 'Failed to fetch pull requests from all repositories',
         details: error instanceof Error ? error.message : 'Unknown error',
         timestamp: new Date().toISOString()
       });
     }
-  };
-
-
+  });
 }
+
+export const multiPullRequestController = new MultiPullRequestController();

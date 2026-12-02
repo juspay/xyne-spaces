@@ -30,6 +30,7 @@ import { microsoftDeskService } from '@/services/microsoftDeskService';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
 import { stopGmailWatchBeforeDeactivation } from '@/services/gmailWatchStopService';
+import { gmailGatewayAdapter } from '@/services/gmailGateway';
 import { extractEmailAddress } from '@/utils/email';
 // Reuse the OAuth primitives from the route files that own them — keeps
 // connect and reconnect on the exact same scopes, OAuth client config, and
@@ -173,13 +174,7 @@ export const disconnectDesk = controller(api.integrations.desk.disconnect, async
           };
           const tokenToRevoke = creds.refreshToken || creds.accessToken;
           if (tokenToRevoke) {
-            const revokeRes = await fetch(
-              `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`,
-              { method: 'POST' },
-            );
-            if (!revokeRes.ok) {
-              logger.warn(`${TAG} Google revoke returned ${revokeRes.status}`, { sourceId: source.id });
-            }
+            await createGoogleOAuth2Client(undefined, gmailGatewayAdapter).revokeToken(tokenToRevoke);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint. Document

@@ -70,7 +70,6 @@ const anyBody = z.record(z.string(), z.unknown());
 // Facebook and Instagram desks: a new desk is connected by the provider's OAuth. Starting needs a
 // login and answers the authorization URL; the callbacks are public, bound to the server-issued
 // `state` (checked by the controller), and always answer by sending the browser back to the desk.
-// The other social media routes are untyped.
 
 /**
  * The new desk's settings. Checked by the controller with its own schema (a 400 "Valid channel
@@ -128,7 +127,32 @@ const storeBody = z.record(z.string(), z.unknown());
 
 // ─── Meta's data deletion (public: Meta calls them; the signed_request signature is checked by the handler) ──
 
-/** `/integrations/social-media`: social media desks (Facebook, Instagram, App Store, Google Play). Key order is the mount order. */
+// ─── X (Twitter) desks: each tenant brings their own X app (four keys, checked by the handlers) ──
+
+/** The new X desk's settings and app keys, checked by the controller (one 400 when wrong). */
+const xDeskStartBody = deskStartBody.extend({ app: z.unknown().optional() });
+/** Add-account / reconnect: `platform` (the desk's own app keys are used). */
+const xAccountAuthBody = z.object({ platform: z.unknown().optional() });
+/** The desk's new X app keys, checked by the controller (one 400 when any of the four is missing). */
+const xAppKeysBody = z.object({ app: z.unknown().optional() });
+const xCallbackUrl = z.object({ callbackUrl: z.string() });
+const xAuthorization = z.object({ authorizationUrl: z.string(), callbackUrl: z.string() });
+/** X's redirect back, read as sent (a value that is not a single string counts as missing). */
+const xOAuthCallbackQuery = z.object({ code: z.unknown().optional(), state: z.unknown().optional(), error: z.unknown().optional() });
+const xAccountsAnswer = z.object({
+  callbackUrl: z.string(),
+  accounts: z.array(
+    z.object({
+      id: z.string(),
+      isActive: z.boolean(),
+      xchatEnabled: z.boolean(),
+      lastSyncedAt: z.string().nullable(),
+    }),
+  ),
+});
+const xchatAnswer = z.object({ message: z.string(), xchatEnabled: z.boolean() });
+
+/** `/integrations/social-media`: social media desks (Facebook, Instagram, X, App Store, Google Play). Key order is the mount order. */
 export const integrationsSocialMedia = route('/social-media', {
   /** Starts the Facebook authorization for a new Facebook desk. */
   facebookOAuthStart: {
@@ -157,6 +181,23 @@ export const integrationsSocialMedia = route('/social-media', {
     method: 'GET',
     path: '/instagram/oauth/callback',
     query: oauthCallbackQuery,
+    redirect: true,
+    response: z.never(),
+  },
+  /** The callback URL the tenant adds to their own X app before connecting. */
+  xOAuthCallbackUrl: { method: 'GET', path: '/x/oauth/callback-url', response: xCallbackUrl },
+  /** Validates the tenant's X app keys and starts the authorization for a new X desk. */
+  xOAuthStart: {
+    method: 'POST',
+    path: '/x/oauth/start',
+    body: xDeskStartBody,
+    response: xAuthorization,
+  },
+  /** X's redirect back: connects (or reconnects) the account, then back to the desk. */
+  xOAuthCallback: {
+    method: 'GET',
+    path: '/x/oauth/callback',
+    query: xOAuthCallbackQuery,
     redirect: true,
     response: z.never(),
   },
@@ -219,4 +260,23 @@ export const integrationsSocialMedia = route('/social-media', {
   googlePlayCredentials: { method: 'POST', path: '/:channelId/google-play/credentials', params: desk, body: storeBody, response: updatedCount },
   googlePlayAppDisconnect: { method: 'POST', path: '/:channelId/google-play/apps/:sourceId/disconnect', params: deskSource, response: messageAnswer },
   googlePlayAppReconnect: { method: 'POST', path: '/:channelId/google-play/apps/:sourceId/reconnect', params: deskSource, response: messageAnswer },
+  /** Another brand account on an X desk, with the desk's app keys. */
+  xAddAccount: { method: 'POST', path: '/:channelId/x/add-account', params: desk, body: xAccountAuthBody, response: xAuthorization },
+  /** Replaces the desk's X app keys on every account that uses the app (POST: the load balancer rejects PUT). */
+  xAppKeys: { method: 'POST', path: '/:channelId/x/app-keys', params: desk, body: xAppKeysBody, response: messageAnswer },
+  /** Per-account status for desk settings: flags only, never key material. */
+  xAccounts: { method: 'GET', path: '/:channelId/x/accounts', params: desk, response: xAccountsAnswer },
+  /** Unlocks the account's XChat keys with its passcode (used once, never stored). */
+  xchatEnable: {
+    method: 'POST',
+    path: '/:channelId/x/:sourceId/xchat',
+    params: deskSource,
+    body: z.object({ passcode: z.string().min(1).max(128) }),
+    response: xchatAnswer,
+  },
+  /** Forgets the stored XChat keys (POST: the load balancer rejects DELETE). */
+  xchatDisable: { method: 'POST', path: '/:channelId/x/:sourceId/xchat/disable', params: deskSource, response: xchatAnswer },
+  /** Re-authorizes one account, with the desk's app keys. */
+  xAccountReconnect: { method: 'POST', path: '/:channelId/x/:sourceId/reconnect', params: deskSource, body: xAccountAuthBody, response: xAuthorization },
+  xAccountDisconnect: { method: 'POST', path: '/:channelId/x/:sourceId/disconnect', params: deskSource, response: messageAnswer },
 });

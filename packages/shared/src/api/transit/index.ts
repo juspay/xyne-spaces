@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 // ─── Transit keys (/transit/...): dashboard login. The encryption service's client config and ───
 // ─── public keys, answered as the service gives them (nothing encrypted: they are what the ─────
-// ─── client needs to decrypt). Key registration (POST /register, rate limited) is not here. ───
+// ─── client needs to decrypt), and the client's key registration (rate limited). ───────────
 
 /** The encryption service's key pairs' public halves; new ciphertext goes under `current`. */
 const serverKeys = z
@@ -13,7 +13,7 @@ const serverKeys = z
   })
   .loose();
 
-/** `/transit`: the encryption service's client config and public keys. Key order is the mount order. */
+/** `/transit`: the encryption service's client config and public keys, and key registration. Key order is the mount order. */
 export const transit = route('/transit', {
   /** The client encryption config, and the storage file chunk size (0 when storage encryption is off). */
   config: {
@@ -32,6 +32,17 @@ export const transit = route('/transit', {
   serverKeys: {
     method: 'GET',
     path: '/server-keys',
+    response: serverKeys,
+  },
+  /**
+   * The client's P-256 public key (base64 uncompressed point), kept by the encryption service
+   * under the login's session id; every transit key for the session is derived from it. Answers
+   * the server keys. Rate limited per session (30 a minute).
+   */
+  register: {
+    method: 'POST',
+    path: '/register',
+    body: z.object({ publicKey: z.unknown().optional() }),
     response: serverKeys,
   },
 });

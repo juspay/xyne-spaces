@@ -22,7 +22,6 @@ import { AccessType, api, BoardType, MAX_RULES, NotificationStatus, type AnyRout
 import { searchQuerySchema, searchSchemaQuerySchema } from './schemas/search';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';
-import { ChannelController } from '@/controllers/channelController';
 import { ConversationController } from '@/controllers/conversationController';
 import { TicketController } from '@/controllers/ticketController';
 import { AttachmentController } from '@/controllers/attachmentController';
@@ -31,7 +30,6 @@ import { callController as callsController } from '@/controllers/callController'
 import { callTyped, ContractError, type TypedAnswer } from '@/framework/api';
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
-import { deskMetricsController } from '@/controllers/deskMetricsController';
 // Disabled (LLM)
 // import { deskReportPanelController } from '@/controllers/deskReportPanelController';
 import { workspaceScopedRoute } from '@/database/tenant/context';
@@ -71,7 +69,6 @@ import { config } from '@/config/env';
 import { SdkApiError } from './errors';
 import { handle } from './handler';
 
-const channelController = new ChannelController();
 const conversationController = new ConversationController();
 const ticketController = new TicketController();
 const attachmentController = new AttachmentController();
@@ -307,7 +304,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/channels',
-    controller: channelController.createChannel,
+    typed: { contract: api.channels.create },
   },
   {
     method: 'post',
@@ -553,12 +550,12 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/me/dms',
-    controller: channelController.getUserDMs,
+    typed: { contract: api.users.dms },
   },
   {
     method: 'post',
     path: '/me/dms',
-    controller: channelController.createNewDM,
+    typed: { contract: api.users.createDm },
     body: z.object({
       participantIds: z.array(z.string().min(1)).min(1),
       message: z.string().optional(),
@@ -802,18 +799,18 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/conversations/threads',
-    // Pagination is validated by the controller, which also decodes the cursor.
-    controller: conversationController.getUserThreads,
+    // Pagination is validated by the typed route, whose controller also decodes the cursor.
+    typed: { contract: api.conversations.threads },
   },
   {
     method: 'get',
     path: '/conversations/recent-visited',
-    controller: conversationController.getRecentVisitedConversations,
+    typed: { contract: api.conversations.recentVisited },
   },
   {
     method: 'get',
     path: '/conversations/by-message/:messageId',
-    controller: conversationController.getConversationByMessageId,
+    typed: { contract: api.conversations.byMessage },
     guards: [messageAccessGuard],
   },
 
@@ -893,13 +890,13 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/canvases/labels',
-    controller: canvasController.getCanvasLabels,
+    typed: { contract: api.canvas.labels },
     query: z.object({ canvasIds: z.string().min(1) }),
   },
   {
     method: 'get',
     path: '/canvases/labels/suggestions',
-    controller: canvasController.getCanvasLabelSuggestions,
+    typed: { contract: api.canvas.labelSuggestions },
     query: z.object({
       query: z.string().optional(),
       offset: z.string().regex(/^\d+$/).optional(),
@@ -909,7 +906,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/canvases/:canvasId/labels',
-    controller: canvasController.addCanvasLabel,
+    typed: { contract: api.canvas.addLabels },
     body: z.object({ names: z.array(z.string()).min(1) }),
   },
   {
@@ -917,7 +914,7 @@ const ROUTES: readonly DirectRoute[] = [
     // not every HTTP client will send on a DELETE.
     method: 'post',
     path: '/canvases/:canvasId/labels/remove',
-    controller: canvasController.removeCanvasLabel,
+    typed: { contract: api.canvas.removeLabels },
     body: z.object({ labelIds: z.array(z.string()).min(1) }),
     unwrap: unwrapEnvelope,
   },
@@ -984,7 +981,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/desk-metrics/desks',
-    controller: deskMetricsController.listDesks,
+    typed: { contract: api.deskMetrics.desks },
   },
   // Disabled (LLM)
   // {

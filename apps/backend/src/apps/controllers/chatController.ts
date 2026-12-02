@@ -98,11 +98,6 @@ function toChatContractError(error: unknown, logMessage: string): ContractError 
   return new ContractError(500, { error: 'Internal server error' });
 }
 
-function chatErrorAnswer(error: unknown, logMessage: string): { status: number; body: unknown } {
-  const answer = toChatContractError(error, logMessage);
-  return { status: answer.status, body: answer.body };
-}
-
 export class ChatController {
   /**
    * Get all attachments for a conversation
@@ -127,60 +122,43 @@ export class ChatController {
   };
 
   /**
-   * Post a message to a channel or conversation
-   * POST /api/external-event/chat/postMessage
+   * POST /api/internal/postAsUser (S2S, apps/backend/src/api/internal/s2s.controller.ts): posts
+   * as the human user named by `userId` in the body (a USER message, not a BOT one). Throws
+   * ContractError for every answer but the 201.
    *
-   * Required fields:
-   * - channelId or conversationId: string - Target channel or conversation
-   *
-   * The posting user is taken from the app token (req.user); only the internal
-   * S2S postAsUser route passes userId in the body.
-   *
-   * Optional fields:
-   * - text: string - Message text content
-   * - attachments: array - Slack-style attachments (will be parsed)
-   * - uploadedFiles: array - Pre-uploaded files to attach
-   * - metadata: object - Additional metadata
-   * - flow: object - v2 Flow UI definition
+   * Body: the bot route's (api.apps.chat.postMessage) plus `userId`; `appId` is passed on as sent.
    */
-  postMessage = async (req: Request, res: Response): Promise<void> => {
-    // Only the internal S2S /api/internal/postAsUser route still calls this; bots' postMessage is
-    // the typed route (apps/routes/chat.ts), which calls sendMessage directly.
-    const bodyResult = PostMessageBodySchema.safeParse(req.body);
+  postAsUser = async (sent: unknown): Promise<ChatActionResponse> => {
+    const bodyResult = PostMessageBodySchema.safeParse(sent);
     if (!bodyResult.success) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: `Validation error`,
         code: 'VALIDATION_ERROR',
         details: bodyResult.error.issues
       });
-      return;
     }
     try {
       // As the typed route's framework does: the encrypted fields keep their value as sent (the
       // parse wrapped them), their facts are derived from it, then they are made unreadable.
-      const sent = req.body as Record<string, unknown>;
+      const sentBody = sent as Record<string, unknown>;
       const checked = { ...(bodyResult.data as Record<string, unknown>) };
       for (const field of postMessageRequest.unreadableFields) {
-        if (field in sent) checked[field] = sent[field];
+        if (field in sentBody) checked[field] = sentBody[field];
       }
       const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest));
-      const result = await this.sendMessage({
+      return await this.sendMessage({
         body: makeUnreadable(postMessageRequest, checked) as AppsChatPostMessageBody,
         markdownFacts: derived?.fields.markdownText,
         textFacts: derived?.fields.text,
-        // App-token callers post as the authenticated bot user; the S2S postAsUser
-        // route has no req.user and passes the human user's id in the body.
-        senderUserId: req.user?.id ?? bodyResult.data.userId,
-        workspaceId: req.user?.workspaceId,
-        resolvedChannelId: req._resolvedChannelId,
-        // Verified token appId for app callers; the S2S postAsUser route may pass it in the body.
-        appId: (req as any).auth?.appId ?? (req.body as Record<string, unknown>).appId,
-        isPostAsUser: !!(req as Request & { isPostAsUser?: boolean }).isPostAsUser,
+        // No bot: the human user's id from the body.
+        senderUserId: bodyResult.data.userId,
+        workspaceId: undefined,
+        resolvedChannelId: undefined,
+        appId: sentBody.appId,
+        isPostAsUser: true,
       });
-      res.status(201).json(result);
     } catch (error) {
-      const answer = chatErrorAnswer(error, 'Error posting message:');
-      res.status(answer.status).json(answer.body);
+      throw toChatContractError(error, 'Error posting message:');
     }
   };
 
