@@ -146,7 +146,41 @@ const storeBody = z.record(z.string(), z.unknown());
 // ─── Meta's data deletion (public: Meta calls them; the signed_request signature is checked by the handler) ──
 
 /** `/integrations/google`: Gmail / Docs OAuth. The admin routes are untyped. */
+// Gmail admin maintenance: `dryRun` / `overwrite` are `true` in the query string (`?dryRun=true`)
+// or the body (`{ "dryRun": true }`); anything else is false. A failure answers 500 `{ success: false, error }`.
+const adminFlags = z.object({ dryRun: z.unknown().optional(), overwrite: z.unknown().optional() });
+const adminSkipped = z.array(z.object({ name: z.string(), reason: z.string() }));
+
 export const integrationsGoogle = route('/google', {
+  /** Gives every active Gmail source a starting sync cursor (backfill admins only). */
+  seedSyncCursors: {
+    method: 'POST',
+    path: '/admin/seed-sync-cursors',
+    query: adminFlags,
+    body: adminFlags,
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      overwrite: z.boolean(),
+      seeded: z.array(z.object({ name: z.string(), from: z.string().nullable(), to: z.string() })),
+      skipped: adminSkipped,
+    }),
+  },
+  /** Creates the shared Pub/Sub subscription if missing and deletes the per-source ones. Idempotent. */
+  migrateToSharedSub: {
+    method: 'POST',
+    path: '/admin/migrate-to-shared-sub',
+    query: z.object({ dryRun: z.unknown().optional() }),
+    body: z.object({ dryRun: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      sharedSubscriptionName: z.string(),
+      sharedSubscriptionCreated: z.boolean(),
+      oldSubscriptionsDeleted: z.array(z.string()),
+      oldSubscriptionsSkipped: adminSkipped,
+    }),
+  },
   /** The consent URL for a new Gmail email channel. */
   connectInit: {
     method: 'POST',

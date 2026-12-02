@@ -1,5 +1,5 @@
 import { api } from '@xyne/shared';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, stream } from '@/framework/api';
 import {
   getDailyBriefByDate,
   getDailyBriefConfig,
@@ -8,6 +8,7 @@ import {
   getDailyBriefSettings,
   getLatestDailyBrief,
   postDailyBriefSwitched,
+  regenerateDailyBriefStream,
   saveDailyBriefConfig,
   saveDailyBriefSettings,
 } from '@/services/clawAgentService';
@@ -139,4 +140,24 @@ export const switched = controller(api.dailyBrief.switched, async (input, reply)
   } catch (error) {
     throw failure(error, '[DailyBrief] Error recording brief switch:', 'Failed to record brief switch');
   }
+});
+
+/** POST /daily-brief/regenerate: SSE, re-run + overwrite today's brief. */
+export const regenerate = controller(api.dailyBrief.regenerate, async (input) => {
+  const userId = userIdOf(input.user);
+  return stream(async (res) => {
+    const abort = new AbortController();
+    res.req.on('close', () => abort.abort());
+    try {
+      await regenerateDailyBriefStream(input, res, userId, { signal: abort.signal });
+    } catch (error) {
+      logger.error('[DailyBrief] Error regenerating brief:', error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to regenerate daily brief' });
+      } else if (!res.writableEnded) {
+        res.write(`event: error\ndata: ${JSON.stringify({ message: 'Failed to regenerate daily brief' })}\n\n`);
+        res.end();
+      }
+    }
+  });
 });

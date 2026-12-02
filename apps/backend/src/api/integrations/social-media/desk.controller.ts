@@ -15,7 +15,7 @@ import {
   authorizeSocialMediaManager,
   canAccessSocialMediaChannel,
 } from '@/integrations/routes/social-media/access';
-import { teardownXSource } from '@/integrations/routes/social-media/x';
+import { teardownXSource } from '@/api/integrations/social-media/x.controller';
 import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[SocialMediaRoutes]';

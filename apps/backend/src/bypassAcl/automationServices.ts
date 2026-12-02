@@ -111,7 +111,7 @@ export function ticketScopeForAutomationEvent(
 }
 
 /**
- * Relocated from automations/routes/webhook-trigger.handler.ts's handler. Unauthenticated
+ * Relocated from api/automation-webhooks/automation-webhooks.controller.ts's handler. Unauthenticated
  * webhook — no HTTP session to derive the tenant from, so this opens a scope explicitly off the
  * workflow's workspaceId, stamping it onto the execution row and the downstream job's writes.
  */

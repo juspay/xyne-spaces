@@ -2,8 +2,8 @@ import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
 // ── Xyne AI (/xyne-ai): Ask AI on the claw service ──
-// Not moved (still Express in routes/xyneAI.ts): POST '' and GET /v2/conversations/:convId/live
-// (SSE streams), and the rate-limited /v2/chat-projects* and /v2/design-shares* routes.
+// The Ask AI run (POST '') and the live re-attach (GET /v2/conversations/:convId/live) answer
+// server-sent events (`stream: true`); their JSON answers are only refusals (ContractError).
 //
 // Most answers here are claw-auth's JSON passed through unchanged, so they are loose objects:
 // the fields this backend knows are listed, and anything else claw-auth adds is kept.
@@ -76,6 +76,42 @@ const agentModel = known({
   recommended: z.boolean().optional(),
 });
 
+/** A chat project (a folder of conversations), as claw-auth answers it. */
+const chatProject = known({
+  id: z.string(),
+  ownerUserId: z.string(),
+  orgId: z.string(),
+  name: z.string(),
+  icon: z.string().nullable(),
+  instructions: z.string(),
+  instructionsEnabled: z.boolean(),
+  spacesProjectId: z.string().nullable(),
+  defaultAgentSlug: z.string().nullable(),
+  sortOrder: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** Present on list, create and get. */
+  chatCount: z.number().optional(),
+  /** Present on get only. */
+  conversationIds: z.array(z.string()).optional(),
+});
+const chatProjectAnswer = known({ success: z.boolean(), data: chatProject });
+const projectIdParams = z.object({ projectId: z.string() });
+
+/** A published design share, as claw-auth answers it. */
+const designShare = known({
+  id: z.string(),
+  title: z.string(),
+  attachmentId: z.string(),
+  conversationId: z.string(),
+  sharePath: z.string(),
+  expiresAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  viewCount: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
 const channelAgent = z.object({
   id: z.string(),
   name: z.string(),
@@ -85,6 +121,17 @@ const channelAgent = z.object({
 
 /** `/xyne-ai`: Ask AI. Key order is the mount order. */
 export const xyneAi = route('/xyne-ai', {
+  /**
+   * Run Ask AI: server-sent events (claw's run, then `end`). The handler validates the body
+   * (400 'Invalid input' with the field errors).
+   */
+  query: {
+    method: 'POST',
+    path: '',
+    body: z.unknown(),
+    stream: true,
+    response: z.never(),
+  },
   /** A read-only preview of an agent conversation before it is shared to a channel. */
   agentConversationPreview: {
     method: 'GET',
@@ -178,6 +225,15 @@ export const xyneAi = route('/xyne-ai', {
     }),
   },
   /** The debugger bundle, forwarded untouched (its shape is xyne-claw's). */
+  /** Server-sent events: claw-auth's live stream of an in-flight run, passed through as sent. */
+  conversationLive: {
+    method: 'GET',
+    path: '/v2/conversations/:convId/live',
+    params: convIdParams,
+    query: z.object({ agentSlug: anyQueryValue, scope: anyQueryValue }),
+    stream: true,
+    response: z.never(),
+  },
   conversationDebug: {
     method: 'GET',
     path: '/v2/conversations/:convId/debug',
@@ -277,6 +333,64 @@ export const xyneAi = route('/xyne-ai', {
     params: z.object({ attachmentId: z.string() }),
     file: true,
     response: z.never(),
+  },
+  // Chat projects (rate-limited: chatProjectsLimiter). `reorder` comes before `/:projectId`.
+  // The bodies are forwarded to claw-auth, which validates them; reorder's is checked by the handler.
+  chatProjects: {
+    method: 'GET',
+    path: '/v2/chat-projects',
+    response: known({ success: z.boolean(), data: z.array(chatProject) }),
+  },
+  /** 201 with the created project. */
+  chatProjectCreate: {
+    method: 'POST',
+    path: '/v2/chat-projects',
+    body: z.unknown(),
+    response: chatProjectAnswer,
+  },
+  chatProjectsReorder: {
+    method: 'PUT',
+    path: '/v2/chat-projects/reorder',
+    body: z.unknown(),
+    response: known({ success: z.boolean(), data: known({ reordered: z.number() }) }),
+  },
+  chatProject: {
+    method: 'GET',
+    path: '/v2/chat-projects/:projectId',
+    params: projectIdParams,
+    response: chatProjectAnswer,
+  },
+  chatProjectUpdate: {
+    method: 'PATCH',
+    path: '/v2/chat-projects/:projectId',
+    params: projectIdParams,
+    body: z.unknown(),
+    response: chatProjectAnswer,
+  },
+  chatProjectDelete: {
+    method: 'DELETE',
+    path: '/v2/chat-projects/:projectId',
+    params: projectIdParams,
+    response: known({ success: z.boolean(), data: known({ id: z.string(), deleted: z.boolean() }) }),
+  },
+  // Design shares (rate-limited: designSharesLimiter). The handler validates the publish body.
+  designSharePublish: {
+    method: 'POST',
+    path: '/v2/design-shares',
+    body: z.unknown(),
+    response: known({ success: z.boolean(), data: designShare }),
+  },
+  designShare: {
+    method: 'GET',
+    path: '/v2/design-shares/conversation/:convId',
+    params: convIdParams,
+    response: known({ success: z.boolean(), data: designShare.nullable() }),
+  },
+  designShareRevoke: {
+    method: 'DELETE',
+    path: '/v2/design-shares/:shareId',
+    params: z.object({ shareId: z.string() }),
+    response: known({ success: z.boolean() }),
   },
   /** Every claw agent the user can use. */
   agents: {

@@ -15,6 +15,9 @@ const egressKeyBodySchema = z.object({
   keyVersion: z.number().int().positive(),
 });
 
+/** An answer's status and JSON body (every answer is also `Cache-Control: no-store`). */
+export type RecordingTemplateAnswer = { status: number; body: Record<string, unknown> };
+
 const egressCallKeyBodySchema = z.object({
   /** A LiveKit token the egress signed itself: recorder grant, its room. */
   token: z.string().min(1).max(8192),
@@ -40,10 +43,15 @@ export class RecordingTemplateController {
    */
   egressCallKey = async (req: Request, res: Response): Promise<void> => {
     res.set('Cache-Control', 'no-store');
-    const parsed = egressCallKeyBodySchema.safeParse(req.body);
+    const answer = await this.egressCallKeyAnswer(req.body);
+    res.status(answer.status).json(answer.body);
+  };
+
+  /** The egress call key's answer to `body` (egressCallKey). */
+  egressCallKeyAnswer = async (body: unknown): Promise<RecordingTemplateAnswer> => {
+    const parsed = egressCallKeyBodySchema.safeParse(body);
     if (!parsed.success) {
-      res.status(400).json({ success: false, error: 'token and keyVersion are required' });
-      return;
+      return { status: 400, body: { success: false, error: 'token and keyVersion are required' } };
     }
 
     let room: string;
@@ -55,30 +63,27 @@ export class RecordingTemplateController {
       logger.warn(
         `[RecordingTemplate] egress_call_key_refused | reason=invalid_token, error=${(error as Error).message}`
       );
-      res.status(403).json({ success: false, error: 'Not a recorder of this call' });
-      return;
+      return { status: 403, body: { success: false, error: 'Not a recorder of this call' } };
     }
 
     try {
       const call = await repositories.calls.findByExternalId(room);
       if (!call || !callEncryptionService.isServiceKeyed(call)) {
-        res.json({ encrypted: false });
-        return;
+        return { status: 200, body: { encrypted: false } };
       }
       const recording = await repositories.callRecordings.findActiveByCallId(call.id);
       if (!recording) {
         logger.warn(`[RecordingTemplate] egress_call_key_refused | room=${room}, reason=not_recording`);
-        res.status(404).json({ success: false, error: 'No encrypted recording in progress for this call' });
-        return;
+        return { status: 404, body: { success: false, error: 'No encrypted recording in progress for this call' } };
       }
       const encryptedKey = await callEncryptionService.recordingClientCallKey(call, parsed.data.keyVersion);
       logger.info(
         `[RecordingTemplate] call_key_released | room=${room}, recording=${recording.id}, source=service`
       );
-      res.json({ encrypted: true, encryptedKey });
+      return { status: 200, body: { encrypted: true, encryptedKey } };
     } catch (error) {
       logger.error(`[RecordingTemplate] egress_call_key_failed | room=${room}`, error);
-      res.status(500).json({ success: false, error: 'Failed to load the call key' });
+      return { status: 500, body: { success: false, error: 'Failed to load the call key' } };
     }
   };
 
@@ -92,12 +97,15 @@ export class RecordingTemplateController {
    */
   egressStorageKey = async (req: Request, res: Response): Promise<void> => {
     res.set('Cache-Control', 'no-store');
-    const parsed = egressKeyBodySchema.safeParse(req.body);
+    const answer = await this.egressStorageKeyAnswer(req.body);
+    res.status(answer.status).json(answer.body);
+  };
+
+  /** The egress storage key's answer to `body` (egressStorageKey). */
+  egressStorageKeyAnswer = async (body: unknown): Promise<RecordingTemplateAnswer> => {
+    const parsed = egressKeyBodySchema.safeParse(body);
     if (!parsed.success) {
-      res
-        .status(400)
-        .json({ success: false, error: 'token, egressId and keyVersion are required' });
-      return;
+      return { status: 400, body: { success: false, error: 'token, egressId and keyVersion are required' } };
     }
     const { token, egressId, keyVersion } = parsed.data;
 
@@ -112,28 +120,24 @@ export class RecordingTemplateController {
       logger.warn(
         `[RecordingTemplate] egress_key_refused | reason=invalid_token, error=${(error as Error).message}`
       );
-      res.status(403).json({ success: false, error: 'Not this egress' });
-      return;
+      return { status: 403, body: { success: false, error: 'Not this egress' } };
     }
 
     try {
       // The egress id is stored right after egress starts; egress retries until it is.
       const recording = await repositories.callRecordings.findByEgressId(egressId);
       if (!recording) {
-        res.status(404).json({ success: false, error: 'No recording for this egress yet' });
-        return;
+        return { status: 404, body: { success: false, error: 'No recording for this egress yet' } };
       }
       const call = await repositories.calls.findById(recording.callId);
       if (!call || call.externalId !== room) {
         logger.warn(
           `[RecordingTemplate] egress_key_refused | egress=${egressId}, reason=room_mismatch`
         );
-        res.status(403).json({ success: false, error: 'Not this egress' });
-        return;
+        return { status: 403, body: { success: false, error: 'Not this egress' } };
       }
       if (!config.callRecording.segmentEncryption || !callEncryptionService.isCallEncrypted(call)) {
-        res.json({ encrypt: false });
-        return;
+        return { status: 200, body: { encrypt: false } };
       }
       const key = await getEncryptionProvider().sealRecordingStorageKey({
         workspaceId: call.workspaceId,
@@ -143,15 +147,15 @@ export class RecordingTemplateController {
       logger.info(
         `[RecordingTemplate] egress_key_released | egress=${egressId}, recording=${recording.id}`
       );
-      res.json({
+      return { status: 200, body: {
         encrypt: true,
         recordingId: recording.id,
         grant: key.grant,
         keyVersion: key.keyVersion,
-      });
+      } };
     } catch (error) {
       logger.error(`[RecordingTemplate] egress_key_failed | egress=${egressId}`, error);
-      res.status(500).json({ success: false, error: 'Failed to load the recording key' });
+      return { status: 500, body: { success: false, error: 'Failed to load the recording key' } };
     }
   };
 }
