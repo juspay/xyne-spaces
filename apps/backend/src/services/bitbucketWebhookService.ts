@@ -6,7 +6,7 @@ import { PRStatus, PRStatusEvent } from '@xyne/shared';
 import { prTicketStatusSyncService } from '@/services/prTicketStatusSyncService';
 import { pullRequestValidationService } from '@/services/pullRequestValidationService';
 import { logger } from '@/utils/logger';
-import { BitbucketWebhookEnvelope, BitbucketPullRequest } from '@/routes/webhooks';
+import { BitbucketWebhookEnvelope, BitbucketPullRequest } from '@/types/bitbucketWebhook';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
 import { prCheckApprovalService } from '@/services/prCheckApprovalService';

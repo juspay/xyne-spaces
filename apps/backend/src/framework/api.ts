@@ -21,8 +21,15 @@ import {
   type RouteQuery,
   type RouteResponse,
   type RouteAuth as SharedRouteAuth,
+  type RouteAuths,
+  internalAuth,
   auth as apiAuth } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
+import { internalServiceAuth } from '@/middleware/internalServiceAuth';
+import { verifySamCallback } from '@/middleware/samCallbackAuth';
+import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
+import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
+import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { workspaceScopedRoute } from '@/database/tenant/context';
 import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
@@ -31,11 +38,10 @@ import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decry
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
-import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { ROUTER_OPTIONS, registerContract } from './contractGate';
+import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, registerContract } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 
@@ -104,6 +110,18 @@ export class FileAnswer {
 }
 export const file = (body: Buffer | Readable): FileAnswer => new FileAnswer(body);
 
+/**
+ * An answer the controller writes itself, as it goes: server-sent events, or a long-running
+ * answer. `return stream(async (res) => { … })`. Only for a contract with `stream: true`. The
+ * reply's status, headers and cookies are set first; `write` then owns the response (its
+ * headers, every write, and `res.end()`). A throw before anything is sent answers 500; after,
+ * the response is ended.
+ */
+export class StreamAnswer {
+  constructor(readonly write: (res: Response) => Promise<void>) {}
+}
+export const stream = (write: (res: Response) => Promise<void>): StreamAnswer => new StreamAnswer(write);
+
 /** Sets and clears the answer's cookies; refuses (throws) a cookie the contract does not list. */
 function applyCookies(res: Response, contract: AnyRouteContract, cookies: readonly CookieOp[]): void {
   for (const op of cookies) {
@@ -128,8 +146,16 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `{ ok: false, error }`), as Slack SDKs expect.
  * - `user-or-app`: a bot token as `app` logs in, else a session (the Claw mounts, which the
  *   Claw MCP calls as the app or as the user; authenticateUserOrApp on the untyped routes).
+ * - `s2s`: another Xyne service, `x-s2s-key` against INTERNAL_S2S_KEY (validateS2SKey: the
+ *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
+ * - `transcription-agent`: the Python transcription agent, `x-api-key` against
+ *   TRANSCRIPTION_AGENT_API_KEY (verifyTranscriptionAgent).
+ * - `internal-service`: `x-internal-service-secret` against INTERNAL_SERVICE_SECRET
+ *   (internalServiceAuth).
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
  *   (verifySamCallback).
+ * - `ysweet-token`: the y-sweet server, `Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`
+ *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
@@ -160,7 +186,11 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
   'user-or-app': [userOrApp],
+  's2s': [validateS2SKey as RequestHandler],
+  'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
+  'internal-service': [internalServiceAuth as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
+  'ysweet-token': [requireYSweetServerToken as RequestHandler],
   public: [] };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
@@ -211,6 +241,8 @@ export type HandlerInput<C, A extends AccessChecks> = CheckInput<C> & {
   access: AccessResults<A>;
   /** Uploaded files (the route's `upload` step), else undefined. */
   files: Express.Multer.File[] | undefined;
+  /** The request body exactly as sent (the `rawBody` option), for signature checks; else undefined. */
+  rawBody: Buffer | undefined;
   ip: string | undefined;
   userAgent: string | undefined;
 };
@@ -289,7 +321,8 @@ export type RouteAnswer<C> =
   | RouteResponse<C>
   | (C extends { readonly redirect: true } ? Redirect : never)
   | (C extends { readonly html: true } ? Html : never)
-  | (C extends { readonly file: true } ? FileAnswer : never);
+  | (C extends { readonly file: true } ? FileAnswer : never)
+  | (C extends { readonly stream: true } ? StreamAnswer : never);
 
 /** A route's controller: the checked input and the reply in, the answer out (or a thrown ContractError). */
 export type ControllerFn<C, A extends AccessChecks> = (input: HandlerInput<C, A>, reply: Reply) => Promise<RouteAnswer<C>>;
@@ -313,6 +346,21 @@ export type ControllerOptions<C, A extends AccessChecks> = {
   /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
   upload?: RequestHandler;
   /**
+   * Rate limiting (an express-rate-limit limiter, as the Express route had): it runs right after
+   * the login, so a limiter keyed by user sees the user.
+   */
+  rateLimit?: RequestHandler;
+  /**
+   * The body is kept as the exact bytes sent (a Buffer in the input's `rawBody`) instead of being
+   * parsed: for webhooks that check a signature over the body. Such a contract has no `body`.
+   */
+  rawBody?: { limit?: string };
+  /**
+   * The JSON / urlencoded body size limit, when the route had a smaller one than the default 10mb
+   * (a public webhook's `express.json({ limit: '16kb' })`). A larger body answers 413 as before.
+   */
+  bodyLimit?: string;
+  /**
    * The route acts FOR the workspace (admin sweeps, group and call administration): after login,
    * database access is scoped to the workspace instead of the caller's own rows, while the caller
    * stays the actor (database/tenant/context.ts workspaceScopedRoute).
@@ -335,6 +383,9 @@ type RouteImpl = {
   auth: RouteAuth;
   workspaceScoped?: boolean;
   upload?: RequestHandler;
+  rateLimit?: RequestHandler;
+  rawBody?: { limit?: string };
+  bodyLimit?: string;
   checks?: AccessChecks;
   invalidRequest?: InvalidRequest;
   encryption?: EncryptionImpl;
@@ -356,6 +407,12 @@ export type MountedRoute<C extends AnyRouteContract> = {
  * every request gets, before any route app.ts adds.
  */
 const typedRouter = express.Router(ROUTER_OPTIONS);
+
+/** The internal API's typed router (`/internal/...` addresses), mounted at the app's root. */
+const internalTypedRouter = express.Router(ROUTER_OPTIONS);
+
+/** Where a tree of routes is mounted: its router, the prefix the gate matches it with, and its auth map. */
+type Mounting = { router: express.Router; prefix: string; auth: RouteAuths };
 
 /** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
 const parseBody: RequestHandler[] = [express.json({ limit: '10mb' }), express.urlencoded({ extended: true, limit: '10mb' })];
@@ -758,6 +815,7 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           derived: req.derived as never,
           access: checked.get(req)?.access ?? {},
           files: Array.isArray(files) ? files : files ? Object.values(files).flat() : undefined,
+          rawBody: impl.rawBody && Buffer.isBuffer(req.body) ? req.body : undefined,
           ip: req.ip,
           userAgent: req.get('user-agent') },
         reply,
@@ -820,6 +878,21 @@ function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, res
     });
     return;
   }
+  if (result instanceof StreamAnswer) {
+    if (!contract.stream) throw new Error(`[api] ${contract.key} answered a stream, but its contract does not allow streams`);
+    applyCookies(res, contract, state.cookies);
+    res.set(state.headers);
+    res.status(state.status);
+    void result.write(res).catch((error: unknown) => {
+      logger.error('[api] stream answer failed', { route: contract.key, error: error instanceof Error ? error.message : String(error) });
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, error: 'Internal server error', timestamp: new Date().toISOString() });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    return;
+  }
   const shaped = shapeAnswer(contract, result);
   applyCookies(res, contract, state.cookies);
   res.set(state.headers);
@@ -845,8 +918,9 @@ function isAppsAddress(path: string): boolean {
 
 /**
  * The handlers of one typed route, in this order and no other:
- * gate check → Xyne Apps proxy check (/apps addresses) → body parsing → response encryption
- * (encryptResponseBodyMiddleware) → login → upload parsing → validation → access checks →
+ * gate check → Xyne Apps proxy check (/apps addresses) → body parsing (or the raw body) →
+ * response encryption (encryptResponseBodyMiddleware) → login → rate limit → workspace scope →
+ * upload parsing → validation → access checks →
  * encryption pipeline (when the contract has encrypted fields) → handler → response,
  * and the error answer for anything a step passes on.
  */
@@ -859,10 +933,15 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
   const handlers: RequestHandler[] = [
     throughGate(contract),
     ...(isAppsAddress(contract.path) ? [requireTransitProxyIngress] : []),
-    ...parseBody,
+    ...(impl.rawBody
+      ? [express.raw({ type: () => true, limit: impl.rawBody.limit ?? '10mb' })]
+      : impl.bodyLimit
+        ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
+        : parseBody),
     // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
     encryptResponseBodyMiddleware as RequestHandler,
     ...AUTH_STEPS[auth],
+    ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
     ...(impl.upload ? [impl.upload] : []),
     validate(contract, impl.invalidRequest),
@@ -904,10 +983,10 @@ function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextF
 /** Every mounted route's setup, with its routers' defaults merged in (access checks included), for callTyped. */
 const mountedImpls = new Map<AnyRouteContract, RouteImpl>();
 
-function mount(route: MountedRoute<AnyRouteContract>): void {
-  if (!registerContract(route.contract)) return;
+function mount(route: MountedRoute<AnyRouteContract>, at: Pick<Mounting, 'router' | 'prefix'> = { router: typedRouter, prefix: API_PREFIX }): void {
+  if (!registerContract(route.contract, at.prefix)) return;
   const method = route.contract.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
-  typedRouter[method](route.contract.path, ...route.handlers);
+  at.router[method](route.contract.path, ...route.handlers);
   mountedImpls.set(route.contract, (route as unknown as { impl: RouteImpl }).impl);
 }
 
@@ -929,7 +1008,10 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
-  if (impl.auth === 'sam-service') throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
+  if (impl.auth !== 'session' && impl.auth !== 'public' && impl.auth !== 'user-or-app') {
+    throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
+  }
+  if (impl.rawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
   const input: CheckInput<AnyRouteContract> = {
@@ -945,10 +1027,10 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   };
   const access = impl.checks ? await runChecks(impl.checks, input) : {};
   const { reply, state } = newReply(contract);
-  const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
+  const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
   // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
-  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || state.cookies.length > 0) {
-    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file or cookies; callTyped serves JSON answers only`);
+  if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || result instanceof StreamAnswer || state.cookies.length > 0) {
+    throw new Error(`[api] ${contract.key} answered a redirect, a page, a file, a stream or cookies; callTyped serves JSON answers only`);
   }
   return {
     status: state.status,
@@ -1073,6 +1155,9 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
     auth,
     workspaceScoped: merged.workspaceScoped,
     upload: options.upload,
+    rateLimit: options.rateLimit,
+    rawBody: options.rawBody,
+    bodyLimit: options.bodyLimit,
     encryption: options.encryption,
     encryptAnswer: options.encryptAnswer,
     checks: merged.checks,
@@ -1081,7 +1166,7 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
 }
 
 /** Builds and mounts every route of `table`, in table order, with its groups' settings and its login from the auth map. */
-function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, where: string): void {
+function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, where: string, at: Mounting): void {
   let entries = node as Record<string, unknown>;
   let defaults = inherited;
   while (isGroupNode(entries)) {
@@ -1095,24 +1180,29 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
     const entry = entries?.[name];
     if (!entry) throw new Error(`[api] the routes file has no entry for ${where}.${name}`);
     if ((contractOrTable as { kind?: unknown }).kind !== 'ROUTE') {
-      mountTree(contractOrTable as RouteTable, entry, defaults, `${where}.${name}`);
+      mountTree(contractOrTable as RouteTable, entry, defaults, `${where}.${name}`, at);
       continue;
     }
     const contract = contractOrTable as AnyRouteContract;
     if (!isController(entry) || entry.contract !== contract) {
       throw new Error(`[api] ${where}.${name}: the routes file must place the controller made for this route, controller(${where}.${name}, …)`);
     }
-    const routeAuth = apiAuth.of(contract);
-    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in the API's auth map (packages/shared/src/api/index.ts)`);
+    const routeAuth = at.auth.of(contract);
+    if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in its auth map (packages/shared/src/api/index.ts, packages/shared/src/internal-api/index.ts)`);
     const enabled = (entry.options as { enabled?: () => boolean }).enabled;
     if (enabled && !enabled()) continue;
-    mount(build(contract, implOf(entry, routeAuth, defaults)));
+    mount(build(contract, implOf(entry, routeAuth, defaults)), at);
   }
 }
 
 /** Mounts the whole routes file. Called once, at startup. */
 export function mountApi(implemented: ImplementedApi): void {
-  mountTree(implemented.api, implemented.tree, {}, 'api');
+  mountTree(implemented.api, implemented.tree, {}, 'api', { router: typedRouter, prefix: API_PREFIX, auth: apiAuth });
+}
+
+/** Mounts the internal API's routes file (`/internal/...`, the app's root). Called once, at startup. */
+export function mountInternalApi(implemented: ImplementedApi): void {
+  mountTree(implemented.api, implemented.tree, {}, 'internalApi', { router: internalTypedRouter, prefix: INTERNAL_API_PREFIX, auth: internalAuth });
 }
 
 /** Mount one controller outside the routes file (tests), with its login given here. */
@@ -1120,8 +1210,9 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
 }
 
-/** createApp only: mounts the typed router at /api. */
+/** createApp only: mounts the typed routers, the API's at /api and the internal API's at the root. */
 export function mountTypedRoutes(app: Application): void {
   app.use('/api', typedRouter);
+  app.use(internalTypedRouter);
 }
 

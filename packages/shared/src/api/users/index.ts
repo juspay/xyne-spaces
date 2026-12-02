@@ -35,6 +35,38 @@ const historyPreviewEntry = z.object({
 });
 
 export const users = route('/users', {
+  /** The workspace directory, a page at a time: `limit` 1-400 (default 10), `offset` (default 0). The handler answers its own 400s. */
+  list: {
+    method: 'GET',
+    path: '',
+    query: z.object({ limit: z.unknown().optional(), offset: z.unknown().optional() }),
+    response: z.object({
+      data: z.array(z.object({ id: z.string(), name: z.string(), picture: z.string().nullable(), status: z.string() })),
+      pagination: z.object({ page: z.number(), pageSize: z.number(), total: z.number(), totalPages: z.number() }),
+    }),
+  },
+  /** The caller's DM and group DM channels, most recently active first. */
+  dms: {
+    method: 'GET',
+    path: '/me/dms',
+    response: z.object({ channels: z.array(z.record(z.string(), z.unknown())), total: z.number() }),
+  },
+  /**
+   * Opens a DM (one other person), a group DM (2-9 others) or the self-DM, optionally with a
+   * first or forwarded message: 201 when new, 200 when it already existed. The handler checks
+   * the fields itself (its own 400s).
+   */
+  createDm: {
+    method: 'POST',
+    path: '/me/dms',
+    body: z.object({
+      participantIds: z.unknown().optional(),
+      message: z.unknown().optional(),
+      forwardedMessage: z.unknown().optional(),
+      silent: z.unknown().optional(),
+    }),
+    response: z.record(z.string(), z.unknown()),
+  },
   search: {
     method: 'GET',
     path: '/search',

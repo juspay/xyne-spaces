@@ -90,6 +90,19 @@ const groupAndUser = z.object({ groupId: z.string(), userId: z.string() });
 const message = z.object({ message: z.string() });
 
 export const userManagement = route('/user-management', {
+  /**
+   * The workspace directory, a page at a time: the same answer as `GET /users` (`limit` 1-400,
+   * default 10; `offset`, default 0; the handler answers its own 400s), behind the URL ACL.
+   */
+  users: {
+    method: 'GET',
+    path: '/users',
+    query: z.object({ limit: z.unknown().optional(), offset: z.unknown().optional() }),
+    response: z.object({
+      data: z.array(z.object({ id: z.string(), name: z.string(), picture: z.string().nullable(), status: z.string() })),
+      pagination: z.object({ page: z.number(), pageSize: z.number(), total: z.number(), totalPages: z.number() }),
+    }),
+  },
   userAccess: {
     method: 'GET',
     path: '/users/:id/access',

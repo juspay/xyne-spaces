@@ -6,7 +6,7 @@ import { z } from 'zod';
 // encrypted for the transit proxy.
 
 /** POST /memory/search and POST /memory/claw/search: the search. */
-const memorySearchSchema = z.object({
+export const memorySearchBodySchema = z.object({
   query: z.string().nullable().optional(),
   docId: z.string().optional(),
   scope: z.enum(['my', 'all']).default('all'),
@@ -67,7 +67,7 @@ export const claw = route('/claw', {
   search: {
     method: 'POST',
     path: '/search',
-    body: memorySearchSchema,
+    body: memorySearchBodySchema,
     response: z.object({
       success: z.literal(true),
       data: z.object({ documents: z.array(memoryDocument), totalCount: z.number(), hasMore: z.boolean() }),

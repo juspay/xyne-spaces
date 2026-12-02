@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { api, WorkspaceRole } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import {
@@ -10,6 +9,7 @@ import {
   type SearchFeedbackSource,
 } from '@/services/searchFeedbackMessage';
 import { ContractError, controller } from '@/framework/api';
+import { searchFeedbackLimiter } from '@/middleware/rateLimiters';
 
 /** Input size limits, so a huge paste can't produce an unreadable message. */
 const MAX_FEEDBACK_LENGTH = 2000;
@@ -44,34 +44,37 @@ export class SearchFeedbackController {
    *   filters?: string[], sort?: string
    * }
    */
-  async submit(req: Request, res: Response): Promise<void> {
+  submit = controller(
+    api.searchFeedback.submit,
+    {
+      rateLimit: searchFeedbackLimiter,
+      // A body that is not an object (a JSON array) carried no query or feedback.
+      invalidRequest: () => new ContractError(400, { success: false, error: 'A search query or feedback is required' }),
+    },
+    async (input) => {
     try {
-      const user = req.user;
+      const user = input.user;
       if (!user?.id || !user.workspaceId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { success: false, error: 'Unauthorized' });
       }
 
       // Guests can't post: feedback goes to an internal channel and pings the whole group.
       if (user.role === WorkspaceRole.GUEST) {
-        res.status(403).json({ success: false, error: 'Guests cannot post search feedback' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Guests cannot post search feedback' });
       }
 
-      const { query, feedback, source, filters, sort } = req.body ?? {};
+      const { query, feedback, source, filters, sort } = input.body ?? {};
 
       // Either a query or a comment is enough; reject only when both are empty.
       const safeQuery = typeof query === 'string' ? query.trim().slice(0, MAX_QUERY_LENGTH) : '';
       const safeFeedback =
         typeof feedback === 'string' ? feedback.trim().slice(0, MAX_FEEDBACK_LENGTH) : '';
       if (!safeQuery && !safeFeedback) {
-        res.status(400).json({ success: false, error: 'A search query or feedback is required' });
-        return;
+        throw new ContractError(400, { success: false, error: 'A search query or feedback is required' });
       }
 
       if (!SEARCH_FEEDBACK_SOURCES.includes(source as SearchFeedbackSource)) {
-        res.status(400).json({ success: false, error: 'Invalid feedback source' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Invalid feedback source' });
       }
 
       // Filters and sort are display-only, so bad values are dropped instead of failing the request.
@@ -97,16 +100,17 @@ export class SearchFeedbackController {
         source: source as SearchFeedbackSource,
       });
 
-      res.json({ success: true });
+      return { success: true as const };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       if (error instanceof SearchFeedbackUnavailableError) {
-        res.status(409).json({ success: false, error: error.message });
-        return;
+        throw new ContractError(409, { success: false, error: error.message });
       }
       logger.error('[SearchFeedback] Failed to submit feedback:', error);
-      res.status(500).json({ success: false, error: 'Failed to submit feedback' });
+      throw new ContractError(500, { success: false, error: 'Failed to submit feedback' });
     }
-  }
+    },
+  );
 }
 
 export const searchFeedbackController = new SearchFeedbackController();

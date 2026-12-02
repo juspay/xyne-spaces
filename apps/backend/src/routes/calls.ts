@@ -1,17 +1,15 @@
 import { Router } from 'express';
 import { callController } from '@/controllers/callController';
-import { uploadSingle } from '@/middleware/upload';
 import { workspaceScopedRoute } from '@/database/tenant/context';
 // Disabled (LLM)
 // import { summaryTemplateController } from '@/controllers/summaryTemplateController';
 // Disabled (LLM)
 // import { recordingGoogleDocController } from '@/controllers/recordingGoogleDocController';
-import { callBackgroundController } from '@/controllers/callBackgroundController';
 
 const router = Router();
 
-// Most call routes are typed routes (api/calls). What is left here answers a file, takes an
-// upload, or is shared with the SDK (initiate, join, leave).
+// Most call routes are typed routes (api/calls). What is left here is shared with the SDK
+// dispatcher (initiate, join, leave).
 
 // Call management endpoints
 router.post('/initiate', callController.initiateCall);
@@ -52,26 +50,14 @@ router.post('/join', workspaceScopedRoute, callController.joinCall);
 // Disabled (LLM)
 // router.get('/pulse-orgs', callController.getPulseOrgs);
 // Preset backgrounds for the call background picker (Superposition-driven).
-router.get('/backgrounds/:id/image', callBackgroundController.image);
+// GET /backgrounds (api.calls.backgrounds) and GET /backgrounds/:id/image (api.calls.backgroundImage) are typed.
 
 // Disabled (LLM)
 // router.post('/summary-prompt/edit', callController.editSummaryPrompt);
 
-// Download transcript endpoint (downloads transcript file from GCS)
-router.get('/:callId/download-transcript', callController.downloadTranscript);
+// The transcript and recording downloads and the whiteboard upload are typed (api.calls).
 
-// Download recording endpoint (streams the call's latest recording — legacy/headless player)
-router.get('/:callId/download-recording', callController.downloadRecording);
-
-// In-call recordings (call_recordings table) — per-recording download
-router.get('/:callId/recordings/:recordingId/download', callController.downloadCallRecording);
-
-// Save in-call whiteboard PNG page - creates the MessageAttachment row at call end or page delete
-router.post(
-  '/:callId/save-whiteboard',
-  uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 }),
-  callController.saveWhiteboardAttachment,
-);
+// POST /:callId/save-whiteboard is typed (api.calls.saveWhiteboard).
 
 // PRD Generation endpoint (generates PRD canvas from call transcript)
 // Disabled (LLM)
