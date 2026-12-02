@@ -507,7 +507,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
   // Only canvases from the same Notion workspace, and only access an import gave them (not a share made in Spaces).
   if (plan.via === 'oauth' && plan.notionWorkspaceId) {
     const importer = plan.userId;
-    const seenNow = new Set(allNodes.map(n => n.key));
+    const seenNow = new Set(nodes.map(n => n.key));
     const before = await db.canvas.findMany({
       where: {
         workspaceId: target.workspaceId,
