@@ -1,9 +1,4 @@
 {
-  "src/awakening/dispatch.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/lib/azure-tts.ts": {
     "no-restricted-globals": {
       "count": 1

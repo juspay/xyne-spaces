@@ -31,7 +31,8 @@ import { buildOperatingContract } from "./contract.js";
 import type { AgentSpacesIdentity, AwakeningWindow } from "./types.js";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 
 const log = createLogger("awakening-dispatch");
 
@@ -140,7 +141,14 @@ export async function dispatchAwakening(
     idempotencyKey,
     detached: true,
     // Distinguishes an unattended run from a scheduled or user-triggered one.
-    // xyne-claw keys the write guard and the tool set off this.
+    // Its role is EXCLUSION, not selection: nothing in xyne-claw branches on
+    // `eventType === "awakening"`, and "awakening" is deliberately absent from
+    // isSpacesSurfaceEvent (xyne-claw/src/routes/run.ts:2044), so an awakened
+    // run skips the automatic Spaces default-tools injection a mention or
+    // scheduled job gets. What actually drives the write guard and the tool set
+    // is the `awakening` block below: prepareRun writes the automation
+    // SessionContext from it before dispatch (start-run.ts:1340) and injects
+    // apps-send-message from it (start-run.ts:1391, awakening/send-tool.ts:18).
     eventType: "awakening",
     awakening: {
       kind: window.kind,
@@ -167,26 +175,26 @@ export async function dispatchAwakening(
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
   };
 
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, dispatchPayload.userId ? { userId: String(dispatchPayload.userId) } : undefined),
-    },
-    body: JSON.stringify(dispatchPayload),
+  // Identity as an argument, from the bot-auth row. Deliberately NOT wrapped in
+  // a try/catch: a thrown dispatch must keep propagating out of this function,
+  // because the worker's lock-release and failure-recording path is reached via
+  // the RETURNED failure below, and the two cleanup routes are not the same.
+  const dispatched = await dispatchSpacesRun({
+    actor: { kind: "awakeningRun", userId: identity.spacesAppUserId, agentSlug: agent.slug },
+    agent: { slug: agent.slug, config: agent.config ?? null },
+    conversationId,
+    body: stripIdentityFields(dispatchPayload),
   });
 
-  const body = (await res.json().catch(() => null)) as
-    | { success?: boolean; sessionId?: string; error?: string }
-    | null;
-
-  if (!res.ok || !body?.success) {
-    const reason = body?.error ?? `HTTP ${res.status}`;
+  if (!dispatched.ok) {
+    // Same mapping the HTTP path had — the run layer's refusal status stands in
+    // for the response status — so the worker still takes its normal path.
+    const reason = dispatched.error || `HTTP ${dispatched.status}`;
     log.warn(`[awakening] dispatch failed agent=${agent.slug} kind=${window.kind}: ${reason}`);
     return { sessionId: null, dispatched: false, reason };
   }
 
-  const sessionId = body.sessionId ?? null;
+  const sessionId = dispatched.sessionId ?? null;
   if (sessionId) {
     // Persist the run's SessionContext.
     //

@@ -251,7 +251,33 @@ export type SpacesActor =
    * merely equivalent: ensureUserExists mirrors the bot into agent.orgId before
    * dispatch, so the run layer's resolved.orgId already IS agent.orgId.
    */
-  | { kind: "proactivityDraft"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "proactivityDraft"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * An awakened run — a heartbeat or reflex window. The only actor that may send
+   * the `awakening` block, and that block is a capability grant rather than a
+   * description (see the dispatch arm).
+   *
+   * `userId` is the agent's own bot, like proactivityDraft, but resolved more
+   * tightly: the worker reads the agent by PRIMARY KEY from the queue job, takes
+   * org and config off that row, derives the workspace from it, and then
+   * getAgentBotAuth must return a real installation or resolveAgentIdentity
+   * throws. Fail-closed by design — the module's own note is that falling back
+   * to a user token would mean a background loop acting with a human's
+   * credentials.
+   *
+   * No human triggers it and no human is accountable for it: one repeatable
+   * fleet-wide tick fans out to agents. Unlike proactivityDraft there is no
+   * "everyone may call" privacy gate, because nothing is invoking it.
+   *
+   * Its write authority is REAL (observe / reply / act) but never body-chosen:
+   * the dispatcher folds the agent row's own policy into
+   * agentConfig.toolPermissions via buildWritePermissions. Nothing reads the
+   * body's awakening.writePolicy.
+   *
+   * `orgId` is omitted; ensureUserExists mirrors the bot into agent.orgId before
+   * dispatch, so the run layer resolves the same org from the owner's record.
+   */
+  | { kind: "awakeningRun"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }
