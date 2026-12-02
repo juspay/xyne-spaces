@@ -591,10 +591,14 @@ jobs:
   # to protected branches publish the full report and never block.
   #
   # Self-hosted only: the org IP allow list rejects GitHub-hosted runners.
+  #
+  # TRIAL: continue-on-error keeps a failing gate from blocking merges while the
+  # rules settle. Remove it to make the gate enforce.
   # ---------------------------------------------------------------------------
   owasp:
     name: OWASP rules (Semgrep)
     runs-on: ci-cluster-github-runners-mini
+    continue-on-error: true
     env:
       SEMGREP_VERSION: "1.136.0"
     steps:
@@ -616,20 +620,27 @@ jobs:
       - name: Test OWASP rules
         run: semgrep --test --metrics=off .semgrep/owasp
 
-      # Full report of every finding, old and new. Never fails.
+      # Full report of every finding, old and new, as JSON and as Markdown (shown
+      # on the run's summary page). Never fails.
       - name: OWASP scan (report)
         run: |
+          set -euo pipefail
           mkdir -p security-reports
           semgrep scan --config .semgrep/owasp --metrics=off \
             --json --output security-reports/semgrep-owasp.json .
-          semgrep scan --config .semgrep/owasp --metrics=off --quiet .
+          node scripts/owasp-report.mjs security-reports/semgrep-owasp.json \
+            > security-reports/owasp-report.md
+          cat security-reports/owasp-report.md
+          cat security-reports/owasp-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload OWASP report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: semgrep-owasp-report
-          path: security-reports/semgrep-owasp.json
+          path: |
+            security-reports/semgrep-owasp.json
+            security-reports/owasp-report.md
           if-no-files-found: warn
 
       # Gate: fail on ERROR findings this change adds.
