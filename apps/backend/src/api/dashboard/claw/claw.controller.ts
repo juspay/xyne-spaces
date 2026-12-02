@@ -23,7 +23,7 @@ import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Dashboard-ai Claw tools (/dashboard/claw/...) ──────────────────────────────
 // Each MCP tool on the xyne-dashboard server calls one of these routes; the answer's `text` is
-// what the model reads, refusals included (`{ text }`, never `{ error }`). Read tools answer
+// what the model reads; a refusal is `{ error }`, whose message the model reads. Read tools answer
 // schema exploration; emit tools validate AND persist the change server-side (the browser
 // never applies tool calls, it refetches the dashboard).
 
@@ -32,9 +32,9 @@ const LIST_SCHEMA_PAGE_SIZE = 100;
 type ClawContext = { userId: string; workspaceId: string };
 type EmitTool = Exclude<DashboardToolCall['tool'], 'suggest_components'>;
 
-/** A refusal in the dashboard tools' wire format: `{ text }`, which the model reads. */
-export function dashboardClawRefusal(status: number, text: string): ContractError {
-  return new ContractError(status, { text } as unknown as ContractError['body']);
+/** A refusal of the dashboard tools: `{ error }`, whose message the model reads. */
+export function dashboardClawRefusal(status: number, message: string): ContractError {
+  return new ContractError(status, { error: message });
 }
 
 /** The first three issues, as the model reads them. */
