@@ -7,7 +7,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
-import { SBX_GIT } from "./repo-configs.js";
+import { SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
+import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
 import { sandboxCreate, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
@@ -86,6 +87,19 @@ function chat(meta: Record<string, string> = {}, authUrl?: string, noRunSession 
 
 function claimsSince(n: number): ClaimBody[] {
   return k8s.claims().slice(n);
+}
+
+/**
+ * Runs fn as a deployment that ships a built-in profile for the shared read-only sandbox would:
+ * the public built-in list has none, so the test adds one for its own duration.
+ */
+async function withSharedSandboxBuiltIn<T>(fn: () => Promise<T>): Promise<T> {
+  REPO_CONFIGS[SHARED_SANDBOX_PROFILE_KEY] = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template });
+  try {
+    return await fn();
+  } finally {
+    delete REPO_CONFIGS[SHARED_SANDBOX_PROFILE_KEY];
+  }
 }
 
 /** The claim's annotation verifies, with the signer's public key, for exactly this claim. */
@@ -306,13 +320,33 @@ describe("sandbox-repo-setup", () => {
     expect(again.log.join("\n")).toContain("Checked out feat/x on existing session.");
   }, 30_000);
 
-  it("sbx-git: the shared read-only sandbox gets the sbx-git list", async () => {
-    const before = k8s.claimBodies.length;
-    const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation" }));
-    expect(out).not.toMatch(/^Error/);
-    const claims = claimsSince(before);
-    expect(claims).toHaveLength(1);
-    expect(claims[0]!.spec.sandboxTemplateRef.name).toBe(SBX_GIT.template);
-    expectVerifiedList(claims[0]!, SBX_GIT.profileKey);
+  it("sbx-git: with no built-in profile for it, the shared read-only sandbox is not created, even when a workspace has a profile of that name", async () => {
+    // a workspace's own profile that carries the shared sandbox's key, on the shared sandbox's template
+    setRepoConfigLoader(async () => ({
+      ...PROFILES,
+      [SHARED_SANDBOX_PROFILE_KEY]: { ...profile("sandbox-sbx-git-setup", { template: SBX_GIT.template }), workspaceId: "ws-a" },
+    }));
+    try {
+      const claimsBefore = k8s.claimBodies.length;
+      const askedBefore = signer.requests.length;
+      const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation", workspaceId: "ws-a" }));
+      expect(out).toMatch(/^Error: The shared read-only sandbox has no built-in profile "sbx-git" yet/);
+      expect(k8s.claimBodies.length).toBe(claimsBefore);
+      expect(signer.requests.length).toBe(askedBefore);
+    } finally {
+      setRepoConfigLoader(async () => PROFILES);
+    }
+  });
+
+  it("sbx-git: with its built-in profile, the shared read-only sandbox gets that profile's list", async () => {
+    await withSharedSandboxBuiltIn(async () => {
+      const before = k8s.claimBodies.length;
+      const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation" }));
+      expect(out).not.toMatch(/^Error/);
+      const claims = claimsSince(before);
+      expect(claims).toHaveLength(1);
+      expect(claims[0]!.spec.sandboxTemplateRef.name).toBe(SBX_GIT.template);
+      expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
+    });
   });
 });
