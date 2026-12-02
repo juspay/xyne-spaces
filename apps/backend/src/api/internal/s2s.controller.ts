@@ -4,14 +4,19 @@ import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
 import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
+import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
+import { config } from '@/config/env';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
+import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import { DatabaseClient } from '@/database/client';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type CheckInput } from '@/framework/api';
+import { keysMatch } from '@/middleware/validateS2SKey';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
+import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { s2sKey } from './sdlc.controller';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
@@ -245,3 +250,66 @@ export const internalDeskReportCallback = controller(api.internal.deskReportCall
 export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, options, async ({ params, body }) =>
   handleDeskThreadCanvasCallback(params, body),
 );
+
+/** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
+export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, options, async ({ params, body }) =>
+  handleClawCallback(params, body),
+);
+
+/** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
+export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, options, async ({ params, query, body }) =>
+  handleWorkflowClawCallback(params, query, body),
+);
+
+/** POST /internal/call-ai/claw-callback/:runKey: Claw's terminal result for a call AI run. */
+export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, options, async ({ params, body }) =>
+  handleClawCallAiCallback(params, body),
+);
+
+/**
+ * The Claw-only key check the old /api/internal/claw router ran (validateClawS2SKey): `x-s2s-key` must be
+ * XYNE_CLAW_S2S_KEY, else the same 401.
+ */
+async function clawS2sKey(input: CheckInput<unknown>): Promise<void> {
+  const supplied = input.headers['x-s2s-key'];
+  const accepted = config.xyneClaw.s2sKey;
+  if (!accepted || typeof supplied !== 'string' || !keysMatch(accepted, supplied)) {
+    throw new ContractError(401, { error: 'Invalid or missing S2S key' });
+  }
+}
+
+/** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
+export const internalClawUserProfile = controller(api.internal.clawUserProfile, { checks: { clawS2sKey } }, async ({ body }) => {
+  try {
+    const { userId } = (body ?? {}) as { userId?: unknown };
+    if (typeof userId !== 'string' || !userId.trim()) {
+      throw new ContractError(400, { error: 'userId is required' });
+    }
+    const user = await DatabaseClient.getInstance().user.findUnique({
+      where: { id: userId.trim() },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        orgMemberId: true,
+        workspaceId: true,
+        workspace: { select: { orgId: true } },
+      },
+    });
+    if (!user) {
+      throw new ContractError(404, { error: 'User not found' });
+    }
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      spacesOrgMemberId: user.orgMemberId || null,
+      workspaceId: user.workspaceId || null,
+      spacesOrgId: user.workspace?.orgId ?? null,
+    };
+  } catch (error) {
+    if (error instanceof ContractError) throw error;
+    logger.error('[claw-internal] user-profile failed', error);
+    throw new ContractError(500, { error: 'Internal error' });
+  }
+});

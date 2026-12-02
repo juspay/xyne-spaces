@@ -106,4 +106,51 @@ export const internal = route('/internal', {
     body,
     response: callbackResponse,
   },
+  /** Claw's result for an automation's parked RUN_AGENT step: stored on the step, and the run resumed. */
+  automationClawCallback: {
+    method: 'POST',
+    path: '/automations/claw-callback/:executionId/:stepName',
+    params: z.object({ executionId: z.string(), stepName: z.string() }),
+    body,
+    response: z.object({ success: z.literal(true) }),
+  },
+  /**
+   * Claw's completion callback for a workflow's parked RUN_AGENT step. `nodePath` and `attempt`
+   * (required, checked by the controller) say which gate it answers and whether that gate is
+   * still current; `turn`, which turn of the step's conversation. `ignored`: why nothing resumed.
+   */
+  workflowClawCallback: {
+    method: 'POST',
+    path: '/workflows-v2/claw-callback/:executionId',
+    params: z.object({ executionId: z.string() }),
+    query: z.object({ nodePath: z.unknown().optional(), attempt: z.unknown().optional(), turn: z.unknown().optional() }),
+    body,
+    response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
+  },
+  /** Claw's terminal result for a call AI run (CALL_AI_USE_CLAW_AGENT); `persisted` is false when nothing waits for it. */
+  callAiClawCallback: {
+    method: 'POST',
+    path: '/call-ai/claw-callback/:runKey',
+    params: z.object({ runKey: z.string() }),
+    body,
+    response: callbackResponse,
+  },
+  /**
+   * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user
+   * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
+   * controller. Claw-only: `x-s2s-key` must be XYNE_CLAW_S2S_KEY.
+   */
+  clawUserProfile: {
+    method: 'POST',
+    path: '/claw/user-profile',
+    body,
+    response: z.object({
+      id: z.string(),
+      email: z.string(),
+      name: z.string(),
+      spacesOrgMemberId: z.string().nullable(),
+      workspaceId: z.string().nullable(),
+      spacesOrgId: z.string().nullable(),
+    }),
+  },
 });

@@ -5,8 +5,8 @@ import { TicketPriority } from '../../../enums.js';
 import { flowStepVisibilitySchemaShape } from '../../../types.js';
 
 // ── Tickets for the Claw MCP (/tickets/claw): the dashboard's ticket routes, app login ──
-// Ticket create (POST /tickets/claw) is still on Express. Ticket titles, tag names, board
-// names and custom-field values are plaintext by policy; only the update's description is encrypted.
+// Ticket titles, tag names, board names and custom-field values are plaintext by policy; only the
+// create's and the update's description is encrypted.
 
 const ticketId = z.object({ ticketId: z.string().min(1) });
 const flowGroup = z.object({ ticketId: z.string().min(1), groupId: z.string().min(1) });
@@ -118,8 +118,82 @@ const boardField = z.object({
   shownWhen: z.object({ fieldName: z.string(), equals: z.string() }).optional(),
 });
 
+/** One value or several, as a list: a multipart key sent once arrives as a string, repeated as an array. */
+const oneOrMany = z
+  .union([z.string(), z.array(z.string())], { error: 'must be a string or an array of strings' })
+  .transform((value) => (Array.isArray(value) ? value : [value]));
+
+/**
+ * A ticket create's body, JSON or multipart (`files`; there `fileMetadata`, `dynamicFields` and
+ * `entityLinkContext` are JSON strings): the dashboard's POST /tickets and Claw's POST
+ * /tickets/claw. `description` is encrypted (tickets.description is encrypted at rest); no facts,
+ * the backend only stores it. Every other field is plaintext and checked by the handler
+ * (TicketController.createTicketOutcome), as before.
+ */
+export const ticketCreateBody = z.object({
+  id: z.unknown().optional(),
+  title: z.unknown().optional(),
+  description: unreadableString().optional(),
+  assignedTo: z.unknown().optional(),
+  projectId: z.unknown().optional(),
+  userGroupId: z.unknown().optional(),
+  statusV2: z.unknown().optional(),
+  priority: z.unknown().optional(),
+  eta: z.unknown().optional(),
+  metadata: z.unknown().optional(),
+  closedAt: z.unknown().optional(),
+  closedBy: z.unknown().optional(),
+  sourceConversationId: z.unknown().optional(),
+  sourceMessageId: z.unknown().optional(),
+  channelId: z.unknown().optional(),
+  boardId: z.unknown().optional(),
+  excludedChatAttachmentIds: oneOrMany.optional(),
+  draftAttachmentIds: oneOrMany.optional(),
+  tags: oneOrMany.optional(),
+  parentTicketId: z.unknown().optional(),
+  ticketType: z.unknown().optional(),
+  stageName: z.unknown().optional(),
+  fromTicketsTab: z.unknown().optional(),
+  fileMetadata: z.unknown().optional(),
+  entityLinkContext: z.unknown().optional(),
+  dynamicFields: z.unknown().optional(),
+  createdBy: z.unknown().optional(),
+  updatedBy: z.unknown().optional(),
+});
+
+/**
+ * A ticket update's body (TicketController.applyTicketUpdate): the dashboard's PATCH
+ * /tickets/:ticketId and Claw's PATCH /tickets/claw/:ticketId. `description` is encrypted; no
+ * facts, the backend only stores it.
+ */
+export const ticketUpdateBody = z.object({
+  assigneeId: z.string().optional(),
+  stage: z.string().optional(),
+  groupId: z.string().optional(),
+  title: z.string().optional(),
+  description: unreadableString().optional(),
+  priority: z.string().optional(),
+  status: z.string().optional(),
+  eta: z.string().optional(),
+  tags: z.array(z.string({ error: 'tags must be an array of strings' }), { error: 'tags must be an array of strings' }).optional(),
+  formFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
+  dynamicFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
+});
+
 /** `/tickets/claw`. Key order is the mount order. */
 export const claw = route('/claw', {
+  /**
+   * A new ticket (201), the dashboard's create (TicketController.createTicketOutcome) as the Claw
+   * app; claw sends `description` through the apps transit proxy, which encrypts it. The answer is
+   * the created ticket, passed through whole.
+   */
+  create: {
+    method: 'POST',
+    path: '',
+    body: ticketCreateBody,
+    sourceToDerived: { description: {} },
+    response: z.record(z.string(), z.unknown()),
+  },
   /** Kanban counts for the active view, filters and grouping; a desk view names its channel. */
   kanbanCounts: {
     method: 'POST',
@@ -293,19 +367,7 @@ export const claw = route('/claw', {
     method: 'PATCH',
     path: '/:ticketId',
     params: z.object({ ticketId: z.string().min(1) }),
-    body: z.object({
-      assigneeId: z.string().optional(),
-      stage: z.string().optional(),
-      groupId: z.string().optional(),
-      title: z.string().optional(),
-      description: unreadableString().optional(),
-      priority: z.string().optional(),
-      status: z.string().optional(),
-      eta: z.string().optional(),
-      tags: z.array(z.string({ error: 'tags must be an array of strings' }), { error: 'tags must be an array of strings' }).optional(),
-      formFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
-      dynamicFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
-    }),
+    body: ticketUpdateBody,
     sourceToDerived: { description: {} },
     response: z.object({ success: z.literal(true), updated: z.array(z.string()) }),
   },
