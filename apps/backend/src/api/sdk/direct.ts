@@ -66,7 +66,6 @@ import {
   ConnectorRateLimitedError,
   ConnectorWriteToolError,
 } from '@/services/clawConnectorsService';
-import { encryptedResponse } from '@/middleware/encryptedRoute';
 import { uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
@@ -973,14 +972,12 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/channels/:channelId/metrics',
-    middleware: encryptedResponse,
     query: deskMetricsQuery,
     typed: { contract: api.channels.metrics.get },
   },
   {
     method: 'get',
     path: '/desk-metrics/aggregate',
-    middleware: encryptedResponse,
     query: deskMetricsQuery.extend({ channelIds: z.string().min(1) }),
     typed: { contract: api.deskMetrics.aggregate },
   },
@@ -1026,7 +1023,6 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/claw/desk-metrics/query',
-    middleware: encryptedResponse,
     controller: deskMetricsController.queryMetrics,
   },
 ];

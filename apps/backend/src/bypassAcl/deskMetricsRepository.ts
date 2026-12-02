@@ -17,7 +17,7 @@ import {
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
-import { rawQuery } from './base';
+import { asSystem, rawQuery } from './base';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 
@@ -71,6 +71,7 @@ const STAGE_MOVE = Prisma.sql`(
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_BREAKDOWN_VALUES_PER_FIELD = 25;
+const PRISMA_IN_CHUNK = 1000;
 
 const activeTicketFilter = (assigneeIds: string[] = []): Prisma.Sql => {
   const assigneeCondition =
@@ -708,7 +709,7 @@ export class DeskMetricsRepository {
 
   /**
    * Text form of a custom field value. Text values may be ciphertext here (raw SQL skips the
-   * Prisma decryption), so results are decrypted after the query and never grouped on.
+   * Prisma decryption), so they are never grouped on or returned; Prisma reads them instead.
    */
   private customFieldValueSql(): Prisma.Sql {
     return Prisma.sql`COALESCE(
@@ -720,6 +721,96 @@ export class DeskMetricsRepository {
         WHERE fevi."valueId" = fev.id
       )
     )`;
+  }
+
+  /**
+   * Custom field values per ticket, newest row per (ticket, field name), as the same text
+   * customFieldValueSql gives. Read through Prisma on the primary, whose client decrypts text;
+   * the replica's does not.
+   */
+  private async ticketCustomFields(ticketIds: string[]): Promise<Map<string, Record<string, string>>> {
+    const out = new Map<string, Record<string, string>>();
+    if (ticketIds.length === 0) return out;
+    const db = DatabaseClient.getInstance();
+    const values = await asSystem(
+      ['FormEntityValues', 'FormEntityValueItems'],
+      'desk metrics: custom field values of tickets the caller\'s desk query already selected',
+      async () => {
+        const found = [];
+        for (let i = 0; i < ticketIds.length; i += PRISMA_IN_CHUNK) {
+          found.push(...(await db.formEntityValues.findMany({
+            where: { entityId: { in: ticketIds.slice(i, i + PRISMA_IN_CHUNK) }, entityType: 'TICKET' },
+            select: {
+              id: true,
+              entityId: true,
+              fieldId: true,
+              updatedAt: true,
+              textValue: true,
+              plainValue: true,
+              numberValue: true,
+              boolValue: true,
+              dateValue: true,
+              items: { select: { item: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+            },
+          })));
+        }
+        return found;
+      },
+    );
+    const names = await this.fieldNamesById([...new Set(values.map(v => v.fieldId))]);
+
+    values.sort((a, b) =>
+      b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    const seen = new Set<string>();
+    for (const v of values) {
+      const name = names.get(v.fieldId);
+      if (!name) continue;
+      const seenKey = `${v.entityId}\u0000${name}`;
+      if (seen.has(seenKey)) continue;
+      seen.add(seenKey);
+      const text =
+        v.textValue ??
+        v.plainValue ??
+        (v.numberValue !== null ? String(v.numberValue) : null) ??
+        (v.boolValue !== null ? String(v.boolValue) : null) ??
+        v.dateValue?.toISOString() ??
+        (v.items.length > 0 ? v.items.map(i => i.item).join(', ') : null);
+      if (text === null) continue;
+      const fields = out.get(v.entityId) ?? {};
+      fields[name] = text;
+      out.set(v.entityId, fields);
+    }
+    return out;
+  }
+
+  /** Field name per field id: global_fields first, legacy form_fields otherwise. */
+  private async fieldNamesById(fieldIds: string[]): Promise<Map<string, string>> {
+    if (fieldIds.length === 0) return new Map();
+    const db = DatabaseClient.getInstance();
+    const [globals, legacy] = await asSystem(
+      ['GlobalField', 'FormFields'],
+      'desk metrics: names of the custom fields on the selected tickets',
+      () => Promise.all([
+        db.globalField.findMany({ where: { id: { in: fieldIds } }, select: { id: true, fieldName: true } }),
+        db.formFields.findMany({ where: { id: { in: fieldIds } }, select: { id: true, fieldName: true } }),
+      ]),
+    );
+    const names = new Map<string, string>();
+    for (const f of legacy) if (f.fieldName) names.set(f.id, f.fieldName);
+    for (const f of globals) names.set(f.id, f.fieldName);
+    return names;
+  }
+
+  /** Text of the given form_entity_values rows, through Prisma (decrypted). */
+  private async textValuesById(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const db = DatabaseClient.getInstance();
+    const rows = await asSystem(
+      ['FormEntityValues'],
+      'desk metrics: text of the top custom field values the breakdown query picked',
+      () => db.formEntityValues.findMany({ where: { id: { in: ids } }, select: { id: true, textValue: true } }),
+    );
+    return new Map(rows.flatMap(r => (r.textValue !== null ? [[r.id, r.textValue] as const] : [])));
   }
 
   /**
@@ -739,6 +830,7 @@ export class DeskMetricsRepository {
             SELECT 1 FROM "public"."form_entity_value_items" fevi WHERE fevi."valueId" = fev.id
           ) AS multi_value,
           fev."textHash" AS text_hash,
+          fev."textValue" IS NOT NULL AS is_text,
           ${this.customFieldValueSql()} AS field_value
         FROM "public"."form_entity_values" fev
         LEFT JOIN "public"."global_fields" gf ON gf.id = fev."fieldId"
@@ -755,6 +847,7 @@ export class DeskMetricsRepository {
    * yields Cab/Auto/Other rather than one row per literal combination. Shared
    * by discovery and breakdown so their value counts can never disagree.
    * `value_key` is what equal values share: the hash for text, the value itself otherwise.
+   * `text_value_id` is the row a text value is read from, through Prisma.
    */
   private expandedFieldValuesCte(): Prisma.Sql {
     return Prisma.sql`
@@ -765,7 +858,8 @@ export class DeskMetricsRepository {
           d.multi_value,
           CASE WHEN d.multi_value THEN el.item ELSE d.field_value END AS value,
           CASE WHEN d.multi_value THEN el.item ELSE COALESCE(d.text_hash, d.field_value) END
-            AS value_key
+            AS value_key,
+          CASE WHEN NOT d.multi_value AND d.is_text THEN d.value_id END AS text_value_id
         FROM deduped_cf d
         LEFT JOIN "public"."form_entity_value_items" el
           ON d.multi_value AND el."valueId" = d.value_id
@@ -824,6 +918,7 @@ export class DeskMetricsRepository {
         multi_value: boolean;
         value: string;
         value_key: string;
+        text_value_id: string | null;
         tickets: number;
       }>
     >(
@@ -831,9 +926,10 @@ export class DeskMetricsRepository {
         WITH ${cohortCte},
         ${this.dedupedFieldValuesCte()},
         ${this.expandedFieldValuesCte()}
-        SELECT field_name, multi_value, value, value_key, tickets
+        SELECT field_name, multi_value, value, value_key, text_value_id, tickets
         FROM (
           SELECT field_name, bool_or(multi_value) AS multi_value, MIN(value) AS value, value_key,
+                 MIN(text_value_id) AS text_value_id,
                  COUNT(DISTINCT ticket_id)::int AS tickets,
                  ROW_NUMBER() OVER (
                    PARTITION BY field_name
@@ -849,6 +945,9 @@ export class DeskMetricsRepository {
       `
     );
 
+    const texts = await this.textValuesById(
+      rows.flatMap(r => (r.text_value_id ? [r.text_value_id] : [])),
+    );
     const byField = new Map<string, DeskMetricsCustomFieldBreakdown>();
     for (const r of rows) {
       const entry: DeskMetricsCustomFieldBreakdown = byField.get(r.field_name) ?? {
@@ -857,7 +956,8 @@ export class DeskMetricsRepository {
         values: [],
       };
       entry.multiValue = entry.multiValue || r.multi_value;
-      entry.values.push({ value: r.value, key: r.value_key, tickets: r.tickets });
+      const value = r.text_value_id ? texts.get(r.text_value_id) ?? r.value : r.value;
+      entry.values.push({ value, key: r.value_key, tickets: r.tickets });
       byField.set(r.field_name, entry);
     }
     return [...byField.values()].map(entry =>
@@ -1004,32 +1104,11 @@ export class DeskMetricsRepository {
         resolved_by_automation: boolean | null;
         stage_moves: Array<{ from: string; to: string; at: number; seconds: number | null }> | null;
         csat_value: { rating?: string; score?: number | string | null } | null;
-        custom_fields: Record<string, string> | null;
         ticket_tags: Array<{ tagCategory: string; tag: string }> | null;
       }>
     >(
       Prisma.sql`
         WITH ${cohortCte},
-        deduped_fev AS (
-          SELECT DISTINCT ON (fev."entityId", COALESCE(gf."fieldName", ff."fieldName"))
-            fev."entityId" AS ticket_id,
-            COALESCE(gf."fieldName", ff."fieldName") AS field_name,
-            ${this.customFieldValueSql()} AS field_value
-          FROM "public"."form_entity_values" fev
-          LEFT JOIN "public"."global_fields" gf ON gf.id = fev."fieldId"
-          LEFT JOIN "public"."form_fields" ff ON ff.id = fev."fieldId"
-          WHERE fev."entityId" IN (SELECT "ticketId" FROM cohort)
-            AND fev."entityType" = 'TICKET'
-          ORDER BY fev."entityId", COALESCE(gf."fieldName", ff."fieldName"), fev."updatedAt" DESC, fev.id DESC
-        ),
-        form_vals AS (
-          SELECT
-            ticket_id,
-            jsonb_object_agg(field_name, field_value)
-              FILTER (WHERE field_name IS NOT NULL AND field_value IS NOT NULL) AS custom_fields
-          FROM deduped_fev
-          GROUP BY ticket_id
-        ),
         ticket_tags_agg AS (
           SELECT deduped."ticketId" AS ticket_id,
             jsonb_agg(jsonb_build_object('tagCategory', deduped.tag_category, 'tag', deduped.tag)) AS tags
@@ -1062,12 +1141,10 @@ export class DeskMetricsRepository {
           (SELECT ta.value FROM "public"."ticket_activities" ta
             WHERE ta."ticketId" = c."ticketId" AND ta."activityType" = 'CSAT_RECEIVED'
             ORDER BY ta."timestamp" DESC LIMIT 1) AS csat_value,
-          fv.custom_fields,
           tta.tags AS ticket_tags
         FROM cohort c
         JOIN "public"."tickets" t ON t.id = c."ticketId"
         LEFT JOIN "public"."users" u ON u.id = t."assignedTo"
-        LEFT JOIN form_vals fv ON fv.ticket_id = c."ticketId"
         LEFT JOIN ticket_tags_agg tta ON tta.ticket_id = c."ticketId"
         -- One lookup per row for the latest resolving change, behind RT, Resolved At and Resolved By.
         LEFT JOIN LATERAL (${latestResolutionSql}) ra ON true
@@ -1076,6 +1153,7 @@ export class DeskMetricsRepository {
         ORDER BY c.created_at DESC${limitSql}
       `
     );
+    const customFields = await this.ticketCustomFields(rows.map(r => r.ticket_id));
     return rows.map((r) => {
       const rawScore = r.csat_value?.score;
       const score = typeof rawScore === 'string' ? Number(rawScore) : rawScore;
@@ -1111,7 +1189,7 @@ export class DeskMetricsRepository {
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: r.csat_value?.rating ?? null,
-        customFields: r.custom_fields ?? null,
+        customFields: customFields.get(r.ticket_id) ?? null,
         tags: r.ticket_tags ?? null,
       };
     });
