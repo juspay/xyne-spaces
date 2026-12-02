@@ -22,8 +22,9 @@ const workspaceSummary = z.object({
 });
 /**
  * A provider login's answer (the desktop and mobile code exchanges). One object for all of its
- * outcomes: logged in (`userId`, `sessionId`), a workspace to pick (`workspaces`), or a pending
- * invitation (`hasInvitation`, `invitationId`, `loggedInEmail`).
+ * outcomes: logged in (`userId`, `sessionId`; the desktop exchange answers `user` and the
+ * workspace it landed in), a workspace to pick (`workspaces`), or a pending invitation
+ * (`hasInvitation`, `invitationId`, `loggedInEmail`).
  */
 const providerLoginAnswer = z.object({
   success: z.boolean(),
@@ -33,6 +34,22 @@ const providerLoginAnswer = z.object({
   userId: z.string().optional(),
   sessionId: z.string().optional(),
   isNewUser: z.boolean().optional(),
+  user: z
+    .object({
+      id: z.string(),
+      googleId: z.string(),
+      email: z.string(),
+      name: z.string(),
+      picture: z.string().nullable(),
+      workspaceId: z.string(),
+      role: z.string(),
+      orgRole: z.string(),
+      memberId: z.string(),
+    })
+    .optional(),
+  selfDmChannelId: z.string().nullable().optional(),
+  landingChannelId: z.string().nullable().optional(),
+  accessTokenExpiresAt: z.number().optional(),
   workspaces: z.array(workspaceSummary).optional(),
   userExistsButRemoved: z.boolean().optional(),
   hasInvitation: z.boolean().optional(),
