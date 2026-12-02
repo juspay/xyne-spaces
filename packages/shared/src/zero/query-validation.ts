@@ -21,8 +21,6 @@ export type EncryptedWorkspaceScope = 'all' | string[] | null;
 /** Per-table encrypted-fields config, as served by the backend's /transit/config. */
 export interface EncryptedTableConfig {
   fields: string[];
-  /** The subset of `fields` that are jsonb columns, encrypted with the JSON codec. */
-  jsonFields: string[];
   enforceClientEncryption: boolean;
   workspaceIds: EncryptedWorkspaceScope;
 }

@@ -1,4 +1,5 @@
-import { decryptFieldValue, type JsonValue } from './field-codec.js';
+import { decryptFieldValue } from './field-codec.js';
+import type { JsonValue } from '../enc-contracts/unreadable-kind.js';
 import type { TransitKeyring } from './keyring.js';
 import { Event } from '../logger/events.js';
 import { getCryptoLogger } from './crypto-logger.js';

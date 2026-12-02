@@ -9,6 +9,7 @@ import {
   findRequestRule,
   encryptBodyWithRule,
   encryptFormDataWithRule,
+  routeFieldKinds,
 } from '@xyne/shared';
 import type { ClientManifestRule, FieldEncryptor } from '@xyne/shared';
 import { getEncryptionState, isEncryptionReady } from '../machines/encryptionMachine';
@@ -79,7 +80,8 @@ function cloneFormData(source: FormData): FormData {
 }
 
 /**
- * Encrypt a request body by its manifest rule: only `client: true` fields are encrypted.
+ * Encrypt a request body by its manifest rule: only `client: true` fields are encrypted, each
+ * by the kind the route's contract declares.
  * The caller's body is never mutated (FormData is cloned), so `_encOriginalData` stays
  * plaintext for the stale-manifest retry.
  */
@@ -100,9 +102,11 @@ async function encryptWithRule(
     warnUnknownKeys(rule, unknownKeys);
     config.data = formData;
   } else {
+    const path = new URL(config.url ?? '', 'http://localhost').pathname;
     const { body, unknownKeys } = await encryptBodyWithRule(
       config.data as Record<string, unknown>,
       rule,
+      routeFieldKinds(config.method ?? '', path),
       encrypt,
     );
     warnUnknownKeys(rule, unknownKeys);
