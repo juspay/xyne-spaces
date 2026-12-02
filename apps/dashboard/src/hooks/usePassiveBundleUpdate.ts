@@ -3,6 +3,7 @@ import axios from 'axios';
 import { getPendingMutationCount } from '@xyne/shared/hooks';
 import { callActor } from '../machines/callMachine';
 import { roomActor } from '../machines/roomMachine';
+import { hasUnsyncedCanvasChanges } from '../services/Canvas/unsyncedCanvasChanges';
 import { isRecordingSessionActive, recordingStore } from '../stores/recordingStore';
 import { useUploadProgress } from '../store/useUploadProgressStore';
 import { logger, Event as LogEvent } from '../utils/logger';
@@ -21,7 +22,7 @@ const FETCH_TIMEOUT_MS = 10_000;
 export const ATTEMPT_KEY = 'xyne:bundle-update-attempt';
 export const SKIP_KEY = 'xyne:bundle-update-skip';
 
-type BlockReason = 'pending_mutations' | 'call' | 'recording' | 'upload';
+type BlockReason = 'pending_mutations' | 'canvas' | 'call' | 'recording' | 'upload';
 
 interface Attempt {
   from: string;
@@ -72,6 +73,7 @@ async function fetchDeployedVersion(): Promise<string | null> {
 
 function reloadBlocker(): BlockReason | null {
   if (getPendingMutationCount() > 0) return 'pending_mutations';
+  if (hasUnsyncedCanvasChanges()) return 'canvas';
   const call = callActor.getSnapshot();
   const room = roomActor.getSnapshot();
   if (
