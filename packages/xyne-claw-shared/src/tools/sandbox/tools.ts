@@ -99,7 +99,7 @@ const SESSION_CREATED_AT = new Map<string, number>();
 // encode the template name, so the check evicts perfectly good sessions
 // and spawns duplicate claims.
 const SESSION_TEMPLATE = new Map<string, string>();
-// Profile key the session was created for, next to its template. A sandbox's
+// Profile key the session was created for, by sandbox id. A sandbox's
 // signed git scope is made for ONE profile, so a cached sandbox is reused for a
 // profile only when it was created for that same profile. Absent = no profile
 // (and no git scope).
@@ -405,17 +405,14 @@ function rememberSession(
     if (storeKey) SESSION_TEMPLATE.set(storeKey, template);
     SESSION_TEMPLATE.set(session.id, template);
   }
-  // remember which profile this sandbox was made for, by chat key and by sandbox id
-  if (profile) {
-    if (storeKey) SESSION_PROFILE.set(storeKey, profile);
-    SESSION_PROFILE.set(session.id, profile);
-  }
+  // remember which profile this sandbox was made for. By sandbox id only: the profile belongs
+  // to the sandbox, not to the chat, and a chat can later be pointed at another sandbox
+  if (profile) SESSION_PROFILE.set(session.id, profile);
 }
 
 /** The profile key a cached session was created for; undefined when it has none. */
-function sessionProfile(session: Session, storeKey?: string): string | undefined {
-  // look up by chat key first, then by sandbox id
-  return (storeKey ? SESSION_PROFILE.get(storeKey) : undefined) ?? SESSION_PROFILE.get(session.id);
+function sessionProfile(session: Session): string | undefined {
+  return SESSION_PROFILE.get(session.id);
 }
 
 /**
@@ -481,8 +478,6 @@ function evictSession(session: Session, storeKey?: string): void {
     SESSION_CREATED_AT.delete(storeKey);
     SESSION_OWNER.delete(storeKey);
     SESSION_TEMPLATE.delete(storeKey);
-    // forget the sandbox's profile along with its other records
-    SESSION_PROFILE.delete(storeKey);
   }
   SESSION_STORE.delete(session.id);
   SESSION_CREATED_AT.delete(session.id);
@@ -495,7 +490,6 @@ function evictSession(session: Session, storeKey?: string): void {
       SESSION_CREATED_AT.delete(k);
       SESSION_OWNER.delete(k);
       SESSION_TEMPLATE.delete(k);
-      SESSION_PROFILE.delete(k);
     }
   }
 }
@@ -869,18 +863,22 @@ function makeClient(config: Record<string, string>, templateOverride?: string): 
  * when no pin is set (callers then fall back to an explicit param / the default).
  */
 async function pinnedTemplateForContext(context: ToolExecutionContext): Promise<string | undefined> {
-  // just the template of the pinned profile (the key is not needed here)
-  return (await pinnedProfileForContext(context))?.template;
-}
-
-/** The UI-pinned profile (key + template), or undefined when none is pinned or it is unknown. */
-async function pinnedProfileForContext(context: ToolExecutionContext): Promise<{ key: string; template: string } | undefined> {
   const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
   if (!pinnedRepo) return undefined;
-  // the pinned repo name is the profile key; find its template in this run's profiles
-  const template = (await runRepoConfigs(context))[pinnedRepo]?.template;
-  // keep the key too: it is the profile the signed list is asked for
-  return template ? { key: pinnedRepo, template } : undefined;
+  return (await runRepoConfigs(context))[pinnedRepo]?.template;
+}
+
+/**
+ * The profile a sandbox is being created for, which is the profile its signed repo list is
+ * asked for: the repo-matched profile, else the pinned one when it is a known profile.
+ * Undefined means no profile (a plain sandbox, no list). This only reads the pin; how the
+ * template is chosen (pinnedTemplateForContext, above) is not touched.
+ */
+async function profileKeyForSandbox(byRepo: { key: string } | undefined, context: ToolExecutionContext): Promise<string | undefined> {
+  if (byRepo) return byRepo.key;
+  const pinnedRepo = context.meta?.["sandboxRepo"]?.trim();
+  if (!pinnedRepo) return undefined;
+  return (await runRepoConfigs(context))[pinnedRepo]?.template ? pinnedRepo : undefined;
 }
 
 /** The profiles this run may use: built-ins plus its workspace's own. */
@@ -1008,12 +1006,10 @@ export const sandboxCreate: ToolDefinition = {
     if (byRepo && "error" in byRepo) return byRepo.error;
     // A repo-matched profile, then a UI-pinned sandbox repo, win over whatever template the LLM passed —
     // a pinned agent must always get its own sandbox, never the legacy kata one.
-    // only look at the pin when no repo profile matched
-    const pinned = byRepo ? undefined : await pinnedProfileForContext(context);
+    const pinnedTemplate = byRepo?.config.template ?? (await pinnedTemplateForContext(context));
     // The profile this sandbox is for (repo match, else the pin). None → a plain
     // sandbox with no git scope.
-    const profileKey = byRepo?.key ?? pinned?.key;
-    const pinnedTemplate = byRepo?.config.template ?? pinned?.template;
+    const profileKey = await profileKeyForSandbox(byRepo, context);
     const requestedTemplate = pinnedTemplate ?? (await knownTemplate(params["template"]));
     // ROTATE, exactly as the repo-setup path does. Without this, every
     // sandbox-create on a pinned agent clones the BASE template's single
@@ -1034,7 +1030,7 @@ export const sandboxCreate: ToolDefinition = {
       }
       // A sandbox for a profile is reused only by that same profile: its git
       // scope was signed for it. Calls without a profile reuse as before.
-      const otherProfile = profileKey !== undefined && sessionProfile(existing, storeKey) !== profileKey;
+      const otherProfile = profileKey !== undefined && sessionProfile(existing) !== profileKey;
       if (!otherProfile && await probeSession(existing, storeKey)) {
         return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
       }
@@ -1204,10 +1200,9 @@ export const sandboxRun: ToolDefinition = {
     try {
       const byRepo = await repoProfileFor(params, context);
       if (byRepo && "error" in byRepo) return byRepo.error;
-      // same profile choice as sandbox-create: repo match first, else the pin
-      const pinned = byRepo ? undefined : await pinnedProfileForContext(context);
-      const profileKey = byRepo?.key ?? pinned?.key;
-      const pinnedTemplate = byRepo?.config.template ?? pinned?.template;
+      const pinnedTemplate = byRepo?.config.template ?? (await pinnedTemplateForContext(context));
+      // the profile the one-shot sandbox is for, as in sandbox-create
+      const profileKey = await profileKeyForSandbox(byRepo, context);
       // Rotate here too — a one-shot exec still provisions a VM from the
       // template's snapshot, so an un-rotated base name concentrates clones
       // the same way sandbox-create did.
@@ -2102,7 +2097,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           }
           // Reuse only a sandbox made for this profile; another profile's
           // sandbox carries another profile's git scope.
-          if (sessionProfile(existing, storeKey) === profileKey && await probeSession(existing, storeKey)) {
+          if (sessionProfile(existing) === profileKey && await probeSession(existing, storeKey)) {
             return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
           }
           evictSession(existing, storeKey);
@@ -2199,7 +2194,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             : cached.id.includes("agent-workspace") || cached.id.includes("docker-dev");
           // Same template is not enough: the sandbox's git scope was signed for
           // one profile, so another profile (even on this template) gets a new claim.
-          const isSameProfile = sessionProfile(cached, storeKey) === profileKey;
+          const isSameProfile = sessionProfile(cached) === profileKey;
           if (isRepoTemplate && isSameProfile && await probeSession(cached, storeKey)) {
             log.push(`Reusing existing sandbox session ${cached.id}`);
             try {
