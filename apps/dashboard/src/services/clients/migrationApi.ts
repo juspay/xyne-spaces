@@ -3,7 +3,9 @@ import { API_BASE_URL } from '../../config';
 
 // API_BASE_URL is expected to end with "/api"; append it when it doesn't, so a migration call
 // never silently goes to the wrong address.
-const apiBaseUrl = API_BASE_URL.endsWith('/api') ? API_BASE_URL : `${API_BASE_URL.replace(/\/$/, '')}/api`;
+const apiBaseUrl = API_BASE_URL.endsWith('/api')
+  ? API_BASE_URL
+  : `${API_BASE_URL.replace(/\/$/, '')}/api`;
 
 /**
  * The base URL of one migration area, e.g. `migrationApiUrl('jira')` or

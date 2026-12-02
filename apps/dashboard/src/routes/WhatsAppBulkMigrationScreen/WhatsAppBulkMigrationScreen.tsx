@@ -236,9 +236,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
         }
       } catch (error) {
         if (cancelled) return;
-        toast.error(
-          migrationErrorMessage(error, 'Failed to fetch bulk migration status'),
-        );
+        toast.error(migrationErrorMessage(error, 'Failed to fetch bulk migration status'));
       }
     };
 
@@ -373,9 +371,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       toast.success('Bulk preview passed');
     } catch (error) {
       setHasPreviewPassed(false);
-      toast.error(
-        migrationErrorMessage(error, 'Failed to preview WhatsApp bulk migration'),
-      );
+      toast.error(migrationErrorMessage(error, 'Failed to preview WhatsApp bulk migration'));
     } finally {
       setIsPreviewing(false);
     }
@@ -441,9 +437,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
           return;
         }
       }
-      toast.error(
-        migrationErrorMessage(error, 'Failed to start WhatsApp bulk migration'),
-      );
+      toast.error(migrationErrorMessage(error, 'Failed to start WhatsApp bulk migration'));
     } finally {
       setIsStarting(false);
     }
