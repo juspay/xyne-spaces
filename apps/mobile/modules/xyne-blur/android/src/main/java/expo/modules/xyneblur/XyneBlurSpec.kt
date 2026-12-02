@@ -94,7 +94,8 @@ internal object XyneBlurSpec {
       createSaturatedBlur(downscaledRadius(RADIUS_DP * density, DOWNSCALE))
 
     /**
-     * The glass pass, run over the surface's own pixels.
+     * The glass pass, run over the capture's pixels: every length here is in
+     * those, and `center` is where the surface's middle falls in the capture.
      *
      * The surface is a rounded rect, described by its signed distance field.
      * Inside the rim the pane is flat and passes the content straight through.
@@ -103,9 +104,14 @@ internal object XyneBlurSpec {
      * down is refracted through that normal and lands on the content some way
      * inward — further the deeper the glass is at that point — which is what
      * gives the edge its lens. The surface's tint then goes over the top.
+     *
+     * Past the edge the lens carries on as it is at the edge. The surface's
+     * rounded clip hides those pixels, but scaling the glass back up blends
+     * each edge pixel with its neighbours, so they have to match it.
      */
     const val SHADER = """
       uniform shader content;
+      uniform float2 center;
       uniform float2 halfSize;
       uniform float cornerRadius;
       uniform float thickness;
@@ -119,12 +125,13 @@ internal object XyneBlurSpec {
       }
 
       half4 main(float2 coord) {
-        float2 p = coord - halfSize;
-        float d = edgeDistance(p);
+        float2 p = coord - center;
+        float edge = edgeDistance(p);
+        float d = min(edge, 0.0);
         float2 uv = coord;
-        if (d < 0.0 && d > -thickness) {
-          float2 outward = float2(edgeDistance(p + float2(1.0, 0.0)) - d,
-                                  edgeDistance(p + float2(0.0, 1.0)) - d);
+        if (d > -thickness) {
+          float2 outward = float2(edgeDistance(p + float2(1.0, 0.0)) - edge,
+                                  edgeDistance(p + float2(0.0, 1.0)) - edge);
           float tilt = (thickness + d) / thickness;
           float3 normal = normalize(float3(outward * tilt, sqrt(1.0 - tilt * tilt)));
           float3 ray = refract(float3(0.0, 0.0, -1.0), normal, 1.0 / refractiveIndex);

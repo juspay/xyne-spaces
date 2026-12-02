@@ -8,6 +8,7 @@ import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.util.Log
+import android.util.LongSparseArray
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.annotation.RequiresApi
@@ -39,8 +40,8 @@ import kotlin.math.roundToInt
  * background colour under the tint.
  *
  * [Material.GLASS] swaps the frost for liquid glass (see [XyneBlurSpec.Glass]):
- * a sharper capture, refracted through the surface's rounded rim by a shader,
- * with the tint applied in the same pass. It needs API 33 for runtime shaders;
+ * a sharper capture, refracted through the surface's rounded rim by a shader
+ * that runs at the capture's size, with the tint applied in the same pass. It needs API 33 for runtime shaders;
  * below that the surface stays frosted.
  */
 class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -162,9 +163,9 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         // The glass pass lays the tint itself, under its own highlights.
         glass.draw(canvas, capture, width, height, tint)
       } else {
-        canvas.translate(capture.originX, capture.originY)
+        canvas.translate(capture.originX.toFloat(), capture.originY.toFloat())
         canvas.drawRenderNode(capture.node)
-        canvas.translate(-capture.originX, -capture.originY)
+        canvas.translate(-capture.originX.toFloat(), -capture.originY.toFloat())
         if (Color.alpha(tint) != 0) canvas.drawColor(tint)
       }
       // A target that had not drawn yet has nothing to show; look again next frame.
@@ -178,17 +179,23 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   }
 
   /**
-   * The liquid glass layer: the capture, drawn into a node the size of the
-   * surface, with the glass shader as that node's effect.
+   * The liquid glass layer: the capture at its own, downscaled size, with the
+   * glass shader as the node's effect, scaled up over the surface.
+   *
+   * The shader runs on the capture's pixels, not the screen's: at the glass's
+   * 1/4, a sixteenth of them. Its lengths go in as capture pixels to match.
    *
    * The node only holds a pointer to the capture, so content scrolling under
-   * the glass updates it without this view redrawing. The shader's inputs are
-   * pushed — and the effect rebuilt — only when one of them changes: a resize,
-   * a radius step of the menu morph, a theme switch.
+   * the glass updates it without this view redrawing. The shape's inputs are
+   * pushed only when one of them changes: a resize, a radius step of the menu
+   * morph, a theme switch.
    */
   @RequiresApi(Build.VERSION_CODES.TIRAMISU)
   private inner class Glass {
-    private val node = RenderNode("XyneGlassSurface")
+    private val node = RenderNode("XyneGlassSurface").apply {
+      setPivotX(0f)
+      setPivotY(0f)
+    }
     private val shader = RuntimeShader(XyneBlurSpec.Glass.SHADER)
     private val thicknessPx = XyneBlurSpec.Glass.THICKNESS_DP * density
 
@@ -196,32 +203,51 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     private var appliedHeight = -1
     private var appliedRadius = -1f
     private var appliedTint = 0
+    private var appliedDownscale = 0
+
+    /**
+     * An effect keeps the uniforms it was built with, so each position of the
+     * shape within the capture needs its own. The capture snaps to a grid, so
+     * there are only a few of those; each is built once per shape and kept
+     * here, by [positionKey], rather than rebuilt as the surface moves.
+     */
+    private val effects = LongSparseArray<RenderEffect>()
+    private var effect: RenderEffect? = null
 
     fun draw(canvas: Canvas, capture: Capture, width: Int, height: Int, tint: Int) {
-      node.setPosition(0, 0, width, height)
-      val recording = node.beginRecording(width, height)
+      val downscale = capture.downscale
+      node.setPosition(0, 0, capture.smallWidth, capture.smallHeight)
+      node.setScaleX(downscale.toFloat())
+      node.setScaleY(downscale.toFloat())
+      val recording = node.beginRecording(capture.smallWidth, capture.smallHeight)
       try {
-        recording.translate(capture.originX, capture.originY)
+        // The capture draws itself scaled up; undo that to read its pixels 1:1.
+        recording.scale(1f / downscale, 1f / downscale)
         recording.drawRenderNode(capture.node)
       } finally {
         node.endRecording()
       }
-      applyShape(width, height, tint)
+      applyShape(width, height, tint, downscale)
+      applyPosition(capture.originX, capture.originY, width, height, downscale)
+
+      canvas.translate(capture.originX.toFloat(), capture.originY.toFloat())
       canvas.drawRenderNode(node)
+      canvas.translate(-capture.originX.toFloat(), -capture.originY.toFloat())
     }
 
     fun release() {
       node.discardDisplayList()
     }
 
-    private fun applyShape(width: Int, height: Int, tint: Int) {
+    private fun applyShape(width: Int, height: Int, tint: Int, downscale: Int) {
       val shortSide = min(width, height).toFloat()
       val radius = cornerRadius.coerceIn(0f, shortSide / 2f)
       if (
         width == appliedWidth &&
         height == appliedHeight &&
         abs(radius - appliedRadius) < 0.1f &&
-        tint == appliedTint
+        tint == appliedTint &&
+        downscale == appliedDownscale
       ) {
         return
       }
@@ -229,14 +255,16 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       appliedHeight = height
       appliedRadius = radius
       appliedTint = tint
+      appliedDownscale = downscale
 
       // A narrow surface keeps a flat middle: the rim takes at most a fifth of it.
       val thickness = thicknessPx.coerceAtMost(shortSide / 5f).coerceAtLeast(1f)
       val alpha = Color.alpha(tint) / 255f
+      val scale = 1f / downscale
 
-      shader.setFloatUniform("halfSize", width / 2f, height / 2f)
-      shader.setFloatUniform("cornerRadius", radius)
-      shader.setFloatUniform("thickness", thickness)
+      shader.setFloatUniform("halfSize", width / 2f * scale, height / 2f * scale)
+      shader.setFloatUniform("cornerRadius", radius * scale)
+      shader.setFloatUniform("thickness", thickness * scale)
       shader.setFloatUniform("refractiveIndex", XyneBlurSpec.Glass.REFRACTIVE_INDEX)
       shader.setFloatUniform("strength", XyneBlurSpec.Glass.REFRACTION_STRENGTH)
       // Premultiplied, as the shader composites it over the content directly.
@@ -247,8 +275,27 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
         Color.blue(tint) / 255f * alpha,
         alpha,
       )
-      // An effect keeps the uniforms it was built with; new ones need a new effect.
-      node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+      // Every effect built so far has the old shape.
+      effects.clear()
+    }
+
+    /** Points the shader at where the surface sits in the capture: its centre, in capture pixels. */
+    private fun applyPosition(originX: Int, originY: Int, width: Int, height: Int, downscale: Int) {
+      val key = positionKey(originX, originY)
+      var next = effects.get(key)
+      if (next == null) {
+        shader.setFloatUniform(
+          "center",
+          (width / 2f - originX) / downscale,
+          (height / 2f - originY) / downscale,
+        )
+        next = RenderEffect.createRuntimeShaderEffect(shader, "content")
+        effects.put(key, next)
+      }
+      if (next !== effect) {
+        effect = next
+        node.setRenderEffect(next)
+      }
     }
   }
 
@@ -262,16 +309,22 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
    */
   @RequiresApi(Build.VERSION_CODES.S)
   private inner class Capture(
-    private val downscale: Int,
+    val downscale: Int,
     private val effect: RenderEffect,
     marginDp: Float,
   ) {
     val node = RenderNode("XyneBlurSurface")
 
     /** Where the node's top-left corner sits, relative to the surface. */
-    var originX = 0f
+    var originX = 0
       private set
-    var originY = 0f
+    var originY = 0
+      private set
+
+    /** The node's own size: the capture area over [downscale]. */
+    var smallWidth = 0
+      private set
+    var smallHeight = 0
       private set
     var waitingForTarget = false
       private set
@@ -322,8 +375,8 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       val smallWidth = ceilDiv(right - left, downscale)
       val smallHeight = ceilDiv(bottom - top, downscale)
 
-      originX = (left - surfaceLocation[0]).toFloat()
-      originY = (top - surfaceLocation[1]).toFloat()
+      originX = left - surfaceLocation[0]
+      originY = top - surfaceLocation[1]
 
       // What would be recorded, reduced to one number. Equal means nothing moved.
       var key = mix(mix(mix(mix(17L, left), top), smallWidth), smallHeight)
@@ -341,6 +394,8 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       recordedKey = key
       recorded = true
 
+      this.smallWidth = smallWidth
+      this.smallHeight = smallHeight
       node.setPosition(0, 0, smallWidth, smallHeight)
       val canvas = node.beginRecording(smallWidth, smallHeight)
       try {
@@ -412,5 +467,7 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     fun ceilDiv(value: Int, divisor: Int): Int = (value + divisor - 1) / divisor
 
     fun mix(hash: Long, value: Int): Long = hash * 31 + value
+
+    fun positionKey(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
   }
 }
