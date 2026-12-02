@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { readFile, rm } from 'fs/promises';
 import type { Request, Response } from 'express';
+import { api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {
@@ -131,20 +133,13 @@ async function parseMappingsFromRequest(req: MulterRequest): Promise<WhatsAppNam
 }
 
 export class WhatsAppMigrationController {
-  listSources = async (req: Request, res: Response): Promise<void> => {
+  listSources = controller(api.migration.whatsapp.sources, async ({ query, user }) => {
     try {
-      const workspaceId = req.user?.workspaceId;
-      const targetChannelId = String(req.query.targetChannelId || '').trim();
+      const workspaceId = user?.workspaceId;
+      const targetChannelId = String(query.targetChannelId || '').trim();
 
-      if (!workspaceId) {
-        res.status(401).json({ error: 'Authenticated workspace required' });
-        return;
-      }
-
-      if (!targetChannelId) {
-        res.status(400).json({ error: 'targetChannelId is required' });
-        return;
-      }
+      if (!workspaceId) throw new ContractError(401, { error: 'Authenticated workspace required' });
+      if (!targetChannelId) throw new ContractError(400, { error: 'targetChannelId is required' });
 
       logger.info('[WhatsAppMigration] List sources requested', {
         workspaceId,
@@ -162,14 +157,15 @@ export class WhatsAppMigrationController {
         sourceCount: sources.length,
       });
 
-      res.json({ success: true, data: sources });
+      return { success: true as const, data: sources };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('WhatsApp migration sources fetch failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to fetch WhatsApp import sources',
       });
     }
-  };
+  });
 
   preview = async (req: MulterRequest, res: Response): Promise<void> => {
     const archive = req.files?.archive?.[0];
@@ -320,47 +316,35 @@ export class WhatsAppMigrationController {
     }
   };
 
-  status = async (req: Request, res: Response): Promise<void> => {
+  status = controller(api.migration.whatsapp.status, async ({ params }) => {
     try {
-      const { jobId } = req.params as { jobId?: string };
-      if (!jobId) {
-        res.status(400).json({ error: 'jobId is required' });
-        return;
-      }
+      const job = await whatsAppMigrationProgressService.getJob(params.jobId);
+      if (!job) throw new ContractError(404, { error: 'Migration job not found' });
 
-      const job = await whatsAppMigrationProgressService.getJob(jobId);
-      if (!job) {
-        res.status(404).json({ error: 'Migration job not found' });
-        return;
-      }
-
-      res.json({ success: true, data: job });
+      return { success: true as const, data: job };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('WhatsApp migration status fetch failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to fetch WhatsApp migration status',
       });
     }
-  };
+  });
 
-  purgeImport = async (req: Request, res: Response): Promise<void> => {
+  purgeImport = controller(api.migration.whatsapp.purge, async ({ body, user }) => {
     try {
-      const actorUserId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
-      if (!actorUserId || !workspaceId) {
-        res.status(401).json({ error: 'Authenticated user required' });
-        return;
-      }
+      const actorUserId = user?.id;
+      const workspaceId = user?.workspaceId;
+      if (!actorUserId || !workspaceId) throw new ContractError(401, { error: 'Authenticated user required' });
 
-      const { externalSourceId, targetChannelId, dryRun } = req.body as {
+      const { externalSourceId, targetChannelId, dryRun } = body as {
         externalSourceId?: string;
         targetChannelId?: string;
         dryRun?: boolean;
       };
 
       if (!externalSourceId || !targetChannelId) {
-        res.status(400).json({ error: 'externalSourceId and targetChannelId are required' });
-        return;
+        throw new ContractError(400, { error: 'externalSourceId and targetChannelId are required' });
       }
 
       const isDryRun = dryRun !== false && (dryRun as unknown) !== 'false';
@@ -391,12 +375,15 @@ export class WhatsAppMigrationController {
         result: result.result || null,
       });
 
-      res.json({ success: true, data: result });
+      return { success: true as const, data: result };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('WhatsApp migration purge failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to purge WhatsApp import',
       });
     }
-  };
+  });
 }
+
+export const whatsappMigrationController = new WhatsAppMigrationController();

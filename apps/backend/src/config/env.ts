@@ -770,9 +770,9 @@ const envSchema = Joi.object({
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
   UPLOAD_ARCHIVE_SCREENING: Joi.string().valid('shadow', 'enforce').default('shadow'),
   SDK_API_ENABLED: Joi.boolean().default(false),
-  // Migration routes (/api/migration/* and the /migrate/api/migration/* alias):
-  // Slack/Jira/WhatsApp/Confluence migration, cleanup, backfills. Off by default:
-  // the router is not mounted at all unless this is true.
+  // Migration routes (/api/migration/*): Slack/Jira/WhatsApp/Confluence migration,
+  // cleanup, backfills. Off by default: they are not mounted at all unless this is true
+  // (in production, only on the migration server).
   MIGRATION_ROUTES_ENABLED: Joi.boolean().default(false),
   // Continuous CPU + heap profiling pushed to Grafana Pyroscope. Off by default;
   // needs PYROSCOPE_SERVER_ADDRESS (e.g. http://localhost:4040) to do anything.

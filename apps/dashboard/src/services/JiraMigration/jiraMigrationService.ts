@@ -1,18 +1,7 @@
-import { API_BASE_URL, isLocalhost, isSandboxLocal, isTestEnv } from '../../config';
 import { apiInstance } from '../clients/apiClient';
+import { migrationApiUrl } from '../clients/migrationApi';
 
-// API_BASE_URL is expected to end with "/api". If it doesn't, fall back to appending it to avoid silently
-// calling the wrong route.
-const normalizedApiBaseUrl = API_BASE_URL.endsWith('/api')
-  ? API_BASE_URL
-  : `${API_BASE_URL.replace(/\/$/, '')}/api`;
-
-const JIRA_MIGRATION_BASE_URL = normalizedApiBaseUrl.replace(
-  /\/api$/,
-  isLocalhost || isTestEnv || isSandboxLocal
-    ? '/api/migration/jira'
-    : '/migrate/api/migration/jira',
-);
+const JIRA_MIGRATION_BASE_URL = migrationApiUrl('jira');
 
 export interface JiraMigrationFilters {
   reporterAccountIds?: string[];

@@ -92,6 +92,7 @@ import { ysweet } from './ysweet/index.js';
 import { formFieldValues } from './form-field-values/index.js';
 import { officeConversion } from './office-conversion/index.js';
 import { flow } from './flow/index.js';
+import { migration } from './migration/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -193,6 +194,7 @@ export const api = route('', {
   formFieldValues,
   officeConversion,
   flow,
+  migration,
 });
 
 /**
@@ -614,4 +616,5 @@ export const auth = defineAuth(api, {
     deskReportCallback: 'public',
     deskCanvasCallback: 'public',
   },
+  migration: 'session',
 });

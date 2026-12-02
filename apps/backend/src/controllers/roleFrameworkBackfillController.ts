@@ -1,8 +1,7 @@
-import { Request, Response } from 'express';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { ApiResponse } from '@/types/express';
-import { ApproverType } from '@xyne/shared';
+import { api, ApproverType } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { runRoleFrameworkBackfill, getRoleFrameworkBackfillStats } from '@/bypassAcl/roleFrameworkServices';
 
 /**
@@ -781,24 +780,22 @@ export class RoleFrameworkBackfillController {
     return summary;
   }
 
-  static async triggerBackfill(req: Request, res: Response<ApiResponse>) {
+  static triggerBackfill = controller(api.migration.roleFrameworkBackfill.run, async ({ body }) => {
     const runId = `rfb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const TAG = '[RoleFrameworkBackfill]';
 
     try {
-      const mode = RoleFrameworkBackfillController.parseMode(req.body);
+      const mode = RoleFrameworkBackfillController.parseMode(body);
       if (!mode) {
-        const response: ApiResponse = {
+        throw new ContractError(400, {
           success: false,
           error:
             'Invalid or missing `mode`. Must be one of: seedDefaultRoles, userGroupMappingsRoleId, boardMetadata, stageApproversApproverType',
           timestamp: new Date().toISOString(),
-        };
-        res.status(400).json(response);
-        return;
+        });
       }
 
-      const options = RoleFrameworkBackfillController.buildDefaultOptions(req.body);
+      const options = RoleFrameworkBackfillController.buildDefaultOptions(body);
 
       logger.info(`${TAG} backfill start`, {
         runId,
@@ -819,13 +816,11 @@ export class RoleFrameworkBackfillController {
         default:
           // Future modes — not yet implemented.
           logger.warn(`${TAG} unsupported mode (not yet implemented)`, { runId, mode });
-          const response: ApiResponse = {
+          throw new ContractError(400, {
             success: false,
             error: `Backfill mode '${mode}' is not yet implemented`,
             timestamp: new Date().toISOString(),
-          };
-          res.status(400).json(response);
-          return;
+          });
       }
 
       logger.info(`${TAG} backfill end`, {
@@ -834,53 +829,38 @@ export class RoleFrameworkBackfillController {
         summary,
       });
 
-      const response: ApiResponse = {
-        success: true,
+      return {
+        success: true as const,
         message: 'Backfill completed',
-        data: {
-          runId,
-          mode,
-          options,
-          summary,
-        },
+        data: { runId, mode, options, summary },
         timestamp: new Date().toISOString(),
       };
-
-      res.status(200).json(response);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${TAG} backfill failed`, {
         runId,
         error: error,
         stack: error instanceof Error ? error.stack : undefined,
       });
-      const response: ApiResponse = {
+      throw new ContractError(500, {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to run backfill',
         timestamp: new Date().toISOString(),
-      };
-      res.status(500).json(response);
+      });
     }
-  }
+  });
 
-  static async getBackfillStats(_req: Request, res: Response<ApiResponse>) {
+  static getBackfillStats = controller(api.migration.roleFrameworkBackfill.stats, async () => {
     try {
       const stats = await getRoleFrameworkBackfillStats();
-
-      const response: ApiResponse = {
-        success: true,
-        data: { stats },
-        timestamp: new Date().toISOString(),
-      };
-
-      res.status(200).json(response);
+      return { success: true as const, data: { stats: stats as unknown as Record<string, unknown> }, timestamp: new Date().toISOString() };
     } catch (error) {
       logger.error('[RoleFrameworkBackfill] Error getting stats:', error);
-      const response: ApiResponse = {
+      throw new ContractError(500, {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to get stats',
         timestamp: new Date().toISOString(),
-      };
-      res.status(500).json(response);
+      });
     }
-  }
+  });
 }

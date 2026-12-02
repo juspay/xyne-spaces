@@ -1,6 +1,11 @@
 /**
- * Migration Routes Index
- * Routes migration requests to appropriate handlers (slack, jira, zoho, etc.)
+ * Migration routes still on Express, mounted at /api/migration where migration routes are on:
+ * - the Slack migration bot's callbacks (slash commands and interactions), which verify Slack's
+ *   signature over the exact raw body;
+ * - the routes where the backend holds imported content as plain text: fetched from Jira,
+ *   Confluence or Slack with the backend's credentials, or parsed from an uploaded WhatsApp
+ *   archive. They stay as they were.
+ * Every other migration API is a typed route (api.migration, src/api/routes.ts).
  */
 
 import express, { Router } from 'express';
@@ -11,11 +16,7 @@ import selfServeSlackRoutes from './self-serve';
 import jiraRoutes from './jira';
 import confluenceRoutes from './confluence';
 import whatsappRoutes from './whatsapp';
-import adminRoutes from './admin';
 import cleanupRoutes from './cleanUp';
-import userActivationRoutes from '@/routes/userActivation';
-import vespaWorkspaceBackfillRoutes from './vespaWorkspaceBackfill';
-import roleFrameworkBackfillRoutes from './roleFrameworkBackfill';
 
 const router = Router();
 
@@ -30,35 +31,22 @@ function rawBodyCapture(req: any, _res: any, buf: Buffer, _encoding: string) {
 router.use(express.json({ limit: '50mb', verify: rawBodyCapture }));
 router.use(express.urlencoded({ extended: true, limit: '50mb', verify: rawBodyCapture }));
 
-// Route to Slack migration
+// Slack migration bot: POST /slack/command and /slack/interactive
 router.use('/slack', workspaceScopedRoute, slackRoutes);
 
-// Self-serve Slack migration dashboard API (auth-gated, tenant-scoped) — migration pod at /migrate/api/migration/slack-migration/*.
+// Self-serve Slack migration: submit, collect and ingest (auth-gated, tenant-scoped)
 router.use('/slack-migration', authMiddleware.authenticate, workspaceScopedRoute, selfServeSlackRoutes);
 
-// Route to Jira migration
+// Jira migration: preview, resolve-users, execute, bulk-execute
 router.use('/jira', workspaceScopedRoute, jiraRoutes);
 
-// Route to WhatsApp migration
+// WhatsApp migration: preview, execute and the bulk routes
 router.use('/whatsapp', workspaceScopedRoute, whatsappRoutes);
 
-// Route to Confluence migration
+// Confluence migration: preview, execute, status
 router.use('/confluence', workspaceScopedRoute, confluenceRoutes);
 
-// Cleanup routes
+// Clean-up: unknown-group backfill
 router.use('/cleanup', workspaceScopedRoute, cleanupRoutes);
-
-
-// User activation routes (accessible at /migrate/api/migration/user-activation)
-router.use('/user-activation', userActivationRoutes);
-
-// Vespa workspace/orgId backfill (accessible at /migrate/api/migration/vespa-workspace-backfill)
-router.use('/vespa-workspace-backfill', workspaceScopedRoute, vespaWorkspaceBackfillRoutes);
-
-// Role-framework backfill (accessible at /migrate/api/migration/role-framework-backfill)
-router.use('/role-framework-backfill', workspaceScopedRoute, roleFrameworkBackfillRoutes);
-
-// Admin migration utilities
-router.use('/admin', workspaceScopedRoute, adminRoutes);
 
 export default router;

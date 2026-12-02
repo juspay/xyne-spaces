@@ -7,11 +7,15 @@ import { join } from 'path';
 import type { Request } from 'express';
 import { authMiddleware } from '@/middleware/auth';
 import { authorize } from '@/middleware/authorize';
-import { WhatsAppMigrationController } from '@/controllers/whatsappMigrationController';
+import { whatsappMigrationController as controller } from '@/controllers/whatsappMigrationController';
 import whatsappBulkRoutes from '@/migration/whatsappBulk';
 
+/**
+ * The WhatsApp migration routes still on Express: the ones that take a chat archive and parse it
+ * (the backend reads that content as plain text, so they stay here as they were), and the bulk
+ * routes. Sources, status and purge are typed (api.migration.whatsapp, src/api/routes.ts).
+ */
 const router = Router();
-const controller = new WhatsAppMigrationController();
 const whatsappMigrationAdminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
 
 const uploadDir = join(tmpdir(), 'xyne-whatsapp-imports');
@@ -77,9 +81,6 @@ router.post(
   ]),
   controller.execute,
 );
-router.get('/sources', authMiddleware.authenticate, whatsappMigrationAdminAuth, controller.listSources);
-router.get('/status/:jobId', authMiddleware.authenticate, whatsappMigrationAdminAuth, controller.status);
-router.post('/purge', authMiddleware.authenticate, whatsappMigrationAdminAuth, controller.purgeImport);
 router.use('/bulk', whatsappBulkRoutes);
 
 export default router;

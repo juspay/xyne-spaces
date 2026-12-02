@@ -1,10 +1,7 @@
-import { API_BASE_URL, isSandBox } from '../../config';
 import { apiInstance } from '../clients/apiClient';
+import { migrationApiUrl } from '../clients/migrationApi';
 
-const CONFLUENCE_MIGRATION_BASE_URL = API_BASE_URL.replace(
-  /\/api$/,
-  isSandBox ? '/api/migration/confluence' : '/migrate/api/migration/confluence',
-);
+const CONFLUENCE_MIGRATION_BASE_URL = migrationApiUrl('confluence');
 
 export type ConfluenceSectionMapping =
   | { type: 'channel'; channelId?: string; channelName?: string }

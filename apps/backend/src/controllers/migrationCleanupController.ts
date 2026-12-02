@@ -1,4 +1,5 @@
-import { Request, Response } from 'express';
+import { api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import {
   deleteOrphanConversations,
@@ -18,9 +19,9 @@ export class MigrationCleanupController {
    * Body: { channelId?: string } — omit to delete across ALL channels (use with caution).
    * Deletes in batches of 50 with a 10s gap between batches.
    */
-  cleanupOrphanConversations = async (req: Request, res: Response): Promise<void> => {
+  static cleanupOrphanConversations = controller(api.migration.cleanup.orphanConversations, async ({ body }) => {
     try {
-      const { channelId } = req.body as { channelId?: string };
+      const { channelId } = body as { channelId?: string };
 
       // Skip orphans that carry a ticket: Ticket.conversation is a required app-level relation,
       // so deleting them would throw P2014 and stall the batch loop on the same rows.
@@ -28,24 +29,21 @@ export class MigrationCleanupController {
         ? { initialMessageId: 'temp', channelId, tickets: { none: {} } }
         : { initialMessageId: 'temp', tickets: { none: {} } };
 
-      // Respond immediately — batched deletion runs in background
-      res.json({
-        success: true,
-        message: `Deletion started in batches of ${BATCH_SIZE} with ${BATCH_GAP_MS / 1000}s gap (~${BATCH_SIZE}/sec). Check server logs for progress.`,
-        channelId: channelId ?? 'ALL',
-      });
-
-      // Run batched deletion in background
-      (async () => {
-        await deleteOrphanConversations(where, channelId);
-      })().catch(error => {
+      // Batched deletion runs in the background; the answer goes out at once.
+      deleteOrphanConversations(where, channelId).catch(error => {
         logger.error('[MigrationCleanupController] Batch deletion failed', { error });
       });
+
+      return {
+        success: true as const,
+        message: `Deletion started in batches of ${BATCH_SIZE} with ${BATCH_GAP_MS / 1000}s gap (~${BATCH_SIZE}/sec). Check server logs for progress.`,
+        channelId: channelId ?? 'ALL',
+      };
     } catch (error) {
       logger.error('[MigrationCleanupController] cleanupOrphanConversations failed', { error });
-      res.status(500).json({ error: 'Failed to cleanup orphan conversations' });
+      throw new ContractError(500, { error: 'Failed to cleanup orphan conversations' });
     }
-  };
+  });
 
   /**
    * POST /api/migration/cleanup/deactivated-user-group-memberships
@@ -65,9 +63,9 @@ export class MigrationCleanupController {
    * user_workload_mappings is intentionally NOT touched — it is upsert-written
    * and self-heals from live ticket counts.
    */
-  cleanupDeactivatedUserGroupMemberships = async (req: Request, res: Response): Promise<void> => {
+  static cleanupDeactivatedUserGroupMemberships = controller(api.migration.cleanup.deactivatedUserGroupMemberships, async ({ body }) => {
     try {
-      const { dryRun = true, workspaceId } = req.body as { dryRun?: boolean; workspaceId?: string };
+      const { dryRun = true, workspaceId } = body as { dryRun?: boolean; workspaceId?: string };
 
       // All INACTIVE users (optionally scoped to a workspace). We carry workspaceId
       // so we can roll the per-table counts up by workspace in code.
@@ -128,34 +126,31 @@ export class MigrationCleanupController {
           workspaceId: workspaceId ?? 'ALL',
           totals,
         });
-        res.json({ success: true, dryRun: true, workspaceId: workspaceId ?? 'ALL', totals, perWorkspace });
-        return;
+        return { success: true as const, dryRun: true as const, workspaceId: workspaceId ?? 'ALL', totals, perWorkspace };
       }
 
       // Execute: respond immediately, then delete in the background. Deletes run
       // in batches of users to keep IN clauses bounded. Progress and the final
       // totals are written to the logs.
-      res.json({
-        success: true,
-        dryRun: false,
-        started: true,
-        message: 'Cleanup started in the background. Check server logs for progress.',
-        workspaceId: workspaceId ?? 'ALL',
-        deactivatedUsers: inactiveUserIds.length,
-        totals,
-      });
-
-      (async () => {
-        await deleteStaleUserRows(inactiveUserIds, workspaceId);
-      })().catch(error => {
+      deleteStaleUserRows(inactiveUserIds, workspaceId).catch(error => {
         logger.error('[MigrationCleanupController] Deactivated-user cleanup failed', {
           workspaceId: workspaceId ?? 'ALL',
           error,
         });
       });
+
+      return {
+        success: true as const,
+        dryRun: false as const,
+        started: true as const,
+        message: 'Cleanup started in the background. Check server logs for progress.',
+        workspaceId: workspaceId ?? 'ALL',
+        deactivatedUsers: inactiveUserIds.length,
+        totals,
+      };
     } catch (error) {
       logger.error('[MigrationCleanupController] cleanupDeactivatedUserGroupMemberships failed', { error });
-      res.status(500).json({ error: 'Failed to cleanup deactivated user group memberships' });
+      throw new ContractError(500, { error: 'Failed to cleanup deactivated user group memberships' });
     }
-  };
+  });
 }

@@ -1,8 +1,7 @@
 import { apiInstance } from '../services/clients/apiClient';
-import { API_BASE_URL } from '../config';
+import { migrationApiUrl } from '../services/clients/migrationApi';
 
-// Served by the migration pod at /migrate/api/migration/slack-migration/*.
-const BASE = API_BASE_URL.replace(/\/api\/?$/, '/migrate/api/migration/slack-migration');
+const BASE = migrationApiUrl('slack-migration');
 
 export type MigrationType = 'DM' | 'CHANNEL';
 export type MigrationStatus =

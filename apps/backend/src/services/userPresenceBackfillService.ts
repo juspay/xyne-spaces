@@ -1,5 +1,6 @@
 import { db } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
+import { runWithDekPassthrough } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 
 export interface PresenceBackfillConfig {
@@ -29,6 +30,10 @@ const sleep = (ms: number): Promise<void> =>
  *
  * This is a one-time migration helper. After it runs, the mutator dual-write
  * keeps both tables in sync going forward.
+ *
+ * statusContent is encrypted in both tables under the workspace's key (the mutator writes the
+ * same value to both). The copy runs with DEK passthrough, so it is read and written as the
+ * stored ciphertext: the backend never decrypts it.
  * NOTE: Run `prisma generate` before deploying so the User model includes
  * the new columns (statusEmoji, statusContent, statusExpiryAt, lastActiveAt).
  */
@@ -36,7 +41,7 @@ export class UserPresenceBackfillService {
   async backfillPresenceToUsers(
     config: Partial<PresenceBackfillConfig> = {},
   ): Promise<PresenceBackfillResult> {
-    return await withWorkspaceScope(async () => {
+    return await runWithDekPassthrough(() => withWorkspaceScope(async () => {
       const { batchSize, sleepMs } = { ...DEFAULT_CONFIG, ...config };
       const startTime = new Date();
 
@@ -84,6 +89,7 @@ export class UserPresenceBackfillService {
                 notificationsPausedUntil: presence.notificationsPausedUntil,
                 assignmentUnavailableUntil: presence.assignmentUnavailableUntil,
               },
+              select: { id: true },
             });
             updated++;
           } catch (err) {
@@ -114,7 +120,7 @@ export class UserPresenceBackfillService {
         startTime: startTime.toISOString(),
         endTime: endTime.toISOString(),
       };
-    });
+    }));
   }
 }
 

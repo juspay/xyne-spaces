@@ -1,9 +1,11 @@
 import { applyReconstructedStateTx } from '@/bypassAcl/transactions/stageReconstructionService';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { ActivityType, ExternalEntityType, MessageType, TicketStatusV2 } from '@xyne/shared';
+import { ActivityType, ExternalEntityType, MessageType, TicketStatusV2, derive } from '@xyne/shared';
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
 import { withWorkspaceScope } from '@/database/tenant/context';
+import { runWithDekPassthrough } from '@/services/encryption';
+import { deriveRowFacts } from '@/zero/unreadableTransaction';
 import { logger } from '@/utils/logger';
 
 export type PrismaTransaction = Omit<
@@ -74,12 +76,12 @@ interface ActivitySnapshot {
   value: Prisma.JsonValue;
 }
 
+/** A stage-move activity message: the stage it moved the ticket to, never its text. */
 interface MessageSnapshot {
   messageId: string;
   conversationId: string;
   createdAt: Date;
-  content: string;
-  metadata: Prisma.JsonValue;
+  stageMoveTo: string | null;
 }
 
 interface ActiveStageEtaSnapshot {
@@ -234,7 +236,6 @@ export class StageReconstructionService {
     actorUserId: string,
   ): Promise<Pick<StageReconstructionResult, 'needsReconstruction' | 'alreadyCorrect' | 'cannotDetermine' | 'failedApplications' | 'changes'>> {
     const ticketIds = tickets.map((ticket) => ticket.id);
-    const conversationIds = tickets.map((ticket) => ticket.conversationId);
     const boardIds = [...new Set(tickets.map((ticket) => ticket.boardId))];
 
     const [activities, messages, stages, activeStageEtas] = await Promise.all([
@@ -253,21 +254,7 @@ export class StageReconstructionService {
         },
         orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
       }),
-      withWorkspaceScope(() => this.db.message.findMany({
-        where: {
-          conversationId: { in: conversationIds },
-          msgType: MessageType.SYSTEM,
-          createdAt: { gt: cutoff },
-        },
-        select: {
-          messageId: true,
-          conversationId: true,
-          createdAt: true,
-          content: true,
-          metadata: true,
-        },
-        orderBy: [{ createdAt: 'asc' }, { messageId: 'asc' }],
-      })),
+      this.loadStageMoveMessages(tickets, cutoff),
       this.db.stage.findMany({
         where: { boardId: { in: boardIds } },
         select: {
@@ -538,19 +525,63 @@ export class StageReconstructionService {
     return [];
   }
 
-  private messageToEvent(ticketId: string, message: MessageSnapshot): ReconstructionEvent[] {
-    const metadata = this.asRecord(message.metadata);
-    if (!metadata || metadata['isTicketActivity'] !== true || metadata['activityType'] !== 'STATUS') {
-      return [];
-    }
+  /**
+   * The stage-move activity messages of the tickets' conversations since the cutoff, each with
+   * the stage it moved to. messages.content is encrypted, so it is read as stored (DEK
+   * passthrough) and only the stage name comes back: the ticketStageMoveTo fact, which the
+   * encryption service decrypts for and the transformer extracts. The backend never reads the text.
+   */
+  private async loadStageMoveMessages(tickets: TicketSnapshot[], cutoff: Date): Promise<MessageSnapshot[]> {
+    // Awaited inside the passthrough scope: a Prisma query runs when first awaited.
+    const rows = await runWithDekPassthrough(async () =>
+      await withWorkspaceScope(() => this.db.message.findMany({
+        where: {
+          conversationId: { in: tickets.map((ticket) => ticket.conversationId) },
+          msgType: MessageType.SYSTEM,
+          createdAt: { gt: cutoff },
+        },
+        select: {
+          messageId: true,
+          conversationId: true,
+          createdAt: true,
+          content: true,
+          metadata: true,
+        },
+        orderBy: [{ createdAt: 'asc' }, { messageId: 'asc' }],
+      })),
+    );
 
-    const match = message.content.match(/moved ticket from "(.+)" to "(.+)"/);
-    if (!match?.[2]) return [];
+    const stageMoves = rows.filter((row) => {
+      const metadata = this.asRecord(row.metadata);
+      return metadata?.['isTicketActivity'] === true && metadata['activityType'] === 'STATUS';
+    });
+
+    // One facts call per workspace: the facts are derived under the workspace's key.
+    const workspaceByConversation = new Map(tickets.map((ticket) => [ticket.conversationId, ticket.workspaceId]));
+    const byWorkspace = this.groupBy(stageMoves, (row) => workspaceByConversation.get(row.conversationId));
+    const messages: MessageSnapshot[] = [];
+    for (const [workspaceId, workspaceRows] of byWorkspace) {
+      if (!workspaceId) continue;
+      const facts = await deriveRowFacts('messages', workspaceRows, { content: { ticketStageMoveTo: derive.ticketStageMoveTo } }, workspaceId);
+      workspaceRows.forEach((row, index) => {
+        messages.push({
+          messageId: row.messageId,
+          conversationId: row.conversationId,
+          createdAt: row.createdAt,
+          stageMoveTo: facts[index]?.content?.ticketStageMoveTo ?? null,
+        });
+      });
+    }
+    return messages;
+  }
+
+  private messageToEvent(ticketId: string, message: MessageSnapshot): ReconstructionEvent[] {
+    if (!message.stageMoveTo) return [];
 
     return [{
       id: `${ticketId}:${message.messageId}`,
       kind: 'stage',
-      stageName: match[2],
+      stageName: message.stageMoveTo,
       timestamp: message.createdAt,
       source: 'message',
     }];

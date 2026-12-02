@@ -1,5 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
+import { api, UnreadableString } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { confluenceMigrationPreviewService } from '@/services/confluenceMigrationPreviewService';
@@ -11,6 +13,7 @@ import {
 } from '@/services/confluence/confluenceImportService';
 import { confluenceMigrationProgressService } from '@/services/confluenceMigrationProgressService';
 import { runWithContext } from '@/database/tenant/context';
+import { runWithDekPassthrough } from '@/services/encryption';
 
 const db = DatabaseClient.getInstance();
 export class ConfluenceMigrationController {
@@ -125,9 +128,12 @@ export class ConfluenceMigrationController {
     }
   };
 
-  history = async (_req: Request, res: Response): Promise<void> => {
+  history = controller(api.migration.confluence.history, async () => {
     try {
-      const canvases = await db.canvas.findMany({
+      // Canvas titles are encrypted: read as stored (DEK passthrough) and handed back unread; the
+      // response step encrypts them for the caller. The backend never decrypts them. Awaited
+      // inside the passthrough scope: a Prisma query runs when first awaited.
+      const canvases = await runWithDekPassthrough(async () => await db.canvas.findMany({
         where: {
           metadata: {
             path: ['externalSourceType'],
@@ -145,16 +151,16 @@ export class ConfluenceMigrationController {
         },
         orderBy: { updatedAt: 'desc' },
         take: 500,
-      });
+      }));
 
-      res.json({
-        success: true,
+      return {
+        success: true as const,
         data: canvases.map(canvas => {
           const metadata = this.asRecord(canvas.metadata);
           const confluence = this.asRecord(metadata.confluence);
           return {
             canvasId: canvas.id,
-            title: canvas.title,
+            title: UnreadableString.make(canvas.title),
             projectId: canvas.projectId,
             channelId: canvas.channelId,
             folderId: canvas.folderId,
@@ -165,14 +171,14 @@ export class ConfluenceMigrationController {
             updatedAt: canvas.updatedAt.toISOString(),
           };
         }),
-      });
+      };
     } catch (error) {
       logger.error('Confluence migration history fetch failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to fetch Confluence migration history',
       });
     }
-  };
+  });
 
   private async runMigrationJob(jobId: string, input: ConfluenceImportConfig): Promise<void> {
     // Fire-and-forget background job detached from the HTTP request (no req.user), so open an
@@ -312,3 +318,6 @@ export class ConfluenceMigrationController {
       : {};
   }
 }
+
+/** The one instance the routes file places (its controllers use the class's private helpers). */
+export const confluenceMigrationController = new ConfluenceMigrationController();

@@ -21,6 +21,7 @@ import {
   type WhatsAppPurgeImportResponse,
   type WhatsAppMigrationPreviewResponse,
 } from '../../services/WhatsAppMigration/whatsAppMigrationService';
+import { migrationErrorMessage } from '../../services/clients/migrationApi';
 
 type MappingEntry = {
   whatsappName: string;
@@ -173,7 +174,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
         }, 2000);
       } catch (error) {
         if (cancelled) return;
-        toast.error(error instanceof Error ? error.message : 'Failed to fetch migration status');
+        toast.error(migrationErrorMessage(error, 'Failed to fetch migration status'));
         setActiveJobId(null);
       }
     };
@@ -202,7 +203,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       })
       .catch(error => {
         if (cancelled) return;
-        toast.error(error instanceof Error ? error.message : 'Failed to load imported sources');
+        toast.error(migrationErrorMessage(error, 'Failed to load imported sources'));
       })
       .finally(() => {
         if (!cancelled) setIsSourcesLoading(false);
@@ -250,7 +251,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       setPreview(result);
       toast.success('Preview ready');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Preview failed');
+      toast.error(migrationErrorMessage(error, 'Preview failed'));
     } finally {
       setIsPreviewLoading(false);
     }
@@ -266,7 +267,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       setJobProgress(null);
       toast.success('WhatsApp migration started');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to start migration');
+      toast.error(migrationErrorMessage(error, 'Failed to start migration'));
     } finally {
       setIsExecuteLoading(false);
     }
@@ -279,7 +280,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       const result = await whatsAppMigrationService.listSources(selectedChannelId);
       setImportSources(result);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to refresh imported sources');
+      toast.error(migrationErrorMessage(error, 'Failed to refresh imported sources'));
     } finally {
       setIsSourcesLoading(false);
     }
@@ -301,7 +302,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       setPurgePreview(result);
       toast.success('Delete preview ready');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to preview delete');
+      toast.error(migrationErrorMessage(error, 'Failed to preview delete'));
     } finally {
       setIsPurgeLoading(false);
     }
@@ -330,7 +331,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
       await refreshSources();
       toast.success('Imported WhatsApp messages deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete imported messages');
+      toast.error(migrationErrorMessage(error, 'Failed to delete imported messages'));
     } finally {
       setIsPurgeLoading(false);
     }

@@ -69,7 +69,7 @@ export { createProject } from '@/api/projects/projects.controller';
 export { createScheduledMessage, deleteScheduledMessage, listScheduledMessages, updateScheduledMessage } from '@/api/scheduled-messages/scheduled-messages.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
 export { notionApproveImport, notionImportJob, notionMyImports, notionOAuthCallback, notionTokenImport } from '@/api/notion-migration/notion-migration.controller';
-export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
+export { bulkUpdateUserStatus, migrationBulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
 export { currentProvider, list, oauthGoogleCallback, oauthInit, oauthMicrosoftCallback } from '@/api/user-contacts/user-contacts.controller';
@@ -122,6 +122,16 @@ export { listChannelSources, refetchChannelSources } from '@/integrations/routes
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
 export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
+export { reconstructStages } from '@/api/migration/reconstruct-stages.controller';
+export { deleteMigrationJob, deleteMyMigration, exportMigrationJobs, ingestionStatus, listMigrationJobs, migrationAnnouncement, myMigrations, pauseMigrationQueue, prioritizeMigrationJob, resumeMigrationQueue, stopIngestion, stopMigrationJob } from '@/api/migration/slack-migration.controller';
+export { backfillPresenceStatus } from '@/api/migration/users-data-migration.controller';
+export { confluenceMigrationController } from '@/controllers/confluenceMigrationController';
+export { jiraMigrationController } from '@/controllers/jiraMigrationController';
+export { MigrationCleanupController } from '@/controllers/migrationCleanupController';
+export { RoleFrameworkBackfillController } from '@/controllers/roleFrameworkBackfillController';
+export { whatsappMigrationController } from '@/controllers/whatsappMigrationController';
+export { WorkspaceIdBackfillController } from '@/controllers/workspaceIdBackfillController';
+export { triggerVespaWorkspaceBackfill, vespaWorkspaceBackfillStatus } from '@/migration/vespaWorkspaceBackfill';
 export const dashboards = new DashboardController();
 
 export const deskTags = new DeskTagsConfigController();
