@@ -156,16 +156,3 @@ export function privilegedOrResource(resourceName: string, requiredAccess: Acces
     });
   };
 }
-
-/**
- * A member of the caller's workspace, not a guest: 401 without a user or workspace, 403 for a
- * guest. Guests see tickets by explicit grant, so analytics over the workspace is not offered.
- */
-export function workspaceMemberNotGuest(): AccessCheck<void> {
-  return async ({ user }) => {
-    if (!user?.id || !user.workspaceId) throw new ContractError(401, { error: 'Unauthorized', code: 'UNAUTHORIZED' });
-    if (user.role === WorkspaceRole.GUEST) {
-      throw new ContractError(403, { error: 'Analytics is not available to guests', code: 'FORBIDDEN' });
-    }
-  };
-}

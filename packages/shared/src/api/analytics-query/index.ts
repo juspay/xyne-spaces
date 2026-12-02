@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { FormEntityType } from '../../zero/types.js';
 
 // ── Analytics query (/analytics-query): the query builder's field list, validate and run ──
-// Logged-in users with ANALYTICS admin access, guests refused. Rows are still filtered by the
-// table's ACL. Numbers and plain columns only: nothing in the body is encrypted.
+// Logged-in users in a workspace with ANALYTICS admin access (admins and owners). Rows are still
+// filtered by the table's ACL. Numbers and plain columns only: nothing in the body is encrypted.
 
 /**
  * The only tables the query may read. Adding one here exposes every queryable column of that
