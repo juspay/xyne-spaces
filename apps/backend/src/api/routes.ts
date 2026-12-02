@@ -244,6 +244,7 @@ import {
   listChannelCommands,
   listChannels,
   listClawDesks,
+  listChannelSources,
   listConfigs,
   listDeskApps,
   listDeskLabelRules,
@@ -325,6 +326,7 @@ import {
   reconnectInstagramDesk,
   recordingEmailContext,
   RecordingSummaryPointerBackfillController,
+  refetchChannelSources,
   regenerateAppJwt,
   registerMobilePushToken,
   rejectInvitation,
@@ -1363,5 +1365,9 @@ export const routes = implement(api, {
   },
   meet: {
     callback: meetCallback,
+  },
+  externalSourceSync: {
+    sources: listChannelSources,
+    refetch: refetchChannelSources,
   },
 });

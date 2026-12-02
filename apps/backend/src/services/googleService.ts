@@ -21,6 +21,7 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
+import { gmailGatewayAdapter } from './gmailGateway';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1195,11 +1196,12 @@ export class GoogleService {
   // ─── Private helpers ─────────────────────────────────────────────────────
 
   private static createOAuth2Client(credentials: GoogleCredentials): OAuth2Client {
-    const client = new google.auth.OAuth2(
-      appConfig.email.clientId,
-      appConfig.email.clientSecret,
-      appConfig.email.redirectUri,
-    ) as unknown as OAuth2Client;
+    const client = new google.auth.OAuth2({
+      clientId: appConfig.email.clientId,
+      clientSecret: appConfig.email.clientSecret,
+      redirectUri: appConfig.email.redirectUri,
+      transporterOptions: { adapter: gmailGatewayAdapter },
+    }) as unknown as OAuth2Client;
 
     client.setCredentials({
       access_token: credentials.accessToken,

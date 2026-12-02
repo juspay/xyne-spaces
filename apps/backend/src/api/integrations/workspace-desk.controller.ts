@@ -22,6 +22,8 @@ import { decrypt } from '@/services/encryptionService';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { logger } from '@/utils/logger';
 import { stopGmailWatchBeforeDeactivation } from '@/services/gmailWatchStopService';
+import { gmailGatewayAdapter } from '@/services/gmailGateway';
+import { createOAuth2Client } from '@/integrations/routes/google-auth';
 import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[WorkspaceDesk]';
@@ -104,13 +106,7 @@ export const disconnectWorkspaceDesk = controller(api.integrations.workspaceDesk
           };
           const tokenToRevoke = creds.refreshToken || creds.accessToken;
           if (tokenToRevoke) {
-            const revokeRes = await fetch(
-              `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tokenToRevoke)}`,
-              { method: 'POST' },
-            );
-            if (!revokeRes.ok) {
-              logger.warn(`${TAG} Google revoke returned ${revokeRes.status}`, { sourceId: source.id });
-            }
+            await createOAuth2Client(undefined, gmailGatewayAdapter).revokeToken(tokenToRevoke);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint.

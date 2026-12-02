@@ -75,6 +75,7 @@ import { conversations } from './conversations/index.js';
 import { query } from './query/index.js';
 import { memory } from './memory/index.js';
 import { canvas } from './canvas/index.js';
+import { externalSourceSync } from './external-source-sync/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -159,6 +160,7 @@ export const api = route('', {
   memory,
   canvas,
   meet,
+  externalSourceSync,
 });
 
 /**
@@ -443,4 +445,5 @@ export const auth = defineAuth(api, {
   memory: { claw: 'user-or-app' },
   canvas: { claw: 'user-or-app' },
   meet: 'sam-service',
+  externalSourceSync: 'session',
 });

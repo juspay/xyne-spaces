@@ -113,6 +113,7 @@ export { mettleEmployeeDetailsController } from '@/controllers/mettleEmployeeDet
 export { RecordingSummaryPointerBackfillController } from '@/controllers/recordingSummaryPointerBackfillController';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
+export { listChannelSources, refetchChannelSources } from '@/integrations/routes/external-source-sync';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
 export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
