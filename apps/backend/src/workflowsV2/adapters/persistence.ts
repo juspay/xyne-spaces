@@ -250,6 +250,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
           createdAt: true,
           updatedAt: true,
         },
+        // The analysis takes the first parked step as where a run stands, so the trail must be in run order.
+        orderBy: { createdAt: 'asc' },
       });
       const trails = new Map<string, ConversationFact['steps'][number][]>();
       for (const step of steps) {
