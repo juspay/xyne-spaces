@@ -50,6 +50,14 @@ interface WatchResult {
   expiration: string;
 }
 
+interface MailboxSyncStart {
+  historyId: string;
+  /** Null in poll mode, which sets up no watch. */
+  expiration: string | null;
+  /** Null in poll mode, which uses no Pub/Sub subscription. */
+  subscriptionName: string | null;
+}
+
 export interface GmailMessageRef {
   id: string;
   threadId: string;
@@ -68,8 +76,8 @@ interface SetupExternalSourceResult {
   sourceName: string;
   webhookUrl: string;
   historyId: string;
-  expiration: string;
-  subscriptionName: string;
+  expiration: string | null;
+  subscriptionName: string | null;
 }
 
 interface ReplyParams {
@@ -259,12 +267,20 @@ export class GoogleService {
   /** Current mailbox historyId — used to seed the cursor when history is unavailable. */
   async getCurrentHistoryId(): Promise<string | null> {
     try {
-      const response = await this.gmail.users.getProfile({ userId: 'me' });
-      return response.data.historyId ?? null;
+      return await this.fetchCurrentHistoryId();
     } catch (error) {
       logger.warn(`${TAG} Failed to fetch current historyId`, error);
       return null;
     }
+  }
+
+  async fetchCurrentHistoryId(): Promise<string> {
+    const response = await withGmailRetry('users.getProfile', () =>
+      this.gmail.users.getProfile({ userId: 'me' }),
+    );
+    const { historyId } = response.data;
+    if (!historyId) throw new Error('Gmail returned no historyId');
+    return historyId;
   }
 
   async listMessagesByDateRange(params: {
@@ -538,8 +554,8 @@ export class GoogleService {
   }): Promise<{
     sourceName: string;
     webhookUrl: string;
-    subscriptionName: string;
-    watchResult: WatchResult;
+    subscriptionName: string | null;
+    watchResult: Pick<MailboxSyncStart, 'historyId' | 'expiration'>;
     encryptedCredentials: string;
   }> {
     const { emailAddress, accessToken, refreshToken } = params;
@@ -547,9 +563,8 @@ export class GoogleService {
     const credentials: GoogleCredentials = { accessToken, refreshToken, email: emailAddress };
     const encryptedCredentials = encrypt(JSON.stringify(credentials));
 
-    const watchResult = await new GoogleService(credentials).setupGmailWatch();
+    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(credentials);
     const webhookUrl = GoogleService.generateWebhookUrl();
-    const subscriptionName = await GoogleService.setupPubSubSubscription();
 
     return { sourceName, webhookUrl, subscriptionName, watchResult, encryptedCredentials };
   }
@@ -562,10 +577,9 @@ export class GoogleService {
     const credentials: GoogleCredentials = { accessToken, refreshToken, email: emailAddress };
     const encryptedCredentials = encrypt(JSON.stringify(credentials));
 
-    const watchResult = await new GoogleService(credentials).setupGmailWatch();
+    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(credentials);
 
     const webhookUrl = GoogleService.generateWebhookUrl();
-    const subscriptionName = await GoogleService.setupPubSubSubscription();
 
     const repo = new ExternalSourceRepository();
     const legacySourceName = `${SOURCE_NAME_PREFIX}${emailAddress.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -621,6 +635,16 @@ export class GoogleService {
       expiration: watchResult.expiration,
       subscriptionName,
     };
+  }
+
+  /** What a newly connected mailbox needs in the configured delivery mode, plus its starting historyId. */
+  private static async startMailboxSync(credentials: GoogleCredentials): Promise<MailboxSyncStart> {
+    const service = new GoogleService(credentials);
+    if (appConfig.google.pubsubDeliveryMode === 'poll') {
+      return { historyId: await service.fetchCurrentHistoryId(), expiration: null, subscriptionName: null };
+    }
+    const watchResult = await service.setupGmailWatch();
+    return { ...watchResult, subscriptionName: await GoogleService.setupPubSubSubscription() };
   }
 
   /**
@@ -959,6 +983,8 @@ export class GoogleService {
   }
 
   static validatePushInfrastructure(): void {
+    if (appConfig.google.pubsubDeliveryMode === 'poll') return;
+
     if (!appConfig.google.cloudProjectId) {
       throw new Error('Google channel email mailbox requires GOOGLE_CLOUD_PROJECT_ID to be configured');
     }
