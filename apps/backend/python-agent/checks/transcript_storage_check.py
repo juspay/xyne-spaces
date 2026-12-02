@@ -1,18 +1,15 @@
 """Checks for the agent's transcript storage: per-line formatting, sealed flushes, rejoin and
 the transcript-ready payload.
 
-Run with `pytest checks/transcript_storage_check.py`. The sealing checks need the private
-`xyne_object_crypto` wheel and are skipped without it (an open-source checkout); the rest use a
-stand-in sealer. The formatting fixture is also checked against the backend's own formatter
+Run with `pytest checks/transcript_storage_check.py`. Sealing uses stand-ins: the private
+`xyne_object_crypto` package's own tests (and its vectors from the encryption service) live in
+the private repo; here only the agent's wiring to it is checked. The formatting fixture is also checked against the backend's own formatter
 (apps/backend/src/services/transcriptFormat.test.ts), so the two cannot drift apart.
 """
 import asyncio
 import base64
-import hashlib
 import json
-import os
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -55,10 +52,10 @@ class FakeSealer:
         self.wrapped_key = wrapped_key
 
     def seal(self, text: str) -> bytes:
-        return b"XYD1" + text.encode("utf-8")[::-1]
+        return b"FAKE" + text.encode("utf-8")[::-1]
 
     def open(self, sealed: bytes) -> str:
-        if not sealed.startswith(b"XYD1"):
+        if not sealed.startswith(b"FAKE"):
             raise transcript_crypto.TranscriptCryptoError("not sealed")
         return sealed[4:][::-1].decode("utf-8")
 
@@ -132,7 +129,7 @@ def test_every_flush_is_sealed():
             await asyncio.sleep(0)  # let incremental flushes run
             obj = bucket.objects.get("transcriptions/room-1.txt")
             if obj is not None:
-                assert obj.data.startswith(b"XYD1") and b"Asha" not in obj.data
+                assert obj.data.startswith(b"FAKE") and b"Asha" not in obj.data
                 assert obj.metadata["enc-v"] == "3" and obj.metadata["enc-wdek"] == WRAPPED
         await asyncio.gather(*storage._flush_tasks)
         assert bucket.writes >= 1, "flushed while the call runs, not only at the end"
@@ -177,7 +174,7 @@ def test_rejoin_seals_a_prior_plaintext_transcript():
 )
 def test_an_unreadable_prior_transcript_is_never_overwritten(metadata, sealer):
     bucket = MemoryBucket()
-    prior = StoredObject(data=b"XYD1secret", metadata=metadata)
+    prior = StoredObject(data=b"FAKEsecret", metadata=metadata)
     bucket.objects["transcriptions/r.txt"] = prior
     storage = TranscriptionStorage("r", "r", bucket=bucket, sealer=sealer, flush_every_n=1)
     run(write_all(storage, entries()[:3]))
@@ -212,68 +209,106 @@ def test_a_key_needs_a_bucket():
         TranscriptionStorage("r", "r", bucket=None, sealer=FakeSealer())
 
 
-# --- the private binding (skipped without the wheel) ----------------------------------------
-
-needs_wheel = pytest.mark.skipif(not transcript_crypto.AVAILABLE, reason="xyne_object_crypto wheel not installed")
+# --- wiring to the private package (a stand-in module) -----------------------------------------
 
 
-def _grant(server, agent_point: bytes, call: str, exp_ms: int) -> str:
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+class FakeCryptoModule:
+    """Stand-in for `xyne_object_crypto` with its API; records what the agent hands it."""
 
-    server_point = server.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-    shared = server.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), agent_point))
-    gk = HKDF(hashes.SHA256(), 32, salt=agent_point + server_point, info=b"call-storage/v1" + call.encode()).derive(shared)
-    body = {"k": base64.b64encode(bytes(range(32))).decode(), "call": call,
-            "wk": base64.b64encode(hashlib.sha256(WRAPPED.encode()).digest()).decode(), "exp": exp_ms}
-    iv = os.urandom(12)
-    return base64.b64encode(iv + AESGCM(gk).encrypt(iv, json.dumps(body).encode(), None)).decode()
+    AVAILABLE = True
+
+    def __init__(self):
+        self.grant_calls: list[tuple] = []
+
+    def call_storage_key_from_grant(self, scalar, server_point, grant, call_id, wrapped_key):
+        self.grant_calls.append((scalar, server_point, grant, call_id, wrapped_key))
+        if grant != "good-grant":
+            raise ValueError("call storage key grant does not open")
+        return object()
+
+    def transcript_context(self, call_id):
+        return f"ctx:{call_id}"
+
+    def seal_object(self, key, context, plaintext):
+        return b"FAKE" + context.encode() + b"|" + plaintext[::-1]
+
+    def open_object(self, key, context, sealed):
+        prefix = b"FAKE" + context.encode() + b"|"
+        if not sealed.startswith(prefix):
+            raise ValueError("stored object failed to decrypt")
+        return sealed[len(prefix):][::-1]
+
+    def is_sealed(self, data):
+        return data.startswith(b"FAKE")
 
 
-def _transit_and_server():
+@pytest.fixture()
+def fake_crypto(monkeypatch):
+    fake = FakeCryptoModule()
+    monkeypatch.setattr(transcript_crypto, "_crypto", fake)
+    monkeypatch.setattr(transcript_crypto, "AVAILABLE", True)
+    return fake
+
+
+def _transit():
+    """An AgentTransit with a fresh agent key and server key version 2; returns the agent's
+    scalar and the server point the package must receive."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
     from infra.agent_transit import load_agent_transit
 
     agent = ec.generate_private_key(ec.SECP256R1())
-    server = ec.generate_private_key(ec.SECP256R1())
-    server_b64 = base64.b64encode(server.public_key().public_bytes(
-        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)).decode()
-    scalar_hex = agent.private_numbers().private_value.to_bytes(32, "big").hex()
-    transit = load_agent_transit({"AGENT_TRANSIT_CLIENT_KEY": f"1:{scalar_hex}", "AGENT_TRANSIT_SERVER_KEYS": f"2:{server_b64}"})
-    agent_point = agent.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-    return transit, server, agent_point
+    server_point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    scalar = agent.private_numbers().private_value.to_bytes(32, "big")
+    transit = load_agent_transit({
+        "AGENT_TRANSIT_CLIENT_KEY": f"1:{scalar.hex()}",
+        "AGENT_TRANSIT_SERVER_KEYS": f"2:{base64.b64encode(server_point).decode()}",
+    })
+    return transit, scalar, server_point
 
 
-@needs_wheel
-def test_real_sealer_round_trip_and_binding():
-    transit, server, agent_point = _transit_and_server()
-    grant = _grant(server, agent_point, "room-1", int(time.time() * 1000) + 300_000)
-    sealer = transcript_crypto.sealer_from_grant(transit, "room-1", {"wrappedKey": WRAPPED, "grant": grant, "keyVersion": 2})
+def test_sealer_from_grant_hands_the_package_the_right_inputs(fake_crypto):
+    transit, scalar, server_point = _transit()
+    sealer = transcript_crypto.sealer_from_grant(
+        transit, "room-1", {"wrappedKey": WRAPPED, "grant": "good-grant", "keyVersion": 2})
+    assert fake_crypto.grant_calls == [(scalar, server_point, "good-grant", "room-1", WRAPPED)]
+    assert sealer.metadata == {"enc-v": "3", "enc-wdek": WRAPPED}
     sealed = sealer.seal("[00:00] A: hi\n")
-    assert b"hi" not in sealed and sealer.open(sealed) == "[00:00] A: hi\n"
+    assert sealed.startswith(b"FAKEctx:room-1|") and sealer.open(sealed) == "[00:00] A: hi\n"
     assert "redacted" in repr(sealer)
     with pytest.raises(TypeError):
         __import__("pickle").dumps(sealer)
-    for bad in (
-        {"wrappedKey": WRAPPED, "grant": grant, "keyVersion": 2, "_room": "room-2"},
-        {"wrappedKey": "ENC:v1|ws-dek|other", "grant": grant, "keyVersion": 2},
-        {"wrappedKey": WRAPPED, "grant": grant, "keyVersion": 7},
-        {"wrappedKey": WRAPPED, "grant": _grant(server, agent_point, "room-1", int(time.time() * 1000) - 60_000), "keyVersion": 2},
-    ):
-        room = bad.pop("_room", "room-1")
-        with pytest.raises(transcript_crypto.TranscriptCryptoError):
-            transcript_crypto.sealer_from_grant(transit, room, bad)
 
 
-@needs_wheel
-def test_real_sealer_in_storage():
-    transit, server, agent_point = _transit_and_server()
-    grant = _grant(server, agent_point, "room-1", int(time.time() * 1000) + 300_000)
-    sealer = transcript_crypto.sealer_from_grant(transit, "room-1", {"wrappedKey": WRAPPED, "grant": grant, "keyVersion": 2})
+@pytest.mark.parametrize(
+    "storage_key",
+    [
+        {"wrappedKey": WRAPPED, "grant": "bad-grant", "keyVersion": 2},  # the package refuses it
+        {"wrappedKey": WRAPPED, "grant": "good-grant", "keyVersion": 7},  # unknown server version
+        {"wrappedKey": WRAPPED, "grant": "good-grant"},  # malformed
+        {"wrappedKey": WRAPPED, "grant": "good-grant", "keyVersion": "x"},
+    ],
+)
+def test_sealer_from_grant_refusals_become_transcript_errors(fake_crypto, storage_key):
+    transit, _, _ = _transit()
+    with pytest.raises(transcript_crypto.TranscriptCryptoError):
+        transcript_crypto.sealer_from_grant(transit, "room-1", storage_key)
+
+
+def test_without_the_package_there_is_no_sealer(monkeypatch):
+    monkeypatch.setattr(transcript_crypto, "AVAILABLE", False)
+    transit, _, _ = _transit()
+    with pytest.raises(transcript_crypto.TranscriptCryptoError):
+        transcript_crypto.sealer_from_grant(
+            transit, "room-1", {"wrappedKey": WRAPPED, "grant": "good-grant", "keyVersion": 2})
+
+
+def test_sealer_from_grant_in_storage(fake_crypto):
+    transit, _, _ = _transit()
+    sealer = transcript_crypto.sealer_from_grant(
+        transit, "room-1", {"wrappedKey": WRAPPED, "grant": "good-grant", "keyVersion": 2})
     bucket = MemoryBucket()
     run(write_all(TranscriptionStorage("room-1", "room-1", bucket=bucket, sealer=sealer, flush_every_n=3), entries()))
     obj = bucket.objects["transcriptions/room-1.txt"]

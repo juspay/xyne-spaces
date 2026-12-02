@@ -15,7 +15,7 @@ Env, as for the transit proxies:
 Neither set (a deploy without the encryption service): nothing loads, derived call keys only.
 
 The same key also opens the call's transcript storage key grant, in the private
-`xyne_object_crypto` binding (infra/transcript_crypto); `open_with_key` hands it the key
+`xyne_object_crypto` package (infra/transcript_crypto); `open_with_key` hands it the key
 without the key ever leaving this object's methods.
 
 The key is decrypted once per pod, in the forkserver (agent_transit_preload), and kept only in that

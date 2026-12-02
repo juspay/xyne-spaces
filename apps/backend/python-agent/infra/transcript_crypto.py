@@ -2,12 +2,12 @@
 
 The key comes from the encryption service (`/internal/encryption/transcription/storage-key`),
 one per call, as a grant only the agent's pinned transit key opens; the backend only relays it.
-Opening the grant and sealing each flush are done by the private `xyne_object_crypto` binding,
+Opening the grant and sealing each flush are done by the private `xyne_object_crypto` package,
 which the private build installs into the image (vendor/*.whl). Without it (an open-source
 build) AVAILABLE is False: the agent asks for no key and stores the transcript in plaintext.
 
-The key is opened once per call and held as the binding's opaque `ObjectKey`: its bytes never
-come back into Python, it has no readable repr and is never pickled or copied.
+The key is opened once per call and held as the package's opaque `ObjectKey`: it has no
+readable repr, no attribute holding the key bytes, and is never pickled or copied.
 """
 from dataclasses import dataclass, field
 from typing import Any
@@ -86,4 +86,4 @@ def sealer_from_grant(transit: AgentTransit, room_name: str, storage_key: dict) 
         )
     except (ValueError, AgentTransitError) as e:
         raise TranscriptCryptoError(str(e)) from None
-    return TranscriptSealer(wrapped_key=wrapped_key, _context=f"transcript/v1|{room_name}", _key=key)
+    return TranscriptSealer(wrapped_key=wrapped_key, _context=_crypto.transcript_context(room_name), _key=key)
