@@ -1,3 +1,4 @@
+import { SourceBusyError } from '@/integrations/core/errors';
 import { asService, transaction } from './base';
 import { lockExternalSourceRow } from './rowLockServices';
 import { db } from '@/database/client';
@@ -95,22 +96,31 @@ export function syncSocialMediaSources(
   workspaceId: string,
   sourceIds: string[],
   backfill: { startDate: Date; endDate: Date } | undefined,
-): Promise<number> {
+): Promise<{ synced: number; busy: string[] }> {
   return asService(
     ['ExternalSource', 'Ticket', 'Email'],
     'social-media fetch worker: background job has no request context, ingested rows need workspaceId stamped',
     'social-media-fetch-worker',
     workspaceId,
     async () => {
-      let newInteractionCount = 0;
+      let synced = 0;
+      const busy: string[] = [];
       for (const sourceId of sourceIds) {
-        const result = await socialMediaService.syncSource(sourceId, {
-          ignoreSyncCursor: true,
-          ...(backfill && { backfill }),
-        });
-        newInteractionCount += result.synced;
+        try {
+          const result = await socialMediaService.syncSource(sourceId, {
+            ignoreSyncCursor: true,
+            ...(backfill && { backfill }),
+          });
+          synced += result.synced;
+        } catch (error) {
+          // A busy source must not stop the desk's other sources. When all are, the fetch did
+          // nothing: let it fail, so the requester sees why.
+          if (!(error instanceof SourceBusyError)) throw error;
+          busy.push(error.message);
+          if (busy.length === sourceIds.length) throw error;
+        }
       }
-      return newInteractionCount;
+      return { synced, busy };
     },
   );
 }
