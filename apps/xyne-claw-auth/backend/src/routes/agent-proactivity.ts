@@ -12,9 +12,8 @@
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { dispatchSpacesRun, type SpacesDispatchResult } from "../surfaces/spaces/dispatch.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { setSession } from "../lib/session-context.js";
 import { fetchConversationHistory, threadAwarenessContext } from "./webhook.js";
@@ -141,43 +140,58 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (r
     { headlessBulk: true },
   ).catch(() => ({ providerConfigs: {}, providerOrder: [] as string[], parent: undefined as string | undefined }));
 
-  const response = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: identity.spacesAppUserId }),
-    },
-    body: JSON.stringify({
-      userId: identity.spacesAppUserId,
-      task,
-      context,
-      ...(senderName ? { senderName } : {}),
-      ...(channelName ? { channelName } : {}),
-      agentSlug: agent.slug,
-      orgId: agent.orgId,
-      channelId,
+  // Identity as an argument, from the bot-auth row resolved above. orgId is not
+  // carried: ensureUserExists has already mirrored the bot into agent.orgId, so
+  // the run layer resolves the same org from the owner's record.
+  //
+  // NOTE the two limits this does not change, both pre-existing: the agent
+  // lookup above is not org-scoped (the workspace-installation check is what
+  // re-scopes it, fail-closed), and the MCP read-only guard reads
+  // SessionContext.triggerSource, which is written AFTER this dispatch — the
+  // runtime's eventType check and the observe-only agentConfig are what hold if
+  // a tool listing wins that race.
+  let dispatched: SpacesDispatchResult | null = null;
+  try {
+    dispatched = await dispatchSpacesRun({
+      actor: { kind: "proactivityDraft", userId: identity.spacesAppUserId, agentSlug: agent.slug },
+      agent: { slug: agent.slug, config: agent.config ?? null },
       conversationId: runConversationId,
-      traceId: runConversationId,
-      // No callbackUrl: the standard /webhook/result handles it and forwards it (below).
-      // No progressUrl: an unprompted draft shows nothing in the thread until it posts.
-      idempotencyKey: key,
-      detached: true,
-      // xyne-claw strips every write tool for this kind of run.
-      eventType: PROACTIVITY_TRIGGER,
-      skills: [PROACTIVE_SKILL],
-      __persistedByCaller: true,
-      agentConfig,
-      ...(providerParent ? { provider: providerParent } : {}),
-      ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
-      ...(providerOrder.length > 1 ? { providerOrder } : {}),
-    }),
-  }).catch((err: unknown) => {
+      body: {
+        task,
+        context,
+        ...(senderName ? { senderName } : {}),
+        ...(channelName ? { channelName } : {}),
+        agentSlug: agent.slug,
+        channelId,
+        conversationId: runConversationId,
+        traceId: runConversationId,
+        // No callbackUrl: the standard /webhook/result handles it and forwards it (below).
+        // No progressUrl: an unprompted draft shows nothing in the thread until it posts.
+        idempotencyKey: key,
+        detached: true,
+        // xyne-claw strips every write tool for this kind of run.
+        eventType: PROACTIVITY_TRIGGER,
+        skills: [PROACTIVE_SKILL],
+        __persistedByCaller: true,
+        agentConfig,
+        ...(providerParent ? { provider: providerParent } : {}),
+        ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
+        ...(providerOrder.length > 1 ? { providerOrder } : {}),
+      },
+    });
+  } catch (err: unknown) {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
-    return null;
-  });
-  const dispatched = (await response?.json().catch(() => null)) as { success?: boolean; sessionId?: string; error?: string } | null;
-  if (!response?.ok || !dispatched?.success || !dispatched.sessionId) {
-    res.status(502).json({ success: false, error: dispatched?.error ?? `dispatch failed (${response?.status ?? "network"})` });
+  }
+  if (!dispatched?.ok) {
+    // Three outcomes, kept distinct exactly as the HTTP path had them: a thrown
+    // call is still "(network)", a refusal reports its own reason, and a refusal
+    // without one falls back to the status.
+    res.status(502).json({
+      success: false,
+      error: dispatched
+        ? dispatched.error || `dispatch failed (${dispatched.status})`
+        : "dispatch failed (network)",
+    });
     return;
   }
   const sessionId = dispatched.sessionId;

@@ -92,6 +92,12 @@ const MENTION_EVENTS = ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"] as 
 const AUTOMATION_EVENT = "automation";
 const SCHEDULED_EVENT = "scheduled_job";
 const ARTIFACT_APP_EVENT = "artifact_app";
+/**
+ * The one event value a SECOND service enforces on: the runtime reads it to put
+ * the run on its read-only-job path (apps/xyne-claw/src/routes/run.ts). So it is
+ * granted to exactly one actor, and that actor may claim nothing else.
+ */
+const PROACTIVITY_EVENT = "proactivity";
 
 export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
   switch (actor.kind) {
@@ -285,6 +291,33 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [],
+      };
+    // An unprompted proactivity draft, running as the agent's own bot. The only
+    // actor granted the "proactivity" event value, and the only one granted
+    // skills besides spacesMention.
+    //
+    // Both of those grants are load-bearing rather than conveniences:
+    //   eventType — the RUNTIME reads it to force the read-only-job path, so a
+    //     dropped value would hand an unprompted run write tools. It is also why
+    //     no other actor may claim the value, and why this actor may claim no
+    //     other: a mention must not be able to pose as proactivity, nor this as
+    //     a mention.
+    //   skills — prepareRun only accepts body skills from an S2S caller, so
+    //     without bodyTrust the proactivity skill is silently dropped and the
+    //     run proceeds with no instructions about how to behave.
+    //
+    // No callbackUrl and no progressUrl: this path sends neither. The draft goes
+    // back via the SessionContext's resultForwardUrl, and an unprompted run
+    // shows nothing in the thread until it posts.
+    //
+    // The skip is equivalence: the call site sends a service assertion, so
+    // isInternalS2SCaller was true and skipOwnershipBackstop defaulted to it,
+    // even though a conversationId is sent.
+    case "proactivityDraft":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [SKILLS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: [PROACTIVITY_EVENT],
       };
   }
 }

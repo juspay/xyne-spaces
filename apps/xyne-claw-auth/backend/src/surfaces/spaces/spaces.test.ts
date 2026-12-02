@@ -57,6 +57,7 @@ const ALL_ACTORS = [
   { kind: "agentTrigger" as const, userId: "u", agentSlug: "a" },
   { kind: "experimentRun" as const, userId: "u", agentSlug: "a" },
   { kind: "aiCardContinuation" as const, userId: "u", agentSlug: "a" },
+  { kind: "proactivityDraft" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -348,6 +349,13 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "agentConfig", "providerConfigs"],
       eventTypes: [],
+    }],
+    // No callbackUrl or progressUrl at all — this path sends neither. skills is
+    // granted to only one other actor, and "proactivity" to no other at all.
+    ["proactivityDraft", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["skills", "eventType", "agentConfig", "providerConfigs"],
+      eventTypes: ["proactivity"],
     }],
   ];
 
@@ -901,6 +909,93 @@ describe("ai-card-continuation actor — a Xyne AI card continuing its task", ()
 
   it("refuses a body that carries its own identity", async () => {
     for (const field of ["userId", "orgId", "senderId"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "someone-else" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+});
+
+describe("proactivity-draft actor — an unprompted run as the agent's own bot", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const sweep = ALL_ACTORS.find((a) => a.kind === "proactivityDraft")!;
+  const send = (body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor: sweep, agent, conversationId: "proactivity_ep-1_a", body: { task: "hi", ...body } });
+
+  it("accepts exactly the four fields the sweep sends", async () => {
+    state.startRunInputs = [];
+    const res = await send({
+      eventType: "proactivity",
+      skills: [{ name: "proactive", content: "..." }],
+      agentConfig: { allowWriteInReadOnlyJob: false },
+      providerConfigs: { claude: {} },
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("accepts only proactivity as the event type", async () => {
+    // It must not be able to pose as a mention, nor claim the values that waive
+    // the conversation-ownership check.
+    for (const value of ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE",
+                         "automation", "scheduled_job", "artifact_app", "chat", ""]) {
+      state.startRunInputs = [];
+      const res = await send({ eventType: value });
+      expect(res, `eventType "${value}" must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("is the ONLY actor that may claim the proactivity event type", async () => {
+    // The runtime reads this value to force its read-only-job path, so letting
+    // any other actor claim it would hand an unprompted-run privilege to a
+    // surface that has a human behind it.
+    for (const actor of ALL_ACTORS) {
+      const allowed = capabilitiesFor(actor).eventTypes.includes("proactivity");
+      expect(allowed, `${actor.kind} must not allow "proactivity"`).toBe(actor.kind === "proactivityDraft");
+    }
+    // And end to end through the boundary, not just the capability table.
+    for (const actor of ALL_ACTORS.filter((a) => a.kind !== "proactivityDraft")) {
+      state.startRunInputs = [];
+      const res = await dispatchSpacesRun({
+        actor, agent, conversationId: "c-1", body: { task: "hi", eventType: "proactivity" },
+      });
+      expect(res, `${actor.kind} must be refused "proactivity"`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses the callback urls, recordingRefs, triggerSource and sessionToken", async () => {
+    // It sends no callbackUrl or progressUrl at all: the draft goes back through
+    // the SessionContext's resultForwardUrl, written after dispatch.
+    for (const field of ["callbackUrl", "progressUrl", "recordingRefs",
+                         "triggerSource", "sessionToken", "slackDelivery", "channelDelivery", "awakening"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "x" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain(field);
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("shapes the run internal and trusted, which the skills grant depends on", async () => {
+    // bodyTrust false would make prepareRun drop the proactivity skill silently
+    // rather than refuse the run, so this is pinned rather than inferred.
+    state.startRunInputs = [];
+    const res = await send({ eventType: "proactivity", skills: [{ name: "proactive", content: "..." }] });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({
+      isInternalRun: true,
+      isInternalS2SCaller: true,
+      skipOwnershipBackstop: true,
+      authenticatedUserId: "u",
+    });
+    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
+  });
+
+  it("refuses a body that carries its own identity", async () => {
+    for (const field of ["userId", "orgId", "senderId", "spacesUserId"]) {
       state.startRunInputs = [];
       const res = await send({ [field]: "someone-else" });
       expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });

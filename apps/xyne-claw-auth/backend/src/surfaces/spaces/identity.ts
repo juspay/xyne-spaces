@@ -221,7 +221,37 @@ export type SpacesActor =
    * resolves from the owner's user record — which is the same value the route
    * already computed for its own non-run uses.
    */
-  | { kind: "aiCardContinuation"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "aiCardContinuation"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * An unprompted proactivity draft: the Spaces backend asking an agent to
+   * answer a question nobody tagged it in.
+   *
+   * `userId` is the AGENT'S OWN BOT, not a person — `getAgentBotAuth(agent.id,
+   * workspaceId).botUserId`, read from a bot-auth row. No human identity exists
+   * on this path, so nothing here represents a user's rights.
+   *
+   * What bounds it, all upstream of this actor: the route is service-only
+   * (requireSpacesService), the agent row must be `enabled`, agent privacy must
+   * be "everyone may call" (isAgentInvocableBy(config, null)), and the agent
+   * must actually be installed in the given workspace or identity resolution
+   * 409s. The run also gets its own synthetic conversation, so it never joins a
+   * real thread's session.
+   *
+   * Two things this does NOT bound, stated because they are real:
+   *   - the agent lookup is `findFirst({ slug, enabled })` with NO org filter,
+   *     so a same-slug collision across orgs resolves arbitrarily. The
+   *     workspace-installation check re-scopes it in practice and fails closed,
+   *     but the ordering is not deterministic.
+   *   - the MCP read-only guard keys on SessionContext.triggerSource, which the
+   *     route writes AFTER dispatch — a pre-existing TOCTOU window. The
+   *     runtime's own eventType check and the observe-only agentConfig are what
+   *     hold if a tool listing wins that race.
+   *
+   * `orgId` is omitted, and here that is provably value-preserving rather than
+   * merely equivalent: ensureUserExists mirrors the bot into agent.orgId before
+   * dispatch, so the run layer's resolved.orgId already IS agent.orgId.
+   */
+  | { kind: "proactivityDraft"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }
