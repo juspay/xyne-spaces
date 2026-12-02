@@ -527,7 +527,7 @@ async function sendJson(req: Request, res: Response, status: number, body: unkno
   const answer = await answerForCaller(req, body);
   // Always JSON: a reply header a controller set for a file answer (an upload's own MIME type,
   // e.g. text/html) must never become the type of a JSON answer or refusal that echoes input.
-  res.type('application/json');
+  res.set('Content-Type', 'application/json; charset=utf-8');
   if (answer.kind === 'no-key') {
     logger.warn('[api] answer holds stored ciphertext but the request names no transit key; refused', { route: req.apiContract?.key });
     res.status(400).json(TRANSIT_KEY_REQUIRED);
