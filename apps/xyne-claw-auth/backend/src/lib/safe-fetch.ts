@@ -339,6 +339,8 @@ export function configOrigins(): string[] {
     CONFIG.xyneClawUrl,
     CONFIG.spacesInternalUrl,
     CONFIG.spacesBackendUrl,
+    // TODO(claw-enc): move to the claw encryption service
+    CONFIG.encryptionServiceUrl,
     ...extra,
   ]
     .map(toOrigin)
