@@ -7,7 +7,7 @@ import {
   deriveFactsFromPlaintext,
   derivedFactsSchema,
   derivedNames,
-  UnreadableString,
+  Unreadable,
   isMutatorName,
   mutatorContracts,
 } from '@xyne/shared';
@@ -23,7 +23,7 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
 /**
  * The Zero-mutation counterpart of middleware/encryptedRoute.ts. A mutator is
  * `defineContractMutator('<name>', fn)`, its contract in mutatorContracts (shared
- * enc-contracts/mutator-contracts.ts): the args schema, `unreadableString()` marking the sensitive
+ * enc-contracts/mutator-contracts.ts): the args schema, `unreadable.string()` marking the sensitive
  * args, and `sourceToDerived` naming the facts the mutator decides on instead of their text.
  *
  * - Client encryption on (API_CLIENT_ENCRYPTION_ENABLED, the client gets the manifest): the client
@@ -34,7 +34,7 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
  * - Off: the args are plaintext. The same extractors run here; the Prisma extension encrypts the
  *   plaintext at rest on write.
  *
- * Either way the mutator gets the `unreadableString()` args as `UnreadableString` and the facts as
+ * Either way the mutator gets the `unreadable.string()` args as `Unreadable` and the facts as
  * `facts`, so it cannot read or log the values.
  *
  * Two steps, so no encryption-service call is made while a database transaction holds a
@@ -85,7 +85,7 @@ export type MutatorFacts<N extends MutatorName> = {
 type MutatorFn<N extends MutatorName> = (options: {
   tx: UnreadableTransaction;
   ctx: DefaultContext;
-  /** Validated by the contract: its `unreadableString()` fields are `UnreadableString`. */
+  /** Validated by the contract: its `unreadable.string()` fields are `Unreadable`. */
   args: z.output<MutatorContract<N>['schema']>;
   facts: MutatorFacts<N>;
 }) => Promise<void>;
@@ -93,7 +93,7 @@ type MutatorFn<N extends MutatorName> = (options: {
 /**
  * The mutator `name` of mutatorContracts: Zero validates its args with the contract's schema, and
  * the mutator gets them with its `facts`. Its reads are unreadable too: `tx.run` returns the
- * columns in UNREADABLE_COLUMNS as `UnreadableString` (see unreadableTransaction). The body never
+ * columns in UNREADABLE_COLUMNS as `Unreadable` (see unreadableTransaction). The body never
  * reads an unreadable value: it decides on `facts` and on the facts `tx.read` returns.
  */
 export function defineContractMutator<N extends MutatorName>(
@@ -102,14 +102,14 @@ export function defineContractMutator<N extends MutatorName>(
 ): MutatorDefinition<z.input<MutatorContract<N>['schema']>, z.input<MutatorContract<N>['schema']>, DefaultContext, DefaultWrappedTransaction> {
   const contract: RequestContract = mutatorContracts[name];
   // Zero hands the validator's output to the mutator as it is: the unreadable fields arrive as
-  // `UnreadableString`, which only Zero's types say must be JSON.
+  // `Unreadable`, which only Zero's types say must be JSON.
   const validator = contract.schema as unknown as z.ZodType<ReadonlyJSONValue, ReadonlyJSONValue>;
   // Cast back from that JSON typing to the contract's input type, which is what callers send.
   return defineMutator(validator, ({ tx, ctx, args }) => {
     recordContractApplied();
     recordUnreadableWrapped({
       side: 'args',
-      columns: contract.unreadableFields.filter(field => (args as Record<string, unknown>)[field] instanceof UnreadableString),
+      columns: contract.unreadableFields.filter(field => (args as Record<string, unknown>)[field] instanceof Unreadable),
     });
     return mutator({
       tx: unreadableTransaction(tx, ctx.workspaceId),
@@ -260,7 +260,7 @@ export async function prepareEncryptedMutations(
       }
       let derived: DerivedFacts | undefined;
       try {
-        derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]));
+        derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]), mutatorContracts[name].fieldKinds);
       } catch (error) {
         recordFactsError({ mutator: name, side: 'args', source: 'local' });
         throw error;

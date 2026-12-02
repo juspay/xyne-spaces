@@ -145,7 +145,7 @@ export class ChatController {
       for (const field of postMessageRequest.unreadableFields) {
         if (field in sentBody) checked[field] = sentBody[field];
       }
-      const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest));
+      const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest), postMessageRequest.fieldKinds);
       return await this.sendMessage({
         body: makeUnreadable(postMessageRequest, checked) as AppsChatPostMessageBody,
         markdownFacts: derived?.fields.markdownText,

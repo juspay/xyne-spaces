@@ -1,4 +1,4 @@
-import { api, UnreadableString, type DerivedFacts, type RouteResponse } from '@xyne/shared';
+import { api, Unreadable, type DerivedFacts, type RouteResponse } from '@xyne/shared';
 import { ConversationController } from '@/controllers/conversationController';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
@@ -16,7 +16,7 @@ type ReplyAnswer = RouteResponse<typeof api.conversations.claw.reply>;
  * The content as it is stored, opened at the write boundary (unwrapForWrite, messages.content):
  * workspace-DEK ciphertext when claw's call came through the transit proxy, else plaintext.
  */
-function storedContent(content: UnreadableString): string {
+function storedContent(content: Unreadable<'string'>): string {
   return (unwrapForWrite('messages', { content }) as { content: string }).content;
 }
 
@@ -54,6 +54,6 @@ export const clawReply = controller(
     if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
     reply.status(outcome.status);
     const answer = outcome.body as Omit<ReplyAnswer, 'content'> & { content: string };
-    return { ...answer, content: UnreadableString.make(answer.content) };
+    return { ...answer, content: Unreadable.make('string', answer.content) };
   },
 );

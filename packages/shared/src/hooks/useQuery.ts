@@ -18,8 +18,8 @@ import { useZeroFallbackConfig } from './ZeroFallbackContext.js';
 import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
-import { encryptedFieldType } from '../crypto/field-codec.js';
 import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { zeroColumnKind } from '../zero/column-kind.js';
 import type { EncryptedTableConfig } from '../zero/query-validation.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { wasInterrupted } from './metricValidity.js';
@@ -92,7 +92,7 @@ function decryptResultData<TData>(
         } else {
           // A JSON field is never handed out as its ciphertext string: code reading into it
           // (`row.sections.map`) would break, so it reads as empty until decrypted.
-          if (encryptedFieldType(tableConfig, field) === 'json') {
+          if (zeroColumnKind(tableName, field) === 'json') {
             copy[field] = null;
             modified = true;
           }

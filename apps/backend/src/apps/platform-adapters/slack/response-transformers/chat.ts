@@ -1,4 +1,4 @@
-import type { UnreadableString } from "@xyne/shared";
+import type { Unreadable } from "@xyne/shared";
 import type { ChatActionResponse } from "@/apps/types";
 import type {
 	SlackChatDeleteResponse,
@@ -10,7 +10,7 @@ import type {
 export function transformPostMessageResponse(
 	result: ChatActionResponse,
 	channelId: string,
-	text: UnreadableString,
+	text: Unreadable,
 	appId: string,
 	username?: string,
 ): SlackChatPostMessageResponse {
@@ -39,7 +39,7 @@ export function transformPostEphemeralResponse(
 export function transformUpdateResponse(
 	result: ChatActionResponse,
 	channelId: string,
-	text: UnreadableString,
+	text: Unreadable,
 	userId: string,
 ): SlackChatUpdateResponse {
 	return {

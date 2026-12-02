@@ -1,5 +1,5 @@
 import { route } from '../../../enc-contracts/api-route.js';
-import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
+import { unreadable } from '../../../enc-contracts/unreadable.js';
 import { z } from 'zod';
 
 // ── Tickets for the Claw MCP (/tickets/claw): board fields, attachment transfer, update ──
@@ -51,7 +51,7 @@ export const claw = route('/claw', {
       stage: z.string().optional(),
       groupId: z.string().optional(),
       title: z.string().optional(),
-      description: unreadableString().optional(),
+      description: unreadable.string().optional(),
       priority: z.string().optional(),
       status: z.string().optional(),
       eta: z.string().optional(),

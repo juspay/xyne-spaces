@@ -465,7 +465,7 @@ function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequ
 /**
  * The body checked against the contract: the parsed body, except the encrypted fields, which keep
  * their value as sent (plaintext, or ciphertext) for the encryption service and the facts step;
- * they are wrapped in UnreadableString after the encryption steps (makeUnreadable).
+ * they are wrapped in Unreadable after the encryption steps (makeUnreadable).
  */
 function checkBody(
   contract: AnyRouteContract,
@@ -597,8 +597,8 @@ async function sendJson(req: Request, res: Response, status: number, body: unkno
  * The answer exactly as its contract describes it, in every environment: fields the contract does
  * not list are removed (a controller handing back a whole row sends only the contract's fields),
  * and a missing or wrong-type field is a server error, logged with the issues, not sent. The
- * fields the contract marks `unreadableString()` are opened here, and only those
- * (unreadableResponse.ts): an UnreadableString anywhere else, or readable text in a marked field,
+ * fields the contract marks `unreadable.string()` are opened here, and only those
+ * (unreadableResponse.ts): an Unreadable anywhere else, or readable text in a marked field,
  * is a server error too.
  */
 function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
@@ -628,7 +628,7 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
  *   the body from here on. It cannot fail for a valid request unless the service changed it.
  *
  * - Form: a field the contract keeps plain must not hold ciphertext, at any depth; an
- *   `unreadableString()` field must be ciphertext once the encryption service transformed the
+ *   `unreadable.string()` field must be ciphertext once the encryption service transformed the
  *   body (DEK passthrough). Without the transform (no gateway, encryption off) everything is
  *   plaintext and is encrypted at rest on write.
  * - Facts: when the encryption service extracted none (it did not run, or the body was plain),
@@ -665,7 +665,7 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
       }
     }
     if (!req.derived) {
-      const derived = deriveFactsFromPlaintext(body, factNames);
+      const derived = deriveFactsFromPlaintext(body, factNames, encryption.fieldKinds);
       if (derived) req.derived = derived;
     }
     next();
@@ -836,7 +836,7 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
   return async function respondMiddleware(req: Request, res: Response, next: NextFunction) {
     const { reply, state } = newReply(contract);
     try {
-      // Wrapped here as well as in encryptedRoute, so the handler gets UnreadableString
+      // Wrapped here as well as in encryptedRoute, so the handler gets Unreadable
       // fields whether or not the encryption pipeline ran.
       const requestContract = requestContractOf(contract);
       const body = requestContract ? makeUnreadable(requestContract, req.body ?? {}) : req.body;

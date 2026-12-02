@@ -1,49 +1,61 @@
 import { z } from 'zod';
+import type { UnreadableKind } from './unreadable-kind.js';
 
 /**
  * Server-side facts the encryption service (or the backend, for plaintext) can derive from an
  * encrypted field's plaintext. One name = one fact = one value; a contract lists the names it
  * reads under each source field, nothing nested.
+ *
+ * Each name maps to the kind of plaintext its extractor reads (see `unreadable-kind.ts`). A
+ * contract can only ask a field for the facts of extractors of its own kind: deriving from a
+ * field of another kind is a compile error.
  */
-export const EXTRACTORS = [
-  'userIds',
-  'groupIds',
-  'handles',
-  'mentionsChannel',
-  'mentionsHere',
-  'allUrls',
-  'firstUrl',
-  'prLinks',
-  'meetLinks',
-  'isBotCommand',
-  'commandName',
-  'commandArgs',
-  'textLength',
-  'textIsEmpty',
-  'flowJsonPresent',
-  'forwardedMessageId',
-  'forwardedConversationId',
-  'forwardedChannelId',
-  'forwardedSenderId',
-  'fileExtension',
-  'isHeic',
-  'spanMentionUserIds',
-  'fileExtensionAsIs',
-  'spanMentionGroupIds',
-  'slashArtifactCommand',
-  'forwardedOptionalTextUserIds',
-  'forwardedOptionalTextGroupIds',
-  'forwardedOptionalTextLength',
-  'forwardedHasOptionalText',
-  'rawLength',
-  'parentAnchorType',
-  'slackMentionUserIds',
-  'slackMentionGroupIds',
-  'slackMentionChannels',
-  'emojiShortcodes',
-  'textHash',
-] as const;
-export type ExtractorName = (typeof EXTRACTORS)[number];
+export const EXTRACTOR_KINDS = {
+  userIds: 'string',
+  groupIds: 'string',
+  handles: 'string',
+  mentionsChannel: 'string',
+  mentionsHere: 'string',
+  allUrls: 'string',
+  firstUrl: 'string',
+  prLinks: 'string',
+  meetLinks: 'string',
+  isBotCommand: 'string',
+  commandName: 'string',
+  commandArgs: 'string',
+  textLength: 'string',
+  textIsEmpty: 'string',
+  flowJsonPresent: 'string',
+  forwardedMessageId: 'string',
+  forwardedConversationId: 'string',
+  forwardedChannelId: 'string',
+  forwardedSenderId: 'string',
+  fileExtension: 'string',
+  isHeic: 'string',
+  spanMentionUserIds: 'string',
+  fileExtensionAsIs: 'string',
+  spanMentionGroupIds: 'string',
+  slashArtifactCommand: 'string',
+  forwardedOptionalTextUserIds: 'string',
+  forwardedOptionalTextGroupIds: 'string',
+  forwardedOptionalTextLength: 'string',
+  forwardedHasOptionalText: 'string',
+  rawLength: 'string',
+  parentAnchorType: 'string',
+  slackMentionUserIds: 'string',
+  slackMentionGroupIds: 'string',
+  slackMentionChannels: 'string',
+  emojiShortcodes: 'string',
+  textHash: 'string',
+} as const satisfies Readonly<Record<string, UnreadableKind>>;
+export type ExtractorName = keyof typeof EXTRACTOR_KINDS;
+export const EXTRACTORS = Object.keys(EXTRACTOR_KINDS) as ExtractorName[];
+
+/** The kind of plaintext extractor `N` reads. */
+export type ExtractorKind<N extends ExtractorName> = (typeof EXTRACTOR_KINDS)[N];
+
+/** The extractors that read plaintext of kind `K`. */
+export type ExtractorOfKind<K extends UnreadableKind> = { [N in ExtractorName]: ExtractorKind<N> extends K ? N : never }[ExtractorName];
 
 /**
  * What each fact is. The extractor functions in encryption-transformation/ are typed against
@@ -167,11 +179,12 @@ export interface ExtractorGroups {
 /** A typed handle on one fact, for a contract's `sourceToDerived`: `derive.userIds`. */
 export interface Derivable<N extends ExtractorName = ExtractorName> {
   readonly name: N;
+  readonly kind: ExtractorKind<N>;
 }
 
 /** `derive.userIds`, `derive.meetLinks`, …: one handle per fact in `EXTRACTORS`. */
 export const derive: { readonly [N in ExtractorName]: Derivable<N> } = Object.fromEntries(
-  EXTRACTORS.map(name => [name, { name }]),
+  EXTRACTORS.map(name => [name, { name, kind: EXTRACTOR_KINDS[name] }]),
 ) as { readonly [N in ExtractorName]: Derivable<N> };
 
 /** The facts for ONE field's plaintext: the names its contract listed, each with its value. */
