@@ -269,11 +269,6 @@
       "count": 1
     }
   },
-  "src/queue/scheduled-jobs-worker.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/routes/agent-chat.ts": {
     "no-restricted-globals": {
       "count": 7

@@ -189,6 +189,19 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
       };
+    // The scheduler firing a cron or one-shot job. Separate from "retry" even
+    // though that arm also allows scheduled_job: retry's justification is a
+    // queued message replayed from a stored row, this is a job row firing fresh,
+    // and retry additionally carries recordingRefs which this never sends.
+    //
+    // The skip is equivalence — this call site already minted a run token for the
+    // row's owner, so the backstop's outcome is unchanged.
+    case "scheduledJob":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: [SCHEDULED_EVENT],
+      };
   }
 }
 

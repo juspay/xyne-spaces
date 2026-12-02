@@ -148,7 +148,17 @@ export type SpacesActor =
    * clicker plus single-use consumption of the card. Kept separate because it
    * is the only one of these paths that sends an eventType.
    */
-  | { kind: "agentCall"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "agentCall"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * A cron or one-shot scheduled job firing. Identity is the job row's owner, so
+   * it is relational rather than replayed from a blob — but it is still trusted
+   * at fire time without re-checking that the owner retains access.
+   *
+   * `orgId` is omitted for the same reason as the flow-card arms: this worker
+   * sends no x-org-id, so the agent lookup resolves from the owner's record. The
+   * job row's own org is NOT the value to pin here.
+   */
+  | { kind: "scheduledJob"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

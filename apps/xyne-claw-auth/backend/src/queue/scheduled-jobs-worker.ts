@@ -21,7 +21,8 @@ import { createLogger } from "../logger.js";
 import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 const log = createLogger("scheduled-jobs-worker");
 
 let worker: Worker<ScheduledJobData> | undefined;
@@ -158,15 +159,22 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
 
   let body: { success: boolean; sessionId?: string; error?: string };
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, dispatchPayload.userId ? { userId: String(dispatchPayload.userId) } : undefined),
-      },
-      body: JSON.stringify(dispatchPayload),
+    // dispatchPayload keeps userId/orgId — registerRunRecovery below takes the
+    // same object and RecoveryDispatchPayload requires both. Only the copy
+    // handed to the boundary is stripped. No orgId on the actor: this worker
+    // sends no x-org-id today, so the agent lookup must keep resolving from
+    // the owner's record rather than the job row's org.
+    const dispatched = await dispatchSpacesRun({
+      actor: { kind: "scheduledJob", userId: String(dispatchPayload.userId), agentSlug },
+      agent: { slug: agentSlug, config: agentRow?.config ?? null },
+      conversationId: runConversationId,
+      body: stripIdentityFields(dispatchPayload),
     });
-    body = (await res.json()) as { success: boolean; sessionId?: string; error?: string };
+    // Same shape the HTTP body had: error is result.error either way, which is
+    // what scheduledJobRun.error stores and the thrown message quotes.
+    body = dispatched.ok
+      ? { success: true, sessionId: dispatched.sessionId }
+      : { success: false, error: dispatched.error };
   } catch (err) {
     if (runCapped) await releaseAutomationRun(runQueueKey, runSlotId);
     throw err;
