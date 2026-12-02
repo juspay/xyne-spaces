@@ -242,6 +242,22 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK],
         eventTypes: [],
       };
+    // An experiment epoch or checker run, started from a loop sequence in a
+    // thread. Separate from the chat actors because its identity is replayed
+    // from a row two persisted hops from the request (see the arm's doc), so it
+    // should not be able to borrow a chat surface's wider grants.
+    //
+    // The skip is equivalence, measured rather than assumed: the call site sends
+    // a service assertion, requireAnyService on the /internal mount sets
+    // req.callerService from it, so isInternalS2SCaller was true and
+    // skipOwnershipBackstop defaulted to it. The backstop did not run over HTTP
+    // even though this payload DOES carry a conversationId.
+    case "experimentRun":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: ["APP_MENTIONED"],
+      };
   }
 }
 

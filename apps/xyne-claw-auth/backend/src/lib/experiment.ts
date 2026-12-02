@@ -11,6 +11,8 @@ import { loopDefForRun } from "./loop-command-defs.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 import { selfAuthHeaders } from "./internal-call.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 
 const log = createLogger("experiment");
 
@@ -556,18 +558,24 @@ async function dispatchExperimentRun(
     },
   };
 
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, dispatchPayload.userId ? { userId: String(dispatchPayload.userId) } : undefined),
-    },
-    body: JSON.stringify(dispatchPayload),
+  // Identity goes as an argument, from the run row rather than the body. Only
+  // the BOUNDARY copy is stripped: registerRunRecovery below persists
+  // dispatchPayload itself and its payload type requires userId and orgId.
+  const dispatched = await dispatchSpacesRun({
+    actor: { kind: "experimentRun", userId: run.userId, agentSlug: run.agentSlug },
+    agent: { slug: run.agentSlug, config: agent.config ?? null },
+    conversationId: run.conversationId,
+    body: stripIdentityFields(dispatchPayload),
   });
-  const body = await res.json() as { success?: boolean; sessionId?: string; error?: string };
-  if (!res.ok || !body.success || !body.sessionId) {
-    throw new Error(`Experiment dispatch failed: HTTP ${res.status} ${body.error ?? ""}`.trim());
+  if (!dispatched.ok) {
+    // Same message the HTTP path produced, status included — the run layer's
+    // refusal code stands in for the response status it used to be read from.
+    throw new Error(`Experiment dispatch failed: HTTP ${dispatched.status} ${dispatched.error ?? ""}`.trim());
   }
+  // The old shape, so everything below is untouched. The "ok but no sessionId"
+  // case the HTTP check also covered is now impossible: a successful dispatch
+  // carries one by type.
+  const body = { sessionId: dispatched.sessionId };
 
   const sessionContext: SessionContext = {
     mentionedUserId: chat ? run.userId : botUserId,

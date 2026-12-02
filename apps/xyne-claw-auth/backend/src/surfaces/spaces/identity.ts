@@ -185,7 +185,23 @@ export type SpacesActor =
    * `orgId` is omitted: the call site sends no x-org-id, so the agent lookup
    * resolves from the owner's user record rather than the target agent's row.
    */
-  | { kind: "agentTrigger"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "agentTrigger"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * An experiment epoch or checker run.
+   *
+   * Identity provenance, stated precisely because it is weaker than it looks:
+   * the thread's webhook context supplies a userId, which is persisted to
+   * LoopSequenceRun.userId, copied from there into ExperimentRun.userId, and
+   * only then read here. Two persisted hops, and NOTHING revalidates at
+   * dispatch time that the owner still has access to the agent or the
+   * conversation. It is neither freshly verified nor a plain relational lookup
+   * of the acting user — it is a replayed identity.
+   *
+   * `orgId` is omitted: the call site sends no x-org-id, so the agent lookup
+   * resolves from the owner's user record. The run row's own org is not the
+   * value to pin here.
+   */
+  | { kind: "experimentRun"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

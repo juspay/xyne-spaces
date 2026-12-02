@@ -55,6 +55,7 @@ const ALL_ACTORS = [
   { kind: "scheduledJob" as const, userId: "u", agentSlug: "a" },
   { kind: "providerRetry" as const, userId: "u", agentSlug: "a" },
   { kind: "agentTrigger" as const, userId: "u", agentSlug: "a" },
+  { kind: "experimentRun" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -332,6 +333,13 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: false,
       fields: ["callbackUrl"],
       eventTypes: [],
+    }],
+    // Its own arm because its identity is replayed from a row two persisted hops
+    // from the request — it must not borrow a chat surface's wider grants.
+    ["experimentRun", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "eventType"],
+      eventTypes: ["APP_MENTIONED"],
     }],
   ];
 
@@ -724,6 +732,84 @@ describe("agent-trigger actor — one agent starting another via the MCP tool", 
 
   it("refuses a body that tries to carry its own identity", async () => {
     for (const field of ["userId", "orgId", "senderId", "spacesUserId"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "someone-else" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+});
+
+describe("experiment-run actor — an epoch or checker run from a loop sequence", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const exp = ALL_ACTORS.find((a) => a.kind === "experimentRun")!;
+  const send = (body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor: exp, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+
+  it("accepts the three fields the dispatch payload carries", async () => {
+    state.startRunInputs = [];
+    const res = await send({
+      eventType: "APP_MENTIONED",
+      callbackUrl: "http://auth.local/claw/api/v1/webhook/result",
+      progressUrl: "http://auth.local/claw/api/v1/webhook/progress",
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("accepts only APP_MENTIONED as the event type", async () => {
+    // automation and scheduled_job matter most: both reach the ownership skip
+    // through prepareRun's own event check, independently of this actor's flag.
+    for (const value of ["automation", "scheduled_job", "USER_MENTIONED", "DIRECT_MESSAGE", "artifact_app", ""]) {
+      state.startRunInputs = [];
+      const res = await send({ eventType: value });
+      expect(res, `eventType "${value}" must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses every gated field neither the epoch nor the checker sends", async () => {
+    for (const field of ["agentConfig", "providerConfigs", "skills", "recordingRefs",
+                         "slackDelivery", "channelDelivery", "awakening",
+                         "triggerSource", "sessionToken"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "x" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain(field);
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses triggerSource in particular, which belongs to the session context", async () => {
+    // The dispatch payload never carried it; the chat channel's triggerSource
+    // lives on the SessionContext written after dispatch. Granting it here would
+    // also open prepareRun's Slack and messaging-channel gates by value.
+    state.startRunInputs = [];
+    const res = await send({ triggerSource: "whatsapp" });
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    expect(state.startRunInputs).toHaveLength(0);
+  });
+
+  it("skips the ownership backstop, matching the S2S call it replaced", async () => {
+    // Equivalence, not a new grant: the service assertion made
+    // isInternalS2SCaller true, which skipOwnershipBackstop defaulted to — and
+    // this payload does send a conversationId, so the flag is what decides it.
+    state.startRunInputs = [];
+    const res = await send({ eventType: "APP_MENTIONED", conversationId: "c-1" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({ skipOwnershipBackstop: true, isInternalRun: true });
+  });
+
+  it("takes identity from the run row and pins no org", async () => {
+    state.startRunInputs = [];
+    const res = await send({ callbackUrl: "http://auth.local/claw/api/v1/webhook/result" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
+    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
+  });
+
+  it("refuses a body that carries its own identity", async () => {
+    for (const field of ["userId", "orgId", "senderId"]) {
       state.startRunInputs = [];
       const res = await send({ [field]: "someone-else" });
       expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });

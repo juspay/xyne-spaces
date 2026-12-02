@@ -51,7 +51,7 @@
   },
   "src/lib/experiment.ts": {
     "no-restricted-globals": {
-      "count": 2
+      "count": 1
     }
   },
   "src/lib/local-harness-approval.ts": {
