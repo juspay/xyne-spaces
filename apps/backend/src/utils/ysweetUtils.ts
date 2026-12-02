@@ -230,8 +230,7 @@ export async function ysweetUpdateDoc(docId: string, update: Uint8Array): Promis
  * unreachable Y-Sweet as "there was nothing here" and commit the document
  * without it.
  */
-// TODO: drop `_userId` once every caller has moved off it.
-export async function readFromYSweetStrict(canvasId: string, _userId?: string): Promise<BlockNoteBlock[]> {
+export async function readFromYSweetStrict(canvasId: string): Promise<BlockNoteBlock[]> {
   const ysweetUrl = config.ysweet.url;
   if (!ysweetUrl) {
     logger.warn('[YSweetUtils] Y-Sweet URL not configured, returning empty content');
@@ -260,7 +259,7 @@ export async function readFromYSweetStrict(canvasId: string, _userId?: string): 
 }
 
 /** The same read, with a failure reported as an empty canvas. */
-export async function readFromYSweet(canvasId: string, _userId?: string): Promise<BlockNoteBlock[]> {
+export async function readFromYSweet(canvasId: string): Promise<BlockNoteBlock[]> {
   try {
     return await readFromYSweetStrict(canvasId);
   } catch (error) {
@@ -268,13 +267,3 @@ export async function readFromYSweet(canvasId: string, _userId?: string): Promis
     return [];
   }
 }
-
-/** @deprecated Use writeCanvasContent. Kept until every caller has moved; writes go through it already. */
-export async function initializeYSweetDoc(canvasId: string, blocks: BlockNoteBlock[], _userId?: string): Promise<boolean> {
-  // Dynamic: canvasContentWriter imports this module.
-  const { writeCanvasContent } = await import('@/utils/canvasContentWriter.js');
-  return Boolean(await writeCanvasContent(canvasId, blocks));
-}
-
-/** @deprecated Use writeCanvasContent. */
-export const syncToYSweet = initializeYSweetDoc;
