@@ -39,7 +39,7 @@ interface UndoState {
 const GRID = 'grid grid-cols-[40px_minmax(140px,1fr)_minmax(180px,280px)] items-center gap-3';
 
 /**
- * Organise a member's Notion import before anything is created: choose a channel (and folder) for the
+ * Organise an OAuth Notion import before anything is created: choose a channel (and folder) for the
  * pages they created in Notion, or keep them in Canvases. Pages someone else owns are shown where
  * they'll be, and can't be selected.
  */

@@ -10,17 +10,17 @@ export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | '
 
 export interface NotionImportJob {
   id: string;
-  kind: 'token' | 'member';
+  kind: 'token' | 'oauth';
   userId: string;
   userEmail: string;
   workspaceId: string;
   status: NotionJobStatus;
   channel?: string;
   notionWorkspace?: string;
-  notionWorkspaceId?: string; // member imports: scopes the access check to pages from this Notion workspace
+  notionWorkspaceId?: string; // OAuth imports: scopes the access check to pages from this Notion workspace
   log: string[];
   sections?: NotionSection[]; // token import awaiting review
-  pages?: NotionPageItem[]; // member import awaiting Organise
+  pages?: NotionPageItem[]; // OAuth import awaiting Organise
   summary?: NotionImportSummary;
   error?: string;
   startedAt: number;

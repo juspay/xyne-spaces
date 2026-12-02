@@ -1,5 +1,5 @@
 /**
- * Tells a member their Notion import is ready to organise, wherever they are in the app: a toast
+ * Tells a user their OAuth Notion import is ready to organise, wherever they are in the app: a toast
  * (notification) and an Activity item, like collectionIngestionNotifier. The Activity item is removed
  * once they import or discard, so it never lingers as a stale to-do. Never breaks the import.
  */

@@ -15,7 +15,7 @@ export type NotionImportStatus =
 export type NotionSectionChoice = 'public' | 'private-owner' | 'private-me' | 'skip';
 
 /**
- * Where a member puts a page they created in Notion: a channel (its root, one of its folders, or a new
+ * Where the user puts a page they created in Notion (OAuth import): a channel (its root, one of its folders, or a new
  * folder) or Canvases (channelId null). Access stays as in Notion either way; this only decides where it's listed.
  */
 export interface NotionPlacement {
@@ -24,7 +24,7 @@ export interface NotionPlacement {
   newFolder?: string;
 }
 
-/** One page or database in a member's import — a row in Organise. */
+/** One page or database in an OAuth import — a row in Organise. */
 export interface NotionPageItem {
   key: string;
   title: string;
@@ -69,15 +69,15 @@ export interface NotionSection {
 
 export interface NotionImportJob {
   id: string;
-  /** token = workspace import with an integration token; member = someone bringing their own pages via Notion sign-in */
-  kind: 'token' | 'member';
+  /** token = token import (a pasted Notion integration token); oauth = OAuth import (Connect Notion, the user's own pages) */
+  kind: 'token' | 'oauth';
   userId: string;
   status: NotionImportStatus;
   channel?: string;
   notionWorkspace?: string;
   log: string[];
   sections?: NotionSection[];
-  /** Member import waiting in Organise: every page, parents before their children. */
+  /** OAuth import waiting in Organise: every page, parents before their children. */
   pages?: NotionPageItem[];
   summary?: {
     created: number;
@@ -147,7 +147,7 @@ export const notionMigrationApi = {
       )
     ).data.folders,
 
-  /** Member import: start it with where each of the user's own pages goes. */
+  /** OAuth import: start it with where each of the user's own pages goes. */
   organise: async (
     jobId: string,
     placements: Record<string, NotionPlacement>,
