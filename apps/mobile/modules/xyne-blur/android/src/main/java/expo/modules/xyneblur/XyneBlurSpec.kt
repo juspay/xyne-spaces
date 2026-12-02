@@ -108,6 +108,10 @@ internal object XyneBlurSpec {
      * Past the edge the lens carries on as it is at the edge. The surface's
      * rounded clip hides those pixels, but scaling the glass back up blends
      * each edge pixel with its neighbours, so they have to match it.
+     *
+     * Wherever the lens points, it reads from inside the shape: on a small or
+     * narrow surface the rim would otherwise reach past the far side and pull
+     * in what lies beyond it.
      */
     const val SHADER = """
       uniform shader content;
@@ -138,6 +142,7 @@ internal object XyneBlurSpec {
           float depth = sqrt(-d * (2.0 * thickness + d));
           uv += ray.xy * (depth + 8.0 * thickness) / -ray.z * strength;
         }
+        uv = clamp(uv, center - halfSize + 0.5, center + halfSize - 0.5);
         half4 below = content.eval(uv);
         return half4(tint) + below * (1.0 - half(tint.a));
       }
