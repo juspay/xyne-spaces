@@ -54,6 +54,7 @@ const ALL_ACTORS = [
   { kind: "agentCall" as const, userId: "u", agentSlug: "a" },
   { kind: "scheduledJob" as const, userId: "u", agentSlug: "a" },
   { kind: "providerRetry" as const, userId: "u", agentSlug: "a" },
+  { kind: "agentTrigger" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -323,6 +324,14 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["automation"],
+    }],
+    // The narrowest actor of all: a result callback, nothing else. Also the only
+    // one that does NOT skip the ownership backstop — it sends no conversation,
+    // so the check is unreachable rather than waived.
+    ["agentTrigger", {
+      runShaping: true, bodyTrust: true, skip: false,
+      fields: ["callbackUrl"],
+      eventTypes: [],
     }],
   ];
 
@@ -654,6 +663,72 @@ describe("provider-retry actor — re-running a run after the model came back", 
     const res = await send({ eventType: "automation" });
     expect(res.ok).toBe(true);
     expect(state.startRunInputs[0]).toMatchObject({ isInternalRun: true, skipOwnershipBackstop: true });
+  });
+});
+
+describe("agent-trigger actor — one agent starting another via the MCP tool", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const trigger = ALL_ACTORS.find((a) => a.kind === "agentTrigger")!;
+  // The real call site sends no conversationId in the body on purpose, so the
+  // dispatch input carries "" and the body stays conversation-less.
+  const send = (body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor: trigger, agent, conversationId: "", body: { task: "hi", ...body } });
+
+  it("accepts the result callback, the only field it sends", async () => {
+    state.startRunInputs = [];
+    const res = await send({ callbackUrl: "http://auth.local/claw/api/v1/webhook/result" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("refuses every other gated field", async () => {
+    for (const field of ["progressUrl", "eventType", "agentConfig", "providerConfigs", "recordingRefs",
+                         "slackDelivery", "channelDelivery", "awakening", "skills",
+                         "triggerSource", "sessionToken"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "x" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain(field);
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("accepts no event type at all, including the ones that waive ownership checks", async () => {
+    for (const value of ["automation", "scheduled_job", "APP_MENTIONED", "USER_MENTIONED",
+                         "DIRECT_MESSAGE", "artifact_app"]) {
+      state.startRunInputs = [];
+      const res = await send({ eventType: value });
+      expect(res, `eventType "${value}" must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("keeps the ownership backstop armed rather than skipping it", async () => {
+    // Unreachable today (no conversation is sent), so this pins the intent: if a
+    // conversation id ever reaches this actor, the check runs.
+    state.startRunInputs = [];
+    const res = await send({ callbackUrl: "http://auth.local/claw/api/v1/webhook/result" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({ skipOwnershipBackstop: false, isInternalRun: true });
+  });
+
+  it("passes the session's user as the authenticated identity and pins no org", async () => {
+    // The route takes userId from the verified HMAC session token; the org must
+    // keep resolving from that user's record, not from the target agent's row.
+    state.startRunInputs = [];
+    const res = await send({ callbackUrl: "http://auth.local/claw/api/v1/webhook/result" });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
+    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
+  });
+
+  it("refuses a body that tries to carry its own identity", async () => {
+    for (const field of ["userId", "orgId", "senderId", "spacesUserId"]) {
+      state.startRunInputs = [];
+      const res = await send({ [field]: "someone-else" });
+      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
   });
 });
 

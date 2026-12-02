@@ -224,6 +224,24 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: [AUTOMATION_EVENT],
       };
+    // One agent triggering another via the spaces-trigger-agent MCP tool. The
+    // narrowest actor here: a result callback and nothing else, no eventType.
+    //
+    // bodyTrust is load-bearing rather than incidental — the callback it sends
+    // is an INTERNAL origin, which prepareRun only accepts from an S2S caller.
+    //
+    // This is the one arm whose ownership backstop needs no equivalence
+    // argument: the call site sends neither conversationId nor
+    // piSessionConversationId (deliberately — a conversation id would resume the
+    // previous agent's session), so hasConversation is false and the check
+    // cannot run either way. Left at false so that if a conversation id is ever
+    // added, the backstop starts running instead of being silently skipped.
+    case "agentTrigger":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: false,
+        privilegedFields: [CALLBACK],
+        eventTypes: [],
+      };
   }
 }
 

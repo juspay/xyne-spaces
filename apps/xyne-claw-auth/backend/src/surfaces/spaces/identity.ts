@@ -170,7 +170,22 @@ export type SpacesActor =
    * lookup resolved from the OWNER's user record. Pinning the row's org here
    * would change which row a cross-org lookup finds.
    */
-  | { kind: "providerRetry"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "providerRetry"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * One agent triggering another through the spaces-trigger-agent MCP tool.
+   * `userId` is the running session's owner, taken from the HMAC session token
+   * that requireSessionToken verified — the strongest provenance of any actor
+   * here, and never a body value.
+   *
+   * `agentSlug` is the TARGET agent, which the route resolves by (org, slug)
+   * against the SOURCE agent's org before dispatch. That lookup is the
+   * authorization boundary for "may this agent trigger that one"; this arm
+   * carries its outcome, it does not re-derive it.
+   *
+   * `orgId` is omitted: the call site sends no x-org-id, so the agent lookup
+   * resolves from the owner's user record rather than the target agent's row.
+   */
+  | { kind: "agentTrigger"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

@@ -321,7 +321,7 @@
   },
   "src/routes/mcp.ts": {
     "no-restricted-globals": {
-      "count": 2
+      "count": 1
     }
   },
   "src/routes/rapidapi-linkedin.ts": {
