@@ -3,11 +3,22 @@ import {
   fetchEncryptionConfig,
   fetchTransitServerKeys,
   registerTransitKey,
+  resendTransitKeyCode,
+  verifyTransitKey,
   TransitHttpError,
+  TransitKeyVerificationError,
+  TransitRegistrationBlockedError,
 } from '../crypto/transit.js';
-import type { EncryptionConfig } from '../crypto/transit.js';
+import type {
+  EncryptionConfig,
+  TransitKeyChallenge,
+  TransitKeyRegistration,
+  TransitKeyResend,
+  TransitKeyVerification,
+} from '../crypto/transit.js';
 import { TransitKeyring, TransitKeyUnavailableError } from '../crypto/keyring.js';
-import type { TransitKeyStore, TransitServerKeys } from '../crypto/keyring.js';
+import type { TransitKeyPair, TransitKeyStore, TransitServerKeys } from '../crypto/keyring.js';
+import { buildTransitKeyPop, sealTransitKeyCode, transitKeyFingerprint } from '../crypto/transit-proof.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
 import {
   refreshClientManifest,
@@ -28,6 +39,11 @@ export interface EncryptionBootstrapState {
   error: Error | null;
   /** Ready from the last saved setup and not yet confirmed with the server; see revalidate. */
   fromSavedSetup: boolean;
+  /**
+   * Set while this device's key waits for the emailed code; Zero stays closed meanwhile.
+   * `fingerprint` is this device's own key's, computed here; a mismatch with the challenge's is logged.
+   */
+  verification: { challenge: TransitKeyChallenge; fingerprint: string | null } | null;
 }
 
 export interface EncryptionBootstrapContextValue extends EncryptionBootstrapState {
@@ -35,7 +51,13 @@ export interface EncryptionBootstrapContextValue extends EncryptionBootstrapStat
   reset: (options?: { newSession?: boolean }) => void;
   /** While ready from the saved setup, sets up against the server without leaving the ready state. */
   revalidate: () => void;
+  /** The emailed code for the pending challenge; on `verified` the bootstrap finishes. */
+  submitVerificationCode: (code: string) => Promise<TransitKeyVerification>;
+  /** A new code; on `sent` the pending challenge is replaced. */
+  resendVerificationCode: () => Promise<TransitKeyResend>;
 }
+
+const noBootstrap = (): Promise<never> => Promise.reject(new Error('No encryption bootstrap'));
 
 export const EncryptionBootstrapContext = createContext<EncryptionBootstrapContextValue>({
   config: null,
@@ -43,8 +65,11 @@ export const EncryptionBootstrapContext = createContext<EncryptionBootstrapConte
   isReady: false,
   error: null,
   fromSavedSetup: false,
+  verification: null,
   reset: () => {},
   revalidate: () => {},
+  submitVerificationCode: noBootstrap,
+  resendVerificationCode: noBootstrap,
 });
 
 export const EncryptionBootstrapProvider = EncryptionBootstrapContext.Provider;
@@ -92,10 +117,26 @@ interface ScopedBootstrapState {
   state: EncryptionBootstrapState;
 }
 
-let globalFetch: {
+/** What a bootstrap waiting on the emailed code already has, so verifying finishes it in place. */
+export interface PendingVerification {
+  config: EncryptionConfig;
+  pair: TransitKeyPair;
+  /** The server keys the proof was made with; the code is sealed with them too. */
+  serverKeys: TransitServerKeys;
+  challenge: TransitKeyChallenge;
+}
+
+export interface BootstrapOutcome {
+  state: EncryptionBootstrapState;
+  pending: PendingVerification | null;
+}
+
+interface BootstrapRun {
   scopeKey: string;
-  promise: Promise<EncryptionBootstrapState>;
-} | null = null;
+  promise: Promise<BootstrapOutcome>;
+}
+
+let globalFetch: BootstrapRun | null = null;
 
 const initialState = (): EncryptionBootstrapState => ({
   config: null,
@@ -103,38 +144,36 @@ const initialState = (): EncryptionBootstrapState => ({
   isReady: false,
   error: null,
   fromSavedSetup: false,
+  verification: null,
 });
 
 const readyState = (
   config: EncryptionConfig,
   keyring: TransitKeyring | null,
   fromSavedSetup: boolean,
-): EncryptionBootstrapState => ({ config, keyring, isReady: true, error: null, fromSavedSetup });
+): EncryptionBootstrapState => ({
+  config,
+  keyring,
+  isReady: true,
+  error: null,
+  fromSavedSetup,
+  verification: null,
+});
 
-async function bootstrapOnline(
-  keyStore: TransitKeyStore,
+/** What a setup against the server ended with. */
+interface OnlineOutcome {
+  state: EncryptionBootstrapState;
+  /** What to save for later starts; null while the key waits for the emailed code. */
+  snapshot: EncryptionBootstrapSnapshot | null;
+  pending: PendingVerification | null;
+}
+
+/** The keyring for a registered key and, if on, the manifest; and the snapshot to save. */
+async function establishKeyring(
+  config: EncryptionConfig,
+  pair: TransitKeyPair,
+  serverKeys: TransitServerKeys,
 ): Promise<{ state: EncryptionBootstrapState; snapshot: EncryptionBootstrapSnapshot }> {
-  const config = await fetchEncryptionConfig();
-
-  consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_START, {
-    message: '[encryptionlog] Encryption config fetched',
-    clientEncryptionEnabled: config.clientEncryptionEnabled,
-    apiClientEncryptionEnabled: config.apiClientEncryptionEnabled,
-  });
-
-  if (!config.clientEncryptionEnabled && !config.apiClientEncryptionEnabled) {
-    return {
-      state: readyState(config, null, false),
-      snapshot: { publicKey: null, config, serverKeys: null, manifestRaw: null },
-    };
-  }
-
-  // The client's key pair is registered with the session; the server's public keys come
-  // back and the keyring derives the transit keys from both. With API client encryption
-  // on, the manifest then arrives encrypted for that key, so bootstrap is not ready until
-  // both are in place.
-  const pair = await keyStore.getOrCreate();
-  const serverKeys = await registerTransitKey(pair.publicKey);
   const keyring = new TransitKeyring(pair, serverKeys, fetchTransitServerKeys);
   if (config.apiClientEncryptionEnabled) {
     setClientManifestKeyring(keyring);
@@ -154,6 +193,65 @@ async function bootstrapOnline(
       manifestRaw: config.apiClientEncryptionEnabled ? getClientManifestRaw() : null,
     },
   };
+}
+
+/** A key the server will bind only after the emailed code: wait for it, Zero closed. */
+async function waitForCode(
+  config: EncryptionConfig,
+  pair: TransitKeyPair,
+  serverKeys: TransitServerKeys,
+  challenge: TransitKeyChallenge,
+): Promise<OnlineOutcome> {
+  const fingerprint = await transitKeyFingerprint(pair.publicKey);
+  consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_START, {
+    message: '[encryptionlog] Transit key waiting for email verification',
+    // A challenge for a key other than this one: the code could never verify.
+    fingerprintMismatch: fingerprint !== null && fingerprint !== challenge.fingerprint,
+  });
+  return {
+    state: { ...initialState(), config, verification: { challenge, fingerprint } },
+    snapshot: null,
+    pending: { config, pair, serverKeys, challenge },
+  };
+}
+
+/** Registers `pair` with a fresh proof of possession made from `serverKeys`. */
+async function registerWithProof(
+  pair: TransitKeyPair,
+  serverKeys: TransitServerKeys,
+): Promise<TransitKeyRegistration> {
+  const pop = await buildTransitKeyPop(pair, serverKeys);
+  return registerTransitKey(pair.publicKey, pop);
+}
+
+async function bootstrapOnline(keyStore: TransitKeyStore): Promise<OnlineOutcome> {
+  const config = await fetchEncryptionConfig();
+
+  consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_START, {
+    message: '[encryptionlog] Encryption config fetched',
+    clientEncryptionEnabled: config.clientEncryptionEnabled,
+    apiClientEncryptionEnabled: config.apiClientEncryptionEnabled,
+  });
+
+  if (!config.clientEncryptionEnabled && !config.apiClientEncryptionEnabled) {
+    return {
+      state: readyState(config, null, false),
+      snapshot: { publicKey: null, config, serverKeys: null, manifestRaw: null },
+      pending: null,
+    };
+  }
+
+  // The client's key pair is registered with the session, with a proof of possession derived
+  // from the server's public keys; the keyring then derives the transit keys from both. With
+  // API client encryption on, the manifest arrives encrypted for that key, so bootstrap is not
+  // ready until both are in place. A key that is not yet the session's waits for the emailed code.
+  const pair = await keyStore.getOrCreate();
+  const serverKeys = await fetchTransitServerKeys();
+  const registration = await registerWithProof(pair, serverKeys);
+  if (registration.status === 'verification_required') {
+    return waitForCode(config, pair, serverKeys, registration.challenge);
+  }
+  return { ...(await establishKeyring(config, pair, registration.serverKeys)), pending: null };
 }
 
 /**
@@ -198,24 +296,44 @@ export async function performEncryptionBootstrap(
   scopeKey: string,
   options: Pick<EncryptionBootstrapOptions, 'cache'> & { newSession?: boolean } = {},
 ): Promise<EncryptionBootstrapState> {
+  return (await runEncryptionBootstrap(keyStore, scopeKey, options)).state;
+}
+
+/**
+ * performEncryptionBootstrap with what a key waiting for the emailed code needs to finish. A
+ * setup waiting for a code saves nothing: only a registered key is a setup to start from.
+ */
+async function runEncryptionBootstrap(
+  keyStore: TransitKeyStore,
+  scopeKey: string,
+  options: Pick<EncryptionBootstrapOptions, 'cache'> & { newSession?: boolean },
+): Promise<BootstrapOutcome> {
   const saved = options.newSession ? null : options.cache?.load(scopeKey);
   const fromSaved = saved ? await bootstrapFromSnapshot(keyStore, saved) : null;
   if (fromSaved) {
     consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_SUCCESS, {
       message: '[encryptionlog] Set up from the last saved setup; checking with the server',
     });
-    return fromSaved;
+    return { state: fromSaved, pending: null };
   }
-  const { state, snapshot } = await bootstrapOnline(keyStore);
-  options.cache?.save(scopeKey, snapshot);
-  return state;
+  const { state, snapshot, pending } = await bootstrapOnline(keyStore);
+  if (snapshot) options.cache?.save(scopeKey, snapshot);
+  return { state, pending };
+}
+
+/** Where a setup failed, for the log. Exported for tests. */
+export function bootstrapFailureStage(err: unknown): 'key_store' | 'blocked' | 'verification' | 'registration' {
+  if (err instanceof TransitKeyUnavailableError) return 'key_store';
+  if (err instanceof TransitRegistrationBlockedError) return 'blocked';
+  if (err instanceof TransitKeyVerificationError) return 'verification';
+  return 'registration';
 }
 
 /** A failed setup leaves Zero closed until it is retried, so it is never only a warning. */
 function logBootstrapFailure(logger: Logger, err: unknown): void {
   logger.error(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {
     message: '[encryptionlog] Encryption setup failed',
-    stage: err instanceof TransitKeyUnavailableError ? 'key_store' : 'registration',
+    stage: bootstrapFailureStage(err),
     storage: err instanceof TransitKeyUnavailableError ? err.storage : undefined,
     error: err instanceof Error ? err.message : String(err),
   });
@@ -246,6 +364,19 @@ function sameServerKeys(a: TransitServerKeys | null, b: TransitServerKeys | null
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * Tabs and windows of one browser share the session and the key, so the server gives them the
+ * same challenge. A tab that verifies the key or replaces its code says so here; the message
+ * carries nothing, and each waiting tab asks the server where it stands.
+ */
+const TRANSIT_KEY_CHANNEL = 'xyne-transit-key';
+const TRANSIT_KEY_CHANGED = 'transit-key-changed';
+
+/** The pending verification of this provider's current bootstrap run. */
+interface ActivePending extends PendingVerification {
+  requestVersion: number;
+}
+
 export function useEncryptionBootstrapInit(
   scope: EncryptionBootstrapScope,
   options: EncryptionBootstrapOptions,
@@ -267,18 +398,175 @@ export function useEncryptionBootstrapInit(
   const revalidating = useRef(false);
   // Set by reset({ newSession: true }) for the bootstrap it starts.
   const newSession = useRef(false);
+  const pending = useRef<ActivePending | null>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
 
   if (currentScopeKey.current !== scopeKey) {
     currentScopeKey.current = scopeKey;
     requestVersion.current += 1;
+    pending.current = null;
     decryptionCache.clear();
     clearClientManifest();
   }
+
+  const isCurrent = useCallback(
+    (version: number) => currentScopeKey.current === scopeKey && requestVersion.current === version,
+    [scopeKey],
+  );
+
+  /** Applies a run's outcome if this provider still waits on it. */
+  const settle = useCallback(
+    (run: BootstrapRun, version: number): Promise<void> =>
+      run.promise
+        .then(outcome => {
+          // A challenge is not kept for later mounts: the server answers a new register with
+          // the current one (a resend replaces it) and mails nothing.
+          if (outcome.pending && globalFetch === run) globalFetch = null;
+          if (!isCurrent(version)) return;
+          pending.current = outcome.pending ? { ...outcome.pending, requestVersion: version } : null;
+          setScopedState({ scopeKey, state: outcome.state });
+        })
+        .catch(err => {
+          if (!isCurrent(version)) return;
+          pending.current = null;
+          setScopedState({
+            scopeKey,
+            state: { ...initialState(), error: err instanceof Error ? err : new Error(String(err)) },
+          });
+        }),
+    [isCurrent, scopeKey],
+  );
+
+  /**
+   * Finishes a waiting bootstrap with what it already has (nothing before registration reruns),
+   * and saves the result as the setup later starts begin from.
+   */
+  const continuePending = useCallback(
+    (
+      active: ActivePending,
+      next: () => Promise<{ state: EncryptionBootstrapState; snapshot: EncryptionBootstrapSnapshot }>,
+    ): Promise<void> => {
+      // Same run, even if its challenge was replaced since; null once another path finished it.
+      if (pending.current?.requestVersion !== active.requestVersion || !isCurrent(active.requestVersion)) {
+        return Promise.resolve();
+      }
+      pending.current = null;
+      const promise = next().then(({ state, snapshot }) => {
+        cache.current?.save(scopeKey, snapshot);
+        return { state, pending: null };
+      });
+      promise.catch((err: unknown) => logBootstrapFailure(logger.current, err));
+      const run = { scopeKey, promise };
+      globalFetch = run;
+      return settle(run, active.requestVersion);
+    },
+    [isCurrent, scopeKey, settle],
+  );
+
+  const replaceChallenge = useCallback(
+    (active: ActivePending, challenge: TransitKeyChallenge): void => {
+      const current = pending.current;
+      if (current?.requestVersion !== active.requestVersion || !isCurrent(active.requestVersion)) return;
+      pending.current = { ...current, challenge };
+      setScopedState(current =>
+        current.scopeKey === scopeKey && current.state.verification
+          ? { scopeKey, state: { ...current.state, verification: { ...current.state.verification, challenge } } }
+          : current,
+      );
+    },
+    [isCurrent, scopeKey],
+  );
+
+  const announceChange = useCallback(() => {
+    try {
+      channel.current?.postMessage(TRANSIT_KEY_CHANGED);
+    } catch {
+      // Other tabs then find out on their next submit (expired) or reload.
+    }
+  }, []);
+
+  const submitVerificationCode = useCallback(
+    async (code: string): Promise<TransitKeyVerification> => {
+      const active = pending.current;
+      if (!active) throw new Error('No transit key verification pending');
+      const sealed = await sealTransitKeyCode(active.pair, active.serverKeys, active.challenge.challengeId, code);
+      const result = await verifyTransitKey(active.challenge.challengeId, sealed);
+      if (result.status === 'verified') {
+        announceChange();
+        // The verify call registered the key and returned the server keys.
+        await continuePending(active, () => establishKeyring(active.config, active.pair, result.serverKeys));
+      }
+      return result;
+    },
+    [continuePending, announceChange],
+  );
+
+  const resendVerificationCode = useCallback(async (): Promise<TransitKeyResend> => {
+    const active = pending.current;
+    if (!active) throw new Error('No transit key verification pending');
+    const result = await resendTransitKeyCode(active.challenge.challengeId);
+    if (result.status === 'sent') {
+      const challenge = { ...active.challenge, challengeId: result.challengeId, expiresAt: result.expiresAt };
+      replaceChallenge(active, challenge);
+      announceChange();
+    }
+    return result;
+  }, [announceChange, replaceChallenge]);
+
+  /**
+   * Another tab verified the key or replaced its code: register again for this tab's session.
+   * A registered key finishes the bootstrap; otherwise the answer is the current challenge (a
+   * resend moved it), mailed nowhere. The pending verification stays usable meanwhile, so a code
+   * submitted here at the same time still works.
+   */
+  const refreshFromServer = useCallback(
+    async (active: ActivePending): Promise<void> => {
+      let registration: TransitKeyRegistration;
+      try {
+        registration = await registerWithProof(active.pair, active.serverKeys);
+      } catch (err) {
+        // Only a hint from another tab: this one keeps its challenge.
+        logger.current.warn(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {
+          message: '[encryptionlog] Transit key refresh after another tab failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+      if (registration.status === 'registered') {
+        const { serverKeys } = registration;
+        await continuePending(active, () => establishKeyring(active.config, active.pair, serverKeys));
+      } else {
+        replaceChallenge(active, registration.challenge);
+      }
+    },
+    [continuePending, replaceChallenge],
+  );
+
+  // Read by the channel listener, which lives as long as the provider.
+  const onKeyChanged = useRef<() => void>(() => {});
+  onKeyChanged.current = (): void => {
+    const active = pending.current;
+    if (active) void refreshFromServer(active);
+  };
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const opened = new BroadcastChannel(TRANSIT_KEY_CHANNEL);
+    opened.onmessage = (event: MessageEvent): void => {
+      if (event.data === TRANSIT_KEY_CHANGED) onKeyChanged.current();
+    };
+    channel.current = opened;
+    return (): void => {
+      opened.close();
+      channel.current = null;
+    };
+  }, []);
 
   const reset = useCallback((options?: { newSession?: boolean }) => {
     newSession.current = options?.newSession === true;
     globalFetch = null;
     requestVersion.current += 1;
+    pending.current = null;
     decryptionCache.clear();
     clearClientManifest();
     setScopedState({ scopeKey, state: initialState() });
@@ -287,12 +575,13 @@ export function useEncryptionBootstrapInit(
 
   useEffect(() => {
     const activeRequestVersion = ++requestVersion.current;
+    pending.current = null;
     setScopedState(current =>
       current.scopeKey === scopeKey ? current : { scopeKey, state: initialState() },
     );
 
     if (!globalFetch || globalFetch.scopeKey !== scopeKey) {
-      const promise = performEncryptionBootstrap(keyStore.current, scopeKey, {
+      const promise = runEncryptionBootstrap(keyStore.current, scopeKey, {
         cache: cache.current,
         newSession: newSession.current,
       });
@@ -302,30 +591,8 @@ export function useEncryptionBootstrapInit(
       globalFetch = { scopeKey, promise };
     }
 
-    globalFetch.promise
-      .then(state => {
-        if (
-          currentScopeKey.current === scopeKey &&
-          requestVersion.current === activeRequestVersion
-        ) {
-          setScopedState({ scopeKey, state });
-        }
-      })
-      .catch(err => {
-        if (
-          currentScopeKey.current === scopeKey &&
-          requestVersion.current === activeRequestVersion
-        ) {
-          setScopedState({
-            scopeKey,
-            state: {
-              ...initialState(),
-              error: err instanceof Error ? err : new Error(String(err)),
-            },
-          });
-        }
-      });
-  }, [bootstrapVersion, scopeKey]);
+    void settle(globalFetch, activeRequestVersion);
+  }, [bootstrapVersion, scopeKey, settle]);
 
   const state = useMemo(
     () => (scopedState.scopeKey === scopeKey ? scopedState.state : initialState()),
@@ -342,8 +609,17 @@ export function useEncryptionBootstrapInit(
     const startedVersion = requestVersion.current;
     const previous = latestState.current;
     bootstrapOnline(keyStore.current)
-      .then(({ state: fresh, snapshot }) => {
+      .then(({ state: fresh, snapshot, pending: waiting }) => {
         if (currentScopeKey.current !== scopeKey || requestVersion.current !== startedVersion) return;
+        if (!snapshot) {
+          // The server no longer binds this key to the session without the emailed code (it
+          // was revoked, say): drop the saved setup and wait for the code, as a new setup would.
+          cache.current?.clear(scopeKey);
+          globalFetch = null;
+          pending.current = waiting ? { ...waiting, requestVersion: startedVersion } : null;
+          setScopedState({ scopeKey, state: fresh });
+          return;
+        }
         // The snapshot the saved-setup keyring was built from, read before it is replaced.
         const savedServerKeys = cache.current?.load(scopeKey)?.serverKeys ?? null;
         cache.current?.save(scopeKey, snapshot);
@@ -353,7 +629,7 @@ export function useEncryptionBootstrapInit(
           previous.keyring.clientPublicKey === fresh.keyring.clientPublicKey &&
           sameServerKeys(savedServerKeys, snapshot.serverKeys);
         const next = keepKeyring ? { ...fresh, keyring: previous.keyring } : fresh;
-        globalFetch = { scopeKey, promise: Promise.resolve(next) };
+        globalFetch = { scopeKey, promise: Promise.resolve({ state: next, pending: null }) };
         setScopedState({ scopeKey, state: next });
       })
       .catch((err: unknown) => {
@@ -380,7 +656,10 @@ export function useEncryptionBootstrapInit(
       });
   }, [scopeKey]);
 
-  return useMemo(() => ({ ...state, reset, revalidate }), [state, reset, revalidate]);
+  return useMemo(
+    () => ({ ...state, reset, revalidate, submitVerificationCode, resendVerificationCode }),
+    [state, reset, revalidate, submitVerificationCode, resendVerificationCode],
+  );
 }
 
 export function resetGlobalEncryptionBootstrap(): void {

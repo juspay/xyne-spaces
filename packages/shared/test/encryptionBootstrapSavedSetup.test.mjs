@@ -39,6 +39,8 @@ async function fakeServer({ apiEncryption = true, encryption = true } = {}) {
         if (path === '/transit/config') {
           return json({ clientEncryptionEnabled: encryption, apiClientEncryptionEnabled: encryption && apiEncryption });
         }
+        // Fetched before registering: the proof of possession is derived from these keys.
+        if (path === '/transit/server-keys') return json(serverKeys);
         if (path === '/transit/register') {
           state.registered = init.body.publicKey;
           return json(serverKeys);

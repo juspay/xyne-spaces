@@ -2,6 +2,10 @@ import type { FieldFacts } from '@xyne/shared';
 import { config } from '@/config/env';
 import type {
   ClientEncryptionConfig,
+  RegisterTransitKeyInput,
+  RegisterTransitKeyResult,
+  ResendTransitKeyCodeResult,
+  VerifyTransitKeyResult,
   ComposeInput,
   ComposeItemResult,
   DeriveFactsInput,
@@ -57,6 +61,28 @@ const provider: EncryptionProvider = {
 
   async registerTransitClientKey(_sessionId: string, _clientKey: string): Promise<TransitServerKeys> {
     return unsupported('registerTransitClientKey');
+  },
+
+  async registerTransitKey(_input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult> {
+    return unsupported('registerTransitKey');
+  },
+
+  async verifyTransitKey(_input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult> {
+    return unsupported('verifyTransitKey');
+  },
+
+  async resendTransitKeyCode(_input: { authToken: string; challengeId: string }): Promise<ResendTransitKeyCodeResult> {
+    return unsupported('resendTransitKeyCode');
+  },
+
+  async discardTransitKeyChallenge(_input: { authToken: string; challengeId: string }): Promise<void> {
+    return unsupported('discardTransitKeyChallenge');
+  },
+
+  async revokeTransitSessionKey(_sessionId: string): Promise<void> {
+    // Nothing is registered without client encryption.
+    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return;
+    return unsupported('revokeTransitSessionKey');
   },
 
   async transitClientKey(_sessionId: string): Promise<string | undefined> {

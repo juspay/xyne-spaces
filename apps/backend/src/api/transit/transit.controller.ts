@@ -24,8 +24,9 @@ export const transitConfig = controller(api.transit.config, async () => {
 });
 
 /**
- * GET /transit/server-keys: the encryption service's public keys, for a client that meets a key
- * id it has not derived yet (a server key added by rotation).
+ * GET /transit/server-keys: the encryption service's public keys. A client fetches them before
+ * registering (its proof of possession is derived from them), and for a key id it has not derived
+ * yet (a server key added by rotation).
  */
 export const transitServerKeys = controller(api.transit.serverKeys, async (input) => {
   try {
