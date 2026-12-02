@@ -34,7 +34,7 @@ export type TransitKeyDevice = { platform?: string; userAgent?: string; ip?: str
 /**
  * `POST /internal/transit/register-key`: the encryption service checks the client's proof of
  * possession and, unless the key is already the session's, emails a code (TRANSIT_KEY_OTP_MODE).
- * The session and member come from `authToken`.
+ * The session, member and the address the code goes to come from `authToken`.
  */
 export type RegisterTransitKeyInput = {
   authToken: string;
@@ -42,8 +42,6 @@ export type RegisterTransitKeyInput = {
   clientKey: string;
   /** Proof of possession, opaque here. */
   pop?: string;
-  /** The member's address; the encryption service stores it only if it has none for the member. */
-  email?: string;
   device?: TransitKeyDevice;
 };
 
@@ -59,7 +57,7 @@ export type RegisterTransitKeyResult =
       /** The code email sealed to the egress transit proxy: post it to `/deliver`, it cannot be read here. */
       sealedEmail?: string;
     }
-  | { status: 'daily_cap' | 'email_failed' | 'no_contact' };
+  | { status: 'daily_cap' | 'email_failed' };
 
 export type VerifyTransitKeyResult =
   | { status: 'verified'; serverKeys: TransitServerKeys }
@@ -68,7 +66,7 @@ export type VerifyTransitKeyResult =
 
 export type ResendTransitKeyCodeResult =
   | { status: 'sent'; challengeId: string; expiresAt: number; sealedEmail?: string }
-  | { status: 'expired' | 'cooldown' | 'daily_cap' | 'email_failed' | 'no_contact' };
+  | { status: 'expired' | 'cooldown' | 'daily_cap' | 'email_failed' };
 
 export type YSweetSocketKey = {
   nonce: string;
@@ -318,7 +316,7 @@ export interface EncryptionProvider {
   /** The code for a challenge, sealed by the client with the key being verified. */
   verifyTransitKey(input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
   /** A new code for a challenge; the old one stops working. */
-  resendTransitKeyCode(input: { authToken: string; challengeId: string; email?: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
+  resendTransitKeyCode(input: { authToken: string; challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
   /** Drops a challenge whose email could not be delivered. */
   discardTransitKeyChallenge(input: { authToken: string; challengeId: string }): Promise<void>;
   /** Forgets a revoked session's transit key; its next registration needs a code. */

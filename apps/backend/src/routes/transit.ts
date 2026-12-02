@@ -51,12 +51,14 @@ function serviceUnavailable(res: Response, what: string, req: Request, err: unkn
 // GET /server-keys moved to src/api/transit (contracts in @xyne/shared). Not moved: register,
 // register/verify and register/resend (rate limited).
 
-/** The caller's access token and device, for the encryption service; null without a session. */
-function caller(req: Request): { authToken: string; email?: string; device: TransitKeyDevice } | null {
+/**
+ * The caller's access token and device, for the encryption service; null without a session. The
+ * address the code goes to is the token's own `email` claim, read by the encryption service.
+ */
+function caller(req: Request): { authToken: string; device: TransitKeyDevice } | null {
   if (!req.user?.sid || !req.authToken) return null;
   return {
     authToken: req.authToken,
-    email: req.user.email,
     device: { platform: resolveDevicePlatform(req), userAgent: req.headers['user-agent'], ip: req.ip },
   };
 }
@@ -128,7 +130,6 @@ router.post('/register', registerLimiter, async (req: Request, res: Response) =>
         res.status(429).json(dailyLimit);
         return;
       case 'email_failed':
-      case 'no_contact':
         res.status(502).json(emailFailed);
         return;
     }
@@ -202,7 +203,6 @@ router.post('/register/resend', verificationLimiter, async (req: Request, res: R
         res.status(429).json(dailyLimit);
         return;
       case 'email_failed':
-      case 'no_contact':
         res.status(502).json(emailFailed);
         return;
     }
