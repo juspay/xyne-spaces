@@ -165,6 +165,30 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         privilegedFields: [RECORDING, SKILLS, CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [...MENTION_EVENTS],
       };
+    // A flow-card click. NO eventType: none of these four call sites sends one,
+    // and that absence is load-bearing — the runtime withholds ask-user-question
+    // without it (see the TODO at the answer continuation). Granting one to make
+    // the migration tidy would change what the agent can do.
+    //
+    // The skip is equivalence: these sites pass no org and, for three of them, no
+    // authenticated user either, so the backstop never ran. Their real guard is
+    // upstream — the route binds the card's target to the verified clicker before
+    // any of them is reached.
+    case "flowCard":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS],
+        eventTypes: [],
+      };
+    // Accepting an agent-call proposal — the one card path that sends an
+    // eventType, and the only one whose run belongs to the clicker rather than
+    // to a card-baked target.
+    case "agentCall":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
+        eventTypes: ["APP_MENTIONED"],
+      };
   }
 }
 

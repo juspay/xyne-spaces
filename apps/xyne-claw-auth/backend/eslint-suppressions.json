@@ -316,7 +316,7 @@
   },
   "src/routes/flow-action.ts": {
     "no-restricted-globals": {
-      "count": 9
+      "count": 4
     }
   },
   "src/routes/lib/branching.ts": {

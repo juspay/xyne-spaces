@@ -129,7 +129,26 @@ export type SpacesActor =
    * owned by someone else is the route's digital-twin agent gate, NOT the event
    * token — the token names the sender and nothing more.
    */
-  | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string };
+  | { kind: "spacesMention"; userId: string; orgId: string; agentSlug: string; verifiedSenderId: string }
+  /**
+   * A click on a flow card the agent posted. `userId` is the card's target —
+   * the user the run belongs to — which the route binds to the verified clicker
+   * before dispatch (matchesCallerUserId, or same-org for an owner-signed
+   * automation card, where the approver deliberately is NOT the owner).
+   *
+   * `orgId` is omitted on purpose, and that is load-bearing: these call sites
+   * send no x-org-id, so the agent lookup resolves from the OWNER's user record
+   * today. Pinning the agent's org here instead would change which row a
+   * cross-org lookup finds.
+   */
+  | { kind: "flowCard"; userId: string; orgId?: string; agentSlug: string | undefined }
+  /**
+   * Accepting an agent-call proposal. Unlike flowCard the run belongs to the
+   * CLICKER, and the proof is different too: a visibility ACL scoped to that
+   * clicker plus single-use consumption of the card. Kept separate because it
+   * is the only one of these paths that sends an eventType.
+   */
+  | { kind: "agentCall"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }

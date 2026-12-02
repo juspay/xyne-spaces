@@ -50,6 +50,8 @@ const ALL_ACTORS = [
   { kind: "continuation" as const, userId: "u", orgId: "o", agentSlug: "a", parentSessionId: "p" },
   { kind: "artifactApp" as const, userId: "u", orgId: "o", agentSlug: "a" },
   { kind: "spacesMention" as const, userId: "u", orgId: "o", agentSlug: "a", verifiedSenderId: "sender-1" },
+  { kind: "flowCard" as const, userId: "u", agentSlug: "a" },
+  { kind: "agentCall" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -292,6 +294,20 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       fields: ["recordingRefs", "skills", "callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"],
     }],
+    // No eventType: none of the four card sites sends one, and that absence is
+    // what keeps ask-user-question withheld. Granting it would change behaviour.
+    ["flowCard", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl"],
+      eventTypes: [],
+    }],
+    // The one card path that does send an eventType, and the only one whose run
+    // belongs to the clicker rather than a card-baked target.
+    ["agentCall", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "eventType"],
+      eventTypes: ["APP_MENTIONED"],
+    }],
   ];
 
   for (const [kind, expected] of matrix) {
@@ -428,6 +444,71 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
       const res = await dispatch(actor, { agentConfig: { designSystem: "x" }, providerConfigs: { claude: {} } });
       expect(res.ok).toBe(true);
       expect(state.startRunInputs).toHaveLength(1);
+    }
+  });
+});
+
+describe("flow-card and agent-call actors — the narrowest grants in the model", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const card = ALL_ACTORS.find((a) => a.kind === "flowCard")!;
+  const call = ALL_ACTORS.find((a) => a.kind === "agentCall")!;
+  const send = (actor: (typeof ALL_ACTORS)[number], body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+
+  it("accepts the two fields a card continuation actually sends", async () => {
+    state.startRunInputs = [];
+    const res = await send(card, {
+      callbackUrl: "http://auth.local/cb",
+      progressUrl: "http://auth.local/pr",
+    });
+    expect(res.ok).toBe(true);
+    expect(state.startRunInputs).toHaveLength(1);
+  });
+
+  it("refuses eventType from a card continuation, even APP_MENTIONED", async () => {
+    // These four sites send none. Withholding it preserves the runtime
+    // withholding ask-user-question, which is today's behaviour.
+    for (const value of ["APP_MENTIONED", "USER_MENTIONED", "automation", "artifact_app"]) {
+      state.startRunInputs = [];
+      const res = await send(card, { eventType: value });
+      expect(res).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain("eventType");
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("lets the agent-call actor send APP_MENTIONED and nothing else", async () => {
+    state.startRunInputs = [];
+    expect((await send(call, { eventType: "APP_MENTIONED" })).ok).toBe(true);
+    for (const value of ["USER_MENTIONED", "DIRECT_MESSAGE", "automation", "scheduled_job", "artifact_app"]) {
+      state.startRunInputs = [];
+      expect(await send(call, { eventType: value })).toMatchObject({ ok: false, status: 400 });
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("refuses every other gated field from both", async () => {
+    for (const actor of [card, call]) {
+      for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills",
+                           "agentConfig", "providerConfigs", "triggerSource", "sessionToken"]) {
+        state.startRunInputs = [];
+        const res = await send(actor, { [field]: {} });
+        expect(res).toMatchObject({ ok: false, status: 400 });
+        if (!res.ok) expect(res.error).toContain(field);
+        expect(state.startRunInputs).toHaveLength(0);
+      }
+    }
+  });
+
+  it("pins no org, so the run layer resolves it from the owner's record", async () => {
+    // These call sites send no x-org-id today, so the agent lookup falls back to
+    // resolved.orgId. Passing an explicit org would change a cross-org lookup.
+    for (const actor of [card, call]) {
+      state.startRunInputs = [];
+      const res = await send(actor, { callbackUrl: "http://auth.local/cb" });
+      expect(res.ok).toBe(true);
+      expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
+      expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
     }
   });
 });
