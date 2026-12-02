@@ -1,14 +1,15 @@
 import { api, type AnalyticsQuery } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
+import { analyticsAdmin } from '@/api/analytics/analytics.access';
 import { ContractError, controller } from '@/framework/api';
 import { createQueryService } from '@/services/queryService/queryService';
 import { logger } from '@/utils/logger';
 
 /**
  * The analytics query API on the typed framework (a controller per route). The request has been
- * checked against its contract (limits included) and the access checks have run (routes.ts:
- * ANALYTICS admin, then a workspace member who is not a guest), so a controller only checks the
- * query against the entity's fields and runs it.
+ * checked against its contract (limits included) and its access checks have run (a workspace, and
+ * ANALYTICS admin; no route ACL: it would look for an ANALYTICS-QUERY resource, which does not
+ * exist), so a controller only checks the query against the entity's fields and runs it.
  */
 
 const queryService = createQueryService(DatabaseClient.getInstance());
@@ -31,12 +32,12 @@ async function checkAgainstFields(query: AnalyticsQuery): Promise<void> {
 }
 
 /** GET /analytics-query/fields */
-export const analyticsQueryFields = controller(api.analyticsQuery.fields, ({ query }) =>
+export const analyticsQueryFields = controller(api.analyticsQuery.fields, { checks: analyticsAdmin }, ({ query }) =>
   orInternalError(async () => ({ success: true as const, data: await queryService.getAvailableFields(query.entityType) })),
 );
 
 /** POST /analytics-query/validate */
-export const analyticsQueryValidate = controller(api.analyticsQuery.validate, ({ body }) =>
+export const analyticsQueryValidate = controller(api.analyticsQuery.validate, { checks: analyticsAdmin }, ({ body }) =>
   orInternalError(async () => {
     await checkAgainstFields(body);
     return { success: true as const, valid: true as const };
@@ -44,7 +45,7 @@ export const analyticsQueryValidate = controller(api.analyticsQuery.validate, ({
 );
 
 /** POST /analytics-query */
-export const analyticsQueryRun = controller(api.analyticsQuery.run, ({ body }) =>
+export const analyticsQueryRun = controller(api.analyticsQuery.run, { checks: analyticsAdmin }, ({ body }) =>
   orInternalError(async () => {
     await checkAgainstFields(body);
     const result = await queryService.execute(body);

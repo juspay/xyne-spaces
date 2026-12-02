@@ -3,7 +3,7 @@ import { api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { group, implement } from '@/framework/api';
-import { analyticsWorkspace, resourceAccess, routeAcl, workspaceMemberNotGuest } from '@/framework/dashboardAccess';
+import { resourceAccess, routeAcl } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
   activeChannels,
@@ -797,7 +797,7 @@ export const routes = implement(api, {
     get: getEmoji,
     delete: deleteEmoji,
   },
-  analytics: group({ checks: { workspace: analyticsWorkspace(), acl: routeAcl(), analytics: resourceAccess('ANALYTICS', AccessType.ADMIN) } }, {
+  analytics: {
     multiPullRequests: multiPullRequestController.getAllPullRequests,
     messagesExchanged,
     activeUsers,
@@ -811,12 +811,12 @@ export const routes = implement(api, {
     totalCallsDuration,
     usersOnboarded,
     topUsersByMessages,
-  }),
-  analyticsQuery: group({ checks: { analytics: resourceAccess('ANALYTICS', AccessType.ADMIN), member: workspaceMemberNotGuest() } }, {
+  },
+  analyticsQuery: {
     fields: analyticsQueryFields,
     validate: analyticsQueryValidate,
     run: analyticsQueryRun,
-  }),
+  },
   notifications: {
     list: listNotifications,
     subscribe,
