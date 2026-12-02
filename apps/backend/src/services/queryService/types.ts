@@ -1,13 +1,18 @@
-import { z } from 'zod';
-import { FormEntityType } from '@xyne/shared';
+import {
+  ANALYTICS_QUERY_COMPARISON_OPERATORS,
+  ANALYTICS_QUERY_ENTITY_TYPES,
+  ANALYTICS_QUERY_LOGICAL_OPERATORS,
+  FormEntityType,
+  type AnalyticsQuery,
+  type AnalyticsQueryFieldCondition,
+  type AnalyticsQueryLogicalFilter,
+} from '@xyne/shared';
 
-export const SUPPORTED_ENTITY_TYPES = [
-  FormEntityType.TICKET,
-  FormEntityType.SUB_TICKET,
-  FormEntityType.RELEASE_ENV_FORM,
-  FormEntityType.RELEASE_MIGRATION_FORM,
-  'USER_WORKLOAD_MAPPING',
-] as const;
+// The request (its schema and limits) is the route contract's, in @xyne/shared
+// (api/analytics-query). The names below are the query builder's.
+export { ANALYTICS_QUERY_MAX_LIMIT as MAX_QUERY_LIMIT } from '@xyne/shared';
+
+export const SUPPORTED_ENTITY_TYPES = ANALYTICS_QUERY_ENTITY_TYPES;
 
 export type SupportedEntityType = (typeof SUPPORTED_ENTITY_TYPES)[number];
 
@@ -17,9 +22,6 @@ export function isSupportedEntityType(entityType: string): entityType is Support
 
 export const ENTITY_TYPE_TO_PRISMA_MODEL: Record<SupportedEntityType, string> = {
   [FormEntityType.TICKET]: 'Ticket',
-  [FormEntityType.SUB_TICKET]: 'SubTicket',
-  [FormEntityType.RELEASE_ENV_FORM]: "ReleaseChangeType",
-  [FormEntityType.RELEASE_MIGRATION_FORM]: "ReleaseChangeType",
   USER_WORKLOAD_MAPPING: 'UserWorkloadMapping',
 };
 
@@ -31,31 +33,10 @@ export function isValidFormEntityType(entityType: string): entityType is FormEnt
   return Object.values(FormEntityType).includes(entityType as FormEntityType);
 }
 
-/**
- * Logical operator for combining conditions
- */
-export const LOGICAL_OPERATORS = ['AND', 'OR'] as const;
+export const LOGICAL_OPERATORS = ANALYTICS_QUERY_LOGICAL_OPERATORS;
 export type LogicalOperator = (typeof LOGICAL_OPERATORS)[number];
 
-/**
- * Comparison operators for field conditions
- */
-export const COMPARISON_OPERATORS = [
-  'equals',
-  'notEquals',
-  'in',
-  'notIn',
-  'contains',
-  'startsWith',
-  'endsWith',
-  'gt',
-  'gte',
-  'lt',
-  'lte',
-  'between',
-  'isEmpty',
-  'isNotEmpty',
-] as const;
+export const COMPARISON_OPERATORS = ANALYTICS_QUERY_COMPARISON_OPERATORS;
 export type ComparisonOperator = (typeof COMPARISON_OPERATORS)[number];
 
 
@@ -74,27 +55,8 @@ export const SINGLE_VALUE_OPERATORS = [
 
 export const ARRAY_VALUE_OPERATORS = ['in', 'notIn', 'between'] as const;
 
-/**
- * Field condition - a single filter on a field
- */
-export interface FieldCondition {
-  /** Field name (system field or 'custom.<fieldId>') */
-  field: string;
-  /** Comparison operator */
-  operator: ComparisonOperator;
-  /** Filter value */
-  value: any;
-}
-
-/**
- * Logical filter - supports nested AND/OR groups
- */
-export interface LogicalFilter {
-  /** Logical operator to combine conditions */
-  operator: LogicalOperator;
-  /** Conditions - can be field conditions or nested logical filters */
-  conditions: (FieldCondition | LogicalFilter)[];
-}
+export type FieldCondition = AnalyticsQueryFieldCondition;
+export type LogicalFilter = AnalyticsQueryLogicalFilter;
 
 /**
  * Type guard to check if a filter is a LogicalFilter
@@ -110,21 +72,8 @@ export function isLogicalFilter(filter: unknown): filter is LogicalFilter {
   );
 }
 
-/**
- * Generic query interface for querying any entity type
- */
-export interface GenericQuery {
-  entityType: string;
-  projectId?: string;
-  select?: string[];
-  filters?: LogicalFilter;
-  aggregations?: Aggregation[];
-  groupBy?: string[];
-  orderBy?: OrderBy[];
-  limit?: number;
-  offset?: number;
-  dateGranularity?: 'hour' | 'day' | 'week' | 'month';
-}
+/** A checked query (the route contract's body). */
+export type GenericQuery = AnalyticsQuery;
 
 /**
  * Aggregation function
@@ -204,53 +153,4 @@ export interface QueryResult {
     count: number;
     executionTimeMs: number;
   };
-}
-
-const AggregationSchema = z.object({
-  function: z.enum(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX']),
-  field: z.string(),
-  alias: z.string().optional(),
-});
-
-const OrderBySchema = z.object({
-  field: z.string(),
-  direction: z.enum(['ASC', 'DESC']),
-});
-
-const FieldConditionSchema = z.object({
-  field: z.string().min(1),
-  operator: z.enum(COMPARISON_OPERATORS),
-  value: z.unknown(),
-});
-
-const LogicalFilterSchema = z.object({
-  operator: z.enum(LOGICAL_OPERATORS),
-  conditions: z.array(z.lazy(() => z.union([FieldConditionSchema, LogicalFilterSchema]))).min(1),
-}) as any;
-
-const GenericQuerySchema = z.object({
-  entityType: z.string(),
-  projectId: z.string().optional(),
-  select: z.array(z.string()).optional(),
-  filters: LogicalFilterSchema.optional(),
-  aggregations: z.array(AggregationSchema).optional(),
-  groupBy: z.array(z.string()).optional(),
-  orderBy: z.array(OrderBySchema).optional(),
-  limit: z.number().int().positive().optional(),
-  offset: z.number().int().nonnegative().optional(),
-  dateGranularity: z.enum(['hour', 'day', 'week', 'month']).optional(),
-});
-
-/**
- * Parse and validate a generic query
- */
-export function parseGenericQuery(data: unknown): { success: boolean; query?: GenericQuery; error?: string } {
-  const result = GenericQuerySchema.safeParse(data);
-  if (!result.success) {
-    return {
-      success: false,
-      error: result.error.issues.map(e => e.message).join(', '),
-    };
-  }
-  return { success: true, query: result.data };
 }
