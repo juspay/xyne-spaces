@@ -307,7 +307,9 @@ export class VespaFileWorker {
 	 */
 	private async handleFeed(schema: VespaSchema, data: InsertDocument): Promise<void> {
 		logger.info(`[VESPA_FILE_WORKER]: feed ${schema}/${data.docId}`);
-		const [result] = await vespaClient.crudService.insert([data], schema);
+		// the gateway needs the workspace to open a keyed canvas; not every gateway feed plan names it for files.
+		const workspaceId = (data as { workspaceId?: string }).workspaceId || undefined;
+		const [result] = await vespaClient.crudService.insert([data], schema, { workspaceId });
 		if (!result.success) {
 			throw new Error(`Failed to insert ${data.docId}: ${result.error}`);
 		}
