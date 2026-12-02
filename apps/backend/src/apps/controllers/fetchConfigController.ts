@@ -23,7 +23,8 @@ import {
   parseFetchConfig,
   preserveRedactedSecrets,
   redactFetchConfig,
-  serializeFetchConfig } from '../core/appFetchConfig';
+  serializeFetchConfig,
+} from '../core/appFetchConfig';
 import { dispatchAppFetch, readCappedText } from '../core/appFetchDispatch';
 import { isInternalMappedHost } from '../core/appUrlResolver';
 
@@ -54,7 +55,8 @@ const TEST_BODY_PREVIEW_LIMIT = 2_000;
 
 const TestFetchBodySchema = z.object({
   /** Optional: test as a specific desk channel, so {{channel.*}} render for real. */
-  channelId: z.string().trim().min(1).optional() });
+  channelId: z.string().trim().min(1).optional(),
+});
 
 export class FetchConfigController {
   /**
@@ -64,7 +66,8 @@ export class FetchConfigController {
    */
   private async findOwnedInstall(installedAppId: string, workspaceId: string) {
     return await repositories.installedApps.findFirst({
-      where: { id: installedAppId, user: { workspaceId } } });
+      where: { id: installedAppId, user: { workspaceId } },
+    });
   }
 
   /**
@@ -89,7 +92,9 @@ export class FetchConfigController {
           code: 'VALIDATION_ERROR',
           issues: parsed.error.issues.map(i => ({
             path: i.path.join('.'),
-            message: i.message })) });
+            message: i.message,
+          })),
+        });
         return;
       }
 
@@ -97,7 +102,8 @@ export class FetchConfigController {
       if (!install) {
         res.status(404).json({
           error: 'Installed app not found in this workspace',
-          code: 'INSTALLED_APP_NOT_FOUND' });
+          code: 'INSTALLED_APP_NOT_FOUND',
+        });
         return;
       }
 
@@ -116,14 +122,17 @@ export class FetchConfigController {
               path: 'url',
               message:
                 `"${forbiddenHost}" is an internal service host and is not this app's own webhook host. ` +
-                'A history fetch may only reach the app it belongs to.' },
-          ] });
+                'A history fetch may only reach the app it belongs to.',
+            },
+          ],
+        });
         return;
       }
 
       const toStore = preserveRedactedSecrets(parsed.data, install.fetchConfig);
       await repositories.installedApps.update(install.id, {
-        fetchConfig: serializeFetchConfig(toStore) });
+        fetchConfig: serializeFetchConfig(toStore),
+      });
       res.status(200).json({ configured: true, config: redactFetchConfig(toStore) });
     } catch (error) {
       logger.error('Error saving app fetch config:', error);
@@ -173,7 +182,8 @@ export class FetchConfigController {
           res.status(400).json({
             error: 'Invalid fetch configuration',
             code: 'VALIDATION_ERROR',
-            issues: parsed.error.issues.map(i => ({ path: i.path.join('.'), message: i.message })) });
+            issues: parsed.error.issues.map(i => ({ path: i.path.join('.'), message: i.message })),
+          });
           return;
         }
         // Secrets arrive masked unless retyped, exactly as on save — otherwise a
@@ -185,18 +195,21 @@ export class FetchConfigController {
         } catch (error) {
           res.status(400).json({
             error: error instanceof Error ? error.message : String(error),
-            code: 'FETCH_CONFIG_MISSING' });
+            code: 'FETCH_CONFIG_MISSING',
+          });
           return;
         }
       }
 
       const app = await db.apps.findUnique({
         where: { id: install.appId },
-        select: { signingSecret: true } });
+        select: { signingSecret: true },
+      });
       if (!app?.signingSecret) {
         res.status(400).json({
           error: 'App has no signing secret — cannot authenticate the export request',
-          code: 'SIGNING_SECRET_MISSING' });
+          code: 'SIGNING_SECRET_MISSING',
+        });
         return;
       }
 
@@ -205,31 +218,36 @@ export class FetchConfigController {
         appId: install.appId,
         workspaceId,
         channelId: optionsResult.data.channelId,
-        pageSize: config.pageSize });
+        pageSize: config.pageSize,
+      });
 
       const request = buildSignedFetchRequest({
         config,
         vars,
-        signingSecret: decrypt(app.signingSecret) });
+        signingSecret: decrypt(app.signingSecret),
+      });
       // Echoed so the operator can see exactly what the app will receive —
       // headers are omitted, they carry the signature.
       const sent = {
         url: request.url,
         method: config.method,
-        body: typeof request.init.body === 'string' ? request.init.body : null };
+        body: typeof request.init.body === 'string' ? request.init.body : null,
+      };
 
       // globalThis-qualified: express's Response is imported into this module.
       let response: globalThis.Response;
       const startedAt = Date.now();
       try {
         response = await dispatchAppFetch(request, config.timeoutMs, {
-          ownWebhookUrl: install.webhookUrl });
+          ownWebhookUrl: install.webhookUrl,
+        });
       } catch (error) {
         res.status(200).json({
           ok: false,
           stage: 'transport',
           error: error instanceof Error ? error.message : String(error),
-          sent });
+          sent,
+        });
         return;
       }
       const durationMs = Date.now() - startedAt;
@@ -244,7 +262,8 @@ export class FetchConfigController {
           status: response.status,
           durationMs,
           error: error instanceof Error ? error.message : String(error),
-          sent });
+          sent,
+      });
         return;
       }
       const preview = text.slice(0, TEST_BODY_PREVIEW_LIMIT);
@@ -304,7 +323,8 @@ export class FetchConfigController {
         ok: !mostlySkipped,
         ...(mostlySkipped && {
           stage: 'contract' as const,
-          error: `${skippedCount} of ${skippedCount + page.messages.length} rows could not be mapped` }),
+          error: `${skippedCount} of ${skippedCount + page.messages.length} rows could not be mapped`,
+        }),
         status: response.status,
         durationMs,
         messageCount: page.messages.length,
@@ -359,12 +379,14 @@ export class FetchConfigController {
         // First page in either mode: no cursor, offset zero.
         cursor: '',
         offset: 0,
-        limit: pageSize },
+        limit: pageSize,
+      },
       channel: resolvedChannel,
       source: { id: sourceId },
       installedApp: { id: installedAppId },
       app: { id: appId },
-      workspace: { id: workspaceId } };
+      workspace: { id: workspaceId },
+    };
   }
 }
 

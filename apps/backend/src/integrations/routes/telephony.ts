@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { AccessType } from '@xyne/shared';
 import { z } from 'zod';
 import { db } from '@/database/client';
-import { authorizeAppDeskManager } from '@/integrations/routes/app-desk';
+import { checkAppDeskManager } from '@/api/integrations/app-desk.controller';
 import { authorize } from '@/middleware/authorize';
 import { redisService } from '@/services/redisService';
 import {
@@ -297,7 +297,11 @@ router.get(
   '/desks/:channelId/call-settings',
   handle(async (req, res, workspaceId) => {
     const channelId = String(req.params.channelId);
-    if (!(await authorizeAppDeskManager(channelId, req.user!.id, workspaceId, res))) return;
+    const verdict = await checkAppDeskManager(channelId, req.user!.id, workspaceId);
+    if (!verdict.ok) {
+      res.status(verdict.status).json({ error: verdict.error });
+      return;
+    }
     res.json({ settings: await deskCallSettingsService.get(workspaceId, channelId) });
   }),
 );
@@ -308,7 +312,11 @@ router.put(
     const channelId = String(req.params.channelId);
     const parsed = deskSettingsSchema.safeParse(req.body);
     if (!parsed.success) return invalidRequest(res, parsed.error);
-    if (!(await authorizeAppDeskManager(channelId, req.user!.id, workspaceId, res))) return;
+    const verdict = await checkAppDeskManager(channelId, req.user!.id, workspaceId);
+    if (!verdict.ok) {
+      res.status(verdict.status).json({ error: verdict.error });
+      return;
+    }
     const settings = await deskCallSettingsService.save(workspaceId, channelId, parsed.data);
     logger.info('[telephony] desk_call_settings_saved', {
       workspaceId,
@@ -326,7 +334,11 @@ router.delete(
   '/desks/:channelId/call-settings',
   handle(async (req, res, workspaceId) => {
     const channelId = String(req.params.channelId);
-    if (!(await authorizeAppDeskManager(channelId, req.user!.id, workspaceId, res))) return;
+    const verdict = await checkAppDeskManager(channelId, req.user!.id, workspaceId);
+    if (!verdict.ok) {
+      res.status(verdict.status).json({ error: verdict.error });
+      return;
+    }
     await deskCallSettingsService.remove(workspaceId, channelId);
     logger.info('[telephony] desk_call_settings_removed', { workspaceId, channelId, userId: req.user!.id });
     res.json({ ok: true });

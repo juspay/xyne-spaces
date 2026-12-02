@@ -161,7 +161,8 @@ export enum RankProfile {
   nativeRank = "default_native",
   unifiedRank = 'unified',
   personalizedRank = 'personalized',
-  duplicateDetection = 'duplicate_detection'
+  duplicateDetection = 'duplicate_detection',
+  tunable = 'tunable',
 }
 
 export type User = {

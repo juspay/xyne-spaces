@@ -1,5 +1,7 @@
+import { api } from '@xyne/shared';
 import { Request, Response } from 'express';
 import { logger } from '@/utils/logger';
+import { ContractError, controller } from '@/framework/api';
 import { TagServiceError, tagService } from './service';
 import { invalidateTagConfigCache } from './pipeline';
 import { enqueueTagVespaRefeed } from './vespaSync';
@@ -31,6 +33,18 @@ function requireWorkspaceId(req: Request, res: Response): string | null {
   return workspaceId;
 }
 
+/** The caller's user id (the typed routes), or 401. */
+function userIdOf(user: { id?: string } | undefined): string {
+  if (!user?.id) throw new ContractError(401, { error: 'Unauthorized' });
+  return user.id;
+}
+
+/** The caller's workspace id (the typed routes), or 401. */
+function workspaceIdOf(user: { workspaceId?: string } | undefined): string {
+  if (!user?.workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
+  return user.workspaceId;
+}
+
 function mapServiceError(error: unknown): { status: number; message: string } {
   if (error instanceof TagServiceError) {
     return { status: error.status, message: error.message };
@@ -40,48 +54,49 @@ function mapServiceError(error: unknown): { status: number; message: string } {
 
 // ─── Tags ──────────────────────────────────────────────────────────────────────
 
-export async function listTags(req: Request, res: Response) {
-  const { sourceId, sourceType, tagCategory } = req.query;
+export const listTags = controller(api.tags.list, async (input) => {
+  const { sourceId, sourceType, tagCategory } = input.query;
 
   if (typeof sourceId !== 'string' || typeof sourceType !== 'string') {
-    return res.status(400).json({ error: 'sourceId and sourceType are required query params' });
+    throw new ContractError(400, { error: 'sourceId and sourceType are required query params' });
   }
   if (tagCategory !== undefined && typeof tagCategory !== 'string') {
-    return res.status(400).json({ error: 'tagCategory must be a string' });
+    throw new ContractError(400, { error: 'tagCategory must be a string' });
   }
 
   try {
     const tags = await tagService.listTags(sourceId, sourceType, tagCategory);
-    return res.json({ tags });
+    return { tags };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] List tags failed:', error);
-    return res.status(500).json({ error: 'Failed to list tags' });
+    throw new ContractError(500, { error: 'Failed to list tags' });
   }
-}
+});
 
 /**
  * Bulk-resolve Tag ids to their display values. Used to resolve
  * id-referencing arrays (e.g. Call.labels) back to display text without
  * exposing raw Tag ids in the UI.
  */
-export async function getTagsByIds(req: Request, res: Response) {
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
+export const getTagsByIds = controller(api.tags.byIds, async (input) => {
+  const workspaceId = workspaceIdOf(input.user);
 
-  const { ids } = req.query;
+  const { ids } = input.query;
   const idList = typeof ids === 'string' ? ids.split(',').map(id => id.trim()).filter(Boolean) : [];
   if (idList.length === 0) {
-    return res.json({ tags: [] });
+    return { tags: [] };
   }
 
   try {
     const tags = await tagService.getTagsByIds(idList, workspaceId);
-    return res.json({ tags: tags.map(t => ({ id: t.id, tag: t.tag, method: t.method })) });
+    return { tags: tags.map(t => ({ id: t.id, tag: t.tag, method: t.method })) };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Get tags by ids failed:', error);
-    return res.status(500).json({ error: 'Failed to resolve tags' });
+    throw new ContractError(500, { error: 'Failed to resolve tags' });
   }
-}
+});
 
 /**
  * Confirm an AI-suggested Tag (flip its method from llm to manual in place).
@@ -105,12 +120,10 @@ export async function confirmTag(req: Request, res: Response) {
   }
 }
 
-export async function createTag(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
-  const { sourceId, sourceType, tagCategory, tag, method, override, configKey } = req.body as CreateTagBody;
+export const createTag = controller(api.tags.create, async (input, reply) => {
+  const userId = userIdOf(input.user);
+  const workspaceId = workspaceIdOf(input.user);
+  const { sourceId, sourceType, tagCategory, tag, method, override, configKey } = input.body as CreateTagBody;
 
   try {
     const created = await tagService.createTag(
@@ -125,18 +138,19 @@ export async function createTag(req: Request, res: Response) {
       configKey,
     );
     void enqueueTagVespaRefeed(sourceType, sourceId);
-    return res.status(201).json({ tag: created });
+    reply.status(201);
+    return { tag: created };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Create tag failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function updateTag(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const { sourceId, sourceType, tagCategory, oldTag, newTag, override, configKey } = req.body as UpdateTagBody;
+export const updateTag = controller(api.tags.update, async (input) => {
+  const userId = userIdOf(input.user);
+  const { sourceId, sourceType, tagCategory, oldTag, newTag, override, configKey } = input.body as UpdateTagBody;
 
   try {
     const updated = await tagService.updateTag(
@@ -150,37 +164,36 @@ export async function updateTag(req: Request, res: Response) {
       configKey,
     );
     void enqueueTagVespaRefeed(sourceType, sourceId);
-    return res.json({ tag: updated });
+    return { tag: updated };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Update tag failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function deleteTag(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const { sourceId, sourceType, tagCategory, tag, override, configKey } = req.body as DeleteTagBody;
+export const deleteTag = controller(api.tags.delete, async (input) => {
+  const userId = userIdOf(input.user);
+  const { sourceId, sourceType, tagCategory, tag, override, configKey } = input.body as DeleteTagBody;
 
   try {
     await tagService.deleteTag(sourceId, sourceType, tagCategory, tag, userId, override, configKey);
     void enqueueTagVespaRefeed(sourceType, sourceId);
-    return res.json({ success: true });
+    return { success: true };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Delete tag failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function setManualTags(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
+export const setManualTags = controller(api.tags.setManual, async (input) => {
+  const userId = userIdOf(input.user);
+  const workspaceId = workspaceIdOf(input.user);
 
-  const { sourceId, sourceType, tagCategory, tags, override, configKey } = req.body as SetManualTagsBody;
+  const { sourceId, sourceType, tagCategory, tags, override, configKey } = input.body as SetManualTagsBody;
 
   try {
     const updated = await tagService.setManualTags(
@@ -194,152 +207,151 @@ export async function setManualTags(req: Request, res: Response) {
       configKey,
     );
     void enqueueTagVespaRefeed(sourceType, sourceId);
-    return res.json({ tags: updated });
+    return { tags: updated };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Set manual tags failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
 // ─── Unique tag values (for Allowed Tags auto-fill) ───────────────────────────
 
-export async function getUniqueTagValues(req: Request, res: Response) {
-  const { categoryName, sourceType } = req.query;
+export const getUniqueTagValues = controller(api.tags.uniqueValues, async (input) => {
+  const { categoryName, sourceType } = input.query;
   if (typeof categoryName !== 'string' || typeof sourceType !== 'string') {
-    return res.status(400).json({ error: 'categoryName and sourceType are required query params' });
+    throw new ContractError(400, { error: 'categoryName and sourceType are required query params' });
   }
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
+  const workspaceId = workspaceIdOf(input.user);
 
   try {
     const values = await tagService.getUniqueTagValues(workspaceId, sourceType, categoryName);
-    return res.json({ values });
+    return { values };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Get unique tag values failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
 // ─── TagsConfig ──────────────────────────────────────────────────────────────────
 
-export async function getCategoriesCatalog(req: Request, res: Response) {
-  const { sourceType } = req.query;
+export const getCategoriesCatalog = controller(api.tags.configs.categoriesCatalog, async (input) => {
+  const { sourceType } = input.query;
 
   if (typeof sourceType !== 'string') {
-    return res.status(400).json({ error: 'sourceType is a required query param' });
+    throw new ContractError(400, { error: 'sourceType is a required query param' });
   }
 
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
+  const workspaceId = workspaceIdOf(input.user);
 
   try {
     const catalog = await tagService.getCategoriesCatalog(sourceType, workspaceId);
-    return res.json({ catalog });
+    return { catalog };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Get categories catalog failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function getConfig(req: Request, res: Response) {
-  const { configKey } = req.params;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
+export const getConfig = controller(api.tags.configs.get, async (input) => {
+  const { configKey } = input.params;
+  const workspaceId = workspaceIdOf(input.user);
 
   try {
     const config = await tagService.getConfig(configKey);
     if (!config || config.workspaceId !== workspaceId) {
-      return res.status(404).json({ error: `No active config found for configKey "${configKey}"` });
+      throw new ContractError(404, { error: `No active config found for configKey "${configKey}"` });
     }
-    return res.json({ config });
+    return { config };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Get config failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function listConfigs(req: Request, res: Response) {
-  const { sourceType } = req.query;
+export const listConfigs = controller(api.tags.configs.list, async (input) => {
+  const { sourceType } = input.query;
 
   if (typeof sourceType !== 'string' || sourceType.length === 0) {
-    return res.status(400).json({ error: 'sourceType is required query param' });
+    throw new ContractError(400, { error: 'sourceType is required query param' });
   }
 
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
+  const workspaceId = workspaceIdOf(input.user);
 
   try {
     const configs = await tagService.listConfigsBySource(sourceType, workspaceId);
-    return res.json({ configs });
+    return { configs };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] List configs failed:', error);
-    return res.status(500).json({ error: 'Failed to list configs' });
+    throw new ContractError(500, { error: 'Failed to list configs' });
   }
-}
+});
 
-export async function createConfig(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
-  const { configKey, sourceType, config } = req.body as CreateTagsConfigBody;
+export const createConfig = controller(api.tags.configs.create, async (input, reply) => {
+  const userId = userIdOf(input.user);
+  const workspaceId = workspaceIdOf(input.user);
+  const { configKey, sourceType, config } = input.body as CreateTagsConfigBody;
 
   try {
     const created = await tagService.createConfig(configKey, sourceType, workspaceId, config, userId);
     await invalidateTagConfigCache(configKey);
-    return res.status(201).json({ config: created });
+    reply.status(201);
+    return { config: created };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Create config failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function updateConfig(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
-  const { configKey } = req.params;
-  const { config } = req.body as UpdateTagsConfigBody;
+export const updateConfig = controller(api.tags.configs.update, async (input) => {
+  const userId = userIdOf(input.user);
+  const workspaceId = workspaceIdOf(input.user);
+  const { configKey } = input.params;
+  const { config } = input.body as UpdateTagsConfigBody;
 
   try {
     const existing = await tagService.getConfig(configKey);
     if (!existing || existing.workspaceId !== workspaceId) {
-      return res.status(404).json({ error: `No active config found for configKey "${configKey}"` });
+      throw new ContractError(404, { error: `No active config found for configKey "${configKey}"` });
     }
     const updated = await tagService.updateConfig(configKey, config, userId);
     await invalidateTagConfigCache(configKey);
-    return res.json({ config: updated });
+    return { config: updated };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Update config failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});
 
-export async function deleteConfig(req: Request, res: Response) {
-  const userId = requireUserId(req, res);
-  if (!userId) return;
-  const workspaceId = requireWorkspaceId(req, res);
-  if (!workspaceId) return;
-  const { configKey } = req.params;
+export const deleteConfig = controller(api.tags.configs.delete, async (input) => {
+  const userId = userIdOf(input.user);
+  const workspaceId = workspaceIdOf(input.user);
+  const { configKey } = input.params;
 
   try {
     const existing = await tagService.getConfig(configKey);
     if (!existing || existing.workspaceId !== workspaceId) {
-      return res.status(404).json({ error: `No active config found for configKey "${configKey}"` });
+      throw new ContractError(404, { error: `No active config found for configKey "${configKey}"` });
     }
     await tagService.deleteConfig(configKey, userId);
     await invalidateTagConfigCache(configKey);
-    return res.json({ success: true });
+    return { success: true };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[TAG][CTRL] Delete config failed:', error);
     const { status, message } = mapServiceError(error);
-    return res.status(status).json({ error: message });
+    throw new ContractError(status, { error: message });
   }
-}
+});

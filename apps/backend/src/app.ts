@@ -5,7 +5,6 @@ import { ttsLimiter, webhookLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
-import { workspaceScopedRoute } from '@/database/tenant/context';
 import { aclMiddleware } from '@/middleware/acl';
 import { authMiddleware } from '@/middleware/auth';
 import { backfillMountGuard } from '@/middleware/backfillAdminAuth';
@@ -15,20 +14,15 @@ import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { DatabaseClient } from '@/database/client';
 import { CommonDatabaseClient } from '@/database/commonClient';
 import webhookRoutes from '@/routes/webhooks';
-import healthRoutes from '@/routes/health';
-import authRoutes from '@/routes/auth';
-import authV2Routes from '@/routes/authV2';
 import ticketRoutes from '@/routes/tickets';
 // Disabled (LLM)
 // import toolRoutes from '@/routes/tools';
 // import agentToolsMappingRoutes from '@/routes/agent-tools-mappings';
 import analyticsRoutes from '@/routes/analytics';
 import userManagementRoutes from '@/routes/userManagement';
-import userActivationRoutes from '@/routes/userActivation';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
 import channelRoutes from '@/routes/channels';
-import microsoftDeskAuthRoutes from '@/integrations/routes/microsoft-desk-auth';
 import conversationRoutes from '@/routes/conversations';
 // Disabled (LLM)
 // import threadTypeVocabularyRoutes from '@/routes/threadTypeVocabulary';
@@ -36,7 +30,6 @@ import conversationRoutes from '@/routes/conversations';
 // import radarExecutionRoutes from '@/routes/radarExecution';
 import invitationRoutes from '@/routes/invitations';
 import joinRequestRoutes, { legacyJoinRequestRouter } from '@/routes/joinRequests';
-import userAssignmentStateRoutes from '@/routes/userAssignmentState';
 import { UserManagementController } from '@/controllers/userManagementController';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
 import { configSyncService } from '@/services/configSyncService';
@@ -46,58 +39,33 @@ import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
-import deskIntegrationRoutes from '@/integrations/routes/desk-integration';
-import workspaceDeskRoutes from '@/integrations/routes/workspace-desk';
-import slackDeskRoutes from '@/integrations/routes/slack-desk';
-import appDeskRoutes from '@/integrations/routes/app-desk';
-import socialMediaRoutes from './integrations/routes/social-media.js';
 import telephonyRoutes from '@/integrations/routes/telephony';
-import slackUserAuthRoutes from '@/integrations/routes/slack-user-auth';
+import xSocialMediaRoutes from '@/integrations/routes/social-media/x';
 import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
 import userRoutes from '@/routes/users';
-import notificationRoutes from '@/routes/notifications';
 import draftRoutes from '@/routes/draftAttachments';
 import callRoutes from '@/routes/calls';
-import calendarSyncRoutes from '@/routes/calendarSync';
-import calendarOAuthRoutes from '@/routes/calendarOAuth';
-import driveOAuthRoutes from '@/routes/driveOAuth';
-import userContactsRoutes from '@/routes/userContacts';
-import calendarWatchRoutes from '@/routes/calendarWatch';
 import calendarWebhookRoutes from '@/routes/calendarWebhooks';
-import callLobbyRoutes from '@/routes/callLobby';
-import csatRoutes from '@/routes/csat';
 import ttsRoutes from '@/routes/tts';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import transcriptionAgentRoutes from '@/routes/transcriptionAgent';
 import livekitWebhookRoutes from '@/routes/livekitWebhook';
 import recordingTemplateRoutes from '@/routes/recordingTemplate';
 import zeroRoutes from '@/routes/zero';
-import encryptionRoutes from '@/routes/encryption';
 import encryptionManifestRoutes from '@/routes/encryptionManifest';
 import transitRoutes from '@/routes/transit';
 import flowRoutes from '@/routes/flow';
-import userGroupRoutes from '@/routes/userGroups';
 import attachmentRoutes from '@/routes/attachments';
 import draftAttachmentRoutes from '@/routes/draftAttachments';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
-import linkPreviewRoutes from '@/routes/linkPreview';
-import projectRoutes from '@/routes/projects';
-import boardRoutes from '@/routes/boards';
-import boardConfigCopyRoutes from '@/routes/boardConfigCopy';
-import auditLogRoutes from '@/routes/auditLogs';
-import recordingPointerBackfillRoutes from '@/routes/recordingPointerBackfill';
-import formEntityValueBackfillRoutes from '@/routes/formEntityValueBackfill';
-import sdlcRepoCredentialBackfillRoutes from '@/routes/sdlcRepoCredentialBackfill';
 import callRoutingBackfillRoutes from '@/routes/callRoutingBackfill';
-import searchMetricsRoutes from '@/routes/searchMetrics';
 import searchFeedbackRoutes from '@/routes/searchFeedback';
-import knowledgeRoutes from '@/routes/knowledge';
 // Disabled (LLM)
 // import vespaSearchRoutes, {
 //   discussionTitleRouter,
@@ -110,9 +78,6 @@ import { dashboardClawRouter } from '@/routes/dashboardClaw';
 // Disabled (LLM)
 // import summarizeRoutes from '@/routes/summarize';
 import xyneAIRoutes from '@/routes/xyneAI';
-import lotusCacConfigRoutes from '@/routes/lotusCacConfig';
-import ticketMigrationRoutes from '@/routes/ticketMigration';
-import gmailWatchRenewalRoutes from '@/routes/gmailWatchRenewal';
 import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
 // import aiRoutes from '@/routes/aiRoutes';
@@ -120,31 +85,21 @@ import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 import ysweetRoutes, { ysweetStorageKeyRouter, ysweetValidateRouter } from '@/routes/ysweet';
 import canvasRoutes from '@/routes/canvas';
 import internalCanvasRoutes from '@/routes/internalCanvas';
-import { dashboardRouter, dashboardCrudRouter } from '@/routes/dashboard';
+import { dashboardRouter } from '@/routes/dashboard';
 import pythonQueryRoutes from '@/routes/pythonQuery';
-import formsRoutes from '@/routes/forms';
 import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
 import emailRoutes from '@/routes/email';
-import emailDemergeRoutes from '@/routes/emailDemerge';
 // Disabled (LLM)
 // import emailClassificationRoutes from '@/routes/emailClassification';
 // Disabled (LLM)
 // import priorityClassificationRoutes from '@/routes/priorityClassificationRoutes';
-import deskMetricsRoutes from '@/routes/deskMetricsRoutes';
-import deskMetricsAggregateRoutes from '@/routes/deskMetricsAggregateRoutes';
 import deskMetricsClawRoutes from '@/routes/deskMetricsClawRoutes';
 // Disabled (LLM)
 // import deskReportPanelRoutes from '@/routes/deskReportPanelRoutes';
 // import aiRetriggerRoutes from '@/routes/aiRetriggerRoutes';
-import deskAutoAssignRoutes from '@/routes/deskAutoAssignRoutes';
-import testAuthRoutes from '@/routes/testAuth';
-import customInstructionRoutes from '@/routes/customInstruction';
 import dailyBriefRoutes from '@/routes/dailyBrief';
-import userSkillsRoutes from '@/routes/userSkills';
-import scheduledMessageRoutes from '@/routes/scheduledMessages';
 // Disabled (LLM)
 // import { tagRoutes, registerDeskEmailTags } from '@/tags';
-import { tagRoutes } from '@/tags';
 // Disabled (LLM)
 // import { tagGenerationPipeline } from '@/tags/pipeline';
 import { automationRoutes, initializeAutomations } from '@/automations';
@@ -158,9 +113,6 @@ import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handl
 import { CLAW_CALL_AI_CALLBACK_PATH } from '@/services/callAi/clawCallAiRunner';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import automationWebhookRoutes from '@/automations/routes/webhook-trigger.handler';
-import activityLogRoutes from '@/routes/activityLog';
-import userActivityRoutes from '@/routes/userActivity';
-import commitAnalysisRoutes from '@/routes/commitAnalysis';
 import meetCallbackRoutes from '@/routes/meetCallback';
 import samRoutes from '@/routes/sam';
 import mettleUserSyncRoutes from '@/routes/mettleUserSync';
@@ -171,9 +123,7 @@ import teamIntelligenceRoutes from '@/team-intelligence/routes';
 // import teamIntelligenceDashboardRoutes from '@/routes/teamIntelligenceDashboard';
 // import teamIntelligenceTeamDashboardRoutes from '@/routes/teamIntelligenceTeamDashboard';
 // import teamIntelligenceUserDashboardRoutes from '@/routes/teamIntelligenceUserDashboard';
-import mettleEmployeeDetailsRoutes from '@/routes/mettleEmployeeDetailsRoutes';
 import memoryRoutes from '@/routes/memory';
-import queueManagementRoutes from '@/routes/clearqueueManagement';
 import { initializeBotRegistry } from '@/bots/registry';
 import { unifiedBotUserService, botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
@@ -205,7 +155,6 @@ import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 // import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
 import { initStorage } from '@/services/storage';
 
-import queryRoutes from '@/routes/query';
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
 import emojiRoutes from '@/routes/emojis';
 import { appRoutes } from '@/apps';
@@ -222,7 +171,6 @@ import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import internalRoutes from '@/routes/internal';
 import userDeactivationRoutes from '@/routes/userDeactivation';
-import merchantRoutes from '@/routes/merchants';
 import formFieldValuesRoutes from '@/routes/formFieldValues';
 import officeConversionRoutes from '@/routes/officeConversion';
 import sdlcRoutes from '@/routes/sdlc';
@@ -237,8 +185,6 @@ import sdkSsoRoutes from '@/routes/sdk-sso';
 import { authenticateSdk } from '@/middleware/sdkAuth';
 import { EXTRACTORS, isComposeTemplateName, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
 import type { ZodError } from 'zod';
-import channelsDeskRoutes from '@/routes/channelsDesks';
-import proactivityRoutes from '@/routes/proactivity';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -272,12 +218,6 @@ export class App {
 
     // Desk integration management (disconnect / reconnect-init) — auth-gated
     // per-route via the desk-owner check inside each handler.
-    this.app.use('/api/integrations/desk', deskIntegrationRoutes);
-    this.app.use('/api/integrations/workspace-desk', workspaceDeskRoutes);
-    this.app.use('/api/integrations/slack-desk', slackDeskRoutes);
-    this.app.use('/api/integrations/app-desk', appDeskRoutes);
-    this.app.use('/api/integrations/social-media', socialMediaRoutes);
-    this.app.use('/api/integrations/slack-user', slackUserAuthRoutes);
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
     this.app.use('/api/notion-migration', notionMigrationRoutes);
 
@@ -336,8 +276,6 @@ export class App {
       this.app.use('/api/sdk', authenticateSdk, createSdkRouter(), sdkErrorHandler);
       logger.info('Public SDK API mounted at /api/sdk');
     }
-    this.app.use('/api/channels-desks', authMiddleware.authenticate, channelsDeskRoutes);
-    this.app.use('/api/proactivity', proactivityRoutes);
 
     this.app.use('/api/automation-webhooks', webhookLimiter, automationWebhookRoutes);
 
@@ -346,22 +284,16 @@ export class App {
     this.app.use('/api/query/claw', authenticateUserOrApp, pythonQueryRoutes);
 
     // Commit analysis routes (auth and ACL required)
-    this.app.use('/api/commits/analyze', authMiddleware.authenticate, commitAnalysisRoutes);
 
-    this.app.use('/api/health', healthRoutes);
     this.app.use('/api/email', emailRoutes);
-    this.app.use('/api/email', emailDemergeRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/priority-classification', authMiddleware.authenticate, priorityClassificationRoutes);
-    this.app.use('/api/channels/:channelId/metrics', authMiddleware.authenticate, deskMetricsRoutes);
     this.app.use('/api/desk-metrics/claw', authenticateUserOrApp, deskMetricsClawRoutes);
-    this.app.use('/api/desk-metrics', authMiddleware.authenticate, deskMetricsAggregateRoutes);
     // Disabled (LLM)
     // this.app.use('/api/desk-report', authMiddleware.authenticate, deskReportPanelRoutes);
     // this.app.use('/api/channels/:channelId/ai-retrigger', authMiddleware.authenticate, aiRetriggerRoutes);
-    this.app.use('/api/channels/:channelId/desk', authMiddleware.authenticate, deskAutoAssignRoutes);
 
     // Meet callback route (API key auth - called by SAM service)
     this.app.use('/api/meet', meetCallbackRoutes);
@@ -386,13 +318,9 @@ export class App {
     // this.app.use('/api/team-intelligence-dashboard/user', authMiddleware.authenticate, aclMiddleware.checkAccess, teamIntelligenceUserDashboardRoutes);
 
     // Mettle employee details route (JWT auth - fetch employee information)
-    this.app.use('/api/mettle/employee', authMiddleware.authenticate, mettleEmployeeDetailsRoutes);
 
     // External call lobby — PUBLIC, no auth middleware
-    this.app.use('/api/call-lobby', callLobbyRoutes);
 
-    // CSAT satisfaction survey — PUBLIC, no auth middleware, but requires a signed per-ticket token
-    this.app.use('/api/csat', csatRoutes);
 
     this.app.use('/internal/transcription-agent', verifyTranscriptionAgent, transcriptionAgentRoutes);
 
@@ -406,18 +334,11 @@ export class App {
     registerPrivateBackfillRoutes(this.app);
 
     // Ticket migration route (admin-only)
-    this.app.use('/api/admin/migrate-tickets-xyneid', workspaceScopedRoute, ticketMigrationRoutes);
-    this.app.use('/api/admin/gmail-watch-renewal', workspaceScopedRoute, gmailWatchRenewalRoutes);
-    this.app.use('/api/admin/board-config-copy', workspaceScopedRoute, boardConfigCopyRoutes);
-    this.app.use('/api/audit-logs', workspaceScopedRoute, auditLogRoutes);
     // No workspaceScopedRoute: the controller opens its own runAsSystem scope, since
     // this one-off repair links summary canvases across every workspace. The
     // '-backfill' path suffix also puts it behind backfillMountGuard above.
-    this.app.use('/api/admin/recording-pointer-backfill', recordingPointerBackfillRoutes);
     // Copies custom-field values written before the typed columns existed; spans every workspace
     // (runs as the system actor), and the '-backfill' suffix puts it behind backfillMountGuard.
-    this.app.use('/api/admin/form-entity-value-backfill', formEntityValueBackfillRoutes);
-    this.app.use('/api/admin/sdlc-repo-credential-backfill', sdlcRepoCredentialBackfillRoutes);
     // Moves call routing saved on connections before per-desk settings onto the desks; caller's workspace only.
     this.app.use('/api/admin/call-routing-backfill', callRoutingBackfillRoutes);
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
@@ -427,17 +348,7 @@ export class App {
 
     // Apply general rate limiter to all API routes from this point onward
 
-    // Test-only routes - only register when NODE_ENV=test
-    // Test auth routes - used for CI automation testing and sandbox environments
-    const enableDevAuth = config.enableDevAuth && config.env === 'development';
-    if (config.isTestEnv || enableDevAuth) {
-      logger.info('Registering test routes (/api/test/*)');
-      this.app.use('/api/test', testAuthRoutes);
-    }
-
     // Apply general rate limiter to all API routes from this point onward
-    this.app.use('/api/auth', authRoutes);
-    this.app.use('/api/v2/auth', authV2Routes);
     this.app.use('/api/join-requests', joinRequestRoutes);
     this.app.use('/api/community', legacyJoinRequestRouter);
     this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
@@ -461,13 +372,14 @@ export class App {
     //   agentToolsMappingRoutes
     // );
     this.app.use('/api/analytics', authMiddleware.authenticate, analyticsRoutes);
-    this.app.use('/api/queues', authMiddleware.authenticate, queueManagementRoutes);
 
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    this.app.use('/api/integrations/microsoft', microsoftDeskAuthRoutes); // Microsoft email channel OAuth (auth handled per-route)
     this.app.use('/api/integrations/telephony', authMiddleware.authenticate, telephonyRoutes);
+    // X (Twitter) desks: still Express. The rest of /api/integrations/social-media is typed; these
+    // routes log in per route and got their body parsers from the old social-media router.
+    this.app.use('/api/integrations/social-media', express.json(), express.urlencoded({ extended: false }), xSocialMediaRoutes);
     this.app.use('/api/channels', authMiddleware.authenticate, channelRoutes);
     // Claw MCP route (user + app auth) — must be before /api/conversations
     this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
@@ -476,10 +388,7 @@ export class App {
     // this.app.use('/api/radar', authMiddleware.authenticate, radarExecutionRoutes);
     this.app.use('/api/invitations', invitationRoutes);
     this.app.use('/api/users', authMiddleware.authenticate, userRoutes);
-    this.app.use('/api/user-groups', authMiddleware.authenticate, userGroupRoutes); // User groups (teams)
-    this.app.use('/api/forms', authMiddleware.authenticate, formsRoutes); // Forms routes
     this.app.use('/api/zero', zeroRoutes);
-    this.app.use('/api/encryption', authMiddleware.authenticate, encryptionRoutes);
     this.app.use('/api/encryption-manifest', authMiddleware.authenticate, encryptionManifestRoutes);
     this.app.use('/api/transit', authMiddleware.authenticate, transitRoutes);
     // Flow card actions (user auth). Not under /api/apps, which belongs to bots behind the transit proxy.
@@ -489,11 +398,6 @@ export class App {
     // Claw MCP route (user + app auth) — must be before /api/calls
     this.app.use('/api/calls/claw', authenticateUserOrApp, callRoutes);
     this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
-    this.app.use('/api/calendar/oauth', calendarOAuthRoutes); // Calendar-only OAuth (init is authenticated; callbacks use bound state)
-    this.app.use('/api/drive/oauth', driveOAuthRoutes); // KB Drive import OAuth (init is authenticated; callback uses bound state)
-    this.app.use('/api/user-contacts', userContactsRoutes); // Per-user contacts import (invite dialog; init is authenticated, callbacks use bound state)
-    this.app.use('/api/calendar/sync', authMiddleware.authenticate, calendarSyncRoutes); // Calendar manual sync
-    this.app.use('/api/calendar/watch', authMiddleware.authenticate, calendarWatchRoutes); // Calendar watch setup
     this.app.use('/api/tts', authMiddleware.authenticate, ttsLimiter, ttsRoutes);
 
     // App routes
@@ -755,8 +659,6 @@ export class App {
     this.app.use('/internal/ysweet/storage-key', requireYSweetServerToken, ysweetStorageKeyRouter);
     this.app.use('/api', authMiddleware.authenticate, attachmentRoutes); // Attachment routes (file streaming)
     this.app.use('/api', authMiddleware.authenticate, draftAttachmentRoutes); // Draft attachment upload routes
-    this.app.use('/api/link-preview', authMiddleware.authenticate, linkPreviewRoutes); // Link preview routes
-    this.app.use('/api/search-metrics', authMiddleware.authenticate, searchMetricsRoutes); // Search metrics routes (POST /api/search-metrics/...)
     this.app.use('/api/search-feedback', authMiddleware.authenticate, searchFeedbackRoutes); // Search feedback routes (POST /api/search-feedback)
 
     // User management routes - admin operations with ACL protection
@@ -767,26 +669,19 @@ export class App {
       userManagementRoutes
     );
 
-    // user deactivation from dashboard 
-    this.app.use('/api/user-activation', userActivationRoutes);
 
     // Disabled (Secrets vault): access survives role downgrade and the vault is platform-wide;
     // blocked until access control is fixed. Router logic in routes/secretsVault.ts is untouched.
     // this.app.use('/api/secrets-vault', authMiddleware.authenticate, secretsVaultRoutes);
 
-    // Project routes (auth and ACL required)
-    this.app.use('/api/projects', authMiddleware.authenticate, projectRoutes);
     // The SDLC screen creates artifacts, artifact types and links through these routes.
     // User auth only: 25c3a5cc3 took this router away from Claw app tokens
     // (authenticateUserOrApp), and that stays so.
     this.app.use('/api/sdlc/claw', authMiddleware.authenticate, sdlcClawRoutes);
     this.app.use('/api/sdlc', authMiddleware.authenticate, sdlcRoutes);
 
-    // Board routes (auth and ACL required)
-    this.app.use('/api/boards', authMiddleware.authenticate, boardRoutes);
 
     // Knowledge routes (auth required)
-    this.app.use('/api/knowledge', authMiddleware.authenticate, knowledgeRoutes);
 
     // Memory routes (auth handled internally by dualAuthenticate middleware)
     this.app.use('/api/memory', memoryRoutes);
@@ -797,14 +692,12 @@ export class App {
     // this.app.use('/api/ai', authMiddleware.authenticate, aiRoutes);
 
     // Generic query route (auth required)
-    this.app.use('/api/analytics-query', authMiddleware.authenticate, queryRoutes);
 
     // Canvas file upload routes (auth required)
     this.app.use('/api/canvas', authMiddleware.authenticate, canvasRoutes);
 
     this.app.use('/api/dashboard', authMiddleware.authenticate, dashboardRouter);
 
-    this.app.use('/api/dashboards', authMiddleware.authenticate, dashboardCrudRouter);
 
     // Custom emoji routes (auth required)
     this.app.use('/api/emojis', authMiddleware.authenticate, emojiRoutes);
@@ -816,41 +709,27 @@ export class App {
     // Xyne AI routes (unified AI assistant with context awareness)
     this.app.use('/api/xyne-ai', authMiddleware.authenticate, xyneAIRoutes);
 
-    // Generic CAC config routes
 
-    this.app.use('/api/lotus-config', authMiddleware.authenticate, lotusCacConfigRoutes);
 
     // Custom instruction routes (auth required)
-    this.app.use('/api/custom-instruction', customInstructionRoutes);
 
     // Daily Brief routes (auth required) — proxies to xyne-claw-auth
     this.app.use('/api/daily-brief', authMiddleware.authenticate, dailyBriefRoutes);
 
-    // User skills routes (auth required)
-    this.app.use('/api/user-skills', authMiddleware.authenticate, userSkillsRoutes);
 
-    // Scheduled messages routes (auth required)
-    this.app.use('/api/scheduled-messages', authMiddleware.authenticate, scheduledMessageRoutes);
 
-    // Generic tag routes (auth applied per-route within tagRoutes)
-    this.app.use('/api/tags', tagRoutes);
 
     // Automations routes (auth required, no ACL — matches /api/calls)
     this.app.use('/api/automations', authMiddleware.authenticate, automationRoutes);
 
     // Collections routes
-    this.app.use('/api/merchants', authMiddleware.authenticate, merchantRoutes);
     this.app.use('/api/form-field-values', authMiddleware.authenticate, formFieldValuesRoutes);
 
     // Office document (pptx, docx, ...) -> PDF conversion, via LibreOffice.
     // Stateless: takes uploaded bytes, returns converted bytes, touches no stored data.
     this.app.use('/api/office-conversion', authMiddleware.authenticate, officeConversionRoutes);
 
-    // Activity logging routes (auth required)
-    this.app.use('/api/activity', authMiddleware.authenticate, activityLogRoutes);
 
-    // User activity routes (auth required)
-    this.app.use('/api/user-activity', authMiddleware.authenticate, userActivityRoutes);
 
     // Chat routes (auth only, no ACL for now)
 
@@ -860,9 +739,6 @@ export class App {
     // Disabled (LLM)
     // this.app.use('/api/thread-type-vocabulary', authMiddleware.authenticate, threadTypeVocabularyRoutes);
     this.app.use('/api/users', authMiddleware.authenticate, userRoutes);
-    this.app.use('/api/user-groups', authMiddleware.authenticate, userGroupRoutes); // User groups (teams)
-    this.app.use('/api/user-assignment-state', userAssignmentStateRoutes); // User assignment state routes (auth handled in route file)
-    this.app.use('/api/notifications', notificationRoutes); // Notification routes
 
     //Draft routes
     this.app.use('/api/drafts', authMiddleware.authenticate, draftRoutes);

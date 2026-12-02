@@ -1,9 +1,9 @@
+import type { Request, Response } from 'express';
 /**
  * Email Controller
  * Handles email reply operations
  */
 
-import { Request, Response } from 'express';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -17,13 +17,7 @@ import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { Prisma } from '@prisma/client';
-import {
-  EmailType,
-  MessageDirection,
-  ExternalEntityType,
-  AttachmentEntityType,
-  ActivityType,
-} from '@xyne/shared';
+import { api, EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
@@ -54,6 +48,7 @@ import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceR
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { v4 as uuidv4 } from 'uuid';
 import { escapeYqlString } from '@/utils/yqlEscape';
+import { ContractError, controller } from '@/framework/api';
 
 interface ReplyEmailRequest {
   body: string;
@@ -719,21 +714,21 @@ export class EmailController {
     }
   };
 
-  listContacts = async (req: Request, res: Response) => {
+  contacts = controller(api.email.contacts, async (input, reply) => {
     try {
-      const { channelId } = req.params;
-      if (!channelId) return res.status(400).json({ error: 'channelId required' });
+      const { channelId } = input.params;
+      if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channelId);
       if (!externalSource) {
-        return res.json({ contacts: [] });
+        return { contacts: [] };
       }
 
       let contacts: Array<{ name: string | null; email: string }> = [];
@@ -745,26 +740,29 @@ export class EmailController {
           externalSource.id,
         );
       }
-      res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
-      return res.json({ contacts });
+      reply.status(200);
+      reply.header('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
+      return { contacts };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] listContacts error:', {
         message: error?.message,
         status: error?.response?.status,
       });
-      return res.status(500).json({ error: 'Failed to list desk contacts' });
+      throw new ContractError(500, { error: 'Failed to list desk contacts' });
     }
-  };
+  });
 
-  listPeople = async (req: Request, res: Response) => {
+  people = controller(api.email.people, async (input, reply) => {
     try {
-      const { channelId } = req.params;
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      // /people has no channel; /:channelId/people has one.
+      const channelId = (input.params as { channelId?: string } | undefined)?.channelId;
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       if (channelId) {
         const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
         if (!isMember) {
-          return res.status(403).json({ error: 'Not a member of this channel' });
+          throw new ContractError(403, { error: 'Not a member of this channel' });
         }
       }
 
@@ -820,33 +818,38 @@ export class EmailController {
       const senders = dedupeByEmail(byField['from'] ?? []);
       const recipients = dedupeByEmail([...(byField['to'] ?? []), ...(byField['cc'] ?? [])]);
 
-      res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
-      return res.json({ senders, recipients });
+      reply.status(200);
+      reply.header('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
+      return { senders, recipients };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] listPeople error:', {
         message: error?.message,
       });
-      return res.status(500).json({ error: 'Failed to list desk people' });
+      throw new ContractError(500, { error: 'Failed to list desk people' });
     }
-  };
+  });
 
-  listClawAgents = async (req: Request, res: Response) => {
+  /** `email.channelPeople`: the same as `people`, for one channel (`people` reads the optional `params.channelId`). */
+  channelPeople = controller(api.email.channelPeople, (input, reply) => this.people.fn(input as unknown as Parameters<typeof this.people.fn>[0], reply));
+
+  clawAgents = controller(api.email.clawAgents, async (input, reply) => {
     try {
-      const { channelId } = req.params;
-      if (!channelId) return res.status(400).json({ error: 'channelId required' });
+      const { channelId } = input.params;
+      if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const participantUserIds = new Set(
         await this.channelParticipantRepo.getBotAppParticipantUserIds(channelId),
       );
       if (participantUserIds.size === 0) {
-        return res.json({ agents: [] });
+        return { agents: [] };
       }
 
       const allAgents = await listS2SClawAgents();
@@ -854,37 +857,39 @@ export class EmailController {
         .filter(a => a.spacesAppUserId && participantUserIds.has(a.spacesAppUserId))
         .map(a => ({ slug: a.slug, name: a.name, color: a.color }));
 
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ agents });
+      reply.status(200);
+      reply.header('Cache-Control', 'no-store');
+      return { agents };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] listClawAgents error:', {
         message: error?.message,
         status: error?.response?.status,
       });
-      return res.status(502).json({ error: 'Failed to list channel claw agents' });
+      throw new ContractError(502, { error: 'Failed to list channel claw agents' });
     }
-  };
+  });
 
-  getAutoDraftTranscript = async (req: Request, res: Response) => {
+  autoDraftTranscript = controller(api.email.autoDraftTranscript, async (input, reply) => {
     try {
-      const { conversationId } = req.params;
-      const channelId = (req.query.channelId as string | undefined)?.trim();
+      const { conversationId } = input.params;
+      const channelId = (input.query.channelId as string | undefined)?.trim();
       if (!conversationId || !channelId) {
-        return res.status(400).json({ error: 'conversationId and channelId are required' });
+        throw new ContractError(400, { error: 'conversationId and channelId are required' });
       }
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
       const personaUserId = preference?.ownerUserId || null;
       if (!personaUserId) {
-        return res.json({ available: false, messages: [] });
+        return { available: false, messages: [] };
       }
 
       const transcript = await getConversationTranscript({
@@ -894,32 +899,34 @@ export class EmailController {
         // The insight is scoped to the current channel, so use the
         // authenticated viewer's verified workspace context to disambiguate
         // the persona's Spaces surface identity for the S2S Claw request.
-        spacesWorkspaceId: req.user?.workspaceId,
+        spacesWorkspaceId: input.user?.workspaceId,
       });
 
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ available: true, agentSlug, ...transcript });
+      reply.status(200);
+      reply.header('Cache-Control', 'no-store');
+      return { available: true, agentSlug, ...transcript };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] getAutoDraftTranscript error:', {
         message: error?.message,
       });
-      return res.status(502).json({ error: 'Failed to fetch auto-draft transcript' });
+      throw new ContractError(502, { error: 'Failed to fetch auto-draft transcript' });
     }
-  };
+  });
 
-  continueAutoDraft = async (req: Request, res: Response) => {
+  autoDraftContinue = controller(api.email.autoDraftContinue, async (input) => {
     try {
-      const { conversationId } = req.params;
-      const channelId = (req.body?.channelId as string | undefined)?.trim();
+      const { conversationId } = input.params;
+      const channelId = (input.body?.channelId as string | undefined)?.trim();
       if (!conversationId || !channelId) {
-        return res.status(400).json({ error: 'conversationId and channelId are required' });
+        throw new ContractError(400, { error: 'conversationId and channelId are required' });
       }
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
@@ -931,7 +938,7 @@ export class EmailController {
         sourceConversationId: conversationId,
         targetConversationId,
         userId,
-        spacesWorkspaceId: req.user?.workspaceId,
+        spacesWorkspaceId: input.user?.workspaceId,
       });
 
       if (!forked.success) {
@@ -940,21 +947,20 @@ export class EmailController {
           agentSlug,
           error: forked.error,
         });
-        return res
-          .status(409)
-          .json({ error: 'Auto-draft conversation is no longer available to continue' });
+        throw new ContractError(409, { error: 'Auto-draft conversation is no longer available to continue' });
       }
 
-      return res.json({ conversationId: targetConversationId, agentSlug });
+      return { conversationId: targetConversationId, agentSlug };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailController] continueAutoDraft error:', {
         message: error?.message,
       });
-      return res.status(502).json({ error: 'Failed to continue auto-draft' });
+      throw new ContractError(502, { error: 'Failed to continue auto-draft' });
     }
-  };
+  });
 
-  composeEmail = async (req: Request, res: Response) => {
+  composeEmail = controller(api.email.composeEmail, async (input) => {
     try {
       const {
         channelId,
@@ -963,7 +969,7 @@ export class EmailController {
         bcc = [],
         subject,
         body,
-      } = req.body as {
+      } = input.body as {
         channelId?: string;
         to?: string[];
         cc?: string[];
@@ -971,50 +977,50 @@ export class EmailController {
         subject?: string;
         body?: string;
       };
-      const attachmentIds: string[] = Array.isArray(req.body.attachmentIds)
-        ? req.body.attachmentIds
+      const attachmentIds: string[] = Array.isArray(input.body.attachmentIds)
+        ? input.body.attachmentIds
         : [];
 
       if (!channelId) {
-        return res.status(400).json({ error: 'channelId is required' });
+        throw new ContractError(400, { error: 'channelId is required' });
       }
       if (!Array.isArray(to) || to.length === 0) {
-        return res.status(400).json({ error: 'At least one recipient is required' });
+        throw new ContractError(400, { error: 'At least one recipient is required' });
       }
       if (typeof subject !== 'string' || subject.trim().length === 0) {
-        return res.status(400).json({ error: 'Subject is required' });
+        throw new ContractError(400, { error: 'Subject is required' });
       }
       const hasContent = typeof body === 'string' && body.trim().length > 0;
       if (!hasContent && attachmentIds.length === 0) {
-        return res.status(400).json({ error: 'Body or at least one attachment is required' });
+        throw new ContractError(400, { error: 'Body or at least one attachment is required' });
       }
 
-      const userId = req.user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        return res.status(401).json({ error: 'Unauthenticated' });
+        throw new ContractError(401, { error: 'Unauthenticated' });
       }
 
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const channel = await this.channelRepo.findById(channelId);
       if (!channel) {
-        return res.status(404).json({ error: 'Channel not found' });
+        throw new ContractError(404, { error: 'Channel not found' });
       }
       if (channel.type !== 'EMAIL') {
-        return res.status(400).json({ error: 'Channel must be of type EMAIL' });
+        throw new ContractError(400, { error: 'Channel must be of type EMAIL' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
       if (!externalSource) {
-        return res.status(404).json({ error: 'External source not found for channel' });
+        throw new ContractError(404, { error: 'External source not found for channel' });
       }
 
       const adapter = adapterRegistry.getAdapter(externalSource.name);
       if (!adapter.sendMailNew) {
-        return res.status(400).json({
+        throw new ContractError(400, {
           error: `Provider ${externalSource.sourceType} does not support new mail`,
         });
       }
@@ -1052,7 +1058,7 @@ export class EmailController {
             channelId,
             denied,
           });
-          return res.status(403).json({ error: 'Unauthorized attachment access' });
+          throw new ContractError(403, { error: 'Unauthorized attachment access' });
         }
       }
 
@@ -1105,11 +1111,11 @@ export class EmailController {
 
         if (!created || !('conversation' in created) || !('ticket' in created) || !('email' in created)) {
           logger.warn('[EmailController] composeEmail: conversation creation skipped', { created });
-          return res.status(200).json({
+          return {
             success: true,
             sent: true,
             threadId: sendResult.threadId,
-          });
+          };
         }
 
         const { conversation, ticket, email: newEmail } = created;
@@ -1129,6 +1135,7 @@ export class EmailController {
         try {
           await repositories.tickets.updateTicketAssignee(ticket.id, userId, userId);
         } catch (error) {
+          if (error instanceof ContractError) throw error;
           logger.warn('[EmailController] composeEmail: auto-assign to composer failed', {
             ticketId: ticket.id,
             userId,
@@ -1147,6 +1154,7 @@ export class EmailController {
             entityType: ExternalEntityType.EMAIL,
           });
         } catch (error) {
+          if (error instanceof ContractError) throw error;
           if (
             !(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
           ) {
@@ -1178,6 +1186,7 @@ export class EmailController {
               }),
             ]);
           } catch (error) {
+            if (error instanceof ContractError) throw error;
             logger.warn(
               `[EmailController] Failed to rebind staged attachments to email ${newEmail.id}:`,
               error,
@@ -1206,10 +1215,10 @@ export class EmailController {
           type: 'COMPOSE',
           channelName: channel.name,
           ticketId: ticket.id,
-          userEmail: req.user?.email,
+          userEmail: input.user?.email,
         });
 
-        return res.status(200).json({
+        return {
           success: true,
           sent: true,
           ticketId: ticket.id,
@@ -1218,8 +1227,9 @@ export class EmailController {
           channelId,
           emailId: newEmail.id,
           threadId: sendResult.threadId,
-        });
+        };
       } catch (postSendError: any) {
+        if (postSendError instanceof ContractError) throw postSendError;
         logger.error(
           '[EmailController] new email sent but failed to create local ticket/conversation',
           {
@@ -1236,24 +1246,26 @@ export class EmailController {
               where: { id: { in: stagedAttachmentRowIds } },
             });
           } catch (cleanupError) {
+            if (cleanupError instanceof ContractError) throw cleanupError;
             logger.warn(
               '[EmailController] Failed to clean up orphaned staged attachments',
               { stagedAttachmentRowIds, error: cleanupError },
             );
           }
         }
-        return res.status(200).json({
+        return {
           success: true,
           sent: true,
           threadId: sendResult.threadId,
           warning:
             postSendError?.message ||
             'Email sent, but xyne could not record it. It will appear when the recipient replies.',
-        });
+        };
       }
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       if (error instanceof AttachmentUploadError) {
-        return res.status(422).json({
+        throw new ContractError(422, {
           error: 'attachment_upload_failed',
           message: error.message,
           failedAttachments: error.failedAttachments,
@@ -1278,10 +1290,13 @@ export class EmailController {
         status: error?.response?.status,
         ...oauthError,
       });
-      return res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to send new email',
         message: error?.message,
       });
     }
-  };
+  });
+
+  /** The Xyne Apps mount (/api/apps/email/:conversationId/reply, untyped) answers through reply(). */
+
 }

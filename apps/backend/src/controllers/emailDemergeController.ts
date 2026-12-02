@@ -6,8 +6,8 @@
  * provider-thread group into a new Xyne ticket.
  */
 
-import { Request, Response } from 'express';
-import { EmailType } from '@xyne/shared';
+import { api, EmailType } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
@@ -20,10 +20,6 @@ import { config as appConfig } from '@/config/env';
 import { tagGenerationPipeline, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { syncTicketTagsForConversation } from '@/tags/deskTicket';
 import { demergeEmailTx } from '@/bypassAcl/transactions/emailDemergeController';
-
-interface DemergeEmailRequest {
-  emailId: string;
-}
 
 export class EmailDemergeController {
   private emailRepo: EmailRepository;
@@ -42,45 +38,45 @@ export class EmailDemergeController {
    * POST /api/email/demerge
    * Demerge an email from its current thread into a new ticket
    */
-  demergeEmail = async (req: Request, res: Response): Promise<Response> => {
+  demergeEmail = controller(api.email.demerge, async (input) => {
     try {
-      const { emailId } = req.body as DemergeEmailRequest;
+      const emailId = input.body.emailId as string;
 
       // Validate input
       if (!emailId) {
-        return res.status(400).json({ error: 'Email ID is required' });
+        throw new ContractError(400, { error: 'Email ID is required' });
       }
 
       // Step 1: Get the email to demerge
       const email = await this.emailRepo.findById(emailId);
       if (!email) {
-        return res.status(404).json({ error: 'Email not found' });
+        throw new ContractError(404, { error: 'Email not found' });
       }
 
       // Step 2: Validate eligibility (must be DEFAULT type)
       if (email.type !== EmailType.DEFAULT) {
-        return res.status(400).json({ error: 'Only DEFAULT type emails can be demerged' });
+        throw new ContractError(400, { error: 'Only DEFAULT type emails can be demerged' });
       }
 
       // Step 3: Get all emails in the conversation ordered by createdAt
       const allEmails = await this.emailRepo.findByConversationIdOrdered(email.conversationId);
       if (allEmails.length === 0) {
-        return res.status(404).json({ error: 'No emails found in conversation' });
+        throw new ContractError(404, { error: 'No emails found in conversation' });
       }
 
       // Step 4: Find position of demerged email in thread
       const demergeIndex = allEmails.findIndex(e => e.id === emailId);
       if (demergeIndex === -1) {
-        return res.status(404).json({ error: 'Email not found in conversation' });
+        throw new ContractError(404, { error: 'Email not found in conversation' });
       }
 
       const rootEmail = allEmails[0];
       if (email.id === rootEmail.id) {
-        return res.status(400).json({ error: 'Root email cannot be demerged' });
+        throw new ContractError(400, { error: 'Root email cannot be demerged' });
       }
 
       if (email.externalThreadId !== email.externalMessageId) {
-        return res.status(400).json({ error: 'Email is not marked as auto-merged (externalThreadId != externalMessageId)' });
+        throw new ContractError(400, { error: 'Email is not marked as auto-merged (externalThreadId != externalMessageId)' });
       }
 
       // Step 5: Get the original ticket
@@ -88,27 +84,27 @@ export class EmailDemergeController {
         where: { conversationId: email.conversationId },
       });
       if (!originalTicket) {
-        return res.status(404).json({ error: 'Original ticket not found' });
+        throw new ContractError(404, { error: 'Original ticket not found' });
       }
 
       // Step 6: Get channel info
       const channel = await this.channelRepo.findById(originalTicket.channelId);
       if (!channel) {
-        return res.status(404).json({ error: 'Channel not found' });
+        throw new ContractError(404, { error: 'Channel not found' });
       }
 
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = input.user?.id;
+      const workspaceId = input.user?.workspaceId;
       if (!userId || !workspaceId) {
-        return res.status(401).json({ error: 'Authentication required' });
+        throw new ContractError(401, { error: 'Authentication required' });
       }
       if (originalTicket.workspaceId !== workspaceId || channel.workspaceId !== workspaceId) {
-        return res.status(404).json({ error: 'Ticket not found' });
+        throw new ContractError(404, { error: 'Ticket not found' });
       }
       if (channel.visibility === 'PRIVATE') {
         const isParticipant = await this.channelParticipantRepo.isParticipant(originalTicket.channelId, userId);
         if (!isParticipant) {
-          return res.status(403).json({ error: 'Not a member of this channel' });
+          throw new ContractError(403, { error: 'Not a member of this channel' });
         }
       }
 
@@ -124,7 +120,7 @@ export class EmailDemergeController {
       const emailIdsToMove = emailsToMove.map(e => e.id);
 
       if (emailIdsToMove.length === 0) {
-        return res.status(400).json({ error: 'No emails found for selected external thread' });
+        throw new ContractError(400, { error: 'No emails found for selected external thread' });
       }
 
       // Step 8: Create new conversation and ticket from demerged email
@@ -192,8 +188,8 @@ export class EmailDemergeController {
         message: 'Demerged provider-thread group moved to new ticket',
       });
 
-      return res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         oldTicket: {
           ticketId: originalTicket.id,
           xyneId: originalTicket.xyneId,
@@ -207,15 +203,16 @@ export class EmailDemergeController {
         demergedEmailId: emailId,
         emailsMoved: emailIdsToMove.length,
         splitThreadId: selectedThreadId,
-      });
+      };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[EmailDemergeController] Failed to demerge email:', error);
-      return res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to demerge email',
         message: error.message,
       });
     }
-  };
+  });
 }
 
 export const emailDemergeController = new EmailDemergeController();

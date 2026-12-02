@@ -308,6 +308,9 @@ class VespaQueryParams {
   }
 }
 
+// How many nearest neighbours a `tunable` search returns across all its pages; see buildYql.
+const TUNABLE_TARGET_HITS = 400;
+
 export class YqlBuilder {
   constructor() {}
 
@@ -333,11 +336,18 @@ export class YqlBuilder {
     useExactMatch: boolean = false,
     rankProfile?: string,
     userEmail?: string,
+    vectorOnly: boolean = false,
   ): { yql: string; params: Record<string, string> } {
     const schemaNames = schemas.join(', ');
     // `limit` is interpolated raw into non-bindable YQL grammar ({targetHits:N}, max(N)); coerce to
     // a real number so a non-numeric caller can't inject YQL. Default matches index.ts/the Joi schema.
     const safeLimit = Number.isFinite(limit) ? limit : 20;
+    // `tunable` gets one fixed nearestNeighbor pool: vector-only has no lexical matches to fill
+    // later pages, so targetHits = limit leaves page 2 empty, and a per-page targetHits shifts the
+    // pool so pages overlap. Every page is cut from the same ranked candidates; paging ends at the
+    // pool size. Other profiles keep targetHits = limit.
+    const targetHits =
+      rankProfile === RankProfile.tunable ? Math.max(TUNABLE_TARGET_HITS, safeLimit) : safeLimit;
     const whereConditions: string[] = [];
     // Collects `@placeholder` parameter bindings for user filter values (see VespaQueryParams).
     const params = new VespaQueryParams();
@@ -379,12 +389,19 @@ export class YqlBuilder {
             : lexicalClause(query, params);
         if (useSemantic) {
           // approximate:false — combined_embeddings' HNSW returns 0 hits under any filter; drop after index rebuild.
-          whereConditions.push(`(
+          const vectorClauses = `({targetHits:${targetHits}} nearestNeighbor(text_embeddings, e))
+        or ({targetHits:${targetHits}} nearestNeighbor(chunk_embeddings, e))
+        or ({targetHits:${targetHits}, approximate:false} nearestNeighbor(combined_embeddings, e))`;
+          // vectorOnly: no lexical clause, so only the vector half decides what matches and
+          // there are no query terms for bm25/nativeRank to score.
+          whereConditions.push(
+            vectorOnly
+              ? `(${vectorClauses})`
+              : `(
           ${mainLexical}
-        or ({targetHits:${safeLimit}} nearestNeighbor(text_embeddings, e))
-        or ({targetHits:${safeLimit}} nearestNeighbor(chunk_embeddings, e))
-        or ({targetHits:${safeLimit}, approximate:false} nearestNeighbor(combined_embeddings, e))
-        )`);
+        or ${vectorClauses}
+        )`,
+          );
         } else {
           whereConditions.push(mainLexical);
         }

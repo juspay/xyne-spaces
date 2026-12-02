@@ -17,6 +17,7 @@ import { notificationService } from '../services/notificationService.js';
 import { slackService } from '../services/slackService.js';
 import { activityService } from '../services/activity/activityService.js';
 import { DatabaseClient } from '@/database/client';
+import { withWorkspaceScope } from '@/database/tenant/context';
 import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { newConnectId, ConnectEntityType } from '@/database/connectGroup';
@@ -974,10 +975,22 @@ export class CanvasController {
         }),
       ]);
 
-      // Determine which users have access (canvas creator or canvas participant)
+      // Direct comment mentions use the same access rules as opening the canvas.
+      const isDirectCommentMention = mentionContext === 'comment' && mentionType === 'user';
+      if (isDirectCommentMention) {
+        const access = await withWorkspaceScope(() =>
+          canvasAuthService.checkCanvasAccess(canvasId, mentionId)
+        );
+        if (!access.canView) {
+          res.status(200).json({ success: true, notified: 0, skippedReason: 'no_canvas_access' });
+          return;
+        }
+      }
+
       const canvasParticipantIds = new Set(canvasParticipants.map((p) => p.userId));
       const usersWithAccessIds = uniqueUserIds.filter(
-        (uid) => uid === canvas?.createdBy || canvasParticipantIds.has(uid)
+        (uid) =>
+          isDirectCommentMention || uid === canvas?.createdBy || canvasParticipantIds.has(uid)
       );
 
       if (usersWithAccessIds.length === 0) {

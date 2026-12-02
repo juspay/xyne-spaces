@@ -1,6 +1,8 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { tagsConfig } from './tags-config/index.js';
+import { desk } from './desk/index.js';
+import { metrics } from './metrics/index.js';
 
 // ─── Channel lookups and checks (/channels/...): dashboard login. ───────────────────────
 // Names, ids, member lists and settings. No message content, nothing encrypted. Creating a
@@ -153,4 +155,6 @@ export const channels = route('/channels', {
     }),
   },
   tagsConfig,
+  desk,
+  metrics,
 });

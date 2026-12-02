@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 import { invitationService } from '@/services/invitationService';
 import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { isOrganizationPolicyError, organizationDomainService } from '@/services/organizationDomainService';
-import { buildInvitationLink } from '@/controllers/invitationController';
+import { buildInvitationLink } from '@/api/invitations/invitations.controller';
 import { getEncryptionProvider } from '@/services/encryption';
 import { createId } from '@paralleldrive/cuid2';
 import { createOrganizationWithWorkspace, createOwnerInvitation } from '@/bypassAcl/orgServices';
@@ -26,7 +26,8 @@ export class OrganizationController {
         name,
         description,
         workspaceName,
-        ownerEmail }: {
+        ownerEmail,
+      }: {
         name: string;
         description?: string;
         workspaceName: string;
@@ -36,11 +37,13 @@ export class OrganizationController {
       const userId = req.user!.id;
       const currentUser = await db.user.findUnique({
         where: { id: userId },
-        select: { role: true } });
+        select: { role: true },
+      });
       if (currentUser?.role === 'GUEST') {
         res.status(403).json({
           error: 'Forbidden',
-          message: 'Guest users cannot create organizations' });
+          message: 'Guest users cannot create organizations',
+        });
         return;
       }
 
@@ -73,7 +76,8 @@ export class OrganizationController {
       } catch (error) {
         logger.error('Failed to initialize org encryption before organization creation', {
           orgId,
-          error: error instanceof Error ? error.message : String(error) });
+          error: error instanceof Error ? error.message : String(error),
+        });
         throw error;
       }
 
@@ -89,7 +93,8 @@ export class OrganizationController {
       await organizationDomainService.createDomainMappingForOrg({
         orgId: organization.orgId,
         email: ownerEmail.trim(),
-        verifiedByUserId: userId });
+        verifiedByUserId: userId,
+      });
 
       const invitation = await createOwnerInvitation(ownerEmail, workspace.id, userId, organization.orgId);
 
@@ -97,8 +102,9 @@ export class OrganizationController {
         to: ownerEmail.trim(),
         inviterName: req.user!.name || 'Admin',
         workspaceName: workspaceName.trim(),
-        invitationLink: await buildInvitationLink({ req, workspaceId: workspace.id, invitationId: invitation.invitationId || invitation.id }),
-        invitationId: invitation.invitationId || invitation.id });
+        invitationLink: await buildInvitationLink({ origin: req.headers.origin, workspaceId: workspace.id, invitationId: invitation.invitationId || invitation.id }),
+        invitationId: invitation.invitationId || invitation.id,
+      });
 
       try {
         await aiProvisioningService.enqueueOrgSync(organization.orgId);
@@ -107,7 +113,8 @@ export class OrganizationController {
         logger.error('[OrganizationController] Failed to enqueue AI provisioning jobs', {
           orgId: organization.orgId,
           workspaceId: workspace.id,
-          error });
+          error,
+        });
       }
 
       res.status(201).json({
@@ -117,7 +124,8 @@ export class OrganizationController {
         workspaceId: workspace.id,
         workspaceName: workspace.name,
         ownerEmail: ownerEmail.trim().toLowerCase(),
-        invitationSent: true });
+        invitationSent: true,
+      });
     } catch (error) {
       logger.error('Error creating organization:', error);
       if (isOrganizationPolicyError(error)) {
@@ -125,7 +133,8 @@ export class OrganizationController {
           error: error.message,
           code: error.code,
           ...(error instanceof Error && 'domain' in error ? { domain: error.domain } : {}),
-          ...(error instanceof Error && 'existingOrg' in error ? { existingOrg: error.existingOrg } : {}) });
+          ...(error instanceof Error && 'existingOrg' in error ? { existingOrg: error.existingOrg } : {}),
+        });
         return;
       }
 

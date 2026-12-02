@@ -1,6 +1,6 @@
-import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { db } from '@/database/client';
+import { ContractError } from '@/framework/api';
 
 /** Body of the "start OAuth" call for desks connected by a provider redirect (Instagram, Facebook). */
 export const oauthDeskStartSchema = z.object({
@@ -14,23 +14,19 @@ export const oauthDeskStartSchema = z.object({
 
 /**
  * Add-account and reconnect take only a platform. Reject a bad one here: otherwise it fails the
- * OAuth state check after the user has gone through the whole provider login. Sends the error itself.
+ * OAuth state check after the user has gone through the whole provider login. Throws the 400.
  */
-export function parseOAuthPlatform(req: Request, res: Response): 'web' | 'electron' | null {
-  const parsed = oauthDeskStartSchema.shape.platform.safeParse(req.body?.platform);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'platform must be "web" or "electron"' });
-    return null;
-  }
+export function parseOAuthPlatform(body: { platform?: unknown } | undefined): 'web' | 'electron' {
+  const parsed = oauthDeskStartSchema.shape.platform.safeParse(body?.platform);
+  if (!parsed.success) throw new ContractError(400, { error: 'platform must be "web" or "electron"' });
   return parsed.data;
 }
 
-/** Checks the chosen project/board/group exist and the channel name is free. Sends the error response itself. */
+/** Checks the chosen project/board/group exist and the channel name is free; throws the refusal (404 / 409). */
 export async function validateOAuthDeskSetup(
   input: z.infer<typeof oauthDeskStartSchema>,
   workspaceId: string,
-  res: Response,
-): Promise<boolean> {
+): Promise<void> {
   const [project, board, group, duplicateChannel] = await Promise.all([
     db.project.findFirst({
       where: { id: input.projectId, workspaceId },
@@ -54,21 +50,8 @@ export async function validateOAuthDeskSetup(
     }),
   ]);
 
-  if (!project) {
-    res.status(404).json({ error: 'Project not found' });
-    return false;
-  }
-  if (input.boardId && !board) {
-    res.status(404).json({ error: 'Board not found' });
-    return false;
-  }
-  if (input.assigneeUserGroupId && !group) {
-    res.status(404).json({ error: 'Assignee group not found' });
-    return false;
-  }
-  if (duplicateChannel) {
-    res.status(409).json({ error: 'A channel with this display name already exists' });
-    return false;
-  }
-  return true;
+  if (!project) throw new ContractError(404, { error: 'Project not found' });
+  if (input.boardId && !board) throw new ContractError(404, { error: 'Board not found' });
+  if (input.assigneeUserGroupId && !group) throw new ContractError(404, { error: 'Assignee group not found' });
+  if (duplicateChannel) throw new ContractError(409, { error: 'A channel with this display name already exists' });
 }

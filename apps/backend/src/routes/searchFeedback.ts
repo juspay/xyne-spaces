@@ -15,11 +15,6 @@ router.post(
   searchFeedbackController.submit.bind(searchFeedbackController)
 );
 
-/**
- * @route GET /api/search-feedback/target
- * @desc Channel and group the feedback will be posted to, for display in the form
- * @access Private (requires authentication)
- */
-router.get('/target', searchFeedbackController.target.bind(searchFeedbackController));
+// GET /api/search-feedback/target is a typed route (src/api/search-feedback).
 
 export default router;

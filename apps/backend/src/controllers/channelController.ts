@@ -27,7 +27,8 @@ import {
   api,
   normalizeHistoryScope,
   type AddGroupDmParticipantsRequest,
-  type AddGroupDmParticipantsResponse } from '@xyne/shared';
+  type AddGroupDmParticipantsResponse,
+} from '@xyne/shared';
 import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
@@ -172,7 +173,8 @@ export class ChannelController {
         operationType,
         participants: newParticipants,
         adminUserId: authData.id,
-        adminUserName: authData.name };
+        adminUserName: authData.name,
+      };
 
       // Create conversation for system message
       const conversationData: CreateConversationInput = {
@@ -190,13 +192,15 @@ export class ChannelController {
         content: systemContent,
         msgType: MessageType.SYSTEM,
         hasAttachment: false,
-        metadata: messageMetadata };
+        metadata: messageMetadata,
+      };
 
       const createdMessage = await this.messageRepository.create(messageData);
 
       // Update conversation with real initial message ID
       await this.conversationRepository.update(conversation.conversationId, {
-        initialMessageId: createdMessage.messageId });
+        initialMessageId: createdMessage.messageId,
+      });
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
 
       // Reopen DM for all participants so they can see the system message
@@ -217,7 +221,8 @@ export class ChannelController {
         msgType: createdMessage.msgType,
         hasAttachment: createdMessage.hasAttachment,
         attachments: [],
-        createdAt: createdMessage.createdAt };
+        createdAt: createdMessage.createdAt,
+      };
 
       await websocketService.broadcastToSession(channelId, 'new_conversation', conversationMessage);
       await redisService.broadcastMessageToSession(channelId, conversationMessage);
@@ -281,10 +286,13 @@ export class ChannelController {
             targetUserId: changes[0].userId,
             targetUserName: changes[0].userName,
             oldRole: changes[0].oldRole,
-            newRole: changes[0].newRole }),
+            newRole: changes[0].newRole,
+          }),
           changes,
           updatedBy: actor.id,
-          updatedByName: actor.name } });
+          updatedByName: actor.name,
+        },
+      });
       await this.conversationRepository.update(conversation.conversationId, {
         initialMessageId: createdMessage.messageId });
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
@@ -358,7 +366,8 @@ export class ChannelController {
           channelId,
           conversationId: conversation.conversationId,
           senderId,
-          scopeType: targetChannel.scopeType as ChannelScopeType });
+          scopeType: targetChannel.scopeType as ChannelScopeType,
+        });
       }
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
 
@@ -455,7 +464,8 @@ export class ChannelController {
                 channelId,
                 isThreadActivity: false,
                 classification: ActivityClassification.PENDING,
-                classificationJobType: ActivityClassificationJobType.SPECIAL_MENTION_AUDIENCE })),
+                classificationJobType: ActivityClassificationJobType.SPECIAL_MENTION_AUDIENCE,
+              })),
             );
           }
         } else {
@@ -507,7 +517,8 @@ export class ChannelController {
           hasAttachment: createdMessage.hasAttachment,
           attachments: [],
           createdAt: createdMessage.createdAt,
-          sender: senderInfo }
+          sender: senderInfo,
+        }
       };
     } catch (error) {
       logger.error('Error sending initial message:', error);
@@ -621,7 +632,8 @@ export class ChannelController {
         originalChannelId: originalConversation?.channelId || null,
         originalConversationId: originalMessage.conversationId,
         optionalText: forwardedMessage.optionalMessage || null,
-        content: forwardedContent });
+        content: forwardedContent,
+      });
 
       // Use transaction for all write operations to maintain atomicity
       const channelWorkspaceId = await this.channelRepository.getWorkspaceId(channelId);
@@ -661,7 +673,8 @@ export class ChannelController {
             if (mentioned.length > 0) {
               const members = await db.user.findMany({
                 where: { id: { in: channelParticipants.map(p => p.userId) } },
-                select: { id: true, name: true, displayName: true } });
+                select: { id: true, name: true, displayName: true },
+              });
               const nameById = new Map(members.map(u => [u.id, u.displayName || u.name]));
               mentioned.forEach(u => mentionedIds.add(u.userId));
               await notifyMentioned([...mentionedIds], {
@@ -675,13 +688,15 @@ export class ChannelController {
                 senderPicture: senderInfo.picture ?? '',
                 cleanContent,
                 isReply: false,
-                isGroupDM: true });
+                isGroupDM: true,
+              });
               await activityService.createActivities(
                 mentionActivities(mentioned, {
                   messageId: result.createdMessage.messageId,
                   channelId,
                   senderId,
-                  isThreadActivity: false }),
+                  isThreadActivity: false,
+                }),
               );
             }
           } catch (error) {
@@ -721,7 +736,8 @@ export class ChannelController {
         msgType: result.createdMessage.msgType,
         hasAttachment: result.createdMessage.hasAttachment,
         attachments: result.copiedAttachments,
-        createdAt: result.createdMessage.createdAt };
+        createdAt: result.createdMessage.createdAt,
+      };
 
       await websocketService.broadcastToSession(channelId, 'new_conversation', conversationMessage);
       await redisService.broadcastMessageToSession(channelId, conversationMessage);
@@ -736,7 +752,8 @@ export class ChannelController {
           attachments: result.copiedAttachments,
           createdAt: result.createdMessage.createdAt,
           sender: senderInfo,
-          metadata: {} } };
+          metadata: {},
+        } };
     } catch (error) {
       logger.error('Error sending forwarded message:', error);
       // Don't fail the entire operation if message creation fails
@@ -801,7 +818,8 @@ export class ChannelController {
           error: projectIdRequired ? 'ScopeType and projectId are required' : 'ScopeType is required',
           details: {
             scopeType: !scopeType ? 'ScopeType is required' : undefined,
-            projectId: projectIdRequired && !projectId ? 'ProjectId is required' : undefined }
+            projectId: projectIdRequired && !projectId ? 'ProjectId is required' : undefined,
+          }
         });
         return;
       }
@@ -850,7 +868,8 @@ export class ChannelController {
           const workspaceId = req.user!.workspaceId!;
           const sharedSource = await db.externalSource.findFirst({
             where: { workspaceId, ...WORKSPACE_LEVEL, sourceType: { in: ['google', 'microsoft'] }, isActive: true },
-            select: { displayName: true, isActive: true } });
+            select: { displayName: true, isActive: true },
+          });
           if (!sharedSource) {
             res.status(409).json({ error: 'Workspace has no shared desk email configured' });
             return;
@@ -861,7 +880,8 @@ export class ChannelController {
           }
           const claimants = await db.emailChannelPreference.findMany({
             where: { workspaceId, OR: [{ dlEmail: { not: null } }, { NOT: { dlAliases: null } }] },
-            select: { dlEmail: true, dlAliases: true } });
+            select: { dlEmail: true, dlAliases: true },
+          });
           const target = dlEmail.trim().toLowerCase();
           if (claimants.some(pref => dlAddressesFor(pref).includes(target))) {
             res.status(409).json({ error: 'A desk already exists for this DL' });
@@ -918,7 +938,8 @@ export class ChannelController {
           return;
         }
         const slackWorkspaceSource = await db.externalSource.findFirst({
-          where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true } });
+          where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true },
+        });
         if (!slackWorkspaceSource) {
           res.status(503).json({ error: 'Slack is not connected for this workspace. Please connect Slack first.' });
           return;
@@ -931,7 +952,8 @@ export class ChannelController {
         // the create falls through to a truthful `name` unique violation.
         const existingSource = await db.externalSource.findFirst({
           where: { name: sourceName, workspaceId: req.user!.workspaceId! },
-          select: { id: true, isActive: true } });
+          select: { id: true, isActive: true },
+        });
         if (existingSource?.isActive) {
           res.status(409).json({ error: 'A desk already exists for this Slack channel' });
           return;
@@ -945,7 +967,8 @@ export class ChannelController {
         }
         const installedApp = await db.installedApps.findUnique({
           where: { id: installedAppId },
-          select: { id: true, userId: true, user: { select: { workspaceId: true } } } });
+          select: { id: true, userId: true, user: { select: { workspaceId: true } } },
+        });
         if (!installedApp || installedApp.user.workspaceId !== req.user!.workspaceId!) {
           res.status(404).json({ error: 'App is not installed in this workspace' });
           return;
@@ -954,8 +977,10 @@ export class ChannelController {
           where: {
             installedAppId,
             status: { in: [AppPermissionStatus.APPROVED, AppPermissionStatus.PENDINGDELETE] },
-            permission: { name: 'desk', type: AppPermissionType.WRITE } },
-          select: { id: true } });
+            permission: { name: 'desk', type: AppPermissionType.WRITE },
+          },
+          select: { id: true },
+        });
         if (!hasDeskWrite) {
           res.status(403).json({ error: 'App must have the desk:write permission to back a desk' });
           return;
@@ -1013,7 +1038,8 @@ export class ChannelController {
             id: existingDM.id,
             name: existingDM.name,
             scopeType: existingDM.scopeType,
-            createdAt: existingDM.createdAt });
+            createdAt: existingDM.createdAt,
+          });
           return;
         }
       }
@@ -1049,7 +1075,8 @@ export class ChannelController {
         workspaceId: req.user!.workspaceId!,
         type: (channelType || 'DEFAULT') as ChannelType,
         // Desk channels: honour the requested board as the default mapping (else oldest).
-        ...(boardId && { defaultBoardId: boardId }) };
+        ...(boardId && { defaultBoardId: boardId }),
+      };
 
       const channel = await this.channelRepository.create(channelData);
 
@@ -1116,7 +1143,8 @@ export class ChannelController {
           const firstBoard = await db.board.findFirst({
             where: { projectId: projectId },
             orderBy: { createdAt: 'asc' },
-            select: { id: true } });
+            select: { id: true },
+          });
           resolvedBoardId = firstBoard?.id;
           if (!resolvedBoardId) {
             logger.error('Cannot create DL desk: project has no boards', { projectId: projectId });
@@ -1135,7 +1163,9 @@ export class ChannelController {
             ...(isDl && {
               dlEmail: dlEmail!,
               workspaceId: req.user!.workspaceId!,
-              sendAsEmail: dlEmail! }) });
+              sendAsEmail: dlEmail!,
+            }),
+          });
         } catch (error) {
           if (isDl) {
             logger.error('Failed to create DL EmailChannelPreference, rolling back channel', error);
@@ -1162,7 +1192,8 @@ export class ChannelController {
             const firstBoard = await db.board.findFirst({
               where: { projectId: projectId },
               orderBy: { createdAt: 'asc' },
-              select: { id: true } });
+              select: { id: true },
+            });
             if (!firstBoard) {
               await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
               res.status(409).json({ error: 'Project has no boards configured — cannot create call desk' });
@@ -1224,7 +1255,8 @@ export class ChannelController {
             installedAppId: installedAppId!,
             appName: channelsDeskAppName,
             deskChannelId: channel.id,
-            linkedBy: userId });
+            linkedBy: userId,
+          });
         } catch (error) {
           logger.error('Failed to create channels desk, rolling back channel', error);
           await db.emailChannelPreference.deleteMany({ where: { channelId: channel.id } }).catch(() => {});
@@ -1264,7 +1296,8 @@ export class ChannelController {
           const sourceName = buildSlackDeskSourceName(slackChannelId);
           // Read bot token from workspace-level Slack source
           const slackWorkspaceSource = await db.externalSource.findFirst({
-            where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true } });
+            where: { workspaceId: req.user!.workspaceId!, ...WORKSPACE_LEVEL, sourceType: 'slack', isActive: true },
+          });
           if (!slackWorkspaceSource) {
             await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
             res.status(503).json({ error: 'Slack is not connected for this workspace' });
@@ -1273,7 +1306,8 @@ export class ChannelController {
           const slackCreds = JSON.parse(decrypt(slackWorkspaceSource.credentials));
           const credentials = encrypt(JSON.stringify({
             signingSecret: slackCreds.signingSecret,
-            botOauthToken: slackCreds.botOauthToken }));
+            botOauthToken: slackCreds.botOauthToken,
+          }));
 
           // Reactivate existing or create new ExternalSource. Workspace-scoped for
           // the same reason as the pre-check above.
@@ -1284,7 +1318,8 @@ export class ChannelController {
           if (existingSource) {
             await db.externalSource.update({
               where: { id: existingSource.id },
-              data: { isActive: true, credentials, channelId: channel.id, displayName: name! } });
+              data: { isActive: true, credentials, channelId: channel.id, displayName: name! },
+            });
           } else {
             await db.externalSource.create({
               data: {
@@ -1294,7 +1329,9 @@ export class ChannelController {
                 channelId: channel.id,
                 credentials,
                 isActive: true,
-                workspaceId: req.user!.workspaceId! } });
+                workspaceId: req.user!.workspaceId!,
+              },
+            });
           }
         } catch (error) {
           logger.error('Failed to create Slack desk resources, rolling back channel', error);
@@ -1329,7 +1366,8 @@ export class ChannelController {
 
           const installedApp = await db.installedApps.findUnique({
             where: { id: installedAppId },
-            select: { id: true, userId: true, user: { select: { workspaceId: true } } } });
+            select: { id: true, userId: true, user: { select: { workspaceId: true } } },
+          });
           if (!installedApp || installedApp.user.workspaceId !== req.user!.workspaceId!) {
             await db.channel.delete({ where: { id: channel.id } }).catch(() => {});
             res.status(404).json({ error: 'App is not installed in this workspace' });
@@ -1348,7 +1386,8 @@ export class ChannelController {
             channelId: channel.id,
             installedAppId,
             workspaceId: req.user!.workspaceId!,
-            displayName: name! });
+            displayName: name!,
+          });
 
           await this.channelParticipantRepository.addParticipant(
             channel.id,
@@ -1380,7 +1419,8 @@ export class ChannelController {
       void userActivityTrackingService.trackChannelCreated(userId, {
         channelId: channel.id,
         name: channel.name,
-        scopeType: channel.scopeType });
+        scopeType: channel.scopeType,
+      });
 
       // Queue channel for Vespa ingestion AFTER participants are added
       //await this.channelRepository.queueChannelForVespa(channel.id, 'feed');
@@ -1394,7 +1434,8 @@ export class ChannelController {
         description: channel.description,
         visibility: channel.visibility as ChannelVisibility,
         projectId: projectId ?? '',
-        createdAt: channel.createdAt };
+        createdAt: channel.createdAt,
+      };
 
       // Include participant results if any were processed
       if (participantAddResults.length > 0) {
@@ -1425,7 +1466,8 @@ export class ChannelController {
         jobType: "feed",
         docId: channel.id,
         userId: userId,
-        workspaceId: req.user!.workspaceId! }).catch(async (error) => {
+        workspaceId: req.user!.workspaceId!,
+      }).catch(async (error) => {
         logger.error('Error queuing Vespa job for channel:', error);
         // Log failed insertion to Postgres for later retry
         try {
@@ -1488,7 +1530,8 @@ export class ChannelController {
       if (dmChannelIds.length === 0) {
         res.status(200).json({
           channels: [],
-          total: 0 });
+          total: 0,
+        });
         return;
       }
 
@@ -1617,7 +1660,8 @@ export class ChannelController {
 
       res.status(200).json({
         channels: dmChannelsWithCounts,
-        total: dmChannelsWithCounts.length });
+        total: dmChannelsWithCounts.length,
+      });
     } catch (error) {
       logger.error('Error getting user DMs:', error);
       res.status(500).json({ error: 'Internal server error' });
@@ -1633,7 +1677,8 @@ export class ChannelController {
         participantIds: string[],
         message?: string,
         forwardedMessage?: { originalMessageId: string; optionalMessage?: string }
-        silent?: boolean } = req.body;
+        silent?: boolean,
+      } = req.body;
 
       // When a DM is auto-created without an initial message, keep it hidden from
       // the creator's list until the first message is actually sent.
@@ -1762,7 +1807,8 @@ export class ChannelController {
           visibility: ChannelVisibility.PRIVATE,
           createdBy: currentUserId,
           projectId: dmProjectId,
-          workspaceId };
+          workspaceId,
+        };
 
         const channel = await this.channelRepository.create(channelData);
 
@@ -1810,7 +1856,8 @@ export class ChannelController {
           jobType: "feed",
           docId: channel.id,
           userId: currentUserId,
-          workspaceId: workspaceId }).catch(error => {
+          workspaceId: workspaceId,
+        }).catch(error => {
           logger.error('Error queuing Vespa job for self-DM:', error);
         });
         return;
@@ -1949,7 +1996,8 @@ export class ChannelController {
               userId: p.userId,
               role: p.role,
               joinedAt: p.joinedAt,
-              user: await this.getUserInfo(p.userId) }))
+              user: await this.getUserInfo(p.userId),
+            }))
           );
 
           // Send message or forwarded message if provided, even for existing Group DM
@@ -2091,7 +2139,8 @@ export class ChannelController {
         channelId,
         currentUserId,
         since,
-        limit });
+        limit,
+      });
 
       return { conversations, total };
     } catch (error) {
@@ -2115,7 +2164,8 @@ export class ChannelController {
         currentUserId,
         workspaceId,
         userIds: body.userIds,
-        historyScope: normalizeHistoryScope(body) });
+        historyScope: normalizeHistoryScope(body),
+      });
 
       const movedHistory = result.conversationsMoved > 0;
 
@@ -2147,7 +2197,8 @@ export class ChannelController {
               'conversation_moved_source',
               {
                 movedEverything: result.movedEverything,
-                destinationChannelId: result.channelId }
+                destinationChannelId: result.channelId,
+              }
             );
           }
         } catch (error) {
@@ -2177,7 +2228,8 @@ export class ChannelController {
         isExisting: result.isExisting,
         participantsAdded: result.participantsAdded,
         conversationsMoved: result.conversationsMoved,
-        message: result.message };
+        message: result.message,
+      };
 
       reply.status(result.isExisting ? 200 : 201);
       return response;

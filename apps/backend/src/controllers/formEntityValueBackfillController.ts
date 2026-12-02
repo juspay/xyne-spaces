@@ -1,4 +1,7 @@
-import { Request, Response } from 'express';
+import { AccessType, api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
+import { resourceAccess } from '@/framework/dashboardAccess';
+import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { logger } from '@/utils/logger';
 import {
   getFormEntityValueBackfillStatus,
@@ -13,6 +16,9 @@ const MAX_BATCH_SIZE = 1000;
 const DEFAULT_DELAY_MS = 1_000;
 /** Keeps one request under proxy timeouts. */
 const DEFAULT_MAX_BATCHES = 20;
+
+/** The backfill admins (TICKET-MIGRATION admin), as backfillMountGuard and the router's own check required. */
+const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 
 export class FormEntityValueBackfillController {
   private static buildOptions(body: unknown): FormEntityValueBackfillOptions {
@@ -38,27 +44,27 @@ export class FormEntityValueBackfillController {
    * Body: { batchSize?: 200, delayMs?: 1000, maxBatches?: 20, dryRun?: false, cursor?: string }
    * Pass `nextCursor` from the previous response back as `cursor` to continue; repeat until `done`.
    */
-  static run = async (req: Request, res: Response): Promise<void> => {
-    const options = FormEntityValueBackfillController.buildOptions(req.body);
+  static run = controller(api.admin.formEntityValueBackfill.run, { checks: backfillAdmin }, async (input) => {
+    const options = FormEntityValueBackfillController.buildOptions(input.body);
     logger.info(`${TAG} started`, { ...options });
     try {
-      res.json(await runFormEntityValueBackfill(options));
+      return await runFormEntityValueBackfill(options);
     } catch (error) {
       logger.error(`${TAG} failed`, {
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
-      res.status(500).json({ success: false, error: 'Form entity value backfill failed' });
+      throw new ContractError(500, { success: false, error: 'Form entity value backfill failed' });
     }
-  };
+  });
 
   /** GET /api/admin/form-entity-value-backfill/status */
-  static status = async (_req: Request, res: Response): Promise<void> => {
+  static status = controller(api.admin.formEntityValueBackfill.status, { checks: backfillAdmin }, async () => {
     try {
-      res.json(await getFormEntityValueBackfillStatus());
+      return await getFormEntityValueBackfillStatus();
     } catch (error) {
       logger.error(`${TAG} status failed`, { error: error instanceof Error ? error.message : String(error) });
-      res.status(500).json({ success: false, error: 'Failed to read backfill status' });
+      throw new ContractError(500, { success: false, error: 'Failed to read backfill status' });
     }
-  };
+  });
 }

@@ -531,10 +531,10 @@ export async function handleQueries(request: Request): Promise<any> {
   syncConnectQueryFlag();
 
   try {
-    const result = await handleQueryRequest(
+    const result = await handleQueryRequest({
       // zero's QueryRequestHandler type is sync-only but the runtime awaits the
       // handler result, so returning a promise (typed as any) is safe.
-      (queryName, args): any =>
+      handler: (queryName, args): any =>
         (async () => {
           capturedQueryName = queryName;
           recordConnectQueryMode(queryName, args);
@@ -548,8 +548,11 @@ export async function handleQueries(request: Request): Promise<any> {
           return scopeQueryToTenant(query.fn({ args, ctx: context }), context, queryName);
         })(),
       schema,
-      request
-    );
+      request,
+      // Returned as the response's `userID`: the sync server admits a connection, and
+      // pins its client group, only by the user this endpoint authenticated.
+      userID: authData.sub,
+    });
 
     const latency = Date.now() - startTime;
     getZeroQueryLatency().record(latency, { query: capturedQueryName || 'unknown' });
