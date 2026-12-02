@@ -293,6 +293,9 @@ importers:
       '@xyne/connector-sdk':
         specifier: 0.1.6
         version: 0.1.6(@xyne/workflow-sdk@3.2.69(@earendil-works/pi-agent-core@0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-ai@0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6))(@earendil-works/pi-coding-agent@0.80.7(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(ws@8.21.1)(zod@4.6.6))(typebox@1.1.38))
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../packages/redis-iam
       '@xyne/secrets-vault':
         specifier: workspace:*
         version: link:../../packages/secrets-vault
@@ -1698,6 +1701,9 @@ importers:
       '@xyne/litellm-client':
         specifier: workspace:*
         version: link:../../packages/litellm-client
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../packages/redis-iam
       '@xyne/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -1801,6 +1807,9 @@ importers:
       '@xyne/icons':
         specifier: workspace:*
         version: link:../../../packages/icons
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../../packages/redis-iam
       '@xyne/shared':
         specifier: workspace:*
         version: link:../../../packages/shared
@@ -2063,6 +2072,19 @@ importers:
       undici:
         specifier: 6.29.1
         version: 6.29.1
+    devDependencies:
+      '@types/node':
+        specifier: 20.19.43
+        version: 20.19.43
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
+  packages/redis-iam:
+    dependencies:
+      google-auth-library:
+        specifier: 10.9.1
+        version: 10.9.1
     devDependencies:
       '@types/node':
         specifier: 20.19.43

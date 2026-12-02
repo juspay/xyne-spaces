@@ -34,6 +34,7 @@ import { Redis } from "ioredis";
 import { randomUUID } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { createLogger } from "./logger.js";
+import { redisConnectionOptions } from "./redis.js";
 
 const clog = createLogger("run-ownership");
 
@@ -129,18 +130,15 @@ function warnFailOpen(op: string, err: unknown): void {
 function getClient(): Redis | null {
   if (disabled) return null;
   if (client) return client;
-  const host = process.env["REDIS_HOST"];
-  if (!host) {
+  const connection = redisConnectionOptions();
+  if (!connection) {
     disabled = true;
     clog.warn("[run-ownership] REDIS_HOST not set — ownership fencing disabled");
     return null;
   }
   if (!client) {
     client = new Redis({
-      host,
-      port: Number(process.env["REDIS_PORT"] ?? 6379),
-      ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
-      ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
+      ...connection,
       connectTimeout: 3_000,
       maxRetriesPerRequest: 1,
     });

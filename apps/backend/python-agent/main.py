@@ -22,6 +22,7 @@ from transcription import (
 from infra import WebhookNotifier, GCSBucketProvider, S3BucketProvider
 from infra.call_session import CallSessionError, fetch_call_session
 from infra.agent_transit import check_config as check_agent_transit_config
+from infra.redis_iam import IamCredentialProvider
 from history import ConversationStore
 from ai import AISessionManager
 from orchestration import CleanupManager, ParticipantTracker, RoomLifecycle
@@ -167,7 +168,9 @@ async def entrypoint(ctx: JobContext):
             "port": config.redis_port,
             "decode_responses": True,
         }
-        if config.redis_password:
+        if os.getenv("REDIS_IAM_AUTH") == "true":
+            redis_kwargs["credential_provider"] = IamCredentialProvider()
+        elif config.redis_password:
             redis_kwargs["password"] = config.redis_password
         if config.redis_tls:
             # Match TypeScript: tls: { rejectUnauthorized: false }

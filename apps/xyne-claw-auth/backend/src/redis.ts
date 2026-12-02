@@ -9,7 +9,8 @@
  * Only exposes a single connection (no pub/sub needed — BullMQ manages its own).
  */
 
-import { Redis } from "ioredis";
+import { Redis, type RedisOptions } from "ioredis";
+import { redisConnectionOptions } from "@xyne/redis-iam";
 import { CONFIG } from "./config.js";
 import { retryForever } from "./retry.js";
 
@@ -19,13 +20,21 @@ const log = createLogger("redis");
 class RedisService {
   private redis: Redis | null = null;
 
-  getRedisConfig() {
+  getRedisConfig(): RedisOptions & { maxRetriesPerRequest: null } {
+    const connection = redisConnectionOptions(
+      {
+        host: CONFIG.redisHost,
+        port: CONFIG.redisPort,
+        tls: CONFIG.redisTls,
+        password: CONFIG.redisPassword,
+        iamAuth: CONFIG.redisIamAuth,
+      },
+      Redis,
+      log,
+    );
     return {
-      host: CONFIG.redisHost,
-      port: CONFIG.redisPort,
-      ...(CONFIG.redisPassword ? { password: CONFIG.redisPassword } : {}),
-      ...(CONFIG.redisTls ? { tls: { rejectUnauthorized: false } } : {}),
-      maxRetriesPerRequest: null as null, // required by BullMQ
+      ...connection,
+      maxRetriesPerRequest: null, // required by BullMQ
       lazyConnect: true,
       retryStrategy: (times: number) => Math.min(times * 200, 5_000),
       enableOfflineQueue: true,

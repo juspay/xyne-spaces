@@ -22,6 +22,7 @@
 
 import { Redis } from "ioredis";
 import { createLogger } from "./logger.js";
+import { redisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { ownershipClient, podName } from "./run-ownership.js";
 
@@ -160,16 +161,13 @@ let subscriber: Redis | null = null;
 
 export function startRunControlSubscriber(): Redis | null {
   if (subscriber) return subscriber;
-  const host = process.env["REDIS_HOST"];
-  if (!host) {
+  const connection = redisConnectionOptions();
+  if (!connection) {
     clog.warn("[run-control] REDIS_HOST not set — cross-pod run control disabled");
     return null;
   }
   const conn = new Redis({
-    host,
-    port: Number(process.env["REDIS_PORT"] ?? 6379),
-    ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
-    ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
+    ...connection,
     connectTimeout: 3_000,
     maxRetriesPerRequest: null,
   });

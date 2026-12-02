@@ -24,6 +24,7 @@
     "@sinclair/typebox": "0.34.52",
     "@upstash/context7-mcp": "2.3.0",
     "@xyne/litellm-client": "workspace:*",
+    "@xyne/redis-iam": "workspace:*",
     "@xyne/storage": "workspace:*",
     "bullmq": "5.81.2",
     "exceljs": "4.4.0",

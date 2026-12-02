@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { PATHS } from "./config.js";
 import { metric } from "./metrics.js";
 import { createLogger } from "./logger.js";
+import { redisConnectionOptions } from "./redis.js";
 import {
   OWNERSHIP_REFRESH_INTERVAL_MS,
   OWNERSHIP_REFRESH_SCRIPT,
@@ -137,6 +138,14 @@ function connectRedis() {
   try {
     const mod = require(redis.modulePath);
     const Ctor = mod.Redis || mod.default || mod;
+    if (redis.iamModulePath) {
+      // Memorystore for Valkey IAM auth: the same hook the main thread installs (@xyne/redis-iam).
+      require(redis.iamModulePath).installRedisIamAuth(Ctor, {
+        onTokenError: (err) => {
+          try { console.error("[loop-watchdog] failed to fetch IAM access token: " + String(err && err.message)); } catch {}
+        },
+      });
+    }
     const client = new Ctor(redis.options);
     client.on("error", () => {});
     return client;
@@ -365,6 +374,7 @@ setInterval(() => {
 
 export interface WatchdogRedisConfig {
   modulePath: string;
+  iamModulePath?: string | undefined;
   options: Record<string, unknown>;
   podAliveKey: string;
   podAliveTtlSeconds: number;
@@ -376,21 +386,21 @@ export interface WatchdogRedisConfig {
 }
 
 export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): WatchdogRedisConfig | null {
-  const host = env["REDIS_HOST"];
-  if (!host) return null;
+  const connection = redisConnectionOptions(env);
+  if (!connection) return null;
   let modulePath: string;
+  let iamModulePath: string | undefined;
   try {
     modulePath = createRequire(import.meta.url).resolve("ioredis");
+    if (env["REDIS_IAM_AUTH"] === "true") iamModulePath = createRequire(import.meta.url).resolve("@xyne/redis-iam");
   } catch {
     return null;
   }
   return {
     modulePath,
+    iamModulePath,
     options: {
-      host,
-      port: Number(env["REDIS_PORT"] ?? 6379),
-      ...(env["REDIS_PASSWORD"] ? { password: env["REDIS_PASSWORD"] } : {}),
-      ...(env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
+      ...connection,
       connectTimeout: 3_000,
       maxRetriesPerRequest: 1,
     },
