@@ -34,7 +34,12 @@ export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = asy
 
   const answer = (await response.json()) as { status: number; body: string };
   const { status, body } = isGet ? await getEncryptionProvider().decryptRequest(answer, { proxyClient }) : answer;
-  // An error's body may not be JSON, and must keep its status.
-  const data = body && status < 300 ? JSON.parse(body) : body;
+  // Read as gaxios reads a JSON answer: parsed when it is JSON, else the text (an error's may not be).
+  let data: any = body; // any, as JSON.parse's: the client's own type for its answer
+  try {
+    data = JSON.parse(body);
+  } catch {
+    // not JSON: kept as text
+  }
   return { config: options, data, status, statusText: '', headers: {}, request: { responseURL: url.href } };
 };
