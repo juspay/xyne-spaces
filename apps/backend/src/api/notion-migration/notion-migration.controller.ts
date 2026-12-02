@@ -8,7 +8,7 @@ import { clearNotionImportActivity } from '@/services/notion/notionImportNotifie
 import {
   listChannelFolders,
   listPlaceableChannels,
-  type MemberPlacement,
+  type OAuthPlacement,
   type NotionPageItem,
   type SectionAccess,
 } from '@/services/notion/notionCanvasImporter';
@@ -63,7 +63,7 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
     }
 
     await startJob({
-      kind: 'member', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
+      kind: 'oauth', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
       ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
       firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}`,
     }, oauthTokenSource(oauth, { ...token, access_token: accessToken }));
@@ -76,7 +76,7 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
   }
 });
 
-/** Admin, token: collect with the pasted integration token, then wait for review. */
+/** Token import: collect with the pasted integration token, then wait for review. */
 export const notionTokenImport = controller(api.notionMigration.tokenImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input, reply) => {
   const token = typeof input.body.token === 'string' ? input.body.token.trim() : '';
   if (!/^(ntn_|secret_)[A-Za-z0-9]{20,}$/.test(token)) {
@@ -133,7 +133,7 @@ const MAX_FOLDER_NAME = 100;
  * as in the Organise list). It goes where the user chose, or stays where it is now if they didn't move it.
  * What was sent for a sub-page is replaced. Mutates `placements`.
  */
-function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<string, MemberPlacement>, myChannels: Set<string>): void {
+function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<string, OAuthPlacement>, myChannels: Set<string>): void {
   const byKey = new Map(pages.map(p => [p.key, p]));
   const topOf = (page: NotionPageItem): NotionPageItem => {
     let top = page;
@@ -142,7 +142,7 @@ function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<strin
     }
     return top;
   };
-  const where = (top: NotionPageItem): MemberPlacement | undefined => {
+  const where = (top: NotionPageItem): OAuthPlacement | undefined => {
     if (placements[top.key]) return placements[top.key];
     const now = top.current;
     if (!now?.channelId) return { channelId: null }; // new, or in My Canvases
@@ -160,11 +160,11 @@ function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<strin
 }
 
 /**
- * Member import, after Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
+ * OAuth import, after Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
  * Only pages the member created in Notion can be placed; a channel must be one they're in, a folder
  * must be in that channel. Pages left out keep their place (or go to Canvases when new).
  */
-async function approveMember(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
+async function approveOAuth(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
   const context = { userId: job.userId, workspaceId: job.workspaceId };
   const mine = new Set((await runWithContext(context, () => listPlaceableChannels(job.userId, job.workspaceId))).map(c => c.id));
   const folderCache = new Map<string, Set<string>>();
@@ -178,7 +178,7 @@ async function approveMember(job: ImportJob, sent: Record<string, { channelId?: 
   const refuse = (error: string, message: string): never => {
     throw new ContractError(400, { error, message });
   };
-  const placements: Record<string, MemberPlacement> = {};
+  const placements: Record<string, OAuthPlacement> = {};
   for (const page of job.pages ?? []) {
     const choice = sent[page.key];
     if (!choice) continue;
@@ -207,7 +207,7 @@ async function approveMember(job: ImportJob, sent: Record<string, { channelId?: 
   await persist(job, true);
   void ingest(job, {
     sections: {},
-    member: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements },
+    oauth: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements },
   });
   return publicView(job);
 }
@@ -215,18 +215,18 @@ async function approveMember(job: ImportJob, sent: Record<string, { channelId?: 
 /**
  * Token import: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }
  * 'private-owner' needs the section's Notion owner to have a Spaces account.
- * Member import: see approveMember.
+ * OAuth import: see approveOAuth.
  */
 export const notionApproveImport = controller(api.notionMigration.approve, { checks: { bodyLimit: bodyLimit(1024 * 1024) } }, async (input) => {
   const job: ImportJob | null = await notionJobStore.get(input.params.id);
   if (!job || job.userId !== input.user!.id) {
     throw new ContractError(404, { error: 'NOT_FOUND' });
   }
-  if (job.status !== 'awaiting_review' || !(job.kind === 'member' ? job.pages : job.sections)) {
+  if (job.status !== 'awaiting_review' || !(job.kind === 'oauth' ? job.pages : job.sections)) {
     throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import awaiting review can be approved (current: ${job.status})` });
   }
-  if (job.kind === 'member') {
-    return approveMember(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
+  if (job.kind === 'oauth') {
+    return approveOAuth(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
   }
   if (!job.sections) throw new ContractError(409, { error: 'INVALID_STATE', message: 'Nothing to review.' });
   const decisions = (input.body.sections ?? {}) as Record<string, string>;

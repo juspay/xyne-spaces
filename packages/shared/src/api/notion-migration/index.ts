@@ -40,7 +40,7 @@ const importSummary = z.object({
   })),
 });
 
-/** One page or database in a member's import: a row in Organise. */
+/** One page or database in an OAuth import: a row in Organise. */
 const notionPage = z.object({
   key: z.string(),
   title: z.string(),
@@ -64,7 +64,7 @@ const notionPage = z.object({
 /** An import as the dashboard sees it (no storage locations). */
 const importJob = z.object({
   id: z.string(),
-  kind: z.enum(['token', 'member']),
+  kind: z.enum(['token', 'oauth']),
   userId: z.string(),
   userEmail: z.string(),
   workspaceId: z.string(),
@@ -127,7 +127,7 @@ export const notionMigration = route('/notion-migration', {
   },
   /**
    * Token import body: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }.
-   * Member import body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }. Checked by the handler.
+   * OAuth import body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }. Checked by the handler.
    */
   approve: {
     method: 'POST',

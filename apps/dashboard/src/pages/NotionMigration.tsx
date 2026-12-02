@@ -327,10 +327,10 @@ function HistoryRow({
     }
   };
   const status =
-    job.kind === 'member' && job.status === 'awaiting_review'
+    job.kind === 'oauth' && job.status === 'awaiting_review'
       ? { label: 'Organise', variant: 'outline' as const }
       : STATUS[job.status];
-  const name = `${job.kind === 'member' ? 'My Notion' : 'Workspace import'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
+  const name = `${job.kind === 'oauth' ? 'My Notion' : 'Workspace import'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
   const summary = job.summary;
   const failed = summary?.failed ?? [];
   const notes = [
@@ -384,7 +384,7 @@ function HistoryRow({
             </div>
           )}
           {job.status === 'awaiting_review' &&
-            (job.kind === 'member' ? (
+            (job.kind === 'oauth' ? (
               <div className='flex flex-col gap-2 px-[14px] py-3 pl-[46px]'>
                 <div className='flex flex-wrap items-center justify-between gap-3'>
                   <span className='min-w-0 flex-[1_1_240px] text-[13px] text-muted-foreground'>
@@ -555,7 +555,7 @@ const NotionMigration = (): React.JSX.Element => {
   const organising = jobs.find(
     j =>
       (j.id === organisingId || (organisingId === null && j.id === organiseParam)) &&
-      j.kind === 'member' &&
+      j.kind === 'oauth' &&
       j.status === 'awaiting_review',
   );
   const newestId = jobs[0]?.id;

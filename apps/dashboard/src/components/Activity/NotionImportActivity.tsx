@@ -4,7 +4,7 @@ import type { ActivityWithRelated } from '../../types/activity';
 import { ActivityItemCard } from './ActivityItemCard';
 
 /**
- * The Activity-feed entry created when a member's Notion import has finished reading and is
+ * The Activity-feed entry created when an OAuth Notion import has finished reading and is
  * waiting for them to organise it. Deep-links to the Organise view for that import. The backend
  * removes it once they import or discard, so it never lingers as a stale to-do.
  */
