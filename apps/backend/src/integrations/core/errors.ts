@@ -36,3 +36,11 @@ export class SourceNotFoundError extends WebhookError {
     this.name = 'SourceNotFoundError';
   }
 }
+
+/** The source cannot be fetched right now (e.g. it is already being read); other sources still can. */
+export class SourceBusyError extends WebhookError {
+  constructor(message: string) {
+    super(message, 'SOURCE_BUSY');
+    this.name = 'SourceBusyError';
+  }
+}

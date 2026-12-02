@@ -229,12 +229,12 @@ class EmailFetchWorker {
       `[EMAIL-FETCH-WORKER] Processing review sync job ${job.id} — channel ${channelId}`,
     );
 
-    const synced = await syncSocialMediaSources(workspaceId, sourceIds, backfill);
+    const { synced, busy } = await syncSocialMediaSources(workspaceId, sourceIds, backfill);
 
     logger.info(
-      `[EMAIL-FETCH-WORKER] Review sync job ${job.id} done — new=${synced}`,
+      `[EMAIL-FETCH-WORKER] Review sync job ${job.id} done — new=${synced} busy=${busy.length}`,
     );
-    await this.notifySocialMediaSuccess(job.data, synced);
+    await this.notifySocialMediaSuccess(job.data, synced, busy);
   }
 
   private isFinalAttempt(job: Bull.Job<EmailFetchJobData>): boolean {
@@ -399,22 +399,28 @@ class EmailFetchWorker {
   private async notifySocialMediaSuccess(
     data: SocialMediaFetchJobData,
     synced: number,
+    busy: string[],
   ): Promise<void> {
     try {
       // This job also serves Facebook desks, which hold messages, comments and mentions.
       const isFacebook = await this.isFacebookFetch(data);
       const item = isFacebook ? 'Facebook item' : 'review interaction';
+      const skipped = busy.length
+        ? ` ${busy.length} account${busy.length === 1 ? ' was' : 's were'} skipped: ${busy[0]}`
+        : '';
       await notificationService.sendNotification(
         data.requesterUserId,
         NotificationType.EMAIL_FETCH_COMPLETED,
         synced > 0
           ? `Fetched ${synced} new ${item}${synced === 1 ? '' : 's'}`
-          : isFacebook
-            ? 'Facebook desk is up to date'
-            : 'Reviews are up to date',
+          : busy.length
+            ? 'Some accounts were not fetched'
+            : isFacebook
+              ? 'Facebook desk is up to date'
+              : 'Reviews are up to date',
         synced > 0
-          ? `${synced} new ${item}${synced === 1 ? '' : 's'} added to the desk.`
-          : `No new ${item}s were found.`,
+          ? `${synced} new ${item}${synced === 1 ? '' : 's'} added to the desk.${skipped}`
+          : `No new ${item}s were found.${skipped}`,
         {
           channelId: data.channelId,
           sourceCount: data.sourceIds.length,
