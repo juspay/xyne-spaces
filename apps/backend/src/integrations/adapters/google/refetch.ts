@@ -20,6 +20,13 @@ import { advanceSyncCursor } from '@/services/syncCursorRecovery';
 import { parseDlAliases } from '@/services/dlResolver';
 import { ExternalSourceAdapter } from '../../core/types';
 import { MessageDirection } from '@xyne/shared';
+import {
+  isPollableSource,
+  isUnsettledSent,
+  SENT_SETTLE_MS,
+  type CatchUpOptions,
+  type CatchUpResult,
+} from './mailboxPoll';
 
 const TAG = '[GoogleRefetch]';
 const transformer = new GoogleTransformer();
@@ -51,6 +58,8 @@ export class GoogleRefetch extends BaseRefetch {
       dlAddresses.length > 0
         ? `(${dlAddresses.map(a => `to:${a} OR cc:${a} OR from:${a}`).join(' OR ')})`
         : undefined;
+
+    const polled = config.google.pubsubDeliveryMode === 'poll' && isPollableSource(source);
 
     // Step 1: list messages in the window
     const messages = await google.listMessagesByDateRange({
@@ -113,17 +122,22 @@ export class GoogleRefetch extends BaseRefetch {
       messageIds: string[],
     ): Promise<void> => {
       try {
-        let skippedDrafts = 0;
+        let skippedMessages = 0;
         const fetched = await Promise.all(
           messageIds.map(async id => {
             const messageData = await google.getMessageById(id);
             if (!messageData) return null;
             if ((messageData.labelIds ?? []).includes('DRAFT')) {
-              skippedDrafts += 1;
+              skippedMessages += 1;
               logger.info(`${TAG} skipping Gmail draft message ${id}`, {
                 threadId,
                 labelIds: messageData.labelIds,
               });
+              return null;
+            }
+            // The poller ingests it once the desk has had time to store its own reply.
+            if (polled && isUnsettledSent(messageData, SENT_SETTLE_MS, Date.now())) {
+              skippedMessages += 1;
               return null;
             }
             logger.info(`${TAG} fetched new email for channel ${ingestChannelId}`, { messageId: id, threadId });
@@ -148,7 +162,7 @@ export class GoogleRefetch extends BaseRefetch {
             };
           }),
         );
-        skipped += skippedDrafts;
+        skipped += skippedMessages;
 
         const validParsed = fetched.filter(
           (d): d is NonNullable<typeof d> =>
@@ -270,15 +284,26 @@ export async function catchUpFromCursor(
   source: ExternalSource,
   adapter: ExternalSourceAdapter,
   startHistoryId: string,
-): Promise<RefetchResult> {
+  options: CatchUpOptions = {},
+): Promise<CatchUpResult> {
   const google = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
   const { messages, historyId } = await google.listMessageRefsFromHistory(startHistoryId);
+  if (options.quietWhenEmpty && messages.length === 0) {
+    if (historyId) await advanceSyncCursor(source.id, historyId);
+    return { processed: 0, newTickets: 0, skipped: 0, errors: [], deferred: 0 };
+  }
+
+  // A workspace mailbox feeds several desks, so a reply stored for one may still be new to another.
+  const skipOutgoing = !!options.skipStoredOutgoing && !!source.channelId;
   const existing = await externalMessageRepo.findByExternalIds(
     source.id,
     messages.map(m => m.id),
   );
   const pending = messages.filter(
-    m => !existing.some(e => e.externalId === m.id && e.direction === MessageDirection.INCOMING),
+    m =>
+      !existing.some(
+        e => e.externalId === m.id && (skipOutgoing || e.direction === MessageDirection.INCOMING),
+      ),
   );
 
   const grouped = new Map<string, string[]>();
@@ -297,10 +322,15 @@ export async function catchUpFromCursor(
   let processed = 0;
   let newTickets = 0;
   let skipped = 0;
+  let deferred = 0;
   const errors: string[] = [];
 
   const ingestThread = async (messageIds: string[]): Promise<void> => {
-    for (const messageId of messageIds) {
+    for (const [index, messageId] of messageIds.entries()) {
+      if (options.shouldContinue && !options.shouldContinue()) {
+        deferred += messageIds.length - index;
+        return;
+      }
       try {
         const messageData = await google.getMessageById(messageId);
         if (!messageData) {
@@ -310,6 +340,11 @@ export async function catchUpFromCursor(
         if ((messageData.labelIds ?? []).includes('DRAFT')) {
           skipped += 1;
           continue;
+        }
+        // The rest of the thread waits too, so a reply is never ingested before what it answers.
+        if (options.sentSettleMs && isUnsettledSent(messageData, options.sentSettleMs, Date.now())) {
+          deferred += messageIds.length - index;
+          return;
         }
 
         const parsedEmail = google.parseEmailData(messageData);
@@ -350,6 +385,12 @@ export async function catchUpFromCursor(
     const batch = threadGroups.slice(i, i + batchSize);
     await Promise.all(batch.map(([, ids]) => ingestThread(ids)));
 
+    const remaining = threadGroups.slice(i + batchSize);
+    if (remaining.length > 0 && options.shouldContinue && !options.shouldContinue()) {
+      deferred += remaining.reduce((count, [, ids]) => count + ids.length, 0);
+      break;
+    }
+
     if (batchDelayMs > 0 && i + batchSize < threadGroups.length) {
       await new Promise(resolve => setTimeout(resolve, batchDelayMs));
     }
@@ -362,13 +403,18 @@ export async function catchUpFromCursor(
         heldAt: source.lastSyncCursor,
         wouldHaveAdvancedTo: historyId,
       });
+    } else if (deferred > 0) {
+      logger.info(`${TAG} [CURSOR_HELD] ${deferred} message(s) left for a later run`, {
+        sourceName: source.name,
+        heldAt: source.lastSyncCursor,
+      });
     } else {
       await advanceSyncCursor(source.id, historyId);
     }
   }
 
   logger.info(
-    `${TAG} [CATCHUP] ${source.name}: processed=${processed} newTickets=${newTickets} skipped=${skipped} errors=${errors.length}`,
+    `${TAG} [CATCHUP] ${source.name}: processed=${processed} newTickets=${newTickets} skipped=${skipped} deferred=${deferred} errors=${errors.length}`,
   );
-  return { processed, newTickets, skipped, errors };
+  return { processed, newTickets, skipped, errors, deferred };
 }
