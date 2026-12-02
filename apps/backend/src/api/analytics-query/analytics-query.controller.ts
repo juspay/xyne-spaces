@@ -12,7 +12,8 @@ import { logger } from '@/utils/logger';
  * exist), so a controller only checks the query against the entity's fields and runs it.
  */
 
-const queryService = createQueryService(DatabaseClient.getInstance());
+/** Its own read-only client (writes and raw SQL refused), on the read replica when one is configured. */
+const queryService = createQueryService(DatabaseClient.getAnalyticsQueryInstance());
 
 /** Logs the failure and answers a bare 500: the error may carry Prisma's view of the schema. */
 async function orInternalError<T>(run: () => Promise<T>): Promise<T> {
