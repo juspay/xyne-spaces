@@ -137,6 +137,7 @@ export interface ClawRunRequest {
   speed?: 'fast' | 'standard';
   studioMode?: 'design';
   sandboxMode?: 'local' | 'remote' | 'container';
+  permissionMode?: 'plan' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
   designArtifactAttachmentId?: string;
   designSelection?: unknown;
   pageSelection?: unknown;
@@ -654,6 +655,7 @@ export async function runClawAgentStream(
     ...(request.speed && { speed: request.speed }),
     ...(request.studioMode && { studioMode: request.studioMode }),
     ...(request.sandboxMode && { sandboxMode: request.sandboxMode }),
+    ...(request.permissionMode && { permissionMode: request.permissionMode }),
     ...(request.designArtifactAttachmentId && {
       designArtifactAttachmentId: request.designArtifactAttachmentId,
     }),

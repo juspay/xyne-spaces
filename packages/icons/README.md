@@ -54,3 +54,11 @@ consumed via  "@xyne/icons": "file:../icons"
 3. `npm run build` compiles to `dist/`.
 
 The icon folder name becomes the component name (`ai-01` → `Ai01`).
+
+## Brand logos
+
+`Brand*` components (`BrandClaude`, `BrandOpenai`, `BrandGemini`, …) are official
+provider logos, one form each, in their own colours (single-colour logos use
+`currentColor`). Sources live in `brands/<name>.svg`, taken from
+[`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons) (MIT).
+Add an SVG there and run `npm run build:brands`, then `npm run build`.

@@ -9,6 +9,7 @@ export interface HarnessRunContext {
   workspaceDir: string;
   attachmentPaths?: Array<{ path: string; fileName: string; mimeType: string }>;
   resumeSessionId?: string | undefined;
+  permissionPromptTool?: string | undefined;
   onProgress: (event: LocalHarnessProgressEvent) => void;
   signal: AbortSignal;
 }

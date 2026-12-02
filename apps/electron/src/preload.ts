@@ -705,6 +705,39 @@ const electronAPI = {
       ipcRenderer.invoke('local-harness:pick-folder'),
     listFolders: (): Promise<Array<{ path: string; name: string }>> =>
       ipcRenderer.invoke('local-harness:list-folders'),
+    listBranches: (
+      folderPath: string,
+    ): Promise<{
+      isRepo: boolean;
+      current: string | null;
+      branches: Array<{ name: string; current: boolean; isDefault: boolean; worktree: boolean; remote: boolean }>;
+    } | null> => ipcRenderer.invoke('local-harness:list-branches', folderPath),
+    searchFiles: (
+      folderPath: string,
+      query: string,
+    ): Promise<Array<{ path: string; kind: 'file' | 'dir' }> | null> =>
+      ipcRenderer.invoke('local-harness:search-files', folderPath, query),
+    worktreeAction: (
+      folderPath: string,
+      branch: string,
+      action: 'status' | 'commit' | 'discard' | 'remove' | 'push',
+      message?: string,
+    ): Promise<
+      | { ok: true; changedFiles: number; commits: number; removed?: boolean; pullRequestUrl?: string }
+      | { ok: false; message: string }
+      | null
+    > => ipcRenderer.invoke('local-harness:worktree-action', folderPath, branch, action, message),
+    fetchRemotes: (folderPath: string): Promise<boolean | null> =>
+      ipcRenderer.invoke('local-harness:fetch-remotes', folderPath),
+    switchBranch: (
+      folderPath: string,
+      branch: string,
+      options?: { create?: boolean; base?: string },
+    ): Promise<
+      | { ok: true; current: string }
+      | { ok: false; reason: 'dirty' | 'invalid' | 'failed' | 'busy'; message: string }
+      | null
+    > => ipcRenderer.invoke('local-harness:switch-branch', folderPath, branch, options ?? {}),
     onPageToolRequest: (
       callback: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
     ) => {

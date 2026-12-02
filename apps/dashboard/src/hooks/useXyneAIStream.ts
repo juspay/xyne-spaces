@@ -67,6 +67,7 @@ export interface StreamOverrides {
    *  derived from their flags; pass 'auto_send' / 'suggestion' from those paths. */
   trigger?: XyneAiSendTrigger;
   sandboxMode?: 'remote' | 'local' | 'container';
+  permissionMode?: 'plan' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
   studioMode?: 'design';
   designArtifactAttachmentId?: string;
   designSelection?: DesignSelectionPayload;
@@ -587,6 +588,7 @@ export const useXyneAIStream = ({
           ...(ov?.sandboxMode && ov.sandboxMode !== 'remote'
             ? { sandboxMode: ov.sandboxMode }
             : {}),
+          ...(ov?.permissionMode ? { permissionMode: ov.permissionMode } : {}),
           ...(ov?.studioMode ? { studioMode: ov.studioMode } : {}),
           ...(ov?.designArtifactAttachmentId
             ? { designArtifactAttachmentId: ov.designArtifactAttachmentId }

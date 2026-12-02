@@ -1,7 +1,6 @@
 import type { XyneAiSendTrigger } from '../../services/Analytics/xyneAiTracking';
 import {
   type ReactElement,
-  type ReactNode,
   useState,
   useCallback,
   useEffect,
@@ -855,14 +854,11 @@ const AIScreen = (): ReactElement => {
                   />
                 </DeliveredArtifactsContext.Provider>
               ) : (
-                /* Landing page – centred greeting + composer. Context rises
-                   into the gap between them and a longer message grows the
-                   composer downward (see LandingComposerSlot), so neither
-                   moves the greeting. */
-                <main
-                  ref={setLandingVoiceHost}
-                  className='relative flex h-full flex-1 items-center justify-center px-6 py-8'
-                >
+                /* Landing page – the greeting centred in the space above, the
+                   composer at the bottom with the chat thread's own gutters
+                   and width, so it doesn't move when the first message opens
+                   the thread. Its menus and a longer message grow upward. */
+                <main ref={setLandingVoiceHost} className='relative flex h-full flex-1 flex-col'>
                   {/* The landing page has no header, so without this the
                       sidebar's own collapse button would strand the user with
                       no way to bring it back. */}
@@ -880,12 +876,18 @@ const AIScreen = (): ReactElement => {
                       <SidebarLeftOpen size={16} aria-hidden='true' />
                     </button>
                   )}
+                  <div className='flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-8'>
+                    <div className='w-full max-w-3xl'>
+                      <AIEmptyState />
+                    </div>
+                  </div>
                   <div
                     {...{ [ASSISTANT_PANEL_ATTR]: '' }}
-                    className='flex w-full max-w-3xl flex-col'
+                    // Under 700px the app's bottom tab bar floats over the page; the
+                    // composer sits above it (the 85px every floating control uses).
+                    className='relative shrink-0 px-4 pb-[calc(85px+env(safe-area-inset-bottom))] pt-3 sm:px-6 min-[700px]:pb-2 md:px-10'
                   >
-                    <AIEmptyState />
-                    <LandingComposerSlot className='mt-16'>
+                    <div className='mx-auto max-w-3xl'>
                       <AIComposer
                         ref={landingComposerRef}
                         autoFocus
@@ -895,11 +897,9 @@ const AIScreen = (): ReactElement => {
                         onAgentChange={handleAgentChange}
                         showAgentSelector={isV2}
                         onContextChange={handleContextChange}
-                        anchor='top'
-                        hideDisclaimer
                         voiceStageHost={landingVoiceHost}
                       />
-                    </LandingComposerSlot>
+                    </div>
                   </div>
                 </main>
               )}
@@ -910,48 +910,5 @@ const AIScreen = (): ReactElement => {
     </CitationDocsProvider>
   );
 };
-
-/**
- * Keeps the landing composer's resting height in the layout and lets it grow
- * downward over the page: the greeting and composer stay centred where they
- * are while a long message makes the box taller.
- */
-function LandingComposerSlot({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className?: string;
-}): ReactElement {
-  const innerRef = useRef<HTMLDivElement>(null);
-  const [restingHeight, setRestingHeight] = useState<number | null>(null);
-  // Measured once, at rest (before anything is typed).
-  useEffect(() => {
-    const el = innerRef.current;
-    if (!el) return undefined;
-    const observer = new ResizeObserver(entries => {
-      const entry = entries[0];
-      const height = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height;
-      if (!height) return;
-      setRestingHeight(height);
-      observer.disconnect();
-    });
-    observer.observe(el);
-    return (): void => observer.disconnect();
-  }, []);
-  return (
-    <div
-      className={['relative', className].filter(Boolean).join(' ')}
-      style={restingHeight === null ? undefined : { height: restingHeight }}
-    >
-      <div
-        ref={innerRef}
-        className={restingHeight === null ? undefined : 'absolute inset-x-0 top-0 z-10'}
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
 
 export default AIScreen;

@@ -8,6 +8,8 @@ import {
   subscribeToPendingActionResolutions,
 } from '../../../../services/XyneAI/XyneAIPendingActionStore';
 
+const LOCAL_CLI_SERVER_TYPE = 'local-cli';
+
 interface PendingActionBlockProps {
   actions: PendingAction[];
   onApprove?: (action: PendingAction, index: number) => Promise<void> | void;
@@ -30,7 +32,9 @@ export function PendingActionBlock({
           index={i}
           onApprove={onApprove}
           onDecline={onDecline}
-          onApproveAndContinue={onApproveAndContinue}
+          onApproveAndContinue={
+            action.serverType === LOCAL_CLI_SERVER_TYPE ? undefined : onApproveAndContinue
+          }
         />
       ))}
     </div>

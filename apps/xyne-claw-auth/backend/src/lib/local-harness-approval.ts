@@ -4,7 +4,7 @@ import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
-import { dispatchLocalHarnessRun, isLocalHarnessProvider, readServerFallback } from "./local-harness.js";
+import { CLI_PERMISSION_SERVER_TYPE, dispatchLocalHarnessRun, isLocalHarnessProvider, readServerFallback } from "./local-harness.js";
 
 const log = createLogger("local-harness-approval");
 
@@ -13,6 +13,7 @@ export interface LocalHarnessResumeOutcome {
   runId?: string;
   sessionId?: string;
   fellBackToServer?: boolean;
+  deviceOffline?: boolean;
 }
 
 export function continuationTask(args: { tool: string; approved: boolean; resultText: string }): string {
@@ -27,6 +28,28 @@ export function continuationTask(args: { tool: string; approved: boolean; result
 
 export function rejectionResultText(tool: string): string {
   return `The user rejected ${tool}. It was not executed.`;
+}
+
+const MAX_ALLOWED_TOOLS = 50;
+
+export function cliPermissionSummary(params: unknown): string {
+  if (!params || typeof params !== "object") return "the action";
+  const p = params as Record<string, unknown>;
+  if (typeof p["command"] === "string") return `running \`${p["command"]}\``;
+  if (typeof p["file"] === "string") return `changing ${p["file"]}`;
+  return "the action";
+}
+
+export function cliContinuationTask(args: { approved: boolean; summary: string }): string {
+  return args.approved
+    ? `The user approved ${args.summary}. It is allowed now, so do it and continue from where you stopped.`
+    : `The user declined ${args.summary}. Do not retry it or work around it; continue without it or tell the user what you need.`;
+}
+
+export function nextAllowedTools(previous: unknown, rule: string | null): string[] | undefined {
+  const list = Array.isArray(previous) ? previous.filter((r): r is string => typeof r === "string") : [];
+  const merged = rule ? [...list.filter((r) => r !== rule), rule] : list;
+  return merged.length ? merged.slice(-MAX_ALLOWED_TOOLS) : undefined;
 }
 
 function trimResult(text: string, max = 4000): string {
@@ -132,13 +155,27 @@ export async function resumeLocalHarnessRunForAction(args: {
 
   const envelope = run.envelope as unknown as LocalHarnessRunEnvelope;
   const resultText = trimResult(args.resultText);
-  const task = continuationTask({ tool: args.tool, approved: args.approved, resultText });
+  const stored = run.pendingAction && typeof run.pendingAction === "object" && !Array.isArray(run.pendingAction)
+    ? (run.pendingAction as Record<string, unknown>)
+    : null;
+  const cliAction = stored?.["serverType"] === CLI_PERMISSION_SERVER_TYPE;
+  const cliRule = cliAction && args.approved && typeof stored?.["allowRule"] === "string" ? stored["allowRule"] : null;
+  const allowedTools = nextAllowedTools(envelope.allowedTools, cliRule);
+  const task = cliAction
+    ? cliContinuationTask({ approved: args.approved, summary: cliPermissionSummary(stored?.["params"]) })
+    : continuationTask({ tool: args.tool, approved: args.approved, resultText });
 
   const provider: LocalHarnessProvider | null = isLocalHarnessProvider(run.provider) ? run.provider : null;
   const devices = provider
     ? await localHarnessRepository.listOnlineDevicesForProvider(run.userId, provider).catch(() => [])
     : [];
   const device = devices[0];
+
+  if ((!provider || !device) && envelope.workspace) {
+    if (!args.approved) await localHarnessRepository.finishAwaitingApproval(run.id).catch(() => {});
+    log.info(`[local-harness] folder run=${run.id} not resumed: no desktop app online`);
+    return { handled: true, runId: run.id, deviceOffline: true };
+  }
 
   await localHarnessRepository.finishAwaitingApproval(run.id).catch(() => {});
 
@@ -164,6 +201,10 @@ export async function resumeLocalHarnessRunForAction(args: {
     callbackUrl: resumeCallbackUrl(run.callbackUrl, placeholderId),
     serverFallbackBody: { ...fallbackBody, task },
     resumeSessionId: run.cliSessionId,
+    ...(envelope.permissionMode ? { permissionMode: envelope.permissionMode } : {}),
+    ...(allowedTools ? { allowedTools } : {}),
+    ...(envelope.workspace ? { workspace: envelope.workspace, noServerFallback: true } : {}),
+    ...(envelope.localSandbox ? { localSandbox: envelope.localSandbox } : {}),
     continuation: false,
   });
 

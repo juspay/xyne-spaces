@@ -390,6 +390,38 @@ export interface ElectronAPI {
     ) => Promise<LocalHarnessStatus>;
     pickFolder?: () => Promise<LocalHarnessFolder | null>;
     listFolders?: () => Promise<Array<{ path: string; name: string }>>;
+    /** Branches of a folder attached through pickFolder; null for any other path. */
+    listBranches?: (folderPath: string) => Promise<LocalHarnessBranches | null>;
+    fetchRemotes?: (folderPath: string) => Promise<boolean | null>;
+    searchFiles?: (
+      folderPath: string,
+      query: string,
+    ) => Promise<Array<{ path: string; kind: 'file' | 'dir' }> | null>;
+    worktreeAction?: (
+      folderPath: string,
+      branch: string,
+      action: 'status' | 'commit' | 'discard' | 'remove' | 'push',
+      message?: string,
+    ) => Promise<
+      | {
+          ok: true;
+          changedFiles: number;
+          commits: number;
+          removed?: boolean;
+          pullRequestUrl?: string;
+        }
+      | { ok: false; message: string }
+      | null
+    >;
+    switchBranch?: (
+      folderPath: string,
+      branch: string,
+      options?: { create?: boolean; base?: string },
+    ) => Promise<
+      | { ok: true; current: string }
+      | { ok: false; reason: 'dirty' | 'invalid' | 'failed' | 'busy'; message: string }
+      | null
+    >;
     onPageToolRequest?: (
       listener: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
     ) => () => void;
@@ -409,6 +441,18 @@ export interface ElectronAPI {
   readErrorReportRecordingFile?(recordingToken: string): Promise<ArrayBuffer>;
   cleanupErrorReportRecording?(filePath: string): Promise<void>;
   onErrorReportRecordingProgress?(callback: (data: { elapsedSeconds: number }) => void): () => void;
+}
+
+export interface LocalHarnessBranches {
+  isRepo: boolean;
+  current: string | null;
+  branches: Array<{
+    name: string;
+    current: boolean;
+    isDefault: boolean;
+    worktree: boolean;
+    remote: boolean;
+  }>;
 }
 
 export interface LocalHarnessFolder {

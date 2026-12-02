@@ -19,6 +19,10 @@ export interface ClawAgentModel {
   harness?: string;
   deviceName?: string;
   recommended?: boolean;
+  /** The local CLI's own model id; absent on the entry that runs the CLI's default. */
+  harnessModel?: string;
+  /** An older model the CLI still accepts. */
+  legacy?: boolean;
 }
 
 export interface ClawAgentModelsResult {

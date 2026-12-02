@@ -7,7 +7,7 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, isLocalHarnessPermissionMode, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
@@ -65,11 +65,11 @@ import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
+import { dispatchLocalHarnessRun, isLocalHarnessProvider, localFeatureGapMessage, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
-import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { authenticatedProviders, installedModels, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { localHarnessSessionRepository } from "../repositories/localHarnessSessionRepository.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { extractFollowUpSuggestionsFromInvocations } from "../lib/follow-up-suggestions.js";
@@ -1130,6 +1130,10 @@ interface LocalHarnessModelEntry {
   harness: string;
   deviceName: string;
   recommended: boolean;
+  /** The CLI's model this entry runs; absent on the entry that runs the CLI's own default. */
+  harnessModel?: string;
+  description?: string;
+  legacy?: boolean;
 }
 
 async function resolveHarnessModelEntries(
@@ -1164,9 +1168,24 @@ async function resolveHarnessModelEntries(
         deviceName,
         recommended: recommendedTarget?.provider === provider,
       });
+      for (const model of installedModels(device, provider)) {
+        entries.push({
+          id: `local-harness:${provider}:${model.id}`,
+          name: model.name,
+          provider: "local-harness",
+          harness: provider,
+          deviceName,
+          recommended: false,
+          harnessModel: model.id,
+          ...(model.description ? { description: model.description } : {}),
+          ...(model.legacy ? { legacy: true } : {}),
+        });
+      }
     }
   }
-  entries.sort((a, b) => Number(b.recommended) - Number(a.recommended));
+  // The recommended CLI first; the sort is stable, so each CLI's models stay after its default entry.
+  const first = recommendedTarget?.provider;
+  entries.sort((a, b) => Number(b.harness === first) - Number(a.harness === first));
   return entries;
 }
 
@@ -1298,6 +1317,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       speed: rawSpeed,
       thinkingLevel: rawThinkingLevel,
       sandboxMode,
+      permissionMode: rawPermissionMode,
     } = req.body as {
       message?: string;
       conversationId?: string;
@@ -1331,6 +1351,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
        *  agent's modelSettings.thinkingLevel for this run only. */
       thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
       sandboxMode?: "local" | "remote" | "container";
+      permissionMode?: unknown;
     };
     const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
     const speedOverride: "standard" | "fast" | undefined =
@@ -1444,9 +1465,10 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
-    const pinnedHarnessProvider = harnessPinned && typeof providerOverride?.model === "string"
-      ? providerOverride.model.replace(/^local-harness:/, "")
-      : undefined;
+    // `local-harness:<cli>` runs the CLI's own default; `local-harness:<cli>:<model>` names the model.
+    const harnessPin = harnessPinned ? parseLocalHarnessPin(providerOverride?.model) : null;
+    const pinnedHarnessProvider = harnessPin?.provider;
+    const pinnedHarnessModel = harnessPin?.model ?? null;
     const override = providerOverride?.provider && OVERRIDABLE.has(providerOverride.provider) ? providerOverride : undefined;
     if (providerOverride?.provider && !override && !harnessPinned) {
       res.status(400).json({ success: false, error: `Unknown provider override "${providerOverride.provider}"` });
@@ -2152,8 +2174,16 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
+    const featureGap = localTarget
+      ? localFeatureGapMessage(localTarget, {
+          workspace: workspaceRun ? localFolderWorkspace : null,
+          permissionMode: isLocalHarnessPermissionMode(rawPermissionMode) ? rawPermissionMode : undefined,
+        })
+      : null;
     if (workspaceRun && localFolderWorkspace && !localTarget) {
       runBody = { success: false, error: localFolderUnavailableMessage(localFolderWorkspace.name) };
+    } else if (featureGap) {
+      runBody = { success: false, error: featureGap };
     } else if (localTarget && (!localSandboxRequested || localSandbox || workspaceRun)) {
       if (parseSlashCommand(message)?.kind === "compact") {
         await localHarnessSessionRepository.clearForConversation(conversationId).catch(() => 0);
@@ -2167,7 +2197,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         agentSlug: slug,
         agentName: agent.name,
         systemPrompt: withXyneChatSurfacePrimer(agent.systemPrompt),
-        model: pinnedModelForProvider(runAgentConfig, localTarget.provider),
+        model: (pinnedHarnessTarget && pinnedHarnessModel) || pinnedModelForProvider(runAgentConfig, localTarget.provider),
+        ...(isLocalHarnessPermissionMode(rawPermissionMode) ? { permissionMode: rawPermissionMode } : {}),
         task: localSandboxRequested ? forwardedTask : message.trim(),
         ...(uploadedAttachmentMeta.length ? { attachments: uploadedAttachmentMeta } : {}),
         context:
@@ -4382,6 +4413,38 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
         });
       }
       res.json({ success: true, data: { content: "" } });
+      return;
+    }
+
+    const { CLI_PERMISSION_SERVER_TYPE } = await import("../lib/local-harness.js");
+    if (harnessRun && action.serverType === CLI_PERMISSION_SERVER_TYPE) {
+      const outcome = await resumeLocalHarnessRunForAction({
+        userId: callerUserId,
+        signature: action.signature,
+        tool: action.tool,
+        approved: true,
+        resultText: "Approved.",
+      }).catch((err: unknown) => {
+        log.error(`[agent-chat] CLI approval resume failed: ${errMsg(err)}`);
+        return null;
+      });
+      if (!outcome) {
+        res.status(502).json({ success: false, error: "Couldn't continue the run. Send your message again." });
+        return;
+      }
+      if (!outcome.handled) {
+        res.status(409).json({ success: false, error: "This approval is no longer waiting." });
+        return;
+      }
+      if (outcome.deviceOffline) {
+        res.status(409).json({
+          success: false,
+          error: "Open the Xyne desktop app on the computer with this folder, then approve again.",
+        });
+        return;
+      }
+      persistResolution("approved");
+      res.json({ success: true, data: { content: "Approved" } });
       return;
     }
 

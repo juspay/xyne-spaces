@@ -14,7 +14,6 @@ import { createPortal } from 'react-dom';
 import { Lock, MousePointerClick, Sparkles, TextQuote, Box } from 'lucide-react';
 import { toast } from 'sonner';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { DANGEROUS_EXTENSIONS } from '@xyne/shared';
 import { commandsForSurface } from '@xyne/shared/commands';
 import { fetchClawAgentModels, warmClawAgent } from '../../services/clawAgentModelsService';
 import { useVoiceHost } from '../Voice/voiceSession';
@@ -26,6 +25,7 @@ import {
   attachedContextToSelections,
   type ContextSelections,
   type AttachedContextItem,
+  type SelectedLocalFolder,
 } from '../Chat/XyneAISidebar/components/ContextPickerPanel';
 import type { Message, UserTag } from '../Chat/XyneAISidebar/utils/XyneAITypes';
 import { EMPTY_COMPOSER_CONTEXT, type ComposerContext } from './composerContext';
@@ -48,7 +48,30 @@ import { useUserPreference } from '../../machines/userPreferencesMachine';
 import { useRoutedSubmit, type AssistantRouting } from '../Assistant/useRoutedSubmit';
 import { buddy } from '../Assistant/buddy';
 import { tryBuddy } from '../Assistant/buddy/tryBuddy';
-import { Composer } from '../Composer/Composer';
+import { AIComposerBox } from './AIComposerBox';
+import {
+  ComposerBranchPicker,
+  ComposerFolderPicker,
+  ComposerWorkspacePicker,
+  ComposerWorktreeMenu,
+  type ComposerWorktreeStatus,
+  type ComposerWorkspaceMode,
+  hasLocalGit,
+  harnessLabel,
+  useAttachedFolders,
+  useGitBranches,
+  useLocalFolderPicker,
+  type ComposerProject,
+  ComposerPermissionPicker,
+  DEFAULT_RUNTIME_MODE,
+  RUNTIME_MODES,
+  type RuntimeMode,
+} from '../UnifiedComposer';
+import { PLAN_BUILD_MESSAGE } from '../UnifiedComposer/ComposerPlanMode';
+import {
+  useComposerAttachments,
+  type ComposerFileAttachment,
+} from '../Composer/useComposerAttachments';
 import type {
   ComposerHandle,
   ComposerTrayItem,
@@ -63,16 +86,7 @@ import {
   selectionTrayItems,
 } from '../Composer/ComposerControls';
 
-export interface AIComposerAttachment {
-  id: string;
-  name: string;
-  size: number;
-  type: string;
-  file: File;
-  data: string;
-  mimeType: string;
-  filename: string;
-}
+export type AIComposerAttachment = ComposerFileAttachment;
 
 export interface AIComposerHandle {
   addFiles: (files: File[]) => void;
@@ -87,6 +101,13 @@ export interface AIComposerHandle {
    *  Used on chat switch to carry the opened conversation's last-turn context
    *  into the composer. */
   setContext: (items: AttachedContextItem[]) => void;
+}
+
+interface QueuedMessage {
+  text: string;
+  attachments: AIComposerAttachment[];
+  context: ComposerContext;
+  trigger: 'button' | 'enter';
 }
 
 interface AIComposerProps {
@@ -118,9 +139,6 @@ interface AIComposerProps {
    *  the latest snapshot so selections survive switching to a recent chat,
    *  matching XyneAISidebar (where composer state lives in the parent). */
   onContextChange?: ((context: ComposerContext) => void) | undefined;
-  /** Which edge stays put: 'top' on the landing page (grows and opens menus
-   *  downward), 'bottom' in a chat. See the Composer's `anchor`. */
-  anchor?: 'top' | 'bottom';
   voiceStageHost: HTMLElement | null;
   /** The chat voice mode is in, shown as its transcript; without it, only what is said there. */
   voiceMessages?: readonly Message[] | undefined;
@@ -134,26 +152,10 @@ interface XyneAIConfigResponse {
   v2Enabled?: boolean;
 }
 
-// File attachment limits — kept in sync with claw-auth's run-stream
-// rehydration caps (xyne-claw-auth/backend/src/routes/run-stream.ts).
-const MAX_INDIVIDUAL_FILE_SIZE = 10 * 1024 * 1024; // 10 MiB
-const MAX_TOTAL_SIZE = 25 * 1024 * 1024; // 25 MiB
-const MAX_ATTACHMENTS = 20;
-
-const blockedExtensions = new Set(DANGEROUS_EXTENSIONS.map(ext => ext.toLowerCase()));
-
-const isValidBase64 = (str: string): boolean => {
-  if (!str || str.length === 0) return false;
-  const base64Regex = /^[A-Za-z0-9+/]*={0,2}$/;
-  if (!base64Regex.test(str)) return false;
-  if (str.length % 4 !== 0) return false;
-  return true;
-};
-
 const startedOnAIPage = (state: StreamState): boolean => state.startedOnAIPage === true;
 
 /**
- * The /ai page composer: the shared {@link Composer} plus the state the AI
+ * The /ai page composer: {@link AIComposerBox} (the unified shell) plus the state the AI
  * screen owns — its context, toggles, attachments, model pin, design-studio
  * hand-offs and voice mode.
  */
@@ -170,7 +172,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     showAgentSelector = true,
     initialExtras,
     onContextChange,
-    anchor = 'bottom',
     voiceStageHost,
     voiceMessages,
     voiceChatTitle,
@@ -183,7 +184,12 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   // The walk is awaited, so it must compare against the latest input, not the render that started it.
   const valueRef = useRef(value);
   valueRef.current = value;
-  const [attachments, setAttachments] = useState<AIComposerAttachment[]>([]);
+  const {
+    attachments,
+    setAttachments,
+    addFiles: handleFilesAdded,
+    remove: removeAttachment,
+  } = useComposerAttachments();
   const [buddyWorking, setBuddyWorking] = useState(false);
   const [selections, setSelections] = useState<ContextSelections>(() => ({
     channels: seed.channels,
@@ -215,6 +221,11 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   );
   const [dismissedStudioIntent, setDismissedStudioIntent] = useState<string | null>(null);
   const [sandboxMode, setSandboxMode] = useSandboxMode();
+  const [permissionMode, setPermissionMode] = useState<RuntimeMode>(
+    () => seed.permissionMode ?? DEFAULT_RUNTIME_MODE,
+  );
+  const [planMode, setPlanMode] = useState(() => seed.planMode);
+  const [planAwaitingApproval, setPlanAwaitingApproval] = useState(false);
   const composerRef = useRef<ComposerHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Picks can land faster than a render (two quick @ picks), so caps are
@@ -294,6 +305,235 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   const effectiveModel = modelsArePreviousAgent ? null : selectedModel;
   const effectiveThinkingLevel = modelsArePreviousAgent ? null : thinkingLevel;
 
+  const folderAccess = hasLocalGit();
+  const localFolder = selections.localFolders[0] ?? null;
+  const projectFolderName = folderAccess ? (localFolder?.name ?? null) : null;
+  const projectFolderPath = folderAccess ? (localFolder?.path ?? null) : null;
+  const projectFolder = useMemo(
+    () =>
+      projectFolderName && projectFolderPath
+        ? { name: projectFolderName, path: projectFolderPath }
+        : null,
+    [projectFolderName, projectFolderPath],
+  );
+  const attachedFolders = useAttachedFolders();
+  const folderGit = useGitBranches(localFolder?.path ?? null);
+  const folderBranch = folderGit.current ?? localFolder?.branch ?? null;
+  const reloadGit = folderGit.reload;
+  const localModels = useMemo(
+    () =>
+      modelsArePreviousAgent
+        ? []
+        : (agentModelsData?.models ?? []).filter(m => m.provider === 'local-harness'),
+    [agentModelsData, modelsArePreviousAgent],
+  );
+  const localModelId =
+    agentModelsData?.recommendedId ??
+    localModels.find(m => !m.harnessModel)?.id ??
+    localModels[0]?.id ??
+    null;
+  const pickedLocalModel = localModels.find(m => m.id === effectiveModel) ?? null;
+  const folderRunsOn =
+    localFolder && pickedLocalModel?.harness ? harnessLabel(pickedLocalModel.harness) : null;
+  const folderDevice = pickedLocalModel?.deviceName ?? null;
+  const [folderDetached, setFolderDetached] = useState(() => seed.localFolderDetached);
+  const setLocalFolder = useCallback((project: ComposerProject | null): void => {
+    if (project) setFolderDetached(false);
+    setSelections(prev => ({
+      ...prev,
+      localFolders: project
+        ? [
+            {
+              path: project.path,
+              name: project.name,
+              ...(project.branch ? { branch: project.branch } : {}),
+            },
+          ]
+        : [],
+    }));
+  }, []);
+  const folderPicker = useLocalFolderPicker(setLocalFolder);
+  const worktreeMode = localFolder?.workspaceMode === 'worktree';
+  const updateLocalFolder = useCallback(
+    (patch: {
+      [K in Exclude<keyof SelectedLocalFolder, 'path' | 'name'>]?:
+        | SelectedLocalFolder[K]
+        | undefined;
+    }): void => {
+      setSelections(prev => {
+        const folder = prev.localFolders[0];
+        if (!folder) return prev;
+        const next: SelectedLocalFolder = { ...folder };
+        for (const [key, value] of Object.entries(patch) as Array<
+          [keyof typeof patch, (typeof patch)[keyof typeof patch]]
+        >) {
+          if (value === undefined || value === false) delete next[key];
+          else Object.assign(next, { [key]: value });
+        }
+        return { ...prev, localFolders: [next] };
+      });
+    },
+    [],
+  );
+  const [lockedWorktreeBranch, setLockedWorktreeBranch] = useState<string | null>(null);
+  const seededFolder = seed.localFolders[0];
+  const seededWorktreeBranch =
+    seededFolder?.workspaceMode === 'worktree' ? (seededFolder.worktreeBranch ?? null) : null;
+  useEffect(() => {
+    if (lastUserMessage && seededWorktreeBranch) {
+      setLockedWorktreeBranch(prev => prev ?? seededWorktreeBranch);
+    }
+  }, [lastUserMessage, seededWorktreeBranch]);
+  const setWorkspaceMode = useCallback(
+    (mode: ComposerWorkspaceMode): void => {
+      updateLocalFolder(
+        mode === 'worktree'
+          ? {
+              workspaceMode: 'worktree',
+              worktreeBranch:
+                localFolder?.worktreeBranch ??
+                lockedWorktreeBranch ??
+                `xyne/${crypto.randomUUID().slice(0, 8)}`,
+            }
+          : { workspaceMode: undefined },
+      );
+    },
+    [updateLocalFolder, localFolder?.worktreeBranch, lockedWorktreeBranch],
+  );
+  const worktreeLocked =
+    worktreeMode &&
+    lockedWorktreeBranch !== null &&
+    lockedWorktreeBranch === localFolder?.worktreeBranch;
+  const explainWorktreeLock = useCallback((): void => {
+    toast.error(
+      `This chat already works on ${lockedWorktreeBranch ?? 'its own branch'}. Start a new chat for another branch.`,
+      { duration: 5000 },
+    );
+  }, [lockedWorktreeBranch]);
+  const fetchedFolderRef = useRef<string | null>(null);
+  useEffect(() => {
+    const path = localFolder?.path;
+    const fetchRemotes = window.electronAPI?.localHarness?.fetchRemotes;
+    if (!path || !fetchRemotes || fetchedFolderRef.current === path) return;
+    fetchedFolderRef.current = path;
+    void fetchRemotes(path)
+      .then(fetched => {
+        if (fetched) reloadGit();
+      })
+      .catch(() => undefined);
+  }, [localFolder?.path, reloadGit]);
+  const [worktreeStatus, setWorktreeStatus] = useState<ComposerWorktreeStatus | null>(null);
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const worktreeFolderPath = localFolder?.path ?? null;
+  const worktreeBranchName = localFolder?.worktreeBranch ?? null;
+  const openPullRequest = useCallback((url: string): void => {
+    if (!/^https:\/\/[^\s]+$/.test(url)) return;
+    if (window.electronAPI?.openExternal) void window.electronAPI.openExternal(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
+  const runWorktreeAction = useCallback(
+    async (action: 'status' | 'commit' | 'discard' | 'remove' | 'push'): Promise<void> => {
+      const api = window.electronAPI?.localHarness?.worktreeAction;
+      if (!api || !worktreeFolderPath || !worktreeBranchName) return;
+      if (
+        action === 'discard' &&
+        !window.confirm('Discard every uncommitted change in this worktree? This can’t be undone.')
+      )
+        return;
+      if (
+        action === 'remove' &&
+        !window.confirm('Delete this chat’s worktree folder? Its branch stays.')
+      )
+        return;
+      if (action !== 'status') setWorktreeBusy(true);
+      try {
+        const result = await api(
+          worktreeFolderPath,
+          worktreeBranchName,
+          action,
+          'Changes from a Xyne chat',
+        );
+        if (!result) {
+          toast.error('This folder is not attached on this device.');
+        } else if (!result.ok) {
+          if (action === 'status') setWorktreeStatus(null);
+          toast.error(result.message, { duration: 5000 });
+        } else {
+          setWorktreeStatus({
+            changedFiles: result.changedFiles,
+            commits: result.commits,
+            ...(result.pullRequestUrl ? { pullRequestUrl: result.pullRequestUrl } : {}),
+          });
+          if (action === 'commit') toast.success(`Committed on ${worktreeBranchName}`);
+          if (action === 'push') {
+            toast.success(`Pushed ${worktreeBranchName}`);
+            if (result.pullRequestUrl) openPullRequest(result.pullRequestUrl);
+          }
+          if (action === 'discard') toast.success('Changes discarded');
+          if (action === 'remove') toast.success('Worktree deleted; the branch is kept');
+        }
+      } catch {
+        toast.error('That didn’t work. Try again.');
+      } finally {
+        setWorktreeBusy(false);
+      }
+    },
+    [worktreeFolderPath, worktreeBranchName, openPullRequest],
+  );
+  const [switchingBranch, setSwitchingBranch] = useState(false);
+  const localFolderPathForSwitch = localFolder?.path ?? null;
+  const reloadFolderGit = folderGit.reload;
+  const switchFolderBranch = useCallback(
+    async (branch: string, create = false): Promise<void> => {
+      const switchBranch = window.electronAPI?.localHarness?.switchBranch;
+      if (!switchBranch || !localFolderPathForSwitch) return;
+      if (pending) {
+        toast.error('Wait for the reply to finish before switching branches.');
+        return;
+      }
+      setSwitchingBranch(true);
+      try {
+        const result = await switchBranch(
+          localFolderPathForSwitch,
+          branch,
+          create ? { create: true } : {},
+        );
+        if (!result) toast.error('This folder is not attached on this device. Pick it again.');
+        else if (!result.ok) toast.error(result.message, { duration: 5000 });
+        else toast.success(`Switched to ${result.current}`);
+      } catch {
+        toast.error('Couldn’t switch branches.');
+      } finally {
+        setSwitchingBranch(false);
+        reloadFolderGit();
+      }
+    },
+    [localFolderPathForSwitch, pending, reloadFolderGit],
+  );
+  const currentBranch = folderGit.current;
+  useEffect(() => {
+    if (!currentBranch) return;
+    setSelections(prev => {
+      const folder = prev.localFolders[0];
+      if (!folder || folder.branch === currentBranch) return prev;
+      return { ...prev, localFolders: [{ ...folder, branch: currentBranch }] };
+    });
+  }, [currentBranch]);
+  const modelBeforeFolder = useRef<string | null | undefined>(undefined);
+  const localFolderPath = localFolder?.path ?? null;
+  useEffect(() => {
+    if (modelsArePreviousAgent || !agentModelsData) return;
+    const runsLocal = effectiveModel?.startsWith('local-harness:') ?? false;
+    if (localFolderPath && !runsLocal && localModelId) {
+      modelBeforeFolder.current = effectiveModel;
+      setSelectedModel(localModelId);
+    } else if (!localFolderPath && modelBeforeFolder.current !== undefined) {
+      const previous = modelBeforeFolder.current;
+      modelBeforeFolder.current = undefined;
+      setSelectedModel(previous);
+    }
+  }, [localFolderPath, effectiveModel, localModelId, agentModelsData, modelsArePreviousAgent]);
+
   const { data: configData } = useQuery<XyneAIConfigResponse>({
     queryKey: ['xyne-ai-config'],
     queryFn: async (): Promise<XyneAIConfigResponse> => {
@@ -338,6 +578,9 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       thinkingLevel: effectiveThinkingLevel,
       fast: effectiveFastMode,
       sandboxMode,
+      permissionMode: selections.localFolders.length > 0 ? permissionMode : null,
+      planMode: selections.localFolders.length > 0 && planMode,
+      localFolderDetached: folderDetached && selections.localFolders.length === 0,
     }),
     [
       selections,
@@ -353,6 +596,9 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       instant,
       effectiveModel,
       sandboxMode,
+      permissionMode,
+      planMode,
+      folderDetached,
       modelPinProvider,
       effectiveThinkingLevel,
       effectiveFastMode,
@@ -380,105 +626,6 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     thinkingLevel: null,
     fast: false,
   });
-
-  const handleFilesAdded = useCallback(
-    async (files: File[]): Promise<void> => {
-      if (files.length === 0) return;
-
-      const validFiles = files.filter(file => {
-        const ext = file.name.split('.').pop()?.toLowerCase();
-        return !ext || !blockedExtensions.has(`.${ext}`);
-      });
-
-      if (validFiles.length === 0) {
-        toast.error('The selected file type is not allowed for security reasons.', {
-          duration: 3000,
-        });
-        return;
-      }
-
-      const oversizedFiles = validFiles.filter(file => file.size > MAX_INDIVIDUAL_FILE_SIZE);
-      if (oversizedFiles.length > 0) {
-        const fileNames = oversizedFiles.map(f => f.name).join(', ');
-        toast.error(`File(s) too large: ${fileNames}. Maximum file size is 10MB.`, {
-          duration: 4000,
-        });
-        return;
-      }
-
-      const remaining = MAX_ATTACHMENTS - attachments.length;
-      if (remaining <= 0) {
-        toast.error(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`, { duration: 3000 });
-        return;
-      }
-      const allowedFiles = validFiles.slice(0, remaining);
-      if (validFiles.length > remaining) {
-        toast.error(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`, { duration: 3000 });
-      }
-
-      const existingTotalSize = attachments.reduce((sum, att) => sum + att.size, 0);
-      const newFilesSize = allowedFiles.reduce((sum, file) => sum + file.size, 0);
-      if (existingTotalSize + newFilesSize > MAX_TOTAL_SIZE) {
-        const totalMB = Math.round((existingTotalSize + newFilesSize) / (1024 * 1024));
-        toast.error(
-          `Total attachment size (${totalMB}MB) exceeds the 25MB limit. Please remove some attachments.`,
-          { duration: 4000 },
-        );
-        return;
-      }
-
-      const filePromises = allowedFiles.map(
-        file =>
-          new Promise<AIComposerAttachment>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (): void => {
-              const result = reader.result as string;
-              const base64Match = result.match(/^data:([^;]+);base64,(.+)$/);
-              if (!base64Match) {
-                reject(
-                  new Error(`Invalid file format - not a valid data URL for file: ${file.name}`),
-                );
-                return;
-              }
-              const [, , base64Data] = base64Match;
-              if (!base64Data) {
-                reject(new Error(`Empty file data for file: ${file.name}`));
-                return;
-              }
-              if (!isValidBase64(base64Data)) {
-                reject(new Error(`Invalid base64 data for file: ${file.name}`));
-                return;
-              }
-              resolve({
-                id: `${file.name}-${Date.now()}-${Math.random()}`,
-                name: file.name,
-                size: file.size,
-                type: file.type,
-                file,
-                data: base64Data,
-                mimeType: file.type,
-                filename: file.name,
-              });
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          }),
-      );
-
-      try {
-        const newAttachments = await Promise.all(filePromises);
-        setAttachments(prev => [...prev, ...newAttachments]);
-        if (newAttachments.length > 1) {
-          toast.success(`${newAttachments.length} files attached successfully`, { duration: 2000 });
-        }
-      } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : 'Error reading files. Please try again.';
-        toast.error(errorMessage, { duration: 3000 });
-      }
-    },
-    [attachments],
-  );
 
   // ── Studio intent ("make a deck…" → /design) ──────────────────────────────
   const studioSuggestion = useMemo(() => detectStudioIntent(value), [value]);
@@ -520,6 +667,68 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     setFolderScopes([]);
   }, []);
 
+  const [queued, setQueued] = useState<QueuedMessage | null>(null);
+
+  function queue(trigger: 'button' | 'enter'): void {
+    const text = applyStudioMode(value.trim());
+    const context = buildContext();
+    const files = [...attachments];
+    setQueued(prev =>
+      prev
+        ? {
+            text: `${prev.text}\n\n${text}`,
+            attachments: [...prev.attachments, ...files],
+            context,
+            trigger,
+          }
+        : { text, attachments: files, context, trigger },
+    );
+    setValue('');
+    setAttachments([]);
+    setDismissedStudioIntent(null);
+    clearPicked();
+  }
+
+  useEffect(() => {
+    if (pending || buddyWorking || !queued) return;
+    setQueued(null);
+    onSubmit?.(
+      queued.text,
+      queued.attachments.length > 0 ? queued.attachments : undefined,
+      queued.context,
+      queued.trigger,
+    );
+    const queuedFolder = queued.context.localFolders[0];
+    const queuedBranch =
+      queuedFolder?.workspaceMode === 'worktree' ? (queuedFolder.worktreeBranch ?? null) : null;
+    if (queuedBranch) setLockedWorktreeBranch(prev => prev ?? queuedBranch);
+  }, [pending, buddyWorking, queued, onSubmit]);
+
+  const lastAskedRef = useRef(lastUserMessage);
+  useEffect(() => {
+    if (lastAskedRef.current === lastUserMessage) return;
+    lastAskedRef.current = lastUserMessage;
+    setPlanAwaitingApproval(Boolean(lastUserMessage) && planMode && localFolder !== null);
+  }, [lastUserMessage, planMode, localFolder]);
+
+  const buildPlan = (): void => {
+    if (pending || buddyWorking) return;
+    setPlanMode(false);
+    setPlanAwaitingApproval(false);
+    onSubmit?.(PLAN_BUILD_MESSAGE, undefined, { ...buildContext(), planMode: false }, 'button');
+    const sentWorktreeBranch = worktreeMode ? (localFolder?.worktreeBranch ?? null) : null;
+    if (sentWorktreeBranch) setLockedWorktreeBranch(prev => prev ?? sentWorktreeBranch);
+  };
+
+  const removeQueued = (): void => {
+    if (!queued) return;
+    const restored = queued;
+    setQueued(null);
+    setValue(prev => (prev.trim() ? prev : restored.text));
+    setAttachments(prev => [...restored.attachments, ...prev]);
+    composerRef.current?.focus();
+  };
+
   function send(trigger: 'button' | 'enter'): void {
     onSubmit?.(
       applyStudioMode(value.trim()),
@@ -527,6 +736,8 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
       buildContext(),
       trigger,
     );
+    const sentWorktreeBranch = worktreeMode ? (localFolder?.worktreeBranch ?? null) : null;
+    if (sentWorktreeBranch) setLockedWorktreeBranch(prev => prev ?? sentWorktreeBranch);
     setValue('');
     setAttachments([]);
     setDismissedStudioIntent(null);
@@ -554,9 +765,13 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
   }
 
   function submit(trigger: 'button' | 'enter'): void {
-    if (pending || buddyWorking) return;
+    if (buddyWorking) return;
     const trimmed = value.trim();
     if (!trimmed) return;
+    if (pending) {
+      queue(trigger);
+      return;
+    }
     // An explicit command is never re-routed by Auto.
     const isRoutable =
       isAutoOn &&
@@ -619,12 +834,18 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           apps: next.apps ?? [],
           localFolders: next.localFolders,
         });
+        const restoredFolder = next.localFolders[0];
+        setLockedWorktreeBranch(
+          restoredFolder?.workspaceMode === 'worktree'
+            ? (restoredFolder.worktreeBranch ?? null)
+            : null,
+        );
         setCollections(next.collections);
         setFileScopes(next.fileScopes);
         setFolderScopes(next.folderScopes);
       },
     }),
-    [handleFilesAdded, pending, onSubmit, buildContext],
+    [handleFilesAdded, setAttachments, pending, onSubmit, buildContext],
   );
 
   // ── Voice mode ─────────────────────────────────────────────────────────────
@@ -728,7 +949,11 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         onRemove: () => setDismissedStudioIntent(activeStudioMode.name),
       });
     }
-    items.push(...selectionTrayItems(selections, handleUnpick));
+    items.push(
+      ...selectionTrayItems(selections, handleUnpick).filter(
+        item => !(folderAccess && item.key.startsWith('local-')),
+      ),
+    );
     items.push(
       ...knowledgeTrayItems(collections, folderScopes, fileScopes, {
         collection: id => setCollections(prev => prev.filter(c => c.id !== id)),
@@ -749,6 +974,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
     collections,
     folderScopes,
     fileScopes,
+    folderAccess,
   ]);
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>): void => {
@@ -792,15 +1018,15 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         className='hidden'
         aria-label='Upload files'
       />
-      <Composer
+      <AIComposerBox
         ref={composerRef}
+        modelAgentSlug={modelAgentSlug}
         value={value}
         onValueChange={setValue}
         {...(placeholder ? { placeholder } : {})}
         {...(autoFocus ? { autoFocus } : {})}
         {...(lastUserMessage ? { lastUserMessage } : {})}
         isStreaming={pending || buddyWorking}
-        anchor={anchor}
         onSubmit={submit}
         onStop={handleStop}
         sendTrackingMetadata={JSON.stringify(
@@ -818,7 +1044,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
         attachments={attachments.map(a => ({
           key: a.id,
           file: a.file,
-          onRemove: (): void => setAttachments(prev => prev.filter(att => att.id !== a.id)),
+          onRemove: (): void => removeAttachment(a.id),
         }))}
         pickedRefs={pickedRefs}
         onPick={handlePick}
@@ -909,6 +1135,143 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           provider: chatProvider,
         }}
         fast={instant ? null : { enabled: fastMode, onToggle: toggleFastMode, disabled: pending }}
+        localOnlyReason={localFolder ? 'Folder chats run on a local CLI on this computer.' : null}
+        projectFolder={projectFolder}
+        plan={
+          localFolder
+            ? {
+                onToggle: () => setPlanMode(on => !on),
+                ready:
+                  planAwaitingApproval && planMode && !pending && !queued
+                    ? { onBuild: buildPlan, onDismiss: () => setPlanAwaitingApproval(false) }
+                    : null,
+              }
+            : null
+        }
+        queued={
+          queued
+            ? {
+                text: queued.text,
+                attachmentCount: queued.attachments.length,
+                onSendNow: handleStop,
+                onRemove: removeQueued,
+              }
+            : null
+        }
+        footerExtra={
+          localFolder ? (
+            <ComposerPermissionPicker
+              value={permissionMode}
+              options={RUNTIME_MODES.map(mode => ({ mode }))}
+              onChange={setPermissionMode}
+              isDefault={permissionMode === DEFAULT_RUNTIME_MODE}
+              plan={{ on: planMode, onChange: setPlanMode }}
+            />
+          ) : null
+        }
+        below={
+          folderAccess ? (
+            <>
+              <ComposerFolderPicker
+                value={localFolder}
+                projects={[
+                  ...(localFolder ? [localFolder] : []),
+                  ...attachedFolders.folders.filter(f => f.path !== localFolder?.path),
+                ]}
+                onSelect={setLocalFolder}
+                onOpenFolder={folderPicker.pick}
+                onClear={(): void => {
+                  if (lastUserMessage) setFolderDetached(true);
+                  setLocalFolder(null);
+                }}
+                disabledReason={
+                  !localFolder && localModels.length === 0
+                    ? 'Connect Claude Code or Codex in Settings → Local harness to work in a folder'
+                    : null
+                }
+              />
+              {localFolder && (
+                <>
+                  <span
+                    className='pointer-events-none mx-0.5 h-3.5 w-px select-none bg-border'
+                    aria-hidden
+                  />
+                  <ComposerWorkspacePicker
+                    value={worktreeMode ? 'worktree' : 'checkout'}
+                    onChange={setWorkspaceMode}
+                    projectPath={localFolder.path}
+                  />
+                </>
+              )}
+              {localFolder && folderBranch && (
+                <>
+                  <span
+                    className='pointer-events-none mx-0.5 h-3.5 w-px select-none bg-border'
+                    aria-hidden
+                  />
+                  <ComposerBranchPicker
+                    value={
+                      worktreeMode
+                        ? (localFolder.worktreeBranch ?? localFolder.baseBranch ?? folderBranch)
+                        : folderBranch
+                    }
+                    refs={
+                      worktreeMode && localFolder.worktreeBranch
+                        ? [{ name: localFolder.worktreeBranch }, ...folderGit.refs]
+                        : folderGit.refs
+                    }
+                    onChange={branch => {
+                      if (worktreeLocked) {
+                        if (branch !== localFolder.worktreeBranch) explainWorktreeLock();
+                      } else if (worktreeMode) {
+                        updateLocalFolder({ baseBranch: branch });
+                      } else if (branch !== folderBranch) {
+                        void switchFolderBranch(branch);
+                      }
+                    }}
+                    onCreate={branch => {
+                      if (worktreeLocked) explainWorktreeLock();
+                      else if (worktreeMode) updateLocalFolder({ worktreeBranch: branch });
+                      else void switchFolderBranch(branch, true);
+                    }}
+                    showStartFromRemote={worktreeMode && !worktreeLocked}
+                    startFromRemote={Boolean(localFolder.startFromRemote)}
+                    onStartFromRemoteChange={value => updateLocalFolder({ startFromRemote: value })}
+                    status={
+                      switchingBranch || folderGit.status === 'idle' ? 'loading' : folderGit.status
+                    }
+                    onRetry={folderGit.reload}
+                  />
+                  {worktreeMode && (
+                    <span className='truncate px-1 text-muted-foreground'>
+                      from {localFolder.baseBranch ?? folderBranch}
+                    </span>
+                  )}
+                  {worktreeLocked && (
+                    <ComposerWorktreeMenu
+                      status={worktreeStatus}
+                      busy={worktreeBusy}
+                      onOpen={() => void runWorktreeAction('status')}
+                      onCommit={() => void runWorktreeAction('commit')}
+                      onDiscard={() => void runWorktreeAction('discard')}
+                      onRemove={() => void runWorktreeAction('remove')}
+                      onPush={() => void runWorktreeAction('push')}
+                      onOpenPullRequest={openPullRequest}
+                    />
+                  )}
+                </>
+              )}
+              {folderRunsOn && (
+                <span
+                  className='ms-auto truncate px-2'
+                  title={folderDevice ? `Runs on ${folderRunsOn} on ${folderDevice}` : undefined}
+                >
+                  Runs on {folderRunsOn}
+                </span>
+              )}
+            </>
+          ) : null
+        }
         onEnterVoiceMode={() => setVoiceMode(true)}
         onFilesPasted={files => void handleFilesAdded(files)}
       />

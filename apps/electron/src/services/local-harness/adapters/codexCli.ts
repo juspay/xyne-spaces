@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import log from 'electron-log/main';
 import type { HarnessAdapter, HarnessRunContext, HarnessRunOutcome } from './types';
+import { isLocalHarnessPermissionMode, planModeNote } from '../contract';
 import { spawnJsonLines } from './streamJson';
 import { buildAttachmentPrompt } from './attachments';
 
@@ -58,6 +59,16 @@ export function keepStreamedDraft(finalText: string, streamed: string): string {
   return `${base}\n\n${tail}`;
 }
 
+export type CodexSandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';
+
+export function codexSandboxMode(requested: unknown, writable: boolean): CodexSandboxMode {
+  if (!writable) return 'read-only';
+  const mode = isLocalHarnessPermissionMode(requested) ? requested : 'auto-accept-edits';
+  if (mode === 'approval-required' || mode === 'plan') return 'read-only';
+  if (mode === 'full-access') return 'danger-full-access';
+  return 'workspace-write';
+}
+
 const TOKEN_ENV_VAR = 'XYNE_LOCAL_HARNESS_TOKEN';
 const MCP_STARTUP_TIMEOUT_SEC = 60;
 const MCP_TOOL_TIMEOUT_SEC = 600;
@@ -71,10 +82,12 @@ export class CodexCliAdapter implements HarnessAdapter {
     // Codex's read-only sandbox does not confine reads, so a shell in a read-only run could read
     // the whole disk. Non-inlineable attachments are reported as unreadable instead.
     const shellEnabled = writable;
+    const sandboxMode = codexSandboxMode(envelope.permissionMode, writable);
 
     const prompt = [
       envelope.context ? `<context>\n${envelope.context}\n</context>` : '',
       attached.note,
+      planModeNote(envelope.permissionMode),
       envelope.task,
     ]
       .filter(Boolean)
@@ -105,7 +118,7 @@ export class CodexCliAdapter implements HarnessAdapter {
       '-c',
       `model_instructions_file=${JSON.stringify(instructionsPath)}`,
       '-c',
-      `sandbox_mode=${JSON.stringify(writable ? 'workspace-write' : 'read-only')}`,
+      `sandbox_mode=${JSON.stringify(sandboxMode)}`,
       '-c',
       'approval_policy="never"',
       '-c',
@@ -126,7 +139,7 @@ export class CodexCliAdapter implements HarnessAdapter {
 
     log.info(
       `[LocalHarness] codex spawn run=${envelope.runId} tools=${ctx.toolCount} facade=${facadeUrl} ` +
-        `shell=${shellEnabled ? (writable ? 'write' : 'read-only-for-attachments') : 'off'}`,
+        `shell=${shellEnabled ? (writable ? 'write' : 'read-only-for-attachments') : 'off'} sandbox=${sandboxMode}`,
     );
 
     let text = '';

@@ -33,6 +33,7 @@ import {
   cleanEditorText,
   composerKeyAction,
   findTrigger,
+  largePasteFile,
   refKey,
 } from './Composer.utils';
 import { ContextMention, VoiceShimmerMark, mentionRefs } from './ComposerEditor';
@@ -49,13 +50,12 @@ import {
 } from './ComposerControls';
 import { CollectionsSubmenu } from './ComposerCollections';
 import { ComposerGlow } from './ComposerGlow';
+import { ListeningBars } from './ListeningBars';
 
-/** Pasted text longer than this becomes an attached file instead of a wall of text. */
-const LARGE_PASTE_THRESHOLD = 11_500;
 /** Below this width (the sidebar) the toolbar's mode chips drop their labels. */
 const COMPACT_WIDTH = 520;
 /** One is picked per composer, so the empty box hints at something different each time. */
-const PLACEHOLDERS = [
+export const PLACEHOLDERS = [
   "Ask Xyne AI anything... press '/' for commands",
   'Type @ to bring a person, message or file into context',
   'Ask about a channel — type # to pick one',
@@ -419,19 +419,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           latest.current.onFilesPasted(files);
           return true;
         }
-        const text = event.clipboardData?.getData('text') ?? '';
-        if (text.length > LARGE_PASTE_THRESHOLD) {
+        const large = largePasteFile(event.clipboardData?.getData('text') ?? '');
+        if (large) {
           event.preventDefault();
-          let isJson = false;
-          try {
-            JSON.parse(text);
-            isJson = true;
-          } catch {
-            isJson = false;
-          }
-          const type = isJson ? 'application/json' : 'text/plain';
-          const name = `pasted-text-${Date.now()}.${isJson ? 'json' : 'txt'}`;
-          latest.current.onFilesPasted([new File([text], name, { type })]);
+          latest.current.onFilesPasted([large]);
           return true;
         }
         return false;
@@ -756,17 +747,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             )}
             {voice.isRecording && isEmpty && (
               <div className='pointer-events-none absolute left-[18px] top-4 flex h-6 select-none items-center gap-3'>
-                <div className='flex items-end gap-[3px]' style={{ height: 16 }}>
-                  {[0, 120, 60, 180, 90].map((delay, i) => (
-                    <div
-                      key={delay}
-                      // Grey here; the shared class is orange for the channel composer.
-                      className='voice-wave-bar bg-muted-foreground!'
-                      style={{ height: [9, 16, 12, 16, 9][i], animationDelay: `${delay}ms` }}
-                    />
-                  ))}
-                </div>
-                <span className='text-sm text-muted-foreground'>Listening…</span>
+                <ListeningBars />
               </div>
             )}
           </div>

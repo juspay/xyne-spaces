@@ -123,6 +123,8 @@ interface ConversationRowContentProps {
   trailing?: ReactNode;
   /** Ring between stacked avatars; match the row background. */
   ringClassName?: string;
+  /** Title only, no agent-and-time line under it. */
+  hideMeta?: boolean;
 }
 
 /**
@@ -136,6 +138,7 @@ export function ConversationRowContent({
   title,
   trailing,
   ringClassName = 'ring-background',
+  hideMeta = false,
 }: ConversationRowContentProps): ReactElement {
   const directory = useAgentDirectory();
   const slugs = conversationAgents(conversation);
@@ -151,21 +154,23 @@ export function ConversationRowContent({
           {title}
           {trailing}
         </span>
-        <span className='flex min-w-0 items-center gap-1.5'>
-          {isAutoReplyConversation(conversation) && (
-            <span
-              className='shrink-0 rounded border border-border px-1 text-[10px] font-semibold uppercase leading-[14px] tracking-[0.04em] text-muted-foreground'
-              title='An agent replied for you automatically'
-              data-testid='auto-reply-badge'
-            >
-              Auto
+        {!hideMeta && (
+          <span className='flex min-w-0 items-center gap-1.5'>
+            {isAutoReplyConversation(conversation) && (
+              <span
+                className='shrink-0 rounded border border-border px-1 text-[10px] font-semibold uppercase leading-[14px] tracking-[0.04em] text-muted-foreground'
+                title='An agent replied for you automatically'
+                data-testid='auto-reply-badge'
+              >
+                Auto
+              </span>
+            )}
+            {multiAgent && <ConversationAgentStack slugs={slugs} ringClassName={ringClassName} />}
+            <span className='truncate text-xs font-normal leading-4 text-muted-foreground'>
+              {multiAgent ? when : names ? `${names} · ${when}` : when}
             </span>
-          )}
-          {multiAgent && <ConversationAgentStack slugs={slugs} ringClassName={ringClassName} />}
-          <span className='truncate text-xs font-normal leading-4 text-muted-foreground'>
-            {multiAgent ? when : names ? `${names} · ${when}` : when}
           </span>
-        </span>
+        )}
       </span>
     </span>
   );

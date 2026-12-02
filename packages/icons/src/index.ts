@@ -986,3 +986,7 @@ export { ICON_META, ICON_SECTIONS } from "./meta.js";
 export type { IconMeta } from "./meta.js";
 export type { IconNode, IconVariants, PikaStyle, PikaIconProps } from "./types.js";
 export { PIKA_STYLES } from "./types.js";
+export * from "./custom/index.js";
+export * from "./brands/index.js";
+export { createBrandIcon } from "./createBrandIcon.js";
+export type { BrandIconProps } from "./createBrandIcon.js";

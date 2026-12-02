@@ -20,6 +20,13 @@ const ZWSP = /\u200b/g;
 export function findTrigger(
   blockTextBefore: string,
 ): { char: TriggerChar; query: string; offset: number } | null {
+  const mention = /(^|[\s(\ufffc])@([^\s@#\ufffc]{0,120})$/.exec(blockTextBefore);
+  if (mention)
+    return {
+      char: '@',
+      query: mention[2] ?? '',
+      offset: mention.index + (mention[1]?.length ?? 0),
+    };
   const match = /(^|[\s(\ufffc])([@#/])([^\s@#/\ufffc]{0,60})$/.exec(blockTextBefore);
   if (!match) return null;
   const char = match[2] as TriggerChar;
@@ -50,6 +57,24 @@ export function composerKeyAction(state: ComposerKeyState): ComposerKeyAction {
   }
   if (state.key === 'Escape' && !state.isEmpty) return 'clear';
   return null;
+}
+
+/** Pasted text longer than this becomes an attached file instead of a wall of text. */
+export const LARGE_PASTE_THRESHOLD = 11_500;
+
+/** A paste too long for the message, as a .txt (or .json, when it parses) file; null otherwise. */
+export function largePasteFile(text: string): File | null {
+  if (text.length <= LARGE_PASTE_THRESHOLD) return null;
+  let isJson = false;
+  try {
+    JSON.parse(text);
+    isJson = true;
+  } catch {
+    isJson = false;
+  }
+  const type = isJson ? 'application/json' : 'text/plain';
+  const name = `pasted-text-${Date.now()}.${isJson ? 'json' : 'txt'}`;
+  return new File([text], name, { type });
 }
 
 // ── Picked context ──────────────────────────────────────────────────────────

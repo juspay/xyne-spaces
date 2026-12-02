@@ -7,6 +7,7 @@ import Store from 'electron-store';
 import log from 'electron-log/main';
 import { config } from '../../app/config';
 import {
+  LOCAL_HARNESS_FEATURES,
   LOCAL_HARNESS_PROTOCOL_VERSION,
   type LocalHarnessInstallation,
   type LocalHarnessPollResult,
@@ -51,8 +52,20 @@ import {
   isExistingDirectory,
   isPathInside,
   isRejectedWorkspacePath,
+  listGitBranches,
   readGitMetadata,
+  searchProjectFiles,
+  type ProjectEntry,
+  switchGitBranch,
+  ensureWorktree,
+  fetchGitRemotes,
+  findXyneWorktree,
+  runWorktreeAction,
+  type WorktreeAction,
+  type WorktreeActionResult,
+  type SwitchBranchResult,
   realPathOrNull,
+  type LocalGitBranches,
   type LocalWorkspaceEntry,
 } from './workspace';
 import {
@@ -65,6 +78,11 @@ import {
 } from './sessionFiles';
 
 const MCP_SERVER_NAME = 'xyne';
+
+function permissionPromptToolName(tools: LocalHarnessToolSpec[]): string | null {
+  const spec = tools.find((t) => t.serverType === 'local-cli' && t.toolName === 'permission');
+  return spec && /^[A-Za-z0-9_-]{1,64}$/.test(spec.name) ? spec.name : null;
+}
 
 class StaleDevicePairingError extends Error {}
 
@@ -96,6 +114,7 @@ interface ActiveRunState {
     sandboxed: boolean;
   };
   interrupt: { requested: boolean; timer?: NodeJS.Timeout; injected: boolean };
+  checkoutDir?: string;
 }
 
 interface PersistedState {
@@ -200,6 +219,65 @@ export class LocalHarnessBridge {
     return { path: realPath, name, ...meta };
   }
 
+  async switchBranch(
+    candidate: string,
+    branch: string,
+    options: { create?: boolean; base?: string },
+  ): Promise<SwitchBranchResult | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    const busy = [...this.active.values()].some(
+      (run) => run.checkoutDir && (isPathInside(allowed, run.checkoutDir) || isPathInside(run.checkoutDir, allowed)),
+    );
+    if (busy) {
+      return {
+        ok: false,
+        reason: 'busy',
+        message: 'A chat is working in this folder right now. Wait for it to finish, or use New worktree.',
+      };
+    }
+    const result = await switchGitBranch(allowed, branch, options);
+    log.info(`[LocalHarness] switch branch → ${branch}${options.create ? ' (new)' : ''}: ${result.ok ? 'ok' : result.reason}`);
+    return result;
+  }
+
+  async worktreeAction(
+    candidate: string,
+    branch: string,
+    action: WorktreeAction,
+    message?: string,
+  ): Promise<WorktreeActionResult | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    const path = await findXyneWorktree(allowed, branch);
+    if (!path) return { ok: false, message: "This chat's worktree isn't on this device." };
+    if (action !== 'status' && [...this.active.values()].some((run) => run.sandbox?.runDir === path)) {
+      return { ok: false, message: 'A chat is working in this worktree right now. Wait for it to finish.' };
+    }
+    const result = await runWorktreeAction(path, action, message);
+    log.info(`[LocalHarness] worktree ${action} on ${branch}: ${result.ok ? 'ok' : result.message}`);
+    return result;
+  }
+
+  async fetchRemotes(candidate: string): Promise<boolean | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    return fetchGitRemotes(allowed);
+  }
+
+  async searchFiles(candidate: string, query: string): Promise<ProjectEntry[] | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    return searchProjectFiles(allowed, query.slice(0, 200));
+  }
+
+  /** Branches of an attached folder. Null when the folder was never attached on this device. */
+  async listBranches(candidate: string): Promise<LocalGitBranches | null> {
+    const allowed = await this.resolveAllowedWorkspace({ path: candidate, name: '' });
+    if (!allowed) return null;
+    return listGitBranches(allowed);
+  }
+
   private async resolveAllowedWorkspace(workspace: LocalHarnessWorkspaceSpec): Promise<string | null> {
     const realPath = await realPathOrNull(workspace.path);
     if (!realPath || !(await isExistingDirectory(realPath))) return null;
@@ -220,7 +298,11 @@ export class LocalHarnessBridge {
     // set from the freshly detected installations.
     this.installations = found;
     const enabled = this.enabledProviders();
-    this.installations = found.map((i) => ({ ...i, enabled: enabled.has(i.provider) }));
+    this.installations = found.map((i) => ({
+      ...i,
+      enabled: enabled.has(i.provider),
+      features: [...LOCAL_HARNESS_FEATURES],
+    }));
     return this.installations;
   }
 
@@ -458,6 +540,10 @@ export class LocalHarnessBridge {
     this.polling = true;
 
     await this.refreshInstallations();
+    // Report the fresh scan (CLI versions, model lists) without waiting for a rescan.
+    await this.syncInstallations().catch((err) => {
+      log.warn('[LocalHarness] installation sync at poll start failed:', err);
+    });
     log.info(
       `[LocalHarness] poll loop started with ${this.installations.length} installation(s), connected: ` +
         `[${this.installations.filter(i => i.enabled).map(i => i.provider).join(',')}]`,
@@ -571,7 +657,8 @@ export class LocalHarnessBridge {
 
       const sandbox = envelope.localSandbox ?? null;
       const workspace = envelope.workspace ?? null;
-      const attachedPath = workspace ? await this.resolveAllowedWorkspace(workspace) : null;
+      let attachedPath = workspace ? await this.resolveAllowedWorkspace(workspace) : null;
+      let skippedSetupScript: string | null = null;
       if (workspace && !attachedPath) {
         await this.reportResult(envelope.runId, token, {
           status: 'failed',
@@ -579,6 +666,20 @@ export class LocalHarnessBridge {
           error: `Folder is not attached on this device: ${workspace.path}`,
         });
         return;
+      }
+      if (workspace?.mode === 'worktree' && attachedPath) {
+        const worktree = await ensureWorktree(attachedPath, sanitizeRunDirName(envelope.conversationId), {
+          ...(workspace.baseBranch ? { baseBranch: workspace.baseBranch } : {}),
+          ...(workspace.worktreeBranch ? { branch: workspace.worktreeBranch } : {}),
+          ...(workspace.startFromRemote ? { startFromRemote: true } : {}),
+          runSetup: envelope.permissionMode === 'auto' || envelope.permissionMode === 'full-access',
+        });
+        if (!worktree.ok) {
+          await this.reportResult(envelope.runId, token, { status: 'failed', text: '', error: worktree.message });
+          return;
+        }
+        attachedPath = worktree.path;
+        if (worktree.setupSkipped) skippedSetupScript = worktree.setupSkipped;
       }
 
       const workspaceDir = attachedPath
@@ -604,6 +705,7 @@ export class LocalHarnessBridge {
         }
       }
 
+      if (attachedPath && workspace?.mode !== 'worktree') runState.checkoutDir = attachedPath;
       if (sandbox || attachedPath) {
         runState.sandbox = {
           runDir: workspaceDir,
@@ -634,10 +736,17 @@ export class LocalHarnessBridge {
           '.';
       }
       if (attachedPath) {
+        const liveBranch = (await readGitMetadata(attachedPath)).branch;
         systemPrompt = `${systemPrompt}\n\n${buildWorkspacePromptSection({
           ...workspace!,
           path: attachedPath,
+          ...(liveBranch ? { branch: liveBranch } : {}),
         })}`;
+        if (skippedSetupScript) {
+          systemPrompt =
+            `${systemPrompt}\n\nThis worktree is new and its setup script \`${skippedSetupScript}\` has not run. ` +
+            'If the task needs dependencies or generated files, run it with `sh` first (the user may be asked to approve).';
+        }
       }
       if (sandbox) systemPrompt = buildSandboxPrompt(systemPrompt, sandbox, workspaceDir);
       const runEnvelope = systemPrompt === envelope.systemPrompt ? envelope : { ...envelope, systemPrompt };
@@ -651,6 +760,9 @@ export class LocalHarnessBridge {
         mcpConfig: facade.mcpConfig(MCP_SERVER_NAME),
         mcpServerName: MCP_SERVER_NAME,
         ...(resumeSessionId ? { resumeSessionId } : {}),
+        ...(permissionPromptToolName(prefetched)
+          ? { permissionPromptTool: `mcp__${MCP_SERVER_NAME}__${permissionPromptToolName(prefetched)}` }
+          : {}),
         onProgress: (event) => {
           void this.reportProgress(envelope.runId, token, event);
         },

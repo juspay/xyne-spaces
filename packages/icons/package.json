@@ -30,6 +30,7 @@
   "scripts": {
     "export:figma": "node scripts/figma-export.mjs",
     "build:icons": "node scripts/build-icons.mjs",
+    "build:brands": "node scripts/build-brands.mjs",
     "build": "tsc",
     "watch": "tsc --watch",
     "prepare": "pnpm run build"

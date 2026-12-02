@@ -138,6 +138,13 @@ export interface StreamRequest {
   researchContext?: ResearchContext | null | undefined;
   attachments: MessageAttachment[];
   sandboxMode?: 'remote' | 'local' | 'container' | undefined;
+  permissionMode?:
+    | 'plan'
+    | 'approval-required'
+    | 'auto-accept-edits'
+    | 'auto'
+    | 'full-access'
+    | undefined;
   studioMode?: 'design' | undefined;
   designArtifactAttachmentId?: string | undefined;
   designSelection?: DesignSelectionPayload | undefined;
@@ -1354,6 +1361,7 @@ class XyneAIStreamManager {
           }),
           ...(request.sandboxMode &&
             request.sandboxMode !== 'remote' && { sandboxMode: request.sandboxMode }),
+          ...(request.permissionMode && { permissionMode: request.permissionMode }),
           ...(request.studioMode && { studioMode: request.studioMode }),
           ...(request.designArtifactAttachmentId && {
             designArtifactAttachmentId: request.designArtifactAttachmentId,

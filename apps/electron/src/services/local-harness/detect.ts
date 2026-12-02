@@ -4,6 +4,7 @@ import { homedir } from 'os';
 import { join } from 'path';
 import log from 'electron-log/main';
 import { LOCAL_HARNESS_PROVIDERS, type LocalHarnessInstallation, type LocalHarnessProvider } from './contract';
+import { discoverModels } from './models';
 
 const PROBE_TIMEOUT_MS = 8000;
 
@@ -74,9 +75,12 @@ export async function detectInstallations(): Promise<LocalHarnessInstallation[]>
     const version = (stdout || stderr).trim().split('\n')[0] ?? '';
     const authenticated = hasStoredLogin(provider);
 
-    found.push({ provider, binaryPath, version, authenticated });
+    const models = await discoverModels(provider, version);
+
+    found.push({ provider, binaryPath, version, authenticated, ...(models ? { models } : {}) });
     log.info(
-      `[LocalHarness] detected ${provider} at ${binaryPath} version="${version}" authenticated=${authenticated} probeExit=${code}`,
+      `[LocalHarness] detected ${provider} at ${binaryPath} version="${version}" authenticated=${authenticated} ` +
+        `models=${models?.length ?? 0} probeExit=${code}`,
     );
   }
 

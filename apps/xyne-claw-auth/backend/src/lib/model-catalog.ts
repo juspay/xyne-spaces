@@ -52,9 +52,10 @@ export function modelDescription(id: string): string | undefined {
  * already carries its own label (a local harness: "Claude Code (MacBook)")
  * keeps it.
  */
-export function labelModel<T extends { id: string; name?: string }>(entry: T): T & ModelLabel {
+export function labelModel<T extends { id: string; name?: string; description?: string }>(entry: T): T & ModelLabel {
   const hasOwnName = Boolean(entry.name) && entry.name !== entry.id;
-  const description = modelDescription(entry.id);
+  // A description the source gave (a local CLI's own model blurb) wins over the family guess.
+  const description = entry.description || modelDescription(entry.id);
   return {
     ...entry,
     name: hasOwnName ? entry.name! : modelDisplayName(entry.id),

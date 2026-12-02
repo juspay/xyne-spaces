@@ -1076,6 +1076,61 @@ export function setupIpcHandlers(): void {
     requireLocalHarness(event);
     return localHarnessBridge.listWorkspaces();
   });
+
+  // Read-only: only folders the user attached through pick-folder are answered.
+  ipcMain.handle('local-harness:list-branches', async (event, folderPath: unknown) => {
+    requireLocalHarness(event);
+    if (typeof folderPath !== 'string' || !folderPath) return null;
+    return localHarnessBridge.listBranches(folderPath);
+  });
+
+  ipcMain.handle(
+    'local-harness:worktree-action',
+    async (event, folderPath: unknown, branch: unknown, action: unknown, message: unknown) => {
+      requireLocalHarness(event);
+      if (typeof folderPath !== 'string' || !folderPath || typeof branch !== 'string' || !branch) return null;
+      if (
+        action !== 'status' &&
+        action !== 'commit' &&
+        action !== 'discard' &&
+        action !== 'remove' &&
+        action !== 'push'
+      ) {
+        return null;
+      }
+      return localHarnessBridge.worktreeAction(
+        folderPath,
+        branch,
+        action,
+        typeof message === 'string' ? message : undefined,
+      );
+    },
+  );
+
+  ipcMain.handle('local-harness:search-files', async (event, folderPath: unknown, query: unknown) => {
+    requireLocalHarness(event);
+    if (typeof folderPath !== 'string' || !folderPath) return null;
+    return localHarnessBridge.searchFiles(folderPath, typeof query === 'string' ? query : '');
+  });
+
+  ipcMain.handle('local-harness:fetch-remotes', async (event, folderPath: unknown) => {
+    requireLocalHarness(event);
+    if (typeof folderPath !== 'string' || !folderPath) return null;
+    return localHarnessBridge.fetchRemotes(folderPath);
+  });
+
+  ipcMain.handle(
+    'local-harness:switch-branch',
+    async (event, folderPath: unknown, branch: unknown, options: unknown) => {
+      requireLocalHarness(event);
+      if (typeof folderPath !== 'string' || !folderPath || typeof branch !== 'string' || !branch) return null;
+      const opts = options && typeof options === 'object' ? (options as Record<string, unknown>) : {};
+      return localHarnessBridge.switchBranch(folderPath, branch, {
+        ...(opts['create'] === true ? { create: true } : {}),
+        ...(typeof opts['base'] === 'string' && opts['base'] ? { base: opts['base'] } : {}),
+      });
+    },
+  );
 }
 
 async function xyneCookieHeader(): Promise<string> {

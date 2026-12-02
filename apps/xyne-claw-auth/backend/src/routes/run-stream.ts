@@ -14,8 +14,8 @@ import { getRequesterId, getAgentEditAccess, isClawAdmin } from "../middleware/a
 import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
-import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { dispatchLocalHarnessRun, localFeatureGapMessage, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
+import { isLocalHarnessPermissionMode, isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalHarnessPin, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { buildAgentHandoff, conversationPath, handoffMessagesFrom } from "../lib/multi-agent-chat.js";
 import { isDirectChatConversation } from "../lib/conversation-kind.js";
@@ -597,6 +597,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
       pageSelection,
       openItems,
       sandboxMode,
+      permissionMode: rawPermissionMode,
     } = req.body as Record<string, unknown> & { sandboxMode?: "local" | "remote" | "container" };
 
     if (!task || typeof task !== "string") {
@@ -1741,9 +1742,10 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
     } else if (CONFIG.localHarnessEnabled && localSandboxRequested) {
       log.info(`[run-stream] local sandbox requested for conv=${convId}: command=/${sandboxCommand}`);
     }
-    const pinnedHarnessProvider = harnessPinned && typeof pinnedOverride?.model === "string"
-      ? pinnedOverride.model.replace(/^local-harness:/, "")
-      : undefined;
+    // `local-harness:<cli>` runs the CLI's own default; `local-harness:<cli>:<model>` names the model.
+    const harnessPin = harnessPinned ? parseLocalHarnessPin(pinnedOverride?.model) : null;
+    const pinnedHarnessProvider = harnessPin?.provider;
+    const pinnedHarnessModel = harnessPin?.model ?? null;
     const pinnedHarnessTarget = harnessEligible && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch((harnessErr: unknown) => {
           log.warn("[run-stream] pinned local-harness resolution failed:", errMsg(harnessErr));
@@ -1781,10 +1783,16 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
     // A conversation attached to a local folder can only run on the desktop
     // harness — the server has no copy of the user's working tree, so falling
     // back to it would silently answer about the wrong thing.
-    if (workspaceRun && localFolderWorkspace && !localTarget) {
+    const featureGap = localTarget
+      ? localFeatureGapMessage(localTarget, {
+          workspace: workspaceRun ? localFolderWorkspace : null,
+          permissionMode: isLocalHarnessPermissionMode(rawPermissionMode) ? rawPermissionMode : undefined,
+        })
+      : null;
+    if ((workspaceRun && localFolderWorkspace && !localTarget) || featureGap) {
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
-      const errContent = localFolderUnavailableMessage(localFolderWorkspace.name);
+      const errContent = featureGap ?? localFolderUnavailableMessage(localFolderWorkspace?.name ?? "");
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
@@ -1823,7 +1831,8 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
         agentSlug: slug,
         agentName: agentRow.name,
         systemPrompt: agentRow.systemPrompt,
-        model: pinnedModelForProvider(agentRow.config, localTarget.provider),
+        model: (pinnedHarnessTarget && pinnedHarnessModel) || pinnedModelForProvider(agentRow.config, localTarget.provider),
+        ...(isLocalHarnessPermissionMode(rawPermissionMode) ? { permissionMode: rawPermissionMode } : {}),
         task: effectiveTask,
         context: localSandboxContext,
         ...(localSandbox ? { localSandbox } : {}),
