@@ -116,13 +116,12 @@ export class KataClient {
 
     await this.claimCreateSlot();
 
-    // A claim without a list keeps exactly the body it always had. With a list,
-    // the end time is cut to whole seconds first so the list's `exp` (unix
-    // seconds) and the claim's shutdownTime are the same instant.
-    let shutdownTime: string;
+    // The claim's end time is worked out the same way with or without a list.
+    // A claim without a list keeps exactly the body it always had.
+    const endTime = new Date(Date.now() + timeoutMs);
+    const shutdownTime = endTime.toISOString();
     let annotations: Record<string, string> | undefined;
     if (options.gitScope) {
-      const endTime = new Date(Math.floor((Date.now() + timeoutMs) / 1000) * 1000);
       // ask for the signed list now, before the claim exists. if this throws,
       // we stop here and no claim is created.
       const token = await options.gitScope({ claimName, namespace, template, endTime });
@@ -130,13 +129,9 @@ export class KataClient {
       if (typeof token !== "string" || token.length === 0) {
         throw new Error(`No git scope was returned for SandboxClaim ${claimName}; the claim was not created.`);
       }
-      shutdownTime = endTime.toISOString();
       // the list goes on the claim as the xyne.ai/git-scope annotation, in this
       // same create call, so the claim never exists without it
       annotations = { [GIT_SCOPE_ANNOTATION]: token };
-    } else {
-      // no list asked for: the end time is not rounded and the claim gets no annotation
-      shutdownTime = new Date(Date.now() + timeoutMs).toISOString();
     }
 
     await this.k8sClient.createNamespacedCustomObject({

@@ -52,9 +52,13 @@ describe("checkGitScopeToken", () => {
     ["namespace", { ns: "other-ns" }, "another namespace"],
     ["template", { tpl: "other-tpl" }, "another template"],
     ["profile", { profile: "proj-b" }, "another profile"],
-    ["end time", { exp: request.endTime + 1 }, "end time"],
   ])("refuses a list for another %s", (_label, overrides, problem) => {
     expect(checkGitScopeToken(tokenFor(overrides), request)).toContain(problem);
+  });
+
+  it("does not compare the list's end time with the one it asked for; the times only have to be well formed", () => {
+    expect(checkGitScopeToken(tokenFor({ exp: request.endTime + 1 }), request)).toBeNull();
+    expect(checkGitScopeToken(tokenFor({ exp: request.endTime - 60 }), request)).toBeNull();
   });
 
   it("refuses tokens that are not well-formed", () => {
@@ -153,5 +157,11 @@ describe("requestGitScope against a fake claw-auth signer", () => {
     const hook = gitScopeForProfile("proj-a", transport());
     await hook({ claimName: request.claimName, namespace: request.namespace, template: request.template, endTime: new Date(request.endTime * 1000) });
     expect(signer.requests).toEqual([request]);
+  });
+
+  it("gitScopeForProfile rounds the claim's end time up to the next whole second", async () => {
+    const hook = gitScopeForProfile("proj-a", transport());
+    await hook({ claimName: request.claimName, namespace: request.namespace, template: request.template, endTime: new Date(request.endTime * 1000 - 400) });
+    expect(signer.requests.at(-1)).toEqual(request);
   });
 });

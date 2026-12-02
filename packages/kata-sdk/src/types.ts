@@ -25,7 +25,7 @@ export interface GitScopeClaim {
   claimName: string;
   namespace: string;
   template: string;
-  /** The claim's spec.lifecycle.shutdownTime, in whole seconds. */
+  /** The claim's spec.lifecycle.shutdownTime. */
   endTime: Date;
 }
 

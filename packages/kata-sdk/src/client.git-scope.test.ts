@@ -58,8 +58,7 @@ describe("createSession with a git scope (fake Kubernetes API)", () => {
     expect(asked.claimName).toBe(session.claimName);
     expect(asked.namespace).toBe("ns-b");
     expect(asked.template).toBe("tpl-b");
-    expect(asked.endTime.getTime() % 1000).toBe(0);
-    expect(asked.endTime.getTime()).toBeGreaterThanOrEqual(Math.floor((t0 + 90_500) / 1000) * 1000);
+    expect(asked.endTime.getTime()).toBeGreaterThanOrEqual(t0 + 90_500);
 
     const claim = lastClaim();
     expect(claim.metadata.name).toBe(asked.claimName);
