@@ -21,6 +21,7 @@ import {
   refetchClientManifest,
 } from '../crypto/client-manifest.js';
 import { encryptBodyWithRule, findMutatorRule } from '../crypto/manifest-encrypt.js';
+import { isMutatorName, mutatorContracts } from '../enc-contracts/mutator-contracts.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { validateQueryWhereClause } from '../zero/query-validation.js';
 import { wasInterrupted } from './metricValidity.js';
@@ -189,7 +190,8 @@ export function useZero(): Zero {
           };
 
           // Mutators with a manifest rule: encrypt the fields the rule has the client encrypt
-          // (clientEncryptsField); the local (optimistic) run keeps the plaintext args.
+          // (clientEncryptsField), each by the kind its contract declares; the local
+          // (optimistic) run keeps the plaintext args.
           if (keyring && apiClientEncryptionEnabled && getClientManifest() && findMutatorRule(getClientManifest()!, mutationName)) {
             const plainArgs = mutationRequest.args;
             const originalFn = originalMutator.fn;
@@ -203,7 +205,8 @@ export function useZero(): Zero {
               const record = (plainArgs ?? {}) as Record<string, ReadonlyJSONValue>;
               let args: Record<string, ReadonlyJSONValue> = record;
               if (manifest && rule) {
-                const encrypted = await encryptBodyWithRule(record, rule, (field, name) =>
+                const kinds = isMutatorName(mutationName) ? mutatorContracts[mutationName].fieldKinds : undefined;
+                const encrypted = await encryptBodyWithRule(record, rule, kinds, (field, name) =>
                   encryptFieldValue(field, keyring, name),
                 );
                 args = encrypted.body as Record<string, ReadonlyJSONValue>;

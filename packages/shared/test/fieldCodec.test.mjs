@@ -3,17 +3,12 @@ import assert from 'node:assert/strict';
 
 import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/crypto/keyring.js';
 import { decryptField, encryptField } from '../dist/crypto/field-decrypt.js';
-import {
-  decodeFieldPlaintext,
-  decryptFieldValue,
-  encodeFieldValue,
-  encryptableFieldValue,
-  encryptedFieldType,
-  encryptFieldValue,
-} from '../dist/crypto/field-codec.js';
-import { clientFieldType, encryptBodyWithRule, encryptFormDataWithRule } from '../dist/crypto/manifest-encrypt.js';
+import { decryptFieldValue, encryptFieldValue } from '../dist/crypto/field-codec.js';
+import { decodePlaintext, encodePlaintext, holdsKind } from '../dist/enc-contracts/unreadable-kind.js';
+import { encryptBodyWithRule, encryptFormDataWithRule } from '../dist/crypto/manifest-encrypt.js';
 import { decryptTransitFields } from '../dist/crypto/decrypt-transit-fields.js';
 import { decryptPokeMessage } from '../dist/crypto/sync-decrypt.js';
+import { routeFieldKinds } from '../dist/enc-contracts/request-kinds.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 
@@ -24,79 +19,80 @@ async function keyring() {
   return new TransitKeyring(pair, published, async () => published);
 }
 
-test('string and json codecs round-trip their values', () => {
+test('each kind round-trips its values through its plaintext', () => {
   for (const field of [
-    { type: 'string', value: 'hello' },
-    { type: 'string', value: '{"looks":"like json"}' },
-    { type: 'string', value: '' },
-    { type: 'json', value: { a: [1, 'x', { deep: true }], n: null } },
-    { type: 'json', value: [1, 2, 3] },
-    { type: 'json', value: 'a json string' },
-    { type: 'json', value: 42 },
-    { type: 'json', value: false },
+    { kind: 'string', value: 'hello' },
+    { kind: 'string', value: '{"looks":"like json"}' },
+    { kind: 'string', value: '' },
+    { kind: 'json', value: { a: [1, 'x', { deep: true }], n: null } },
+    { kind: 'json', value: [1, 2, 3] },
+    { kind: 'json', value: 'a json string' },
+    { kind: 'json', value: 42 },
+    { kind: 'json', value: null },
   ]) {
-    assert.deepEqual(decodeFieldPlaintext(encodeFieldValue(field)), field);
+    assert.deepEqual(decodePlaintext(encodePlaintext(field.kind, field.value)), field);
   }
 });
 
-test('a string plaintext is stored as it is; untagged plaintext decodes as a string', () => {
-  assert.equal(encodeFieldValue({ type: 'string', value: 'plain' }), 'plain');
-  assert.deepEqual(decodeFieldPlaintext('[1,2]'), { type: 'string', value: '[1,2]' });
+test('a string plaintext is the string itself; other kinds carry their tag', () => {
+  assert.equal(encodePlaintext('string', 'plain'), 'plain');
+  assert.equal(encodePlaintext('json', { a: 1 }), '\u0000json:{"a":1}');
+  assert.deepEqual(decodePlaintext('[1,2]'), { kind: 'string', value: '[1,2]' });
+  assert.throws(() => decodePlaintext('\u0000xml:<a/>'), /unknown plaintext kind "xml"/);
+  assert.throws(() => decodePlaintext('\u0000string:x'), /unknown plaintext kind "string"/);
 });
 
-test('encryptableFieldValue follows the declared type', () => {
-  assert.deepEqual(encryptableFieldValue('string', 'x'), { type: 'string', value: 'x' });
-  assert.equal(encryptableFieldValue('string', ''), null);
-  assert.equal(encryptableFieldValue('string', 5), null);
-  assert.equal(encryptableFieldValue('string', { a: 1 }), null);
-  assert.deepEqual(encryptableFieldValue('json', { a: 1 }), { type: 'json', value: { a: 1 } });
-  assert.deepEqual(encryptableFieldValue('json', []), { type: 'json', value: [] });
-  assert.deepEqual(encryptableFieldValue('json', 'text'), { type: 'json', value: 'text' });
-  assert.equal(encryptableFieldValue('json', null), null);
-  assert.equal(encryptableFieldValue('json', undefined), null);
-  assert.equal(encryptableFieldValue('json', new Date()), null, 'class instances are not JSON');
-  assert.equal(encryptableFieldValue('json', { at: new Date() }), null);
-  class Sentinel {}
-  assert.equal(encryptableFieldValue('json', new Sentinel()), null, 'Prisma.JsonNull-like sentinels are skipped');
-  const ciphertext = 'ENC:v1|dek1|' + 'A'.repeat(40);
-  assert.equal(encryptableFieldValue('string', ciphertext), null);
-  assert.equal(encryptableFieldValue('json', ciphertext), null);
+test('holdsKind checks a value against its declared kind', () => {
+  assert.ok(holdsKind('string', 'x'));
+  assert.ok(!holdsKind('string', 5));
+  assert.ok(holdsKind('json', { a: [1] }));
+  assert.ok(holdsKind('json', 'text'));
+  assert.ok(!holdsKind('json', new Date()), 'class instances are not JSON');
+  assert.ok(!holdsKind('json', { at: new Date() }));
+  assert.ok(!holdsKind('json', Number.NaN));
 });
 
-test('encryptedFieldType reads jsonFields, tolerating a config without it', () => {
-  assert.equal(encryptedFieldType({ jsonFields: ['sections'] }, 'sections'), 'json');
-  assert.equal(encryptedFieldType({ jsonFields: ['sections'] }, 'title'), 'string');
-  assert.equal(encryptedFieldType({}, 'sections'), 'string');
-});
-
-test('transit round trip keeps the JSON value', async () => {
+test('transit encryption keeps the kind; decryptField alone sees the tagged text', async () => {
   const ring = await keyring();
-  const value = { steps: [{ id: 1, label: 'café ✓' }] };
-  const ciphertext = await encryptFieldValue({ type: 'json', value }, ring);
-  assert.ok(ciphertext.startsWith('ENC:v1|tk-1|'));
-  assert.deepEqual(await decryptFieldValue(ciphertext, ring), value);
+  const ciphertext = await encryptFieldValue({ kind: 'json', value: { a: 1 } }, ring);
+  assert.ok((await decryptField(ciphertext, ring)).startsWith('\u0000json:'));
+  assert.deepEqual(await decryptFieldValue(ciphertext, ring), { a: 1 });
   assert.equal(await decryptFieldValue(await encryptField('plain', ring), ring), 'plain');
 });
 
-test('encryptBodyWithRule encrypts jsonFields whole and leaves other non-strings alone', async () => {
-  const rule = { type: 'MUTATOR', value: 'x.update', revision: 1, plaintextFields: ['id'], jsonFields: ['actions'] };
-  assert.equal(clientFieldType(rule, 'actions'), 'json');
-  assert.equal(clientFieldType(rule, 'title'), 'string');
+test('encryptBodyWithRule encrypts each field by the kind its contract declares', async () => {
+  const rule = { type: 'MUTATOR', value: 'x.update', revision: 1, plaintextFields: ['id'] };
+  const kinds = { title: 'string', actions: 'json' };
   const seen = [];
   const { body } = await encryptBodyWithRule(
-    { id: 'n1', title: 'Hi', actions: { cta: 'open' }, attachments: [{ a: 1 }], count: 3, empty: '', none: null },
+    { id: 'n1', title: 'Hi', actions: { cta: 'open' }, attachments: ['a'], timestamp: 5, note: 'not in the contract', empty: '' },
     rule,
+    kinds,
     async (field, name) => {
       seen.push([name, field]);
       return `ENC(${name})`;
     },
   );
-  assert.deepEqual(body, { id: 'n1', title: 'ENC(title)', actions: 'ENC(actions)', attachments: [{ a: 1 }], count: 3, empty: '', none: null });
-  assert.deepEqual(seen, [['title', { type: 'string', value: 'Hi' }], ['actions', { type: 'json', value: { cta: 'open' } }]]);
+  assert.deepEqual(body, { id: 'n1', title: 'ENC(title)', actions: 'ENC(actions)', attachments: ['a'], timestamp: 5, note: 'not in the contract', empty: '' });
+  assert.deepEqual(seen, [['title', { kind: 'string', value: 'Hi' }], ['actions', { kind: 'json', value: { cta: 'open' } }]]);
+});
+
+test('encryptBodyWithRule refuses a value that is not of its declared kind', async () => {
+  const rule = { type: 'MUTATOR', value: 'x.update', revision: 1, plaintextFields: [] };
+  await assert.rejects(
+    encryptBodyWithRule({ title: 5 }, rule, { title: 'string' }, async () => 'ENC'),
+    /title is not a string value/,
+  );
+});
+
+test('encryptBodyWithRule without a contract encrypts text only', async () => {
+  const rule = { type: 'REQUEST', value: 'POST /legacy', revision: 1, fields: { content: { client: true, transform: 'MASTER_DEK' }, meta: { client: true, transform: 'MASTER_DEK' } } };
+  const { body } = await encryptBodyWithRule({ content: 'hi', meta: { a: 1 } }, rule, undefined, async (field, name) => `ENC(${name}:${field.kind})`);
+  assert.deepEqual(body, { content: 'ENC(content:string)', meta: { a: 1 } });
 });
 
 test('encryptFormDataWithRule encrypts form text as strings', async () => {
-  const rule = { type: 'REQUEST', value: 'POST /x', revision: 1, plaintextFields: [], jsonFields: ['meta'] };
+  const rule = { type: 'REQUEST', value: 'POST /x', revision: 1, plaintextFields: [] };
   const form = new FormData();
   form.set('meta', '{"a":1}');
   const seen = [];
@@ -104,14 +100,19 @@ test('encryptFormDataWithRule encrypts form text as strings', async () => {
     seen.push(field);
     return `ENC(${name})`;
   });
-  assert.deepEqual(seen, [{ type: 'string', value: '{"a":1}' }]);
+  assert.deepEqual(seen, [{ kind: 'string', value: '{"a":1}' }]);
   assert.equal(form.get('meta'), 'ENC(meta)');
+});
+
+test('routeFieldKinds reads a route contract by method and path', () => {
+  assert.deepEqual(routeFieldKinds('POST', '/api/apps/chat/postMessage?x=1'), { text: 'string', markdownText: 'string' });
+  assert.equal(routeFieldKinds('POST', '/no/such/route'), undefined);
 });
 
 test('decryptTransitFields restores JSON fields inside a response', async () => {
   const ring = await keyring();
   const sections = [{ title: 'Summary' }, { title: 'Actions' }];
-  const response = { template: { id: 't1', sections: await encryptFieldValue({ type: 'json', value: sections }, ring), name: await encryptField('Daily', ring) } };
+  const response = { template: { id: 't1', sections: await encryptFieldValue({ kind: 'json', value: sections }, ring), name: await encryptField('Daily', ring) } };
   assert.deepEqual(await decryptTransitFields(response, ring), { template: { id: 't1', sections, name: 'Daily' } });
 });
 
@@ -119,15 +120,8 @@ test('decryptPokeMessage restores JSON fields in synced rows', async () => {
   const ring = await keyring();
   const metadata = { reporterEmail: 'a@b.c', flow: { step: 2 } };
   const message = ['pokePart', { pokeID: 'p1', rowsPatch: [
-    { op: 'put', tableName: 'conversations', value: { conversationId: 'c1', metadata: await encryptFieldValue({ type: 'json', value: metadata }, ring) } },
+    { op: 'put', tableName: 'conversations', value: { conversationId: 'c1', metadata: await encryptFieldValue({ kind: 'json', value: metadata }, ring) } },
   ] }];
   const out = await decryptPokeMessage(message, ring, { conversations: { fields: ['metadata'], enforceClientEncryption: true } });
   assert.deepEqual(out[1].rowsPatch[0].value, { conversationId: 'c1', metadata });
-});
-
-test('a JSON plaintext never decrypts to its tagged text through decryptField callers', async () => {
-  const ring = await keyring();
-  const ciphertext = await encryptFieldValue({ type: 'json', value: { a: 1 } }, ring);
-  assert.ok((await decryptField(ciphertext, ring)).startsWith('\u0000json:'));
-  assert.deepEqual(await decryptFieldValue(ciphertext, ring), { a: 1 });
 });

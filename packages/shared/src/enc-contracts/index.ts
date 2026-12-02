@@ -4,11 +4,12 @@ export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames }
 export { Unreadable, hasText, reveal, revealAsPlaintext, unreadable, unreadableKindOf } from './unreadable.js';
 export type { HeldValue, KindOfUnreadable } from './unreadable.js';
 export { UNREADABLE_KINDS, decodePlaintext, encodePlaintext, holdsKind } from './unreadable-kind.js';
-export type { KindValue, Plaintext, UnreadableKind } from './unreadable-kind.js';
+export type { JsonArray, JsonObject, JsonPrimitive, JsonValue, KindValue, Plaintext, UnreadableKind } from './unreadable-kind.js';
 export { COMPOSE_TEMPLATES, defineComposeTemplate, forwardedMessageEditTemplate, forwardedMessageTemplate, initialMessageMdTemplate, isComposeTemplateName, parentMessageMdTemplate, repliesMdAddReplierTemplate, runComposeTemplate, botMessageContentTemplate, markdownContentTemplate, slackMentionTargetsSchema } from './compose.js';
 export type { ComposeInputs, ComposeResult, ComposeTemplate, ComposeTemplateName } from './compose.js';
 export type { DerivedSpec, DerivedSpecFor, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './define.js';
 export { matchesRoute, normalizeRequestPath } from './route-match.js';
+export { routeFieldKinds } from './request-kinds.js';
 export { isMutatorName, mutatorContracts } from './mutator-contracts.js';
 export type { MutatorName } from './mutator-contracts.js';
 export { replyToConversationClient } from './contracts/conversations.js';
