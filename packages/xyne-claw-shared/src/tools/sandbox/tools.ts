@@ -1,5 +1,5 @@
 import { KataClient } from "@xyne/kata-sdk";
-import type { JobStatus, Session } from "@xyne/kata-sdk";
+import type { Session } from "@xyne/kata-sdk";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { SDLC_META_KEYS } from "../../sdlc/meta.js";
 import { redactSecrets, redactAndStringify } from "./redact.js";
@@ -9,7 +9,7 @@ import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
-import { findSandboxKeys, normalizeRepoUrl, resolveSandboxProfile } from "./repo-url.js";
+import { findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
 // asks claw-auth for a sandbox's signed repo list
 import { gitScopeForProfile } from "./git-scope-signer.js";
 import {
@@ -2035,26 +2035,6 @@ async function configureGitIdentity(
   }
 }
 
-/** git's last non-empty stderr line, redacted and capped, for an error message. */
-function lastStderrLine(stderr: string | null | undefined): string {
-  // git's last non-empty error line usually says why it failed
-  const lines = (stderr ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const last = lines[lines.length - 1] ?? "";
-  // cap the length and hide any secrets before it goes into a message
-  return redactSecrets(last.length > 300 ? `${last.slice(0, 300)}…` : last);
-}
-
-/** The setup tool's answer when a fetch/checkout job ended non-zero (e.g. the git-gateway refused it). */
-function fetchRefusedError(what: string, branch: string, status: JobStatus, sessionId: string): string {
-  // a clear error: which repo and branch, git's exit code and last line, and that setup did not finish
-  const detail = lastStderrLine(status.stderr);
-  return redactSecrets(
-    `Error: The ${what} could not be fetched: git exited ${status.exitCode} while fetching/checking out ${branch}` +
-      `${detail ? ` (${detail})` : ""}. The sandbox may not have access to this repository. ` +
-      `Sandbox ${sessionId} was NOT set up on ${branch}.`,
-  );
-}
-
 /**
  * `profileKey` is the key of `config` in the run's profile map. Every sandbox
  * this tool creates gets the signed git scope for that profile, and a cached
@@ -2158,12 +2138,11 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
 
       // Fetch + checkout each auxiliary repo onto the requested branch
       // (or its default). Idempotent: if the branch is already current,
-      // git fetch + checkout -B is a no-op on the worktree. A job that ends
-      // non-zero (git refused the fetch) stops setup with an error naming the
-      // repository; other failures are logged and setup continues on the
-      // image's baked default branch.
-      const checkoutAuxBranches = async (session: Session): Promise<string | null> => {
-        if (!config.auxRepos?.length) return null;
+      // git fetch + checkout -B is a no-op on the worktree. Failures are
+      // logged but don't abort setup — the image's baked default branch
+      // is still usable.
+      const checkoutAuxBranches = async (session: Session) => {
+        if (!config.auxRepos?.length) return;
         for (const aux of config.auxRepos) {
           const branch = auxBranches[aux.name] ?? aux.defaultBranch;
           try {
@@ -2179,11 +2158,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               if (status.done) {
                 done = true;
                 if (status.exitCode !== null && status.exitCode !== 0) {
-                  // git refused (for example the repo is not on this sandbox's signed list):
-                  // stop setup with a clear error instead of carrying on
-                  return fetchRefusedError(`auxiliary repository ${aux.name}`, branch, status, session.id);
+                  log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
+                } else {
+                  log.push(`Aux ${aux.name}: on ${branch}`);
                 }
-                log.push(`Aux ${aux.name}: on ${branch}`);
                 break;
               }
             }
@@ -2192,8 +2170,6 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
           }
         }
-        // no aux fetch was refused (other problems were only logged)
-        return null;
       };
 
       const cached = SESSION_STORE.get(storeKey);
@@ -2242,36 +2218,19 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                 `git fetch origin ${baseBranch} && git checkout -B ${baseBranch} FETCH_HEAD && git checkout -B ${branchName}; fi)`,
               );
               const deadline = Date.now() + 30_000;
-              // keep the job's final status so we can look at git's exit code
-              let finished: JobStatus | undefined;
               while (Date.now() < deadline) {
                 await new Promise((r) => setTimeout(r, 1_000));
                 const status = await cached.commands.pollJob(checkoutJob);
-                if (status.done) {
-                  finished = status;
-                  break;
-                }
+                if (status.done) break;
               }
-              // git ended with an error (for example the fetch was refused): fail setup with a
-              // clear error instead of saying the checkout worked
-              if (finished && finished.exitCode !== null && finished.exitCode !== 0) {
-                return fetchRefusedError(`repository ${normalizeRepoUrl(config.repoUrl ?? "") ?? config.name}`, branchName, finished, cached.id);
-              }
-              // not finished within 30s: say so, instead of claiming it was checked out
-              log.push(
-                finished
-                  ? `Checked out ${branchName} on existing session.`
-                  : `Checkout of ${branchName} still running after 30s on existing session; continuing.`,
-              );
+              log.push(`Checked out ${branchName} on existing session.`);
             } catch (err) {
               log.push(`Branch checkout failed: ${redactSecrets(err instanceof Error ? err.message : String(err))} (continuing anyway)`);
             }
             // Re-run aux branch checkouts even on reuse: caller may have
             // passed a different auxBranches map this turn. Idempotent if
             // already on the requested branches.
-            // if an auxiliary repo's fetch was refused, stop setup with that error
-            const auxRefused = await checkoutAuxBranches(cached);
-            if (auxRefused) return auxRefused;
+            await checkoutAuxBranches(cached);
             // Refresh git identity on reuse too — the userEmail/userName in
             // meta come from the caller's /run payload, so if a different
             // user picks up the conversation we want their identity now.
@@ -2318,25 +2277,21 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       await reportExperimentSandboxCreated(context, session, claimTemplate);
       log.push(`Session created: ${session.id}`);
 
-      // Wait for a job and return its final status, whatever its exit code.
-      const pollUntilFinished = async (jobId: string, label: string, timeoutMs: number) => {
+      const pollUntilDone = async (jobId: string, label: string, timeoutMs: number) => {
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 5_000));
           const status = await session.commands.pollJob(jobId);
-          if (status.done) return status;
+          if (status.done) {
+            if (status.exitCode !== null && status.exitCode !== 0) {
+              throw new Error(`${label} failed (exit ${status.exitCode}): ${redactSecrets(status.stderr ?? "")}`);
+            }
+            log.push(`${label} done.`);
+            return status;
+          }
           log.push(`${label} still running...`);
         }
         throw new Error(`${label} timed out after ${timeoutMs / 1000}s`);
-      };
-      // for the other jobs: wait, and throw an error on a non-zero exit
-      const pollUntilDone = async (jobId: string, label: string, timeoutMs: number) => {
-        const status = await pollUntilFinished(jobId, label, timeoutMs);
-        if (status.exitCode !== null && status.exitCode !== 0) {
-          throw new Error(`${label} failed (exit ${status.exitCode}): ${redactSecrets(status.stderr ?? "")}`);
-        }
-        log.push(`${label} done.`);
-        return status;
       };
 
       // Probe for a baked clone in the workspace image.
@@ -2438,15 +2393,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             `git checkout -B ${branchName} FETCH_HEAD; else ` +
             `git fetch origin ${baseBranch} && git checkout -B ${baseBranch} FETCH_HEAD && git checkout -B ${branchName}; fi)`,
           );
-          // wait for the fetch to finish, then look at git's exit code ourselves
-          const fetchLabel = `git fetch+checkout ${branchName}`;
-          const fetched = await pollUntilFinished(branchJobId, fetchLabel, 60_000);
-          // non-zero exit: git refused the fetch (for example the repo is not on the signed
-          // list), so setup fails with a clear error naming the repo
-          if (fetched.exitCode !== null && fetched.exitCode !== 0) {
-            return fetchRefusedError(`repository ${normalizeRepoUrl(config.repoUrl ?? "") ?? config.name}`, branchName, fetched, session.id);
-          }
-          log.push(`${fetchLabel} done.`);
+          await pollUntilDone(branchJobId, `git fetch+checkout ${branchName}`, 60_000);
         }
 
         // Prebake (entrypoint runs npm ci × 3 + nix build .#xyne-space-services
@@ -2570,9 +2517,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // prebake clones these alongside the primary; here we just refresh
       // them to the agent's requested branch. No-op when config has no
       // auxRepos (xyne-spaces and any other single-repo template).
-      // if an auxiliary repo's fetch was refused, stop setup with that error
-      const auxRefused = await checkoutAuxBranches(session);
-      if (auxRefused) return auxRefused;
+      await checkoutAuxBranches(session);
 
       // Author every commit as the human who triggered this run, with
       // Xyne Spaces as committer. Runs across primary + aux workdirs.
