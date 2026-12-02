@@ -55,7 +55,7 @@ export interface GitScopeSignRequest {
   claimName: string;
   namespace: string;
   template: string;
-  /** Unix seconds; equals the claim's shutdownTime. */
+  /** Unix seconds: the claim's shutdownTime, rounded up to a whole second. This becomes the list's end time. */
   endTime: number;
 }
 
@@ -131,16 +131,17 @@ export function checkGitScopeToken(token: unknown, expected: GitScopeSignRequest
   const payload = decodeJson(parts[1]);
   if (!payload || !hasExactlyKeys(payload, PAYLOAD_KEYS)) return "token payload is malformed";
   if (payload["v"] !== GIT_SCOPE_VERSION) return "token payload has an unsupported version";
-  // the token must be for this exact claim: same claim name, namespace, template,
-  // profile, and an end time equal to the claim's end time
+  // the token must be for this exact claim: same claim name, namespace, template and profile
   if (payload["claim"] !== expected.claimName) return "token is for another claim";
   if (payload["ns"] !== expected.namespace) return "token is for another namespace";
   if (payload["tpl"] !== expected.template) return "token is for another template";
   if (payload["profile"] !== expected.profile) return "token is for another profile";
-  if (payload["exp"] !== expected.endTime) return "token end time is not the claim's end time";
-  // iat (when it was signed, unix seconds) must be a whole number before the end time
+  // the two times only have to be well formed here: whole unix seconds, signed before it ends.
+  // the end time is claw-auth's to set and the gateway's to enforce, so it is not compared with ours
+  const exp = payload["exp"];
+  if (typeof exp !== "number" || !Number.isSafeInteger(exp)) return "token exp is invalid";
   const iat = payload["iat"];
-  if (typeof iat !== "number" || !Number.isSafeInteger(iat) || iat < 0 || iat >= expected.endTime) return "token iat is invalid";
+  if (typeof iat !== "number" || !Number.isSafeInteger(iat) || iat < 0 || iat >= exp) return "token iat is invalid";
   // repos: a list of { repo, access }; each repo written in its standard form,
   // access "rw" (read and write) or "r" (read only), and no repo listed twice
   const repos = payload["repos"];
@@ -250,8 +251,9 @@ export function gitScopeForProfile(
         claimName: claim.claimName,
         namespace: claim.namespace,
         template: claim.template,
-        // claw-auth wants unix seconds, kata-sdk gives a Date
-        endTime: Math.floor(claim.endTime.getTime() / 1000),
+        // claw-auth wants whole unix seconds, kata-sdk gives the claim's exact end time:
+        // round up, so the list never ends before the sandbox does
+        endTime: Math.ceil(claim.endTime.getTime() / 1000),
       },
     });
 }
