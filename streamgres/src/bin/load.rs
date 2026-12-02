@@ -1028,7 +1028,9 @@ fn user_of(headers: &HeaderMap) -> String {
         .to_owned()
 }
 
-/// `POST /query`: `["transform", [{id, name, args}]]` to `["transformed", [{id, name, ast}]]`.
+/// `POST /query`: `["transform", [{id, name, args}]]` to a `QueryResponse` of
+/// `{id, name, ast}` per query, naming the user the token is: the `userID`
+/// the sync server admits the connection by.
 async fn transform(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -1062,7 +1064,7 @@ async fn transform(
             }
         }
     }
-    AxumJson(json!(["transformed", out]))
+    AxumJson(json!({"kind": "QueryResponse", "queries": out, "userID": user}))
 }
 
 /// `POST /push`: run the mutations, record the ids, answer a `MutateResponse`.

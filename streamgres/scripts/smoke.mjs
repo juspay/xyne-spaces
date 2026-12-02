@@ -10,7 +10,8 @@
 // keeps being heard while nobody writes, that a client which comes back after writes is sent
 // what it missed from its cookie, that a tab joining a live client group without a
 // cookie is sent the group's state while the first tab goes on hearing, that a tab
-// behind its group is sent the pokes it missed, that a client whose schema the server
+// behind its group is sent the pokes it missed, that a connection of another user than
+// a client group's is refused the group, that a client whose schema the server
 // cannot serve is refused, that a read of more than half the row limit is reported by
 // query name, and, when SMOKE_COLLECTOR is given, that the collector has received the
 // server's metrics over OTLP. Exits 0 on PASS.
@@ -65,7 +66,8 @@ const put = (hash, name, ...args) => ({ op: 'put', hash, name, args, ttl: 300000
 
 /// The application server, as far as the sync server needs one: the query endpoint,
 /// answering `["transform", [{id, name, args}...]]` with each query's AST, or an error
-/// for a name it does not know. The sync server takes no AST from a client, so every
+/// for a name it does not know, and with the `userID` its caller is (the connection's
+/// token, here), which the sync server admits a connection by. The sync server takes no AST from a client, so every
 /// subscription below passes through here.
 const app = createServer((request, response) => {
   let body = '';
@@ -79,7 +81,7 @@ const app = createServer((request, response) => {
       const make = queries[name];
       return make ? { id, name, ast: make(...(args ?? [])) } : { error: 'app', id, name, message: `no query named ${name}` };
     });
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered }));
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered, userID: (request.headers.authorization ?? '').replace(/^Bearer /, '') || null }));
   });
 });
 await new Promise((resolve, reject) => { app.once('error', reject); app.listen(APP_PORT, '127.0.0.1', resolve); });
@@ -87,12 +89,12 @@ log(`serving the query endpoint at http://127.0.0.1:${APP_PORT}/query`);
 
 /// One connection with its own view of the rows it was sent; `group` and `baseCookie`
 /// make it a tab of an existing client group, or a client coming back.
-function connect(name, { clientSchema, patch = [], group, baseCookie = '', rows }) {
+function connect(name, { clientSchema, patch = [], group, baseCookie = '', rows, user = 'smoke', token = user }) {
   const state = { name, rows: rows ?? new Map(), got: new Set(), pokes: 0, puts: 0, cookie: null, bases: [], errors: [], closed: false, waiters: [] };
   const init = ['initConnection', { desiredQueriesPatch: patch, ...(clientSchema ? { clientSchema } : {}) }];
-  const sec = encodeURIComponent(Buffer.from(JSON.stringify({ initConnectionMessage: init })).toString('base64'));
+  const sec = encodeURIComponent(Buffer.from(JSON.stringify({ initConnectionMessage: init, authToken: token })).toString('base64'));
   state.group = group ?? `g-${name}-${randomUUID().slice(0, 8)}`;
-  const url = `${GATEWAY}/sync/v51/connect?clientID=c-${name}&clientGroupID=${state.group}&userID=smoke&baseCookie=${encodeURIComponent(baseCookie)}&ts=1&lmid=0&wsid=${name}`;
+  const url = `${GATEWAY}/sync/v51/connect?clientID=c-${name}&clientGroupID=${state.group}&userID=${user}&baseCookie=${encodeURIComponent(baseCookie)}&ts=1&lmid=0&wsid=${name}`;
   const ws = new WebSocket(url, [sec]);
   state.ws = ws;
   const wake = () => { state.waiters = state.waiters.filter((w) => !w()); };
@@ -178,6 +180,13 @@ const t2 = connect('T2', { group: r1.group, patch: [put('open', 'open')] });
 await t2.until('the group\'s state', (s) => s.errors.length > 0 || s.got.has('open'));
 if (t2.errors.length) fail('a tab without a cookie was refused by a live group: ' + JSON.stringify(t2.errors[0]));
 if (t2.bases[0] !== null || t2.rows.size !== r2.rows.size) fail(`the late tab should hold the group's ${r2.rows.size} rows from nothing, it holds ${t2.rows.size} from ${t2.bases[0]}`);
+const stranger = connect('X1', { group: r1.group, user: 'intruder', patch: [put('open', 'open')] });
+const imposter = connect('X2', { group: r1.group, token: 'intruder', patch: [put('open', 'open')] });
+for (const x of [stranger, imposter]) {
+  await x.until('the refusal', (s) => s.closed);
+  if (x.errors[0]?.kind !== 'Unauthorized' || x.pokes > 0 || x.rows.size > 0) fail(`${x.name} is not the group's user and was not refused before it was sent anything: ` + JSON.stringify({ errors: x.errors, pokes: x.pokes, rows: x.rows.size }));
+}
+log('another user, and one claiming to be the group\'s user with another\'s token, were refused the group with Unauthorized and sent nothing');
 sql(`INSERT INTO smoke_items (id, status, points) VALUES ('both-1', 'OPEN', 1)`);
 await Promise.all([r2.until('the write, at the first tab', (s) => s.rows.has('both-1')), t2.until('the write, at the late tab', (s) => s.rows.has('both-1'))]);
 log(`a tab joined the live group without a cookie: sent its ${t2.rows.size - 1} rows, and the first tab went on hearing`);
@@ -216,7 +225,7 @@ const metrics = await (await fetch(`${HTTP}/metrics`)).text();
 const silent = Number(new RegExp(`^${metric('feed_heartbeat_age_seconds')} (\\S+)`, 'm').exec(metrics)?.[1] ?? NaN);
 if (!(silent < 2.5)) fail(`the feed was last heard ${silent} s ago with nobody writing; PostgreSQL's keepalives should keep it under the snapshot rotation`);
 log(`with nobody writing for three seconds the feed was last heard ${silent} s ago, and nothing was written to be heard`);
-for (const needle of [metric('connects_total{owed="state"} 1'), metric('connects_total{owed="log"} 1'), metric('connects_total{owed="start_over"} 0'), metric('read_row_limit 600'), metric('reads_near_limit_total{over="50"}'), metric('query_read_rows_max{'), metric('connections_total{event="refused",reason="client_schema"} 1'), metric('end_to_end_seconds_bucket')]) {
+for (const needle of [metric('connects_total{owed="state"} 1'), metric('connects_total{owed="log"} 1'), metric('connects_total{owed="start_over"} 0'), metric('read_row_limit 600'), metric('reads_near_limit_total{over="50"}'), metric('query_read_rows_max{'), metric('connections_total{event="refused",reason="client_schema"} 1'), metric('connections_total{event="refused",reason="user"} 2'), metric('end_to_end_seconds_bucket')]) {
   if (!metrics.includes(needle)) fail(`/metrics lacks ${needle}`);
 }
 log(`the read of ${heavy.rows} rows (${heavy.percent_of_limit}% of the limit of ${limit}) is reported under its query, and /metrics carries it`);
