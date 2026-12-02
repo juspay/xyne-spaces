@@ -228,8 +228,8 @@ export class AiRetriggerController {
                   {
                     jobId: `retrigger:classify:${ticket.id}:${today}`,
                     delay: staggerIdx * STAGGER_MS,
-                    // A bulk re-run over existing tickets — must not hold up live mail.
-                    priority: CLASSIFICATION_PRIORITY.backfill,
+                    // A manager-triggered re-run: ahead of history fetches, behind live mail.
+                    priority: CLASSIFICATION_PRIORITY.manual,
                   },
                 );
                 if (needsClassification) classifyEnqueued++;

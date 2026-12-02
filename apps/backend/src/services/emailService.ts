@@ -87,9 +87,6 @@ import {
 import { type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { tagGenerationPipeline } from '@/tags/pipeline';
 
-// Tag-generation queue priorities, kept apart from classification's: the tag
-// pipeline already used 2 for live mail and 10 for history fetches.
-const TAG_GENERATION_PRIORITY: Record<IngestOrigin, number> = { live: 2, backfill: 10 };
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
 import { runClawAgent } from '@/services/clawAgentService';
@@ -105,6 +102,10 @@ import { updateExternalInteractionTx } from '@/bypassAcl/transactions/emailServi
 import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailService';
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationFromEmailTx } from '@/bypassAcl/transactions/emailService';
+
+// Tag-generation queue priorities, kept apart from classification's: the tag
+// pipeline already used 2 for live mail and 10 for history fetches.
+const TAG_GENERATION_PRIORITY: Record<IngestOrigin, number> = { live: 2, backfill: 10 };
 
 export function stripCitationBlock(text: string): string {
   if (!text) return text;

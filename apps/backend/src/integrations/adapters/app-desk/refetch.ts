@@ -16,7 +16,7 @@
 
 import { ExternalSource, Prisma } from '@prisma/client';
 import { EmailType, ExternalEntityType, isDeskChannelType } from '@xyne/shared';
-import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefetch';
+import { BaseRefetch, RefetchOptions, RefetchResult, RefetchStop } from '../../core/baseRefetch';
 import { resolveAppDeskInstalledAppId, scopeExternalMessageIdToSource } from '../../core/deskSources';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
@@ -27,6 +27,7 @@ import { ExternalMessageRepository } from '@/database/repositories/externalMessa
 import { emailService } from '@/services/emailService';
 import {
   type ExportResumeCursor,
+  type ExportTotals,
   parkWindow,
   readParkedWindow,
   removeParkedWindow,
@@ -66,6 +67,12 @@ import { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 const TAG = '[AppDeskRefetch]';
 // The summary's errors tail is display-only; the true count goes to totalErrors.
 const MAX_SUMMARY_ERRORS = 100;
+// Error messages kept with the saved position, for the final notification.
+const SAVED_ERRORS = 5;
+// Pages in a row that bring nothing new to this slice — no new message id and,
+// in cursor mode, no new cursor: the export is not advancing (see the page loop).
+const MAX_PAGES_WITHOUT_PROGRESS = 10;
+const EMPTY_TOTALS: ExportTotals = { processed: 0, newTickets: 0, skipped: 0, errorCount: 0, errors: [] };
 // How many threads ingest concurrently within one page. Shares the knob the
 // Gmail range refetch uses — same kind of dial (ingest fan-out), so one env
 // var tunes both. Floored at 1 so a misconfigured 0 can't stall the loop.
@@ -75,8 +82,9 @@ const ingestBatchSize = (): number => Math.max(1, config.emailFetch.batchSize);
 // the job would have Bull replay every earlier page straight back into the
 // limit the app just reported.
 const MAX_THROTTLE_RETRIES = 5;
-// Longest single throttle wait honored. A Retry-After past this ends the run as
-// resumable instead of sleeping away one of the pod's few email-fetch slots.
+// Most time one page may spend sleeping on throttles, across all its retries. A
+// wait past this stops the pull (position kept) instead of sleeping away one of
+// the pod's few email-fetch slots and stretching a slice far past its length.
 const MAX_THROTTLE_WAIT_MS = 5 * 60_000;
 const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -86,7 +94,30 @@ const THROTTLE_BACKOFF_BASE_MS = 1_000;
 const externalSourceRepo = new ExternalSourceRepository();
 const externalMessageRepo = new ExternalMessageRepository();
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+// Statuses an app answers a stale or expired cursor/offset with. Auth failures
+// (401/403) and timeouts (408) are not about the position and must not drop it.
+const POSITION_REJECTED_STATUSES = new Set([400, 404, 410, 422]);
+const isPositionRejected = (error: unknown): boolean =>
+  error instanceof AppDeskExportError &&
+  !(error instanceof AppDeskExportThrottledError) &&
+  error.status !== undefined &&
+  POSITION_REJECTED_STATUSES.has(error.status);
+
+/** Resolves after `ms`, or as soon as `signal` aborts. */
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
+/** Thrown out of a throttle wait cut short by shutdown. */
+class SliceAbortedError extends Error {}
 
 /** `Retry-After` is either delta-seconds or an HTTP-date; both are in the wild. */
 function parseRetryAfterMs(header: string | null): number | null {
@@ -264,15 +295,34 @@ export class AppDeskRefetch extends BaseRefetch {
       workspace: { id: source.workspaceId },
     });
 
-    let processed = 0;
-    let newTickets = 0;
-    let skipped = 0;
-    const errors: string[] = [];
-    let totalErrors = 0;
+    // The pull's saved position for exactly this range, if any: left by the
+    // previous slice, or by an earlier run that stopped. Other ranges' entries
+    // are left alone.
+    const offsetMode = fetchConfig.pagination === 'offset';
+    const { startDate: windowStart, endDate: windowEnd } = options;
+    let resume = this.readResumeCursor(source, windowStart, windowEnd, offsetMode ? 'offset' : 'cursor');
+    if (resume) {
+      logger.info(`${TAG} continuing from saved position (${resume.pageCount} pages already ingested)`, {
+        sourceId: source.id,
+        startDate: windowStart,
+        endDate: windowEnd,
+      });
+    }
+
+    // Totals so far: carried from earlier slices, plus this one's.
+    const carried = (): ExportTotals => resume?.totals ?? EMPTY_TOTALS;
+    let processed = carried().processed;
+    let newTickets = carried().newTickets;
+    let skipped = carried().skipped;
+    const errors: string[] = [...carried().errors];
+    let totalErrors = carried().errorCount;
     const recordError = (msg: string) => {
       totalErrors += 1;
       if (errors.length < MAX_SUMMARY_ERRORS) errors.push(msg);
     };
+    // Channel side effects not yet applied, flushed after every page.
+    let unflushedNew = 0;
+    let unflushedProcessed = 0;
 
     // One thread's messages, oldest first. Sequential by design — see
     // groupPageByThread. A failure is recorded and the thread continues, so
@@ -292,7 +342,11 @@ export class AppDeskRefetch extends BaseRefetch {
             recordError(msg);
           } else {
             processed += 1;
-            if (outcome === 'created') newTickets += 1;
+            unflushedProcessed += 1;
+            if (outcome === 'created') {
+              newTickets += 1;
+              unflushedNew += 1;
+            }
           }
         } catch (error) {
           // A concurrent batch can lose the Email (externalMessageId, channelId)
@@ -313,46 +367,44 @@ export class AppDeskRefetch extends BaseRefetch {
         }
       }
     };
+    const flushSideEffects = async (): Promise<void> => {
+      const [pageNew, pageProcessed] = [unflushedNew, unflushedProcessed];
+      unflushedNew = 0;
+      unflushedProcessed = 0;
+      await this.flushChannelSideEffects(channelId, pageNew, pageProcessed);
+    };
 
-    // A previous run stopped mid-window (throttled, failed, killed): resume THIS window
-    // from its parked cursor. Other windows' parked cursors are left alone.
-    const offsetMode = fetchConfig.pagination === 'offset';
-    const resume = this.readResumeCursor(
-      source,
-      options.startDate,
-      options.endDate,
-      offsetMode ? 'offset' : 'cursor',
-    );
-    if (resume) {
-      logger.info(`${TAG} resuming window export from parked cursor (${resume.pageCount} pages already ingested)`, {
-        sourceId: source.id,
-        startDate: options.startDate,
-        endDate: options.endDate,
-      });
-    }
-
-    // One parked value serves both modes: an opaque token in cursor mode, the
-    // decimal offset in offset mode. A malformed parked offset restarts the
-    // window rather than resuming somewhere arbitrary.
+    // One saved value serves both modes: an opaque token in cursor mode, the
+    // decimal offset in offset mode. A malformed saved offset restarts the
+    // range rather than resuming somewhere arbitrary.
     let cursor: string | undefined = offsetMode ? undefined : resume?.cursor;
     let offset = offsetMode ? Number(resume?.cursor ?? 0) : 0;
     if (!Number.isInteger(offset) || offset < 0) offset = 0;
     let pageCount = 0;
-    let capped = false;
+    let stopped: RefetchStop | undefined;
+    let sliceEnded = false;
+    // What this slice has seen, and how many pages in a row added nothing new.
+    // One rule for every way an app can fail to advance: an ignored offset, a
+    // repeated last page, a cursor cycle (A→B→A). A rerun over data that is
+    // already in the desk still advances — its ids are new to this slice. In
+    // cursor mode a new cursor also counts.
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>(cursor ? [cursor] : []);
+    let pagesWithoutProgress = 0;
 
-    const windowStart = options.startDate;
-    const windowEnd = options.endDate;
+    let hasSavedProgress = resume !== null;
     const saveProgress = async (): Promise<void> => {
-      // Still at the first page: nothing to resume from.
+      // Still at the first page: nothing to continue from.
       const parkedCursor = offsetMode ? (offset > 0 ? String(offset) : undefined) : cursor;
       if (!parkedCursor) return;
-      await this.persistResumeCursor(source.id, windowStart, windowEnd, {
+      const saved = await this.persistResumeCursor(source.id, windowStart, windowEnd, {
         cursor: parkedCursor,
         pageCount: (resume?.pageCount ?? 0) + pageCount,
-        messageCount: (resume?.messageCount ?? 0) + processed + skipped,
+        totals: { processed, newTickets, skipped, errorCount: totalErrors, errors: errors.slice(0, SAVED_ERRORS) },
         parkedAt: Date.now(),
         mode: offsetMode ? 'offset' : 'cursor',
       });
+      hasSavedProgress ||= saved;
     };
 
     try {
@@ -367,19 +419,44 @@ export class AppDeskRefetch extends BaseRefetch {
             signingSecret,
             buildVars(cursor, offset),
             installedApp.webhookUrl,
+            options.slice?.signal,
           );
         } catch (error) {
+          // The worker is shutting down mid throttle wait: end the slice so the
+          // next one retries this page elsewhere. With nothing saved yet the
+          // job just fails and Bull's retry starts the range again.
+          if (error instanceof SliceAbortedError && hasSavedProgress) {
+            sliceEnded = true;
+            break;
+          }
           // Throttled beyond what this run will wait out. Stop cleanly rather
           // than throwing: Bull would retry into the same limit seconds later.
           if (error instanceof AppDeskExportThrottledError) {
             logger.warn(`${TAG} ${error.message}`, { sourceId: source.id, channelId, pageCount });
             recordError(error.message);
-            capped = true;
+            stopped = {
+              kind: hasSavedProgress ? 'resumable' : 'restart',
+              reason: error.message.replace(`${TAG} `, ''),
+            };
             break;
+          }
+          // The app rejected the position we saved (an expired cursor, say).
+          // Start the range over once rather than failing every fetch of it;
+          // already-imported messages are skipped.
+          if (resume && pageCount === 0 && isPositionRejected(error)) {
+            logger.warn(`${TAG} app rejected the saved position — restarting the range`, {
+              sourceId: source.id,
+              status: (error as AppDeskExportError).status,
+            });
+            await this.clearResumeCursor(source.id, windowStart, windowEnd);
+            resume = null;
+            hasSavedProgress = false;
+            cursor = undefined;
+            offset = 0;
+            continue;
           }
           throw error;
         }
-        pageCount += 1;
 
         // Ingest dominates a page's cost — one network round trip against up
         // to PAGE_SIZE persist paths, each several queries — so fan out across
@@ -430,62 +507,75 @@ export class AppDeskRefetch extends BaseRefetch {
             threadGroups.slice(i, i + batchSize).map(group => ingestThread(group)),
           );
         }
+        await flushSideEffects();
+        pageCount += 1;
 
-        if (offsetMode) {
-          // No continuation token exists in this mode: an empty page is the
-          // only end-of-data signal, so it must be checked before advancing.
-          if (page.messages.length === 0 && page.invalidRows.length === 0) break;
-          offset += fetchConfig.pageSize;
-        } else {
-          if (!page.nextCursor) break;
-          if (page.nextCursor === cursor) {
-            const msg =
-              `app returned the same cursor twice ("${page.nextCursor}") — stopping to avoid an endless loop. ` +
-              'Check that the request actually sends {{fetch.cursor}}.';
-            logger.warn(`${TAG} ${msg}`, { sourceId: source.id, channelId });
-            recordError(msg);
-            capped = true;
-            break;
-          }
-          cursor = page.nextCursor;
+        // End of data: an empty page in offset mode (there is no token), no
+        // next cursor in cursor mode.
+        if (offsetMode ? page.messages.length === 0 && page.invalidRows.length === 0 : !page.nextCursor) break;
+
+        const before = seenIds.size + seenCursors.size;
+        for (const m of page.messages) seenIds.add(m.externalId);
+        if (!offsetMode && page.nextCursor) seenCursors.add(page.nextCursor);
+        pagesWithoutProgress = seenIds.size + seenCursors.size > before ? 0 : pagesWithoutProgress + 1;
+        if (pagesWithoutProgress >= MAX_PAGES_WITHOUT_PROGRESS) {
+          stopped = {
+            kind: 'config-error',
+            reason:
+              `the app returned ${MAX_PAGES_WITHOUT_PROGRESS} pages in a row that repeated earlier ones, so the export is not advancing. ` +
+              (offsetMode
+                ? 'Check that the request sends {{fetch.offset}} and that the app returns an empty page past the end.'
+                : 'Check that the request sends {{fetch.cursor}} and that the app honors it.'),
+          };
+          break;
         }
-        // Saved after every page, pointing at the first unfetched one: a run
+
+        if (offsetMode) offset += fetchConfig.pageSize;
+        else cursor = page.nextCursor;
+        // Saved after every page, pointing at the first unfetched one: a killed
+        // worker gets no chance to save on its way out.
         await saveProgress();
+
+        if (options.slice && (Date.now() >= options.slice.endsAt || options.slice.signal?.aborted)) {
+          sliceEnded = hasSavedProgress;
+          if (sliceEnded) break;
+        }
       }
-    } catch (error) {
-      // One more try for a page whose save failed; normally already stored.
-      await saveProgress();
-      throw error;
     } finally {
-      await this.flushChannelSideEffects(channelId, newTickets, processed);
+      await flushSideEffects();
     }
 
-    // Budget exhausted mid-window → save this window's cursor so its next
-    // fetch resumes instead of restarting at page one. A finished window
-    // retires only its own entry.
-    if (capped) {
-      await saveProgress();
-    } else {
-      await this.clearResumeCursor(source.id, options.startDate, options.endDate);
+    // A finished range removes its entry, and so does one that is not
+    // advancing: its position is inside the loop, so continuing would only
+    // stop there again. A slice boundary or a throttle keeps it.
+    if (stopped?.kind === 'config-error') {
+      logger.warn(`${TAG} export is not advancing: ${stopped.reason}`, { sourceId: source.id, channelId, pageCount });
+      recordError(stopped.reason);
+    }
+    if (!sliceEnded && (!stopped || stopped.kind === 'config-error')) {
+      await this.clearResumeCursor(source.id, windowStart, windowEnd);
     }
 
     logger.info(
-      `${TAG} ${source.name}: processed=${processed} newTickets=${newTickets} skipped=${skipped} errors=${totalErrors} pages=${pageCount}${capped ? ' partial=true' : ''}`,
-      { channelId, startDate: options.startDate, endDate: options.endDate },
+      `${TAG} ${source.name}: processed=${processed} newTickets=${newTickets} skipped=${skipped} errors=${totalErrors} pages=${pageCount}${sliceEnded ? ' slice-ended' : ''}${stopped ? ` stopped=${stopped.kind}` : ''}`,
+      { channelId, startDate: windowStart, endDate: windowEnd },
     );
     return {
       processed,
       newTickets,
       skipped,
       errors,
-      ...(capped && { partial: true }),
+      pages: pageCount,
+      ...(sliceEnded && { sliceEnded: true }),
+      ...(stopped && { stopped }),
       ...(totalErrors > errors.length && { totalErrors }),
     };
   }
 
   /**
-   * Replay, once, the channel-scoped work the per-message persist calls were
-   * told to skip.
+   * Replay, once per page, the channel-scoped work the per-message persist
+   * calls were told to skip. Per page rather than per run, so a pull killed
+   * hours in has already bumped unread for what it imported.
    *
    * Only new tickets count toward the unread bump: an appended message bumps
    * just the users who were already caught up, and that narrow write still
@@ -504,19 +594,19 @@ export class AppDeskRefetch extends BaseRefetch {
       try {
         await repositories.channels.incrementUnreadForAllMembers(channelId, newTickets);
       } catch (error) {
-        logger.warn(`${TAG} end-of-run unread bump failed`, { channelId, newTickets, error });
+        logger.warn(`${TAG} unread bump failed`, { channelId, newTickets, error });
       }
     }
     if (processed > 0) {
       try {
         await repositories.channels.updateLastActivity(channelId);
       } catch (error) {
-        logger.warn(`${TAG} end-of-run updateLastActivity failed`, { channelId, error });
+        logger.warn(`${TAG} updateLastActivity failed`, { channelId, error });
       }
       try {
         websocketService.broadcastLabelUnreadCountsUpdate(channelId);
       } catch (error) {
-        logger.warn(`${TAG} end-of-run label unread broadcast failed`, { channelId, error });
+        logger.warn(`${TAG} label unread broadcast failed`, { channelId, error });
       }
     }
   }
@@ -527,7 +617,7 @@ export class AppDeskRefetch extends BaseRefetch {
    * 429/503 back off in place, honoring `Retry-After`. Every other non-2xx and
    * any transport error throws — 5xx and transport are retryable by the
    * caller's job retry, other 4xx are permanent. Past MAX_THROTTLE_RETRIES, or
-   * when asked to wait longer than MAX_THROTTLE_WAIT_MS, it raises
+   * when the page's total wait would pass MAX_THROTTLE_WAIT_MS, it raises
    * AppDeskExportThrottledError so the export stops cleanly.
    */
   private async fetchPage(
@@ -535,7 +625,9 @@ export class AppDeskRefetch extends BaseRefetch {
     signingSecret: string,
     vars: AppFetchVariables,
     ownWebhookUrl: string | null,
+    signal?: AbortSignal,
   ): Promise<AppDeskExportPage> {
+    let sleptMs = 0;
     for (let attempt = 0; ; attempt += 1) {
       // Rebuilt every attempt rather than hoisted: X-Xyne-Timestamp ages while
       // we back off, and the contract has apps reject signatures outside a
@@ -555,17 +647,19 @@ export class AppDeskRefetch extends BaseRefetch {
         const waitMs =
           parseRetryAfterMs(response.headers.get('Retry-After')) ??
           THROTTLE_BACKOFF_BASE_MS * 2 ** attempt;
-        if (attempt >= MAX_THROTTLE_RETRIES || waitMs > MAX_THROTTLE_WAIT_MS) {
+        if (attempt >= MAX_THROTTLE_RETRIES || sleptMs + waitMs > MAX_THROTTLE_WAIT_MS) {
           throw new AppDeskExportThrottledError(
             `${TAG} export throttled (${response.status}) after ${attempt + 1} attempt(s); ` +
-              `asked to wait ${waitMs}ms (max ${MAX_THROTTLE_WAIT_MS}ms)`,
+              `asked to wait ${waitMs}ms after ${sleptMs}ms already (max ${MAX_THROTTLE_WAIT_MS}ms per page)`,
             waitMs,
           );
         }
         logger.warn(
           `${TAG} export throttled (${response.status}); sleeping ${waitMs}ms (attempt ${attempt + 1}/${MAX_THROTTLE_RETRIES})`,
         );
-        await sleep(waitMs);
+        await sleep(waitMs, signal);
+        if (signal?.aborted) throw new SliceAbortedError(`${TAG} throttle wait cut short by shutdown`);
+        sleptMs += waitMs;
         continue;
       }
 
@@ -622,7 +716,8 @@ export class AppDeskRefetch extends BaseRefetch {
   }
 
   // Both writes are best-effort: losing the cursor only means the next run
-  // restarts the window, and per-message dedup absorbs the overlap. Each one is
+  // restarts the window, and per-message dedup absorbs the overlap. The save
+  // resolves to whether it was stored. Each one is
   // a read-modify-write under a row lock (see resumeCursor.ts), so two windows
   // of one source parking or clearing at the same moment — e.g. on two worker
   // pods — merge into the map instead of overwriting each other.
