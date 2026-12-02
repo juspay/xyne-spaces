@@ -47,12 +47,12 @@ const GCS_IMPORT_PATTERNS = [
   },
 ];
 
-// reveal() reads an UnreadableString. Only the files allowed below may import it (see overrides):
+// reveal() and revealAsPlaintext() read an Unreadable. Only the files allowed below may import them (see overrides):
 // everywhere else an unreadable value is carried, written through tx.mutate, or decided on facts.
 const REVEAL_MESSAGE =
   'reveal() reads an unreadable value. Decide on derived facts (tx.read / the mutator facts) and write it through tx.mutate instead.';
-const REVEAL_IMPORT_PATHS = [{ name: '@xyne/shared', importNames: ['reveal'], message: REVEAL_MESSAGE }];
-const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable-string', '**/enc-contracts/unreadable-string.js'], message: REVEAL_MESSAGE }];
+const REVEAL_IMPORT_PATHS = [{ name: '@xyne/shared', importNames: ['reveal', 'revealAsPlaintext'], message: REVEAL_MESSAGE }];
+const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable', '**/enc-contracts/unreadable.js'], message: REVEAL_MESSAGE }];
 
 module.exports = {
   parser: '@typescript-eslint/parser',
@@ -116,10 +116,10 @@ module.exports = {
       },
     },
     {
-      // The files allowed to reveal an UnreadableString: the Zero transaction wrapper, which
+      // The files allowed to reveal an Unreadable: the Zero transaction wrapper, which
       // unwraps right before the database write; compose, which sends stored values to the
       // encryption service as they are held; and the response boundary, which opens only the
-      // answer fields the contract marks unreadableString(), right before the answer is sent; and
+      // answer fields the contract marks unreadable, right before the answer is sent; and
       // the socket exit (openForSocket), for an ephemeral bot message right before it is published.
       // scripts/validate-unreadable-boundaries.sh holds the same list.
       files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts'],

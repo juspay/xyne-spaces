@@ -105,7 +105,7 @@
     "build": "tsc",
     "lint": "eslint 'src/**/*.{ts,tsx}'",
     "watch": "tsc --watch",
-    "test": "tsc && node --test \"test/*.test.mjs\"",
+    "test": "tsc && tsc -p test/types && node --test \"test/*.test.mjs\"",
     "prepare": "pnpm run build"
   },
   "dependencies": {

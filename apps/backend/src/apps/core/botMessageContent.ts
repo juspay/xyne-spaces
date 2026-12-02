@@ -12,7 +12,7 @@ import {
   type ComposeTemplate,
   type CustomEmojiRef,
   type FieldFacts,
-  type UnreadableString,
+  type Unreadable,
 } from '@xyne/shared';
 import { config } from '@/config/env';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
@@ -24,7 +24,7 @@ import { resolveSlackHandleReplacements } from '../platform-adapters/slack/reque
 
 /**
  * A Xyne Apps bot's message content, built by compose from the `text` / `markdownText` the
- * backend holds encrypted (UnreadableString): by the encryption service while client encryption
+ * backend holds encrypted (Unreadable): by the encryption service while client encryption
  * is on, here otherwise. The backend never reads the text: every lookup here is from plain ids
  * and names, from the facts the encryption service extracted (`slackMention*`, `emojiShortcodes`)
  * and from the plaintext `blocks` / `attachments`. Returns the content sealed, to be opened only
@@ -39,7 +39,7 @@ async function lookUpEmojis(names: readonly string[]): Promise<CustomEmojiRef[]>
   return emojis.map((emoji) => ({ name: emoji.name, id: emoji.id }));
 }
 
-async function composed<T extends ComposeTemplate>(template: T, inputs: ComposeInputs<T>, workspaceId: string): Promise<UnreadableString> {
+async function composed<T extends ComposeTemplate>(template: T, inputs: ComposeInputs<T>, workspaceId: string): Promise<Unreadable> {
   const result = await composeSafe({ template, inputs }, { workspaceId });
   if (result.unchanged) throw new Error(`compose ${template.name}: no current value, yet unchanged`);
   return result.value;
@@ -52,7 +52,7 @@ async function composed<T extends ComposeTemplate>(template: T, inputs: ComposeI
  */
 export async function buildBotMessage(input: {
   style: 'apps' | 'slack';
-  text: UnreadableString | undefined;
+  text: Unreadable | undefined;
   attachments?: unknown[];
   blocks?: unknown[];
   mrkdwn?: boolean;
@@ -62,7 +62,7 @@ export async function buildBotMessage(input: {
   resolveHandles?: boolean;
   /** Slack postEphemeral: the card's capability, minted by deliverEphemeralMessage. */
   ephemeral?: { appId: string; token: string } | null;
-}): Promise<UnreadableString> {
+}): Promise<Unreadable> {
   const facts = input.textFacts ?? {};
   // blocks and attachments are plaintext (the proxy encrypts top-level strings only): read here.
   const json = [input.blocks, input.attachments].filter((v): v is unknown[] => !!v?.length).map((v) => JSON.stringify(v));
@@ -127,7 +127,7 @@ export async function buildBotMessage(input: {
 }
 
 /** The content as it is saved: opened at the write boundary (unwrapForWrite, messages.content). */
-export function forStorage(content: UnreadableString): string {
+export function forStorage(content: Unreadable): string {
   return (unwrapForWrite('messages', { content }) as { content: string }).content;
 }
 
@@ -143,7 +143,7 @@ export async function storedContentFacts(content: string, workspaceId: string): 
 }
 
 /** Markdown content (`markdownText`, or `text` with contentFormat markdown): sanitized, emojis inlined. */
-export async function buildBotMarkdown(markdown: UnreadableString, facts: FieldFacts | undefined, workspaceId: string): Promise<UnreadableString> {
+export async function buildBotMarkdown(markdown: Unreadable, facts: FieldFacts | undefined, workspaceId: string): Promise<Unreadable> {
   const emojis = await lookUpEmojis(facts?.emojiShortcodes ?? []);
   return composed(markdownContentTemplate, { markdown, emojis }, workspaceId);
 }

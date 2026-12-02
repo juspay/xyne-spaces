@@ -121,7 +121,7 @@ test('decryptPokeMessage restores JSON fields in synced rows', async () => {
   const message = ['pokePart', { pokeID: 'p1', rowsPatch: [
     { op: 'put', tableName: 'conversations', value: { conversationId: 'c1', metadata: await encryptFieldValue({ type: 'json', value: metadata }, ring) } },
   ] }];
-  const out = await decryptPokeMessage(message, ring, ['conversations']);
+  const out = await decryptPokeMessage(message, ring, { conversations: { fields: ['metadata'], enforceClientEncryption: true } });
   assert.deepEqual(out[1].rowsPatch[0].value, { conversationId: 'c1', metadata });
 });
 

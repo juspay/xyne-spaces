@@ -163,7 +163,7 @@ export const getFactsErrors = lazyCounter(
 );
 export const getUnreadableWrapped = lazyCounter(
   'zero_unreadable_wrapped',
-  'Values turned into UnreadableString, by mutator, side (args / db_read), table and column',
+  'Values turned into Unreadable, by mutator, side (args / db_read), table and column',
 );
 export const getStorageWrites = lazyCounter(
   'zero_storage_writes',

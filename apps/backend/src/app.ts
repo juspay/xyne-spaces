@@ -183,7 +183,7 @@ import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired'
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
 import sdkSsoRoutes from '@/routes/sdk-sso';
 import { authenticateSdk } from '@/middleware/sdkAuth';
-import { EXTRACTORS, isComposeTemplateName, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
+import { EXTRACTORS, ExtractorKindError, decodePlaintext, isComposeTemplateName, runComposeTemplate, runExtractorsOn, type ExtractorName, type FieldFacts } from '@xyne/shared';
 import type { ZodError } from 'zod';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
@@ -444,6 +444,16 @@ export class App {
         extractors.every((name): name is ExtractorName => typeof name === 'string' && knownExtractors.has(name))
       );
     };
+    // `text` is the decrypted plaintext, of the kind it was encoded as (decodePlaintext); every
+    // extractor asked for must read that kind. The message names the kind, never the text.
+    const factsOf = ({ text, extractors }: { text: string; extractors: ExtractorName[] }): FieldFacts | { error: string } => {
+      try {
+        return runExtractorsOn(decodePlaintext(text), extractors);
+      } catch (error) {
+        if (error instanceof ExtractorKindError) return { error: error.message };
+        return { error: 'text is not a decodable plaintext' };
+      }
+    };
     // Single value: what the encryption service called before extract-batch; kept until every
     // encryption deployment calls extract-batch, then delete.
     this.app.post('/api/internal/content/extract', validateS2SKey, (req: Request, res: Response) => {
@@ -451,7 +461,12 @@ export class App {
         res.status(400).json({ error: 'Bad request', message: 'text must be a string and extractors known extractor names' });
         return;
       }
-      res.json(runExtractors(req.body.text, req.body.extractors));
+      const facts = factsOf(req.body);
+      if ('error' in facts) {
+        res.status(400).json({ error: 'Bad request', message: facts.error });
+        return;
+      }
+      res.json(facts);
     });
     // `{ items: [{ text, extractors }] }` → `{ results: [<facts per item, in order>] }`: all of
     // a request's values in one call. A bad item fails the whole call, naming its `index`.
@@ -470,8 +485,16 @@ export class App {
         });
         return;
       }
-      const valid = items as { text: string; extractors: ExtractorName[] }[];
-      res.json({ results: valid.map(({ text, extractors }) => runExtractors(text, extractors)) });
+      const results: FieldFacts[] = [];
+      for (const [itemIndex, item] of (items as { text: string; extractors: ExtractorName[] }[]).entries()) {
+        const facts = factsOf(item);
+        if ('error' in facts) {
+          res.status(400).json({ error: 'Bad request', message: `items[${itemIndex}]: ${facts.error}`, index: itemIndex });
+          return;
+        }
+        results.push(facts);
+      }
+      res.json({ results });
     });
     // TEMPORARY (XYNE-67075), like extract-batch: the transformer the encryption service calls
     // with decrypted inputs to build a value the backend stores but cannot build itself (a
