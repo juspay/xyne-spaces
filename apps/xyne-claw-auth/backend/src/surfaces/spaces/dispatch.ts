@@ -25,7 +25,7 @@
  *
  */
 
-import { startRunInProcess } from "../../lib/start-run.js";
+import { startRunInProcess, prepareRun, type PreparedRun } from "../../lib/start-run.js";
 import { createLogger } from "../../logger.js";
 import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
 import type { SpacesActor } from "./identity.js";
@@ -442,11 +442,15 @@ export type SpacesDispatchResult =
   | { ok: true; sessionId: string; queued?: boolean; queuePosition?: number }
   | { ok: false; status: number; error: string };
 
-export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<SpacesDispatchResult> {
+/**
+ * The four body checks, in order, shared by both entry points below so the JSON
+ * and streaming paths can never drift. Returns a refusal, or undefined to pass.
+ */
+function refuseBody(input: SpacesDispatchInput): { status: number; error: string } | undefined {
   const rejected = rejectIdentityFields(input.body);
   if (!rejected.ok) {
     log.warn(`[spaces-dispatch] refused dispatch body carrying identity fields: ${rejected.offending.join(", ")}`);
-    return { ok: false, status: rejected.status, error: rejected.error };
+    return { status: rejected.status, error: rejected.error };
   }
 
   const caps = capabilitiesFor(input.actor);
@@ -456,7 +460,6 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
   if (overreach.length > 0) {
     log.warn(`[spaces-dispatch] ${input.actor.kind} actor sent privileged fields it is not granted: ${overreach.join(", ")}`);
     return {
-      ok: false,
       status: 400,
       error: `these fields are not accepted for a ${input.actor.kind} run: ${overreach.join(", ")}`,
     };
@@ -473,7 +476,6 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
   if (eventType !== undefined && (typeof eventType !== "string" || !caps.eventTypes.includes(eventType))) {
     log.warn(`[spaces-dispatch] ${input.actor.kind} actor sent eventType it is not granted: ${String(eventType)}`);
     return {
-      ok: false,
       status: 400,
       error: `eventType "${String(eventType)}" is not accepted for a ${input.actor.kind} run`,
     };
@@ -487,25 +489,34 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
   if (triggerSource !== undefined && (typeof triggerSource !== "string" || !caps.triggerSources.includes(triggerSource))) {
     log.warn(`[spaces-dispatch] ${input.actor.kind} actor sent triggerSource it is not granted: ${String(triggerSource)}`);
     return {
-      ok: false,
       status: 400,
       error: `triggerSource "${String(triggerSource)}" is not accepted for a ${input.actor.kind} run`,
     };
   }
 
-  const started = await startRunInProcess(
-    {
-      body: stripIdentityFields(input.body),
-      isInternalRun: caps.runShaping,
-      isInternalS2SCaller: caps.bodyTrust,
-      skipOwnershipBackstop: caps.skipOwnershipBackstop,
-      wantsSse: false,
-      authenticatedUserId: input.actor.userId,
-      headerOrgId: input.actor.orgId,
-      ...(input.resolveSpacesAuth ? { resolveSpacesAuth: input.resolveSpacesAuth } : {}),
-    },
-    {},
-  );
+  return undefined;
+}
+
+/** Build the StartRunInput both entry points hand to the run layer. */
+function runInput(input: SpacesDispatchInput, caps: ActorCapabilities, wantsSse: boolean) {
+  return {
+    body: stripIdentityFields(input.body),
+    isInternalRun: caps.runShaping,
+    isInternalS2SCaller: caps.bodyTrust,
+    skipOwnershipBackstop: caps.skipOwnershipBackstop,
+    wantsSse,
+    authenticatedUserId: input.actor.userId,
+    headerOrgId: input.actor.orgId,
+    ...(input.resolveSpacesAuth ? { resolveSpacesAuth: input.resolveSpacesAuth } : {}),
+  };
+}
+
+export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<SpacesDispatchResult> {
+  const refusal = refuseBody(input);
+  if (refusal) return { ok: false, ...refusal };
+  const caps = capabilitiesFor(input.actor);
+
+  const started = await startRunInProcess(runInput(input, caps, false), {});
   if (!started.ok) {
     return { ok: false, status: started.status, error: started.error };
   }
@@ -515,4 +526,36 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
     ...(started.queued ? { queued: true } : {}),
     ...(typeof started.queuePosition === "number" ? { queuePosition: started.queuePosition } : {}),
   };
+}
+
+export type SpacesPrepareResult =
+  | { ok: true; prepared: PreparedRun }
+  | { ok: false; status: number; error: string };
+
+/**
+ * The streaming sibling of dispatchSpacesRun, for the callers that consume
+ * claw's SSE instead of a JSON reply.
+ *
+ * It runs the SAME four body checks and the SAME capability derivation — they
+ * are shared functions, not copies, so the two paths cannot drift. The only
+ * difference is where it stops: this returns the PREPARED run so the caller can
+ * open the stream itself, exactly as routes/run.ts's own SSE branch does
+ * ("identity, agent resolution, forwardBody assembly is prepareRun's").
+ *
+ * The caller owns what follows, and that is deliberate: opening the stream,
+ * tearing it down on disconnect, and persisting its own run row. Note
+ * persistRunStart is a NO-OP for a body carrying __persistedByCaller — it gates
+ * both the user ChatMessage and the AgentRun insert on it — which is why the two
+ * callers wired to this have nothing to replicate.
+ */
+export async function prepareSpacesRun(input: SpacesDispatchInput): Promise<SpacesPrepareResult> {
+  const refusal = refuseBody(input);
+  if (refusal) return { ok: false, ...refusal };
+  const caps = capabilitiesFor(input.actor);
+
+  const preparation = await prepareRun(runInput(input, caps, true), {});
+  if (!preparation.ok) {
+    return { ok: false, status: preparation.status, error: preparation.error };
+  }
+  return { ok: true, prepared: preparation.prepared };
 }

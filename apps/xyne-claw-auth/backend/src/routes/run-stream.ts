@@ -44,11 +44,12 @@ import {
   isInternalFollowUpInvocation,
   parseLateFollowUpCallback,
 } from "../lib/follow-up-suggestions.js";
-import { consumeClawStream } from "../lib/consume-claw-stream.js";
 import { mintChatSessionId, beginChatRun, failChatRun, SESSION_LOCKED_MESSAGE, isSessionLockedError, widgetErrorContent, normalizeRunStatus } from "../lib/chat-run-record.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import { resolveSpacesAuthFromRequest } from "../surfaces/spaces/identity.js";
-import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { dispatchSpacesRun, prepareSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { streamClawRunDirect } from "../lib/claw-fetch.js";
+import type { SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
 import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
@@ -1900,7 +1901,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
         orgId,
         task: effectiveTask,
         runRequestBody,
-        cookie: req.headers["cookie"] as string | undefined,
+        resolveSpacesAuth: (uid: string) => resolveSpacesAuthFromRequest(req, uid),
         internalCallbackUrl,
         res,
         upstreamSignal: upstreamAbort.signal,
@@ -2820,7 +2821,9 @@ interface RunViaSseOpts {
   orgId: string;
   task: string;
   runRequestBody: Record<string, unknown>;
-  cookie: string | undefined;
+  /** Replaces the Cookie header the loopback used to resolve Spaces auth from.
+   *  Going direct to claw, prepareSpacesRun needs it handed in explicitly. */
+  resolveSpacesAuth: (userId: string) => Promise<SpacesAuthContext | undefined>;
   internalCallbackUrl: string;
   res: Response;
   upstreamSignal?: AbortSignal;
@@ -2830,7 +2833,7 @@ interface RunViaSseOpts {
 }
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, task, runRequestBody, cookie, internalCallbackUrl, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, task, runRequestBody, resolveSpacesAuth, internalCallbackUrl, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -2850,12 +2853,24 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     ? (runRequestBody["sessionId"] as string)
     : undefined;
 
-  const consumeResult = await consumeClawStream({
-    url: `${CONFIG.internalUrl}/claw/api/v1/internal/run`,
-    body: runRequestBody,
-    extraHeaders: {
-      ...(cookie ? { Cookie: cookie } : {}),
-    },
+  // Prepared through the shared boundary — the same actor checks the non-SSE
+  // branch already applies to this very body as the "user" actor — then streamed
+  // straight from claw instead of looping back through our own /internal/run. A
+  // refusal is rethrown in the shape consumeClawStream used for a non-2xx
+  // upstream, so the existing catch path is unchanged.
+  const preparation = await prepareSpacesRun({
+    actor: { kind: "user", userId, orgId },
+    agent: { slug, config: null },
+    conversationId: convId,
+    body: stripIdentityFields(runRequestBody),
+    resolveSpacesAuth,
+  });
+  if (!preparation.ok) {
+    throw new Error(`Claw SSE upstream returned ${preparation.status}: ${preparation.error}`);
+  }
+  const consumeResult = await streamClawRunDirect({
+    body: preparation.prepared.forwardBody,
+    label: `run-stream ${streamId}`,
     ...(upstreamSignal ? { signal: upstreamSignal } : {}),
     artifactContext: {
       conversationId: convId,
