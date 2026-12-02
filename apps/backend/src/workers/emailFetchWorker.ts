@@ -13,6 +13,8 @@ import {
   type EmailFetchQueueJobData,
   type CursorCatchupJobData,
 } from '@/queues/emailFetchQueue';
+import type { RefetchResult } from '@/integrations/core/baseRefetch';
+import { readParkedWindow } from '@/integrations/adapters/app-desk/resumeCursor';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
 import { getHttpStatus } from '@/services/googleService';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
@@ -32,6 +34,14 @@ const MAILBOX_LOCK_WAIT_MS = 60_000;
 // A manual fetch must run, so it waits longer.
 const FETCH_LOCK_WAIT_MS = 5 * 60_000;
 
+// A history pull runs as a series of jobs of about this length, each continuing
+// from the position the last one saved. Short jobs give the worker slot back to
+// other fetches between slices, and a deploy interrupts one slice, not the pull.
+const FETCH_SLICE_MS = 5 * 60_000;
+// Safety limit on one pull. A healthy pull never gets near it; one that does is
+// stopped with its position kept, so fetching the range again continues.
+const MAX_PAGES_PER_FETCH = 20_000;
+
 const DL_MEMBER_SYNC_SOURCE = /^(google|microsoft)-dl-sync--/;
 
 function isDlMemberSyncSource(sourceName: string): boolean {
@@ -40,6 +50,8 @@ function isDlMemberSyncSource(sourceName: string): boolean {
 
 class EmailFetchWorker {
   private isInitialized = false;
+  // Running slices; aborted on shutdown so each ends at its next page.
+  private readonly activeSlices = new Set<AbortController>();
 
   async start(): Promise<void> {
     if (this.isInitialized) return;
@@ -64,7 +76,12 @@ class EmailFetchWorker {
       return this.processJob(job as Bull.Job<EmailFetchJobData>);
     });
 
-    queue.on('failed', (job, err) => {
+    queue.on('failed', (job: Bull.Job<EmailFetchQueueJobData> | null, err) => {
+      // Bull passes null for a job that stalled out and was removed with it.
+      if (!job) {
+        logger.error('[EMAIL-FETCH-WORKER] A removed job failed:', err);
+        return;
+      }
       const source = 'sourceId' in job.data ? job.data.sourceId : job.data.sourceIds.join(',');
       logger.error(
         `[EMAIL-FETCH-WORKER] Job ${job.id} (${job.name}) failed — source ${source}:`,
@@ -74,7 +91,9 @@ class EmailFetchWorker {
       if ('sourceIds' in job.data) {
         void this.notifySocialMediaFailure(job.data, err);
       } else if (job.name === 'refetch' || job.name === 'ozonetel-refetch') {
-        void this.notifyFailure(job.data as EmailFetchJobData, err);
+        if (job.attemptsMade >= (job.opts.attempts ?? 1)) {
+          void this.notifyFailure(job.data as EmailFetchJobData, err);
+        }
       }
     });
 
@@ -215,6 +234,7 @@ class EmailFetchWorker {
       return;
     }
 
+    const sliceControl = new AbortController();
     const options =
       startDate && endDate
         ? {
@@ -222,9 +242,11 @@ class EmailFetchWorker {
             endDate,
             ...(targetChannelId && { targetChannelId }),
             ...(dlEmail && { dlEmail }),
+            slice: { endsAt: Date.now() + FETCH_SLICE_MS, signal: sliceControl.signal },
           }
         : undefined;
-    let result: Awaited<ReturnType<NonNullable<typeof adapter.refetch>>>;
+    let result: RefetchResult;
+    this.activeSlices.add(sliceControl);
     try {
       // Background job → open a tenant scope from the source's workspaceId so ingested
       // emails/drafts/assignments get workspaceId stamped instead of leaking NULL.
@@ -242,10 +264,28 @@ class EmailFetchWorker {
         await this.cleanupDlMemberSyncSource(source.id, source.workspaceId);
       }
       throw error;
+    } finally {
+      this.activeSlices.delete(sliceControl);
+    }
+
+    if (result.sliceEnded) {
+      const pages = (job.data.slice?.pages ?? 0) + (result.pages ?? 0);
+      if (pages < MAX_PAGES_PER_FETCH) {
+        await this.enqueueNextSlice(job, pages);
+        return;
+      }
+      logger.warn(`[EMAIL-FETCH-WORKER] Pull hit the ${MAX_PAGES_PER_FETCH}-page safety limit`, { sourceId, pages });
+      result = {
+        ...result,
+        stopped: {
+          kind: 'resumable',
+          reason: `it reached ${MAX_PAGES_PER_FETCH.toLocaleString('en-US')} pages, the safety limit for one fetch`,
+        },
+      };
     }
 
     logger.info(
-      `[EMAIL-FETCH-WORKER] Job ${job.id} done — processed=${result.processed} new=${result.newTickets} skipped=${result.skipped} errors=${result.errors?.length ?? 0}`,
+      `[EMAIL-FETCH-WORKER] Job ${job.id} done — processed=${result.processed} new=${result.newTickets} skipped=${result.skipped} errors=${result.totalErrors ?? result.errors?.length ?? 0}`,
     );
 
     await this.notifySuccess(job.data, result, isCallProviderSourceType(source.sourceType) ? 'call' : 'email');
@@ -253,6 +293,21 @@ class EmailFetchWorker {
     if (isDlMemberSync) {
       await this.cleanupDlMemberSyncSource(source.id, source.workspaceId);
     }
+  }
+
+  /** Queue the next slice of a pull; it continues from the position just saved. */
+  private async enqueueNextSlice(job: Bull.Job<EmailFetchJobData>, pages: number): Promise<void> {
+    const rootJobId = job.data.slice?.rootJobId ?? String(job.id);
+    const number = (job.data.slice?.number ?? 1) + 1;
+    await emailFetchQueue.getQueue().add(
+      job.name,
+      { ...job.data, slice: { number, rootJobId, pages } },
+      { jobId: `${rootJobId}-slice-${number}`, removeOnComplete: true, removeOnFail: true },
+    );
+    logger.info(`[EMAIL-FETCH-WORKER] Job ${job.id} queued slice ${number} of its pull`, {
+      sourceId: job.data.sourceId,
+      pages,
+    });
   }
 
   private async processSocialMediaJob(
@@ -311,7 +366,7 @@ class EmailFetchWorker {
 
   private async notifySuccess(
     data: EmailFetchJobData,
-    result: { processed: number; newTickets: number; skipped: number; errors?: string[]; partial?: boolean },
+    result: Pick<RefetchResult, 'processed' | 'newTickets' | 'skipped' | 'errors' | 'totalErrors' | 'stopped'>,
     noun: 'email' | 'call' = 'email',
   ): Promise<void> {
     if (!(await this.requesterInWorkspace(data))) return;
@@ -320,40 +375,51 @@ class EmailFetchWorker {
       const skipped = result.skipped;
       const isMemberSync = data.isDlMemberSync;
       const errors = result.errors ?? [];
-      const nothingLanded = newCount === 0 && skipped === 0 && errors.length > 0;
+      // errors holds only a sample once a pull spans slices; totalErrors is the real count.
+      const errorCount = result.totalErrors ?? errors.length;
+      const nothingLanded = newCount === 0 && skipped === 0 && errorCount > 0;
       // A failed Ozonetel request drops a whole day of calls, so the user must not read "up to date".
-      const failedCount = noun === 'call' ? errors.length : 0;
+      const failedCount = noun === 'call' ? errorCount : 0;
       const failedNote = failedCount > 0
         ? ` ${failedCount} failed, so some calls may be missing. First error: ${errors[0]}`
         : '';
+      const stopped = !isMemberSync && failedCount === 0 ? result.stopped : undefined;
       const title = isMemberSync
         ? (newCount > 0
           ? `Synced ${newCount} older ${newCount === 1 ? 'email' : 'emails'} from DL member`
           : 'No older emails found to sync')
         : failedCount > 0 && newCount === 0
           ? 'Call fetch finished with errors'
+        : stopped
+          ? (stopped.kind === 'config-error'
+            ? 'Fetch stopped — check the app’s fetch configuration'
+            : 'Fetch stopped partway')
         : nothingLanded
           ? 'Fetch completed but imported nothing — check the source configuration'
-          : result.partial
-            ? (newCount > 0
-              ? `Partially fetched ${newCount} new ${newCount === 1 ? noun : `${noun}s`} — rerun Fetch to continue`
-              : 'Partially fetched — rerun Fetch to continue')
-            : (newCount > 0
-              ? `Fetched ${newCount} new ${newCount === 1 ? noun : `${noun}s`}`
-              : noun === 'call' ? 'Calls are up to date' : 'Inbox is up to date');
+          : (newCount > 0
+            ? `Fetched ${newCount} new ${newCount === 1 ? noun : `${noun}s`}`
+            : noun === 'call' ? 'Calls are up to date' : 'Inbox is up to date');
       const message = isMemberSync
         ? (newCount > 0
           ? `${newCount} new, ${skipped} already existed.`
           : `All ${skipped} emails were already in the desk.`)
         : failedCount > 0
           ? `${newCount} new, ${skipped} already imported.${failedNote}`
+        : stopped
+          ? `${newCount} new, ${skipped} already imported so far. ${
+            stopped.kind === 'resumable'
+              ? 'Fetch the same range again to continue from where it stopped.'
+              : stopped.kind === 'restart'
+                ? 'Fetch again later.'
+                : 'Fix the configuration, then fetch again.'
+          } Reason: ${stopped.reason}`
         : nothingLanded
           // The first error carries the offending field path, which is what an
           // operator needs — a count alone sends them to the logs.
-          ? `${errors.length} ${errors.length === 1 ? 'problem' : 'problems'}: ${errors[0]}`
+          ? `${errorCount} ${errorCount === 1 ? 'problem' : 'problems'}: ${errors[0]}`
           : (newCount > 0
-            ? `${newCount} new, ${skipped} already imported.${errors.length > 0 ? ` ${errors.length} skipped with errors.` : ''}`
-            : `${skipped} ${noun}s were already imported.${errors.length > 0 ? ` ${errors.length} skipped with errors.` : ''}`);
+            ? `${newCount} new, ${skipped} already imported.${errorCount > 0 ? ` ${errorCount} skipped with errors.` : ''}`
+            : `${skipped} ${noun}s were already imported.${errorCount > 0 ? ` ${errorCount} skipped with errors.` : ''}`);
 
       await notificationService.sendNotification(
         data.requesterUserId,
@@ -366,7 +432,7 @@ class EmailFetchWorker {
           processed: result.processed,
           newTickets: newCount,
           skipped,
-          errorCount: result.errors?.length ?? 0,
+          errorCount,
         },
         `/${data.workspaceId}/support/${data.channelId}`,
       );
@@ -389,6 +455,18 @@ class EmailFetchWorker {
     }
   }
 
+  /** Whether a failed pull left a saved position the same range will continue from. */
+  private async leftSavedProgress(data: EmailFetchJobData): Promise<boolean> {
+    if (!data.startDate || !data.endDate) return false;
+    try {
+      const source = await externalSourceRepo.findById(data.sourceId);
+      return !!source && readParkedWindow(source, data.startDate, data.endDate) !== null;
+    } catch (error) {
+      logger.warn('[EMAIL-FETCH-WORKER] Could not check for saved progress', { sourceId: data.sourceId, error });
+      return false;
+    }
+  }
+
   private async notifyFailure(data: EmailFetchJobData, err: Error): Promise<void> {
     if (!(await this.requesterInWorkspace(data))) return;
     try {
@@ -400,7 +478,9 @@ class EmailFetchWorker {
         'Email fetch failed',
         needsReauth
           ? 'The connected account requires re-authorization. Please reconnect.'
-          : raw.substring(0, 200),
+          : (await this.leftSavedProgress(data))
+            ? `${raw.substring(0, 200)} Fetching the same range again continues from where it stopped.`
+            : raw.substring(0, 200),
         {
           channelId: data.channelId,
           sourceId: data.sourceId,
@@ -497,6 +577,9 @@ class EmailFetchWorker {
   }
 
   async shutdown(): Promise<void> {
+    // Running pulls end at their next page and queue their next slice before
+    // close() stops taking jobs, so a deploy doesn't cut one off mid-page.
+    this.activeSlices.forEach(control => control.abort());
     await emailFetchQueue.close();
     this.isInitialized = false;
     logger.info('[EMAIL-FETCH-WORKER] Shut down');

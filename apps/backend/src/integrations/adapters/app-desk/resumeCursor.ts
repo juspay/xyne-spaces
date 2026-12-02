@@ -1,8 +1,8 @@
 /**
- * App-desk resume cursors: how far a history pull has got, saved after every
- * page. One that stopped partway (throttled, failed, killed) leaves its entry
- * behind, so rerunning the same window picks up there
- * instead of at page one.
+ * App-desk resume cursors: how far a history pull of one date range has got,
+ * saved after every page. The next slice of the pull continues from it, and so
+ * does a later fetch of the exact same range after the pull stopped (throttled,
+ * failed, killed). A pull that finishes removes its entry.
  *
  * They live in `external_sources.lastSyncCursor`, a column every source type
  * uses for its own purpose — a Gmail live-sync historyId, an Outlook
@@ -13,7 +13,7 @@
  * updateSourceSyncCursorLocked).
  *
  * Shape: `{ "<startDate>|<endDate>": ExportResumeCursor, ... }`, one entry per
- * stopped window, at most MAX_RESUME_WINDOWS.
+ * unfinished range, at most MAX_RESUME_WINDOWS.
  */
 
 import type { ExternalSource } from '@prisma/client';
@@ -30,26 +30,24 @@ export interface ExportResumeCursor {
   /** Pages ingested in this window across all resumed runs. */
   pageCount: number;
   /**
-   * Export messages read in this window across all resumed runs — new and
-   * already-present alike. Shown in the fetch dialog; absent on older entries.
+   * What the pull has done so far, so the slice that finishes it reports the
+   * whole pull. Message failures are kept here rather than retried in place: a
+   * finished pull clears the entry, so fetching the range again retries them.
    */
-  messageCount?: number;
-  /** Epoch ms when the cursor was saved — eviction ordering, and the entry's version. */
+  totals?: ExportTotals;
+  /** Epoch ms when the cursor was saved — eviction ordering. */
   parkedAt: number;
   /** Which pagination mode produced `cursor`. */
   mode?: 'cursor' | 'offset';
 }
 
-/** A window whose last run stopped partway, as the fetch UI offers it for resume. */
-export interface UnfinishedFetchWindow {
-  /** Exactly the strings the run was started with — resending them resumes it. */
-  startDate: string;
-  endDate: string;
-  pagesIngested: number;
-  /** Export messages read so far; absent on windows parked before it was tracked. */
-  messagesIngested?: number;
-  /** ISO time the run stopped. */
-  stoppedAt: string;
+export interface ExportTotals {
+  processed: number;
+  newTickets: number;
+  skipped: number;
+  errorCount: number;
+  /** The first few error messages, for the notification. */
+  errors: string[];
 }
 
 type ResumeCursorMap = Record<string, ExportResumeCursor>;
@@ -96,9 +94,6 @@ async function updateParkedWindows(
   }
 }
 
-const stoppedAtOf = (entry: ExportResumeCursor): string =>
-  new Date(Number.isFinite(entry.parkedAt) ? entry.parkedAt : 0).toISOString();
-
 /** The parked cursor for exactly this window, or null. */
 export function readParkedWindow(
   source: CursorSource,
@@ -110,7 +105,7 @@ export function readParkedWindow(
   return {
     cursor: entry.cursor,
     pageCount: entry.pageCount ?? 0,
-    ...(typeof entry.messageCount === 'number' && { messageCount: entry.messageCount }),
+    ...(entry.totals && { totals: entry.totals }),
     parkedAt: entry.parkedAt ?? 0,
     ...(entry.mode && { mode: entry.mode }),
   };
@@ -150,44 +145,21 @@ export async function parkWindow(
 }
 
 /**
- * Drop one window's parked cursor. Resolves to whether there was one. Used when
- * a run finishes its window and when the user discards a stopped pull — a later
- * fetch of that range then starts from page one. With `expectedStoppedAt`, only
- * the progress the caller saw is dropped: a newer save is left alone.
+ * Drop one window's parked cursor. Resolves to whether there was one. A later
+ * fetch of that range then starts from page one.
  */
 export async function removeParkedWindow(
   sourceId: string,
   startDate: string,
   endDate: string,
-  expectedStoppedAt?: string,
 ): Promise<boolean> {
   let removed = false;
   await updateParkedWindows(sourceId, map => {
     const key = windowKey(startDate, endDate);
     if (!(key in map)) return false;
-    if (expectedStoppedAt !== undefined && stoppedAtOf(map[key]) !== expectedStoppedAt) return false;
     delete map[key];
     removed = true;
     return true;
   });
   return removed;
-}
-
-/** Stopped pulls the fetch UI offers for resume, newest first. Empty unless app-desk. */
-export function listUnfinishedWindows(source: CursorSource): UnfinishedFetchWindow[] {
-  return Object.entries(parkedWindowsOf(source))
-    .flatMap(([key, entry]) => {
-      const sep = key.indexOf('|');
-      if (sep <= 0 || !entry?.cursor) return [];
-      return [
-        {
-          startDate: key.slice(0, sep),
-          endDate: key.slice(sep + 1),
-          pagesIngested: entry.pageCount ?? 0,
-          ...(typeof entry.messageCount === 'number' && { messagesIngested: entry.messageCount }),
-          stoppedAt: stoppedAtOf(entry),
-        },
-      ];
-    })
-    .sort((a, b) => b.stoppedAt.localeCompare(a.stoppedAt));
 }

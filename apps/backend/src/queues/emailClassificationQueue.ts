@@ -16,8 +16,8 @@ export interface EmailClassificationJobData {
 
 /**
  * Where the email behind a classification job came from. Live mail is what an
- * agent is waiting on; backfill (history fetches, bulk retriggers, sweeps) can
- * run whenever the workers have room.
+ * agent is waiting on; backfill (history fetches) can run whenever the workers
+ * have room.
  */
 export type IngestOrigin = 'live' | 'backfill';
 
@@ -27,8 +27,9 @@ export type IngestOrigin = 'live' | 'backfill';
  * job would wait out the whole backfill. Priority is not preemptive — at most
  * the jobs already in flight finish first.
  */
-export const CLASSIFICATION_PRIORITY: Record<IngestOrigin, number> = {
+export const CLASSIFICATION_PRIORITY: Record<IngestOrigin | 'manual', number> = {
   live: 1,
+  manual: 5,
   backfill: 10,
 };
 

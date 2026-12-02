@@ -275,8 +275,8 @@ class AutoAssignSweepQueue {
             delay: totalJobs * STAGGER_MS,
             jobId,
             removeOnFail: true,
-            // A sweep over a channel's backlog — must not hold up live mail.
-            priority: CLASSIFICATION_PRIORITY.backfill,
+            // A manager-triggered sweep: ahead of history fetches, behind live mail.
+            priority: CLASSIFICATION_PRIORITY.manual,
           },
         });
         lastJobId = jobId;

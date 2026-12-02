@@ -139,7 +139,7 @@ async function pullCalls(
       if (written > 0 && written % INGEST_CHUNK_SIZE === 0) await sleep(INGEST_CHUNK_PAUSE_MS);
       written++;
       try {
-        const ingested = await externalSourceCore.ingest(adapter, source.name, body, source);
+        const ingested = await externalSourceCore.ingest(adapter, source.name, body, source, { ingestOrigin: 'backfill' });
         for (const item of ingested) {
           if (item.action === 'skipped' || item.action === 'duplicate' || !item.entityId) {
             result.skipped++;
