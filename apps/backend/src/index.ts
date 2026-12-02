@@ -1,4 +1,5 @@
 import './profiling.js';
+import '@/services/redisFactory';
 import { App } from './app.js';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';

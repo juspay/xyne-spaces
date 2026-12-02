@@ -1,7 +1,17 @@
 import Redis, { RedisOptions } from 'ioredis';
+import { installRedisIamAuth } from '@xyne/redis-iam';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { retryForever } from '@/utils/retry';
+
+// Memorystore for Valkey IAM auth: every client, including Bull's, connects with a fresh access token.
+if (config.redis.iamAuth) {
+  installRedisIamAuth(Redis, {
+    onTokenError: (error) => logger.error('[redis] failed to fetch IAM access token', { message: error.message }),
+  });
+  logger.info('[redis] auth: IAM access token (Memorystore for Valkey)');
+  if (config.redis.password) logger.warn('[redis] REDIS_PASSWORD is ignored while REDIS_IAM_AUTH=true');
+}
 
 export function getBaseRedisOptions(role: 'default' | 'bullmq' = 'default'): RedisOptions {
   return {

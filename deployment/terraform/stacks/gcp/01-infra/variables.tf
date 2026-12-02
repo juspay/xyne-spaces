@@ -357,6 +357,32 @@ variable "redis_tls" {
   default = false
 }
 
+variable "redis_engine" {
+  description = "Managed Redis engine: redis (Memorystore for Redis, password auth) or valkey (Memorystore for Valkey, IAM auth)."
+  type        = string
+  default     = "redis"
+
+  validation {
+    condition     = contains(["redis", "valkey"], var.redis_engine)
+    error_message = "redis_engine must be redis or valkey."
+  }
+}
+
+variable "valkey_version" {
+  type    = string
+  default = "VALKEY_7_2"
+}
+
+variable "valkey_node_type" {
+  type    = string
+  default = "STANDARD_SMALL"
+}
+
+variable "valkey_replica_count" {
+  type    = number
+  default = 1
+}
+
 variable "redis_maintenance_window" {
   type = object({
     day     = string

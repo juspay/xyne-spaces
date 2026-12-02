@@ -54,6 +54,9 @@ def _bool_env(name: str, default: bool, aliases: Iterable[str] = ()) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+_REDIS_IAM_AUTH: bool = _bool_env("REDIS_IAM_AUTH", False)
+
+
 def _redis_url() -> str:
     explicit = _env("REDIS_URL")
     if explicit:
@@ -63,7 +66,12 @@ def _redis_url() -> str:
     password = _env("REDIS_PASSWORD")
     tls = _bool_env("REDIS_TLS", False)
     scheme = "rediss" if tls else "redis"
-    auth = f":{password}@" if password else ""
+    if _REDIS_IAM_AUTH:
+        auth = ""
+    elif password:
+        auth = f":{password}@"
+    else:
+        auth = ""
     return f"{scheme}://{auth}{host}:{port}/0"
 
 
@@ -219,6 +227,10 @@ class Settings:
         kwargs: dict = {"decode_responses": True}
         if _REDIS_TLS:
             kwargs["ssl_cert_reqs"] = "none"
+        if _REDIS_IAM_AUTH:
+            from redis_iam import IamCredentialProvider
+
+            kwargs["credential_provider"] = IamCredentialProvider()
         return kwargs
 
 
