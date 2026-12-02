@@ -1,6 +1,7 @@
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
+import { observeStoredPayload } from "../lib/stored-payload-observe.js";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
@@ -600,6 +601,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     // The original dispatch already persisted the user message. For an
     // approval-mode (twin) re-dispatch tell /run to skip re-persisting it, so a
     // retried tag doesn't duplicate the user's turn (and spawn a branch) in chat.
+    observeStoredPayload("recovery", state.dispatchPayload as unknown as Record<string, unknown>, state.rootSessionId);
     const redispatchBody = {
       ...state.dispatchPayload,
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),

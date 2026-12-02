@@ -48,6 +48,7 @@ import { recordTwinApprovalPending } from "../services/twinResponseFeedback.js";
 import { buildSpacesMentionLookups } from "../lib/mention-lookups.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 import { stripIdentityFields } from "../surfaces/spaces/schema.js";
+import { observeStoredPayload } from "../lib/stored-payload-observe.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { coerceAutomationForwardResult } from "../lib/automation-result.js";
 import { continueExperimentAfterResult } from "../loop-graph/specs/experiment.js";
@@ -2166,6 +2167,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
   const dispatch = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
+  observeStoredPayload("queue", msg.dispatchPayload as Record<string, unknown>, msg.eventId);
   const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
     method: "POST",
     headers: {
@@ -5450,6 +5452,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             // sessionId; the result callback will route back here and feed the
             // next iteration. No await on the actual run completion — claw
             // ACKs immediately with the sessionId, work happens async.
+            observeStoredPayload("goal", decision.runPayload as Record<string, unknown>, ctx.conversationId);
             const refire: Record<string, unknown> = {
               ...(decision.runPayload as Record<string, unknown>),
               task: decision.nextTurnTask,

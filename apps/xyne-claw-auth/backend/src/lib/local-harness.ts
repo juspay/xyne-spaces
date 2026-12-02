@@ -8,6 +8,7 @@ import type {
 } from "xyne-claw-shared";
 import { LOCAL_HARNESS_PROVIDERS, LOCAL_HARNESS_PROTOCOL_VERSION, isLocalHarnessProvider } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
+import { observeStoredPayload } from "./stored-payload-observe.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
@@ -333,7 +334,9 @@ export async function readServerFallback(runId: string): Promise<Record<string, 
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as Record<string, unknown>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    observeStoredPayload("harness", parsed, runId);
+    return parsed;
   } catch {
     return null;
   }
