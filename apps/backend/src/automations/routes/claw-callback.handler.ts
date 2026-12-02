@@ -1,14 +1,19 @@
-import type { Request, Response } from 'express';
+import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { automationQueue } from '../queue/automation.queue';
 
+/**
+ * Claw's result for an automation's parked RUN_AGENT step (POST
+ * /api/internal/automations/claw-callback/:executionId/:stepName, api/internal/s2s.controller.ts):
+ * stored on the step, and the run resumed. Throws ContractError for the 500.
+ */
 export async function handleClawCallback(
-  req: Request<{ executionId: string; stepName: string }>,
-  res: Response,
-): Promise<void> {
-  const { executionId, stepName } = req.params;
-  const payload = (req.body ?? {}) as Record<string, unknown>;
+  params: { executionId: string; stepName: string },
+  body: unknown,
+): Promise<{ success: true }> {
+  const { executionId, stepName } = params;
+  const payload = (body ?? {}) as Record<string, unknown>;
 
   try {
     const [existingRow, workflowExecution] = await Promise.all([
@@ -50,13 +55,13 @@ export async function handleClawCallback(
     logger.info(
       `[automations] claw-callback stored payload + enqueued resume execution=${executionId} step=${stepName}`,
     );
-    res.json({ success: true });
+    return { success: true };
   } catch (err) {
     logger.error(
       `[automations] claw-callback failed execution=${executionId} step=${stepName}:`,
       err,
     );
-    res.status(500).json({ success: false, error: 'failed to persist callback' });
+    throw new ContractError(500, { success: false, error: 'failed to persist callback' });
   }
 }
 

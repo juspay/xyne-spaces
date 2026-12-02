@@ -1,5 +1,7 @@
-import { AccessType, api, type UnreadableString } from '@xyne/shared';
+import type { Request } from 'express';
+import { AccessType, api } from '@xyne/shared';
 import type { z } from 'zod';
+import { createTicketAnswer, updateTicketAnswer } from '@/api/tickets/tickets.controller';
 import { DeskThreadCanvasController } from '@/controllers/deskThreadCanvasController';
 import { createFlowRunPdf } from '@/controllers/flowRunExportController';
 import { trackKanbanCounts } from '@/controllers/kanbanTicketController';
@@ -9,10 +11,10 @@ import { AnalyticsRepository } from '@/database/repositories/analyticsRepository
 import { ContractError, controller, file } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess } from '@/framework/dashboardAccess';
 import { AppError } from '@/middleware/errorHandler';
+import { uploadMultiple } from '@/middleware/upload';
 import { backlogFlowGroup, skipFlowGroup } from '@/services/flowCascadeService';
 import { getKanbanCounts } from '@/services/tickets/kanbanCountsService';
 import { logger } from '@/utils/logger';
-import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Tickets for the Claw MCP (/tickets/claw/...) ───────────────────────────────
 // The same logic as the dashboard's /tickets routes (routes/tickets.ts), with the Claw login.
@@ -201,39 +203,24 @@ export const clawCanvasFromThread = controller(
   async ({ params, body, user, headers }) => deskThreadCanvases.createFromThread(user, params.ticketId, body, headers.cookie),
 );
 
-// ─── Update ──────────────────────────────────────────────────────────────────
+// ─── Create and update ───────────────────────────────────────────────────────
+// The dashboard's (api/tickets/tickets.controller.ts), `description` encrypted: claw sends it
+// through the apps transit proxy, which encrypts it.
 
-/**
- * The description as it is stored, opened at the write boundary (unwrapForWrite,
- * tickets.description): workspace-DEK ciphertext when claw's call came through the transit
- * proxy, else plaintext.
- */
-function storedDescription(description: UnreadableString): string {
-  return (unwrapForWrite('tickets', { description }) as { description: string }).description;
-}
+/** The description is stored under the caller's workspace DEK. */
+const encryption = { resolveWorkspaceId: async (req: Request) => req.user!.workspaceId };
 
-/** PATCH /tickets/claw/:ticketId: the dashboard's ticket update (applyTicketUpdate), `description` encrypted. */
+/** POST /tickets/claw: a new ticket (201), JSON or multipart (`files`). */
+export const clawCreateTicket = controller(
+  api.tickets.claw.create,
+  { upload: uploadMultiple, encryption, invalidRequest },
+  async ({ body, user, files, headers }, reply) =>
+    createTicketAnswer({ user, body, files, supportTicket: headers['x-support-ticket'] === 'true' }, reply),
+);
+
+/** PATCH /tickets/claw/:ticketId: the dashboard's ticket update (applyTicketUpdate). */
 export const clawUpdateTicket = controller(
   api.tickets.claw.update,
-  {
-    invalidRequest,
-    // The description is stored under the caller's workspace DEK.
-    encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId },
-  },
-  async ({ params, body, user }) => {
-    const { description, ...rest } = body;
-    let outcome: { status: number; body: unknown };
-    try {
-      outcome = await tickets.applyTicketUpdate(user, params.ticketId, {
-        ...rest,
-        ...(description !== undefined ? { description: storedDescription(description) } : {}),
-      });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error('[TicketController] Error updating ticket:', { error: errorMessage, ticketId: params.ticketId, userId: user?.id });
-      throw new ContractError(500, { error: 'Internal server error', code: 'INTERNAL_ERROR', message: errorMessage });
-    }
-    if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
-    return outcome.body as { success: true; updated: string[] };
-  },
+  { invalidRequest, encryption },
+  async ({ params, body, user }) => updateTicketAnswer(user, params.ticketId, body),
 );

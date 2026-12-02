@@ -2,7 +2,8 @@ import { timingSafeEqual } from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { config } from '@/config/env';
 
-function keysMatch(expected: string, provided: string): boolean {
+/** Constant-time key comparison. */
+export function keysMatch(expected: string, provided: string): boolean {
   const expectedBuf = Buffer.from(expected, 'utf8');
   const providedBuf = Buffer.from(provided, 'utf8');
   // timingSafeEqual throws on unequal lengths, so check length first.

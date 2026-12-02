@@ -106,6 +106,7 @@ import {
   clawSearch,
   clawUnmerge,
   clawUpdateTicket,
+  clawCreateTicket,
   clawUserThreads,
   clawWorkflowMetrics,
   ClearqueueManagementController,
@@ -284,6 +285,9 @@ import {
   internalContentExtract,
   internalContentExtractBatch,
   internalConversationAccess,
+  internalAutomationClawCallback,
+  internalCallAiClawCallback,
+  internalClawUserProfile,
   internalDeskCanvasCallback,
   internalDeskReportCallback,
   internalGetOrCreateDm,
@@ -303,6 +307,7 @@ import {
   internalTransitProxyClientManifest,
   internalTransitProxyVerifyToken,
   internalTwinReplyDraft,
+  internalWorkflowClawCallback,
   invitationController,
   inviteUsers,
   issueWebhook,
@@ -594,6 +599,8 @@ import {
   trace,
   transcribe,
   transcribeCallRecording,
+  ticketCreate,
+  ticketUpdate,
   transitConfig,
   transitRegister,
   transitServerKeys,
@@ -1606,6 +1613,7 @@ export const routes = implement(api, {
   tickets: {
     // As on the Express Claw mount: no route ACL; each route's own grant is in its controller.
     claw: {
+      create: clawCreateTicket,
       kanbanCounts: clawKanbanCounts,
       kanbanTrackCounts: clawKanbanTrackCounts,
       flowRunExportPdf: clawFlowRunExportPdf,
@@ -1623,6 +1631,9 @@ export const routes = implement(api, {
       canvasFromThread: clawCanvasFromThread,
       update: clawUpdateTicket,
     },
+    // The route ACL (aclMiddleware.checkAccess) is these controllers' access check.
+    create: ticketCreate,
+    update: ticketUpdate,
     // As mounted under /api/tickets: the route ACL (aclMiddleware.checkAccess) after the session.
     emails: group({ checks: { acl: routeAcl() } }, {
       transcribe: transcribeCallRecording,
@@ -1656,6 +1667,7 @@ export const routes = implement(api, {
     byMessage: conversationController.getConversationByMessageId,
     agentProgress: conversationController.getAgentProgress,
     agentCancel: conversationController.cancelAgentRun,
+    reply: conversationController.replyToConversation,
   },
   memory: {
     claw: {
@@ -1836,6 +1848,10 @@ export const routes = implement(api, {
     autodraftCallback: internalAutodraftCallback,
     deskReportCallback: internalDeskReportCallback,
     deskCanvasCallback: internalDeskCanvasCallback,
+    automationClawCallback: internalAutomationClawCallback,
+    workflowClawCallback: internalWorkflowClawCallback,
+    callAiClawCallback: internalCallAiClawCallback,
+    clawUserProfile: internalClawUserProfile,
   },
   externalSourceSync: {
     sources: listChannelSources,

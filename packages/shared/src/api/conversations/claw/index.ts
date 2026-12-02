@@ -7,8 +7,8 @@ import { MessageType } from '../../../zero/types.js';
 // ── Conversations for the Claw MCP (/conversations/claw), app login ──
 // The reply (its `user-send-message` tool), and the dashboard's other /conversations routes with
 // the same logic (ConversationController). The dashboard's own POST
-// /conversations/:conversationId/messages (replyToConversationClient, manifest rule rev 3) is a
-// different route and is not changed.
+// /conversations/:conversationId/messages (api.conversations.reply) is a different route, with
+// its own manifest rule.
 
 const dateish = z.union([z.date(), z.string()]);
 
@@ -34,7 +34,7 @@ const attachment = z.object({
  * message with the queued run (`botExecution`). One object, not a union: the backend opens
  * `content` only where an object schema names it.
  */
-const replyAnswer = z.object({
+export const replyAnswer = z.object({
   messageId: z.string(),
   conversationId: z.string(),
   content: unreadableString(),
