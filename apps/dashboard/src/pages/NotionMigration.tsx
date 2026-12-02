@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import { notionMigrationApi, type NotionImportJob } from '../api/notionMigrationApi';
 import { NotionOrganisePage } from '../components/NotionOrganisePage/NotionOrganisePage';
+import { SegmentedToggle } from '../components/ui/SegmentedToggle/SegmentedToggle';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
@@ -48,11 +49,17 @@ const formatDate = (ms: number): string => {
 
 const shortName = (email: string): string => email.split('@')[0] ?? email;
 
+type ImportMethod = 'oauth' | 'token';
+const METHOD_OPTIONS: Array<{ value: ImportMethod; label: string }> = [
+  { value: 'oauth', label: 'OAuth' },
+  { value: 'token', label: 'Token' },
+];
+
 const isRunning = (job: NotionImportJob): boolean =>
   job.status === 'collecting' || job.status === 'ingesting';
 
 // ---------------------------------------------------------------------------------------------
-// Workspace import (integration token)
+// Token import (a pasted Notion integration token)
 // ---------------------------------------------------------------------------------------------
 function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }): React.JSX.Element {
   const [token, setToken] = useState('');
@@ -76,7 +83,12 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
 
   return (
     <section className='flex flex-col gap-4 rounded-xl border border-border bg-card p-5'>
-      <div className='text-sm font-semibold'>Workspace import</div>
+      <div className='flex flex-col gap-1'>
+        <div className='text-sm font-semibold'>Import with a Notion token</div>
+        <div className='text-[13px] text-muted-foreground'>
+          Every page added to the token’s integration is imported.
+        </div>
+      </div>
 
       <div className='flex flex-col gap-2'>
         <label htmlFor='notion-token' className='text-[13px] font-medium'>
@@ -179,7 +191,7 @@ function HistoryRow({
     }
   };
   const status = STATUS[job.status];
-  const name = `${job.kind === 'oauth' ? 'My Notion' : 'Workspace import'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
+  const name = `${job.kind === 'oauth' ? 'Notion (OAuth)' : 'Notion (token)'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
   const summary = job.summary;
   const failed = summary?.failed ?? [];
   const notes = [
@@ -353,6 +365,8 @@ const NotionMigration = (): React.JSX.Element => {
   );
   // Expanded history rows; the newest import starts open.
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  // How to import: OAuth (Connect Notion) or a pasted token. One at a time.
+  const [method, setMethod] = useState<ImportMethod>('oauth');
   // The import being organised (full-page Organise view), if any.
   const [organisingId, setOrganisingId] = useState<string | null>(null);
 
@@ -442,46 +456,58 @@ const NotionMigration = (): React.JSX.Element => {
               </div>
             )}
 
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4'>
-              <div className='flex flex-wrap items-center justify-between gap-4'>
-                <div className='flex min-w-0 flex-[1_1_320px] flex-col gap-1'>
-                  <div className='text-sm font-semibold'>Import my Notion</div>
-                  <div className='text-[13px] text-muted-foreground'>
-                    Choose <b className='font-medium text-foreground'>Select all</b> when Notion
-                    asks. Before anything is created, you choose where the pages you created go.
-                  </div>
-                </div>
-                <Button
-                  disabled={connecting}
-                  loading={connecting}
-                  trackId='notion_migration_connect'
-                  onClick={() => void connect()}
-                  data-track-category='NOTION_MIGRATION'
-                  data-track-name='CONNECT_MEMBER'
-                >
-                  Connect Notion
-                </Button>
-              </div>
-              {waitingForNotion && (
-                <div className='text-xs text-muted-foreground'>
-                  Finish in the Notion window that just opened, then come back — this page updates
-                  by itself. Didn’t open?{' '}
-                  <button
-                    className='underline'
-                    onClick={() => openLink(waitingForNotion.url, null, { force: 'external' })}
-                    data-track-category='NOTION_MIGRATION'
-                    data-track-name='REOPEN_CONSENT'
-                  >
-                    Open Notion again
-                  </button>
-                </div>
-              )}
-            </section>
+            <SegmentedToggle
+              className='self-start'
+              options={METHOD_OPTIONS}
+              value={method}
+              onChange={setMethod}
+              trackCategory='NOTION_MIGRATION'
+              trackPrefix='METHOD'
+            />
 
-            {!isLoading && (
-              <WorkspaceImportCard
-                onStarted={() => queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY })}
-              />
+            {method === 'oauth' ? (
+              <section className='flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4'>
+                <div className='flex flex-wrap items-center justify-between gap-4'>
+                  <div className='flex min-w-0 flex-[1_1_320px] flex-col gap-1'>
+                    <div className='text-sm font-semibold'>Connect with Notion</div>
+                    <div className='text-[13px] text-muted-foreground'>
+                      Sign in to Notion and pick the pages to import —{' '}
+                      <b className='font-medium text-foreground'>Select all</b> brings everything
+                      you can see. Before anything is created, you choose where your pages go.
+                    </div>
+                  </div>
+                  <Button
+                    disabled={connecting}
+                    loading={connecting}
+                    trackId='notion_migration_connect'
+                    onClick={() => void connect()}
+                    data-track-category='NOTION_MIGRATION'
+                    data-track-name='CONNECT_MEMBER'
+                  >
+                    Connect Notion
+                  </Button>
+                </div>
+                {waitingForNotion && (
+                  <div className='text-xs text-muted-foreground'>
+                    Finish in the Notion window that just opened, then come back — this page updates
+                    by itself. Didn’t open?{' '}
+                    <button
+                      className='underline'
+                      onClick={() => openLink(waitingForNotion.url, null, { force: 'external' })}
+                      data-track-category='NOTION_MIGRATION'
+                      data-track-name='REOPEN_CONSENT'
+                    >
+                      Open Notion again
+                    </button>
+                  </div>
+                )}
+              </section>
+            ) : (
+              !isLoading && (
+                <WorkspaceImportCard
+                  onStarted={() => queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY })}
+                />
+              )
             )}
 
             {jobs.length > 0 && (
