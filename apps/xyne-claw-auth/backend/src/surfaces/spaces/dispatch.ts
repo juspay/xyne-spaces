@@ -30,6 +30,7 @@ import { createLogger } from "../../logger.js";
 import type { SpacesAuthContext } from "../../mcp/servers/xyne-spaces-client.js";
 import type { SpacesActor } from "./identity.js";
 import { rejectIdentityFields, stripIdentityFields, TRUST_BEARING_FIELDS } from "./schema.js";
+import { MESSAGING_CHANNEL_KEYS } from "../messaging/plugin.js";
 
 const log = createLogger("spaces-dispatch");
 
@@ -55,6 +56,24 @@ export interface ActorCapabilities {
    * unbounded stored string into one of a known few.
    */
   eventTypes: readonly string[];
+  /**
+   * Values this actor may put in `triggerSource`. Empty means the field is not
+   * granted, which is the case for all but the two messaging surfaces.
+   *
+   * Same reasoning as eventTypes, and the same shape, but a narrower blast
+   * radius than the field's reputation suggests. What it actually decides is the
+   * stored AgentRun.triggerSource column: triggerSourceForEventType honours a
+   * body value only if it is "slack" or a MessagingChannelKey, and anything else
+   * falls through to the eventType-derived default. It is NOT forwarded to the
+   * runtime, and it cannot reach "automation"/"scheduled" — the two values in
+   * SYSTEM_TRIGGERS that let a non-owner read a run's task text. Those come from
+   * eventType alone.
+   *
+   * So the allowlist protects attribution integrity (stats, fleet view,
+   * diagnostics), not tool privilege. Worth keeping exact anyway: a Spaces run
+   * stamped "slack" misleads whoever reads those surfaces.
+   */
+  triggerSources: readonly string[];
 }
 
 const RECORDING = "recordingRefs";
@@ -67,6 +86,7 @@ const PROGRESS = "progressUrl";
 const EVENT_TYPE = "eventType";
 const AGENT_CONFIG = "agentConfig";
 const PROVIDER_CONFIGS = "providerConfigs";
+const TRIGGER_SOURCE = "triggerSource";
 // sessionToken has no constant because no actor is granted it. It still reaches
 // GATED_BODY_FIELDS through the schema's list, so a body carrying one is refused.
 
@@ -121,6 +141,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [...PRIVILEGED_BODY_FIELDS, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [],
+        triggerSources: [],
       };
     // A queued message was authorized once, when Spaces signed the event that
     // created it. Those permissions are NOT re-checked here, and were not over
@@ -135,6 +156,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [RECORDING, CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: [...MENTION_EVENTS, AUTOMATION_EVENT, SCHEDULED_EVENT],
+        triggerSources: [],
       };
     // bodyTrust WITHOUT the ownership skip: that comes from eventType
     // "automation" in prepareRun, so an automation that stops setting it starts
@@ -144,6 +166,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: false,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [AUTOMATION_EVENT],
+        triggerSources: [],
       };
     // A follow-on run started from a completed run's result. The parent was
     // authorized and the /result token proves this is its completion, so the
@@ -153,6 +176,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
+        triggerSources: [],
       };
     // A run an app issues for the user who is operating it. Its own kind rather
     // than "user" because of the event type: "artifact_app" is what makes the
@@ -167,6 +191,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [ARTIFACT_APP_EVENT],
+        triggerSources: [],
       };
     // A mention on the signed Spaces webhook — the busiest run-start path.
     // Everything it is granted is something its payload already sends.
@@ -180,6 +205,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [RECORDING, SKILLS, CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [...MENTION_EVENTS],
+        triggerSources: [],
       };
     // A flow-card click. NO eventType: none of these four call sites sends one,
     // and that absence is load-bearing — the runtime withholds ask-user-question
@@ -195,6 +221,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS],
         eventTypes: [],
+        triggerSources: [],
       };
     // Accepting an agent-call proposal — the one card path that sends an
     // eventType, and the only one whose run belongs to the clicker rather than
@@ -204,6 +231,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
+        triggerSources: [],
       };
     // The scheduler firing a cron or one-shot job. Separate from "retry" even
     // though that arm also allows scheduled_job: retry's justification is a
@@ -217,6 +245,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [SCHEDULED_EVENT],
+        triggerSources: [],
       };
     // A provider-capacity retry, firing once the model serves again. Its own
     // kind rather than "retry" despite both replaying a stored row: that actor
@@ -239,6 +268,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: [AUTOMATION_EVENT],
+        triggerSources: [],
       };
     // One agent triggering another via the spaces-trigger-agent MCP tool. The
     // narrowest actor here: a result callback and nothing else, no eventType.
@@ -257,6 +287,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: false,
         privilegedFields: [CALLBACK],
         eventTypes: [],
+        triggerSources: [],
       };
     // An experiment epoch or checker run, started from a loop sequence in a
     // thread. Separate from the chat actors because its identity is replayed
@@ -273,6 +304,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE],
         eventTypes: ["APP_MENTIONED"],
+        triggerSources: [],
       };
     // A Xyne AI card continuing its task. Its own arm rather than flowCard,
     // which it otherwise matches on identity: it needs agentConfig and
@@ -301,6 +333,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [],
+        triggerSources: [],
       };
     // An unprompted proactivity draft, running as the agent's own bot. The only
     // actor granted the "proactivity" event value, and the only one granted
@@ -328,6 +361,7 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [SKILLS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [PROACTIVITY_EVENT],
+        triggerSources: [],
       };
     // An awakened heartbeat or reflex run. The broadest actor here after "user",
     // and the only one that may send `awakening` — which is the point of the
@@ -363,6 +397,32 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [AWAKENING, SKILLS, CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [AWAKENING_EVENT],
+        triggerSources: [],
+      };
+    // A Slack mention or DM. One of the two actors granted triggerSource, and the
+    // only one allowed the value "slack".
+    //
+    // The delivery blocks stay separate on purpose: this gets slackDelivery and
+    // NOT channelDelivery, and channelRun below is the mirror. Granting
+    // triggerSource does not grant either — those are still gated by name, so
+    // neither surface can deliver through the other's transport.
+    case "slackMention":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [SLACK, TRIGGER_SOURCE, EVENT_TYPE, PROGRESS, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: ["APP_MENTIONED", "DIRECT_MESSAGE"],
+        triggerSources: ["slack"],
+      };
+    // A messaging-channel run (WhatsApp today). Its triggerSource is the channel
+    // key, typed at the call site as MessagingChannelKey, so the allowlist is
+    // exactly that union — and `isMessagingChannelKey` in the run layer accepts
+    // the same two values, which is what keeps the stored column in step.
+    case "channelRun":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CHANNEL, TRIGGER_SOURCE, EVENT_TYPE, PROGRESS, AGENT_CONFIG, PROVIDER_CONFIGS],
+        eventTypes: ["APP_MENTIONED", "DIRECT_MESSAGE"],
+        triggerSources: [...MESSAGING_CHANNEL_KEYS],
       };
   }
 }
@@ -416,6 +476,20 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
       ok: false,
       status: 400,
       error: `eventType "${String(eventType)}" is not accepted for a ${input.actor.kind} run`,
+    };
+  }
+
+  // triggerSource is checked by value for the same reason, and compared as a
+  // string rather than coerced for the same reason too. Note this runs AFTER the
+  // field-name check above, so an actor with an empty allowlist has already been
+  // refused — this narrows the two surfaces that are granted the field.
+  const triggerSource = input.body[TRIGGER_SOURCE];
+  if (triggerSource !== undefined && (typeof triggerSource !== "string" || !caps.triggerSources.includes(triggerSource))) {
+    log.warn(`[spaces-dispatch] ${input.actor.kind} actor sent triggerSource it is not granted: ${String(triggerSource)}`);
+    return {
+      ok: false,
+      status: 400,
+      error: `triggerSource "${String(triggerSource)}" is not accepted for a ${input.actor.kind} run`,
     };
   }
 

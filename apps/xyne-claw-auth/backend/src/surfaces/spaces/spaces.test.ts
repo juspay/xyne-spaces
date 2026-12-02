@@ -59,6 +59,8 @@ const ALL_ACTORS = [
   { kind: "aiCardContinuation" as const, userId: "u", agentSlug: "a" },
   { kind: "proactivityDraft" as const, userId: "u", agentSlug: "a" },
   { kind: "awakeningRun" as const, userId: "u", agentSlug: "a" },
+  { kind: "slackMention" as const, userId: "u", agentSlug: "a" },
+  { kind: "channelRun" as const, userId: "u", agentSlug: "a" },
 ];
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
@@ -260,7 +262,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
   // the privileges that kind needs. Pinning the matrix here means widening a
   // grant has to be a deliberate edit to this table.
   const matrix: Array<
-    [string, { runShaping: boolean; bodyTrust: boolean; skip: boolean; fields: string[]; eventTypes: string[] }]
+    [string, { runShaping: boolean; bodyTrust: boolean; skip: boolean; fields: string[]; eventTypes: string[]; triggers: string[] }]
   > = [
     // No eventType for the chat surfaces: neither sends one, and withholding it
     // is what stops a chat body claiming "automation" and the ownership skip.
@@ -268,6 +270,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: [...PRIVILEGED_BODY_FIELDS, "agentConfig", "providerConfigs"],
       eventTypes: [],
+      triggers: [],
     }],
     // scheduled_job is in the list because run-recovery requeues a scheduled
     // run through this actor, replaying the eventType from the stored payload.
@@ -275,17 +278,20 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["recordingRefs", "callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE", "automation", "scheduled_job"],
+      triggers: [],
     }],
     // bodyTrust WITHOUT the ownership skip — the point of splitting them.
     ["automation", {
       runShaping: true, bodyTrust: true, skip: false,
       fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["automation"],
+      triggers: [],
     }],
     ["continuation", {
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["APP_MENTIONED"],
+      triggers: [],
     }],
     // Its own kind so "artifact_app" — the value that strips create-app and
     // schedule-task in the runtime — is reachable by nothing else.
@@ -293,6 +299,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["artifact_app"],
+      triggers: [],
     }],
     // The signed-webhook mention path. The skip is equivalence with the call
     // site it replaced, which passed no authenticated user at all.
@@ -300,6 +307,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["recordingRefs", "skills", "callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE"],
+      triggers: [],
     }],
     // No eventType: none of the four card sites sends one, and that absence is
     // what keeps ask-user-question withheld. Granting it would change behaviour.
@@ -307,6 +315,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl"],
       eventTypes: [],
+      triggers: [],
     }],
     // The one card path that does send an eventType, and the only one whose run
     // belongs to the clicker rather than a card-baked target.
@@ -314,6 +323,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["APP_MENTIONED"],
+      triggers: [],
     }],
     // Separate from retry even though that arm also allows scheduled_job: this is
     // a job row firing fresh, and it never sends recordingRefs.
@@ -321,6 +331,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["scheduled_job"],
+      triggers: [],
     }],
     // Narrower than both scheduledJob and retry: no agentConfig, no
     // providerConfigs, no recordingRefs, and one permitted event value.
@@ -328,6 +339,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["automation"],
+      triggers: [],
     }],
     // The narrowest actor of all: a result callback, nothing else. Also the only
     // one that does NOT skip the ownership backstop — it sends no conversation,
@@ -336,6 +348,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: false,
       fields: ["callbackUrl"],
       eventTypes: [],
+      triggers: [],
     }],
     // Its own arm because its identity is replayed from a row two persisted hops
     // from the request — it must not borrow a chat surface's wider grants.
@@ -343,6 +356,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
       eventTypes: ["APP_MENTIONED"],
+      triggers: [],
     }],
     // flowCard's identity model plus the two server-derived config fields. Its
     // own arm precisely so flowCard's four other sites don't inherit those.
@@ -350,6 +364,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "agentConfig", "providerConfigs"],
       eventTypes: [],
+      triggers: [],
     }],
     // No callbackUrl or progressUrl at all — this path sends neither. skills is
     // granted to only one other actor, and "proactivity" to no other at all.
@@ -357,6 +372,7 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["skills", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["proactivity"],
+      triggers: [],
     }],
     // The broadest arm after "user", and the only one granted `awakening` —
     // which is a capability grant, not a description. See the dispatch arm.
@@ -364,6 +380,21 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["awakening", "skills", "callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["awakening"],
+      triggers: [],
+    }],
+    // The only two actors granted triggerSource. Their delivery blocks stay
+    // mirrored: slack gets slackDelivery and not channelDelivery, and vice versa.
+    ["slackMention", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["slackDelivery", "triggerSource", "eventType", "progressUrl", "agentConfig", "providerConfigs"],
+      eventTypes: ["APP_MENTIONED", "DIRECT_MESSAGE"],
+      triggers: ["slack"],
+    }],
+    ["channelRun", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["channelDelivery", "triggerSource", "eventType", "progressUrl", "agentConfig", "providerConfigs"],
+      eventTypes: ["APP_MENTIONED", "DIRECT_MESSAGE"],
+      triggers: ["whatsapp", "whatsapp-cloud"],
     }],
   ];
 
@@ -377,17 +408,27 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       expect(caps.skipOwnershipBackstop).toBe(expected.skip);
       expect([...caps.privilegedFields].sort()).toEqual([...expected.fields].sort());
       expect([...caps.eventTypes].sort()).toEqual([...expected.eventTypes].sort());
+      expect([...caps.triggerSources].sort()).toEqual([...expected.triggers].sort());
     });
   }
 
-  it("grants triggerSource and sessionToken to nobody at all", () => {
-    // triggerSource opens the Slack and messaging-channel gates in prepareRun by
-    // VALUE rather than by name, so a field-name grant could not bound it.
+  it("grants sessionToken to nobody, and triggerSource only to the two messaging surfaces", () => {
     // sessionToken is read by nothing: the shared layer mints its own and
     // forwards that, so no call site has a reason to send one.
+    //
+    // triggerSource is granted to exactly two actors. Earlier this said the
+    // field "opens the Slack and messaging-channel gates by VALUE" — it does
+    // not: those gates (start-run.ts:676,679) are `&& !isInternalS2SCaller`, so
+    // they only REJECT non-S2S callers and cannot fire for any actor here. What
+    // the value actually sets is the stored AgentRun.triggerSource column, and
+    // it can never reach "automation"/"scheduled" — the SYSTEM_TRIGGERS values
+    // that expose a run's task text — because those come from eventType alone.
     for (const actor of ALL_ACTORS) {
-      expect(capabilitiesFor(actor).privilegedFields).not.toContain("triggerSource");
       expect(capabilitiesFor(actor).privilegedFields).not.toContain("sessionToken");
+      const granted = capabilitiesFor(actor).privilegedFields.includes("triggerSource");
+      expect(granted, `${actor.kind} triggerSource grant`).toBe(
+        actor.kind === "slackMention" || actor.kind === "channelRun",
+      );
     }
   });
 
@@ -434,13 +475,13 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
   const dispatch = (actor: (typeof ALL_ACTORS)[number], body: Record<string, unknown>) =>
     dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
 
-  it("refuses triggerSource from every actor", async () => {
-    // The field prepareRun reads by VALUE to open the Slack and
-    // messaging-channel gates. No call site sends it, so nobody is granted it.
-    for (const actor of ALL_ACTORS) {
+  it("refuses triggerSource from every actor except the two messaging surfaces", async () => {
+    // Only slackMention may say "slack", and only channelRun the channel keys.
+    // Every other actor is refused the field outright, by name.
+    for (const actor of ALL_ACTORS.filter((a) => a.kind !== "slackMention" && a.kind !== "channelRun")) {
       state.startRunInputs = [];
       const res = await dispatch(actor, { triggerSource: "slack" });
-      expect(res).toMatchObject({ ok: false, status: 400 });
+      expect(res, `${actor.kind} must be refused triggerSource`).toMatchObject({ ok: false, status: 400 });
       if (!res.ok) expect(res.error).toContain("triggerSource");
       expect(state.startRunInputs).toHaveLength(0);
     }
@@ -1136,6 +1177,94 @@ describe("awakening-run actor — an unattended heartbeat or reflex window", () 
       const res = await send({ [field]: "someone-else" });
       expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+});
+
+describe("triggerSource value allowlist — the two messaging surfaces", () => {
+  const agent = { slug: "pokemon-dex", config: null };
+  const slack = ALL_ACTORS.find((a) => a.kind === "slackMention")!;
+  const channel = ALL_ACTORS.find((a) => a.kind === "channelRun")!;
+  const send = (actor: typeof slack | typeof channel, body: Record<string, unknown>) =>
+    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+
+  it("accepts each surface's own trigger value", async () => {
+    for (const [actor, value] of [[slack, "slack"], [channel, "whatsapp"], [channel, "whatsapp-cloud"]] as const) {
+      state.startRunInputs = [];
+      const res = await send(actor, { triggerSource: value, eventType: "APP_MENTIONED" });
+      expect(res.ok, `${actor.kind} must accept "${value}"`).toBe(true);
+      expect(state.startRunInputs).toHaveLength(1);
+    }
+  });
+
+  it("refuses a value the actor is not granted, including the other surface's", async () => {
+    // The cross-surface pair is the point: a Slack run must not be able to stamp
+    // itself as WhatsApp, or vice versa, because the stored column is what the
+    // stats, fleet view and diagnostics attribute the run by.
+    const cases = [
+      [slack, "whatsapp"], [slack, "whatsapp-cloud"], [slack, "spaces"], [slack, "automation"], [slack, "scheduled"],
+      [channel, "slack"], [channel, "spaces"], [channel, "automation"], [channel, "scheduled"], [channel, "whatsapp-x"],
+    ] as const;
+    for (const [actor, value] of cases) {
+      state.startRunInputs = [];
+      const res = await send(actor, { triggerSource: value });
+      expect(res, `${actor.kind} must refuse "${value}"`).toMatchObject({ ok: false, status: 400 });
+      if (!res.ok) expect(res.error).toContain("triggerSource");
+      expect(state.startRunInputs).toHaveLength(0);
+    }
+  });
+
+  it("does not let a non-string trigger value coerce through", async () => {
+    // Array.includes compares strictly, so this is refused today; the test keeps
+    // it refused if the comparison is ever rewritten to coerce.
+    state.startRunInputs = [];
+    const res = await send(slack, { triggerSource: ["slack"] });
+    expect(res).toMatchObject({ ok: false, status: 400 });
+    expect(state.startRunInputs).toHaveLength(0);
+  });
+
+  it("keeps the two delivery blocks mirrored, so neither can use the other's transport", async () => {
+    // Granting triggerSource must not grant either delivery block; they stay
+    // gated by name, and each surface gets only its own.
+    state.startRunInputs = [];
+    expect(await send(slack, { slackDelivery: { teamId: "T1" } })).toMatchObject({ ok: true });
+    expect(await send(channel, { channelDelivery: { channel: "whatsapp" } })).toMatchObject({ ok: true });
+    const slackGetsChannel = await send(slack, { channelDelivery: { channel: "whatsapp" } });
+    expect(slackGetsChannel).toMatchObject({ ok: false, status: 400 });
+    if (!slackGetsChannel.ok) expect(slackGetsChannel.error).toContain("channelDelivery");
+    const channelGetsSlack = await send(channel, { slackDelivery: { teamId: "T1" } });
+    expect(channelGetsSlack).toMatchObject({ ok: false, status: 400 });
+    if (!channelGetsSlack.ok) expect(channelGetsSlack.error).toContain("slackDelivery");
+  });
+
+  it("refuses the fields neither surface sends", async () => {
+    for (const actor of [slack, channel]) {
+      for (const field of ["callbackUrl", "recordingRefs", "awakening", "skills", "sessionToken"]) {
+        state.startRunInputs = [];
+        const res = await send(actor, { [field]: "x" });
+        expect(res, `${actor.kind} must refuse ${field}`).toMatchObject({ ok: false, status: 400 });
+        expect(state.startRunInputs).toHaveLength(0);
+      }
+    }
+  });
+
+  it("accepts only the two mention event types, and pins the trust flags", async () => {
+    for (const actor of [slack, channel]) {
+      for (const bad of ["USER_MENTIONED", "automation", "scheduled_job", "proactivity", "awakening"]) {
+        state.startRunInputs = [];
+        const res = await send(actor, { eventType: bad });
+        expect(res, `${actor.kind} must refuse eventType ${bad}`).toMatchObject({ ok: false, status: 400 });
+      }
+      state.startRunInputs = [];
+      const ok = await send(actor, { eventType: "DIRECT_MESSAGE" });
+      expect(ok.ok).toBe(true);
+      expect(state.startRunInputs[0]).toMatchObject({
+        isInternalRun: true,
+        isInternalS2SCaller: true,
+        skipOwnershipBackstop: true,
+        authenticatedUserId: "u",
+      });
+      expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
     }
   });
 });

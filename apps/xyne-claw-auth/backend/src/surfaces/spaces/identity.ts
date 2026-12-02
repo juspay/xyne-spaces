@@ -277,7 +277,24 @@ export type SpacesActor =
    * `orgId` is omitted; ensureUserExists mirrors the bot into agent.orgId before
    * dispatch, so the run layer resolves the same org from the owner's record.
    */
-  | { kind: "awakeningRun"; userId: string; orgId?: string; agentSlug: string };
+  | { kind: "awakeningRun"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * A Slack mention or DM. `userId` is the Spaces user linked to the Slack
+   * account, and the route has already refused the run if that user may not
+   * invoke the agent (isAgentInvocableBy, before dispatch).
+   *
+   * One of the two actors granted `triggerSource`, and the only one allowed
+   * "slack". It gets `slackDelivery` and NOT `channelDelivery`; channelRun is
+   * the mirror. The trigger grant does not grant either block.
+   */
+  | { kind: "slackMention"; userId: string; orgId?: string; agentSlug: string }
+  /**
+   * A messaging-channel run — WhatsApp today. Same shape as slackMention, and
+   * the same per-request invocability check before dispatch, but its
+   * `triggerSource` is the channel key and it delivers through
+   * `channelDelivery` rather than Slack.
+   */
+  | { kind: "channelRun"; userId: string; orgId?: string; agentSlug: string };
 
 export type SpacesActorResult =
   | { ok: true; actor: SpacesActor }
