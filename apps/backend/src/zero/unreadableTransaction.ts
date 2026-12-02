@@ -14,7 +14,6 @@ import { UnreadableString, isCiphertextValue, reveal, runExtractors } from '@xyn
 import type { DerivedSpec, ExtractorName, FieldDerived, FieldFacts } from '@xyne/shared';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
 import { type UnreadableColumn, unreadableColumnsOf } from './unreadableColumns';
 import { recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
@@ -258,7 +257,7 @@ export async function deriveRowFacts(
     } else {
       results = items.map(({ column, value, derive }) => {
         if (isCiphertextValue(value)) throw new Error(`tx.read: ${table}.${column} is ciphertext and client encryption is off`);
-        return runExtractors(value, derive, { hashText: formEntityValueTextHash });
+        return runExtractors(value, derive);
       });
     }
   } catch (error) {

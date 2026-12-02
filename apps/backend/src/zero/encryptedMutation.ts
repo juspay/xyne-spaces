@@ -16,7 +16,6 @@ import { config } from '@/config/env';
 import { getEncryptionProvider, runWithDekPassthrough } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
 import { type UnreadableTransaction, unreadableTransaction } from './unreadableTransaction';
 import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
@@ -261,9 +260,7 @@ export async function prepareEncryptedMutations(
       }
       let derived: DerivedFacts | undefined;
       try {
-        derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]), {
-          hashText: formEntityValueTextHash,
-        });
+        derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]));
       } catch (error) {
         recordFactsError({ mutator: name, side: 'args', source: 'local' });
         throw error;

@@ -16,7 +16,9 @@ import { parseParentMessageMd, resolveConversationAnchorType } from '../utils/ac
 import { findSlackIdsInText } from '../slack/flow.js';
 import { collectShortcodeNames } from '../utils/customEmoji.js';
 import { normalizeTextForHash } from '../utils/formEntityValueColumns.js';
+import { textHash } from './textHash.js';
 
+export { setTextHashKey, textHash } from './textHash.js';
 export { extractMentions, extractSpecialMentionFlags } from './mentions.js';
 export {
   extractLinks,
@@ -47,15 +49,9 @@ export { extractFileExtension, extractIsHeic } from './files.js';
  * The parsers the facts come from, each run at most once per text however many of its facts
  * are asked for, plus the raw text for single-step facts.
  */
-type Groups = { [G in keyof ExtractorGroups]: () => ExtractorGroups[G] } & ExtractorDeps & { readonly raw: string };
+type Groups = { [G in keyof ExtractorGroups]: () => ExtractorGroups[G] } & { readonly raw: string };
 
-/** What some facts need besides the text. Passed in: this module also runs in the browser, which has no key. */
-export interface ExtractorDeps {
-  /** Keyed hash of a text, for `textHash`. */
-  readonly hashText?: (text: string) => string;
-}
-
-function groupsFor(text: string, deps: ExtractorDeps): Groups {
+function groupsFor(text: string): Groups {
   const memo: Partial<ExtractorGroups> = {};
   return {
     mentions: () => (memo.mentions ??= extractMentions(text)),
@@ -64,7 +60,6 @@ function groupsFor(text: string, deps: ExtractorDeps): Groups {
     text: () => (memo.text ??= extractText(text)),
     forwarded: () => (memo.forwarded ??= extractForwardedRefs(text)),
     raw: text,
-    ...deps,
   };
 }
 
@@ -111,10 +106,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   slackMentionGroupIds: g => findSlackIdsInText(g.raw).groups,
   slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
   emojiShortcodes: g => collectShortcodeNames(g.raw),
-  textHash: g => {
-    if (!g.hashText) throw new Error('The textHash fact needs hashText');
-    return normalizeTextForHash(g.raw) === '' ? null : g.hashText(g.raw);
-  },
+  textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHash(g.raw)),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
@@ -127,8 +119,8 @@ function forwardedOptionalTextOf(text: string): string {
  * can run it next to the plaintext and hand the backend only the facts. Each underlying parser
  * runs once however many of its facts are asked for.
  */
-export function runExtractors(text: string, names: readonly ExtractorName[], deps: ExtractorDeps = {}): FieldFacts {
-  const groups = groupsFor(text, deps);
+export function runExtractors(text: string, names: readonly ExtractorName[]): FieldFacts {
+  const groups = groupsFor(text);
   const facts: FieldFacts = {};
   for (const name of names) {
     (facts as Record<string, unknown>)[name] = EXTRACTOR_FNS[name](groups);
@@ -147,7 +139,6 @@ export function runExtractors(text: string, names: readonly ExtractorName[], dep
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
   selection: Readonly<Record<string, readonly string[] | undefined>>,
-  deps: ExtractorDeps = {},
 ): DerivedFacts | undefined {
   const fields: Record<string, FieldFacts> = {};
   for (const field of Object.keys(selection).sort()) {
@@ -155,7 +146,7 @@ export function deriveFactsFromPlaintext(
     if (names.length === 0) continue;
     const value = body[field];
     if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
-    fields[field] = runExtractors(value, names, deps);
+    fields[field] = runExtractors(value, names);
   }
   return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };
 }

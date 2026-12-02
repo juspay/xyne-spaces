@@ -184,7 +184,6 @@ import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
 import sdkSsoRoutes from '@/routes/sdk-sso';
 import { authenticateSdk } from '@/middleware/sdkAuth';
 import { EXTRACTORS, isComposeTemplateName, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import type { ZodError } from 'zod';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
@@ -452,7 +451,7 @@ export class App {
         res.status(400).json({ error: 'Bad request', message: 'text must be a string and extractors known extractor names' });
         return;
       }
-      res.json(runExtractors(req.body.text, req.body.extractors, { hashText: formEntityValueTextHash }));
+      res.json(runExtractors(req.body.text, req.body.extractors));
     });
     // `{ items: [{ text, extractors }] }` → `{ results: [<facts per item, in order>] }`: all of
     // a request's values in one call. A bad item fails the whole call, naming its `index`.
@@ -472,7 +471,7 @@ export class App {
         return;
       }
       const valid = items as { text: string; extractors: ExtractorName[] }[];
-      res.json({ results: valid.map(({ text, extractors }) => runExtractors(text, extractors, { hashText: formEntityValueTextHash })) });
+      res.json({ results: valid.map(({ text, extractors }) => runExtractors(text, extractors)) });
     });
     // TEMPORARY (XYNE-67075), like extract-batch: the transformer the encryption service calls
     // with decrypted inputs to build a value the backend stores but cannot build itself (a

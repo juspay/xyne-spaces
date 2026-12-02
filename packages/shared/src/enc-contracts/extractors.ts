@@ -147,7 +147,7 @@ export interface ExtractorOutput {
   emojiShortcodes: string[];
   /**
    * Keyed hash of the trimmed, lowercased text, for exact-match filters on a column whose text is
-   * encrypted (`form_entity_values.textHash`); null when the text is blank. Needs `hashText`.
+   * encrypted (`form_entity_values.textHash`); null when the text is blank. Needs `setTextHashKey`.
    */
   textHash: string | null;
 }

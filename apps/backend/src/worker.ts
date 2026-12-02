@@ -6,6 +6,7 @@ import { config as appConfig } from '@/config/env'
 import { DatabaseClient } from '@/database/client'
 import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
+import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { vespaFileWorker } from './workers/vespaFileWorker'
 // import {
@@ -80,6 +81,7 @@ class WorkerService {
     try {
       // Initialize metrics
       initializeOpenTelemetry();
+      initTextHashKey()
 
       await DatabaseClient.connect()
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect()
