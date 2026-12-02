@@ -205,10 +205,7 @@ async function approveOrganised(job: ImportJob, sent: Record<string, { channelId
   job.log.push(`Organised by ${job.userEmail}: ${inChannels} page${inChannels === 1 ? '' : 's'} placed in channels`);
   job.status = 'ingesting';
   await persist(job, true);
-  void ingest(job, {
-    sections: {},
-    organise: { via: job.kind, userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements },
-  });
+  void ingest(job, { via: job.kind, userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements });
   return publicView(job);
 }
 

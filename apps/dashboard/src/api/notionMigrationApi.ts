@@ -61,7 +61,6 @@ export interface NotionImportJob {
   kind: 'token' | 'oauth';
   userId: string;
   status: NotionImportStatus;
-  channel?: string;
   notionWorkspace?: string;
   log: string[];
   /** An import waiting in Organise: every page, parents before their children. */
