@@ -11,9 +11,6 @@ export type NotionImportStatus =
   | 'failed'
   | 'cancelled';
 
-/** The importer's access choice for one top-level Notion page (and everything under it). */
-export type NotionSectionChoice = 'public' | 'private-owner' | 'private-me' | 'skip';
-
 /**
  * Where the user puts a page they created in Notion (OAuth import): a channel (its root, one of its folders, or a new
  * folder) or Canvases (channelId null). Access stays as in Notion either way; this only decides where it's listed.
@@ -58,15 +55,6 @@ export interface NotionChannel {
   members: number;
 }
 
-export interface NotionSection {
-  key: string;
-  title: string;
-  pages: number;
-  databases: number;
-  notionOwner?: { name: string; email?: string };
-  spacesOwner?: { id: string; name: string; email: string };
-}
-
 export interface NotionImportJob {
   id: string;
   /** token = token import (a pasted Notion integration token); oauth = OAuth import (Connect Notion, the user's own pages) */
@@ -76,8 +64,7 @@ export interface NotionImportJob {
   channel?: string;
   notionWorkspace?: string;
   log: string[];
-  sections?: NotionSection[];
-  /** OAuth import waiting in Organise: every page, parents before their children. */
+  /** An import waiting in Organise: every page, parents before their children. */
   pages?: NotionPageItem[];
   summary?: {
     created: number;
@@ -125,12 +112,6 @@ export const notionMigrationApi = {
   listMine: async (): Promise<{ jobs: NotionImportJob[] }> =>
     (await apiInstance.get<{ jobs: NotionImportJob[] }>(`${BASE}/mine`)).data,
 
-  approve: async (
-    jobId: string,
-    input: { channel?: string | undefined; sections: Record<string, NotionSectionChoice> },
-  ): Promise<NotionImportJob> =>
-    (await apiInstance.post<NotionImportJob>(`${BASE}/jobs/${jobId}/approve`, input)).data,
-
   /** Channels the signed-in user can put their Notion pages into. */
   /** Discard an import that's waiting for review or Organise (nothing was created yet). */
   cancel: async (jobId: string): Promise<NotionImportJob> =>
@@ -147,7 +128,7 @@ export const notionMigrationApi = {
       )
     ).data.folders,
 
-  /** OAuth import: start it with where each of the user's own pages goes. */
+  /** Start the import (token or OAuth) with where each of the user's own pages goes. */
   organise: async (
     jobId: string,
     placements: Record<string, NotionPlacement>,
