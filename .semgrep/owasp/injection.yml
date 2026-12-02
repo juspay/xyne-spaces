@@ -1,0 +1,69 @@
+# OWASP A03:2021 Injection.
+rules:
+  - id: owasp-a03-prisma-raw-unsafe
+    message: >-
+      $METHOD runs the string as SQL without parameters. Use the tagged-template
+      form ($queryRaw`... ${value}`) or Prisma.sql so values are bound, not concatenated.
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A03:2021 - Injection"
+      cwe: "CWE-89: SQL Injection"
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$METHOD($QUERY, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^\$(queryRawUnsafe|executeRawUnsafe)$
+      - metavariable-pattern:
+          metavariable: $QUERY
+          patterns:
+            - pattern-not: '"..."'
+            - pattern-not: "'...'"
+            - pattern-not: "`...`"
+
+  - id: owasp-a03-prisma-raw-fragment
+    message: >-
+      Prisma.raw() inserts its argument into SQL as-is. Use Prisma.sql or
+      Prisma.join with bound values; reserve Prisma.raw for constant identifiers.
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A03:2021 - Injection"
+      cwe: "CWE-89: SQL Injection"
+    patterns:
+      - pattern: Prisma.raw($ARG)
+      - pattern-not: Prisma.raw("...")
+      - pattern-not: Prisma.raw('...')
+
+  - id: owasp-a03-eval
+    message: eval() and new Function() run strings as code. Parse the data instead.
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A03:2021 - Injection"
+      cwe: "CWE-95: Eval Injection"
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: new Function(...)
+
+  - id: owasp-a03-shell-command-string
+    message: >-
+      A shell command is built from a dynamic string. Use execFile/spawn with an
+      argument array so input cannot add shell syntax.
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A03:2021 - Injection"
+      cwe: "CWE-78: OS Command Injection"
+    patterns:
+      - pattern-either:
+          - pattern: $CP.exec($CMD, ...)
+          - pattern: $CP.execSync($CMD, ...)
+          - pattern: exec($CMD, ...)
+          - pattern: execSync($CMD, ...)
+      - metavariable-pattern:
+          metavariable: $CMD
+          pattern-either:
+            - pattern: "`...${...}...`"
+            - pattern: $A + $B

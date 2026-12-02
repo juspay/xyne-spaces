@@ -1,0 +1,30 @@
+# Paths the OWASP Semgrep scan (ci.yml, job `owasp`) skips. This file replaces
+# Semgrep's built-in ignore list, so the usual build and dependency folders are
+# listed here too.
+node_modules/
+dist/
+build/
+coverage/
+.next/
+*.min.js
+*.map
+pnpm-lock.yaml
+
+# Rule fixtures: they contain the bad patterns on purpose.
+.semgrep/
+
+# Generated code.
+apps/backend/src/generated/
+packages/shared/src/generated/
+
+# Tests and retired tooling: they disable TLS, log fixtures and build shell
+# strings on purpose.
+test/
+tests/
+__tests__/
+*.test.ts
+*.test.tsx
+*.test.mjs
+*.spec.ts
+*.spec.tsx
+tools/xyne-automation-old/

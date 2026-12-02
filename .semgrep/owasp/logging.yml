@@ -1,0 +1,14 @@
+# OWASP A09:2021 Security Logging and Monitoring Failures.
+rules:
+  - id: owasp-a09-log-revealed-content
+    message: >-
+      reveal() exposes encrypted user content and this sends it to the logs. Log
+      ids or lengths instead of the content.
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+      cwe: "CWE-532: Sensitive Information in Log File"
+    pattern-either:
+      - pattern: $LOGGER.$LEVEL(..., <... reveal(...) ...>, ...)
+      - pattern: console.$LEVEL(..., <... reveal(...) ...>, ...)

@@ -1,0 +1,16 @@
+# OWASP A03:2021 Injection (cross-site scripting) in React components.
+rules:
+  - id: owasp-a03-react-inner-html
+    message: >-
+      dangerouslySetInnerHTML renders raw HTML. Pass it through DOMPurify.sanitize
+      (or the shared sanitizer) first.
+    severity: WARNING
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A03:2021 - Injection"
+      cwe: "CWE-79: Cross-site Scripting"
+    patterns:
+      - pattern: "<$EL dangerouslySetInnerHTML={{__html: $HTML}} />"
+      - pattern-not: "<$EL dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}} />"
+      - pattern-not: "<$EL dangerouslySetInnerHTML={{__html: sanitize(...)}} />"
+      - pattern-not: '<$EL dangerouslySetInnerHTML={{__html: "..."}} />'

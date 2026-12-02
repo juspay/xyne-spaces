@@ -1,0 +1,60 @@
+# OWASP A02:2021 Cryptographic Failures, A07:2021 Identification and Authentication Failures.
+rules:
+  - id: owasp-a02-weak-hash
+    message: >-
+      $ALGO is broken for security use. Use sha256 or stronger; for passwords use
+      a password hash (argon2, bcrypt, scrypt). Ids, cache keys and dedupe keys are
+      fine: mark them with `// nosemgrep: owasp-a02-weak-hash` and a reason.
+    severity: WARNING
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A02:2021 - Cryptographic Failures"
+      cwe: "CWE-328: Use of Weak Hash"
+    patterns:
+      - pattern: $CRYPTO.createHash("$ALGO")
+      - metavariable-regex:
+          metavariable: $ALGO
+          regex: (?i)^(md4|md5|sha1)$
+
+  - id: owasp-a02-tls-verification-disabled
+    message: >-
+      TLS certificate verification is turned off, so any server can impersonate
+      this one. Trust the right CA instead (the ca option or NODE_EXTRA_CA_CERTS).
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A02:2021 - Cryptographic Failures"
+      cwe: "CWE-295: Improper Certificate Validation"
+    pattern-either:
+      - pattern: "{..., rejectUnauthorized: false, ...}"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+      - pattern: process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = "0"
+
+  - id: owasp-a02-insecure-random-secret
+    message: >-
+      Math.random() is predictable. Use crypto.randomBytes / crypto.randomUUID for
+      tokens, ids and secrets. Lock owners and dedupe keys are fine: mark them with
+      `// nosemgrep: owasp-a02-insecure-random-secret` and a reason.
+    severity: WARNING
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A02:2021 - Cryptographic Failures"
+      cwe: "CWE-338: Weak PRNG"
+    patterns:
+      - pattern: $NAME = <... Math.random() ...>
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i).*(token|secret|password|nonce|salt|apikey|api_key|otp).*
+
+  - id: owasp-a07-jwt-unsafe-verify
+    message: >-
+      This JWT check accepts tokens it should reject (expired, or the "none"
+      algorithm). Verify with an explicit algorithm list and keep expiry checks on.
+    severity: ERROR
+    languages: [typescript, javascript]
+    metadata:
+      owasp: "A07:2021 - Identification and Authentication Failures"
+      cwe: "CWE-347: Improper Verification of Cryptographic Signature"
+    pattern-either:
+      - pattern: '$JWT.verify($T, $K, {..., ignoreExpiration: true, ...}, ...)'
+      - pattern: '$JWT.verify($T, $K, {..., algorithms: [..., "none", ...], ...}, ...)'
