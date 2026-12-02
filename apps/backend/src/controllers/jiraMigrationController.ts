@@ -1,4 +1,4 @@
-import { syncToYSweet } from '@/utils/ysweetUtils';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
@@ -1844,11 +1844,11 @@ export class JiraMigrationController {
     try {
       const connectId = newConnectId();
       const blocks = this.buildMigrationReportCanvasBlocks(result) as BlockNoteBlock[];
-      const synced = await syncToYSweet(canvasId, blocks, actorUserId);
-      if (!synced) {
+      const written = await writeCanvasContent(canvasId, blocks, { workspaceId: canvasChannel.workspaceId, dbWrite: false });
+      if (!written) {
         throw new Error(`Failed to save Jira migration report canvas ${canvasId} to Y-Sweet`);
       }
-      await createMigrationReportCanvasTx(canvasId, canvasChannel, result, channelId, actorUserId, now, this, participantId, connectId);
+      await createMigrationReportCanvasTx(canvasId, canvasChannel, result, channelId, actorUserId, now, this, participantId, connectId, written.content);
     } catch (error) {
       logger.error('[JiraMigration] Canvas report create failed', error, {
         jiraProjectKey: result.jiraProjectKey,
