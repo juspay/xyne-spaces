@@ -53,6 +53,18 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
   ];
 }
 
+/**
+ * The answer half of encryptedRoute alone, for a route with no client-encrypted request field
+ * whose answer carries stored content: the request runs with DEK passthrough (rows keep their
+ * workspace-DEK ciphertext), and the JSON answer is re-encrypted for the caller's transit key
+ * (transform-response: stored ciphertext, and plaintext fields the encryption service's config
+ * names). The caller must be one transformResponse serves (a session with a transit key, or the
+ * ingress transit proxy).
+ */
+export function encryptedAnswer() {
+  return [enterDekPassthrough, transformResponse];
+}
+
 export type EncryptedRouteOptions = {
   /** This route's request shape. */
   contract: RequestContract;

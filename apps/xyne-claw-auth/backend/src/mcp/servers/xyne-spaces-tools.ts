@@ -3829,9 +3829,11 @@ async function fetchFullTranscript(
 
   let text: string;
   try {
-    text = await spacesFetchText(
+    // JSON `{ transcript }`: through the transit proxy the transcript arrives encrypted and the
+    // proxy opens it (the proxy only opens fields of JSON answers).
+    text = ((await spacesFetch(
       `/api/calls/claw/${encodeURIComponent(call.externalId)}/download-transcript`,
-    );
+    )) as { transcript: string }).transcript;
   } catch (e) {
     const msg = errMsg(e);
     if (msg.includes("403")) return `\n\n(No transcript: you do not have access to "${label}".)`;

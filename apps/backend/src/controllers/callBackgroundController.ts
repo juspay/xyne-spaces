@@ -28,7 +28,7 @@ const imagePath = (id: string, variant: 'full' | 'thumb'): string =>
 export const MAX_BACKGROUND_BYTES = 2 * 1024 * 1024;
 export const MAX_BACKGROUND_THUMB_BYTES = 256 * 1024;
 
-const backgroundEntrySchema = z.object({
+export const backgroundEntrySchema = z.object({
   id: z.string().uuid(),
   label: z.string().trim().min(1).max(40),
 });

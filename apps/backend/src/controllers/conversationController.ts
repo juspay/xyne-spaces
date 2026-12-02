@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
 import type { replyToConversationClient } from '@xyne/shared';
-import type { ContractRequest } from '@/types/express';
+import type { AuthenticatedUser, ContractRequest } from '@/types/express';
 import { isEncryptedField } from '@xyne/shared';
-import type { FieldFacts } from '@xyne/shared';
+import type { DerivedFacts, FieldFacts } from '@xyne/shared';
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import {
   ConversationRepository,
@@ -84,6 +84,23 @@ interface UserInfo {
   email: string;
   picture?: string;
 }
+
+/** What `reply` needs: the checked request, without req/res. */
+type ReplyInput = {
+  conversationId: string;
+  content: string | undefined;
+  msgType: MessageType | undefined;
+  visibleTo: string | null | undefined;
+  showInChannel: boolean;
+  files: Express.Multer.File[];
+  thumbnails: Express.Multer.File[];
+  fileMetadata: Array<{ fileIndex: number; hasThumbnail: boolean; thumbnailIndex?: number }> | undefined;
+  user: AuthenticatedUser;
+  derived: DerivedFacts | undefined;
+};
+
+/** An answer `reply` / `handleBotCommand` return instead of writing it: its status and JSON body. */
+type ReplyOutcome = { status: number; body: unknown };
 
 // Zod schema for validating file metadata structure
 const fileMetadataSchema = z.array(
@@ -521,11 +538,12 @@ export class ConversationController {
         });
 
         // Handle bot command with the new conversation ID
-        await this.handleBotCommand(content.trim(), conversation.conversationId, userId, res, {
+        const outcome = await this.handleBotCommand(content.trim(), conversation.conversationId, userId, {
           isNewConversation: true,
           channelId,
           initialMessageId: conversation.conversationId,
         });
+        res.status(outcome.status).json(outcome.body);
         return;
       }
 
@@ -966,7 +984,6 @@ export class ConversationController {
           .files || {};
       const files = reqFiles['files'] || [];
       const thumbnails = reqFiles['thumbnails'] || [];
-      const userId = req.user!.id;
       const showInChannel = req.body.showInChannel === true || req.body.showInChannel === 'true';
 
       // Parse file metadata if present
@@ -991,285 +1008,304 @@ export class ConversationController {
         }
       }
 
-      if (files.length > 0) {
-        logger.info('🎯 [CONVERSATION-API] Reply with files:', {
-          conversationId,
-          userId,
-          filesCount: files.length,
-          thumbnailsCount: thumbnails.length,
-          hasFileMetadata: !!fileMetadata,
-        });
-      }
-
-      // Validate required fields - either content or files must be present
-      if ((!content || content.trim() === '') && files.length === 0) {
-        res.status(400).json({ error: 'Message content or files are required' });
-        return;
-      }
-
-      const conversation = await this.conversationRepository.findById(conversationId);
-      if (!conversation) {
-        res.status(404).json({ error: 'Conversation not found' });
-        return;
-      }
-
-      // 🔒 SECURITY FIX: PREVENT AUTO-ADD TO PRIVATE CHANNELS
-      // Fetch channel once for reuse throughout function
-      const channel = await this.channelRepository.findById(conversation.channelId);
-      const isParticipant = await this.channelParticipantRepository.isParticipant(
-        conversation.channelId,
-        userId
-      );
-      if (!isParticipant) {
-        // Only auto-add for PUBLIC channels
-        if (channel && channel.visibility === 'PUBLIC') {
-          await this.channelParticipantRepository.addParticipant(
-            conversation.channelId,
-            userId,
-            ChannelRole.MEMBER
-          );
-        } else {
-          // PRIVATE channels require explicit invitation
-          res.status(403).json({
-            error: 'Access denied - you must be a member of this private channel to reply',
-            code: 'NOT_CHANNEL_MEMBER',
-          });
-          return;
-        }
-      }
-
-      // Upload files if any
-      let uploadedFiles: UploadedFileResult[] = [];
-      if (files.length > 0) {
-        try {
-          uploadedFiles = await uploadFiles(
-            files,
-            thumbnails.length > 0 ? thumbnails : undefined,
-            fileMetadata
-          );
-        } catch (error) {
-          logger.error('File upload failed:', error);
-          // Send the actual error message to the client
-          const errorMessage = error instanceof Error ? error.message : 'File upload failed';
-          res.status(400).json({ error: errorMessage });
-          return;
-        }
-      }
-
-      // Check if this is a bot command (only for text content, not file uploads).
-      // Content that arrived as workspace-DEK ciphertext is opaque here; the encryption
-      // service's extracted command (req.derived) stands in for parsing it.
-      const derived = req.derived;
-      // The reply route runs unencrypted today (contract `sourceToDerived: {}`), so no facts
-      // arrive; once `content` is listed in its contract they appear under `fields.content`.
-      const facts: FieldFacts | undefined = (derived?.fields as Record<string, FieldFacts> | undefined)?.content;
-      // Encrypted content is stored only with the visible length the encryption service measured;
-      // a rule whose extraction policy leaves out `text` cannot be accepted (policy lives in the
-      // encryption service's database, so this is a configuration error, not a client one).
-      if (content && isEncryptedField(content) && facts?.textLength === undefined) {
-        res.status(400).json({
-          error: 'Encrypted content arrived without its derived length',
-          code: 'ENC_DERIVED_INVALID',
-        });
-        return;
-      }
-      const isBotCommand = facts?.isBotCommand !== undefined
-        ? facts.isBotCommand
-        : Boolean(content && content.trim() && BotCommandParser.isBotCommand(content.trim()));
-      if (isBotCommand) {
-        const commandText = facts?.isBotCommand !== undefined
-          ? facts.commandName
-            ? `/${facts.commandName} ${facts.commandArgs ?? ''}`
-            : '/'
-          : undefined;
-        await this.handleBotCommand(content ? content.trim() : '', conversationId, userId, res, { commandText });
-        return;
-      }
-
-      // Generate child conversation ID if showInChannel is true
-      const childConversationId = showInChannel ? uuidv4() : undefined;
-
-      // Create message
-      const messageData: CreateMessageInput = {
+      const outcome = await this.reply({
         conversationId,
-        senderId: userId,
-        content: content ? content.trim() : '',
-        msgType: msgType || MessageType.USER,
-        hasAttachment: files.length > 0,
-        showInChannel: showInChannel,
-        childConversationId: childConversationId,
-        visibleTo: visibleTo ?? null,
-        contentLength: facts?.textLength,
-      };
-
-      const message = await this.messageRepository.create(messageData);
-
-      // Create attachment records if files were uploaded
-      if (uploadedFiles.length > 0) {
-        const attachmentData: CreateMessageAttachmentInput[] = uploadedFiles.map((file) => ({
-          entityId: message.messageId,
-          entityType: AttachmentEntityType.CHAT,
-          channelId: conversation.channelId,
-          originalFilename: file.originalName,
-          size: file.fileSize,
-          mimetype: file.mimeType,
-          url: file.fileUrl,
-          thumbnailUrl: file.thumbnailUrl ?? undefined,
-          width: file.width,
-          height: file.height,
-          uploadedByUserId: userId,
-          createdBy: userId,
-          storageProvider: config.fileStorage.provider,
-          conversationId: conversationId,
-          workspaceId: req.user!.workspaceId!,
-          metadata: file.metadata || {},
-        }));
-
-        await this.messageAttachmentRepository.createMany(attachmentData);
-      }
-
-      // Fetch created attachments from database
-      const attachments =
-        uploadedFiles.length > 0
-          ? await this.messageAttachmentRepository.findByMessageId(message.messageId)
-          : [];
-
-      // Push Vespa job for message indexing
-      this.pushVespaJobForMessage(message.messageId, userId, req.user!.workspaceId!).catch(
-        (error) => {
-          logger.error(
-            `[ConversationController] Error pushing Vespa job for message ${message.messageId}:`,
-            error
-          );
-        }
-      );
-
-      // Create child conversation if showInChannel is true (similar to mutator logic)
-      if (showInChannel && childConversationId) {
-        // Create a new conversation for this message in the channel
-        await this.conversationRepository.create({
-          conversationId: childConversationId,
-          channelId: conversation.channelId,
-          createdBy: userId,
-          initialMessageId: message.messageId,
-          parentMessageId: conversation.initialMessageId,
-          pinned: false,
-        });
-        await messageMetadataService.syncInitialMessageMd(childConversationId);
-        await messageMetadataService.syncParentMessageMd(childConversationId);
-
-        logger.info(
-          `📤 [SEND-TO-CHANNEL] Created child conversation ${childConversationId} for message ${message.messageId}`
-        );
-      }
-
-      // Update conversation reply count and last activity
-      await this.conversationRepository.incrementReplyCount(conversationId);
-
-      if (
-        message.msgType === MessageType.USER &&
-        req.user?.workspaceId &&
-        channel?.scopeType === ChannelScopeType.DEFAULT
-      ) {
-        void processMeetLinksFromChatMessage(
-          // Extracted Meet links stand in for encrypted content.
-          facts?.meetLinks ? facts.meetLinks.join(' ') : message.content,
-          req.user.workspaceId,
-          conversationId,
-          message.messageId,
-        ).catch((error) => {
-          logger.error('[ConversationController] Failed to process meet links from reply', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-            conversationId,
-            messageId: message.messageId,
-          });
-        });
-      }
-
-      // Update reply count for previous message's child conversation if it exists
-      // This matches the mutator logic - get the most recent previous message (limit 1) and check if it has showInChannel
-      const mostRecentPrevMsg = await this.messageRepository.getMostRecentPreviousMessage(
-        conversationId,
-        message.createdAt
-      );
-
-      // Check if it has showInChannel and childConversationId
-      if (mostRecentPrevMsg?.showInChannel && mostRecentPrevMsg.childConversationId) {
-        await this.conversationRepository.update(mostRecentPrevMsg.childConversationId, {
-          replyCount: 1,
-        });
-      }
-
-      // Get sender info
-      const senderInfo = await this.getUserInfo(message.senderId);
-
-      // Broadcast message via WebSocket
-      const chatMessage = {
-        messageId: message.messageId,
-        conversationId: message.conversationId,
-        channelId: conversation.channelId,
-        senderId: message.senderId,
-        senderName: senderInfo.name,
-        senderPicture: senderInfo.picture,
-        content: message.content,
-        msgType: message.msgType,
-        hasAttachment: message.hasAttachment,
-        attachments: attachments,
-        createdAt: message.createdAt,
-      };
-
-      // Real-time broadcast via WebSocket (using session method for now)
-      await websocketService.broadcastToSession(conversationId, 'new_message', chatMessage);
-
-      // Also broadcast via Redis for horizontal scaling (using session method for now)
-      await redisService.broadcastMessageToSession(conversationId, chatMessage);
-
-      const handler = new MessagesSideEffectHandler({
-        userID: userId,
-        workspaceId: req.user!.workspaceId!,
-        role: req.user!.role!,
-        memberId: req.user!.memberId!,
-        orgRole: req.user!.orgRole!,
+        content,
+        msgType,
+        visibleTo,
+        showInChannel,
+        files,
+        thumbnails,
+        fileMetadata,
+        user: req.user!,
+        derived: req.derived,
       });
-      handler
-        .onInsert({
-          entityId: message.messageId,
-          entityType: 'messages',
-          operation: 'insert',
-          ...(derived ? { derived } : {}),
-        })
-        .catch((err) => logger.error('Side-effect handler error: replyToConversation', err));
-
-      const response: SendMessageResponse = {
-        messageId: message.messageId,
-        conversationId: message.conversationId,
-        content: message.content,
-        msgType: message.msgType,
-        hasAttachment: message.hasAttachment,
-        edited: (message as Message & { edited?: boolean }).edited ?? false,
-        attachments: attachments.map((att) => ({
-          attachmentId: att.id,
-          fileName: att.originalFilename,
-          fileSize: att.size,
-          mimeType: att.mimetype,
-          fileUrl: att.url,
-          thumbnailUrl: att.thumbnailUrl,
-          uploadedBy: att.uploadedByUserId,
-          messageId: att.entityId,
-          conversationId: att.conversationId,
-          createdAt: att.createdAt,
-          metadata: att.metadata,
-        })),
-        createdAt: message.createdAt,
-        sender: senderInfo,
-      };
-
-      res.status(201).json(response);
+      res.status(outcome.status).json(outcome.body);
     } catch (error) {
       logger.error('Error replying to conversation:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   };
+
+  /**
+   * A reply in a thread, from the checked request: the dashboard's POST
+   * /conversations/:conversationId/messages (replyToConversation) and the typed
+   * POST /conversations/claw/:conversationId/messages. `content` is plaintext or workspace-DEK
+   * ciphertext; for ciphertext, `derived` holds the facts the decisions below read. The answer is
+   * returned, never written: refusals and errors as their status and body.
+   */
+  async reply(input: ReplyInput): Promise<ReplyOutcome> {
+    const { conversationId, content, msgType, visibleTo, showInChannel, files, thumbnails, fileMetadata, user, derived } = input;
+    const userId = user.id;
+    if (files.length > 0) {
+      logger.info('🎯 [CONVERSATION-API] Reply with files:', {
+        conversationId,
+        userId,
+        filesCount: files.length,
+        thumbnailsCount: thumbnails.length,
+        hasFileMetadata: !!fileMetadata,
+      });
+    }
+
+    // Validate required fields - either content or files must be present
+    if ((!content || content.trim() === '') && files.length === 0) {
+      return { status: 400, body: { error: 'Message content or files are required' } };
+    }
+
+    const conversation = await this.conversationRepository.findById(conversationId);
+    if (!conversation) {
+      return { status: 404, body: { error: 'Conversation not found' } };
+    }
+
+    // 🔒 SECURITY FIX: PREVENT AUTO-ADD TO PRIVATE CHANNELS
+    // Fetch channel once for reuse throughout function
+    const channel = await this.channelRepository.findById(conversation.channelId);
+    const isParticipant = await this.channelParticipantRepository.isParticipant(
+      conversation.channelId,
+      userId
+    );
+    if (!isParticipant) {
+      // Only auto-add for PUBLIC channels
+      if (channel && channel.visibility === 'PUBLIC') {
+        await this.channelParticipantRepository.addParticipant(
+          conversation.channelId,
+          userId,
+          ChannelRole.MEMBER
+        );
+      } else {
+        // PRIVATE channels require explicit invitation
+        return { status: 403, body: {
+          error: 'Access denied - you must be a member of this private channel to reply',
+          code: 'NOT_CHANNEL_MEMBER',
+        } };
+      }
+    }
+
+    // Upload files if any
+    let uploadedFiles: UploadedFileResult[] = [];
+    if (files.length > 0) {
+      try {
+        uploadedFiles = await uploadFiles(
+          files,
+          thumbnails.length > 0 ? thumbnails : undefined,
+          fileMetadata
+        );
+      } catch (error) {
+        logger.error('File upload failed:', error);
+        // Send the actual error message to the client
+        const errorMessage = error instanceof Error ? error.message : 'File upload failed';
+        return { status: 400, body: { error: errorMessage } };
+      }
+    }
+
+    // Check if this is a bot command (only for text content, not file uploads).
+    // Content that arrived as workspace-DEK ciphertext is opaque here; the encryption
+    // service's extracted command (`derived`) stands in for parsing it.
+    // The reply route runs unencrypted today (contract `sourceToDerived: {}`), so no facts
+    // arrive; once `content` is listed in its contract they appear under `fields.content`.
+    const facts: FieldFacts | undefined = (derived?.fields as Record<string, FieldFacts> | undefined)?.content;
+    // Encrypted content is stored only with the visible length the encryption service measured;
+    // a rule whose extraction policy leaves out `text` cannot be accepted (policy lives in the
+    // encryption service's database, so this is a configuration error, not a client one).
+    if (content && isEncryptedField(content) && facts?.textLength === undefined) {
+      return { status: 400, body: {
+        error: 'Encrypted content arrived without its derived length',
+        code: 'ENC_DERIVED_INVALID',
+      } };
+    }
+    const isBotCommand = facts?.isBotCommand !== undefined
+      ? facts.isBotCommand
+      : Boolean(content && content.trim() && BotCommandParser.isBotCommand(content.trim()));
+    if (isBotCommand) {
+      const commandText = facts?.isBotCommand !== undefined
+        ? facts.commandName
+          ? `/${facts.commandName} ${facts.commandArgs ?? ''}`
+          : '/'
+        : undefined;
+      return this.handleBotCommand(content ? content.trim() : '', conversationId, userId, { commandText });
+    }
+
+    // Generate child conversation ID if showInChannel is true
+    const childConversationId = showInChannel ? uuidv4() : undefined;
+
+    // Create message
+    const messageData: CreateMessageInput = {
+      conversationId,
+      senderId: userId,
+      content: content ? content.trim() : '',
+      msgType: msgType || MessageType.USER,
+      hasAttachment: files.length > 0,
+      showInChannel: showInChannel,
+      childConversationId: childConversationId,
+      visibleTo: visibleTo ?? null,
+      contentLength: facts?.textLength,
+    };
+
+    const message = await this.messageRepository.create(messageData);
+
+    // Create attachment records if files were uploaded
+    if (uploadedFiles.length > 0) {
+      const attachmentData: CreateMessageAttachmentInput[] = uploadedFiles.map((file) => ({
+        entityId: message.messageId,
+        entityType: AttachmentEntityType.CHAT,
+        channelId: conversation.channelId,
+        originalFilename: file.originalName,
+        size: file.fileSize,
+        mimetype: file.mimeType,
+        url: file.fileUrl,
+        thumbnailUrl: file.thumbnailUrl ?? undefined,
+        width: file.width,
+        height: file.height,
+        uploadedByUserId: userId,
+        createdBy: userId,
+        storageProvider: config.fileStorage.provider,
+        conversationId: conversationId,
+        workspaceId: user.workspaceId!,
+        metadata: file.metadata || {},
+      }));
+
+      await this.messageAttachmentRepository.createMany(attachmentData);
+    }
+
+    // Fetch created attachments from database
+    const attachments =
+      uploadedFiles.length > 0
+        ? await this.messageAttachmentRepository.findByMessageId(message.messageId)
+        : [];
+
+    // Push Vespa job for message indexing
+    this.pushVespaJobForMessage(message.messageId, userId, user.workspaceId!).catch(
+      (error) => {
+        logger.error(
+          `[ConversationController] Error pushing Vespa job for message ${message.messageId}:`,
+          error
+        );
+      }
+    );
+
+    // Create child conversation if showInChannel is true (similar to mutator logic)
+    if (showInChannel && childConversationId) {
+      // Create a new conversation for this message in the channel
+      await this.conversationRepository.create({
+        conversationId: childConversationId,
+        channelId: conversation.channelId,
+        createdBy: userId,
+        initialMessageId: message.messageId,
+        parentMessageId: conversation.initialMessageId,
+        pinned: false,
+      });
+      await messageMetadataService.syncInitialMessageMd(childConversationId);
+      await messageMetadataService.syncParentMessageMd(childConversationId);
+
+      logger.info(
+        `📤 [SEND-TO-CHANNEL] Created child conversation ${childConversationId} for message ${message.messageId}`
+      );
+    }
+
+    // Update conversation reply count and last activity
+    await this.conversationRepository.incrementReplyCount(conversationId);
+
+    if (
+      message.msgType === MessageType.USER &&
+      user.workspaceId &&
+      channel?.scopeType === ChannelScopeType.DEFAULT
+    ) {
+      void processMeetLinksFromChatMessage(
+        // Extracted Meet links stand in for encrypted content.
+        facts?.meetLinks ? facts.meetLinks.join(' ') : message.content,
+        user.workspaceId,
+        conversationId,
+        message.messageId,
+      ).catch((error) => {
+        logger.error('[ConversationController] Failed to process meet links from reply', {
+          error: error instanceof Error ? error.message : 'Unknown error',
+          conversationId,
+          messageId: message.messageId,
+        });
+      });
+    }
+
+    // Update reply count for previous message's child conversation if it exists
+    // This matches the mutator logic - get the most recent previous message (limit 1) and check if it has showInChannel
+    const mostRecentPrevMsg = await this.messageRepository.getMostRecentPreviousMessage(
+      conversationId,
+      message.createdAt
+    );
+
+    // Check if it has showInChannel and childConversationId
+    if (mostRecentPrevMsg?.showInChannel && mostRecentPrevMsg.childConversationId) {
+      await this.conversationRepository.update(mostRecentPrevMsg.childConversationId, {
+        replyCount: 1,
+      });
+    }
+
+    // Get sender info
+    const senderInfo = await this.getUserInfo(message.senderId);
+
+    // Broadcast message via WebSocket
+    const chatMessage = {
+      messageId: message.messageId,
+      conversationId: message.conversationId,
+      channelId: conversation.channelId,
+      senderId: message.senderId,
+      senderName: senderInfo.name,
+      senderPicture: senderInfo.picture,
+      content: message.content,
+      msgType: message.msgType,
+      hasAttachment: message.hasAttachment,
+      attachments: attachments,
+      createdAt: message.createdAt,
+    };
+
+    // Real-time broadcast via WebSocket (using session method for now)
+    await websocketService.broadcastToSession(conversationId, 'new_message', chatMessage);
+
+    // Also broadcast via Redis for horizontal scaling (using session method for now)
+    await redisService.broadcastMessageToSession(conversationId, chatMessage);
+
+    const handler = new MessagesSideEffectHandler({
+      userID: userId,
+      workspaceId: user.workspaceId!,
+      role: user.role!,
+      memberId: user.memberId!,
+      orgRole: user.orgRole!,
+    });
+    handler
+      .onInsert({
+        entityId: message.messageId,
+        entityType: 'messages',
+        operation: 'insert',
+        ...(derived ? { derived } : {}),
+      })
+      .catch((err) => logger.error('Side-effect handler error: replyToConversation', err));
+
+    const response: SendMessageResponse = {
+      messageId: message.messageId,
+      conversationId: message.conversationId,
+      content: message.content,
+      msgType: message.msgType,
+      hasAttachment: message.hasAttachment,
+      edited: (message as Message & { edited?: boolean }).edited ?? false,
+      attachments: attachments.map((att) => ({
+        attachmentId: att.id,
+        fileName: att.originalFilename,
+        fileSize: att.size,
+        mimeType: att.mimetype,
+        fileUrl: att.url,
+        thumbnailUrl: att.thumbnailUrl,
+        uploadedBy: att.uploadedByUserId,
+        messageId: att.entityId,
+        conversationId: att.conversationId,
+        createdAt: att.createdAt,
+        metadata: att.metadata,
+      })),
+      createdAt: message.createdAt,
+      sender: senderInfo,
+    };
+
+    return { status: 201, body: response };
+  }
+
 
   // PUT /api/conversations/{conversationId}/pin - Toggle conversation pin
   toggleConversationPin = async (req: Request, res: Response): Promise<void> => {
@@ -1418,7 +1454,6 @@ export class ConversationController {
     content: string,
     conversationId: string,
     userId: string,
-    res: Response,
     options?: {
       isNewConversation?: boolean;
       channelId?: string;
@@ -1429,7 +1464,7 @@ export class ConversationController {
        */
       commandText?: string;
     }
-  ): Promise<void> {
+  ): Promise<ReplyOutcome> {
     try {
       const commandText = options?.commandText ?? content;
       // Parse and validate bot command
@@ -1499,11 +1534,13 @@ export class ConversationController {
           await redisService.broadcastMessageToSession(conversationId, chatMessage);
         }
 
-        res.status(400).json({
-          error: parseResult.error,
-          messageId: errorMessage.messageId,
-        });
-        return;
+        return {
+          status: 400,
+          body: {
+            error: parseResult.error,
+            messageId: errorMessage.messageId,
+          },
+        };
       }
 
       // Create trigger message with execution ID
@@ -1608,7 +1645,7 @@ export class ConversationController {
           data: conversationMessage,
         });
 
-        res.status(201).json({
+        return { status: 201, body: {
           conversationId,
           channelId: options.channelId,
           messageId: triggerMessage.messageId,
@@ -1621,13 +1658,13 @@ export class ConversationController {
             botName: parseResult.botName,
             queued: true,
           },
-        });
+        } };
       } else {
         // Broadcast as regular message
         await websocketService.broadcastToSession(conversationId, 'new_message', chatMessage);
         await redisService.broadcastMessageToSession(conversationId, chatMessage);
 
-        res.status(201).json({
+        return { status: 201, body: {
           messageId: triggerMessage.messageId,
           conversationId: triggerMessage.conversationId,
           content: triggerMessage.content,
@@ -1639,11 +1676,11 @@ export class ConversationController {
             botName: parseResult.botName,
             queued: true,
           },
-        });
+        } };
       }
     } catch (error) {
       logger.error('Error handling bot command:', error);
-      res.status(500).json({ error: 'Failed to process bot command' });
+      return { status: 500, body: { error: 'Failed to process bot command' } };
     }
   }
 

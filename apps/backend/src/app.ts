@@ -86,14 +86,12 @@ import ysweetRoutes, { ysweetStorageKeyRouter, ysweetValidateRouter } from '@/ro
 import canvasRoutes from '@/routes/canvas';
 import internalCanvasRoutes from '@/routes/internalCanvas';
 import { dashboardRouter } from '@/routes/dashboard';
-import pythonQueryRoutes from '@/routes/pythonQuery';
 import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
 import emailRoutes from '@/routes/email';
 // Disabled (LLM)
 // import emailClassificationRoutes from '@/routes/emailClassification';
 // Disabled (LLM)
 // import priorityClassificationRoutes from '@/routes/priorityClassificationRoutes';
-import deskMetricsClawRoutes from '@/routes/deskMetricsClawRoutes';
 // Disabled (LLM)
 // import deskReportPanelRoutes from '@/routes/deskReportPanelRoutes';
 // import aiRetriggerRoutes from '@/routes/aiRetriggerRoutes';
@@ -113,7 +111,6 @@ import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handl
 import { CLAW_CALL_AI_CALLBACK_PATH } from '@/services/callAi/clawCallAiRunner';
 import { handleDeskThreadCanvasCallback } from '@/controllers/deskThreadCanvasCallback.handler';
 import automationWebhookRoutes from '@/automations/routes/webhook-trigger.handler';
-import meetCallbackRoutes from '@/routes/meetCallback';
 import samRoutes from '@/routes/sam';
 import mettleUserSyncRoutes from '@/routes/mettleUserSync';
 // Disabled (LLM)
@@ -280,8 +277,6 @@ export class App {
     this.app.use('/api/automation-webhooks', webhookLimiter, automationWebhookRoutes);
 
 
-    // Claw MCP route (user + app auth)
-    this.app.use('/api/query/claw', authenticateUserOrApp, pythonQueryRoutes);
 
     // Commit analysis routes (auth and ACL required)
 
@@ -290,13 +285,11 @@ export class App {
     // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
     // Disabled (LLM)
     // this.app.use('/api/channels/:channelId/priority-classification', authMiddleware.authenticate, priorityClassificationRoutes);
-    this.app.use('/api/desk-metrics/claw', authenticateUserOrApp, deskMetricsClawRoutes);
     // Disabled (LLM)
     // this.app.use('/api/desk-report', authMiddleware.authenticate, deskReportPanelRoutes);
     // this.app.use('/api/channels/:channelId/ai-retrigger', authMiddleware.authenticate, aiRetriggerRoutes);
 
     // Meet callback route (API key auth - called by SAM service)
-    this.app.use('/api/meet', meetCallbackRoutes);
 
     // SAM transcript ingestion route (API key auth - called by SAM/Pragati service)
     this.app.use('/api/sam/', samRoutes);
