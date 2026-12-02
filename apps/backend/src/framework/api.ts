@@ -1,7 +1,6 @@
 import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
-import jwt from 'jsonwebtoken';
 import type { z } from 'zod';
 import {
   deriveFactsFromPlaintext,
@@ -24,6 +23,7 @@ import {
   type RouteAuths,
   internalAuth,
   auth as apiAuth } from '@xyne/shared';
+import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
 import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
@@ -41,6 +41,7 @@ import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware'
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
+import { clawAppAddress, clawUserLogin, clawUserPath } from './clawUser';
 import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, registerContract } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
@@ -75,6 +76,25 @@ export class ContractError extends Error {
     super(typeof body.error === 'string' ? body.error : body.error !== undefined ? JSON.stringify(body.error) : String(body.message));
     this.name = 'ContractError';
   }
+}
+
+/**
+ * An Express route's answer from a core it shares with a typed route: what `run` returns, as JSON
+ * with `status` (nothing, `undefined`: 204), or the ContractError it throws (its status, body and
+ * headers). Anything else goes on to the app's error handler.
+ */
+export async function sendCoreAnswer(res: Response, run: () => Promise<unknown>, status = 200): Promise<void> {
+  let body: unknown;
+  try {
+    body = await run();
+  } catch (error) {
+    if (!(error instanceof ContractError)) throw error;
+    if (error.headers) res.set(error.headers);
+    res.status(error.status).json(error.body);
+    return;
+  }
+  if (body === undefined) res.status(204).end();
+  else res.status(status).json(body);
 }
 
 /**
@@ -145,8 +165,6 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  * - `slack-app`: the same bot token, for the Slack-compatible API (/apps/slack/...):
  *   slackAuthenticateApp, which also answers every error the Slack way (HTTP 200,
  *   `{ ok: false, error }`), as Slack SDKs expect.
- * - `user-or-app`: a bot token as `app` logs in, else a session (the Claw mounts, which the
- *   Claw MCP calls as the app or as the user; authenticateUserOrApp on the untyped routes).
  * - `s2s`: another Xyne service, `x-s2s-key` against INTERNAL_S2S_KEY (validateS2SKey: the
  *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
  * - `transcription-agent`: the Python transcription agent, `x-api-key` against
@@ -163,30 +181,15 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
 export type RouteAuth = SharedRouteAuth;
 
 /**
- * `user-or-app`: a Bearer token with an `appId` claim (read unverified, only to choose) logs in
- * through authenticateApp, which verifies it; anything else through the session login.
+ * The login a mounted route runs: its own, or `claw-user` for a Claw route's copy at
+ * /internal/claw/user/... (framework/clawUser.ts), which the auth map never names.
  */
-const userOrApp: RequestHandler = (req, res, next) => {
-  const header = req.headers.authorization;
-  const token = header?.startsWith('Bearer ') ? header.substring(7).trim() : '';
-  let decoded: unknown = null;
-  try {
-    decoded = token ? jwt.decode(token) : null;
-  } catch {
-    // Not a JWT: the session login answers it.
-  }
-  if (decoded && typeof decoded === 'object' && 'appId' in decoded) {
-    void authenticateApp(req, res, next);
-    return;
-  }
-  void authMiddleware.authenticate(req, res, next);
-};
+type MountAuth = RouteAuth | 'claw-user';
 
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
-  'user-or-app': [userOrApp],
   's2s': [validateS2SKey as RequestHandler],
   'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
   'internal-service': [internalServiceAuth as RequestHandler],
@@ -381,7 +384,7 @@ export type ControllerOptions<C, A extends AccessChecks> = {
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
 type RouteImpl = {
-  auth: RouteAuth;
+  auth: MountAuth;
   workspaceScoped?: boolean;
   upload?: RequestHandler;
   rateLimit?: RequestHandler;
@@ -408,6 +411,8 @@ export type MountedRoute<C extends AnyRouteContract> = {
  * every request gets, before any route app.ts adds.
  */
 const typedRouter = express.Router(ROUTER_OPTIONS);
+/** The Claw user routes (/internal/claw/user/...): mounted at the app's root, not under /api. */
+const clawUserRouter = express.Router(ROUTER_OPTIONS);
 
 /** The internal API's typed router (`/internal/...` addresses), mounted at the app's root. */
 const internalTypedRouter = express.Router(ROUTER_OPTIONS);
@@ -684,50 +689,47 @@ function containsCiphertext(value: unknown): boolean {
  * The encryption pipeline (encryptedRoute) with the field check and facts step after its
  * transform; where the pipeline does not run (an `app` route without the ingress proxy), the
  * check and facts step alone, so the handler gets the same `derived` and wrapped fields.
- *
- * A `user-or-app` route (the Claw mounts) serves two callers on one address: a bot token, which
- * must come through the ingress transit proxy as on /apps (requireTransitProxyIngress) and gets
- * the pipeline, and a user session, which keeps sending plaintext and gets the check and facts
- * step alone (facts derived here, the field stored encrypted at rest).
  */
 function encryptionSteps(
   contract: AnyRouteContract,
   encryption: { resolveWorkspaceId: (req: Request) => Promise<string> } | undefined,
-  auth: RouteAuth,
+  auth: MountAuth,
 ): RequestHandler[] {
   const requestContract = requestContractOf(contract);
   if (!requestContract || !encryption) return [];
   const fieldsAndFacts = contractFieldsAndFacts(contract, requestContract);
   const steps = encryptedRoute(requestContract, {
     resolveWorkspaceId: encryption.resolveWorkspaceId,
-    transitProxyIngress: auth === 'app' || auth === 'slack-app' || auth === 'user-or-app',
+    transitProxyIngress: auth === 'app' || auth === 'slack-app',
     afterTransform: fieldsAndFacts,
     // The answer step (sendJson) re-encrypts the answer as it is sent.
-    transformAnswer: false });
-  if (auth === 'user-or-app') {
-    const pipeline = steps.length > 0 ? steps : [fieldsAndFacts];
-    return [botCallsThroughProxy, viaProxyOr(pipeline, fieldsAndFacts)];
-  }
+    transformAnswer: false,
+    // A Claw user call is encrypted like the proxy's calls to the Claw app route; the rules name that route.
+    ...(auth === 'claw-user' ? { ruleAddress: (req: Request) => clawAppAddress(req.originalUrl) } : {}) });
   return steps.length > 0 ? steps : [fieldsAndFacts];
 }
 
 /**
- * encryptAnswer: a call the ingress transit proxy relayed runs with DEK passthrough and gets its
- * answer re-encrypted for the proxy; any other call is answered as before. On a `user-or-app`
- * route a bot-token call must agree with the transit proxy setting, as on /apps.
+ * encryptAnswer: the call runs with DEK passthrough and its answer is re-encrypted for its
+ * caller's pinned key. On an `app` route that is the ingress transit proxy: where the proxy is not
+ * deployed (TRANSIT_PROXY_ENABLED off) bots call directly and the answer is sent as before, as
+ * encryptedRoute does for requests; with it on, the proxy check refuses any call that skipped it.
+ * On a Claw user route (`claw-user`) it is Claw's own key, always.
  */
-function answerSteps(contract: AnyRouteContract, auth: RouteAuth, seal: readonly SealPath[]): RequestHandler[] {
+function answerSteps(contract: AnyRouteContract, auth: MountAuth, seal: readonly SealPath[]): RequestHandler[] {
   if (requestContractOf(contract)) {
     throw new Error(`[api] ${contract.key}: encryptAnswer is for routes without encrypted request fields (their encryption already covers the answer)`);
   }
+  if (auth !== 'app' && auth !== 'claw-user') {
+    throw new Error(`[api] ${contract.key}: encryptAnswer is for \`app\` routes (their callers come through the ingress transit proxy)`);
+  }
+  if (auth === 'app' && !config.internal.transitProxyEnabled) return [];
   // Without `seal`: DEK passthrough, then re-encryption (rows keep their stored ciphertext). With
   // it: no passthrough (the handler may need plaintext, e.g. search highlighting refilled hits),
   // the listed fields sealed and the whole answer re-encrypted for the proxy.
   // Without `seal`, only the passthrough here: the answer step (sendJson) re-encrypts the answer as
   // it is sent, as it does for every answer under passthrough.
-  const viaProxy = seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
-  const answer = viaProxyOr(viaProxy, (_req, _res, next) => next());
-  return auth === 'user-or-app' ? [botCallsThroughProxy, answer] : [answer];
+  return seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
 }
 
 /**
@@ -791,44 +793,6 @@ function sealAnswerFields(paths: readonly SealPath[]): RequestHandler {
       return res;
     }) as Response['json'];
     next();
-  };
-}
-
-/** A bot-token call on a `user-or-app` route must agree with the transit proxy setting, as on /apps. */
-const botCallsThroughProxy: RequestHandler = (req, res, next) => {
-  if (!appCaller(req)) {
-    next();
-    return;
-  }
-  requireTransitProxyIngress(req, res, next);
-};
-
-/** `viaProxy` for a request the ingress transit proxy relayed (req.proxyClient), else `direct`. */
-function viaProxyOr(viaProxy: RequestHandler[], direct: RequestHandler): RequestHandler {
-  return function viaProxyOrMiddleware(req, res, next) {
-    if (!req.proxyClient) {
-      direct(req, res, next);
-      return;
-    }
-    let i = 0;
-    const step: NextFunction = (err?: unknown) => {
-      if (err) {
-        next(err);
-        return;
-      }
-      const handler = viaProxy[i++];
-      if (!handler) {
-        next();
-        return;
-      }
-      try {
-        const result: unknown = handler(req, res, step);
-        if (result instanceof Promise) result.catch(next);
-      } catch (error) {
-        next(error);
-      }
-    };
-    step();
   };
 }
 
@@ -942,19 +906,21 @@ async function sendAnswer(req: Request, res: Response, contract: AnyRouteContrac
  */
 
 /**
- * Xyne Apps addresses (`/apps/...`): with the ingress transit proxy deployed every call must
- * come through it (requireTransitProxyIngress). Decided by the address, as infra routes all of
- * /api/apps to the proxy, so no /apps route can leave it out.
+ * Routes behind the ingress transit proxy: every Xyne Apps address (`/apps/...`), and the Claw
+ * app routes (an `app` route under `/<area>/claw`; a session route there, such as the
+ * dashboard's /automations/claw/agents, is not one). With the proxy deployed every call must
+ * come through it (requireTransitProxyIngress), as infra routes these addresses to the proxy.
  */
-function isAppsAddress(path: string): boolean {
-  return path === '/apps' || path.startsWith('/apps/');
+function behindTransitProxy(path: string, auth: MountAuth): boolean {
+  return path === '/apps' || path.startsWith('/apps/') || (auth === 'app' && /^\/[^/]+\/claw(\/|$)/.test(path));
 }
 
 /**
  * The handlers of one typed route, in this order and no other:
- * gate check → Xyne Apps proxy check (/apps addresses) → body parsing (or the raw body) →
- * response encryption (encryptResponseBodyMiddleware) → login → rate limit → workspace scope →
- * upload parsing → validation → access checks →
+ * gate check → transit proxy check (/apps and the Claw app routes) → body parsing (or the raw
+ * body) → response encryption (encryptResponseBodyMiddleware) → login (the Claw user login for a
+ * Claw route's /internal/claw/user copy) → rate limit → workspace scope → upload parsing →
+ * validation → access checks →
  * encryption pipeline (when the contract has encrypted fields) → handler → response (its stored
  * ciphertext re-encrypted for the caller: answerEncryption.ts),
  * and the error answer for anything a step passes on.
@@ -967,7 +933,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
   }
   const handlers: RequestHandler[] = [
     throughGate(contract),
-    ...(isAppsAddress(contract.path) ? [requireTransitProxyIngress] : []),
+    ...(behindTransitProxy(contract.path, auth) ? [requireTransitProxyIngress] : []),
     ...(impl.rawBody
       ? [express.raw({ type: () => true, limit: impl.rawBody.limit ?? '10mb' })]
       : impl.bodyLimit
@@ -975,7 +941,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
         : parseBody),
     // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
     encryptResponseBodyMiddleware as RequestHandler,
-    ...AUTH_STEPS[auth],
+    ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [workspaceScopedRoute] : []),
     ...(impl.upload ? [impl.upload] : []),
@@ -1025,6 +991,19 @@ function mount(route: MountedRoute<AnyRouteContract>, at: Pick<Mounting, 'router
   mountedImpls.set(route.contract, (route as unknown as { impl: RouteImpl }).impl);
 }
 
+/**
+ * A Claw route's copy for Claw calling as a user: the same contract and controller at
+ * /internal/claw/user/<area>/..., with the Claw user login instead of the route's own.
+ */
+function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
+  const path = clawUserPath(contract.path);
+  if (!path) return;
+  const copy = { ...contract, path, key: `${contract.method} ${path}` } as AnyRouteContract;
+  if (!registerContract(copy, '')) return;
+  const method = copy.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+  clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }).handlers);
+}
+
 /** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
 export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
 
@@ -1043,7 +1022,7 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
-  if (impl.auth !== 'session' && impl.auth !== 'public' && impl.auth !== 'user-or-app') {
+  if (impl.auth !== 'session' && impl.auth !== 'public') {
     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
   }
   if (impl.rawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
@@ -1229,7 +1208,10 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
     if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in its auth map (packages/shared/src/api/index.ts, packages/shared/src/internal-api/index.ts)`);
     const enabled = (entry.options as { enabled?: () => boolean }).enabled;
     if (enabled && !enabled()) continue;
-    mount(build(contract, implOf(entry, routeAuth, defaults)), at);
+    const impl = implOf(entry, routeAuth, defaults);
+    mount(build(contract, impl), at);
+    // The API's Claw routes only: the internal API has no Claw user copies.
+    if (at.router === typedRouter) mountClawUser(contract, impl);
   }
 }
 
@@ -1248,9 +1230,13 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
 }
 
-/** createApp only: mounts the typed routers, the API's at /api and the internal API's at the root. */
+/**
+ * createApp only: mounts the typed routers, the API's at /api, and the internal API's and the
+ * Claw user routes (/internal/claw/user/...) at the root.
+ */
 export function mountTypedRoutes(app: Application): void {
   app.use('/api', typedRouter);
   app.use(internalTypedRouter);
+  app.use(clawUserRouter);
 }
 

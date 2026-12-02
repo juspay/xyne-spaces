@@ -1,97 +1,44 @@
 import { Request, Response } from 'express';
-import {
-  flowStepVisibilitySchemaShape,
-  SDLC_CONTAINMENT_RELATION,
-  TicketPriority,
-} from '@xyne/shared';
+import { api, SDLC_CONTAINMENT_RELATION } from '@xyne/shared';
 import { z } from 'zod';
 import { db } from '@/database/client';
 import { getKanbanCounts } from '@/services/tickets/kanbanCountsService';
 import { logger } from '@/utils/logger';
 
-const kanbanCountsBodyObject = z.object({
-  viewMode: z.enum(['project', 'board', 'my-tickets', 'user-tickets', 'group-tickets', 'desk']),
-  columnType: z.enum(['stage', 'status']).optional(),
-  projectId: z.string().optional(),
-  boardId: z.string().optional(),
-  boardIds: z.array(z.string()).optional(),
-  userId: z.string().optional(),
-  groupId: z.string().optional(),
-  channelId: z.string().optional(),
-  deskFilters: z
-    .object({
-      assignedTo: z.array(z.string()).optional(),
-      createdBy: z.array(z.string()).optional(),
-      priority: z.array(z.nativeEnum(TicketPriority)).optional(),
-      stageName: z.array(z.string()).optional(),
-      aiCategory: z.array(z.string()).optional(),
-      conversationIds: z.array(z.string()).optional(),
-      hasAiDraft: z.boolean().optional(),
-      hasSubTickets: z.boolean().optional(),
-      userGroups: z.array(z.string()).optional(),
-      lastEmailAtStart: z.number().optional(),
-      lastEmailAtEnd: z.number().optional(),
-      createdAtStart: z.number().optional(),
-      createdAtEnd: z.number().optional(),
-      conversationLabelId: z.string().optional(),
-    })
-    .optional(),
-  ...flowStepVisibilitySchemaShape,
-  filters: z
-    .object({
-      priority: z.array(z.nativeEnum(TicketPriority)).optional(),
-      assignee: z.array(z.string()).optional(),
-      userGroups: z.array(z.string()).optional(),
-      createdBy: z.array(z.string()).optional(),
-      prReviewers: z.array(z.string()).optional(),
-      qaAssigned: z.array(z.string()).optional(),
-      roleAssignments: z
-        .array(z.object({ roleId: z.string(), userIds: z.array(z.string()) }))
-        .optional(),
-      dueDateStart: z.number().optional(),
-      dueDateEnd: z.number().optional(),
-      createdDateStart: z.number().optional(),
-      createdDateEnd: z.number().optional(),
-      boards: z.array(z.string()).optional(),
-      sourceChannels: z.array(z.string()).optional(),
-      tags: z.array(z.string()).optional(),
-      assigned: z.boolean().optional(),
-      created: z.boolean().optional(),
-      stages: z.array(z.string()).optional(),
-      ticketTypes: z.array(z.string()).optional(),
-      merchantIds: z.array(z.string()).optional(),
-      dynamicFields: z
-        .record(z.string(), 
-          z.union([
-            z.array(z.string()),
-            z.object({ start: z.number().optional(), end: z.number().optional() }),
-          ]),
-        )
-        .optional(),
-    })
-    .optional(),
-  groupBy: z
-    .union([
-      z.enum(['none', 'assignee', 'createdBy', 'status', 'priority', 'merchantId']),
-      z.object({
-        type: z.literal('formField'),
-        fieldId: z.string(),
-        fieldName: z.string(),
-        fieldType: z.string(),
-      }),
-    ])
-    .optional(),
-  showOverdueOnly: z.boolean().optional(),
-});
-const kanbanCountsBodySchema = kanbanCountsBodyObject.refine(
-  body => body.viewMode !== 'desk' || !!body.channelId,
-  'channelId is required for desk counts',
-);
+// The bodies are the Claw routes' contracts (POST /tickets/claw/kanban/counts and
+// /kanban/track-counts), which take the same filters.
+const kanbanCountsBodySchema = api.tickets.claw.kanbanCounts.body;
 
 // A track's tickets span boards, so the track is their scope, not a board or a project.
-const trackKanbanCountsBodySchema = kanbanCountsBodyObject
-  .omit({ viewMode: true, projectId: true, boardId: true, userId: true, groupId: true })
-  .extend({ channelId: z.string(), trackId: z.string() });
+const trackKanbanCountsBodySchema = api.tickets.claw.kanbanTrackCounts.body;
+
+type TrackKanbanCountsBody = z.infer<typeof trackKanbanCountsBodySchema>;
+
+/**
+ * The counts over the tickets one SDLC track holds (getTrackCounts, and the typed
+ * POST /tickets/claw/kanban/track-counts).
+ */
+export async function trackKanbanCounts(
+  workspaceId: string,
+  currentUserId: string | undefined,
+  { channelId, trackId, ...body }: TrackKanbanCountsBody,
+) {
+  const edges = await db.sdlcEntityLink.findMany({
+    where: {
+      workspaceId,
+      channelId,
+      sourceType: 'TRACK',
+      sourceId: trackId,
+      targetType: 'TICKET',
+      relationType: SDLC_CONTAINMENT_RELATION,
+    },
+    select: { targetId: true },
+  });
+  return getKanbanCounts(
+    { ...body, viewMode: 'board', workspaceId, currentUserId },
+    { id: { in: edges.map(edge => edge.targetId) } },
+  );
+}
 
 export class KanbanTicketController {
   getCounts = async (req: Request, res: Response): Promise<void> => {
@@ -130,22 +77,7 @@ export class KanbanTicketController {
         return;
       }
 
-      const { channelId, trackId, ...body } = trackKanbanCountsBodySchema.parse(req.body);
-      const edges = await db.sdlcEntityLink.findMany({
-        where: {
-          workspaceId,
-          channelId,
-          sourceType: 'TRACK',
-          sourceId: trackId,
-          targetType: 'TICKET',
-          relationType: SDLC_CONTAINMENT_RELATION,
-        },
-        select: { targetId: true },
-      });
-      const counts = await getKanbanCounts(
-        { ...body, viewMode: 'board', workspaceId, currentUserId: req.user?.id },
-        { id: { in: edges.map(edge => edge.targetId) } },
-      );
+      const counts = await trackKanbanCounts(workspaceId, req.user?.id, trackKanbanCountsBodySchema.parse(req.body));
 
       res.json(counts);
     } catch (error) {

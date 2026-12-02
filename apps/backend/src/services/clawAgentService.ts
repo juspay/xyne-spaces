@@ -5,6 +5,7 @@
  * downloading attachments, and listing agents in a channel.
  */
 import { config } from '@/config/env';
+import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -588,7 +589,7 @@ function buildAdditionalInstructions(req: ClawRunRequest): string | undefined {
  * un-persisted because the `done` callback never reaches us.
  */
 export async function runClawAgentStream(
-  req: { headers?: { cookie?: string } },
+  req: { headers?: { cookie?: string }; user?: { id: string; workspaceId: string; memberId: string } },
   res: Response,
   request: ClawRunRequest,
   opts: {
@@ -716,6 +717,8 @@ export async function runClawAgentStream(
       Accept: 'text/event-stream',
       ...cookieHeader,
       ...extractUserIdHeader(request.userId, request.spacesWorkspaceId),
+      // The token Claw calls /internal/claw/user/... with, as this user, for this run.
+      ...clawUserTokenHeader(req.user),
     },
     body: JSON.stringify(payload),
     ...(opts.signal ? { signal: opts.signal } : {}),
@@ -2821,7 +2824,7 @@ export async function postDailyBriefSwitched(
  * error), so this is a verbatim pipe — no re-mapping.
  */
 export async function regenerateDailyBriefStream(
-  req: { headers?: { cookie?: string } },
+  req: { headers?: { cookie?: string }; user?: { id: string; workspaceId: string; memberId: string } },
   res: import('express').Response,
   userId: string,
   opts: { signal?: AbortSignal } = {}
@@ -2840,6 +2843,7 @@ export async function regenerateDailyBriefStream(
       Accept: 'text/event-stream',
       ...extractCookieHeader(req),
       ...extractUserIdHeader(userId),
+      ...clawUserTokenHeader(req.user),
     },
     body: '{}',
     // `dispatcher` is an undici extension not in the DOM RequestInit type.

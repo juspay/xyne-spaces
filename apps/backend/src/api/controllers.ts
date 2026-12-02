@@ -131,15 +131,58 @@ export const email = new EmailController();
 export const testAuthController = new TestAuthController();
 
 export const testFixturesController = new TestFixturesController();
-export { addComponent, dashboardDrillResult, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
+export { addComponent, dashboardDrillResult, dashboardRunQuery, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
 export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.controller';
-export { clawAttachmentsFromConversation, clawBoardFields, clawUpdateTicket } from '@/api/tickets/claw/claw.controller';
-export { clawQueryIntent, clawSearch } from '@/api/vespa-search/claw/claw.controller';
-export { clawReply } from '@/api/conversations/claw/claw.controller';
+export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics } from '@/api/tickets/claw/claw.controller';
+export { clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
+export {
+  clawAgentCancel,
+  clawAgentProgress,
+  clawApproveReplyDraft,
+  clawConversationByMessage,
+  clawConversationMessage,
+  clawDeclineReplyDraft,
+  clawRecentVisited,
+  clawReply,
+  clawUserThreads,
+} from '@/api/conversations/claw/claw.controller';
 export { runClawQuery } from '@/api/query/claw/claw.controller';
-export { clawMemorySearch } from '@/api/memory/claw/claw.controller';
-export { clawCreateCanvas } from '@/api/canvas/claw/claw.controller';
-export { clawCallTranscript } from '@/api/calls/claw/claw.controller';
+export { clawMemoryIndex, clawMemorySearch } from '@/api/memory/claw/claw.controller';
+export {
+  clawAddCanvasLabels,
+  clawCanvasLabels,
+  clawCanvasLabelSuggestions,
+  clawCanvasMentions,
+  clawCanvasUpload,
+  clawCreateCanvas,
+  clawRemoveCanvasLabels,
+} from '@/api/canvas/claw/claw.controller';
+export {
+  sdlcClawArchiveArtifact,
+  sdlcClawCreateArtifact,
+  sdlcClawCreateArtifactType,
+  sdlcClawCreateLink,
+  sdlcClawCreateTrack,
+  sdlcClawCreateTrackFolder,
+  sdlcClawEditArtifactSection,
+  sdlcClawListArtifactTypes,
+  sdlcClawListEntityLinks,
+  sdlcClawListRepositories,
+  sdlcClawListTracks,
+  sdlcClawMoveArtifact,
+  sdlcClawRenameArtifactType,
+  sdlcClawUpdateArtifact,
+} from '@/api/sdlc/claw/claw.controller';
+export {
+  clawBackgroundImage,
+  clawCallTranscript,
+  clawDownloadCallRecording,
+  clawDownloadRecording,
+  clawInitiateCall,
+  clawJoinCall,
+  clawLeaveCall,
+  clawSaveWhiteboard,
+} from '@/api/calls/claw/claw.controller';
 export { transcribeCallRecording } from '@/api/tickets/emails/emails.controller';
 export { cancelRecurringSeries, createRecurringSeries, updateRecurringSeries } from '@/api/calls/series/series.controller';
 export { scheduleCall } from '@/api/calls/schedule/schedule.controller';

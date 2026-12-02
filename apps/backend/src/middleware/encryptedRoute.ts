@@ -90,6 +90,11 @@ export type EncryptedRouteOptions = {
    * every answer itself as it sends it (framework/answerEncryption.ts), so this would do it twice.
    */
   transformAnswer?: boolean;
+  /**
+   * The address the encryption service's rules name this route by, when it is served at another
+   * one too (a Claw user call names its Claw app route). Default: the request's own.
+   */
+  ruleAddress?: (req: Request) => string;
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */
@@ -190,7 +195,7 @@ async function transformRequestBody(
       body: req.body,
       ...caller,
       method: req.method,
-      path: req.originalUrl,
+      path: options.ruleAddress ? options.ruleAddress(req) : req.originalUrl,
       ...contract,
       entityId: await options.resolveWorkspaceId(req),
       entityType: WORKSPACE_ENTITY_TYPE,

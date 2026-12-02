@@ -37,7 +37,8 @@ const contracts = new Map<string, AnyRouteContract>();
 
 /**
  * Called by `route(s)` for each route it mounts, with the prefix its router is mounted at (the
- * API's `/api`, or the internal API's root). A second contract for the same address is refused (logged).
+ * API's `/api`, the internal API's root, or none for the Claw user routes, which carry their whole
+ * path). A second contract for the same address is refused (logged).
  */
 export function registerContract(contract: AnyRouteContract, prefix: string = API_PREFIX): boolean {
   const address = `${contract.method} ${prefix}${contract.path}`;

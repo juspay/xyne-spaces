@@ -7,6 +7,7 @@ import { cacContextOf } from '@/services/cacConfigService';
 import { classifyQueryIntent } from '@/services/queryIntent';
 import { searchVespa } from '@/services/vespaSearch';
 import { vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
+import { vespaSchemaFor } from '@/api/vespa-search/vespa-search.controller';
 
 // ─── cmd+K search for the Claw MCP (/vespaSearch/claw/...) ──────────────────────
 
@@ -81,3 +82,6 @@ export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswe
   if (status >= 400) throw new ContractError(status, body);
   return body as { success: true };
 });
+
+/** GET /vespaSearch/claw/schema?schema=: the raw .sd schema as text/plain (vespaSchemaFor). */
+export const clawVespaSchema = controller(api.vespaSearch.claw.schema, async ({ query }, reply) => vespaSchemaFor(query, reply));

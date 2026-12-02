@@ -1,5 +1,5 @@
 import type { Tag } from '@prisma/client';
-import { ActivityClassification, api, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod } from '@xyne/shared';
+import { ActivityClassification, api, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod, type RouteResponse } from '@xyne/shared';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
@@ -132,8 +132,8 @@ async function assertCanvasAccess(user: AuthenticatedUser | undefined, canvasId:
   return canvas.id;
 }
 
-/** GET /canvas/labels/suggestions */
-export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, async ({ query: input, user }) => {
+/** GET /canvas/labels/suggestions (and Claw's /canvas/claw/labels/suggestions) */
+export async function suggestCanvasLabels(user: AuthenticatedUser | undefined, input: { query?: unknown; offset?: unknown; limit?: unknown }): Promise<RouteResponse<typeof api.canvas.labelSuggestions>> {
   try {
     const workspaceId = user?.workspaceId;
     if (!workspaceId) {
@@ -172,10 +172,12 @@ export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, as
       error: 'Failed to fetch canvas label suggestions',
     });
   }
-});
+}
+
+export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, async ({ query, user }) => suggestCanvasLabels(user, query));
 
 /** GET /canvas/labels?canvasIds=a,b: labels of the canvases the caller can view, keyed by the id asked for. */
-export const canvasLabels = controller(api.canvas.labels, async ({ query, user }) => {
+export async function labelsOfCanvases(user: AuthenticatedUser | undefined, query: { canvasIds?: unknown }): Promise<RouteResponse<typeof api.canvas.labels>> {
   try {
     const userId = user?.id;
     const workspaceId = user?.workspaceId;
@@ -448,10 +450,12 @@ export const canvasLabels = controller(api.canvas.labels, async ({ query, user }
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-LABELS] Failed to fetch labels:', { error: 'Failed to fetch canvas labels' });
   }
-});
+}
+
+export const canvasLabels = controller(api.canvas.labels, async ({ query, user }) => labelsOfCanvases(user, query));
 
 /** POST /canvas/:canvasId/labels: the body is checked after the access check, as it always was. */
-export const addCanvasLabels = controller(api.canvas.addLabels, async ({ params, body, user }) => {
+export async function addCanvasLabelsFor(user: AuthenticatedUser | undefined, params: { canvasId: string }, body: unknown): Promise<RouteResponse<typeof api.canvas.addLabels>> {
   try {
     const { canvasId } = params;
     if (!canvasId) {
@@ -523,10 +527,12 @@ export const addCanvasLabels = controller(api.canvas.addLabels, async ({ params,
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-LABELS] Failed to add label:', { error: 'Failed to add canvas label' });
   }
-});
+}
+
+export const addCanvasLabels = controller(api.canvas.addLabels, async ({ params, body, user }) => addCanvasLabelsFor(user, params, body));
 
 /** DELETE /canvas/:canvasId/labels: the body is checked after the access check, as it always was. */
-export const removeCanvasLabels = controller(api.canvas.removeLabels, async ({ params, body, user }) => {
+export async function removeCanvasLabelsFor(user: AuthenticatedUser | undefined, params: { canvasId: string }, body: unknown): Promise<RouteResponse<typeof api.canvas.removeLabels>> {
   try {
     const { canvasId } = params;
     if (!canvasId) {
@@ -560,7 +566,9 @@ export const removeCanvasLabels = controller(api.canvas.removeLabels, async ({ p
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-LABELS] Failed to remove label:', { error: 'Failed to remove canvas label' });
   }
-});
+}
+
+export const removeCanvasLabels = controller(api.canvas.removeLabels, async ({ params, body, user }) => removeCanvasLabelsFor(user, params, body));
 
 // ─── Canvas mentions ────────────────────────────────────────────────────────
 
@@ -581,7 +589,7 @@ const CanvasMentionSchema = z.object({
  *
  * One API call per mention selection. No counting/deduplication - react to events.
  */
-export const canvasMentions = controller(api.canvas.mentions, async ({ params, body, user }) => {
+export async function notifyCanvasMention(user: AuthenticatedUser | undefined, params: { canvasId: string }, body: unknown): Promise<RouteResponse<typeof api.canvas.mentions>> {
   try {
     const { canvasId } = params;
     const validatedBody = CanvasMentionSchema.safeParse(body);
@@ -750,7 +758,9 @@ export const canvasMentions = controller(api.canvas.mentions, async ({ params, b
       message: 'An unexpected error occurred.',
     });
   }
-});
+}
+
+export const canvasMentions = controller(api.canvas.mentions, async ({ params, body, user }) => notifyCanvasMention(user, params, body));
 
 // ─── Canvas create ──────────────────────────────────────────────────────────
 

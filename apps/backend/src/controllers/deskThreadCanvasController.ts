@@ -1,54 +1,69 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
+import { api } from '@xyne/shared';
+import type { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
+import { ContractError, sendCoreAnswer } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { deskThreadCanvasService } from '@/services/deskThreadCanvasService';
 import { ClawAgentNotAvailableError } from '@/services/clawAgentService';
-import { assertChannelMembership } from '@/utils/channelMembership';
+import { assertChannelMembershipOf } from '@/utils/channelMembership';
 
 const prisma = DatabaseClient.getInstance();
 
-const CreateDeskThreadCanvasSchema = z.object({
-  scope: z.enum(['chat', 'email', 'both']),
-  includeMerged: z.boolean().default(false),
-});
+// The body is the Claw route's contract (POST /tickets/claw/:ticketId/canvas), which takes the same.
+const CreateDeskThreadCanvasSchema = api.tickets.claw.canvasFromThread.body;
 
 export class DeskThreadCanvasController {
   /** Dispatches the agent and returns immediately with the new
    *  canvas; it fills in when the agent's callback lands. */
   createCanvasFromThread = async (req: Request, res: Response): Promise<void> => {
+    const user = req.user;
+    if (!user?.id || !user.workspaceId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const parsed = CreateDeskThreadCanvasSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request body', details: parsed.error.issues });
+      return;
+    }
+
+    await sendCoreAnswer(res, () => this.createFromThread(user, req.params.ticketId, parsed.data, req.headers.cookie));
+  };
+
+  /**
+   * The canvas from the ticket's thread, with the checked body (createCanvasFromThread, and the
+   * typed POST /tickets/claw/:ticketId/canvas). Refusals are thrown ContractErrors.
+   */
+  async createFromThread(
+    user: AuthenticatedUser | undefined,
+    ticketId: string,
+    body: z.infer<typeof CreateDeskThreadCanvasSchema>,
+    cookie: string | undefined,
+  ): Promise<{ canvasId: string }> {
     try {
-      const { ticketId } = req.params;
-      const user = req.user;
       if (!user?.id || !user.workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
       const { id: userId, workspaceId } = user;
-
-      const parsed = CreateDeskThreadCanvasSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid request body', details: parsed.error.issues });
-        return;
-      }
 
       const ticket = await prisma.ticket.findFirst({
         where: { id: ticketId, workspaceId, isArchived: false },
       });
       if (!ticket) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
+        throw new ContractError(404, { error: 'Ticket not found' });
       }
       // The app-level ACL is route-scoped: without this, any workspace member
       // could synthesize a private desk channel's thread into a canvas they own.
-      const access = await assertChannelMembership(req, ticket.channelId);
+      const access = await assertChannelMembershipOf(user, ticket.channelId);
       if (!access.ok) {
-        res.status(access.status).json({ error: access.error });
-        return;
+        throw new ContractError(access.status, { error: access.error });
       }
 
-      const { scope, includeMerged } = parsed.data;
-      const result = await deskThreadCanvasService.dispatch({
+      const { scope, includeMerged } = body;
+      return await deskThreadCanvasService.dispatch({
         ticket,
         user: {
           id: userId,
@@ -58,25 +73,22 @@ export class DeskThreadCanvasController {
         },
         scope,
         includeMerged,
-        cookie: req.headers.cookie,
+        cookie,
       });
-      res.json(result);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       if (error instanceof ClawAgentNotAvailableError) {
-        res
-          .status(409)
-          .json({ error: `Canvas generation agent isn't available in this workspace` });
-        return;
+        throw new ContractError(409, { error: `Canvas generation agent isn't available in this workspace` });
       }
       logger.error('[DeskThreadCanvas] dispatch failed:', error);
       // Usually claw being unreachable — say so instead of making the user
       // read the server log.
-      res.status(500).json({
+      throw new ContractError(500, {
         error:
           error instanceof Error
             ? `Couldn't start canvas generation: ${error.message}`
             : 'Failed to create canvas from thread',
       });
     }
-  };
+  }
 }

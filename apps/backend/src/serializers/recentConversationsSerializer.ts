@@ -34,11 +34,11 @@ export interface SerializedRecentConversation extends SerializedConversationV3Ro
   messages: SerializedConversationMessageRow[];
 }
 
-export interface SerializedRecentChannel {
+export type SerializedRecentChannel = {
   channelId: string;
   lastViewedAt: number;
   conversations: SerializedRecentConversation[];
-}
+};
 
 function serializeParticipant(p: ConversationParticipant): SerializedConversationParticipant {
   return {

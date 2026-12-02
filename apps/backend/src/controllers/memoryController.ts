@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { searchMemory, getMemoryById, insertMemory } from '@/services/memoryService';
 import { VespaDocType, VespaMemoryDocument } from '@/vespa/src/types';
@@ -17,40 +18,33 @@ export interface SessionTurnPayload {
   startTime?: string;
 }
 
-/** A memory route's answer: its status and JSON body (the Express handlers send it; typed controllers return it). */
-export type MemoryAnswer = { status: number; body: { success: boolean; error?: string } & Record<string, unknown> };
-
 
 /**
  * Controller for memory/knowledge base operations
  * Used by external services (e.g., Electron) to interact with Vespa memory schema
  */
+/** A body to index: only `docId` is checked, as POST /memory/index always did. */
+function isMemoryDocument(body: unknown): body is VespaMemoryDocument {
+  return typeof body === 'object' && body !== null && 'docId' in body && !!body.docId;
+}
+
 export class MemoryController {
   /**
-   * POST /api/memory/index (and Claw's /api/memory/claw/index)
-   * Index a new document in the memory schema
+   * Indexes a document as the caller's: the typed POST /memory/index and POST /memory/claw/index.
+   * Refusals are thrown ContractErrors.
    */
-  indexMemoryDocument = async (req: Request, res: Response): Promise<void> => {
-    const { status, body } = await this.indexFor(req.body, req.user?.id);
-    res.status(status).json(body);
-  };
-
-  /** The index behind indexMemoryDocument (and the typed POST /memory/index): its status and body. */
-  indexFor = async (document: VespaMemoryDocument, userId: string | undefined): Promise<MemoryAnswer> => {
+  indexFor = async (userId: string | undefined, document: unknown) => {
     try {
       if (!userId) {
-        return { status: 401, body: { success: false, error: 'Unauthorized' } };
+        throw new ContractError(401, { success: false, error: 'Unauthorized' });
       }
 
-      // Validate required fields
-      if (!document.docId) {
-        return {
-          status: 400,
-          body: {
-            success: false,
-            error: 'docId is required',
-          },
-        };
+      // Validate required fields (only docId: the rest is indexed as sent)
+      if (!isMemoryDocument(document)) {
+        throw new ContractError(400, {
+          success: false,
+          error: 'docId is required'
+        });
       }
 
       // Get user from database to get email
@@ -60,13 +54,10 @@ export class MemoryController {
       });
 
       if (!user) {
-        return {
-          status: 404,
-          body: {
-            success: false,
-            error: 'User not found',
-          },
-        };
+        throw new ContractError(404, {
+          success: false,
+          error: 'User not found'
+        });
       }
 
       // Replace document userId with user's email
@@ -84,7 +75,7 @@ export class MemoryController {
           docId: document.docId,
           owner: existingDoc.userId,
         });
-        return { status: 403, body: { success: false, error: 'Forbidden' } };
+        throw new ContractError(403, { success: false, error: 'Forbidden' });
       }
 
       logger.info('Indexing memory document', {
@@ -101,27 +92,22 @@ export class MemoryController {
       });
 
       return {
-        status: 200,
-        body: {
-          success: true,
-          docId: document.docId,
-          message: 'Document indexed successfully',
-        },
+        success: true as const,
+        docId: document.docId,
+        message: 'Document indexed successfully',
       };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error indexing memory document', {
         error: error instanceof Error ? error.message : 'Unknown error',
         stack: error instanceof Error ? error.stack : undefined,
       });
 
-      return {
-        status: 500,
-        body: {
-          success: false,
-          error: 'Failed to index document',
-          message: error instanceof Error ? error.message : 'Unknown error',
-        },
-      };
+      throw new ContractError(500, {
+        success: false,
+        error: 'Failed to index document',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
     }
   };
 
