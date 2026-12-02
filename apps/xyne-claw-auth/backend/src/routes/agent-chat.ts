@@ -101,9 +101,10 @@ import {
   extractSpacesWorkspaceId,
   resolveSpacesAuth,
   resolveSpacesActor,
+  type SpacesActor,
 } from "../surfaces/spaces/identity.js";
-import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
-import { consumeClawStream } from "../lib/consume-claw-stream.js";
+import { dispatchSpacesRun, prepareSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { streamClawRunDirect } from "../lib/claw-fetch.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
@@ -2091,8 +2092,19 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       });
       runBody = { success: true, sessionId: dispatched.sessionId };
     } else if (CONFIG.clawSseTransport) {
+      // Same identity source and the same 401 as the non-SSE branch below.
+      // Deliberately NOT forwardBody["userId"] — that key does not exist on this
+      // body, and reading identity back out of a body is what the shared
+      // boundary exists to prevent.
+      const sseActor = resolveSpacesActor(req);
+      if (!sseActor.ok) {
+        res.status(sseActor.status).json({ success: false, error: sseActor.error });
+        return;
+      }
       runBody = await runAgentChatViaSse({
         forwardBody,
+        actor: sseActor.actor,
+        agentConfig: agent.config,
         callbackId,
         slug,
         conversationId,
@@ -4395,6 +4407,10 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 // the background and resolves the pendingStream via the /callback POST.
 interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
+  /** Resolved by the caller from the request, never from the body. */
+  actor: SpacesActor;
+  /** The agent row's config, for the dispatch input's (unread) agent field. */
+  agentConfig: unknown;
   callbackId: string;
   slug: string;
   conversationId: string;
@@ -4409,7 +4425,7 @@ interface RunAgentChatViaSseOpts {
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
 ): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
-  const { forwardBody, callbackId, slug, conversationId, callbackUrl, assistantMessageId } = opts;
+  const { forwardBody, actor, agentConfig, callbackId, slug, conversationId, callbackUrl, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
@@ -4424,9 +4440,22 @@ async function runAgentChatViaSse(
     void (async () => {
       let capturedSessionId: string | undefined;
       try {
-        const consumeResult = await consumeClawStream({
-          url: `${CONFIG.internalUrl}/claw/api/v1/internal/run`,
+        // Prepared through the shared boundary with the caller-resolved actor,
+        // then streamed straight from claw instead of looping back through our
+        // own /internal/run. A refusal is rethrown in the shape consumeClawStream
+        // used for a non-2xx upstream, so the catch below is unchanged.
+        const preparation = await prepareSpacesRun({
+          actor,
+          agent: { slug, config: agentConfig },
+          conversationId,
           body: forwardBody,
+        });
+        if (!preparation.ok) {
+          throw new Error(`Claw SSE upstream returned ${preparation.status}: ${preparation.error}`);
+        }
+        const consumeResult = await streamClawRunDirect({
+          body: preparation.prepared.forwardBody,
+          label: `agent-chat ${callbackId}`,
           ...(liveUserId
             ? {
                 artifactContext: {
@@ -4590,7 +4619,7 @@ async function runAgentChatViaSse(
           } catch { /* nothing else we can do */ }
         }
       } catch (err) {
-        log.error(`[agent-chat/sse] consumeClawStream failed (slug=${slug}, conv=${conversationId}, callbackId=${callbackId}): ${errMsg(err)}`);
+        log.error(`[agent-chat/sse] claw SSE run failed (slug=${slug}, conv=${conversationId}, callbackId=${callbackId}): ${errMsg(err)}`);
         // If we never handed off, surface the failure synchronously so the
         // outer handler can short-circuit with the proper error message.
         if (!handed) {
