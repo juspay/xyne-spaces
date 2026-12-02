@@ -1,5 +1,6 @@
 import { api } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
+import { analyticsChecks } from '@/api/analytics/analytics.access';
 import { MultiPullRequestService } from '../services/multiPullRequestService.js';
 import { MultiBitbucketConfig, RepositoryConfig } from '../types/bitbucket.js';
 import {logger} from '@/utils/logger';
@@ -47,7 +48,7 @@ export class MultiPullRequestController {
    * Typed (api.analytics.multiPullRequests): the analytics group's checks (workspace, route ACL,
    * ANALYTICS admin) have run.
    */
-  getAllPullRequests = controller(api.analytics.multiPullRequests, async ({ query }) => {
+  getAllPullRequests = controller(api.analytics.multiPullRequests, { checks: analyticsChecks }, async ({ query }) => {
     const days = parseInt(query.days as string) || 3;
 
     if (days < 1 || days > 30) {
