@@ -10,7 +10,6 @@ import {
   listPlaceableChannels,
   type OAuthPlacement,
   type NotionPageItem,
-  type SectionAccess,
 } from '@/services/notion/notionCanvasImporter';
 import {
   finishPage,
@@ -76,7 +75,7 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
   }
 });
 
-/** Token import: collect with the pasted integration token, then wait for review. */
+/** Token import: collect with the pasted integration token, then wait for Organise. */
 export const notionTokenImport = controller(api.notionMigration.tokenImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input, reply) => {
   const token = typeof input.body.token === 'string' ? input.body.token.trim() : '';
   if (!/^(ntn_|secret_)[A-Za-z0-9]{20,}$/.test(token)) {
@@ -160,11 +159,12 @@ function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<strin
 }
 
 /**
- * OAuth import, after Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
- * Only pages the member created in Notion can be placed; a channel must be one they're in, a folder
- * must be in that channel. Pages left out keep their place (or go to Canvases when new).
+ * After Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
+ * Only pages marked placeable can be placed (OAuth: the ones the importer created in Notion; token: all);
+ * a channel must be one they're in, a folder must be in that channel. Pages left out keep their place
+ * (or go to My Canvases when new). Every canvas stays private to its Notion owner.
  */
-async function approveOAuth(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
+async function approveOrganised(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
   const context = { userId: job.userId, workspaceId: job.workspaceId };
   const mine = new Set((await runWithContext(context, () => listPlaceableChannels(job.userId, job.workspaceId))).map(c => c.id));
   const folderCache = new Map<string, Set<string>>();
@@ -207,58 +207,24 @@ async function approveOAuth(job: ImportJob, sent: Record<string, { channelId?: u
   await persist(job, true);
   void ingest(job, {
     sections: {},
-    oauth: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements },
+    organise: { via: job.kind, userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements },
   });
   return publicView(job);
 }
 
-/**
- * Token import: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }
- * 'private-owner' needs the section's Notion owner to have a Spaces account.
- * OAuth import: see approveOAuth.
- */
+/** Import, after Organise (token and OAuth imports alike): see approveOrganised. */
 export const notionApproveImport = controller(api.notionMigration.approve, { checks: { bodyLimit: bodyLimit(1024 * 1024) } }, async (input) => {
   const job: ImportJob | null = await notionJobStore.get(input.params.id);
   if (!job || job.userId !== input.user!.id) {
     throw new ContractError(404, { error: 'NOT_FOUND' });
   }
-  if (job.status !== 'awaiting_review' || !(job.kind === 'oauth' ? job.pages : job.sections)) {
-    throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import awaiting review can be approved (current: ${job.status})` });
+  if (job.status !== 'awaiting_review' || !job.pages) {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import waiting to be organised can be imported (current: ${job.status})` });
   }
-  if (job.kind === 'oauth') {
-    return approveOAuth(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
-  }
-  if (!job.sections) throw new ContractError(409, { error: 'INVALID_STATE', message: 'Nothing to review.' });
-  const decisions = (input.body.sections ?? {}) as Record<string, string>;
-  const sections: Record<string, SectionAccess> = {};
-  for (const section of job.sections) {
-    const choice = decisions[section.key] ?? 'private-owner';
-    if (choice === 'public') sections[section.key] = { mode: 'public' };
-    else if (choice === 'skip') sections[section.key] = { mode: 'skip' };
-    else if (choice === 'private-me') {
-      if (section.spacesOwner && section.spacesOwner.id !== job.userId) {
-        throw new ContractError(400, { error: 'NOT_YOUR_PAGE', message: `"${section.title}" belongs to ${section.spacesOwner.email} — choose private to its owner, public, or skip.` });
-      }
-      sections[section.key] = { mode: 'private', ownerUserId: job.userId };
-    }
-    else if (section.spacesOwner) sections[section.key] = { mode: 'private', ownerUserId: section.spacesOwner.id };
-    else {
-      throw new ContractError(400, { error: 'OWNER_UNRESOLVED', message: `"${section.title}" has no matching Spaces user — choose public, private to you, or skip.` });
-    }
-  }
-  if (!(await notionJobStore.claim(job.id))) {
-    throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import was already approved.' });
-  }
-  if (typeof input.body.channel === 'string' && input.body.channel.trim()) job.channel = input.body.channel.trim().replace(/^#/, '');
-  const count = (mode: SectionAccess['mode']) => Object.values(sections).filter(s => s.mode === mode).length;
-  job.log.push(`Approved by ${job.userEmail}: ${count('public')} public, ${count('private')} private, ${count('skip')} skipped`);
-  job.status = 'ingesting';
-  await persist(job, true);
-  void ingest(job, { sections });
-  return publicView(job);
+  return approveOrganised(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
 });
 
-/** Discard an import waiting for review/Organise: nothing was created, so just drop what was read from Notion. */
+/** Discard an import waiting to be organised: nothing was created, so just drop what was read from Notion. */
 export const notionCancelImport = controller(api.notionMigration.cancel, async (input) => {
   const job: ImportJob | null = await notionJobStore.get(input.params.id);
   if (!job || job.userId !== input.user!.id) {

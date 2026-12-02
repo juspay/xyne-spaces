@@ -39,7 +39,7 @@ interface UndoState {
 const GRID = 'grid grid-cols-[40px_minmax(140px,1fr)_minmax(180px,280px)] items-center gap-3';
 
 /**
- * Organise an OAuth Notion import before anything is created: choose a channel (and folder) for the
+ * Organise a Notion import (token or OAuth) before anything is created: choose a channel (and folder) for the
  * pages they created in Notion, or keep them in Canvases. Pages someone else owns are shown where
  * they'll be, and can't be selected.
  */
@@ -323,6 +323,12 @@ export function NotionOrganisePage({
                       isTop && <span className='inline-block w-7' />
                     )}
                     <span className='truncate'>{page.title}</span>
+                    {/* Token import: someone else's page — say whose it stays. */}
+                    {isTop && (page.owner ?? page.notionOwner) && (
+                      <span className='ml-1.5 shrink-0 truncate text-xs text-muted-foreground'>
+                        · {page.owner ?? `${page.notionOwner ?? ''} (not on Spaces)`}
+                      </span>
+                    )}
                     {subCount > 0 && (
                       <span className='ml-1.5 shrink-0 text-xs text-muted-foreground'>
                         +{subCount} sub-page{subCount === 1 ? '' : 's'}
@@ -352,9 +358,9 @@ export function NotionOrganisePage({
           </div>
         </div>
         <p className='m-0 text-[13px] text-muted-foreground'>
-          Access stays as in Notion: only you and people who have these pages in Notion can open
-          them, wherever you put them. To share one with a channel, use the canvas’s Share menu
-          after import.
+          {job.kind === 'token'
+            ? 'Each page stays private to the person who created it in Notion (you, when they’re not on Spaces), wherever you put it. To share one with a channel, use the canvas’s Share menu after import.'
+            : 'Access stays as in Notion: only you and people who have these pages in Notion can open them, wherever you put them. To share one with a channel, use the canvas’s Share menu after import.'}
           {othersCount > 0 &&
             ` ${othersCount} page${othersCount === 1 ? '' : 's'} owned by others will be imported where their owners put them.`}
         </p>

@@ -5,8 +5,8 @@
  *
  * 1. Token import — someone creates an internal integration in their Notion workspace, adds the pages to
  *    it (on Enterprise incl. members' private pages granted via Content search), shares the token:
- *      POST /token-import { token }                 → collect → awaiting_review
- *      POST /jobs/:id/approve { channel?, sections } → ingest (public / private-to-owner / skip)
+ *      POST /token-import { token }            → collect → awaiting_review (Organise: they place every page)
+ *      POST /jobs/:id/approve { placements }    → ingest (each canvas private to its Notion owner)
  *
  * 2. OAuth import — on any plan, a user brings their own pages through Notion's page
  *    picker. Uses Xyne's Notion OAuth app (NOTION_CLIENT_ID / _SECRET / _REDIRECT_URI, set once):
@@ -40,7 +40,6 @@ import { notifyNotionImportReady } from '@/services/notion/notionImportNotifier'
 import {
   importNotionTree,
   listNotionPages,
-  listNotionSections,
   resolveNotionImportTarget,
   type NotionImportPlan,
 } from '@/services/notion/notionCanvasImporter';
@@ -241,12 +240,10 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
       ? 'No pages were selected in Notion’s page picker — connect again and tick your pages.'
       : 'The integration can see no pages. In Notion, add the pages to it (integration settings → Content access), then start again.');
   }
-  // Both kinds wait here: a token import for its access review, an OAuth import for Organise.
-  const top = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
-    if (job.kind !== 'oauth') return (job.sections = await listNotionSections(collected.dir, job.workspaceId)).length;
-    job.pages = await listNotionPages(collected.dir, job.workspaceId, job.userId);
-    return job.pages.filter(p => !p.parentKey).length;
-  });
+  // Both kinds wait here for Organise. A token import's importer places every page; an OAuth import's, only their own.
+  job.pages = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
+    listNotionPages(collected.dir, job.workspaceId, job.userId, { placeAll: job.kind === 'token' }));
+  const top = job.pages.filter(p => !p.parentKey).length;
   // The review can take days and Approve may reach another pod: keep the pages in the bucket.
   if (remoteStagingEnabled()) {
     job.stagingPrefix = await uploadStaging(collected.dir, job.id);
@@ -255,10 +252,10 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
     localStaging.set(job.id, collected.dir); // without the bucket, Approve must reach this pod
   }
   job.status = 'awaiting_review';
-  log(job.kind === 'oauth' ? `Waiting for you to organise: ${top} top-level pages` : `Waiting for review: ${top} top-level pages`);
+  log(`Waiting for you to organise: ${top} top-level pages`);
   await persist(job, true);
   // They may have left the Notion page while it was reading: a toast and an Activity item bring them back.
-  if (job.kind === 'oauth') void notifyNotionImportReady(job, job.pages?.length ?? 0);
+  void notifyNotionImportReady(job, job.pages.length);
 }
 
 export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<void> {
@@ -271,7 +268,7 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
       if (!job.stagingDir) throw new Error('The collected pages are no longer available — start the import again.');
       const dir = job.stagingDir;
       await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
-        const needsChannel = !plan.oauth && Object.values(plan.sections).some(s => s.mode === 'public');
+        const needsChannel = !plan.organise && Object.values(plan.sections).some(s => s.mode === 'public');
         const target = await resolveNotionImportTarget({ userId: job.userId, workspaceId: job.workspaceId, needsChannel, ...(job.channel ? { channelName: job.channel } : {}) });
         job.summary = await importNotionTree(dir, target, plan);
       });

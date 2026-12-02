@@ -1,7 +1,7 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
-// ── Notion migration (/notion-migration): OAuth callback, token import, history, Organise, approve, discard ──
+// ── Notion migration (/notion-migration): OAuth callback, token import, history, Organise, import, discard ──
 // (GET /connect stays on Express: its redirect target, api.notion.com, is not an allowed redirect host.)
 
 const notionSection = z.object({
@@ -125,15 +125,12 @@ export const notionMigration = route('/notion-migration', {
     params: z.object({ channelId: z.string() }),
     response: z.object({ folders: z.array(z.object({ id: z.string(), name: z.string() })) }),
   },
-  /**
-   * Token import body: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }.
-   * OAuth import body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }. Checked by the handler.
-   */
+  /** Import, after Organise (token and OAuth): { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }. Checked by the handler. */
   approve: {
     method: 'POST',
     path: '/jobs/:id/approve',
     params: jobParams,
-    body: z.object({ channel: z.unknown().optional(), sections: z.unknown().optional(), placements: z.unknown().optional() }),
+    body: z.object({ placements: z.unknown().optional() }),
     response: importJob,
   },
   /** Discard an import still waiting for review or Organise: nothing was created. */
