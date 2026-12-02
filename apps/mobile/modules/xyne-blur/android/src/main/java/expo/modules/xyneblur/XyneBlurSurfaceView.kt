@@ -120,7 +120,7 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
     // Invalidating here does not cost an extra frame: the frame this runs in
     // has not drawn yet, so the redraw joins it.
-    if (isShown && capture?.update(this) == true) invalidate()
+    if (isShown && !isTintOpaque() && capture?.update(this) == true) invalidate()
     true
   }
 
@@ -147,16 +147,14 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     val saved = canvas.save()
     canvas.clipRect(0, 0, width, height)
 
-    val tint = Color.argb(
-      (Color.alpha(tintColor) * tintAlpha).roundToInt().coerceIn(0, 255),
-      Color.red(tintColor),
-      Color.green(tintColor),
-      Color.blue(tintColor),
-    )
+    val tint = tint()
 
     val capture = capture
     val glass = glass
-    if (capture != null && canvas.isHardwareAccelerated) {
+    if (Color.alpha(tint) == 255) {
+      // Nothing shows through an opaque tint: no capture, no blur, no glass.
+      canvas.drawColor(tint)
+    } else if (capture != null && canvas.isHardwareAccelerated) {
       if (!capture.hasContent()) capture.update(this)
       canvas.drawColor(baseColor)
       if (glass != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -177,6 +175,16 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
 
     canvas.restoreToCount(saved)
   }
+
+  /** [tintColor] at [tintAlpha]: what is laid over the blur. */
+  private fun tint(): Int = Color.argb(
+    (Color.alpha(tintColor) * tintAlpha).roundToInt().coerceIn(0, 255),
+    Color.red(tintColor),
+    Color.green(tintColor),
+    Color.blue(tintColor),
+  )
+
+  private fun isTintOpaque(): Boolean = Color.alpha(tint()) == 255
 
   /**
    * The liquid glass layer: the capture at its own, downscaled size, with the

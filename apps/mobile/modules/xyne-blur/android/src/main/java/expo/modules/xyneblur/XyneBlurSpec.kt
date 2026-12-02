@@ -112,6 +112,10 @@ internal object XyneBlurSpec {
      * Wherever the lens points, it reads from inside the shape: on a small or
      * narrow surface the rim would otherwise reach past the far side and pull
      * in what lies beyond it.
+     *
+     * The shape's maths runs in half precision, which mobile GPUs do faster;
+     * at the capture's size its distances stay well within it. Where the
+     * content is read from stays in full precision.
      */
     const val SHADER = """
       uniform shader content;
@@ -123,24 +127,25 @@ internal object XyneBlurSpec {
       uniform float strength;
       uniform float4 tint;
 
-      float edgeDistance(float2 p) {
-        float2 q = abs(p) - halfSize + cornerRadius;
-        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerRadius;
+      half edgeDistance(half2 p) {
+        half2 q = abs(p) - half2(halfSize) + half(cornerRadius);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - half(cornerRadius);
       }
 
       half4 main(float2 coord) {
-        float2 p = coord - center;
-        float edge = edgeDistance(p);
-        float d = min(edge, 0.0);
+        half2 p = half2(coord - center);
+        half edge = edgeDistance(p);
+        half d = min(edge, 0.0);
+        half rim = half(thickness);
         float2 uv = coord;
-        if (d > -thickness) {
-          float2 outward = float2(edgeDistance(p + float2(1.0, 0.0)) - edge,
-                                  edgeDistance(p + float2(0.0, 1.0)) - edge);
-          float tilt = (thickness + d) / thickness;
-          float3 normal = normalize(float3(outward * tilt, sqrt(1.0 - tilt * tilt)));
-          float3 ray = refract(float3(0.0, 0.0, -1.0), normal, 1.0 / refractiveIndex);
-          float depth = sqrt(-d * (2.0 * thickness + d));
-          uv += ray.xy * (depth + 8.0 * thickness) / -ray.z * strength;
+        if (d > -rim) {
+          half2 outward = half2(edgeDistance(p + half2(1.0, 0.0)) - edge,
+                                edgeDistance(p + half2(0.0, 1.0)) - edge);
+          half tilt = (rim + d) / rim;
+          half3 normal = normalize(half3(outward * tilt, sqrt(1.0 - tilt * tilt)));
+          half3 ray = refract(half3(0.0, 0.0, -1.0), normal, half(1.0 / refractiveIndex));
+          half depth = sqrt(-d * (2.0 * rim + d));
+          uv += float2(ray.xy * (depth + 8.0 * rim) / -ray.z * half(strength));
         }
         uv = clamp(uv, center - halfSize + 0.5, center + halfSize - 0.5);
         half4 below = content.eval(uv);
