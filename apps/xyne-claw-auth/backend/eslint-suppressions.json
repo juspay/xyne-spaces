@@ -284,11 +284,6 @@
       "count": 1
     }
   },
-  "src/routes/chain-workflows.ts": {
-    "no-restricted-globals": {
-      "count": 2
-    }
-  },
   "src/routes/connections.ts": {
     "no-restricted-globals": {
       "count": 2
