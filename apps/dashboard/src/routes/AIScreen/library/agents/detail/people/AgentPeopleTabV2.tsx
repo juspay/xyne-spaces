@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import {
@@ -7,13 +7,27 @@ import {
   MultipleCrossCancelDefault,
   PlusDefault,
   SearchDefault,
+  ThreeDotsMenuHorizontal,
 } from '@xyne/icons';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useAuth } from '@/hooks/useAuth';
 import { matchesUserQuery } from '@/utils/userDisplayName';
-import { useClawAgentShares } from '@/hooks/useClawAgentDetail';
+import { clawAgentDetailKey, useClawAgentShares } from '@/hooks/useClawAgentDetail';
 import { useClawCloneRequests } from '@/hooks/useClawCloneRequests';
-import { addClawAgentShare, removeClawAgentShare } from '@/services/claw/clawAuthAgentsService';
+import {
+  addClawAgentShare,
+  getClawUser,
+  removeClawAgentShare,
+  transferClawAgentOwnership,
+  updateClawAgent,
+} from '@/services/claw/clawAuthAgentsService';
+import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import type { Agent, AgentShareRole, ClawUser } from '@/services/claw/clawAuthAgentTypes';
 import { Pill } from '../../../shared/primitives/Pill';
@@ -36,6 +50,20 @@ const VISIBILITY_OPTIONS = [
   { value: 'global', label: 'Global (Anyone in the workspace)' },
   { value: 'personal', label: 'Personal (Only people you add)' },
 ];
+
+const INVOKE_OPTIONS = [
+  { value: 'everyone', label: 'Everyone who can see it' },
+  { value: 'whitelist', label: 'Only these people' },
+];
+
+// Mirrors the backend's config.privacy contract; "everyone" is the absent key.
+function readWhitelist(config: Record<string, unknown>): string[] | null {
+  const raw = config['privacy'] as { mode?: unknown; whitelist?: unknown } | undefined;
+  if (raw?.mode !== 'whitelist') return null;
+  return Array.isArray(raw.whitelist)
+    ? raw.whitelist.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+}
 
 const ICON_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
@@ -63,6 +91,15 @@ export function AgentPeopleTabV2({
 
   const { isAdmin, isOwner } = actions;
   const canShare = isOwner || isAdmin;
+  const canEdit = actions.permissions?.canEdit ?? false;
+  const [transferTarget, setTransferTarget] = useState<{ userId: string; name: string } | null>(
+    null,
+  );
+  const [transferring, setTransferring] = useState(false);
+  const [invokeAddOpen, setInvokeAddOpen] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [knownUsers, setKnownUsers] = useState<Record<string, string>>({});
+  const whitelist = readWhitelist(agent.config);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -147,6 +184,86 @@ export function AgentPeopleTabV2({
     }
   };
 
+  const transferOwnership = async (): Promise<void> => {
+    if (!user?.id || !transferTarget || transferring) return;
+    setTransferring(true);
+    try {
+      await transferClawAgentOwnership(agent.slug, user.id, transferTarget.userId);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) }),
+        queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] }),
+        queryClient.invalidateQueries({ queryKey: ['claw-agent-shares', agent.slug] }),
+      ]);
+      toast.success(`${transferTarget.name} is now the owner`);
+      setTransferTarget(null);
+    } catch (err) {
+      toast.error(clawErrorText(err, 'Could not transfer ownership'));
+    } finally {
+      setTransferring(false);
+    }
+  };
+
+  // null clears config.privacy (back to "everyone"). Optimistic, rolled back on failure.
+  const savePrivacy = async (next: string[] | null): Promise<boolean> => {
+    if (savingPrivacy) return false;
+    setSavingPrivacy(true);
+    const { privacy: _drop, ...rest } = agent.config;
+    const config = next ? { ...rest, privacy: { mode: 'whitelist', whitelist: next } } : rest;
+    queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, config });
+    try {
+      const updated = await updateClawAgent(agent.slug, { config });
+      queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
+      return true;
+    } catch (err) {
+      queryClient.setQueryData(clawAgentDetailKey(agent.slug), agent);
+      toast.error(clawErrorText(err, 'Could not save who can use this agent'));
+      return false;
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
+
+  const localName = (id: string): string | undefined =>
+    knownUsers[id] ||
+    (id === agent.ownerUserId ? agent.owner?.name || agent.owner?.email : undefined) ||
+    shares.data?.find(share => share.userId === id)?.user.name;
+  const unnamedIds = (whitelist ?? []).filter(id => !localName(id));
+  const lookedUp = useQueries({
+    queries: unnamedIds.map(id => ({
+      queryKey: ['claw-user', id],
+      queryFn: (): Promise<ClawUser> => getClawUser(id, user?.id ?? ''),
+      enabled: Boolean(user?.id),
+      staleTime: 10 * 60 * 1000,
+    })),
+  });
+  const whitelistName = (id: string): string => {
+    const found = lookedUp[unnamedIds.indexOf(id)]?.data;
+    return localName(id) || found?.name || found?.email || 'Unknown person';
+  };
+
+  const addInvoker = async (target: ClawUser): Promise<void> => {
+    if (!whitelist || whitelist.includes(target.id)) return;
+    setKnownUsers(known => ({ ...known, [target.id]: target.name || target.email }));
+    await savePrivacy([...whitelist, target.id]);
+  };
+
+  const removeInvoker = async (id: string): Promise<void> => {
+    if (!whitelist) return;
+    const name = whitelistName(id);
+    if (!(await savePrivacy(whitelist.filter(entry => entry !== id)))) return;
+    toast(`${name} removed`, {
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const current = readWhitelist(
+            queryClient.getQueryData<Agent>(clawAgentDetailKey(agent.slug))?.config ?? {},
+          );
+          if (current && !current.includes(id)) void savePrivacy([...current, id]);
+        },
+      },
+    });
+  };
+
   const toggleSearch = (): void => {
     setSearchOpen(open => {
       if (open) {
@@ -191,7 +308,7 @@ export function AgentPeopleTabV2({
             />
           </DetailRow>
 
-          <DetailRow title='Default role' hint='What new people get when added' last>
+          <DetailRow title='Default role' hint='What new people get when added'>
             <BehaviourSelect
               value={defaultRole}
               options={ROLE_OPTIONS}
@@ -204,6 +321,73 @@ export function AgentPeopleTabV2({
               }}
             />
           </DetailRow>
+
+          <DetailRow
+            title='Who can use this agent'
+            hint='Separate from roles. Owners and admins are not exempt: only the people listed can run it.'
+            last={!whitelist}
+          >
+            <BehaviourSelect
+              value={whitelist ? 'whitelist' : 'everyone'}
+              options={INVOKE_OPTIONS}
+              editable={canEdit}
+              disabled={savingPrivacy}
+              label='Who can use this agent'
+              trackName='Agent detail v2: set who can use'
+              onChange={next =>
+                void savePrivacy(
+                  next === 'whitelist' ? (agent.ownerUserId ? [agent.ownerUserId] : []) : null,
+                )
+              }
+            />
+          </DetailRow>
+
+          {whitelist && (
+            <div className='border-t border-border'>
+              {whitelist.length === 0 && (
+                <p className='p-4 text-sm leading-5 text-warning'>Nobody can run this agent.</p>
+              )}
+              {whitelist.map(id => (
+                <PersonRow
+                  key={id}
+                  userId={id}
+                  name={whitelistName(id)}
+                  detail='Can run this agent'
+                  trailing={
+                    canEdit && (
+                      <button
+                        type='button'
+                        onClick={() => void removeInvoker(id)}
+                        disabled={savingPrivacy}
+                        aria-label={`Remove ${whitelistName(id)} from who can use this agent`}
+                        title='Remove'
+                        data-track-category='Claw Agents'
+                        data-track-name='Agent detail v2: remove invoker'
+                        className={ICON_BUTTON}
+                      >
+                        <MultipleCrossCancelDefault className='size-4' aria-hidden />
+                      </button>
+                    )
+                  }
+                />
+              ))}
+              {canEdit && (
+                <div className='p-3'>
+                  <button
+                    type='button'
+                    onClick={() => setInvokeAddOpen(true)}
+                    disabled={savingPrivacy}
+                    data-track-category='Claw Agents'
+                    data-track-name='Agent detail v2: open add invoker'
+                    className='flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40'
+                  >
+                    <PlusDefault className='size-4' aria-hidden />
+                    Add person
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </DetailCard>
       </DetailSection>
 
@@ -307,6 +491,31 @@ export function AgentPeopleTabV2({
                         <DetailValue>{roleLabel(row.role)}</DetailValue>
                       )}
                       {canShare && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type='button'
+                              disabled={busyUserId !== null}
+                              aria-label={`More actions for ${row.name}`}
+                              data-track-category='Claw Agents'
+                              data-track-name='Agent detail v2: open member menu'
+                              className={ICON_BUTTON}
+                            >
+                              <ThreeDotsMenuHorizontal className='size-4' aria-hidden />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end'>
+                            <DropdownMenuItem
+                              onSelect={() => setTransferTarget({ userId: row.userId, name: row.name })}
+                              data-track-category='Claw Agents'
+                              data-track-name='Agent detail v2: make owner'
+                            >
+                              Make owner
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                      {canShare && (
                         <button
                           type='button'
                           onClick={() => void removeMember(row.userId, row.name)}
@@ -385,6 +594,32 @@ export function AgentPeopleTabV2({
         defaultRole={defaultRole}
         saving={busyUserId !== null}
         onAdd={(target, role) => void addMember(target, role)}
+      />
+
+      <AddMemberDialog
+        open={invokeAddOpen}
+        onOpenChange={setInvokeAddOpen}
+        existingUserIds={new Set(whitelist ?? [])}
+        defaultRole='VIEWER'
+        saving={savingPrivacy}
+        hideRole
+        title='Add people who can use this agent'
+        description='Only the people listed will be able to run it.'
+        onAdd={target => void addInvoker(target)}
+      />
+
+      <ConfirmDialog
+        open={transferTarget !== null}
+        onOpenChange={open => {
+          if (!open && !transferring) setTransferTarget(null);
+        }}
+        title='Make owner'
+        description={`${transferTarget?.name ?? ''} becomes the owner. ${
+          isOwner ? 'You become' : `${agent.owner?.name || agent.owner?.email || 'The current owner'} becomes`
+        } an editor. This takes effect now.`}
+        confirmLabel='Make owner'
+        loading={transferring}
+        onConfirm={() => void transferOwnership()}
       />
     </div>
   );

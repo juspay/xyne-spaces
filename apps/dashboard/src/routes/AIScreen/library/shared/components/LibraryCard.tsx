@@ -70,6 +70,8 @@ export interface LibraryCardProps {
   name: string;
   meta?: ReactNode | string | undefined;
   statusDot?: ReactNode;
+  /** A status pill shown after the name. */
+  badge?: ReactNode;
   description?: string | undefined;
   /**
    * Replaces the description line when a tab needs more than text there — the
@@ -88,6 +90,7 @@ export function LibraryCard({
   name,
   meta,
   statusDot,
+  badge,
   description,
   footer,
   dimmed = false,
@@ -115,6 +118,7 @@ export function LibraryCard({
             )
           ) : null}
           {statusDot}
+          {badge}
         </div>
         {footer ?? (
           <p className='truncate text-sm leading-5 text-foreground/60'>

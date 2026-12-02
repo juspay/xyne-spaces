@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronRight,
   Code2,
   Copy,
   Github,
@@ -12,7 +11,6 @@ import {
   Loader2,
   Plane,
   Plug,
-  Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -1067,65 +1065,6 @@ const AuthMethodOption = ({
   </button>
 );
 
-const AdvancedSettingsSection = (): ReactElement => {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <section>
-      <SectionHeader
-        icon={Settings}
-        title='Advanced Settings'
-        description='Execution limits, fallback providers, sandbox settings, and more.'
-      />
-
-      <button
-        type='button'
-        onClick={() => setExpanded(value => !value)}
-        data-track-category='claw-settings'
-        data-track-name='ToggleAdvancedSettings'
-        className='flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-muted/30 px-4 py-3 text-left transition-colors hover:bg-muted'
-      >
-        <div>
-          <p className='text-sm font-medium text-foreground'>Advanced options</p>
-          <p className='text-xs text-muted-foreground'>
-            Execution limits, approval rules, fallback providers, sandbox settings, token priority
-          </p>
-        </div>
-        <ChevronRight
-          className={cn(
-            'size-4 shrink-0 text-muted-foreground transition-transform',
-            expanded && 'rotate-90',
-          )}
-        />
-      </button>
-
-      {expanded && (
-        <div className='mt-3 rounded-2xl border border-border bg-muted/30 p-6'>
-          <p className='text-sm text-muted-foreground'>
-            Advanced settings will be available in a future release.
-          </p>
-          <div className='mt-4 grid grid-cols-2 gap-3 opacity-60 lg:grid-cols-3'>
-            {[
-              'Execution Limits',
-              'Approval Rules',
-              'Fallback Providers',
-              'Sandbox Settings',
-              'Token Priority',
-            ].map(label => (
-              <div
-                key={label}
-                className='flex min-h-12 items-center justify-center rounded-lg border border-dashed border-border bg-background px-4 py-3 text-center'
-              >
-                <p className='text-xs font-medium text-muted-foreground'>{label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
-  );
-};
-
 const LabeledInput = ({
   label,
   value,
@@ -1271,7 +1210,6 @@ const ClawSettingsScreen = (): ReactElement => {
           userId={userId}
           onMutate={invalidateSettings}
         />
-        <AdvancedSettingsSection />
       </div>
     </div>
   );

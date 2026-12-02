@@ -30,7 +30,6 @@ import AgentsScreen from './AgentsScreen/AgentScreen';
 // /ai/metrics (via AISectionLayout below) — kept even though the standalone
 // /claw-agents module that used to own them is gone.
 import ClawSettingsScreen from './ClawAgentsScreen/ClawSettingsScreen';
-import ClawMetricsScreen from './ClawAgentsScreen/ClawMetricsScreen';
 import { RequireClawAdmin } from './AIScreen/screens/RequireClawAdmin';
 import { RequireOrgManager } from './AIScreen/screens/RequireOrgManager';
 import { KnowledgeBaseV2Layout } from '../components/knowledgeBaseV2/KnowledgeBaseV2Layout';
@@ -60,7 +59,7 @@ import { ClawOverlay } from '../components/Claw/ClawOverlay';
 import { ArtifactAppHostRoute } from '../components/ArtifactApp/ArtifactAppHostRoute';
 import AppSidebar from '../components/AppSidebar/AppSidebar';
 import { SiteMap } from '../components/AppSidebar/SiteMap';
-import { ReactElement, ReactNode, useRef, useEffect, useState } from 'react';
+import { ReactElement, ReactNode, lazy, useRef, useEffect, useState } from 'react';
 import ZeroProvider from '../providers/ZeroProvider';
 import { EditProvider } from '../providers/EditProvider';
 import { EditWarningModal } from '../components/Chat/EditWarningModal/EditWarningModal';
@@ -243,9 +242,6 @@ import AIKnowledgeScreen from './AIScreen/screens/AIKnowledgeScreen';
 import AIOrganizationScreen from './AIScreen/screens/AIOrganizationScreen';
 import AIDigitalTwinScreen from './AIScreen/screens/AIDigitalTwinScreen';
 import AISectionLayout from './AIScreen/AISectionLayout';
-import ControlPanelScreen from './AIScreen/ControlPanel/ControlPanelScreen';
-import ControlPanelSessionScreen from './AIScreen/ControlPanel/SessionDetailScreen';
-import ControlPanelSettingsScreen from './AIScreen/ControlPanel/SettingsScreen';
 import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapProvider';
 import { EncryptionInit } from '../components/EncryptionInit';
 import UserGuideScreen from './UserGuideScreen';
@@ -256,6 +252,13 @@ import AutomationBuilderScreen from './AutomationsScreen/AutomationBuilderScreen
 import AutomationRunsScreen from './AutomationsScreen/AutomationRunsScreen';
 import AutomationRunDetailScreen from './AutomationsScreen/AutomationRunDetailScreen';
 import AutomationApprovalsScreen from './AutomationsScreen/AutomationApprovalsScreen';
+
+// Chart-heavy /ai screens load on first visit; AISectionLayout provides the Suspense boundary.
+const ClawMetricsScreen = lazy(() => import('./ClawAgentsScreen/ClawMetricsScreen'));
+const ControlPanelScreen = lazy(() => import('./AIScreen/ControlPanel/ControlPanelScreen'));
+const ControlPanelSessionScreen = lazy(() => import('./AIScreen/ControlPanel/SessionDetailScreen'));
+const ControlPanelSettingsScreen = lazy(() => import('./AIScreen/ControlPanel/SettingsScreen'));
+
 // Disabled (LLM)
 // import TeamIntelligenceScreen from './TeamIntelligenceScreen/TeamIntelligenceScreen.tsx';
 // import TeamIntelligenceOrgScreen from './TeamIntelligenceScreen/TeamIntelligenceOrgScreen.tsx';

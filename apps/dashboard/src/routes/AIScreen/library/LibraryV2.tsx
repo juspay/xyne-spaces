@@ -14,6 +14,8 @@ import DevelopersV2 from './developers/DevelopersV2';
 import { LibraryToolbarSlotProvider } from './shared/components/LibraryToolbarSlot';
 import { CreateAppDialog } from '@/routes/AppsMarketplaceScreen/CreateAppDialog';
 import { CreateAgentDialog } from './agents/create/CreateAgentDialog';
+import { McpDefinitionDialog } from './mcp/detail/McpDefinitionDialog';
+import { useAuth } from '@/hooks/useAuth';
 import { AddHubAgentDialog } from './agents/AddHubAgentDialog';
 import { Dialog } from '@/components/ui/Dialog/Dialog';
 import { AddSkillList } from '@/routes/SdlcScreen/AddSkillList';
@@ -24,7 +26,7 @@ interface LibraryTab {
   content: ComponentType<{ query: string }>;
   searchPlaceholder: string;
   /** A page to go to, or `dialog` for a create flow that opens in place. */
-  create: { label: string; path: string } | { label: string; dialog: 'app' } | null;
+  create: { label: string; path: string } | { label: string; dialog: 'app' | 'mcp' } | null;
 }
 
 const LIBRARY_TABS = [
@@ -54,7 +56,7 @@ const LIBRARY_TABS = [
     label: 'MCP',
     content: McpV2,
     searchPlaceholder: 'Search MCP servers',
-    create: null,
+    create: { label: 'Add connector', dialog: 'mcp' },
   },
   {
     id: 'apps',
@@ -94,6 +96,8 @@ const LibraryV2 = ({
   const [searchParams, setSearchParams] = useSearchParams();
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
   const [createAppOpen, setCreateAppOpen] = useState(false);
+  const [createMcpOpen, setCreateMcpOpen] = useState(false);
+  const { user } = useAuth();
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const rawTab = searchParams.get('tab');
@@ -198,7 +202,10 @@ const LibraryV2 = ({
               onClick={() => {
                 const { create } = activeTab;
                 if (!create) return;
-                if ('dialog' in create) setCreateAppOpen(true);
+                if ('dialog' in create) {
+                  if (create.dialog === 'mcp') setCreateMcpOpen(true);
+                  else setCreateAppOpen(true);
+                }
                 else if (activeTab.id === 'agents') setCreateAgentOpen(true);
                 else void navigate(prefixWs(createPath(create.path)));
               }}
@@ -288,6 +295,16 @@ const LibraryV2 = ({
       </LibraryToolbarSlotProvider>
 
       <CreateAppDialog open={createAppOpen} onOpenChange={setCreateAppOpen} />
+      {user?.id && (
+        <McpDefinitionDialog
+          userId={user.id}
+          open={createMcpOpen}
+          onOpenChange={setCreateMcpOpen}
+          onCreated={(created): void =>
+            void navigate(prefixWs(`/ai/library/mcp/${encodeURIComponent(created.type)}`))
+          }
+        />
+      )}
       <CreateAgentDialog
         open={createAgentOpen}
         onOpenChange={setCreateAgentOpen}

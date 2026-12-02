@@ -1,16 +1,19 @@
 import { ReactElement, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { BarChart3 } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
 import { Skeleton } from '@/components/ui/Skeleton';
 import {
   useClawAgentMetrics,
   useClawGlobalMetrics,
+  useClawMetricsSummary,
   useClawMetricsAgentSlugs,
 } from '@/hooks/useClawMetrics';
 import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
-import type { AdminOrgScope, ClawMetricsDays } from '@/services/claw/clawMetricsTypes';
+import type { AdminOrgScope, ClawMetricsDays, DrillKind } from '@/services/claw/clawMetricsTypes';
 import { cn } from '@/utils/classNames';
 import { ImprovementsCard } from '@/components/ClawAgents/metrics/ImprovementsCard';
+import { MetricsDrillDrawer } from '@/components/ClawAgents/metrics/MetricsDrillDrawer';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';
 import { MetricsCharts } from '@/components/ClawAgents/metrics/MetricsCharts';
 import { MetricsOverview } from '@/components/ClawAgents/metrics/MetricsOverview';
@@ -32,10 +35,25 @@ const ClawMetricsScreen = (): ReactElement => {
   const [days, setDays] = useState<ClawMetricsDays>(7);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [allOrgs, setAllOrgs] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const drillParam = searchParams.get('drill');
+  const drill: DrillKind | null = drillParam === 'failed' || drillParam === 'slow' ? drillParam : null;
+  // push (not replace) so Back closes the drawer
+  const openDrill = (kind: DrillKind | null): void =>
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev);
+        if (kind) next.set('drill', kind);
+        else next.delete('drill');
+        return next;
+      },
+      { replace: false },
+    );
   const { data: isAdmin = false } = useIsClawAdmin();
   const orgScope: AdminOrgScope = isAdmin && allOrgs ? 'all' : 'org';
   const global = useClawGlobalMetrics(days, orgScope);
   const agent = useClawAgentMetrics(selectedAgent ?? undefined, days, orgScope);
+  const summary = useClawMetricsSummary(selectedAgent ?? undefined, days, orgScope);
   const { data: agentSlugs = [] } = useClawMetricsAgentSlugs(orgScope);
   const data = selectedAgent ? agent.data : global.data;
   const loading = selectedAgent ? agent.isLoading : global.isLoading;
@@ -132,7 +150,21 @@ const ClawMetricsScreen = (): ReactElement => {
         </div>
       ) : (
         <div className='flex flex-col gap-5'>
-          <MetricsOverview data={data} />
+          <MetricsOverview data={data} summary={summary.data} onDrill={openDrill} />
+          {summary.error && (
+            <p className='text-xs text-muted-foreground'>
+              Success, token and tool-error figures failed to load.{' '}
+              <button
+                type='button'
+                onClick={() => void summary.refetch()}
+                data-track-category='Claw Agents'
+                data-track-name='Retry metrics summary'
+                className='font-medium text-foreground underline'
+              >
+                Retry
+              </button>
+            </p>
+          )}
           <MetricsCharts perDay={data.perDay} />
 
           {!selectedAgent && global.data && (
@@ -178,11 +210,32 @@ const ClawMetricsScreen = (): ReactElement => {
             <MetricsCard
               title='Slowest sessions'
               description='Slow runs ranked by total wall-clock time. Expand a row for its tool breakdown.'
+              action={
+                <button
+                  type='button'
+                  onClick={() => openDrill('slow')}
+                  data-track-category='Claw Agents'
+                  data-track-name='Open slow runs drill'
+                  className='rounded-md border border-border px-2.5 py-1 text-xs text-foreground hover:bg-muted'
+                >
+                  View all
+                </button>
+              }
             >
               <SlowSessionsTable rows={data.slowSessions} showAgent={!selectedAgent} />
             </MetricsCard>
           )}
         </div>
+      )}
+      {drill && (
+        <MetricsDrillDrawer
+          kind={drill}
+          agentSlug={selectedAgent ?? undefined}
+          days={days}
+          orgScope={orgScope}
+          canManage={isAdmin}
+          onClose={() => openDrill(null)}
+        />
       )}
     </div>
   );

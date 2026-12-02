@@ -339,7 +339,7 @@ export const METRIC_OPTIONS: Array<{ value: Metric; label: string }> = [
   { value: 'cost', label: 'Cost' },
   { value: 'tokens', label: 'Tokens' },
 ];
-export type Tab = 'overview' | 'sessions' | 'tools';
+export type Tab = 'overview' | 'sessions' | 'tools' | 'runs';
 export type TableGroupBy = Extract<
   GroupBy,
   'agent' | 'user' | 'model' | 'provider' | 'ticket' | 'session' | 'pr'
@@ -362,9 +362,15 @@ export interface ControlPanelView extends Record<FilterKey, string[]> {
   dir: 'asc' | 'desc' | null;
   q: string;
   page: number;
+  /** Runs tab: '' = any status / agent / user. */
+  runStatus: string;
+  runAgent: string;
+  runUser: string;
+  size: number;
 }
 
-const TABS: Tab[] = ['overview', 'sessions', 'tools'];
+const TABS: Tab[] = ['overview', 'sessions', 'tools', 'runs'];
+export const RUN_PAGE_SIZES = [25, 50, 100];
 const TABLE_GROUP_BYS: TableGroupBy[] = [
   'agent',
   'user',
@@ -417,6 +423,10 @@ function readView(sp: URLSearchParams): ControlPanelView {
     dir: dir === 'asc' || dir === 'desc' ? dir : null,
     q: sp.get('q') ?? '',
     page: Number.isInteger(page) && page > 1 ? page : 1,
+    runStatus: sp.get('status') ?? '',
+    runAgent: sp.get('agent') ?? '',
+    runUser: sp.get('user') ?? '',
+    size: RUN_PAGE_SIZES.includes(Number(sp.get('size'))) ? Number(sp.get('size')) : 25,
   };
 }
 
@@ -435,13 +445,17 @@ function writeView(v: ControlPanelView): URLSearchParams {
   if (v.dir) sp.set('dir', v.dir);
   if (v.q) sp.set('q', v.q);
   if (v.page > 1) sp.set('page', String(v.page));
+  if (v.runStatus) sp.set('status', v.runStatus);
+  if (v.runAgent) sp.set('agent', v.runAgent);
+  if (v.runUser) sp.set('user', v.runUser);
+  if (v.size !== 25) sp.set('size', String(v.size));
   return sp;
 }
 
 /** Table paging/sort/search belongs to one table, so it resets whenever the table changes. */
 const TABLE_RESET = { sort: null, dir: null, q: '', page: 1 } as const;
 const resetsTable = (patch: Partial<ControlPanelView>): boolean =>
-  ['tab', 'groupBy', ...FILTER_KEYS, 'from', 'to'].some(k => k in patch);
+  ['tab', 'groupBy', ...FILTER_KEYS, 'from', 'to', 'runStatus', 'runAgent', 'runUser', 'size'].some(k => k in patch);
 
 export const defaultRange = (): { from: string; to: string } => {
   const end = new Date();
@@ -540,7 +554,14 @@ export function useControlPanel(): ControlPanel {
   const clearFilters = useCallback(
     () =>
       update(
-        { from: null, to: null, ...Object.fromEntries(FILTER_KEYS.map(k => [k, []])) },
+        {
+          from: null,
+          to: null,
+          runStatus: '',
+          runAgent: '',
+          runUser: '',
+          ...Object.fromEntries(FILTER_KEYS.map(k => [k, []])),
+        },
         { push: true },
       ),
     [update],

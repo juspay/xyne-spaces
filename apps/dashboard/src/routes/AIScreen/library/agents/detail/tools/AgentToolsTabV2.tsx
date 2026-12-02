@@ -1,5 +1,12 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { AlertCircle, CheckTickCircle } from '@xyne/icons';
+import { useAuth } from '@/hooks/useAuth';
+import { useClawAgentMcpConnections } from '@/hooks/useClawAgentMcpConnections';
+import { checkAgentMcpHealth } from '@/services/claw/clawMcpService';
+import { clawErrorText } from '@/services/claw/clawRequest';
+import type { AgentMcpConnectionMeta, HealthResult } from '@/services/claw/clawMcpTypes';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import type { ToolboxSelection } from '@/services/claw/clawToolsTypes';
 import { BrowseBuiltinToolsDialog } from '../../../shared/pickers/builtin/BrowseBuiltinToolsDialog';
@@ -59,6 +66,68 @@ function ManageButton({ label, onClick }: { label: string; onClick: () => void }
   );
 }
 
+/** Explicit-click probe only; the result stays inline until the next click. */
+function ConnectionTestAction({
+  agentSlug,
+  connection,
+}: {
+  agentSlug: string;
+  connection: AgentMcpConnectionMeta;
+}): ReactElement {
+  const { user } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<HealthResult | null>(null);
+
+  const run = async (): Promise<void> => {
+    if (busy || !user?.id) return;
+    setBusy(true);
+    try {
+      setResult(
+        await checkAgentMcpHealth(agentSlug, user.id, connection.mcpServerType, connection.slug),
+      );
+    } catch (err) {
+      const message = clawErrorText(err, 'Could not run the connection test');
+      setResult({ healthy: false, message, latencyMs: 0 });
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {result && (
+        <span
+          role='status'
+          className={`flex min-w-0 max-w-64 items-center gap-1 text-xs leading-4 ${result.healthy ? 'text-muted-foreground' : 'text-destructive'}`}
+        >
+          {result.healthy ? (
+            <CheckTickCircle className='size-3.5 shrink-0' aria-hidden />
+          ) : (
+            <AlertCircle className='size-3.5 shrink-0' aria-hidden />
+          )}
+          <span className='truncate' title={result.message}>
+            {result.healthy ? 'Connected' : result.message || 'Connection failed'}
+            {result.latencyMs > 0 && ` · ${result.latencyMs} ms`}
+          </span>
+        </span>
+      )}
+      <button
+        type='button'
+        onClick={() => void run()}
+        disabled={busy}
+        aria-label={`Test ${connection.displayName} connection`}
+        data-track-category='Claw Agents'
+        data-track-name='Agent detail v2: test MCP connection'
+        className='flex h-6 shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-60'
+      >
+        {busy && <Loader2 className='size-3 animate-spin' aria-hidden />}
+        Test
+      </button>
+    </>
+  );
+}
+
 export function AgentToolsTabV2({
   agent,
   canEdit,
@@ -70,6 +139,8 @@ export function AgentToolsTabV2({
   const subagents = useSubagentCatalog();
   const mcp = useMcpCatalog();
   const builtin = useBuiltinCatalog();
+  // The health route is owner/contributor/admin only, so non-editors never fetch or see it.
+  const pinned = useClawAgentMcpConnections(canEdit ? agent.slug : undefined);
 
   const { saved } = tools;
   const [agentsPickerOpen, setAgentsPickerOpen] = useState(false);
@@ -117,6 +188,18 @@ export function AgentToolsTabV2({
           };
         }),
     [mcp.entries, saved],
+  );
+
+  const pinnedItems = useMemo<DetailListItem[]>(
+    () =>
+      (pinned.data ?? []).map(connection => ({
+        key: connection.id,
+        iconType: connection.mcpServerType,
+        name: connection.displayName,
+        description: `${connection.mcpServerName} · ${connection.slug}`,
+        actions: <ConnectionTestAction agentSlug={agent.slug} connection={connection} />,
+      })),
+    [pinned.data, agent.slug],
   );
 
   const builtinItems = useMemo<DetailListItem[]>(
@@ -265,6 +348,28 @@ export function AgentToolsTabV2({
           }}
         />
       </DetailSection>
+
+      {canEdit && (pinned.isPending || pinned.isError || pinnedItems.length > 0) && (
+        <DetailSection
+          label='Pinned connections'
+          info='Credentials saved on this agent. Test checks they still work.'
+        >
+          {pinned.isError ? (
+            <p className='text-sm leading-5 text-destructive'>
+              Could not load this agent’s connections.
+            </p>
+          ) : (
+            <DetailListCard
+              items={pinnedItems}
+              loading={pinned.isPending}
+              emptyLabel='No pinned connections.'
+              canEdit={false}
+              removeLabel={item => `Remove ${item.name}`}
+              onRemove={() => undefined}
+            />
+          )}
+        </DetailSection>
+      )}
 
       <DetailSection
         label='Built-In tools'

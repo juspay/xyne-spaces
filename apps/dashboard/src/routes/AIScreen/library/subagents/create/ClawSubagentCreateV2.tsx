@@ -1,13 +1,19 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { PencilEditLine } from '@xyne/icons';
+import { ChevronDown, ListAiGenerated, PencilEditLine } from '@xyne/icons';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button/index';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawAvailableTools } from '@/hooks/useClawAvailableTools';
 import { useClawSubagents, useCreateClawSubagent } from '@/hooks/useClawSubagents';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import {
+  cloneClawSubagentTemplate,
+  listClawSubagentTemplates,
+  type SubagentTemplate,
+} from '@/services/claw/clawSubagentsService';
 import { fromToolboxSelection } from '@/services/claw/subagentToolsBridge';
 import type { SubagentDef } from '@/services/claw/clawSubagentsTypes';
 import { AutoWidthInput } from '../../shared/primitives/AutoWidthInput';
@@ -30,6 +36,125 @@ interface ClawSubagentCreateV2Props {
   /** Present in edit mode — seeds the form and switches Create to Save. */
   subagent?: SubagentDef;
 }
+
+const TEMPLATE_PREVIEW = 6;
+
+const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactElement | null => {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const { data: templates = [] } = useQuery({
+    queryKey: ['claw-subagent-templates', userId],
+    queryFn: () => listClawSubagentTemplates(userId!),
+    enabled: !!userId,
+    staleTime: 5 * 60_000,
+  });
+  const [showAll, setShowAll] = useState(false);
+  const [picked, setPicked] = useState<SubagentTemplate | null>(null);
+  const [name, setName] = useState('');
+  const [cloning, setCloning] = useState(false);
+
+  if (templates.length === 0) return null;
+  const shown = showAll ? templates : templates.slice(0, TEMPLATE_PREVIEW);
+  const nameError = picked ? subagentNameError(name, new Set()) : null;
+
+  const clone = async (): Promise<void> => {
+    if (!picked || !userId || cloning || nameError) return;
+    setCloning(true);
+    try {
+      const created = await cloneClawSubagentTemplate(picked.id, name.trim(), userId);
+      void queryClient.invalidateQueries({ queryKey: ['claw-subagents'] });
+      toast.success(`${created.name} created`);
+      void navigate(`${libraryPath}/subagent/${encodeURIComponent(created.name)}?tab=persona`);
+    } catch (error) {
+      toast.error(clawErrorText(error, 'Failed to create subagent from template'));
+      setCloning(false);
+    }
+  };
+
+  return (
+    <div className='flex w-full flex-col gap-3'>
+      <SubagentSectionLabel>Start from a template</SubagentSectionLabel>
+      <div className='grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3'>
+        {shown.map(t => (
+          <button
+            key={t.id}
+            type='button'
+            onClick={() => {
+              setPicked(t);
+              setName(t.defaultName);
+            }}
+            aria-pressed={picked?.id === t.id}
+            data-track-category='Claw Agents'
+            data-track-name='Create subagent v2: pick template'
+            className={cn(
+              'flex min-w-0 flex-col gap-1 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-muted',
+              picked?.id === t.id ? 'border-foreground' : 'border-border',
+            )}
+          >
+            <span className='flex min-w-0 items-center gap-1.5 text-sm font-medium leading-5 text-foreground'>
+              <ListAiGenerated className='size-3.5 shrink-0 text-muted-foreground' aria-hidden />
+              <span className='truncate'>{t.title}</span>
+            </span>
+            <span className='line-clamp-2 text-xs leading-4 text-muted-foreground'>
+              {t.summary}
+            </span>
+          </button>
+        ))}
+      </div>
+      {templates.length > TEMPLATE_PREVIEW && !showAll && (
+        <button
+          type='button'
+          onClick={() => setShowAll(true)}
+          data-track-category='Claw Agents'
+          data-track-name='Create subagent v2: see all templates'
+          className='flex h-7 items-center gap-1 self-start rounded-md px-2 text-sm leading-5 text-muted-foreground hover:bg-muted'
+        >
+          See all ({templates.length})
+          <ChevronDown className='size-3.5' aria-hidden />
+        </button>
+      )}
+      {picked && (
+        <div className='flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3'>
+          <label htmlFor='subagent-template-name' className='text-xs leading-4 text-muted-foreground'>
+            Name for the new subagent
+          </label>
+          <div className='flex items-center gap-2'>
+            <input
+              id='subagent-template-name'
+              value={name}
+              onChange={e => setName(normalizeSubagentName(e.target.value))}
+              aria-invalid={Boolean(nameError)}
+              data-track-category='Claw Agents'
+              data-track-name='Create subagent v2: template name'
+              className='h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm leading-5 text-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
+            />
+            <Button
+              variant='ghost'
+              onClick={() => setPicked(null)}
+              disabled={cloning}
+              data-track-category='Claw Agents'
+              data-track-name='Create subagent v2: cancel template'
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void clone()}
+              loading={cloning}
+              disabled={Boolean(nameError)}
+              data-track-category='Claw Agents'
+              data-track-name='Create subagent v2: clone template'
+            >
+              Create
+            </Button>
+          </div>
+          {nameError && <p className='text-xs leading-4 text-destructive'>{nameError}</p>}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const ClawSubagentCreateV2 = ({ subagent }: ClawSubagentCreateV2Props = {}): ReactElement => {
   const isEdit = subagent !== undefined;
@@ -91,6 +216,8 @@ const ClawSubagentCreateV2 = ({ subagent }: ClawSubagentCreateV2Props = {}): Rea
         <h1 className='text-2xl font-semibold leading-[1.2] tracking-[-0.24px] text-foreground'>
           {isEdit ? 'Edit subagent' : 'Create subagent'}
         </h1>
+
+        {!isEdit && <SubagentTemplates libraryPath={libraryPath} />}
 
         <div className='flex w-full flex-col gap-4'>
           <div className='flex w-full items-start gap-4 py-4'>

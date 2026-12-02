@@ -18,6 +18,21 @@ export interface AgentMemoryStatus {
   readonly memoryApprovalStrategy: 'HUMAN_ONLY' | 'EVALS_ONLY' | 'EVALS_THEN_HUMAN';
 }
 
+export interface PendingBatch {
+  readonly id: string;
+  readonly reviewDate: string;
+  readonly sessionIds: readonly string[];
+  readonly processing?: boolean;
+}
+
+export interface MemoryCandidate {
+  readonly id: string;
+  readonly content: string;
+  readonly category: string | null;
+  readonly subsystem: string | null;
+  readonly curatorConfidence: number | null;
+}
+
 const bank = (slug: string): string => `/memory/banks/${encodeURIComponent(slug)}`;
 
 export const agentMemoryKey = (slug: string): readonly unknown[] => ['claw-agent-memories', slug];
@@ -48,6 +63,54 @@ export function setAgentMemoryEnabled(slug: string, enabled: boolean): Promise<A
 
 export function clearAgentMemories(slug: string): Promise<unknown> {
   return clawApiRequest<unknown>(`${bank(slug)}/clear-all`, { method: 'POST' });
+}
+
+// Reading batches needs any user; /reviews and every decision need CLAW_ADMIN.
+export const pendingBatchesKey = (slug: string): readonly unknown[] => ['claw-memory-batches', slug];
+export const pendingCandidatesKey = (slug: string): readonly unknown[] => [
+  'claw-memory-candidates',
+  slug,
+];
+
+export function listPendingBatches(slug: string): Promise<PendingBatch[]> {
+  return clawApiRequest<PendingBatch[]>(
+    `/memory/batches?agentSlug=${encodeURIComponent(slug)}&status=pending&limit=30`,
+  );
+}
+
+export function listPendingCandidates(slug: string): Promise<MemoryCandidate[]> {
+  return clawApiRequest<MemoryCandidate[]>(
+    `/memory/reviews?agentSlug=${encodeURIComponent(slug)}&status=pending&limit=50`,
+  );
+}
+
+/** Every agent's pending reviews in one call; admin-only on the backend. */
+export function listAllPendingReviews(limit = 100): Promise<{ id: string; agentSlug: string }[]> {
+  return clawApiRequest<{ id: string; agentSlug: string }[]>(
+    `/memory/reviews?status=pending&limit=${limit}`,
+  );
+}
+
+export type ReviewAction = 'approve' | 'reject';
+
+export function reviewBatch(id: string, action: ReviewAction): Promise<unknown> {
+  return clawApiRequest<unknown>(`/memory/batches/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+  });
+}
+
+export function reviewCandidate(id: string, action: ReviewAction): Promise<unknown> {
+  return clawApiRequest<unknown>(`/memory/review/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ action }),
+  });
+}
+
+export function reviewAllCandidates(slug: string, action: ReviewAction): Promise<unknown> {
+  return clawApiRequest<unknown>(`/memory/reviews/${action}-all`, {
+    method: 'POST',
+    body: JSON.stringify({ agentSlug: slug }),
+  });
 }
 
 /**

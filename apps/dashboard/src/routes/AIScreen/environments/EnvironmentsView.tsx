@@ -56,6 +56,7 @@ function webUrl(url: string): string {
 
 function duration(ms: number | undefined): string | null {
   if (!ms) return null;
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   const minutes = Math.round(ms / 60_000);
   return minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 }
@@ -782,7 +783,29 @@ export function EnvironmentsView({
                 ))}
               {!isPending && visible.length === 0 && (
                 <div className='rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground'>
-                  {rows?.length ? 'No repositories match.' : 'No repositories yet.'}
+                  {rows?.length ? (
+                    'No repositories match.'
+                  ) : (
+                    <>
+                      <p>
+                        Repositories from your SDLC hubs show up here with the sandbox their agents
+                        boot into.
+                      </p>
+                      <p className='mt-1'>
+                        Open a hub and choose Add repository to bring the first one in.
+                      </p>
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        className='mt-4'
+                        onClick={() => void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)}
+                        data-track-category='Environments'
+                        data-track-name='Open SDLC hubs'
+                      >
+                        Open SDLC hubs
+                      </Button>
+                    </>
+                  )}
                 </div>
               )}
               {visible.map(row => (

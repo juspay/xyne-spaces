@@ -96,6 +96,19 @@ export function submitSkillRequest(slug: string, userId: string): Promise<void> 
   });
 }
 
+export interface SkillShareRequest {
+  status: 'pending' | 'approved' | 'rejected';
+  note?: string | null;
+  createdAt: string;
+}
+
+/** The owner's latest share request for a skill, or null when none was made. */
+export function getSkillShareRequest(slug: string, userId: string): Promise<SkillShareRequest | null> {
+  return clawApiRequest<SkillShareRequest | null>(`/skills/${encodeURIComponent(slug)}/request`, {
+    userId,
+  });
+}
+
 /**
  * Whether the given user is a claw admin. Resolves to `false` on any error so a
  * failed check degrades to the least-privileged state.

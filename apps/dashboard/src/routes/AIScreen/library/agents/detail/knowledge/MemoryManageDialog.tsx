@@ -1,19 +1,28 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { SearchDefault } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
+import { Tabs } from '@/components/ui/Tabs';
+import { useAuth } from '@/hooks/useAuth';
+import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 import { BehaviourRow, BehaviourToggle } from '../behaviour/BehaviourRows';
 import { DetailCard } from '../../../shared/primitives/DetailPrimitives';
 import { DetailListCard, type DetailListItem } from '../../../shared/primitives/DetailListCard';
 import { Pill } from '../../../shared/primitives/Pill';
+import { PendingView } from './MemoryPendingView';
 import {
   agentMemoryKey,
   agentMemoryStatusKey,
   clearAgentMemories,
   deleteAgentMemory,
+  isDigitalTwin,
+  listPendingBatches,
+  listPendingCandidates,
+  pendingBatchesKey,
+  pendingCandidatesKey,
   setAgentMemoryEnabled,
   useAgentMemories,
   type AgentMemory,
@@ -51,6 +60,7 @@ interface MemoryManageDialogProps {
   status: AgentMemoryStatus | undefined;
   memoryCount: number;
   canEdit: boolean;
+  agentConfig: Record<string, unknown>;
 }
 
 export function MemoryManageDialog({
@@ -60,14 +70,35 @@ export function MemoryManageDialog({
   status,
   memoryCount,
   canEdit,
+  agentConfig,
 }: MemoryManageDialogProps): ReactElement {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<'memories' | 'pending'>('memories');
 
   const enabled = status?.memoryEnabled ?? false;
   const memories = useAgentMemories(slug);
+
+  // Reviewing is CLAW_ADMIN-only on the backend, so everyone else never sees the tab.
+  const { user } = useAuth();
+  const { isAdmin } = useClawAdminAccessQuery(user?.id);
+  const canReview = isAdmin && enabled && !isDigitalTwin(slug);
+  const batches = useQuery({
+    queryKey: pendingBatchesKey(slug),
+    queryFn: () => listPendingBatches(slug),
+    enabled: open && canReview,
+    retry: false,
+  });
+  const candidates = useQuery({
+    queryKey: pendingCandidatesKey(slug),
+    queryFn: () => listPendingCandidates(slug),
+    enabled: open && canReview,
+    retry: false,
+  });
+  const pendingCount = (batches.data?.length ?? 0) + (candidates.data?.length ?? 0);
+  const activeTab = canReview ? tab : 'memories';
 
   const filtered = useMemo(() => {
     const all = memories.data ?? [];
@@ -155,6 +186,31 @@ export function MemoryManageDialog({
         are recalled at the start of later sessions.
       </p>
 
+      {canReview && (
+        <Tabs
+          items={[
+            { id: 'memories', label: 'Memories' },
+            { id: 'pending', label: pendingCount > 0 ? `Pending (${pendingCount})` : 'Pending' },
+          ]}
+          activeId={activeTab}
+          onSelect={id => setTab(id === 'pending' ? 'pending' : 'memories')}
+          trackCategory='Claw Agents'
+          trackPrefix='Agent detail v2: memory tab'
+        />
+      )}
+
+      {activeTab === 'pending' && (
+        <PendingView
+          slug={slug}
+          canEdit={canEdit}
+          config={agentConfig}
+          batches={batches}
+          candidates={candidates}
+        />
+      )}
+
+      {activeTab === 'memories' && (
+        <>
       <DetailCard>
         <BehaviourRow
           title='Memory enabled'
@@ -267,6 +323,8 @@ export function MemoryManageDialog({
             </Button>
           )}
         </section>
+      )}
+        </>
       )}
     </V2Dialog>
   );

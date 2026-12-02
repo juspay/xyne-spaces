@@ -133,7 +133,61 @@ export interface AgentMetrics {
   sentiment: AgentSentiment;
 }
 
-export type ImprovementBucket = 'agent_unable_to_do_work' | 'failure' | 'user_frustrated';
+interface PctBlock {
+  n: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
+/** One window of GET /metrics/summary. */
+export interface SummaryFigures {
+  runs: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  successRate: number | null;
+  wall: PctBlock;
+  tokens: {
+    n: number;
+    promptPerRun: number | null;
+    outputPerRun: number | null;
+    cacheHitRate: number | null;
+  };
+  tools: {
+    runsSummarised: number;
+    calls: number;
+    errors: number;
+    errorRate: number | null;
+  };
+}
+
+export interface MetricsSummary {
+  current: SummaryFigures;
+  previous: SummaryFigures | null;
+}
+
+export type DrillKind = 'failed' | 'slow';
+
+export interface MetricSessionRow {
+  sessionId: string;
+  agentSlug: string;
+  userName: string | null;
+  status: string;
+  task: string | null;
+  completedAt: string | null;
+  totalMs: number | null;
+  /** Ran on the owner's personal credentials: task and error are withheld. */
+  restricted: boolean;
+  error?: string | null;
+}
+
+export interface MetricSessionsPage {
+  rows: MetricSessionRow[];
+  page: { nextCursor: string | null; hasMore: boolean };
+  total: { value: number; capped: boolean } | null;
+}
+
+export type ImprovementBucket ='agent_unable_to_do_work' | 'failure' | 'user_frustrated';
 
 export type ImprovementRootCause =
   | 'need-memory'

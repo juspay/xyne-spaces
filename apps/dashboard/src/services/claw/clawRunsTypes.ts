@@ -78,3 +78,16 @@ export interface AgentRunMonitorDetail {
   readonly source: AgentRunSource;
   readonly inflight: AgentRunInflight | null;
 }
+
+export interface AgentRunHealth {
+  readonly sources: ReadonlyArray<{
+    readonly id: string;
+    readonly runs: number;
+    readonly completed: number;
+    readonly failed: number;
+    readonly lost: number;
+    readonly p50Ms: number | null;
+  }>;
+  readonly inflight: ReadonlyArray<{ readonly sessionId: string; readonly state: AgentRunInflightState }>;
+  readonly reasons: ReadonlyArray<{ readonly error: string; readonly count: number }>;
+}

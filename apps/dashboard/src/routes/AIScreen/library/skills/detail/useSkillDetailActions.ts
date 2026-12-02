@@ -1,21 +1,35 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
-import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
-import { deleteSkill, replaceSkillFiles, updateSkill } from '@/services/claw/clawSkillsService';
-import { clawErrorText } from '@/services/claw/clawRequest';
+import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import {
+  deleteSkill,
+  getSkillShareRequest,
+  replaceSkillFiles,
+  submitSkillRequest,
+  updateSkill,
+} from '@/services/claw/clawSkillsService';
+import { ClawApiError, clawErrorText } from '@/services/claw/clawRequest';
 import type { Skill } from '@/services/claw/clawSkillsTypes';
 
 export interface SkillDetailActions {
   /** Owner, or an admin on a global skill — matches the backend's guard. */
   canEdit: boolean;
   isAdmin: boolean;
-  busy: { toggling: boolean; deleting: boolean; uploading: boolean };
+  /** The viewer owns this personal skill, so they can ask an admin to make it global. */
+  canRequestGlobal: boolean;
+  /** A request is waiting on an admin. */
+  requested: boolean;
+  /** The last request was declined; `note` is the reviewer's reason, if given. */
+  declined: { note: string | null } | null;
+  busy: { toggling: boolean; deleting: boolean; uploading: boolean; requesting: boolean };
   libraryPath: string;
   toggleEnabled: (next: boolean) => Promise<void>;
   saveContent: (content: string) => Promise<void>;
+  saveDetails: (patch: { name: string; description: string }) => Promise<boolean>;
+  requestGlobal: () => Promise<void>;
   uploadFiles: (
     files: Array<{ relativePath: string; content: string; contentType?: string }>,
   ) => Promise<void>;
@@ -36,12 +50,25 @@ export function useSkillDetailActions(
   const [toggling, setToggling] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [requested, setRequested] = useState(false);
 
   const userId = user?.id;
+  const clawUserId = useClawUserId();
   const libraryPath = workspaceId ? `/${workspaceId}/ai/library` : '/ai/library';
   const canEdit = Boolean(
-    skill && userId && (skill.ownerUserId === userId || (isAdmin && skill.scope === 'global')),
+    skill && userId && (skill.ownerUserId === clawUserId || (isAdmin && skill.scope === 'global')),
   );
+
+  const canRequestGlobal = Boolean(
+    skill && userId && skill.scope !== 'global' && skill.ownerUserId === clawUserId,
+  );
+
+  const { data: shareRequest } = useQuery({
+    queryKey: ['claw-skill-share-request', skill?.slug, userId],
+    queryFn: () => getSkillShareRequest(skill!.slug, userId!),
+    enabled: canRequestGlobal,
+  });
 
   const refresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: ['claw-skills'] });
@@ -75,6 +102,38 @@ export function useSkillDetailActions(
       toast.error(clawErrorText(err, 'Could not update the instructions'));
     } finally {
       setUploading(false);
+    }
+  };
+
+  const saveDetails = async (patch: { name: string; description: string }): Promise<boolean> => {
+    if (!skill || !userId || uploading) return false;
+    setUploading(true);
+    try {
+      await updateSkill(skill.slug, patch, userId);
+      refresh();
+      toast.success('Skill details updated');
+      return true;
+    } catch (err) {
+      toast.error(clawErrorText(err, 'Could not update the skill details'));
+      return false;
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const requestGlobal = async (): Promise<void> => {
+    if (!skill || !userId || requesting) return;
+    setRequesting(true);
+    try {
+      await submitSkillRequest(skill.slug, userId);
+      setRequested(true);
+      void queryClient.invalidateQueries({ queryKey: ['claw-skill-share-request', skill.slug] });
+      toast.success('Sent to an admin for approval');
+    } catch (err) {
+      if (err instanceof ClawApiError && err.status === 409) setRequested(true);
+      else toast.error(clawErrorText(err, 'Could not send the request'));
+    } finally {
+      setRequesting(false);
     }
   };
 
@@ -114,10 +173,16 @@ export function useSkillDetailActions(
   return {
     canEdit,
     isAdmin,
-    busy: { toggling, deleting, uploading },
+    canRequestGlobal,
+    requested: requested || shareRequest?.status === 'pending',
+    declined:
+      !requested && shareRequest?.status === 'rejected' ? { note: shareRequest.note ?? null } : null,
+    busy: { toggling, deleting, uploading, requesting },
     libraryPath,
     toggleEnabled,
     saveContent,
+    saveDetails,
+    requestGlobal,
     uploadFiles,
     remove,
   };

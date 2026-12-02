@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { Refresh, Settings01 } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { Tabs } from '@/components/ui/Tabs';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import {
@@ -66,7 +67,10 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'sessions', label: 'Sessions' },
   { id: 'tools', label: 'Tools' },
+  { id: 'runs', label: 'Runs' },
 ];
+
+const RunsTab = lazy(() => import('./RunsTab'));
 
 const Toolbar = ({ cp }: { cp: ControlPanel }): ReactElement => {
   const { view, params, update } = cp;
@@ -86,13 +90,15 @@ const Toolbar = ({ cp }: { cp: ControlPanel }): ReactElement => {
           className='border-0'
         />
       </div>
-      <SegmentedToggle
-        options={METRIC_OPTIONS}
-        value={view.metric}
-        onChange={metric => update({ metric })}
-        trackCategory={TRACK}
-        trackPrefix='metric'
-      />
+      {view.tab !== 'runs' && (
+        <SegmentedToggle
+          options={METRIC_OPTIONS}
+          value={view.metric}
+          onChange={metric => update({ metric })}
+          trackCategory={TRACK}
+          trackPrefix='metric'
+        />
+      )}
     </div>
   );
 };
@@ -159,6 +165,11 @@ const ControlPanelScreen = (): ReactElement => {
           <BreakdownCard cp={cp} mode='sessions' isAdmin={isAdmin} options={options.data} />
         )}
         {tab === 'tools' && <ToolsCard cp={cp} options={options.data} />}
+        {tab === 'runs' && (
+          <Suspense fallback={<Skeleton className='h-96 w-full' />}>
+            <RunsTab cp={cp} isAdmin={isAdmin} />
+          </Suspense>
+        )}
       </div>
     </div>
   );
