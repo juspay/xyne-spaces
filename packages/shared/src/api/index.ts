@@ -54,6 +54,7 @@ import { analyticsQuery } from './analytics-query/index.js';
 import { xyneAi } from './xyne-ai/index.js';
 import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
+import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
 import { voiceInput } from './voice-input/index.js';
 import { ticketReports } from './ticket-reports/index.js';
@@ -68,6 +69,12 @@ import { mettle } from './mettle/index.js';
 import { linkPreview } from './link-preview/index.js';
 import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
+import { tickets } from './tickets/index.js';
+import { vespaSearch } from './vespa-search/index.js';
+import { conversations } from './conversations/index.js';
+import { query } from './query/index.js';
+import { memory } from './memory/index.js';
+import { canvas } from './canvas/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -145,6 +152,13 @@ export const api = route('', {
   linkPreview,
   searchMetrics,
   merchants,
+  tickets,
+  vespaSearch,
+  conversations,
+  query,
+  memory,
+  canvas,
+  meet,
 });
 
 /**
@@ -217,7 +231,7 @@ export const auth = defineAuth(api, {
   userAssignmentState: 'session',
   userGroups: 'session',
   forms: 'session',
-  deskMetrics: 'session',
+  deskMetrics: { claw: 'user-or-app', aggregate: 'session' },
   users: 'session',
   userManagement: 'session',
   calendar: {
@@ -244,7 +258,7 @@ export const auth = defineAuth(api, {
   email: 'session',
   tags: 'session',
   automations: 'session',
-  dashboard: 'session',
+  dashboard: { claw: 'user-or-app', datasource: 'session', query: 'session', ai: 'session' },
   dashboards: 'session',
   csat: {
     form: 'public',
@@ -380,7 +394,17 @@ export const auth = defineAuth(api, {
   analyticsQuery: 'session',
   xyneAi: 'session',
   collections: 'session',
-  calls: 'session',
+  calls: {
+    claw: 'user-or-app',
+    admin: 'session',
+    series: 'session',
+    schedule: 'session',
+    recordings: 'session',
+    backgrounds: 'session',
+    chat: 'session',
+    user: 'session',
+    call: 'session',
+  },
   attachments: 'session',
   voiceInput: 'session',
   ticketReports: 'session',
@@ -412,4 +436,11 @@ export const auth = defineAuth(api, {
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
+  tickets: { claw: 'user-or-app', emails: 'session' },
+  vespaSearch: { claw: 'user-or-app' },
+  conversations: { claw: 'user-or-app' },
+  query: { claw: 'user-or-app' },
+  memory: { claw: 'user-or-app' },
+  canvas: { claw: 'user-or-app' },
+  meet: 'sam-service',
 });

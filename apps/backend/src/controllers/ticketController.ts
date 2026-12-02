@@ -1,6 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 import { Ticket } from '@prisma/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
+import { ContractError } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { TicketRepository, emitTicketCreated } from '../database/repositories/ticketRepository';
 import { ConversationRepository } from '../database/repositories/conversationRepository';
@@ -13,9 +15,7 @@ import { MessageRepository } from '../database/repositories/messageRepository';
 import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository';
 import { EmailRepository } from '../database/repositories/emailRepository';
 import { telephonyEmailService } from '@/services/ozonetel/telephonyEmailService';
-import { findCallTranscriptAttachment } from '@/services/ozonetel/callTranscript';
 import { callTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
-import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 import { ReleaseRepository } from '../database/repositories/releaseRepository';
 import { getGroupedTagsWithConfig, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import {
@@ -385,15 +385,25 @@ export class TicketController {
 
   getBoardTicketFields = async (req: Request, res: Response): Promise<void> => {
     try {
-      const boardId = String(req.query.boardId ?? '').trim();
-      if (!boardId) {
-        res.status(400).json({ error: 'boardId is required' });
+      res.status(200).json(await this.boardTicketFields(req.user, String(req.query.boardId ?? '')));
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
         return;
       }
-      if (!req.user?.id) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
+      throw error;
+    }
+  };
+
+  /**
+   * A board's ticket form fields (GET /tickets/board-fields, and the typed
+   * GET /tickets/claw/board-fields). Refusals are thrown ContractErrors.
+   */
+  async boardTicketFields(user: AuthenticatedUser | undefined, rawBoardId: string) {
+    try {
+      const boardId = rawBoardId.trim();
+      if (!boardId) throw new ContractError(400, { error: 'boardId is required' });
+      if (!user?.id) throw new ContractError(401, { error: 'User not authenticated' });
 
       // Workspace-scoped by the tenant ACL extension, so a board in another
       // workspace reads as missing rather than leaking its form.
@@ -401,16 +411,10 @@ export class TicketController {
         where: { id: boardId },
         select: { id: true, name: true },
       });
-      if (!board) {
-        res.status(404).json({ error: 'Board not found' });
-        return;
-      }
+      if (!board) throw new ContractError(404, { error: 'Board not found' });
 
       const formId = await resolveBoardTicketFormId(db, boardId);
-      if (!formId) {
-        res.status(200).json({ boardId, boardName: board.name, formId: null, fields: [] });
-        return;
-      }
+      if (!formId) return { boardId, boardName: board.name, formId: null, fields: [] };
 
       const definitions = await resolveFormFieldDefinitionsForForm(db, formId);
       const fields = definitions.map(field => {
@@ -428,15 +432,16 @@ export class TicketController {
         };
       });
 
-      res.status(200).json({ boardId, boardName: board.name, formId, fields });
+      return { boardId, boardName: board.name, formId, fields };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[TicketController] Failed to fetch board ticket fields', {
-        boardId: req.query.boardId,
+        boardId: rawBoardId,
         error: error instanceof Error ? error.message : String(error),
       });
-      res.status(500).json({ error: 'Failed to fetch board ticket fields' });
+      throw new ContractError(500, { error: 'Failed to fetch board ticket fields' });
     }
-  };
+  }
 
   createTicket = async (req: Request, res: Response): Promise<void> => {
     try {
@@ -1335,101 +1340,8 @@ export class TicketController {
      */
   updateTicket = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const ticketId = req.params.ticketId;
-      if (!ticketId) {
-        res.status(400).json({ error: 'ticketId is required (path param)' });
-        return;
-      }
-
-      const { assigneeId, stage, groupId, title, description, priority, status, eta, tags } = req.body ?? {};
-      // Custom form-field values, keyed by field name. Accept `formFields`
-      // (preferred) or the legacy `dynamicFields` alias used by the apps API.
-      const rawFormFields = (req.body?.formFields ?? req.body?.dynamicFields) as unknown;
-      let formFields: Record<string, unknown> | undefined;
-      if (rawFormFields !== undefined && rawFormFields !== null) {
-        if (
-          typeof rawFormFields !== 'object' ||
-          Array.isArray(rawFormFields)
-        ) {
-          res.status(400).json({ error: 'formFields must be an object keyed by field name' });
-          return;
-        }
-        formFields = rawFormFields as Record<string, unknown>;
-      }
-      const hasFormFields = !!formFields && Object.keys(formFields).length > 0;
-
-      const hasScalarUpdate =
-        !!assigneeId || !!stage || !!groupId || !!title || !!description ||
-        !!priority || !!status || !!eta || tags !== undefined;
-
-      if (!hasScalarUpdate && !hasFormFields) {
-        res.status(400).json({
-          error: 'At least one update field is required (assigneeId, stage, groupId, title, description, priority, status, eta, tags, or formFields)',
-        });
-        return;
-      }
-
-      if (tags !== undefined && (!Array.isArray(tags) || tags.some((t: unknown) => typeof t !== 'string'))) {
-        res.status(400).json({ error: 'tags must be an array of strings' });
-        return;
-      }
-
-      // Resolve + validate custom form-field values BEFORE mutating scalar
-      // fields so an invalid formFields payload fails the whole request
-      // instead of leaving a half-applied update. Custom fields are persisted
-      // through the shared ticketCustomFieldService — the same engine the apps
-      // ticket API uses — keeping normalization, USER-reference validation,
-      // versioning, and activity logging single-sourced.
-      let customFieldValues: CustomFieldWritePayload | undefined;
-      if (hasFormFields) {
-        const ticket = await prisma.ticket.findUnique({
-          where: { id: ticketId },
-          select: { boardId: true, workspaceId: true },
-        });
-        if (!ticket) {
-          res.status(404).json({ error: 'Ticket not found' });
-          return;
-        }
-        const fieldWorkspaceId = ticket.workspaceId ?? req.user?.workspaceId;
-        if (!fieldWorkspaceId) {
-          res.status(400).json({ error: 'Unable to resolve workspace for custom field validation' });
-          return;
-        }
-        const partialResult = await buildPartialCustomFieldWritePayload(
-          ticket.boardId,
-          fieldWorkspaceId,
-          formFields,
-          { requireAllRequiredFields: false },
-        );
-        if (partialResult.validationErrors.length > 0) {
-          res.status(400).json({
-            error: 'Custom field validation error',
-            code: 'VALIDATION_ERROR',
-            details: partialResult.validationErrors,
-          });
-          return;
-        }
-        customFieldValues = partialResult.customFieldValues;
-      }
-
-      const updates = hasScalarUpdate
-        ? await ticketService.updateTicket(ticketId, userId, {
-            assigneeId, stage, groupId, title, description, priority, status, eta, tags,
-          })
-        : [];
-
-      if (customFieldValues) {
-        await syncCustomFieldValues(ticketId, customFieldValues, userId);
-        updates.push('customFields');
-      }
-
-      res.status(200).json({ success: true, updated: updates });
+      const outcome = await this.applyTicketUpdate(req.user, req.params.ticketId, req.body ?? {});
+      res.status(outcome.status).json(outcome.body);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       logger.error('[TicketController] Error updating ticket:', {
@@ -1444,6 +1356,104 @@ export class TicketController {
       });
     }
   };
+
+  /**
+   * A ticket's update, from the request body (PATCH /tickets/:ticketId, and the typed
+   * PATCH /tickets/claw/:ticketId). `description` is plaintext or workspace-DEK ciphertext and is
+   * stored as given. The answer is returned, never written: refusals as their status and body.
+   */
+  async applyTicketUpdate(
+    user: AuthenticatedUser | undefined,
+    ticketId: string | undefined,
+    body: Record<string, any>,
+  ): Promise<{ status: number; body: unknown }> {
+    const userId = user?.id;
+    if (!userId) {
+      return { status: 401, body: { error: 'User not authenticated' } };
+    }
+
+    if (!ticketId) {
+      return { status: 400, body: { error: 'ticketId is required (path param)' } };
+    }
+
+    const { assigneeId, stage, groupId, title, description, priority, status, eta, tags } = body;
+    // Custom form-field values, keyed by field name. Accept `formFields`
+    // (preferred) or the legacy `dynamicFields` alias used by the apps API.
+    const rawFormFields = (body.formFields ?? body.dynamicFields) as unknown;
+    let formFields: Record<string, unknown> | undefined;
+    if (rawFormFields !== undefined && rawFormFields !== null) {
+      if (
+        typeof rawFormFields !== 'object' ||
+        Array.isArray(rawFormFields)
+      ) {
+        return { status: 400, body: { error: 'formFields must be an object keyed by field name' } };
+      }
+      formFields = rawFormFields as Record<string, unknown>;
+    }
+    const hasFormFields = !!formFields && Object.keys(formFields).length > 0;
+
+    const hasScalarUpdate =
+      !!assigneeId || !!stage || !!groupId || !!title || !!description ||
+      !!priority || !!status || !!eta || tags !== undefined;
+
+    if (!hasScalarUpdate && !hasFormFields) {
+      return { status: 400, body: {
+        error: 'At least one update field is required (assigneeId, stage, groupId, title, description, priority, status, eta, tags, or formFields)',
+      } };
+    }
+
+    if (tags !== undefined && (!Array.isArray(tags) || tags.some((t: unknown) => typeof t !== 'string'))) {
+      return { status: 400, body: { error: 'tags must be an array of strings' } };
+    }
+
+    // Resolve + validate custom form-field values BEFORE mutating scalar
+    // fields so an invalid formFields payload fails the whole request
+    // instead of leaving a half-applied update. Custom fields are persisted
+    // through the shared ticketCustomFieldService — the same engine the apps
+    // ticket API uses — keeping normalization, USER-reference validation,
+    // versioning, and activity logging single-sourced.
+    let customFieldValues: CustomFieldWritePayload | undefined;
+    if (hasFormFields) {
+      const ticket = await prisma.ticket.findUnique({
+        where: { id: ticketId },
+        select: { boardId: true, workspaceId: true },
+      });
+      if (!ticket) {
+        return { status: 404, body: { error: 'Ticket not found' } };
+      }
+      const fieldWorkspaceId = ticket.workspaceId ?? user?.workspaceId;
+      if (!fieldWorkspaceId) {
+        return { status: 400, body: { error: 'Unable to resolve workspace for custom field validation' } };
+      }
+      const partialResult = await buildPartialCustomFieldWritePayload(
+        ticket.boardId,
+        fieldWorkspaceId,
+        formFields,
+        { requireAllRequiredFields: false },
+      );
+      if (partialResult.validationErrors.length > 0) {
+        return { status: 400, body: {
+          error: 'Custom field validation error',
+          code: 'VALIDATION_ERROR',
+          details: partialResult.validationErrors,
+        } };
+      }
+      customFieldValues = partialResult.customFieldValues;
+    }
+
+    const updates = hasScalarUpdate
+      ? await ticketService.updateTicket(ticketId, userId, {
+          assigneeId, stage, groupId, title, description, priority, status, eta, tags,
+        })
+      : [];
+
+    if (customFieldValues) {
+      await syncCustomFieldValues(ticketId, customFieldValues, userId);
+      updates.push('customFields');
+    }
+
+    return { status: 200, body: { success: true, updated: updates } };
+  }
 
 
 
@@ -1622,90 +1632,6 @@ export class TicketController {
   };
 
   /**
-   * POST /api/tickets/:ticketId/emails/:emailId/transcribe
-   * Manual trigger: transcribe the Ozonetel recording attached to a call email in
-   * this ticket's thread. Enqueues a `call-transcription` job (consumed in this API
-   * process, see app.ts) and returns 202. Progress is written into the call email body (`transcription`)
-   * and the finished transcript arrives as an EMAIL attachment; both sync via Zero.
-   */
-  transcribeCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const { ticketId, emailId } = req.params;
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const ticket = await prisma.ticket.findUnique({
-        where: { id: ticketId },
-        select: { conversationId: true, channelId: true, workspaceId: true },
-      });
-      if (!ticket || ticket.workspaceId !== workspaceId) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
-      }
-
-      // ACL: Private channels require membership; public channels are open
-      const channel = await this.channelRepository.findById(ticket.channelId);
-      if (channel && channel.visibility === 'PRIVATE') {
-        const isParticipant = await this.channelParticipantRepository.isParticipant(ticket.channelId, userId);
-        if (!isParticipant) {
-          res.status(403).json({ error: 'Access denied - you do not have permission to access this conversation' });
-          return;
-        }
-      }
-
-      const email = await telephonyEmailService.getCallEmailWithPayload(emailId, workspaceId);
-      if (!email || email.conversationId !== ticket.conversationId) {
-        res.status(404).json({ error: 'Call not found in this ticket' });
-        return;
-      }
-      if (!email.payload.recording?.trim()) {
-        res.status(400).json({ error: 'This call has no recording to transcribe' });
-        return;
-      }
-
-      const attachments = await this.messageAttachmentRepository.findByEntityIdAndType(
-        emailId,
-        AttachmentEntityType.EMAIL,
-      );
-      const existing = findCallTranscriptAttachment(attachments);
-      if (existing) {
-        res.status(409).json({ error: 'This call already has a transcript', attachmentId: existing.id });
-        return;
-      }
-
-      // Bull is the source of truth for "in progress"; the body status is only for the UI.
-      if (await callTranscriptionQueue.isInProgress(emailId)) {
-        res.status(409).json({ error: 'Transcription is already in progress' });
-        return;
-      }
-
-      await telephonyEmailService.setTranscriptionState(emailId, workspaceId, { status: 'queued' });
-      let enqueued: boolean;
-      try {
-        enqueued = await callTranscriptionQueue.enqueue({ emailId, workspaceId, userId });
-      } catch (enqueueError) {
-        // Enqueue failed (e.g. Redis down): don't leave the body stuck at "queued" with no job behind it.
-        await telephonyEmailService.setTranscriptionState(emailId, workspaceId, { status: 'failed', error: 'Could not start transcription. Please try again.' });
-        throw enqueueError;
-      }
-      if (!enqueued) {
-        res.status(409).json({ error: 'Transcription is already in progress' });
-        return;
-      }
-
-      logger.info(`[TicketController] call transcription queued | ticketId=${ticketId} | emailId=${emailId} | userId=${userId}`);
-      res.status(202).json({ status: 'queued' });
-    } catch (error) {
-      logger.error('[TicketController] transcribeCallRecording failed:', error);
-      res.status(500).json({ error: 'Failed to start transcription' });
-    }
-  };
-
-  /**
    * POST /api/tickets/:ticketId/emails/:emailId/summarize
    * Manual trigger: generate the AI summary for a call that already has a
    * transcript (transcribed before summaries existed, or whose automatic summary
@@ -1865,48 +1791,53 @@ export class TicketController {
    * - Otherwise falls back to the conversation's initialMessageId.
    */
   addAttachmentsFromConversation = async (req: Request, res: Response): Promise<void> => {
+    const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
+    if (!bodyResult.success) {
+      res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
+      return;
+    }
     try {
-      const { ticketId } = req.params;
-
-      const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
-      if (!bodyResult.success) {
-        res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
+      res.json(await this.transferConversationAttachments(req.user, req.params.ticketId, bodyResult.data));
+    } catch (error) {
+      if (error instanceof ContractError) {
+        res.status(error.status).json(error.body);
         return;
       }
-      const { sourceConversationId, sourceMessageId } = bodyResult.data;
+      throw error;
+    }
+  };
 
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
+  /**
+   * The transfer itself, with the checked body (addAttachmentsFromConversation, and the typed
+   * POST /tickets/claw/:ticketId/attachments/from-conversation). Refusals are thrown ContractErrors.
+   */
+  async transferConversationAttachments(
+    user: AuthenticatedUser | undefined,
+    ticketId: string,
+    body: { sourceConversationId: string; sourceMessageId?: string },
+  ): Promise<{ count: number }> {
+    try {
+      const { sourceConversationId, sourceMessageId } = body;
+
+      const userId = user?.id;
+      if (!user || !userId) throw new ContractError(401, { error: 'User not authenticated' });
 
       // Validate ticket exists and enforce workspace-scoped ACL
       const ticket = await this.ticketRepository.getTicketById(ticketId);
-      if (!ticket) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
-      }
-      if (ticket.workspaceId !== req.user!.workspaceId) {
-        res.status(403).json({ error: 'Access denied' });
-        return;
-      }
+      if (!ticket) throw new ContractError(404, { error: 'Ticket not found' });
+      if (ticket.workspaceId !== user.workspaceId) throw new ContractError(403, { error: 'Access denied' });
 
       // Validate the source conversation exists AND belongs to the caller's workspace.
       const conversation = await this.conversationRepository.findByIdAndWorkspace(
         sourceConversationId,
-        req.user!.workspaceId,
+        user.workspaceId,
       );
-      if (!conversation) {
-        res.status(400).json({ error: 'Source conversation not found' });
-        return;
-      }
+      if (!conversation) throw new ContractError(400, { error: 'Source conversation not found' });
 
       // Enforce access to the source conversation's channel (PRIVATE = participant only).
       const sourceChannel = await this.channelRepository.findById(conversation.channelId);
-      if (!sourceChannel || sourceChannel.workspaceId !== req.user!.workspaceId) {
-        res.status(400).json({ error: 'Source conversation not found' });
-        return;
+      if (!sourceChannel || sourceChannel.workspaceId !== user.workspaceId) {
+        throw new ContractError(400, { error: 'Source conversation not found' });
       }
       if (sourceChannel.visibility === 'PRIVATE') {
         const isParticipant = await this.channelParticipantRepository.isParticipant(
@@ -1914,11 +1845,10 @@ export class TicketController {
           userId,
         );
         if (!isParticipant) {
-          res.status(403).json({
+          throw new ContractError(403, {
             error: 'Access denied - you do not have permission to access this conversation',
             code: 'NOT_CONVERSATION_PARTICIPANT',
           });
-          return;
         }
       }
 
@@ -1926,24 +1856,17 @@ export class TicketController {
       // - If caller specifies sourceMessageId (e.g. the exact triggering message), prefer that.
       // - Otherwise fall back to the conversation's initialMessageId.
       const messageId = sourceMessageId ?? conversation.initialMessageId;
-      if (!messageId) {
-        res.json({ count: 0 });
-        return;
-      }
+      if (!messageId) return { count: 0 };
 
       if (sourceMessageId) {
         const sourceMessage = await this.messageRepository.findById(sourceMessageId);
         if (!sourceMessage || sourceMessage.conversationId !== sourceConversationId) {
-          res.status(403).json({ error: 'Access denied - message does not belong to the source conversation' });
-          return;
+          throw new ContractError(403, { error: 'Access denied - message does not belong to the source conversation' });
         }
       }
 
       const attachments = await this.messageAttachmentRepository.findByMessageId(messageId);
-      if (attachments.length === 0) {
-        res.json({ count: 0 });
-        return;
-      }
+      if (attachments.length === 0) return { count: 0 };
 
       const attachmentIds = attachments.map((a) => a.id);
       await this.messageAttachmentRepository.updateManyEntityTypeAndId(
@@ -1962,12 +1885,13 @@ export class TicketController {
       });
 
       logger.info(`[TicketController] Transferred ${attachments.length} attachment(s) from message ${messageId} to ticket ${ticketId}`);
-      res.json({ count: attachments.length });
+      return { count: attachments.length };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] addAttachmentsFromConversation error:', err);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  }
   mergeTicket = async (req: Request, res: Response): Promise<void> => {
     try {
       const { ticketId } = req.params;

@@ -1,4 +1,5 @@
 import { route } from '../../enc-contracts/api-route.js';
+import { claw } from './claw/index.js';
 import { z } from 'zod';
 
 // Desk metrics (dashboard login; desk owner, channel admin or the desk's metricsMinAccess tier;
@@ -84,6 +85,8 @@ export const deskMetricsResponse = z.object({
 
 /** `/desk-metrics`: metrics across the caller's desks. Key order is the mount order. */
 export const deskMetrics = route('/desk-metrics', {
+  /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
   aggregate: {
     method: 'GET',
     path: '/aggregate',

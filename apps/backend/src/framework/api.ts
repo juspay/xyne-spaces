@@ -1,6 +1,7 @@
 import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
+import jwt from 'jsonwebtoken';
 import type { z } from 'zod';
 import {
   deriveFactsFromPlaintext,
@@ -23,12 +24,14 @@ import {
   auth as apiAuth } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
 import { workspaceScopedRoute } from '@/database/tenant/context';
-import { encryptedRoute } from '@/middleware/encryptedRoute';
+import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
-import { encryptResponseBodyMiddleware } from '@/middleware/decryptionMiddleware';
+import { getEncryptionProvider } from '@/services/encryption';
+import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
+import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -124,16 +127,45 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  * - `slack-app`: the same bot token, for the Slack-compatible API (/apps/slack/...):
  *   slackAuthenticateApp, which also answers every error the Slack way (HTTP 200,
  *   `{ ok: false, error }`), as Slack SDKs expect.
+ * - `user-or-app`: a bot token as `app` logs in, else a session (the Claw mounts, which the
+ *   Claw MCP calls as the app or as the user; authenticateUserOrApp on the untyped routes).
+ * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
+ *   (verifySamCallback).
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
 export type RouteAuth = SharedRouteAuth;
 
+/**
+ * `user-or-app`: a Bearer token with an `appId` claim (read unverified, only to choose) logs in
+ * through authenticateApp, which verifies it; anything else through the session login.
+ */
+const userOrApp: RequestHandler = (req, res, next) => {
+  const header = req.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.substring(7).trim() : '';
+  let decoded: unknown = null;
+  try {
+    decoded = token ? jwt.decode(token) : null;
+  } catch {
+    // Not a JWT: the session login answers it.
+  }
+  if (decoded && typeof decoded === 'object' && 'appId' in decoded) {
+    void authenticateApp(req, res, next);
+    return;
+  }
+  void authMiddleware.authenticate(req, res, next);
+};
+
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
+  'user-or-app': [userOrApp],
+  'sam-service': [verifySamCallback as RequestHandler],
   public: [] };
+
+/** A route's own answer to a request that breaks its contract, given the contract's issues. */
+export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
 
 /** The Xyne App behind an `app` route's bot token (authenticateApp). */
 export type AppCaller = {
@@ -287,7 +319,16 @@ export type ControllerOptions<C, A extends AccessChecks> = {
    * stays the actor (database/tenant/context.ts workspaceScopedRoute).
    */
   workspaceScoped?: boolean;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
+  /**
+   * The answer carries stored content (rows, search hits) but the request has no encrypted field:
+   * a call through the ingress transit proxy runs with DEK passthrough and gets its answer
+   * re-encrypted for the proxy (encryptedAnswer). Other calls are answered as before.
+   * `seal` lists answer fields that hold stored-encrypted content as plaintext under a name the
+   * encryption service does not know (search hits' `context`, a transcript): for those calls they
+   * are encrypted under the workspace DEK first, so the re-encryption covers them too.
+   */
+  encryptAnswer?: boolean | { seal: readonly SealPath[] };
 } & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
@@ -296,8 +337,9 @@ type RouteImpl = {
   workspaceScoped?: boolean;
   upload?: RequestHandler;
   checks?: AccessChecks;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
   encryption?: EncryptionImpl;
+  encryptAnswer?: boolean | { seal: readonly SealPath[] };
   run: ControllerFn<AnyRouteContract, AccessChecks>;
 };
 
@@ -337,8 +379,8 @@ function appCaller(req: Request): AppCaller | undefined {
 }
 
 /** The refusal of a request that breaks its contract: the route's own wire format, else the default. */
-function refusal(issues: z.core.$ZodIssue[], invalidRequest?: () => ContractError): ContractError {
-  if (invalidRequest) return invalidRequest();
+function refusal(issues: z.core.$ZodIssue[], invalidRequest?: InvalidRequest): ContractError {
+  if (invalidRequest) return invalidRequest(issues);
   // The shape the Xyne Apps controllers have always answered with.
   return new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', details: issues });
 }
@@ -349,7 +391,7 @@ type RequestParts = { params: unknown; query: unknown; body: unknown };
  * Params, query and body checked against the contract (the checked copies), or the refusal as a
  * ContractError. The one request check: the typed route's `validate` step and `callTyped` use it.
  */
-function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: () => ContractError): RequestParts {
+function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: InvalidRequest): RequestParts {
   const params = contract.params ? (contract.params as z.ZodType).safeParse(raw.params) : undefined;
   if (params && !params.success) throw refusal(params.error.issues, invalidRequest);
   const query = contract.query ? (contract.query as z.ZodType).safeParse(raw.query) : undefined;
@@ -406,7 +448,7 @@ function throughGate(contract: AnyRouteContract): RequestHandler {
 }
 
 /** Checks params, query and body against the contract; everything after gets the checked copies. */
-function validate(contract: AnyRouteContract, invalidRequest?: () => ContractError): RequestHandler {
+function validate(contract: AnyRouteContract, invalidRequest?: InvalidRequest): RequestHandler {
   return function validateMiddleware(req, res, next) {
     let parts: RequestParts;
     try {
@@ -585,6 +627,11 @@ function containsCiphertext(value: unknown): boolean {
  * The encryption pipeline (encryptedRoute) with the field check and facts step after its
  * transform; where the pipeline does not run (an `app` route without the ingress proxy), the
  * check and facts step alone, so the handler gets the same `derived` and wrapped fields.
+ *
+ * A `user-or-app` route (the Claw mounts) serves two callers on one address: a bot token, which
+ * must come through the ingress transit proxy as on /apps (requireTransitProxyIngress) and gets
+ * the pipeline, and a user session, which keeps sending plaintext and gets the check and facts
+ * step alone (facts derived here, the field stored encrypted at rest).
  */
 function encryptionSteps(
   contract: AnyRouteContract,
@@ -596,11 +643,136 @@ function encryptionSteps(
   const fieldsAndFacts = contractFieldsAndFacts(contract, requestContract);
   const steps = encryptedRoute(requestContract, {
     resolveWorkspaceId: encryption.resolveWorkspaceId,
-    transitProxyIngress: auth === 'app' || auth === 'slack-app',
+    transitProxyIngress: auth === 'app' || auth === 'slack-app' || auth === 'user-or-app',
     afterTransform: fieldsAndFacts,
     // The answer step (sendJson) re-encrypts the answer as it is sent.
     transformAnswer: false });
+  if (auth === 'user-or-app') {
+    const pipeline = steps.length > 0 ? steps : [fieldsAndFacts];
+    return [botCallsThroughProxy, viaProxyOr(pipeline, fieldsAndFacts)];
+  }
   return steps.length > 0 ? steps : [fieldsAndFacts];
+}
+
+/**
+ * encryptAnswer: a call the ingress transit proxy relayed runs with DEK passthrough and gets its
+ * answer re-encrypted for the proxy; any other call is answered as before. On a `user-or-app`
+ * route a bot-token call must agree with the transit proxy setting, as on /apps.
+ */
+function answerSteps(contract: AnyRouteContract, auth: RouteAuth, seal: readonly SealPath[]): RequestHandler[] {
+  if (requestContractOf(contract)) {
+    throw new Error(`[api] ${contract.key}: encryptAnswer is for routes without encrypted request fields (their encryption already covers the answer)`);
+  }
+  // Without `seal`: DEK passthrough, then re-encryption (rows keep their stored ciphertext). With
+  // it: no passthrough (the handler may need plaintext, e.g. search highlighting refilled hits),
+  // the listed fields sealed and the whole answer re-encrypted for the proxy.
+  // Without `seal`, only the passthrough here: the answer step (sendJson) re-encrypts the answer as
+  // it is sent, as it does for every answer under passthrough.
+  const viaProxy = seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
+  const answer = viaProxyOr(viaProxy, (_req, _res, next) => next());
+  return auth === 'user-or-app' ? [botCallsThroughProxy, answer] : [answer];
+}
+
+/**
+ * A field of an answer: its keys from the top, `[]` for every element of an array
+ * (`['data', 'results', '[]', 'context']`). A path that is absent in an answer is skipped.
+ */
+export type SealPath = readonly string[];
+
+/** The non-empty plaintext strings at `path` in `value`, as slots to write the sealed value back to. */
+function sealSlots(value: unknown, path: SealPath, at: number, out: { holder: Record<string, unknown>; key: string; value: string }[]): void {
+  if (!value || typeof value !== 'object') return;
+  const segment = path[at];
+  if (segment === '[]') {
+    if (Array.isArray(value)) for (const item of value) sealSlots(item, path, at + 1, out);
+    return;
+  }
+  const holder = value as Record<string, unknown>;
+  if (at === path.length - 1) {
+    const field = holder[segment];
+    if (typeof field === 'string' && field.length > 0 && !isCiphertextValue(field)) out.push({ holder, key: segment, value: field });
+    return;
+  }
+  sealSlots(holder[segment], path, at + 1, out);
+}
+
+/**
+ * For a call the ingress proxy relayed: encrypts the answer's `paths` under the caller's workspace
+ * DEK, then has the encryption service re-encrypt the whole answer for the proxy (transform-response:
+ * those values, and plaintext fields its config names). Refusals (4xx/5xx) are sent as they are.
+ */
+function sealAnswerFields(paths: readonly SealPath[]): RequestHandler {
+  return function sealAnswerFieldsMiddleware(req, res, next) {
+    const workspaceId = req.user?.workspaceId;
+    if (!workspaceId) {
+      next();
+      return;
+    }
+    const originalJson = res.json.bind(res);
+    res.json = ((body?: unknown): Response => {
+      if (res.statusCode >= 400 || !body || typeof body !== 'object') return originalJson(body);
+      const slots: { holder: Record<string, unknown>; key: string; value: string }[] = [];
+      for (const path of paths) sealSlots(body, path, 0, slots);
+      const provider = getEncryptionProvider();
+      void (slots.length > 0
+        ? provider.encryptBatch(slots.map((slot) => ({ value: slot.value, entityId: workspaceId, entityType: 'WORKSPACE' })))
+        : Promise.resolve([] as string[]))
+        .then((sealed) => {
+          sealed.forEach((ciphertext, i) => {
+            slots[i].holder[slots[i].key] = ciphertext;
+          });
+          return provider.transformResponse(body, transitCaller(req));
+        })
+        .then((result) => originalJson(result.body))
+        .catch((error: unknown) => {
+          logger.error('[api] failed to seal answer fields', { route: req.apiContract?.key, error: error instanceof Error ? error.message : String(error) });
+          if (!res.headersSent) {
+            res.status(502);
+            originalJson({ error: 'Failed to encrypt response body' });
+          }
+        });
+      return res;
+    }) as Response['json'];
+    next();
+  };
+}
+
+/** A bot-token call on a `user-or-app` route must agree with the transit proxy setting, as on /apps. */
+const botCallsThroughProxy: RequestHandler = (req, res, next) => {
+  if (!appCaller(req)) {
+    next();
+    return;
+  }
+  requireTransitProxyIngress(req, res, next);
+};
+
+/** `viaProxy` for a request the ingress transit proxy relayed (req.proxyClient), else `direct`. */
+function viaProxyOr(viaProxy: RequestHandler[], direct: RequestHandler): RequestHandler {
+  return function viaProxyOrMiddleware(req, res, next) {
+    if (!req.proxyClient) {
+      direct(req, res, next);
+      return;
+    }
+    let i = 0;
+    const step: NextFunction = (err?: unknown) => {
+      if (err) {
+        next(err);
+        return;
+      }
+      const handler = viaProxy[i++];
+      if (!handler) {
+        next();
+        return;
+      }
+      try {
+        const result: unknown = handler(req, res, step);
+        if (result instanceof Promise) result.catch(next);
+      } catch (error) {
+        next(error);
+      }
+    };
+    step();
+  };
 }
 
 function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
@@ -731,6 +903,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
     ...encryptionSteps(contract, encryption, auth),
+    ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
     respond(contract, impl),
     // Last: an error any step passes on (anything not a ContractError) is answered here, in the
     // route itself, so a typed request never reaches anything app.ts adds.
@@ -782,15 +955,16 @@ export type TypedAnswer = { status: number; body: unknown; headers?: Record<stri
  * routers' included), its controller, and the answer check. The caller has already logged the
  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
  *
- * Not for routes with encrypted fields (their encryption pipeline is Express middleware) or for
- * app-token routes (`app`, `slack-app`): those throw, so they fail loudly instead of running
- * without their steps.
+ * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
+ * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
+ * they fail loudly instead of running without their steps.
  */
 export async function callTyped(contract: AnyRouteContract, req: Request, raw: RequestParts): Promise<TypedAnswer> {
   const impl = mountedImpls.get(contract);
   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
+  if (impl.auth === 'sam-service') throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
 
   const parts = checkRequest(contract, raw, impl.invalidRequest);
   const input: CheckInput<AnyRouteContract> = {
@@ -866,7 +1040,7 @@ export function controller(contract: AnyRouteContract, optionsOrFn: unknown, may
  */
 export type GroupDefaults = {
   checks?: AccessChecks;
-  invalidRequest?: () => ContractError;
+  invalidRequest?: InvalidRequest;
   /** Whether the group's routes are mounted at all, decided once at startup (see ControllerOptions.enabled). */
   enabled?: () => boolean;
   /** Every route in the group acts for the workspace (see ControllerOptions.workspaceScoped). */
@@ -938,6 +1112,7 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
     workspaceScoped: merged.workspaceScoped,
     upload: options.upload,
     encryption: options.encryption,
+    encryptAnswer: options.encryptAnswer,
     checks: merged.checks,
     invalidRequest: merged.invalidRequest,
     run: ctrl.fn as RouteImpl['run'] };

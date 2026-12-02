@@ -1011,19 +1011,19 @@ const ROUTES: readonly DirectRoute[] = [
   // },
 
   /*
-   * The agent-facing desk metrics surface (the product's
-   * /api/desk-metrics/claw mount). The query body is validated by the
-   * controller's own strict schema, whose 400s name the offending field.
+   * The agent-facing desk metrics surface: the product's typed
+   * /api/desk-metrics/claw routes. The query body is checked by the
+   * contract's strict schema, whose 400s name the offending field.
    */
   {
     method: 'get',
     path: '/claw/desk-metrics/desks',
-    controller: deskMetricsController.listDesks,
+    typed: { contract: api.deskMetrics.claw.desks },
   },
   {
     method: 'post',
     path: '/claw/desk-metrics/query',
-    controller: deskMetricsController.queryMetrics,
+    typed: { contract: api.deskMetrics.claw.query },
   },
 ];
 

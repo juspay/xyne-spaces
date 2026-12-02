@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '../../components/ui/Button/Button';
 import { apiInstance } from '../../services/clients/apiClient';
 import { cn } from '../../utils/classNames';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 const Card = ({
   children,
@@ -46,7 +47,7 @@ export const PendingInvitationsSection = ({
   orgId,
 }: PendingInvitationsSectionProps): ReactElement => {
   const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
 
   const loadInvitations = useCallback(async (): Promise<void> => {
@@ -60,7 +61,7 @@ export const PendingInvitationsSection = ({
       );
       setInvitations(response.data.invitations || []);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load pending invitations';
+      const message = getApiErrorMessage(error, 'Failed to load pending invitations');
       toast.error(message);
     } finally {
       setIsLoading(false);
@@ -88,7 +89,7 @@ export const PendingInvitationsSection = ({
       );
       await loadInvitations();
     } catch (error) {
-      const message = error instanceof Error ? error.message : `Failed to ${action} invitation`;
+      const message = getApiErrorMessage(error, `Failed to ${action} invitation`);
       toast.error(message);
     } finally {
       setReviewingId(null);
