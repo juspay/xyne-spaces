@@ -330,13 +330,31 @@ async function rememberServerFallback(runId: string, body: Record<string, unknow
     });
 }
 
-export async function readServerFallback(runId: string): Promise<Record<string, unknown> | null> {
+/**
+ * The stashed blob exactly as stored, and the single instrumented read path for
+ * it. failOverToServerRun replays these BYTES verbatim, so it must not be handed
+ * a re-serialised object: a JSON round-trip would change the body it sends, and
+ * nulling on a parse failure would move a malformed blob from "dispatch rejected
+ * it" to "no fallback stored", which settles with a different reason.
+ *
+ * Observation is best-effort and never changes what the caller gets back.
+ */
+export async function readServerFallbackRaw(runId: string): Promise<string | null> {
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    observeStoredPayload("harness", parsed, runId);
-    return parsed;
+    observeStoredPayload("harness", JSON.parse(raw) as Record<string, unknown>, runId);
+  } catch {
+    // Malformed JSON stays the dispatch's problem to report, exactly as before.
+  }
+  return raw;
+}
+
+export async function readServerFallback(runId: string): Promise<Record<string, unknown> | null> {
+  const raw = await readServerFallbackRaw(runId);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -348,7 +366,7 @@ export async function failOverToServerRun(run: LocalHarnessRun, reason: string):
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
-  const raw = await redisService.getConnection().get(fallbackKey(run.id)).catch(() => null);
+  const raw = await readServerFallbackRaw(run.id);
   if (!raw) {
     log.warn(`[local-harness] no stashed server fallback for run=${run.id} — cannot recover (${reason})`);
     await localHarnessRepository.settleFallback(run.id, false, reason);
