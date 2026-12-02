@@ -141,6 +141,7 @@ const TicketReportsScreen = ({
       [
         ['ticketKey', 'Ticket Key'],
         ['title', 'Title'],
+        ['description', 'Description'],
         ['workspace', 'Workspace'],
         ['project', 'Project'],
         ['board', 'Board'],
