@@ -11,7 +11,7 @@ import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
 import { findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
 // asks claw-auth for a sandbox's signed repo list
-import { gitScopeForProfile } from "./git-scope-signer.js";
+import { gitScopeForProfile, SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
 import {
   cleanupSdlcGitCredentialMaterial,
   installSdlcRepositoryAccess,
@@ -2758,8 +2758,15 @@ export const gitRead: ToolDefinition = {
  * mutating tools are stripped from the palette for these runs (see SBX_GIT.disabledTools).
  */
 async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContext, reason?: string): Promise<string> {
-  const { SBX_GIT, sbxGitResultMessage } = await import("./repo-configs.js");
+  const { SBX_GIT, sbxGitResultMessage, REPO_CONFIGS } = await import("./repo-configs.js");
   const key = SBX_GIT.sharedSessionKey;
+
+  // Every workspace shares this sandbox, so its list may only be a built-in profile's, never a
+  // workspace's own profile that carries the same key. Until that built-in exists the shared
+  // sandbox is not used: none is created and claw-auth is not asked.
+  if (!Object.hasOwn(REPO_CONFIGS, SHARED_SANDBOX_PROFILE_KEY)) {
+    return `Error: The shared read-only sandbox has no built-in profile "${SHARED_SANDBOX_PROFILE_KEY}" yet, so it is not available.`;
+  }
 
   // Operator-selected repo context (agent.config.sbxGitRepos → meta.sbxGitRepos,
   // JSON string array). Advisory scope surfaced to the agent in the result text.
@@ -2801,11 +2808,11 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
       template: SBX_GIT.template,
       // The shared read-only sandbox has its own profile key and list (one
       // list for the one sandbox, whichever repo the caller asked about).
-      ...gitScopeOptions(context, SBX_GIT.profileKey),
+      ...gitScopeOptions(context, SHARED_SANDBOX_PROFILE_KEY),
     });
     // No owner → shared across conversations; mark it so ownership checks pass.
     // remember its profile, so it is reused only for that profile
-    rememberSession(key, session, SBX_GIT.template, undefined, SBX_GIT.profileKey);
+    rememberSession(key, session, SBX_GIT.template, undefined, SHARED_SANDBOX_PROFILE_KEY);
     bindCaller(session);
     SHARED_SESSIONS.add(session.id);
     READONLY_SESSIONS.add(session.id);

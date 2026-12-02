@@ -42,7 +42,15 @@ import type { GitScopeClaim } from "@xyne/kata-sdk";
 import { GIT_SCOPE_ALG, GIT_SCOPE_MAX_TOKEN_LENGTH, GIT_SCOPE_TYP, GIT_SCOPE_VERSION } from "../../git-scope/token.js";
 import { isCanonicalGitScopeRepo } from "../../git-scope/repos.js";
 
+/**
+ * The profile whose list the shared read-only sandbox (sbx-git) is created with. Only a built-in
+ * profile with this key is used (resolveSbxGit in tools.ts). It is kept here, not in
+ * repo-configs.ts, because deployments ship their own copy of that file.
+ */
+export const SHARED_SANDBOX_PROFILE_KEY = "sbx-git";
+
 /** The claw-auth route, for one run session. */
+
 export function gitScopeSignerUrl(authUrl: string, runSessionId: string): string {
   // drop trailing slashes from the base url, and escape the session id so it is safe inside the path
   return `${authUrl.trim().replace(/\/+$/, "")}/claw/api/v1/sessions/${encodeURIComponent(runSessionId)}/git-scope`;
