@@ -349,4 +349,25 @@ describe("sandbox-repo-setup", () => {
       expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
     });
   });
+
+  it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {
+    await withSharedSandboxBuiltIn(async () => {
+      const ctx = chat();
+      const first = JSON.parse(await setup(ctx, "proj-a"));
+      expect(first.sessionId).toBeTypeOf("string");
+      // a read-only run in the SAME chat: the chat is now pointed at the shared sbx-git sandbox
+      const readOnly: ToolExecutionContext = { ...ctx, meta: { ...ctx.meta, eventType: "automation" } };
+      expect(await sandboxRepoSetup.execute({ repoName: "proj-a" }, readOnly)).not.toMatch(/^Error/);
+      const sharedSandboxes = new Set(
+        k8s.claims().filter((c) => c.spec.sandboxTemplateRef.name === SBX_GIT.template).map((c) => `sbx-${c.metadata.name}`),
+      );
+      expect(sharedSandboxes.size).toBeGreaterThan(0);
+      const jobsBefore = router.jobs.length;
+      // the profile is asked for again: it must get a sandbox of its own, and nothing may run in the shared one
+      const again = JSON.parse(await setup(ctx, "proj-a"));
+      expect(again.sessionId).toBeTypeOf("string");
+      expect(sharedSandboxes.has(again.sessionId)).toBe(false);
+      expect(router.jobs.slice(jobsBefore).filter((j) => sharedSandboxes.has(j.sandbox))).toEqual([]);
+    });
+  }, 60_000);
 });
