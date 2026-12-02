@@ -128,7 +128,7 @@ export const TAB_BAR_SHADOW =
 
 export const ACTIVE_TAB_INDICATOR = '#0000000D';
 
-/** Width of the edge strokes on the bar's glass — Telegram's 0.4dp for its main tabs. */
+/** Width of the edge strokes on the bar's glass, in dp. */
 export const SURFACE_EDGE_WIDTH = 0.4;
 
 export type TabBarPalette = {
@@ -137,14 +137,13 @@ export type TabBarPalette = {
   iconActive: string;
   activeIndicator: string;
   /**
-   * The edge of the bar's glass, as Telegram draws its main tabs
-   * (`BlurredBackgroundProviderImpl.mainTabs`): a stroke along the top and a
+   * The edge of the bar's glass: a stroke along the top and a
    * darker one along the bottom, each fading out down the rounded ends.
    */
   edgeTop: string;
   edgeBottom: string;
   /**
-   * Telegram's shadow under the glass: a 2.667dp shadow layer, 0.85dp down.
+   * The shadow under the glass: a 2.667dp shadow layer, 0.85dp down.
    * Android's layer radius is a blur sigma of 0.577 × radius + 0.5; CSS blur is
    * twice the sigma, hence about 4.1.
    */

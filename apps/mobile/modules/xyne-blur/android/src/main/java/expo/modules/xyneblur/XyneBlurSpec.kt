@@ -64,7 +64,7 @@ internal object XyneBlurSpec {
   }
 
   /**
-   * Liquid glass — Telegram's look for its floating tabs.
+   * Liquid glass, for the bar's floating pieces.
    *
    * Glass is clear, not frosted: what it shows is only lightly softened, and
    * the effect comes from the rim, which bends the content behind it the way a
