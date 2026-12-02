@@ -16,7 +16,7 @@ function isSharedRadius(value: number | SharedValue<number>): value is SharedVal
   return typeof value === 'object' && 'get' in value;
 }
 
-/** Half the edge stroke: how far each stroke's shape is moved inward. */
+/** Half the edge stroke: how far each stroke's shape moves inward. */
 const EDGE_HALF = SURFACE_EDGE_WIDTH / 2;
 
 /**
@@ -25,9 +25,9 @@ const EDGE_HALF = SURFACE_EDGE_WIDTH / 2;
  * elsewhere: the screen behind it shows through under the bar's own colour.
  * The glass follows the surface's corner radius, animated or not.
  *
- * Edged without a border: a stroke along the top and a darker one along the
- * bottom, drawn inside the glass, plus a tight drop shadow. See `EdgeStroke`
- * for why the strokes fade out down the sides.
+ * Edged without a border: a stroke along the top
+ * and a darker one along the bottom, drawn inside the glass, plus a tight drop
+ * shadow. See `EdgeStroke` for why the strokes fade out down the sides.
  */
 export function GlassMaterial({
   children,

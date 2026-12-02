@@ -57,9 +57,8 @@ export const TabBar = memo(function TabBar({
 }: TabBarProps): ReactElement {
   const barHeight = useSpacesTabBarHeight();
   const barPaddingBottom = barHeight - PILL_HEIGHT;
-  // From the screen's bottom edge to a little above the pill, where the blur
-  // behind the bar starts to fade in.
-  const blurHeight = barHeight + TAB_BAR_FADE_INSET;
+  // From the screen's bottom edge to a little above the pill, where the fade begins.
+  const fadeHeight = barHeight + TAB_BAR_FADE_INSET;
 
   const { menuProgress, isMenuOpen, toggleMenu, pillAnimatedStyle } = useBarAnimation(
     menuHeightForCount(menuItems.length),
@@ -113,8 +112,8 @@ export const TabBar = memo(function TabBar({
   return (
     <>
       {isMenuOpen ? <Pressable style={styles.backdrop} onPress={toggleMenu} /> : null}
-      <View pointerEvents='box-none' style={[styles.frame, { minHeight: blurHeight }]}>
-        <TabBarBackdrop height={blurHeight} />
+      <View pointerEvents='box-none' style={[styles.frame, { minHeight: fadeHeight }]}>
+        <TabBarBackdrop height={fadeHeight} />
         <View
           pointerEvents='box-none'
           style={[styles.container, { paddingBottom: barPaddingBottom }]}

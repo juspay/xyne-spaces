@@ -3,14 +3,9 @@ package expo.modules.xyneblur
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import android.util.Log
 import android.util.LongSparseArray
@@ -44,16 +39,10 @@ import kotlin.math.roundToInt
  * Before API 31 there is no `RenderEffect`, and the surface is the solid
  * background colour under the tint.
  *
- * [fadeHeight] fades the whole surface in from its top edge, so the blur
- * seems to build up towards the bottom (see [XyneBlurSpec.Fade]). From API 33
- * the frost fades in the same shader pass that lays its tint, at the capture's
- * size; below that, and for glass, the surface is drawn into a layer of its
- * own and masked there.
- *
  * [Material.GLASS] swaps the frost for liquid glass (see [XyneBlurSpec.Glass]):
  * a sharper capture, refracted through the surface's rounded rim by a shader
- * that runs at the capture's size, with the tint applied in the same pass. It
- * needs API 33 for runtime shaders; below that the surface stays frosted.
+ * that runs at the capture's size, with the tint applied in the same pass. It needs API 33 for runtime shaders;
+ * below that the surface stays frosted.
  */
 class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   /** The screen's background, drawn under the content and wherever there is none. */
@@ -100,44 +89,6 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       field = value
       if (glass != null) invalidate()
     }
-
-  /**
-   * How far below the top edge the surface reaches full strength, in px; 0 for
-   * no fade. Above that it is masked by the fade gradient.
-   */
-  var fadeHeight: Float = 0f
-    set(value) {
-      if (field == value) return
-      field = value
-      fadePaint.shader =
-        if (value > 0f) {
-          LinearGradient(0f, 0f, 0f, value, FADE_COLORS, null, Shader.TileMode.CLAMP)
-        } else {
-          null
-        }
-      invalidate()
-    }
-
-  /** Keeps what is under it only as far as the gradient is opaque. */
-  private val fadePaint =
-    Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
-
-  /** The one-pass fade, made the first time the frost fades on API 33. */
-  private var fade: Fade? = null
-  private var fadeUnavailable = false
-
-  private fun fadePass(): Fade? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || fadeUnavailable) return null
-    fade?.let { return it }
-    return try {
-      Fade().also { fade = it }
-    } catch (error: IllegalArgumentException) {
-      // As with the glass: a driver that rejects the shader gets the layer mask instead.
-      Log.w(TAG, "Fade shader unavailable; masking a layer instead", error)
-      fadeUnavailable = true
-      null
-    }
-  }
 
   private val density = resources.displayMetrics.density
 
@@ -186,7 +137,6 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     viewTreeObserver.removeOnPreDrawListener(preDrawListener)
     capture?.release()
     glass?.release()
-    fade?.release()
     super.onDetachedFromWindow()
   }
 
@@ -196,33 +146,11 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     // children would otherwise let `drawColor` cover the whole screen.
     val saved = canvas.save()
     canvas.clipRect(0, 0, width, height)
+
     val tint = tint()
+
     val capture = capture
     val glass = glass
-
-    // The frost on API 33 fades in its own shader pass: no layer, no mask.
-    if (
-      fadeHeight > 0f &&
-      glass == null &&
-      Color.alpha(tint) != 255 &&
-      capture != null &&
-      canvas.isHardwareAccelerated
-    ) {
-      val fade = fadePass()
-      if (fade != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        if (!capture.hasContent()) capture.update(this)
-        fade.draw(canvas, capture, tint)
-        if (capture.waitingForTarget) postInvalidateOnAnimation()
-        canvas.restoreToCount(saved)
-        return
-      }
-    }
-
-    // Otherwise the surface goes into a layer of its own, so the mask drawn
-    // over it at the end cuts into the surface and nothing beneath.
-    val fading = fadePaint.shader != null
-    if (fading) canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
-
     if (Color.alpha(tint) == 255) {
       // Nothing shows through an opaque tint: no capture, no blur, no glass.
       canvas.drawColor(tint)
@@ -245,7 +173,6 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       if (Color.alpha(tint) != 0) canvas.drawColor(tint)
     }
 
-    if (fading) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fadePaint)
     canvas.restoreToCount(saved)
   }
 
@@ -370,95 +297,6 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
           (width / 2f - originX) / downscale,
           (height / 2f - originY) / downscale,
         )
-        next = RenderEffect.createRuntimeShaderEffect(shader, "content")
-        effects.put(key, next)
-      }
-      if (next !== effect) {
-        effect = next
-        node.setRenderEffect(next)
-      }
-    }
-  }
-
-  /**
-   * The fade in one pass: the capture at its own, downscaled size, with the
-   * fade shader as the node's effect, scaled up over the surface.
-   *
-   * The shader lays the tint over the blurred content and multiplies the
-   * result by the fade, so the surface comes out already faded: there is no
-   * layer the size of the surface to draw into and then mask, and no full-size
-   * pass. Like the glass, it keeps one effect per position in the capture.
-   */
-  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-  private inner class Fade {
-    private val node = RenderNode("XyneFadeSurface").apply {
-      setPivotX(0f)
-      setPivotY(0f)
-    }
-    private val shader = RuntimeShader(XyneBlurSpec.Fade.SHADER).apply {
-      val alphas = XyneBlurSpec.Fade.ALPHAS
-      setFloatUniform("ramp", alphas[0] / 255f, alphas[1] / 255f, alphas[2] / 255f, alphas[3] / 255f)
-      setFloatUniform("rampEnd", alphas[4] / 255f)
-    }
-
-    private var appliedFadeHeight = -1f
-    private var appliedTint = 0
-    private var appliedDownscale = 0
-
-    private val effects = LongSparseArray<RenderEffect>()
-    private var effect: RenderEffect? = null
-
-    fun draw(canvas: Canvas, capture: Capture, tint: Int) {
-      val downscale = capture.downscale
-      node.setPosition(0, 0, capture.smallWidth, capture.smallHeight)
-      node.setScaleX(downscale.toFloat())
-      node.setScaleY(downscale.toFloat())
-      val recording = node.beginRecording(capture.smallWidth, capture.smallHeight)
-      try {
-        // The capture draws itself scaled up; undo that to read its pixels 1:1.
-        recording.scale(1f / downscale, 1f / downscale)
-        recording.drawRenderNode(capture.node)
-      } finally {
-        node.endRecording()
-      }
-      applyLook(tint, downscale)
-      applyPosition(capture.originY, downscale)
-
-      canvas.translate(capture.originX.toFloat(), capture.originY.toFloat())
-      canvas.drawRenderNode(node)
-      canvas.translate(-capture.originX.toFloat(), -capture.originY.toFloat())
-    }
-
-    fun release() {
-      node.discardDisplayList()
-    }
-
-    private fun applyLook(tint: Int, downscale: Int) {
-      if (fadeHeight == appliedFadeHeight && tint == appliedTint && downscale == appliedDownscale) return
-      appliedFadeHeight = fadeHeight
-      appliedTint = tint
-      appliedDownscale = downscale
-
-      val alpha = Color.alpha(tint) / 255f
-      shader.setFloatUniform("fadeLength", fadeHeight / downscale)
-      // Premultiplied, as the shader composites it over the content directly.
-      shader.setFloatUniform(
-        "tint",
-        Color.red(tint) / 255f * alpha,
-        Color.green(tint) / 255f * alpha,
-        Color.blue(tint) / 255f * alpha,
-        alpha,
-      )
-      // Every effect built so far has the old look.
-      effects.clear()
-    }
-
-    /** Points the shader at where the surface's top edge falls in the capture. */
-    private fun applyPosition(originY: Int, downscale: Int) {
-      val key = originY.toLong()
-      var next = effects.get(key)
-      if (next == null) {
-        shader.setFloatUniform("fadeTop", -originY.toFloat() / downscale)
         next = RenderEffect.createRuntimeShaderEffect(shader, "content")
         effects.put(key, next)
       }
@@ -636,8 +474,6 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
 
   private companion object {
     const val TAG = "XyneBlur"
-
-    val FADE_COLORS = XyneBlurSpec.Fade.ALPHAS.map { Color.argb(it, 0, 0, 0) }.toIntArray()
 
     fun isAncestor(candidate: View, view: View): Boolean {
       var parent = view.parent
