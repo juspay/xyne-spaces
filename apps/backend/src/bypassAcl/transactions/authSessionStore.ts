@@ -10,9 +10,6 @@ export interface ReplaceActiveAuthSessionInput {
   /** sha256 of the raw xs cookie value. */
   refreshToken: string;
   status: AuthSessionStatus;
-  revokedStatus: AuthSessionStatus;
-  /** Why the device's previous active session is being revoked. */
-  revokeReason: string;
   platform: string;
   refreshTokenExpiry: Date;
   deviceInfo: string;
@@ -20,11 +17,11 @@ export interface ReplaceActiveAuthSessionInput {
   workspaceId?: string;
 }
 
-/** Revoke the device's active auth session and create its replacement atomically. */
+/** Delete the device's active auth session and create its replacement atomically. */
 export function replaceActiveAuthSessionTx(input: ReplaceActiveAuthSessionInput) {
   return transaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
-    'login: revoking the device\'s previous active auth session and creating the new one must commit atomically; tx is not ACL-wrapped',
+    'login: deleting the device\'s previous active auth session and creating the new one must commit atomically; tx is not ACL-wrapped',
     db,
     async tx => {
       const previous = await tx.authSession.findMany({
@@ -32,16 +29,7 @@ export function replaceActiveAuthSessionTx(input: ReplaceActiveAuthSessionInput)
         select: { id: true },
       });
       if (previous.length > 0) {
-        const previousIds = previous.map(row => row.id);
-        await tx.authSession.updateMany({
-          where: { id: { in: previousIds } },
-          data: { status: input.revokedStatus, revokedAt: new Date(), revokeReason: input.revokeReason },
-        });
-        // Workspace access rows follow their parent session's revocation.
-        await tx.authSessionWorkspaceAccess.updateMany({
-          where: { authSessionId: { in: previousIds }, status: input.status },
-          data: { status: input.revokedStatus },
-        });
+        await deleteAuthSessions(tx, previous.map(row => row.id));
       }
       return tx.authSession.create({
         data: {
@@ -85,17 +73,22 @@ export interface RevokeActiveAuthSessionsInput {
   orgMemberId?: string;
   deviceKey?: string;
   activeStatus: AuthSessionStatus;
-  revokedStatus: AuthSessionStatus;
-  revokeReason: string;
 }
 
-/** Revoke every ACTIVE session matching `where` plus its workspace access rows; returns the revoked ids. */
+/**
+ * Delete auth sessions and their workspace access rows. The access rows go first and
+ * explicitly: the database has no foreign key to cascade them yet.
+ */
+async function deleteAuthSessions(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
+  await tx.authSessionWorkspaceAccess.deleteMany({ where: { authSessionId: { in: ids } } });
+  await tx.authSession.deleteMany({ where: { id: { in: ids } } });
+}
+
+/** Revoke (delete) every ACTIVE session matching `where` plus its workspace access rows; returns the revoked ids. */
 async function revokeMatchingAuthSessions(
   tx: Prisma.TransactionClient,
   where: Prisma.AuthSessionWhereInput,
   activeStatus: AuthSessionStatus,
-  revokedStatus: AuthSessionStatus,
-  revokeReason: string,
 ): Promise<string[]> {
   const active = await tx.authSession.findMany({
     where: { ...where, status: activeStatus },
@@ -103,19 +96,12 @@ async function revokeMatchingAuthSessions(
   });
   if (active.length === 0) return [];
   const ids = active.map(row => row.id);
-  await tx.authSession.updateMany({
-    where: { id: { in: ids } },
-    data: { status: revokedStatus, revokedAt: new Date(), revokeReason },
-  });
-  await tx.authSessionWorkspaceAccess.updateMany({
-    where: { authSessionId: { in: ids }, status: activeStatus },
-    data: { status: revokedStatus },
-  });
+  await deleteAuthSessions(tx, ids);
   return ids;
 }
 
 /**
- * Revoke the device's active auth session(s) and their workspace access rows atomically.
+ * Revoke (delete) the device's active auth session(s) and their workspace access rows atomically.
  * Matches by session id, presented xs hash and/or (orgMemberId, deviceKey). Returns the revoked ids.
  */
 export function revokeActiveAuthSessionsTx(input: RevokeActiveAuthSessionsInput) {
@@ -130,38 +116,28 @@ export function revokeActiveAuthSessionsTx(input: RevokeActiveAuthSessionsInput)
     db,
     async tx => {
       if (matchers.length === 0) return [];
-      return revokeMatchingAuthSessions(tx, { OR: matchers }, input.activeStatus, input.revokedStatus, input.revokeReason);
+      return revokeMatchingAuthSessions(tx, { OR: matchers }, input.activeStatus);
     },
   );
 }
 
-/** Revoke every active auth session of an org member (password change/reset, deactivation). Returns the revoked ids. */
-export function revokeAuthSessionsForOrgMemberTx(
-  orgMemberId: string,
-  activeStatus: AuthSessionStatus,
-  revokedStatus: AuthSessionStatus,
-  revokeReason: string,
-) {
+/** Revoke (delete) every active auth session of an org member (password change/reset, deactivation). Returns the revoked ids. */
+export function revokeAuthSessionsForOrgMemberTx(orgMemberId: string, activeStatus: AuthSessionStatus) {
   return transaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'revoke-all: signing an org member out of every device must revoke sessions and access rows atomically; tx is not ACL-wrapped',
     db,
-    tx => revokeMatchingAuthSessions(tx, { orgMemberId }, activeStatus, revokedStatus, revokeReason),
+    tx => revokeMatchingAuthSessions(tx, { orgMemberId }, activeStatus),
   );
 }
 
-/** Revoke one auth session by id if still active. Returns the revoked ids (at most one). */
-export function revokeAuthSessionByIdTx(
-  id: string,
-  activeStatus: AuthSessionStatus,
-  revokedStatus: AuthSessionStatus,
-  revokeReason: string,
-) {
+/** Revoke (delete) one auth session by id if still active. Returns the revoked ids (at most one). */
+export function revokeAuthSessionByIdTx(id: string, activeStatus: AuthSessionStatus) {
   return transaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'revoke-by-id: revoking a single auth session and its access rows atomically; tx is not ACL-wrapped',
     db,
-    tx => revokeMatchingAuthSessions(tx, { id }, activeStatus, revokedStatus, revokeReason),
+    tx => revokeMatchingAuthSessions(tx, { id }, activeStatus),
   );
 }
 

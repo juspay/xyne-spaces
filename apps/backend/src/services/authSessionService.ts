@@ -235,8 +235,6 @@ export class AuthSessionService {
       deviceKey,
       refreshToken: tokenHash,
       status: AuthSessionStatus.ACTIVE,
-      revokedStatus: AuthSessionStatus.REVOKED,
-      revokeReason: AuthSessionRevokeReason.SUPERSEDED,
       platform,
       refreshTokenExpiry,
       deviceInfo: buildDeviceInfo(req),
@@ -329,7 +327,7 @@ export class AuthSessionService {
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
   async revokeAllForOrgMember(orgMemberId: string, reason: AuthSessionRevokeReason): Promise<number> {
-    const revokedIds = await revokeAuthSessionsForOrgMemberTx(orgMemberId, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
+    const revokedIds = await revokeAuthSessionsForOrgMemberTx(orgMemberId, AuthSessionStatus.ACTIVE);
     await this.markSessionsRevoked(revokedIds);
     logger.info('[AUTH-SESSION] Revoked all auth sessions for org member', { orgMemberId, reason, revoked: revokedIds.length });
     return revokedIds.length;
@@ -337,7 +335,7 @@ export class AuthSessionService {
 
   /** Revoke one auth session by id. Returns true when a row was revoked. */
   async revokeById(id: string, reason: AuthSessionRevokeReason): Promise<boolean> {
-    const revokedIds = await revokeAuthSessionByIdTx(id, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
+    const revokedIds = await revokeAuthSessionByIdTx(id, AuthSessionStatus.ACTIVE);
     await this.markSessionsRevoked(revokedIds);
     logger.info('[AUTH-SESSION] Revoked auth session by id', { authSessionId: id, reason, revoked: revokedIds.length });
     return revokedIds.length > 0;
@@ -354,8 +352,6 @@ export class AuthSessionService {
       deviceKey: input.deviceKey,
       refreshToken: input.refreshTokenHash,
       status: AuthSessionStatus.ACTIVE,
-      revokedStatus: AuthSessionStatus.REVOKED,
-      revokeReason: AuthSessionRevokeReason.SUPERSEDED,
       platform: input.platform,
       refreshTokenExpiry: input.refreshTokenExpiry,
       deviceInfo: JSON.stringify(input.deviceInfo ?? {}),
@@ -395,8 +391,6 @@ export class AuthSessionService {
         orgMemberId: identity.orgMemberId,
         deviceKey,
         activeStatus: AuthSessionStatus.ACTIVE,
-        revokedStatus: AuthSessionStatus.REVOKED,
-        revokeReason: AuthSessionRevokeReason.LOGOUT,
       });
       revokedIds.push(...revoked);
       logger.info('[AUTH-SESSION] Revoked auth session(s) on logout', {
