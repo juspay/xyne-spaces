@@ -1580,6 +1580,7 @@ export class AuthV2Controller {
       if (!pendingAuthCookie) {
         throw new ContractError(401, {
           error: 'Unauthorized',
+          code: 'PENDING_AUTH_EXPIRED',
           message: 'Pending auth data not found or expired'
         });
       }
@@ -1588,6 +1589,7 @@ export class AuthV2Controller {
       if (!parsedAuth) {
         throw new ContractError(401, {
           error: 'Invalid auth data',
+          code: 'PENDING_AUTH_EXPIRED',
           message: 'Pending auth data is corrupted or expired'
         });
       }
