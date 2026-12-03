@@ -35,7 +35,7 @@ export const ANALYTICS_QUERY_COMPARISON_OPERATORS = [
 ] as const;
 export type AnalyticsQueryComparisonOperator = (typeof ANALYTICS_QUERY_COMPARISON_OPERATORS)[number];
 
-/** A single filter on a field: a system column or `custom.<fieldId>`. */
+/** A single filter on a field: one of the entity's queryable columns. */
 export interface AnalyticsQueryFieldCondition {
   field: string;
   operator: AnalyticsQueryComparisonOperator;
@@ -66,12 +66,15 @@ const MAX_FILTER_CONDITIONS = 100;
 const MAX_FILTER_NODES = MAX_FILTER_CONDITIONS * 2;
 const MAX_VALUE_LIST_LENGTH = 1000;
 
-/** A system column name or `custom.<fieldId>`; anything else cannot name a real field. */
+/**
+ * A column name; anything else cannot name a real field. Custom fields (`custom.<fieldId>`) are
+ * refused: their values live in form_entity_values, whose text is encrypted.
+ */
 const fieldName = z
   .string()
   .min(1)
   .max(MAX_FIELD_NAME_LENGTH)
-  .regex(/^(custom\.)?[A-Za-z0-9_-]+$/, 'Invalid field name');
+  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid field name (custom fields are not supported)');
 
 const scalarValue = z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]);
 
@@ -200,8 +203,6 @@ const fieldInfo = z.object({
   enumType: z.string().optional(),
   enumValues: z.array(z.string()).optional(),
   fieldId: z.string().optional(),
-  /** Encrypted text: matched whole (equals, notEquals, in, notIn), never by part. */
-  exactMatchOnly: z.boolean().optional(),
 });
 
 /** `/analytics-query`: the analytics query builder. Key order is the mount order. */
@@ -213,6 +214,7 @@ export const analyticsQuery = route('/analytics-query', {
     query: z.object({ entityType: z.enum(ANALYTICS_QUERY_ENTITY_TYPES) }),
     response: z.object({
       success: z.literal(true),
+      // `custom` is always empty (custom fields are not offered); kept so clients reading it keep working.
       data: z.object({ system: z.array(fieldInfo), custom: z.array(fieldInfo) }),
     }),
   },

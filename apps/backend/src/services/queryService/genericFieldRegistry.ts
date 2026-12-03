@@ -1,19 +1,4 @@
-import { FormFieldType } from '@xyne/shared';
-import { FieldInfo, FieldType, AvailableFields, getPrismaModelName, isSupportedEntityType, isValidFormEntityType } from './types';
-import {logger} from '@/utils/logger';
-import type { Db } from '@/database/db';
-
-const FORM_FIELD_TYPE_MAPPING: Record<FormFieldType, FieldType> = {
-  STRING: 'string',
-  NUMBER: 'number',
-  BOOLEAN: 'boolean',
-  DATE: 'date',
-  SINGLE_SELECT: 'select',
-  MULTI_SELECT: 'select',
-  USER: 'string',
-  DOC: 'string',
-  TICKET: 'string'
-};
+import { FieldInfo, FieldType, AvailableFields, getPrismaModelName, isSupportedEntityType } from './types';
 
 export type PrismaFieldType = 'String' | 'Int' | 'Float' | 'Boolean' | 'DateTime' | 'Json' | 'BigInt';
 
@@ -156,13 +141,15 @@ function extractFieldsFromModel(modelName: string): FieldInfo[] {
   });
 }
 
+/**
+ * The fields the analytics query offers: the model's queryable columns only. Custom fields are not
+ * offered: their values live in form_entity_values, whose text is encrypted, so the query reads
+ * none of them (like ticket title and description).
+ */
 export class GenericFieldRegistry {
   private static instance: GenericFieldRegistry | null = null;
-  private prisma: Db;
 
-  private constructor(prisma: Db) {
-    this.prisma = prisma;
-  }
+  private constructor() {}
 
   static async initialize(): Promise<void> {
     if (SCHEMA_CACHE.size > 0) {
@@ -171,9 +158,9 @@ export class GenericFieldRegistry {
     await initSchemaCache();
   }
 
-  static getInstance(prisma: Db): GenericFieldRegistry {
+  static getInstance(): GenericFieldRegistry {
     if (!GenericFieldRegistry.instance) {
-      GenericFieldRegistry.instance = new GenericFieldRegistry(prisma);
+      GenericFieldRegistry.instance = new GenericFieldRegistry();
     }
     return GenericFieldRegistry.instance;
   }
@@ -186,77 +173,7 @@ export class GenericFieldRegistry {
     return extractFieldsFromModel(modelName);
   }
 
-  async getCustomFields(entityType: string): Promise<FieldInfo[]> {
-    if (!isValidFormEntityType(entityType)) {
-      return [];
-    }
-    try {
-      const forms = await this.prisma.form.findMany({
-        where: { entityType },
-        select: { id: true },
-      });
-
-      if (forms.length === 0) {
-        return [];
-      }
-
-      const formIds = forms.map(f => f.id);
-
-      const formFields = await this.prisma.formFields.findMany({
-        where: { formId: { in: formIds } },
-        select: {
-          id: true,
-          globalFieldId: true,
-          fieldName: true,
-          fieldType: true,
-          globalField: { select: { id: true, fieldName: true, fieldType: true } },
-        },
-      });
-
-      // Resolve definitions (global or legacy) and dedupe by resolved field id, since
-      // a single global field can be referenced by many forms.
-      const byFieldId = new Map<string, FieldInfo>();
-      for (const ff of formFields) {
-        const resolvedId = ff.globalFieldId ?? ff.id;
-        const resolvedName = ff.globalField?.fieldName ?? ff.fieldName;
-        const rawFieldType = ff.globalField?.fieldType ?? ff.fieldType;
-        if (!resolvedName || !rawFieldType || byFieldId.has(resolvedId)) {
-          continue;
-        }
-
-        const fieldType = FORM_FIELD_TYPE_MAPPING[rawFieldType as FormFieldType];
-
-        // Determine sortable, filterable, aggregatable based on field type
-        const sortable = fieldType === 'string' || fieldType === 'number' || fieldType === 'date' || fieldType === 'boolean';
-        const aggregatable = fieldType === 'number' || fieldType === 'date';
-
-        byFieldId.set(resolvedId, {
-          name: resolvedName,
-          fieldId: resolvedId,
-          type: fieldType,
-          sortable,
-          filterable: true,
-          aggregatable,
-          description: `Custom field: ${resolvedName}`,
-          ...(rawFieldType === 'STRING' && { exactMatchOnly: true }),
-        });
-      }
-
-      return Array.from(byFieldId.values());
-    } catch (error) {
-      logger.error('Error fetching custom fields:', error);
-      return [];
-    }
-  }
-
-
-  async getAvailableFields(entityType: string): Promise<AvailableFields> {
-    const systemFields = this.getSystemFields(entityType);
-    const customFields = await this.getCustomFields(entityType);
-
-    return {
-      system: systemFields,
-      custom: customFields,
-    };
+  getAvailableFields(entityType: string): AvailableFields {
+    return { system: this.getSystemFields(entityType), custom: [] };
   }
 }

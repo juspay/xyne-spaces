@@ -29,10 +29,6 @@ export function getPrismaModelName(entityType: SupportedEntityType): string {
   return ENTITY_TYPE_TO_PRISMA_MODEL[entityType];
 }
 
-export function isValidFormEntityType(entityType: string): entityType is FormEntityType {
-  return Object.values(FormEntityType).includes(entityType as FormEntityType);
-}
-
 export const LOGICAL_OPERATORS = ANALYTICS_QUERY_LOGICAL_OPERATORS;
 export type LogicalOperator = (typeof LOGICAL_OPERATORS)[number];
 
@@ -114,8 +110,6 @@ const TYPE_SPECIFIC_OPERATORS: Record<FieldType, ComparisonOperator[]> = {
   select: ['in', 'notIn'],
 };
 
-export const PARTIAL_MATCH_OPERATORS: readonly ComparisonOperator[] = ['contains', 'startsWith', 'endsWith'];
-
 const UNIVERSAL_OPERATORS: ComparisonOperator[] = ['equals', 'notEquals', 'isEmpty', 'isNotEmpty'];
 
 export function isOperatorValidForType(operator: ComparisonOperator, fieldType: FieldType): boolean {
@@ -135,13 +129,11 @@ export interface FieldInfo {
   description?: string;
   enumType?: string;
   enumValues?: string[];
-  fieldId?: string;
-  /** Text stored encrypted: matched whole (through its hash), never by part. */
-  exactMatchOnly?: boolean;
 }
 
 export interface AvailableFields {
   system: FieldInfo[];
+  /** Always empty: custom-field values are not read (their text is encrypted). Kept for the answer's shape. */
   custom: FieldInfo[];
 }
 

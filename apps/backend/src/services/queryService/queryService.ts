@@ -1,4 +1,4 @@
-import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, normalizeValueForOperator, FieldType, PARTIAL_MATCH_OPERATORS } from './types';
+import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, normalizeValueForOperator, FieldType } from './types';
 import { GenericFieldRegistry } from './genericFieldRegistry';
 import { GenericQueryBuilder } from './genericQueryBuilder';
 import type { Db } from '@/database/db';
@@ -12,7 +12,7 @@ export class GenericQueryService {
   private queryBuilder: GenericQueryBuilder;
 
   constructor(prisma: Db) {
-    this.registry = GenericFieldRegistry.getInstance(prisma);
+    this.registry = GenericFieldRegistry.getInstance();
     this.queryBuilder = new GenericQueryBuilder(prisma);
   }
 
@@ -20,11 +20,8 @@ export class GenericQueryService {
   async validateQuery(query: GenericQuery): Promise<{ valid: boolean; errors: string[] }> {
     const errors: string[] = [];
 
-    const availableFields = await this.registry.getAvailableFields(query.entityType);
-    const allFields: FieldInfo[] = [
-      ...availableFields.system,
-      ...availableFields.custom,
-    ];
+    const availableFields = this.registry.getAvailableFields(query.entityType);
+    const allFields: FieldInfo[] = availableFields.system;
     if (availableFields.system.length === 0) {
       errors.push(`Unsupported entity type: '${query.entityType}'`);
       return { valid: false, errors };
@@ -33,7 +30,7 @@ export class GenericQueryService {
       errors.push(`projectId is not supported for entity type '${query.entityType}'`);
     }
 
-    // Every selected name must be a known scalar or custom field. Without this, a relation
+    // Every selected name must be a known queryable column. Without this, a relation
     // name (e.g. `assignedToUser`, `activities`) or `_count` reaches Prisma's `select` and
     // returns related rows that the row-level ACL never filters.
     if (query.select) {
@@ -89,17 +86,9 @@ export class GenericQueryService {
   }
 
 
+  /** A queryable column of the entity's model, by name. Custom fields (`custom.<id>`) are not offered. */
   private findField(allFields: FieldInfo[], fieldName: string): FieldInfo | undefined {
-
-    // Custom fields carry a fieldId and are addressed only as `custom.<fieldId>`. A bare name
-    // must match a system column: otherwise a custom field named like a relation would pass
-    // validation and reach Prisma as that relation.
-    if (!fieldName.startsWith('custom.')) {
-      return allFields.find(f => f.fieldId === undefined && f.name === fieldName);
-    }
-
-    const fieldId = fieldName.slice('custom.'.length);
-    return allFields.find(f => f.fieldId !== undefined && f.fieldId === fieldId);
+    return allFields.find(f => f.name === fieldName);
   }
 
   private isAggregationValidForType(
@@ -134,10 +123,6 @@ export class GenericQueryService {
         errors.push(`Field '${filter.field}' is not filterable`);
       } else if (!isOperatorValidForType(filter.operator, fieldInfo.type)) {
         errors.push(`Operator '${filter.operator}' is not valid for '${filter.field}' (type: ${fieldInfo.type})`);
-      } else if (fieldInfo.exactMatchOnly && PARTIAL_MATCH_OPERATORS.includes(filter.operator)) {
-        errors.push(
-          `Operator '${filter.operator}' is not supported for '${filter.field}': its text is encrypted and can only be matched whole (equals, notEquals, in, notIn)`,
-        );
       } else {
         const normalizedValue = normalizeValueForOperator(filter.operator, filter.value);
         if (!this.isValueProvidedForOperator(filter.operator, normalizedValue)) {
