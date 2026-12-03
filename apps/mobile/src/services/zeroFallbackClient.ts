@@ -24,7 +24,7 @@ export async function executeFallbackQueries(
     headers,
     body: JSON.stringify(payload),
   });
-  // Fields the backend encrypted for this device's transit key, as in apiRequest.
+  // Fields the backend encrypted for the workspace's transit key, as in apiRequest.
   const keyring = getActiveKeyring();
   return keyring
     ? ((await decryptTransitFields(response, keyring)) as FallbackQueryResponse)

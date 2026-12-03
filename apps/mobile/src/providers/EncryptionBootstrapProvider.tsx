@@ -26,9 +26,9 @@ const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 
 /**
- * Transit encryption for the app, as the dashboard has it: the Keystore key is registered with
- * the session, the keyring and manifest go to the shared Zero hooks, and the key is handed to
- * the API client and the sync proxy.
+ * Transit encryption for the app, as the dashboard has it: the workspace's native key is
+ * registered with the session, the keyring and manifest go to the shared Zero hooks, and the key
+ * is handed to the API client and the sync proxy.
  */
 export function EncryptionBootstrapProvider({ children }: { children: ReactNode }): ReactElement {
   const { user, token } = useAuth();

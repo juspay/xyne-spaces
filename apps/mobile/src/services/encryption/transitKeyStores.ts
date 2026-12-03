@@ -1,15 +1,20 @@
-import { fromBase64, toBase64, TransitKeyUnavailableError } from '@xyne/shared';
+import { fromBase64, isTransitKeyScope, toBase64, TransitKeyUnavailableError } from '@xyne/shared';
 import type { TransitKeyPair, TransitKeyStore } from '@xyne/shared';
 import { LotusTransitKey } from '../../modules/transit-key/NativeTransitKeyModule';
+import type {
+  LotusTransitKeyModule,
+  NativeTransitKeyStorage,
+  ScopedTransitKeyMethods,
+} from '../../modules/transit-key/NativeTransitKeyModule';
 import { Event, logger } from '../../utils/logger';
 
 /**
- * The mobile app's transit key, kept by the OS through the native module: on Android the
- * Keystore (StrongBox, else the TEE) on a phone whose secure hardware does key agreement, else a
- * key stored encrypted by the Keystore; on iOS the Secure Enclave, else (the Simulator) a key kept
- * in the Keychain. Each phone has one of them, chosen by what it has, and a failure is never
- * answered with another. React Native has no WebCrypto, so the shared WebCrypto store does not
- * apply here: without the native module there is no transit key.
+ * The mobile app's transit keys, one per workspace, kept by the OS through the native module: on
+ * Android the Keystore (StrongBox, else the TEE) on a phone whose secure hardware does key
+ * agreement, else keys stored encrypted by the Keystore; on iOS the Secure Enclave, else (the
+ * Simulator) keys kept in the Keychain. Each phone has one kind of store, chosen by what it has,
+ * and a failure is never answered with another. React Native has no WebCrypto, so the shared
+ * WebCrypto store does not apply here: without the native module there is no transit key.
  */
 
 /** As long as the dashboard gives a key store, so a stuck Keystore cannot stall the caller. */
@@ -46,17 +51,28 @@ export class TransitKeyModuleMissingError extends TransitKeyUnavailableError {
   }
 }
 
-async function getOrCreate(): Promise<TransitKeyPair> {
-  const module = LotusTransitKey;
-  if (!module) throw new TransitKeyModuleMissingError();
-  const { publicKey, storage } = await withTimeout(module.getPublicKey(), KEY_TIMEOUT_MS);
+/** One native key: its public key, and ECDH with it. */
+type NativeKey = {
+  getPublicKey(): Promise<{ publicKey: string; storage: NativeTransitKeyStorage }>;
+  deriveSharedSecret(serverPoint: string): Promise<string>;
+};
+
+// Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
+function hasScopedKeys(
+  module: LotusTransitKeyModule,
+): module is LotusTransitKeyModule & ScopedTransitKeyMethods {
+  return module.getScopedPublicKey !== undefined;
+}
+
+async function nativeKeyPair(key: NativeKey): Promise<TransitKeyPair> {
+  const { publicKey, storage } = await withTimeout(key.getPublicKey(), KEY_TIMEOUT_MS);
   logger.info(Event.ENCRYPTION_KEY_GENERATED, { type: 'transit_key', storage });
   return {
     publicKey,
     async deriveSharedSecret(serverPoint: Uint8Array<ArrayBuffer>): Promise<ArrayBuffer> {
       try {
         const secret = await withTimeout(
-          module.deriveSharedSecret(toBase64(serverPoint)),
+          key.deriveSharedSecret(toBase64(serverPoint)),
           KEY_TIMEOUT_MS,
         );
         return fromBase64(secret).buffer;
@@ -67,16 +83,46 @@ async function getOrCreate(): Promise<TransitKeyPair> {
   };
 }
 
+async function getOrCreate(scope: string): Promise<TransitKeyPair> {
+  const module = LotusTransitKey;
+  if (!module) throw new TransitKeyModuleMissingError();
+  if (!isTransitKeyScope(scope)) {
+    throw new TransitKeyUnavailableError('native', 'Not a transit key scope');
+  }
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
+  if (!hasScopedKeys(module)) return nativeKeyPair(module);
+  return nativeKeyPair({
+    getPublicKey: () => module.getScopedPublicKey(scope),
+    deriveSharedSecret: serverPoint => module.deriveScopedSharedSecret(scope, serverPoint),
+  });
+}
+
+async function clear(): Promise<void> {
+  const module = LotusTransitKey;
+  if (!module) return;
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
+  if (!hasScopedKeys(module)) return;
+  await withTimeout(module.clearScopedKeys(), KEY_TIMEOUT_MS);
+}
+
 /**
- * The store the encryption bootstrap uses, after login. Rejects with TransitKeyUnavailableError,
- * without prompting and within the time limit, where there is no native key: binaries built
- * before the module (OTA bundles), or a Keystore or Enclave that fails. The bootstrap logs it at
- * error level and the app shows it.
+ * The store the encryption bootstrap uses, after login, with one key pair per workspace.
+ * Rejects with TransitKeyUnavailableError, without prompting and within the time limit, where
+ * there is no native key: binaries built before the module (OTA bundles), or a Keystore or
+ * Enclave that fails. The bootstrap logs it at error level and the app shows it. clear() deletes
+ * every workspace's key pair.
  */
 export const transitKeyStore: TransitKeyStore = {
-  async getOrCreate(): Promise<TransitKeyPair> {
+  async getOrCreate(scope: string): Promise<TransitKeyPair> {
     try {
-      return await getOrCreate();
+      return await getOrCreate(scope);
+    } catch (error: unknown) {
+      throw toUnavailable(error);
+    }
+  },
+  async clear(): Promise<void> {
+    try {
+      await clear();
     } catch (error: unknown) {
       throw toUnavailable(error);
     }

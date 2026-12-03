@@ -8,8 +8,8 @@ const path = require('path');
 const { getPrebuildVariant } = require('../../config/variants.cjs');
 
 /**
- * Adds the transit key module (plugins/ios-modules/TransitKeyModule.*): the per-device ECDH key
- * in the Secure Enclave that the encryption transit layer uses. Its Keychain items live in an
+ * Adds the transit key module (plugins/ios-modules/TransitKeyModule.*): the ECDH keys in the
+ * Secure Enclave, one per workspace, that the encryption transit layer uses. Its Keychain items live in an
  * access group of their own, given to the main app only, so the extensions that share the auth
  * token's group cannot reach them.
  */
