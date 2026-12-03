@@ -606,6 +606,8 @@ const envSchema = Joi.object({
     .uri()
     .default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_CALLBACK_URL: Joi.string().allow('').default('http://localhost:3001'),
+  // Turn on once claw-auth with the desk-canvas callback route is live: claw then reports there.
+  DESK_CANVAS_CALLBACK_VIA_CLAW_AUTH: Joi.boolean().default(false),
   ASK_AI_VERSION: Joi.string().valid('v1', 'v2').default('v2'),
   // Internal S2S key for service-to-service communication
   INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
@@ -1548,6 +1550,7 @@ export const config = {
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
     callbackUrl: (envVars.XYNE_CLAW_CALLBACK_URL || envVars.BACKEND_URL) as string,
+    deskCanvasCallbackViaClawAuth: envVars.DESK_CANVAS_CALLBACK_VIA_CLAW_AUTH as boolean,
     debugProxyTimeoutMs: envVars.CLAW_DEBUG_PROXY_TIMEOUT_MS as string,
   },
   internalS2sKey: envVars.INTERNAL_S2S_KEY as string,

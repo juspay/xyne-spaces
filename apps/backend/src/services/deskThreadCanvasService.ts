@@ -5,7 +5,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { runScopedClawAgent } from '@/services/clawAgentService';
-import { initializeYSweetDoc } from '@/utils/ysweetUtils';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { newConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
@@ -96,7 +96,8 @@ async function createTicketCanvas(
     connectId
   );
 
-  const initialized = await initializeYSweetDoc(canvasId, paragraphBlocks(GENERATING_TEXT), userId);
+  // the placeholder write also makes the key, before claw-auth writes the result.
+  const initialized = await writeCanvasContent(canvasId, paragraphBlocks(GENERATING_TEXT));
   if (!initialized) {
     // Non-fatal: the callback syncs real content over it either way.
     logger.warn('[DeskThreadCanvas] placeholder seed failed — canvas row created empty', {
@@ -204,7 +205,12 @@ async function dispatch(input: DeskThreadCanvasDispatchInput): Promise<{ canvasI
     const chatTranscript =
       scope === 'chat' || scope === 'both' ? await fetchChatTranscript(conversationIds) : null;
     const task = buildTask({ ticket, scope, conversationIds, chatTranscript });
-    const callbackUrl = `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}/api/internal/desk-canvas/callback/${encodeURIComponent(canvas.id)}`;
+    // TODO(claw-enc): move to the claw encryption service
+    // claw-auth writes the result (it holds the key), then reports the run's fate here.
+    // until that claw-auth is live, claw posts the result to the backend as before.
+    const callbackUrl = config.xyneClaw.deskCanvasCallbackViaClawAuth
+      ? `${config.xyneClaw.authUrl.replace(/\/$/, '')}/claw/api/v1/internal/desk-canvas/callback/${encodeURIComponent(canvas.id)}`
+      : `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}/api/internal/desk-canvas/callback/${encodeURIComponent(canvas.id)}`;
     await runScopedClawAgent({
       identity: {
         userId: user.id,

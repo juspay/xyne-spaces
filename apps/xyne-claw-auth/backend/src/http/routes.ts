@@ -45,7 +45,7 @@ import { adminBackfillSigningSecretsRouter } from "../routes/admin-backfill-sign
 import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
-import { canvasInternalRouter, canvasSdkRouter, requireLoopback } from "../routes/canvas-internal.js";
+import { canvasInternalRouter, canvasSdkRouter, deskCanvasCallbackRouter, requireLoopback } from "../routes/canvas-internal.js";
 import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
 import { agentWarmRouter, agentWarmInternalRouter } from "../routes/agent-warm.js";
@@ -261,8 +261,10 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/llm-usage`, requireStrictS2S, usageInternalRouter);
   app.use(`${BASE}/internal/agent-create`, requireStrictS2S, agentCreateCheckRouter);
   // TODO(claw-enc): move to the claw encryption service
-  // Interim canvas read/edit only from this pod's MCP child; SDK markdown routes for keyed canvases.
+  // Interim canvas read/edit only from this pod's MCP child; desk result from xyne-claw;
+  // SDK markdown routes for keyed canvases.
   app.use(`${BASE}/internal/canvas`, requireLoopback, requireInternalS2S, canvasInternalRouter);
+  app.use(`${BASE}/internal/desk-canvas`, requireStrictS2S, deskCanvasCallbackRouter);
   app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
 }
 

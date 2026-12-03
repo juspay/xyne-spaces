@@ -344,3 +344,19 @@ export function editCanvasMarkdown(
     { title: input.title, sdlc: input.sdlc },
   );
 }
+
+// ── Desk canvas: result of a claw run dispatched by the backend ──
+
+const GENERATING_TEXT = "Generating canvas from thread…";
+const isUnfilled = (blocks: LooseBlock[]): boolean => blocks.length === 0 || JSON.stringify(blocks).includes(GENERATING_TEXT);
+
+// TODO(claw-enc): move to the claw encryption service
+/** Writes only over the placeholder. */
+export function fillDeskCanvas(canvasId: string, markdown: string): Promise<EditResult> {
+  return editCanvas(canvasId, null, async (live) => (isUnfilled(live.blocks) ? markdown : null));
+}
+
+// TODO(claw-enc): move to the claw encryption service
+export function reportDeskCanvasStatus(canvasId: string, payload: { status?: string; error?: string }): Promise<unknown> {
+  return backend(`/api/internal/desk-canvas/callback/${encodeURIComponent(canvasId)}`, undefined, { method: "POST", body: payload });
+}
