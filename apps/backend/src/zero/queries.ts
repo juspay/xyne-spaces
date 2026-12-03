@@ -4223,12 +4223,16 @@ export const queries: AnyQueryRegistry = defineQueries({
         query = query.where('folderId', 'IS', null);
       }
 
+      const visible = applyCanvasVisibilityQueryFilter(
+        query,
+        ctx.userID,
+        resolvedScope !== 'personal_root',
+      ).orderBy('updatedAt', 'desc');
+      // The channel Canvas tab (the only 'channel' scope caller) reads each canvas's
+      // sharing, to tell who may drag it into a folder. Only canvases the viewer can see
+      // come back, so only their sharing does.
       return includeCurrentUserCanvasStatus(
-        applyCanvasVisibilityQueryFilter(
-          query,
-          ctx.userID,
-          resolvedScope !== 'personal_root',
-        ).orderBy('updatedAt', 'desc'),
+        resolvedScope === 'channel' ? visible.related('participants') : visible,
         ctx.userID,
       );
     }
@@ -4336,8 +4340,23 @@ export const queries: AnyQueryRegistry = defineQueries({
     z.object({
       channelId: z.string(),
     }),
-    ({ args: { channelId } }) => {
-      return zql.canvas_folders.where('channelId', channelId).orderBy('name', 'asc');
+    ({ ctx, args: { channelId } }) => {
+      // A folder holds no access of its own, so its name is shown only to people
+      // who can see something in it: its managers (creator, channel admins) or
+      // anyone with access to at least one of its canvases. Empty folders are
+      // therefore visible to managers only.
+      return zql.canvas_folders
+        .where('channelId', channelId)
+        .where(({ or, cmp, exists }) =>
+          or(
+            cmp('createdBy', ctx.userID),
+            exists('channelParticipants', p =>
+              p.where('userId', ctx.userID).where('role', ChannelRole.ADMIN),
+            ),
+            exists('canvases', c => applyCanvasVisibilityQueryFilter(c, ctx.userID)),
+          ),
+        )
+        .orderBy('name', 'asc');
     }
   ),
   projectCanvasFolders: defineQuery(
@@ -4446,6 +4465,41 @@ export const queries: AnyQueryRegistry = defineQueries({
       return useConnect
         ? zql.canvas_participants.where('canvasConnectId', connectId as string).related('canvas')
         : zql.canvas_participants.where('canvasId', canvasId).related('canvas');
+    },
+  ),
+
+  // "Add existing canvas" picker in a channel folder: canvases the viewer created or that
+  // are shared with them (directly, through a group or a channel), newest first, with an
+  // optional title search. Workspace-public canvases nobody shared with them are left out.
+  canvasPickerCanvases: defineQuery(
+    z.object({
+      search: z.string().max(200),
+      creator: z.enum(['all', 'me', 'others']),
+      limit: z.number().int().min(1).max(100),
+    }),
+    ({ ctx, args: { search, creator, limit } }) => {
+      let query =
+        creator === 'me'
+          ? zql.canvases.where('createdBy', ctx.userID)
+          : applyPrivateCanvasVisibilityQueryFilter(zql.canvases, ctx.userID);
+      if (creator === 'others') {
+        query = query.where('createdBy', '!=', ctx.userID);
+      }
+      query = query
+        .where('docType', DocType.Canvas)
+        .where('isArchived', false)
+        .where('isTemplate', false);
+      const term = search.trim();
+      if (term) {
+        query = query.where('title', 'ILIKE', `%${term}%`);
+      }
+      return query
+        .orderBy('updatedAt', 'desc')
+        .orderBy('id', 'desc')
+        .limit(limit)
+        .related('participants')
+        .related('folder')
+        .related('channel');
     },
   ),
 
