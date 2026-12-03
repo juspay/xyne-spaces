@@ -226,13 +226,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
             ? {
                 OR: [
                   { createdAt: { lt: after.createdAt } },
-                  { createdAt: after.createdAt, id: { lt: after.id } },
+                  { createdAt: after.createdAt, id: { gt: after.id } },
                 ],
               }
             : {}),
         },
         select: { id: true, status: true, createdAt: true, updatedAt: true },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        // The index's own order (createdAt DESC, id ASC), so a page is read straight off it and stops at the limit.
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         // One row past the page says whether there is more, without a count.
         take: params.pageSize + 1,
       });
