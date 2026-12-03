@@ -67,10 +67,9 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
       const envelope = fromHeader ?? (typeof sent?.envelope === 'string' && sent.envelope ? sent.envelope : undefined);
       if (!envelope) return refuse(res, 'no envelope', req);
 
-      const version = config.clawUser.keyVersion;
       let opened: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['openClawUserEnvelope']>>;
       try {
-        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, version, encryptFields: [...encryptFields] });
+        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, encryptFields: [...encryptFields] });
       } catch (error) {
         logger.warn('[claw-user] envelope could not be opened', { error: error instanceof Error ? error.message : String(error) });
         return refuse(res, 'envelope not opened', req);
@@ -110,7 +109,8 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
         memberId: claims.memberId,
         authProvider: user.authProvider,
       };
-      req.proxyClient = { role: 'claw', version };
+      // The Claw key that opened the envelope: the call's later encryption steps (and its answer) name it.
+      req.proxyClient = { role: 'claw', version: opened.version };
       if (!fromHeader) req.body = opened.body ?? {};
       next();
     } catch (error) {

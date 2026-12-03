@@ -259,21 +259,21 @@ export type ComposeItemResult = { unchanged: true } | { unchanged: false; value:
  */
 export type OpenClawUserEnvelopeInput = {
   envelope: string;
-  /** The pinned Claw key's version. */
-  version: number;
   /** The route contract's encrypted top-level fields: sealed again for the Claw lane, never returned as plaintext. */
   encryptFields?: string[];
 };
 
 export type OpenClawUserEnvelopeResult = {
-  /** As Claw sent it, not yet verified. */
+  /** As Claw sent it, verified by the encryption service (CLAW_USER_JWT_SECRET: signature, audience, issuer, expiry). */
   jwt: string;
   /** When Claw made the request (ms since the epoch). */
   iat: number;
-  /** The JWT's workspaceId claim, read unverified: the backend checks it once it verifies the JWT. */
+  /** The verified JWT's workspaceId claim. */
   workspaceId: string;
   /** The payload; its encrypted fields are Claw-lane transit ciphertext for transformRequest. */
   body: unknown;
+  /** The version of the pinned Claw key that opened it (Claw's latest): the call's later encryption steps name it. */
+  version: number;
 };
 
 export type TransitEncryptResult<T> = {

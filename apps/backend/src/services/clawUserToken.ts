@@ -6,7 +6,7 @@ import { config } from '@/config/env';
  * runs an agent (the Xyne AI page, the dashboard AI, the daily brief) or mentions one in a channel,
  * and sent back by Claw inside each call's encrypted envelope. Its own secret and audience keep it
  * off every other route. The encryption service verifies it with the same secret when it opens the
- * envelope (claw-user/open); the user is re-checked against the DB on each call.
+ * envelope (transit/decrypt, Claw lane); the user is re-checked against the DB on each call.
  */
 const AUDIENCE = 'claw-user';
 const ISSUER = 'xyne';
