@@ -129,7 +129,7 @@ export const configureAppWebhook = controller(api.apps.configureWebhook, { check
   try {
     const workspaceId = input.user?.workspaceId;
     if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
-    return await configureWebhook(input.params.appId, input.body.webhookUrl, workspaceId);
+    return await configureWebhook(input.params.appId, input.body.webhookUrl, workspaceId, input.user?.id);
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('Error configuring webhook:', error);
@@ -139,31 +139,11 @@ export const configureAppWebhook = controller(api.apps.configureWebhook, { check
     }
     if (error instanceof Error && error.message.includes('webhook host is reserved')) {
       throw new ContractError(403, {
-        error: "This webhook host is reserved for the app's own webhook. The app's creator sets that first.",
+        error: "This webhook host is reserved. Only the app's creator can point the app at it.",
         code: 'WEBHOOK_HOST_RESERVED',
       });
     }
     throw new ContractError(500, { error: 'Internal server error' });
-  }
-});
-
-/**
- * POST /apps/set-webhook/:appId: the REST twin of the Apps editor's webhook field, for
- * callers without Zero (claw sets its agent app's URL right after creating it). Creator only,
- * as AppsACL. No version bump: an install keeps its own URL, so it has nothing to update.
- */
-export const setAppWebhook = controller(api.apps.setWebhook, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
-  try {
-    const user = requireUser(input.user);
-    const app = await repositories.apps.findById(input.params.appId);
-    if (!app) throw new ContractError(404, { error: 'App not found', code: 'APP_NOT_FOUND' });
-    if (app.createdBy !== user.id) {
-      throw new ContractError(403, { error: 'Only the app creator can change its webhook', code: 'FORBIDDEN' });
-    }
-    await repositories.apps.update(app.id, { webhookUrl: input.body.webhookUrl });
-    return { webhookUrl: input.body.webhookUrl };
-  } catch (error) {
-    throw internal(error, 'Error setting app webhook:');
   }
 });
 

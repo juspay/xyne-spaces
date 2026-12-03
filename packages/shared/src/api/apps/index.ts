@@ -91,14 +91,6 @@ export const apps = route('/apps', {
     body: z.object({ webhookUrl: z.string().url('Invalid webhook URL format').min(1, 'Webhook URL is required').trim() }),
     response: z.object({ message: z.string(), webhookUrl: z.string().nullable() }),
   },
-  /** The app's own webhook, which installs copy. Creator only, like the Apps editor. */
-  setWebhook: {
-    method: 'POST',
-    path: '/set-webhook/:appId',
-    params: appId,
-    body: z.object({ webhookUrl: z.string().url('Invalid webhook URL format').trim() }),
-    response: z.object({ webhookUrl: z.string() }),
-  },
   regenerateJwt: { method: 'POST', path: '/regenerate-jwt/:appId', params: appId, response: z.object({ jwtToken: z.string() }) },
   signingSecret: { method: 'POST', path: '/signing-secret/:appId', params: appId, response: z.object({ signingSecret: z.string() }) },
   botChannels: {

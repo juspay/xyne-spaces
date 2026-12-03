@@ -9,7 +9,7 @@ import { DashboardController } from '@/controllers/dashboardController';
 export { createAlias, deleteAlias, listAliases, updateAlias } from '@/api/activity-aliases/activity-aliases.controller';
 export { logActivity, workspaceActivityCounts } from '@/api/activity/activity.controller';
 export { activeChannels, activeUsers, currentActiveUsers, filesShared, messagesExchanged, messagesToday, numberOfCalls, numberOfCanvases, numberOfTickets, topUsersByMessages, totalCallsDuration, usersOnboarded } from '@/api/analytics/analytics.controller';
-export { appSigningSecret, botChannels, configureAppWebhook, createApp, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt, setAppWebhook } from '@/api/apps/apps.controller';
+export { appSigningSecret, botChannels, configureAppWebhook, createApp, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt } from '@/api/apps/apps.controller';
 export { getCall, getSummaryTemplate, listSummaryTemplates } from '@/api/apps/calls/calls.controller';
 export { channelInfo, deskChannelConfig, listChannels, openDm, updateChannel } from '@/api/apps/channel/channel.controller';
 export { listChannelCommands } from '@/api/apps/channel/commands.controller';
