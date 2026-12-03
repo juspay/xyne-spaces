@@ -15,9 +15,10 @@ import { logger } from '@/utils/logger';
  * - a call with a body sends `{ "envelope": "<ciphertext>" }` as its JSON body;
  * - a call without one (GET, multipart uploads) sends `{ jwt, iat }` in the CLAW_USER_ENVELOPE_HEADER
  *   header; its query and file parts are sent as they are (no contract encrypts them).
- * `jwt` is the token the backend minted for the run (services/clawUserToken.ts), `iat` when Claw
+ * `jwt` is the token Claw signs for the user it acts as (ES256, its signing key), `iat` when Claw
  * made the call (ms since the epoch). The encryption service opens the envelope and verifies the
- * token (CLAW_USER_JWT_SECRET: signature, audience, issuer, expiry) before it answers; the
+ * token (Claw's signing public key, PROXY_CLAW_SIGNING_KEYS: signature, audience, issuer, expiry)
+ * before it answers; the
  * contract's encrypted fields come back sealed for the Claw lane, so the backend never holds them
  * as plaintext, and the route's encryption steps turn them into workspace-DEK ciphertext.
  */

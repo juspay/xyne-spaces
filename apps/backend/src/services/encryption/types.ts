@@ -264,7 +264,7 @@ export type OpenClawUserEnvelopeInput = {
 };
 
 export type OpenClawUserEnvelopeResult = {
-  /** As Claw sent it, verified by the encryption service (CLAW_USER_JWT_SECRET: signature, audience, issuer, expiry). */
+  /** As Claw sent it, verified by the encryption service (ES256 with Claw's signing public key: signature, audience, issuer, expiry). */
   jwt: string;
   /** When Claw made the request (ms since the epoch). */
   iat: number;
