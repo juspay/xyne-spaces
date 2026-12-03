@@ -38,13 +38,13 @@ beforeEach(() => {
 
 describe('recordWorkspaceAccess', () => {
   it('returns the access row id while the row is active', async () => {
-    store.recordWorkspaceAccessTx.mockResolvedValue({ id: 'wa-1', status: AuthSessionStatus.ACTIVE });
+    store.recordWorkspaceAccessTx.mockResolvedValue({ id: 'wa-1' });
     await expect(authSessionService.recordWorkspaceAccess('s-1', 'ws-1')).resolves.toBe('wa-1');
     expect(store.recordWorkspaceAccessTx).toHaveBeenCalledWith('s-1', 'ws-1', AuthSessionStatus.ACTIVE);
   });
 
-  it('returns null for a revoked row', async () => {
-    store.recordWorkspaceAccessTx.mockResolvedValue({ id: 'wa-1', status: AuthSessionStatus.REVOKED });
+  it('returns null once the session was revoked (deleted)', async () => {
+    store.recordWorkspaceAccessTx.mockResolvedValue(null);
     await expect(authSessionService.recordWorkspaceAccess('s-1', 'ws-1')).resolves.toBeNull();
   });
 

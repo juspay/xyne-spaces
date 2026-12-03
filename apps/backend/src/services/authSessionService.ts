@@ -242,8 +242,6 @@ export class AuthSessionService {
       deviceKey,
       refreshToken: tokenHash,
       status: AuthSessionStatus.ACTIVE,
-      revokedStatus: AuthSessionStatus.REVOKED,
-      revokeReason: AuthSessionRevokeReason.SUPERSEDED,
       platform,
       refreshTokenExpiry,
       deviceInfo: buildDeviceInfo(req),
@@ -323,13 +321,13 @@ export class AuthSessionService {
 
   /**
    * Stamp a workspace on a known session (refresh/switch/create, before minting its JWT) and
-   * return the access row id. Null when the row exists but was revoked: the session can no
-   * longer enter that workspace. Throws on storage errors.
+   * return the access row id. Null when the session was revoked (deleted): it can no longer
+   * enter any workspace. Throws on storage errors.
    */
   async recordWorkspaceAccess(authSessionId: string, workspaceId: string): Promise<string | null> {
     const access = await recordWorkspaceAccessTx(authSessionId, workspaceId, AuthSessionStatus.ACTIVE);
-    if (access.status !== AuthSessionStatus.ACTIVE) {
-      logger.warn('[AUTH-SESSION] Workspace access row is revoked', { authSessionId, workspaceId });
+    if (!access) {
+      logger.warn('[AUTH-SESSION] Auth session is gone - not recording workspace access', { authSessionId, workspaceId });
       return null;
     }
     return access.id;
@@ -337,7 +335,7 @@ export class AuthSessionService {
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
   async revokeAllForOrgMember(orgMemberId: string, reason: AuthSessionRevokeReason): Promise<number> {
-    const revoked = await revokeAuthSessionsForOrgMemberTx(orgMemberId, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
+    const revoked = await revokeAuthSessionsForOrgMemberTx(orgMemberId, AuthSessionStatus.ACTIVE);
     await this.markSessionsRevoked(revoked.sessionIds);
     await this.deleteTransitKeys(revoked);
     logger.info('[AUTH-SESSION] Revoked all auth sessions for org member', { orgMemberId, reason, revoked: revoked.sessionIds.length });
@@ -346,7 +344,7 @@ export class AuthSessionService {
 
   /** Revoke one auth session by id. Returns true when a row was revoked. */
   async revokeById(id: string, reason: AuthSessionRevokeReason): Promise<boolean> {
-    const revoked = await revokeAuthSessionByIdTx(id, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
+    const revoked = await revokeAuthSessionByIdTx(id, AuthSessionStatus.ACTIVE);
     await this.markSessionsRevoked(revoked.sessionIds);
     await this.deleteTransitKeys(revoked);
     logger.info('[AUTH-SESSION] Revoked auth session by id', { authSessionId: id, reason, revoked: revoked.sessionIds.length });
@@ -364,8 +362,6 @@ export class AuthSessionService {
       deviceKey: input.deviceKey,
       refreshToken: input.refreshTokenHash,
       status: AuthSessionStatus.ACTIVE,
-      revokedStatus: AuthSessionStatus.REVOKED,
-      revokeReason: AuthSessionRevokeReason.SUPERSEDED,
       platform: input.platform,
       refreshTokenExpiry: input.refreshTokenExpiry,
       deviceInfo: JSON.stringify(input.deviceInfo ?? {}),
@@ -407,8 +403,6 @@ export class AuthSessionService {
         orgMemberId: identity.orgMemberId,
         deviceKey,
         activeStatus: AuthSessionStatus.ACTIVE,
-        revokedStatus: AuthSessionStatus.REVOKED,
-        revokeReason: AuthSessionRevokeReason.LOGOUT,
       });
       revokedIds.push(...revoked.sessionIds);
       revokedAccessIds.push(...revoked.workspaceAccessIds);
