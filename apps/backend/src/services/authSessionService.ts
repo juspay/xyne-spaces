@@ -10,7 +10,9 @@ import {
   revokeAuthSessionByIdTx,
   revokeAuthSessionsForOrgMemberTx,
   rotateAuthSessionTokenTx,
+  type RevokedAuthSessions,
 } from '@/bypassAcl/transactions/authSessionStore';
+import { getEncryptionProvider } from '@/services/encryption';
 import { redisService } from '@/services/redisService';
 import { YSweetHttpError, ysweetCloseSessions } from '@/utils/ysweetUtils';
 import { logger as baseLogger } from '../utils/logger';
@@ -67,12 +69,17 @@ export interface AuthSessionIdentity {
   /** Resolved from org_members when omitted. */
   orgId?: string;
   /** Workspace the user landed in; stamped on the auth session's access table. */
-  workspaceId?: string;
+  workspaceId: string;
 }
 
-/** What a login flow needs from the auth session it just created: the JWT `sid` claim and the cap on JWT lifetime. */
+/**
+ * What a login flow needs from the auth session it just created: the JWT `sid` claim, the
+ * landing workspace's access row, and the cap on JWT lifetime.
+ */
 export interface IssuedAuthSession {
   sessionId: string;
+  /** auth_session_workspace_access.id of the landing workspace. */
+  workspaceAccessId: string;
   refreshTokenExpiry: Date;
 }
 
@@ -102,7 +109,7 @@ export interface ExternalAuthSessionInput {
   refreshTokenHash: string;
   refreshTokenExpiry: Date;
   deviceInfo?: Record<string, unknown>;
-  workspaceId?: string;
+  workspaceId: string;
 }
 
 /** Login without the x-device-id header: no auth session can be keyed, so the login is rejected (400 by the controller). */
@@ -229,7 +236,7 @@ export class AuthSessionService {
     const refreshTokenExpiry = new Date(Date.now() + config.session.expiryDays * 24 * 60 * 60 * 1000);
     const platform = resolveDevicePlatform(req);
 
-    const session = await replaceActiveAuthSessionTx({
+    const { session, workspaceAccessId, superseded } = await replaceActiveAuthSessionTx({
       orgMemberId: identity.orgMemberId,
       orgId,
       deviceKey,
@@ -242,6 +249,7 @@ export class AuthSessionService {
       deviceInfo: buildDeviceInfo(req),
       workspaceId: identity.workspaceId,
     });
+    await this.deleteTransitKeys(superseded);
 
     this.setAuthSessionCookie(req, res, token, refreshTokenExpiry);
     logger.info('[AUTH-SESSION] Issued auth session on login', {
@@ -251,7 +259,7 @@ export class AuthSessionService {
       deviceKey,
       platform,
     });
-    return { sessionId: session.id, refreshTokenExpiry };
+    return { sessionId: session.id, workspaceAccessId, refreshTokenExpiry };
   }
 
   /**
@@ -304,43 +312,45 @@ export class AuthSessionService {
     });
   }
 
-  /** Workspace this session most recently entered (login landing or latest switch), or null. */
-  async lastWorkspaceId(authSessionId: string): Promise<string | null> {
-    const latest = await db.authSessionWorkspaceAccess.findFirst({
+  /** Active access row of the workspace this session most recently entered (login landing or latest switch), or null. */
+  lastWorkspaceAccess(authSessionId: string): Promise<{ id: string; workspaceId: string } | null> {
+    return db.authSessionWorkspaceAccess.findFirst({
       where: { authSessionId, status: AuthSessionStatus.ACTIVE },
       orderBy: { updatedAt: 'desc' },
-      select: { workspaceId: true },
+      select: { id: true, workspaceId: true },
     });
-    return latest?.workspaceId ?? null;
   }
 
-  /** Stamp a workspace on a known session (refresh/switch when the session id is already resolved). Never throws. */
-  async recordWorkspaceAccessById(authSessionId: string, workspaceId: string): Promise<void> {
-    try {
-      await recordWorkspaceAccessTx(authSessionId, workspaceId, AuthSessionStatus.ACTIVE);
-    } catch (error) {
-      logger.error('[AUTH-SESSION] Failed to record workspace access', {
-        authSessionId,
-        workspaceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+  /**
+   * Stamp a workspace on a known session (refresh/switch/create, before minting its JWT) and
+   * return the access row id. Null when the row exists but was revoked: the session can no
+   * longer enter that workspace. Throws on storage errors.
+   */
+  async recordWorkspaceAccess(authSessionId: string, workspaceId: string): Promise<string | null> {
+    const access = await recordWorkspaceAccessTx(authSessionId, workspaceId, AuthSessionStatus.ACTIVE);
+    if (access.status !== AuthSessionStatus.ACTIVE) {
+      logger.warn('[AUTH-SESSION] Workspace access row is revoked', { authSessionId, workspaceId });
+      return null;
     }
+    return access.id;
   }
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
   async revokeAllForOrgMember(orgMemberId: string, reason: AuthSessionRevokeReason): Promise<number> {
-    const revokedIds = await revokeAuthSessionsForOrgMemberTx(orgMemberId, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
-    await this.markSessionsRevoked(revokedIds);
-    logger.info('[AUTH-SESSION] Revoked all auth sessions for org member', { orgMemberId, reason, revoked: revokedIds.length });
-    return revokedIds.length;
+    const revoked = await revokeAuthSessionsForOrgMemberTx(orgMemberId, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
+    await this.markSessionsRevoked(revoked.sessionIds);
+    await this.deleteTransitKeys(revoked);
+    logger.info('[AUTH-SESSION] Revoked all auth sessions for org member', { orgMemberId, reason, revoked: revoked.sessionIds.length });
+    return revoked.sessionIds.length;
   }
 
   /** Revoke one auth session by id. Returns true when a row was revoked. */
   async revokeById(id: string, reason: AuthSessionRevokeReason): Promise<boolean> {
-    const revokedIds = await revokeAuthSessionByIdTx(id, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
-    await this.markSessionsRevoked(revokedIds);
-    logger.info('[AUTH-SESSION] Revoked auth session by id', { authSessionId: id, reason, revoked: revokedIds.length });
-    return revokedIds.length > 0;
+    const revoked = await revokeAuthSessionByIdTx(id, AuthSessionStatus.ACTIVE, AuthSessionStatus.REVOKED, reason);
+    await this.markSessionsRevoked(revoked.sessionIds);
+    await this.deleteTransitKeys(revoked);
+    logger.info('[AUTH-SESSION] Revoked auth session by id', { authSessionId: id, reason, revoked: revoked.sessionIds.length });
+    return revoked.sessionIds.length > 0;
   }
 
   /**
@@ -348,7 +358,7 @@ export class AuthSessionService {
    * refresh token: no cookie is set and the caller supplies the stored hash.
    */
   async createExternalSession(input: ExternalAuthSessionInput): Promise<IssuedAuthSession> {
-    const session = await replaceActiveAuthSessionTx({
+    const { session, workspaceAccessId, superseded } = await replaceActiveAuthSessionTx({
       orgMemberId: input.orgMemberId,
       orgId: input.orgId,
       deviceKey: input.deviceKey,
@@ -361,13 +371,14 @@ export class AuthSessionService {
       deviceInfo: JSON.stringify(input.deviceInfo ?? {}),
       workspaceId: input.workspaceId,
     });
+    await this.deleteTransitKeys(superseded);
     logger.info('[AUTH-SESSION] Created external auth session', {
       authSessionId: session.id,
       orgMemberId: input.orgMemberId,
       platform: input.platform,
       deviceKey: input.deviceKey,
     });
-    return { sessionId: session.id, refreshTokenExpiry: input.refreshTokenExpiry };
+    return { sessionId: session.id, workspaceAccessId, refreshTokenExpiry: input.refreshTokenExpiry };
   }
 
   /**
@@ -388,6 +399,7 @@ export class AuthSessionService {
     const presented = getPresentedRefreshToken(req);
     const deviceKey = getDeviceKey(req);
     const revokedIds: string[] = [];
+    const revokedAccessIds: string[] = [];
     try {
       const revoked = await revokeActiveAuthSessionsTx({
         id: identity.sessionId,
@@ -398,9 +410,10 @@ export class AuthSessionService {
         revokedStatus: AuthSessionStatus.REVOKED,
         revokeReason: AuthSessionRevokeReason.LOGOUT,
       });
-      revokedIds.push(...revoked);
+      revokedIds.push(...revoked.sessionIds);
+      revokedAccessIds.push(...revoked.workspaceAccessIds);
       logger.info('[AUTH-SESSION] Revoked auth session(s) on logout', {
-        revoked: revoked.length,
+        revoked: revoked.sessionIds.length,
         orgMemberId: identity.orgMemberId,
         sessionId: identity.sessionId,
         deviceKey,
@@ -417,7 +430,29 @@ export class AuthSessionService {
       revokedIds.push(identity.sessionId);
     }
     await this.markSessionsRevoked(revokedIds);
+    await this.deleteTransitKeys({ sessionIds: revokedIds, workspaceAccessIds: revokedAccessIds });
     this.clearAuthSessionCookie(req, res);
+  }
+
+  /**
+   * Forget the transit keys the clients of revoked sessions registered under their workspace
+   * logins or under the session itself. Never throws: the sessions are already revoked.
+   */
+  private async deleteTransitKeys(revoked: RevokedAuthSessions): Promise<void> {
+    if (revoked.sessionIds.length === 0 && revoked.workspaceAccessIds.length === 0) return;
+    try {
+      await getEncryptionProvider().deleteTransitClientKeys({
+        workspaceAccessIds: revoked.workspaceAccessIds,
+        // Legacy (token without wsa): remove once every access token carries it.
+        sessionIds: revoked.sessionIds,
+      });
+    } catch (error) {
+      logger.error('[AUTH-SESSION] Failed to delete transit keys of revoked sessions', {
+        sessionIds: revoked.sessionIds,
+        workspaceAccessIds: revoked.workspaceAccessIds,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** Deny access JWTs carrying these sids until the longest-lived one has expired. Never throws. */
@@ -456,43 +491,6 @@ export class AuthSessionService {
         error: error instanceof Error ? error.message : String(error),
       });
       return false;
-    }
-  }
-
-  /**
-   * Switch: stamp the workspace on the device's active auth session. Skips (logs) when the
-   * device has no active session for this org member, e.g. no x-device-id or a cross-org
-   * target. Never throws.
-   */
-  async recordWorkspaceAccess(req: CookieRequest, identity: { orgMemberId: string; workspaceId: string }): Promise<void> {
-    const deviceKey = getDeviceKey(req);
-    if (!deviceKey) return;
-
-    try {
-      const active = await db.authSession.findFirst({
-        where: {
-          orgMemberId: identity.orgMemberId,
-          deviceKey,
-          status: AuthSessionStatus.ACTIVE,
-          refreshTokenExpiry: { gt: new Date() },
-        },
-        select: { id: true },
-      });
-      if (!active) {
-        logger.info('[AUTH-SESSION] No active auth session for device - skipping workspace access record', {
-          orgMemberId: identity.orgMemberId,
-          workspaceId: identity.workspaceId,
-          deviceKey,
-        });
-        return;
-      }
-      await recordWorkspaceAccessTx(active.id, identity.workspaceId, AuthSessionStatus.ACTIVE);
-    } catch (error) {
-      logger.error('[AUTH-SESSION] Failed to record workspace access', {
-        orgMemberId: identity.orgMemberId,
-        workspaceId: identity.workspaceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
     }
   }
 }

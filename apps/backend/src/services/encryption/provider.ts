@@ -21,6 +21,7 @@ import type {
   TransformRequestResult,
   TransitCaller,
   TransitEncryptResult,
+  TransitKeyOwner,
   TransitServerKeys,
   WrappedKey,
   YSweetSocketKey,
@@ -55,17 +56,23 @@ const provider: EncryptionProvider = {
     return unsupported('getTransitServerKeys');
   },
 
-  async registerTransitClientKey(_sessionId: string, _clientKey: string): Promise<TransitServerKeys> {
+  async registerTransitClientKey(_owner: TransitKeyOwner, _clientKey: string): Promise<TransitServerKeys> {
     return unsupported('registerTransitClientKey');
   },
 
-  async transitClientKey(_sessionId: string): Promise<string | undefined> {
+  async transitClientKey(_owner: TransitKeyOwner): Promise<string | undefined> {
     if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return undefined;
     return unsupported('transitClientKey');
   },
 
-  async mintYSweetSocketKey(_sessionId: string, _docId: string): Promise<YSweetSocketKey> {
+  async mintYSweetSocketKey(_session: { sessionId: string; workspaceAccessId?: string }, _docId: string): Promise<YSweetSocketKey> {
     return unsupported('mintYSweetSocketKey');
+  },
+
+  async deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void> {
+    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return;
+    if (ids.workspaceAccessIds.length === 0 && ids.sessionIds.length === 0) return;
+    return unsupported('deleteTransitClientKeys');
   },
 
   async encryptBatch(items: EncryptBatchItem[]): Promise<string[]> {

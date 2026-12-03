@@ -1,0 +1,149 @@
+const store = {
+  recordWorkspaceAccessTx: jest.fn(),
+  replaceActiveAuthSessionTx: jest.fn(),
+  revokeActiveAuthSessionsTx: jest.fn(),
+  revokeAuthSessionByIdTx: jest.fn(),
+  revokeAuthSessionsForOrgMemberTx: jest.fn(),
+  rotateAuthSessionTokenTx: jest.fn(),
+};
+const deleteTransitClientKeys = jest.fn();
+const redisSet = jest.fn();
+const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+
+jest.mock('@/bypassAcl/transactions/authSessionStore', () => store);
+jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ deleteTransitClientKeys }) }));
+jest.mock('@/services/redisService', () => ({ redisService: { set: redisSet, get: jest.fn() } }));
+jest.mock('@/utils/ysweetUtils', () => ({
+  YSweetHttpError: class extends Error {},
+  ysweetCloseSessions: jest.fn(async () => undefined),
+}));
+jest.mock('@/database/client', () => ({ db: {} }));
+jest.mock('@/config/env', () => ({
+  config: { env: 'test', session: { expiryDays: 30 }, jwt: { expirationSeconds: 900 } },
+}));
+jest.mock('@/utils/logger', () => ({ logger: { child: () => logger } }));
+
+import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus } from './authSessionService';
+
+const req = (headers: Record<string, string> = {}, cookies: Record<string, string> = {}) =>
+  ({ headers: { 'x-device-id': 'device-1', ...headers }, cookies, path: '/login' }) as never;
+const res = () => ({ cookie: jest.fn(), clearCookie: jest.fn() }) as never;
+const revoked = { sessionIds: ['s-old'], workspaceAccessIds: ['wa-1', 'wa-2'] };
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  deleteTransitClientKeys.mockResolvedValue(undefined);
+  redisSet.mockResolvedValue(true);
+});
+
+describe('recordWorkspaceAccess', () => {
+  it('returns the access row id while the row is active', async () => {
+    store.recordWorkspaceAccessTx.mockResolvedValue({ id: 'wa-1', status: AuthSessionStatus.ACTIVE });
+    await expect(authSessionService.recordWorkspaceAccess('s-1', 'ws-1')).resolves.toBe('wa-1');
+    expect(store.recordWorkspaceAccessTx).toHaveBeenCalledWith('s-1', 'ws-1', AuthSessionStatus.ACTIVE);
+  });
+
+  it('returns null for a revoked row', async () => {
+    store.recordWorkspaceAccessTx.mockResolvedValue({ id: 'wa-1', status: AuthSessionStatus.REVOKED });
+    await expect(authSessionService.recordWorkspaceAccess('s-1', 'ws-1')).resolves.toBeNull();
+  });
+
+  it('rethrows storage errors', async () => {
+    store.recordWorkspaceAccessTx.mockRejectedValue(new Error('db down'));
+    await expect(authSessionService.recordWorkspaceAccess('s-1', 'ws-1')).rejects.toThrow('db down');
+  });
+});
+
+describe('issueOnLogin', () => {
+  beforeEach(() => {
+    store.replaceActiveAuthSessionTx.mockResolvedValue({
+      session: { id: 's-new' },
+      workspaceAccessId: 'wa-new',
+      superseded: revoked,
+    });
+  });
+
+  it('returns the landing access row and forgets the superseded sessions\' transit keys', async () => {
+    const issued = await authSessionService.issueOnLogin(req(), res(), { orgMemberId: 'm-1', orgId: 'o-1', workspaceId: 'ws-1' });
+    expect(issued).toMatchObject({ sessionId: 's-new', workspaceAccessId: 'wa-new' });
+    expect(store.replaceActiveAuthSessionTx).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1' }));
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'], sessionIds: ['s-old'] });
+  });
+
+  it('skips the delete when nothing was superseded', async () => {
+    store.replaceActiveAuthSessionTx.mockResolvedValue({
+      session: { id: 's-new' },
+      workspaceAccessId: 'wa-new',
+      superseded: { sessionIds: [], workspaceAccessIds: [] },
+    });
+    await authSessionService.issueOnLogin(req(), res(), { orgMemberId: 'm-1', orgId: 'o-1', workspaceId: 'ws-1' });
+    expect(deleteTransitClientKeys).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed delete without failing the login', async () => {
+    deleteTransitClientKeys.mockRejectedValue(new Error('unavailable'));
+    await expect(
+      authSessionService.issueOnLogin(req(), res(), { orgMemberId: 'm-1', orgId: 'o-1', workspaceId: 'ws-1' }),
+    ).resolves.toMatchObject({ sessionId: 's-new' });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to delete transit keys'),
+      expect.objectContaining({ sessionIds: ['s-old'] }),
+    );
+  });
+});
+
+describe('createExternalSession', () => {
+  it('returns the access row and forgets the superseded sessions\' transit keys', async () => {
+    store.replaceActiveAuthSessionTx.mockResolvedValue({ session: { id: 's-sdk' }, workspaceAccessId: 'wa-sdk', superseded: revoked });
+    const issued = await authSessionService.createExternalSession({
+      orgMemberId: 'm-1',
+      orgId: 'o-1',
+      deviceKey: 'sdk-1',
+      platform: 'sdk',
+      refreshTokenHash: 'hash',
+      refreshTokenExpiry: new Date(Date.now() + 60_000),
+      workspaceId: 'ws-1',
+    });
+    expect(issued).toMatchObject({ sessionId: 's-sdk', workspaceAccessId: 'wa-sdk' });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'], sessionIds: ['s-old'] });
+  });
+});
+
+describe('revoking sessions deletes their transit keys', () => {
+  it('revokeById', async () => {
+    store.revokeAuthSessionByIdTx.mockResolvedValue(revoked);
+    await expect(authSessionService.revokeById('s-old', AuthSessionRevokeReason.LOGOUT)).resolves.toBe(true);
+    expect(redisSet).toHaveBeenCalledWith('auth:revoked-sid:s-old', '1', 900);
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'], sessionIds: ['s-old'] });
+  });
+
+  it('revokeAllForOrgMember', async () => {
+    store.revokeAuthSessionsForOrgMemberTx.mockResolvedValue({ sessionIds: ['s-a', 's-b'], workspaceAccessIds: ['wa-a'] });
+    await expect(authSessionService.revokeAllForOrgMember('m-1', AuthSessionRevokeReason.PASSWORD_CHANGED)).resolves.toBe(2);
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-a'], sessionIds: ['s-a', 's-b'] });
+  });
+
+  it('revokeOnLogout, including the token\'s own sid', async () => {
+    store.revokeActiveAuthSessionsTx.mockResolvedValue(revoked);
+    await authSessionService.revokeOnLogout(req(), res(), { orgMemberId: 'm-1', sessionId: 's-token' });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({
+      workspaceAccessIds: ['wa-1', 'wa-2'],
+      sessionIds: ['s-old', 's-token'],
+    });
+  });
+
+  it('revokeOnLogout completes when the delete fails', async () => {
+    store.revokeActiveAuthSessionsTx.mockResolvedValue(revoked);
+    deleteTransitClientKeys.mockRejectedValue(new Error('unavailable'));
+    const reply = res() as unknown as { clearCookie: jest.Mock };
+    await expect(authSessionService.revokeOnLogout(req(), reply as never, { orgMemberId: 'm-1' })).resolves.toBeUndefined();
+    expect(reply.clearCookie).toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('skips the delete when nothing was revoked', async () => {
+    store.revokeAuthSessionByIdTx.mockResolvedValue({ sessionIds: [], workspaceAccessIds: [] });
+    await expect(authSessionService.revokeById('s-gone', AuthSessionRevokeReason.LOGOUT)).resolves.toBe(false);
+    expect(deleteTransitClientKeys).not.toHaveBeenCalled();
+  });
+});
