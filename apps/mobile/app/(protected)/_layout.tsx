@@ -1,5 +1,4 @@
 import React, { ReactElement, Suspense, useEffect, useMemo } from 'react';
-import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, usePathname, useSegments } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
@@ -116,7 +115,8 @@ function NativeShell(): ReactElement {
                 <Stack
                   screenOptions={{
                     headerShown: false,
-                    freezeOnBlur: Platform.OS === 'android',
+                    // Not frozen on blur: Android loses the scroll position of a frozen
+                    // screen's list, so going back from a chat dropped the DMs list near the top.
                     contentStyle: { backgroundColor: stackContentBackground },
                   }}
                 >
