@@ -1,7 +1,7 @@
 """Checks for the agent's transcript storage: per-line formatting, sealed flushes, rejoin and
 the transcript-ready payload.
 
-Run with `pytest checks/transcript_storage_check.py`. Sealing uses stand-ins: the private
+Run with `make agent-checks` (CI runs it too). Sealing uses stand-ins: the private
 `xyne_object_crypto` package's own tests (and its vectors from the encryption service) live in
 the private repo; here only the agent's wiring to it is checked. The formatting fixture is also checked against the backend's own formatter
 (apps/backend/src/services/transcriptFormat.test.ts), so the two cannot drift apart.
@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from infra import transcript_crypto
-from infra.storage_base import StorageBucket, StoredObject
+from infra.storage_base import ObjectChangedError, StorageBucket, StoredObject
 from transcription.formatter import TranscriptFormatter, format_timestamp
 from transcription.storage import TranscriptionStorage, transcript_path
 
@@ -26,10 +26,14 @@ WRAPPED = "ENC:v1|ws-dek|abc"
 
 
 class MemoryBucket(StorageBucket):
+    """In-memory bucket with versions and conditional writes, as GCS generations behave."""
+
     def __init__(self):
         self.objects: dict[str, StoredObject] = {}
         self.writes = 0
         self.read_error: Exception | None = None
+        self.read_failures_left = 0
+        self._generation = 0
 
     @property
     def name(self) -> str:
@@ -37,12 +41,26 @@ class MemoryBucket(StorageBucket):
 
     def read_object(self, filename: str) -> StoredObject | None:
         if self.read_error is not None:
-            raise self.read_error
+            if self.read_failures_left == 0:
+                raise self.read_error
+            self.read_failures_left -= 1
+            if self.read_failures_left == 0:
+                self.read_error = None
+            raise ConnectionError("flaky")
         return self.objects.get(filename)
 
-    def write_object(self, filename, data, content_type, metadata):
+    def put(self, filename, data, metadata=None):
+        """An object written by someone else (another session, an earlier format)."""
+        self._generation += 1
+        self.objects[filename] = StoredObject(data=data, metadata=dict(metadata or {}), version=str(self._generation))
+        return self.objects[filename]
+
+    def write_object(self, filename, data, content_type, metadata, expected_version):
+        current = self.objects.get(filename)
+        if (current.version if current else None) != expected_version:
+            raise ObjectChangedError(filename)
         self.writes += 1
-        self.objects[filename] = StoredObject(data=bytes(data), metadata=dict(metadata))
+        return self.put(filename, bytes(data), metadata).version
 
 
 class FakeSealer:
@@ -50,6 +68,7 @@ class FakeSealer:
 
     def __init__(self, wrapped_key: str = WRAPPED):
         self.wrapped_key = wrapped_key
+        self.metadata = {"enc-v": "3", "enc-wdek": wrapped_key}
 
     def seal(self, text: str) -> bytes:
         return b"FAKE" + text.encode("utf-8")[::-1]
@@ -109,14 +128,10 @@ def test_plaintext_without_a_key():
     obj = bucket.objects[transcript_path("room-1")]
     assert obj.data.decode("utf-8") == (FIXTURES / "transcript_formatted.txt").read_text("utf-8")
     assert "enc-v" not in obj.metadata
+    assert storage.ready_payload() == {"path": "transcriptions/room-1.txt", "encrypted": False}
     e = entries()
-    assert storage.ready_payload() == {
-        "path": "transcriptions/room-1.txt",
-        "entryCount": len(e),
-        "encrypted": False,
-        "durationSeconds": round(e[-1]["timestamp"] - e[0]["timestamp"]),
-        "participantCount": len({x["user"] for x in e if x["user"]}),
-    }
+    assert obj.metadata["transcript-entries"] == str(len(e))
+    assert obj.metadata["transcript-participants"] == str(len({x["user"] for x in e if x["user"]}))
 
 
 def test_every_flush_is_sealed():
@@ -151,8 +166,7 @@ def test_rejoin_continues_the_prior_transcript():
     obj = bucket.objects["transcriptions/room-1.txt"]
     assert FakeSealer().open(obj.data) == "[00:00] A: before\n[01:15] A: after\n"
     assert obj.metadata["transcript-entries"] == "2"
-    assert second.ready_payload()["entryCount"] == 2
-    assert second.ready_payload()["durationSeconds"] == 75
+    assert float(obj.metadata["transcript-end"]) - float(obj.metadata["transcript-start"]) == 75
 
 
 def test_rejoin_seals_a_prior_plaintext_transcript():
@@ -174,21 +188,84 @@ def test_rejoin_seals_a_prior_plaintext_transcript():
 )
 def test_an_unreadable_prior_transcript_is_never_overwritten(metadata, sealer):
     bucket = MemoryBucket()
-    prior = StoredObject(data=b"FAKEsecret", metadata=metadata)
-    bucket.objects["transcriptions/r.txt"] = prior
+    prior = bucket.put("transcriptions/r.txt", b"FAKEsecret", metadata)
     storage = TranscriptionStorage("r", "r", bucket=bucket, sealer=sealer, flush_every_n=1)
     run(write_all(storage, entries()[:3]))
     assert bucket.objects["transcriptions/r.txt"] is prior and bucket.writes == 0
     assert storage.ready_payload() is None
 
 
-def test_a_transient_read_error_is_retried_not_overwritten_at_once():
+def _prior_session(bucket):
+    run(write_all(TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=0),
+                  [{"user": "A", "text": "earlier", "timestamp": 100.0}]))
+
+
+def test_a_read_that_keeps_failing_never_overwrites_the_prior_transcript():
     bucket = MemoryBucket()
-    bucket.read_error = ConnectionError("flaky")
-    storage = TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=0, base_load_max_retries=2, base_load_backoff_cap_s=0)
-    run(write_all(storage, entries()[:1]))
-    # Gave up after retries (logged as accepted data loss) and wrote this session's text.
-    assert bucket.writes == 1
+    _prior_session(bucket)
+    prior = bucket.objects["transcriptions/r.txt"]
+    bucket.read_error = ConnectionError("down")
+    storage = TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=1, base_load_max_retries=2, base_load_backoff_cap_s=0)
+    run(write_all(storage, [{"user": "B", "text": "later", "timestamp": 130.0}]))
+    assert bucket.objects["transcriptions/r.txt"] is prior and bucket.writes == 1
+    assert storage.ready_payload() is None
+
+
+def test_a_read_that_recovers_by_a_later_flush_keeps_both_sessions():
+    bucket = MemoryBucket()
+    _prior_session(bucket)
+    bucket.read_error, bucket.read_failures_left = ConnectionError("flaky"), 2  # the first flush's two tries
+    storage = TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=1, base_load_max_retries=2, base_load_backoff_cap_s=0)
+
+    async def go():
+        await storage.write({"user": "B", "text": "later", "timestamp": 130.0})
+        await asyncio.gather(*storage._flush_tasks)  # read fails twice: deferred, nothing written
+        assert bucket.objects["transcriptions/r.txt"].data == b"[00:00] A: earlier\n"
+        await storage.write({"user": "B", "text": "again", "timestamp": 135.0})
+        await storage.flush()
+
+    run(go())
+    assert bucket.objects["transcriptions/r.txt"].data == b"[00:00] A: earlier\n[00:30] B: later again\n"
+
+
+def test_another_sessions_write_is_never_overwritten():
+    bucket = MemoryBucket()
+    storage = TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=0)
+
+    async def go():
+        await storage.write({"user": "A", "text": "mine", "timestamp": 100.0})
+        await storage._incremental_flush()
+        theirs = bucket.put("transcriptions/r.txt", b"[00:00] B: theirs\n")  # an overlapping session
+        await storage.write({"user": "A", "text": "more", "timestamp": 200.0})
+        await storage.flush()
+        return theirs
+
+    theirs = run(go())
+    assert bucket.objects["transcriptions/r.txt"] is theirs
+    assert storage.ready_payload() is None
+
+
+def test_a_new_object_is_only_created_if_still_absent():
+    bucket = MemoryBucket()
+    storage = TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=0)
+
+    async def go():
+        await storage.write({"user": "A", "text": "mine", "timestamp": 100.0})
+        await storage._ensure_base_loaded()  # read: nothing there yet
+        bucket.put("transcriptions/r.txt", b"[00:00] B: first\n")  # created meanwhile
+        await storage.flush()
+
+    run(go())
+    assert bucket.objects["transcriptions/r.txt"].data == b"[00:00] B: first\n"
+
+
+@pytest.mark.parametrize("timestamp", [None, 0, "12", True])
+def test_an_entry_without_a_time_is_dropped(timestamp):
+    bucket = MemoryBucket()
+    storage = TranscriptionStorage("r", "r", bucket=bucket, flush_every_n=0)
+    run(write_all(storage, [{"user": "A", "text": "untimed", "timestamp": timestamp},
+                            {"user": "A", "text": "timed", "timestamp": 50.0}]))
+    assert bucket.objects["transcriptions/r.txt"].data == b"[00:00] A: timed\n"
 
 
 def test_identified_transcript_is_its_own_object():
@@ -247,6 +324,7 @@ def fake_crypto(monkeypatch):
     fake = FakeCryptoModule()
     monkeypatch.setattr(transcript_crypto, "_crypto", fake)
     monkeypatch.setattr(transcript_crypto, "AVAILABLE", True)
+    monkeypatch.setitem(sys.modules, "xyne_object_crypto", fake)
     return fake
 
 
@@ -295,6 +373,13 @@ def test_sealer_from_grant_refusals_become_transcript_errors(fake_crypto, storag
     transit, _, _ = _transit()
     with pytest.raises(transcript_crypto.TranscriptCryptoError):
         transcript_crypto.sealer_from_grant(transit, "room-1", storage_key)
+
+
+def test_agent_transit_has_no_api_that_hands_out_its_scalar():
+    from infra.agent_transit import AgentTransit
+
+    public = {name for name in dir(AgentTransit) if not name.startswith("_")}
+    assert public == {"open", "open_call_key", "open_storage_grant"}
 
 
 def test_without_the_package_there_is_no_sealer(monkeypatch):

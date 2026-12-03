@@ -78,12 +78,7 @@ def sealer_from_grant(transit: AgentTransit, room_name: str, storage_key: dict) 
     except (KeyError, TypeError, ValueError):
         raise TranscriptCryptoError("storageKey is malformed") from None
     try:
-        key = transit.open_with_key(
-            version,
-            lambda scalar, server_point: _crypto.call_storage_key_from_grant(
-                scalar, server_point, grant, room_name, wrapped_key
-            ),
-        )
+        key = transit.open_storage_grant(version, grant, room_name, wrapped_key)
     except (ValueError, AgentTransitError) as e:
         raise TranscriptCryptoError(str(e)) from None
     return TranscriptSealer(wrapped_key=wrapped_key, _context=_crypto.transcript_context(room_name), _key=key)

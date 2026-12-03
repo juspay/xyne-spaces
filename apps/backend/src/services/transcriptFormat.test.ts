@@ -2,7 +2,8 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { formatTranscriptEntries, transcriptObjectPath, type TranscriptEntry } from './transcriptFormat';
 
-// The agent's checks (python-agent/checks/transcript_storage_check.py) run the same fixture.
+// The agent's checks (python-agent/checks/test_transcript_storage.py, `make agent-checks`) run the same
+// fixtures, so this test needs the python-agent directory checked out beside src/.
 const FIXTURES = join(__dirname, '../../python-agent/checks/fixtures');
 
 describe('transcript format shared with the agent', () => {

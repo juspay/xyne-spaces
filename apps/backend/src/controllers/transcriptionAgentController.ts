@@ -6,9 +6,9 @@ import { repositories } from '@/database/repositories';
 import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import { transcriptObjectPath, transcriptService } from '@/services/transcriptService';
-import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
+import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { AgentTranscriptKeyRequiredError, callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 // import { CallController } from './callController';
@@ -39,13 +39,14 @@ const callSessionBodySchema = z.object({
   transcriptEncryption: z.boolean().optional(),
 });
 
-/** What the agent stored (python-agent TranscriptionStorage.ready_payload). */
+/**
+ * Where the agent stored a transcript (python-agent TranscriptionStorage.ready_payload). Only
+ * the path: entries, times and whether it is sealed are read from the object's own metadata.
+ * `encrypted` is compared with that metadata for a log line only.
+ */
 const transcriptObjectSchema = z.object({
   path: z.string().min(1).max(512),
-  entryCount: z.number().int().min(0),
   encrypted: z.boolean(),
-  durationSeconds: z.number().min(0).optional(),
-  participantCount: z.number().int().min(0).optional(),
 });
 const transcriptReadySchema = z.object({
   hasTranscript: z.boolean().optional(),
@@ -90,9 +91,9 @@ class TranscriptionAgentController {
    * POST /internal/transcription-agent/:callId/transcript-ready
    * The agent calls this when the call ends, after its final flush. It sends only where the
    * transcript is (the agent stored it formatted, and sealed when the call has a storage key);
-   * the backend checks the path is this call's, takes the facts from the object's own metadata,
-   * records it and answers 202 before the summary runs, so a slow summary never makes the agent
-   * retry and process the call twice.
+   * the backend checks the path is this call's and answers 202 once the processing (record the
+   * transcript, then the summary) is queued: a slow summary never makes the agent retry, and a
+   * backend restart mid-processing retries the job instead of losing it.
    */
   transcriptReady = async (req: Request, res: Response): Promise<void> => {
     const { callId } = req.params;
@@ -122,9 +123,7 @@ class TranscriptionAgentController {
         res.status(404).json({ success: false, error: 'Call not found' });
         return;
       }
-      const callMessage =
-        call.callType === CallType.HEADLESS ? null : await repositories.messages.findHeadMessageByCallId(callId);
-      if (call.callType !== CallType.HEADLESS && !callMessage) {
+      if (call.callType !== CallType.HEADLESS && !(await repositories.messages.findHeadMessageByCallId(callId))) {
         logger.error(`[${callId}] transcript_ready_refused | reason=no_call_message`);
         res.status(404).json({ success: false, error: 'Call message not found' });
         return;
@@ -138,17 +137,13 @@ class TranscriptionAgentController {
       if (report && transcript && report.transcript.encrypted !== transcript.encrypted) {
         logger.warn(`[${callId}] transcript_ready_encryption_mismatch | reported=${transcript.encrypted}, stored=${report.transcript.encrypted}`);
       }
+      // 202 only once the job is in Redis; if it cannot be queued the agent gets a 500 and retries.
+      const queued = await transcriptReadyQueue.enqueue(callId, report?.transcript.entryCount ?? 0);
       logger.info(
         `[${callId}] transcript_ready_accepted | has_transcript=${report !== null}, entries=${report?.transcript.entryCount ?? 0}, ` +
-          `encrypted=${report?.transcript.encrypted ?? false}, identified=${report?.identified !== undefined}`,
+          `encrypted=${report?.transcript.encrypted ?? false}, identified=${report?.identified !== undefined}, queued=${queued}`,
       );
       res.status(202).json({ success: true });
-
-      const run =
-        call.callType === CallType.HEADLESS
-          ? noteTakerTranscriptService.processTranscript(call, report)
-          : transcriptService.processCallWithSummary(callId, callMessage!.messageId, report);
-      void run.catch((error) => logger.error(`[${callId}] transcript_processing_failed`, error));
     } catch (error) {
       logger.error(`[${callId}] transcript_ready_failed`, error);
       if (!res.headersSent) res.status(500).json({ success: false, error: 'Failed to accept transcript' });

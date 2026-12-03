@@ -6,9 +6,10 @@ from typing import Dict, Optional
 import google.auth
 from google.auth import load_credentials_from_file
 from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.api_core.exceptions import PreconditionFailed
 from google.cloud import storage
 from config import get_logger
-from .storage_base import StorageBucket, StoredObject
+from .storage_base import ObjectChangedError, StorageBucket, StoredObject
 
 logger = get_logger(__name__)
 
@@ -27,12 +28,23 @@ class GCSStorageBucket(StorageBucket):
         blob = self._bucket.get_blob(filename)
         if blob is None:
             return None
-        return StoredObject(data=blob.download_as_bytes(), metadata=dict(blob.metadata or {}))
+        # The bytes of the generation whose metadata was read, or an error (retried) if it changed.
+        data = blob.download_as_bytes(if_generation_match=blob.generation)
+        return StoredObject(data=data, metadata=dict(blob.metadata or {}), version=str(blob.generation))
 
-    def write_object(self, filename: str, data: bytes, content_type: str, metadata: Dict[str, str]) -> None:
+    def write_object(
+        self, filename: str, data: bytes, content_type: str, metadata: Dict[str, str], expected_version: Optional[str]
+    ) -> str:
         blob = self._bucket.blob(filename)
         blob.metadata = dict(metadata)
-        blob.upload_from_string(data, content_type=content_type)
+        try:
+            # Generation 0: only if the object does not exist yet.
+            blob.upload_from_string(
+                data, content_type=content_type, if_generation_match=int(expected_version) if expected_version else 0
+            )
+        except PreconditionFailed:
+            raise ObjectChangedError(filename) from None
+        return str(blob.generation)
 
 
 class GCSBucketProvider:

@@ -18,7 +18,7 @@ class WebhookNotifier:
     async def notify_transcript_ready(
         self, call_id: str, transcript: Optional[dict] = None, identified: Optional[dict] = None
     ) -> bool:
-        """`transcript` / `identified`: `{path, entryCount, encrypted}` of the stored objects
+        """`transcript` / `identified`: `{path, encrypted}` of the stored objects
         (TranscriptionStorage.ready_payload). The backend only records where they are."""
         has_transcript = transcript is not None
         if not self.backend_url or not self.api_key:

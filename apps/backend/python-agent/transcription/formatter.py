@@ -97,5 +97,6 @@ class TranscriptFormatter:
         return "".join(self._final + tail)
 
     def _line(self, block: _Block) -> str:
-        time = format_timestamp(block.timestamp - (self._start or block.timestamp))
+        start = block.timestamp if self._start is None else self._start
+        time = format_timestamp(block.timestamp - start)
         return f"[{time}] {block.user or 'Unknown'}: {block.text}\n"

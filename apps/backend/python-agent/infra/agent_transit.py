@@ -14,22 +14,22 @@ Env, as for the transit proxies:
                              service's PROXY_TRANSIT_SERVER_KEYS.
 Neither set (a deploy without the encryption service): nothing loads, derived call keys only.
 
-The same key also opens the call's transcript storage key grant, in the private
-`xyne_object_crypto` package (infra/transcript_crypto); `open_with_key` hands it the key
-without the key ever leaving this object's methods.
+The same key also opens the call's transcript storage key grant (`open_storage_grant`), in the
+private `xyne_object_crypto` package: the private scalar goes only to that package's grant opener.
 
 The key is decrypted once per pod, in the forkserver (agent_transit_preload), and kept only in that
 memory, which job processes inherit; see load_at_startup.
 """
 import base64
 import binascii
+import importlib
 import json
 import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Mapping, Optional, TypeVar
+from typing import Any, Dict, Mapping, Optional
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -40,7 +40,6 @@ KMS_CIPHERTEXT_DIR = Path("/etc/secrets/kms")
 _CLIENT_KEY_ENV = "AGENT_TRANSIT_CLIENT_KEY"
 _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
-T = TypeVar("T")
 _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
 _TAG_LENGTH = 16
@@ -93,13 +92,19 @@ class AgentTransit:
             raise AgentTransitError("call key payload has no key")
         return key
 
-    def open_with_key(self, server_version: int, opener: "Callable[[bytes, bytes], T]") -> "T":
-        """`opener(private scalar, server point)` for a grant made with server key `server_version`;
-        the scalar is built for the call and dropped with it, and is never returned or stored."""
+    def open_storage_grant(self, server_version: int, grant: str, call_id: str, wrapped_key: str) -> Any:
+        """The call's transcript storage key (an opaque `xyne_object_crypto.ObjectKey`) from a
+        grant made with server key `server_version`, checked for `call_id` and `wrapped_key`.
+        The private scalar is built for this call, handed only to the package, and dropped."""
         server_point = self._server_points.get(server_version)
         if server_point is None:
             raise AgentTransitError(f"server key tk-{server_version} is not pinned")
-        return opener(self._private_key.private_numbers().private_value.to_bytes(32, "big"), server_point)
+        try:
+            crypto = importlib.import_module("xyne_object_crypto")
+        except ImportError:
+            raise AgentTransitError("xyne_object_crypto is not installed") from None
+        scalar = self._private_key.private_numbers().private_value.to_bytes(32, "big")
+        return crypto.call_storage_key_from_grant(scalar, server_point, grant, call_id, wrapped_key)
 
     def __reduce__(self):
         raise TypeError("AgentTransit holds a private key and is never pickled")

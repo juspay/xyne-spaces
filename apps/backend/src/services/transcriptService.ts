@@ -57,6 +57,11 @@ export interface TranscriptAttachmentMetadata {
   entryCount: number;
   /** Sealed by the agent under the call's storage key: the backend cannot read it. */
   encrypted?: boolean;
+  /**
+   * Set while the call's AI outputs wait for the encryption service's gateway (an encrypted
+   * transcript). The reconcile dedup ignores entryCount then, so a later run can backfill.
+   */
+  summaryPending?: 'gateway';
   createdAt?: string;
   lastUpdatedAt?: string;
 }
@@ -69,6 +74,8 @@ export interface TranscriptAttachmentMetadata {
  */
 export interface TranscriptObject {
   path: string;
+  /** Size of the transcript text in bytes (the object's size less the seal's overhead). */
+  size: number;
   entryCount: number;
   encrypted: boolean;
   durationSeconds: number;
@@ -93,6 +100,8 @@ const OBJECT_META = {
 } as const;
 /** `enc-v` of an object the agent sealed: only the encryption service opens it. */
 const AGENT_SEALED_VERSION = '3';
+/** What sealing adds to the text: the "XYD1" magic, a 12-byte IV and a 16-byte tag. */
+const AGENT_SEAL_OVERHEAD_BYTES = 4 + 12 + 16;
 
 
 // AI Summary prompt for call transcripts - Markdown format
@@ -468,6 +477,7 @@ export class TranscriptService {
       version,
       entryCount: transcript.entryCount,
       encrypted: transcript.encrypted,
+      ...(transcript.encrypted ? { summaryPending: 'gateway' as const } : {}),
       ...stamp,
     });
 
@@ -476,6 +486,7 @@ export class TranscriptService {
       const version = ((existing.metadata as TranscriptAttachmentMetadata | null)?.version ?? 1) + 1;
       await repositories.messageAttachments.update(existing.id, {
         url: transcript.path,
+        size: transcript.size,
         metadata: metadata(version, { lastUpdatedAt: new Date().toISOString() }),
       });
       logger.info(`[${callId}] transcript_attachment_updated`, { attachment_id: existing.id, version });
@@ -484,7 +495,7 @@ export class TranscriptService {
         entityId: messageId,
         entityType: AttachmentEntityType.CHAT,
         originalFilename: `call_transcript.txt`,
-        size: 0,
+        size: transcript.size,
         mimetype: 'text/plain',
         url: transcript.path,
         uploadedByUserId: call.createdByUserId,
@@ -534,10 +545,13 @@ export class TranscriptService {
       const value = Number(meta[key]);
       return Number.isFinite(value) ? value : 0;
     };
+    const encrypted = meta[OBJECT_META.version] === AGENT_SEALED_VERSION;
+    const storedSize = Number(info.size ?? 0);
     return {
       path,
+      size: Math.max(0, encrypted ? storedSize - AGENT_SEAL_OVERHEAD_BYTES : storedSize),
       entryCount: num(OBJECT_META.entries),
-      encrypted: meta[OBJECT_META.version] === AGENT_SEALED_VERSION,
+      encrypted,
       durationSeconds: Math.round(num(OBJECT_META.end) - num(OBJECT_META.start)),
       participantCount: num(OBJECT_META.participants),
     };
@@ -561,10 +575,11 @@ export class TranscriptService {
   async storeTranscriptEntries(callId: string, entries: TranscriptEntry[]): Promise<TranscriptReport> {
     const path = transcriptObjectPath(callId);
     const formatted = this.formatTranscript(entries, callId);
+    const buffer = Buffer.from(formatted, 'utf-8');
     const start = entries[0]?.timestamp ?? 0;
     const end = entries[entries.length - 1]?.timestamp ?? start;
     const participantCount = new Set(entries.map((e) => e.user).filter(Boolean)).size;
-    await this.transcriptStorage.uploadFileV2(Buffer.from(formatted, 'utf-8'), {
+    await this.transcriptStorage.uploadFileV2(buffer, {
       path,
       contentType: 'text/plain; charset=utf-8',
       metadata: {
@@ -580,6 +595,7 @@ export class TranscriptService {
     return {
       transcript: {
         path,
+        size: buffer.length,
         entryCount: entries.length,
         encrypted: false,
         durationSeconds: Math.round(end - start),
@@ -644,12 +660,14 @@ export class TranscriptService {
       version,
       entryCount: identified.entryCount,
       encrypted: identified.encrypted,
+      ...(identified.encrypted ? { summaryPending: 'gateway' as const } : {}),
       ...stamp,
     });
     const existing = await repositories.messageAttachments.findIdentifiedTranscriptByCallId(callId);
     if (existing) {
       await repositories.messageAttachments.update(existing.id, {
         url,
+        size: identified.size,
         metadata: metadata(((existing.metadata as TranscriptAttachmentMetadata | null)?.version ?? 1) + 1, {
           lastUpdatedAt: new Date().toISOString(),
         }),
@@ -662,7 +680,7 @@ export class TranscriptService {
       entityType: AttachmentEntityType.CHAT,
       workspaceId,
       originalFilename: `call_identified_transcript.txt`,
-      size: 0,
+      size: identified.size,
       mimetype: 'text/plain',
       url,
       uploadedByUserId: createdByUserId,
@@ -1637,10 +1655,11 @@ export class TranscriptService {
       }
       const currentCount = report.transcript.entryCount;
 
-      // What we last processed, read from the existing attachment's entryCount metadata.
+      // What we last processed, read from the existing attachment's entryCount metadata. A
+      // transcript whose summary still waits for the gateway counts as not processed.
       const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
-      const storedCount =
-        (existing?.metadata as TranscriptAttachmentMetadata | null)?.entryCount ?? -1;
+      const existingMeta = existing?.metadata as TranscriptAttachmentMetadata | null;
+      const storedCount = existingMeta?.summaryPending ? -1 : (existingMeta?.entryCount ?? -1);
 
       if (currentCount <= storedCount) {
         logger.info(`[${callId}] transcript_reconcile_skipped`, {
@@ -1753,8 +1772,8 @@ export class TranscriptService {
     report: TranscriptReport | null,
   ): Promise<void> {
     // Serialize processing per call. The room_finished reconcile (deferred ~30s) can still
-    // race the agent's transcript-ready webhook — itself fired twice (initial + post-STT-drain)
-    // — so up to three runs can hit the same callId at once. The summary/attachment/ticket writes
+    // race the agent's transcript-ready webhook (and its queue retries), so more than one run
+    // can hit the same callId at once. The summary/attachment/ticket writes
     // are check-then-create; run concurrently they each see "nothing exists" and duplicate
     // rows. Serialized sequential re-runs are idempotent (upsert-with-version-bump), so we
     // WAIT for the lock rather than skip — a later, larger transcript still reprocesses in
@@ -1838,7 +1857,7 @@ export class TranscriptService {
           joined_count: aiSkip.joinedCount,
           duration_seconds: aiSkip.durationSeconds,
         });
-        await this.queueTranscriptIndexing(call);
+        if (!report.transcript.encrypted) await this.queueTranscriptIndexing(call);
         return;
       }
 
@@ -1849,9 +1868,10 @@ export class TranscriptService {
 
       // The agent stored the transcript formatted; it is read once, as is. An encrypted one is
       // never read here: its text reaches the LLM only through the encryption service.
+      // Not indexed either: the search indexer cannot read it until the gateway path can.
       if (report.transcript.encrypted) {
         logger.info(`[${callId}] transcript_summary_pending_gateway`, { path: report.transcript.path, engine });
-        await this.queueTranscriptIndexing(call);
+        logger.info(`[${callId}] transcript_indexing_pending_gateway`);
         return;
       }
       const formattedTranscript = await this.readTranscriptText(report.transcript);

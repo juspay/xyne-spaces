@@ -3,7 +3,7 @@ Cleanup manager - handles graceful shutdown when all participants leave
 """
 import asyncio
 import logging
-from typing import Awaitable, Callable, Dict, List, Optional
+from typing import Awaitable, Callable, List, Optional
 
 from livekit import rtc
 from transcription import TranscriptionStorage
@@ -22,7 +22,6 @@ class CleanupManager:
     def __init__(
         self,
         call_id: str,
-        stt_tasks: Dict[str, asyncio.Task],
         storage: TranscriptionStorage,
         webhook: WebhookNotifier,
         room: rtc.Room,
@@ -30,7 +29,6 @@ class CleanupManager:
         additional_storages: Optional[List[TranscriptionStorage]] = None,
     ):
         self.call_id = call_id
-        self.stt_tasks = stt_tasks
         self.storage = storage
         self.webhook = webhook
         self.room = room

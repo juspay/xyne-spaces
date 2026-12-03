@@ -5,8 +5,7 @@ const sealKeyForAgent = jest.fn();
 const transcriptStorageKeyForAgent = jest.fn();
 const findHeadMessageByCallId = jest.fn();
 const storedTranscriptReport = jest.fn();
-const processCallWithSummary = jest.fn();
-const processTranscript = jest.fn();
+const enqueue = jest.fn();
 class MockAgentTranscriptKeyRequiredError extends Error {}
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
@@ -17,10 +16,10 @@ jest.mock('@/utils/logger', () => ({
 }));
 jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: jest.fn() }));
 jest.mock('@/services/transcriptService', () => ({
-  transcriptService: { storedTranscriptReport, processCallWithSummary },
+  transcriptService: { storedTranscriptReport },
   transcriptObjectPath: (callId: string, identified = false) => `transcriptions/${callId}${identified ? '_identified' : ''}.txt`,
 }));
-jest.mock('@/services/noteTakerTranscriptService', () => ({ noteTakerTranscriptService: { processTranscript } }));
+jest.mock('@/queues/transcriptReadyQueue', () => ({ transcriptReadyQueue: { enqueue } }));
 jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch } }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
@@ -70,6 +69,15 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     expect(credentialsForAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), undefined);
     expect(sealKeyForAgent).toHaveBeenCalledWith('room-1', 'derived', 'pk');
     expect(res.json).toHaveBeenCalledWith({ success: true, encrypted: true, sealedKey: { nonce: 'n', ciphertext: 'c' } });
+  });
+
+  it('refuses an ended call with 409 and asks the encryption service for nothing', async () => {
+    findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ENDED' });
+    const res = await session(body);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(claimAgentDispatch).not.toHaveBeenCalled();
+    expect(credentialsForAgent).not.toHaveBeenCalled();
+    expect(transcriptStorageKeyForAgent).not.toHaveBeenCalled();
   });
 
   it('fetches no key for a dispatch the caller did not claim', async () => {
@@ -132,55 +140,60 @@ describe('POST /transcription-agent/:callId/transcript-ready', () => {
     await transcriptionAgentController.transcriptReady({ params: { callId: 'room-1' }, body: bodyIn } as unknown as Request, res as unknown as Response);
     return res;
   };
-  const object = { path: 'transcriptions/room-1.txt', entryCount: 12, encrypted: true, durationSeconds: 60, participantCount: 2 };
-  const stored = { transcript: object };
+  const object = { path: 'transcriptions/room-1.txt', encrypted: true };
+  const stored = { transcript: { ...object, size: 100, entryCount: 12, durationSeconds: 60, participantCount: 2 } };
 
   beforeEach(() => {
     findByExternalId.mockResolvedValue({ externalId: 'room-1', callType: 'AUDIO' });
     findHeadMessageByCallId.mockResolvedValue({ messageId: 'm-1' });
     storedTranscriptReport.mockResolvedValue(stored);
-    processCallWithSummary.mockResolvedValue(undefined);
+    enqueue.mockResolvedValue(true);
   });
 
-  it('accepts with 202 before processing, using what the stored object says', async () => {
-    let finish!: () => void;
-    processCallWithSummary.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+  it('answers 202 once the processing is queued, keyed by the stored entry count', async () => {
+    const res = await ready({ hasTranscript: true, transcript: object });
+    expect(enqueue).toHaveBeenCalledWith('room-1', 12);
+    expect(res.status).toHaveBeenCalledWith(202);
+  });
+
+  it('answers 500 when it cannot queue, so the agent retries', async () => {
+    enqueue.mockRejectedValue(new Error('redis down'));
+    const res = await ready({ hasTranscript: true, transcript: object });
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.status).not.toHaveBeenCalledWith(202);
+  });
+
+  it('accepts a duplicate webhook without queueing it twice', async () => {
+    enqueue.mockResolvedValue(false);
     const res = await ready({ hasTranscript: true, transcript: object });
     expect(res.status).toHaveBeenCalledWith(202);
-    expect(processCallWithSummary).toHaveBeenCalledWith('room-1', 'm-1', stored);
-    finish();
+  });
+
+  it('accepts and ignores the fields older agents still send', async () => {
+    const res = await ready({ hasTranscript: true, transcript: { ...object, entryCount: 99, durationSeconds: 1, participantCount: 7 } });
+    expect(res.status).toHaveBeenCalledWith(202);
+    expect(enqueue).toHaveBeenCalledWith('room-1', 12);
   });
 
   it("refuses a path that is not this call's object", async () => {
     const res = await ready({ hasTranscript: true, transcript: { ...object, path: 'transcriptions/other.txt' } });
     expect(res.status).toHaveBeenCalledWith(400);
     expect(storedTranscriptReport).not.toHaveBeenCalled();
-    expect(processCallWithSummary).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it('passes no transcript when the agent stored none', async () => {
-    storedTranscriptReport.mockResolvedValue(null);
+  it('queues a call whose agent stored nothing', async () => {
     const res = await ready({ hasTranscript: false });
     expect(res.status).toHaveBeenCalledWith(202);
     expect(storedTranscriptReport).not.toHaveBeenCalled();
-    expect(processCallWithSummary).toHaveBeenCalledWith('room-1', 'm-1', null);
+    expect(enqueue).toHaveBeenCalledWith('room-1', 0);
   });
 
-  it('routes a note-taker recording to its own pipeline', async () => {
-    const call = { externalId: 'room-1', callType: 'HEADLESS' };
-    findByExternalId.mockResolvedValue(call);
-    processTranscript.mockResolvedValue(undefined);
-    const res = await ready({ hasTranscript: true, transcript: object });
-    expect(res.status).toHaveBeenCalledWith(202);
-    expect(processTranscript).toHaveBeenCalledWith(call, stored);
-    expect(findHeadMessageByCallId).not.toHaveBeenCalled();
-  });
-
-  it('a failure after accepting is logged, not answered', async () => {
-    processCallWithSummary.mockRejectedValue(new Error('llm down'));
-    const res = await ready({ hasTranscript: true, transcript: object });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(res.status).toHaveBeenCalledTimes(1);
-    expect(res.status).toHaveBeenCalledWith(202);
+  it('refuses a live call with no call message, and queues a note-taker recording without one', async () => {
+    findHeadMessageByCallId.mockResolvedValue(null);
+    expect((await ready({ hasTranscript: true, transcript: object })).status).toHaveBeenCalledWith(404);
+    findByExternalId.mockResolvedValue({ externalId: 'room-1', callType: 'HEADLESS' });
+    expect((await ready({ hasTranscript: true, transcript: object })).status).toHaveBeenCalledWith(202);
+    expect(enqueue).toHaveBeenCalledTimes(1);
   });
 });

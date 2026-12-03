@@ -6,8 +6,9 @@ from typing import Dict, Optional
 
 import boto3
 from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError
 from config import get_logger
-from .storage_base import StorageBucket, StoredObject
+from .storage_base import ObjectChangedError, StorageBucket, StoredObject
 
 logger = get_logger(__name__)
 
@@ -28,16 +29,29 @@ class S3StorageBucket(StorageBucket):
             response = self._s3.get_object(Bucket=self._bucket_name, Key=filename)
         except self._s3.exceptions.NoSuchKey:
             return None
-        return StoredObject(data=response['Body'].read(), metadata=dict(response.get('Metadata') or {}))
-
-    def write_object(self, filename: str, data: bytes, content_type: str, metadata: Dict[str, str]) -> None:
-        self._s3.put_object(
-            Bucket=self._bucket_name,
-            Key=filename,
-            Body=data,
-            ContentType=content_type,
-            Metadata=dict(metadata),
+        return StoredObject(
+            data=response['Body'].read(), metadata=dict(response.get('Metadata') or {}), version=response.get('ETag')
         )
+
+    def write_object(
+        self, filename: str, data: bytes, content_type: str, metadata: Dict[str, str], expected_version: Optional[str]
+    ) -> str:
+        # S3 conditional writes: replace only the ETag last seen, or create only if absent.
+        condition = {'IfMatch': expected_version} if expected_version else {'IfNoneMatch': '*'}
+        try:
+            response = self._s3.put_object(
+                Bucket=self._bucket_name,
+                Key=filename,
+                Body=data,
+                ContentType=content_type,
+                Metadata=dict(metadata),
+                **condition,
+            )
+        except ClientError as e:
+            if e.response.get('Error', {}).get('Code') in ('PreconditionFailed', 'ConditionalRequestConflict'):
+                raise ObjectChangedError(filename) from None
+            raise
+        return response['ETag']
 
 
 class S3BucketProvider:

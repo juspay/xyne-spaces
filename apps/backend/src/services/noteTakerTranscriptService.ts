@@ -69,8 +69,8 @@ interface DetailedSummaryCanvasResult {
  *     timestamp) and stores them directly on Call.markedItems,
  *   - queues Vespa search indexing for the transcript.
  *
- * Dedup: the agent's transcript-ready webhook fires twice per call (initial +
- * post-STT-drain), and the room_finished reconcile fallback can also race it.
+ * Dedup: the agent's transcript-ready webhook (retried by its queue) and the
+ * room_finished reconcile fallback can both process the same call.
  * Rather than a MessageAttachment purely to track this, the raw transcript's
  * entry count already processed is stashed on Call.metadata.transcriptEntryCount
  * (mirroring detailedSummaryCanvasId) and checked once at the top of
@@ -81,7 +81,7 @@ class NoteTakerTranscriptService {
     const callId = call.externalId;
 
     // Serialize processing per call — the room_finished reconcile fallback can
-    // race the agent's transcript-ready webhook (itself fired twice). Wait for
+    // race the agent's transcript-ready webhook. Wait for
     // the lock rather than skip, so a later/larger transcript still reprocesses.
     const lockHandle = await acquireLock(`lock:note-taker-transcript-processing:${callId}`, {
       ttlSeconds: 180,
@@ -127,11 +127,12 @@ class NoteTakerTranscriptService {
       await repositories.calls.update(call.id, { transcript: report.transcript.path });
       logger.info(`[${callId}] call_record_updated`, { fields_updated: 'transcript', path: 'note_taker', encrypted: report.transcript.encrypted });
 
-      // Encrypted by the agent: its text reaches the LLM only through the encryption service.
+      // Encrypted by the agent: its text reaches the LLM (and the search index) only through
+      // the encryption service. No entry count is recorded, so a later run can still backfill.
       if (report.transcript.encrypted) {
         logger.info(`[${callId}] transcript_summary_pending_gateway`, { path: 'note_taker' });
-        await this.recordEntryCount(call, entryCount);
-        await this.queueVespaIndexing(call);
+        logger.info(`[${callId}] transcript_indexing_pending_gateway`, { path: 'note_taker' });
+        await this.recordSummaryPending(call);
         await this.shareThreadRecordingIfLinked(call);
         return;
       }
@@ -743,14 +744,17 @@ class NoteTakerTranscriptService {
     return transcriptService.readTranscriptText(report.transcript);
   }
 
-  /** Remembers the entries handled, for the dedup above, when no AI outputs record it. */
-  private async recordEntryCount(call: Call, entryCount: number): Promise<void> {
+  /**
+   * Marks the call's AI outputs as waiting for the encryption service's gateway. The dedup
+   * above reads only transcriptEntryCount, which is left unset, so a later run backfills.
+   */
+  private async recordSummaryPending(call: Call): Promise<void> {
     const fresh = await repositories.calls.findByExternalId(call.externalId);
     const metadata =
       fresh?.metadata && typeof fresh.metadata === 'object' && !Array.isArray(fresh.metadata)
         ? (fresh.metadata as Record<string, unknown>)
         : {};
-    await repositories.calls.update(call.id, { metadata: { ...metadata, transcriptEntryCount: entryCount } as Prisma.InputJsonValue });
+    await repositories.calls.update(call.id, { metadata: { ...metadata, summaryPending: 'gateway' } as Prisma.InputJsonValue });
   }
 
   private async generateAndSaveSummary(

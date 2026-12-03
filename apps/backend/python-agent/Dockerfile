@@ -40,13 +40,14 @@ RUN case "$DIARIZATION_ENABLED" in \
             ;; \
     esac
 
-# The private build puts xyne_object_crypto's wheel here (transcript encryption); an open-source
-# build has none and stores transcripts in plaintext. Separate from the hash-pinned install.
+# The private build puts xyne_object_crypto's wheel here (transcript encryption), with
+# vendor/requirements.txt holding its SHA-256: the wheel is installed only if it matches, like
+# everything above. An open-source build has neither and stores transcripts in plaintext.
 COPY vendor/ /tmp/vendor/
-RUN for whl in /tmp/vendor/*.whl; do \
-        [ -e "$whl" ] || continue; \
-        pip install --no-cache-dir --no-deps "$whl"; \
-    done \
+RUN if ls /tmp/vendor/*.whl >/dev/null 2>&1; then \
+        [ -f /tmp/vendor/requirements.txt ] || { echo "vendor/*.whl without vendor/requirements.txt (its hash)"; exit 1; }; \
+        pip install --no-cache-dir --no-deps --require-hashes -r /tmp/vendor/requirements.txt; \
+    fi \
     && rm -rf /tmp/vendor
 
 COPY . .

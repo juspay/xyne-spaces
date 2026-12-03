@@ -4,13 +4,14 @@ call runs, or to local disk when no bucket is configured.
 
 Each entry is formatted as it arrives (transcription/formatter.py), so the stored object is the
 finished transcript the backend uses as is. Every flush replaces the whole object in one atomic
-PUT. When the call has a storage key (infra/transcript_crypto) every flush is sealed with it,
+PUT, conditional on the version this session last read or wrote: an object it never read, or one
+another session changed, is never overwritten. When the call has a storage key (infra/transcript_crypto) every flush is sealed with it,
 so the bucket, and the backend reading it, only ever see ciphertext.
 
 Object: transcriptions/<safe call id>[_identified].txt
 Metadata: transcript-start (first entry's epoch seconds, so a rejoin continues the timeline),
 transcript-end, transcript-entries and transcript-participants (counts only, never names),
-and enc-v / enc-wdek when sealed.
+and the sealer's enc-v / enc-wdek when sealed.
 """
 import asyncio
 import os
@@ -18,7 +19,7 @@ import os
 import aiofiles
 
 from config import get_logger
-from infra.storage_base import StorageBucket, StoredObject
+from infra.storage_base import ObjectChangedError, StorageBucket, StoredObject
 from infra.transcript_crypto import (
     FORMAT_VERSION,
     TranscriptCryptoError,
@@ -94,6 +95,10 @@ class TranscriptionStorage:
         self._flush_tasks: set[asyncio.Task] = set()
         # Set when the prior object can never be read: stop writing rather than overwrite it.
         self._base_unreadable = False
+        # Version of the object as this session last read or wrote it (None: it did not exist).
+        self._version: str | None = None
+        # Set when another writer changed the object: stop writing rather than overwrite it.
+        self._write_conflict = False
         self._base_load_max_retries = max(1, base_load_max_retries)
         self._base_load_backoff_cap_s = base_load_backoff_cap_s
 
@@ -115,7 +120,12 @@ class TranscriptionStorage:
         if self._closed:
             logger.warning(f"transcription_write_after_close | call_id={self.call_id}, dropped=true")
             return
-        entry = (event.get("user"), event.get("text"), float(event.get("timestamp") or 0.0))
+        timestamp = event.get("timestamp")
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool) or timestamp <= 0:
+            # Lines are timed relative to the first entry: a missing time would skew them all.
+            logger.warning(f"transcription_entry_dropped | call_id={self.call_id}, reason=no_timestamp")
+            return
+        entry = (event.get("user"), event.get("text"), float(timestamp))
         if self._formatter is not None:
             self._formatter.add(*entry)
         else:
@@ -141,6 +151,13 @@ class TranscriptionStorage:
                 return
         if self._base_unreadable:
             logger.error(f"transcript_flush_skipped | reason=base_unreadable, file={self.storage_filename}")
+        elif self._write_conflict:
+            logger.error(f"transcript_flush_skipped | reason=write_conflict, file={self.storage_filename}")
+        elif self._formatter is None:
+            logger.error(
+                f"transcript_flush_skipped | reason=base_load_failed, file={self.storage_filename}, "
+                f"entries_not_written={len(self._pending)}"
+            )
         elif self._has_uploaded:
             logger.info(
                 f"transcript_flush_completed | file={self.storage_filename}, entries={self.entry_count}, "
@@ -148,54 +165,50 @@ class TranscriptionStorage:
             )
 
     def ready_payload(self) -> dict | None:
-        """What the transcript-ready webhook reports for this object; None if nothing was stored."""
-        if not self._has_uploaded or self._base_unreadable:
+        """What the transcript-ready webhook reports for this object; None if nothing was stored.
+        Only where it is: the backend reads entries and times from the object's own metadata."""
+        if not self._has_uploaded or self._base_unreadable or self._write_conflict:
             return None
-        f = self._formatter
-        return {
-            "path": self.storage_filename,
-            "entryCount": self.entry_count,
-            "encrypted": self.encrypted,
-            "durationSeconds": f.duration_seconds if f else 0,
-            "participantCount": f.participant_count if f else 0,
-        }
+        return {"path": self.storage_filename, "encrypted": self.encrypted}
 
-    async def _ensure_base_loaded(self):
+    async def _ensure_base_loaded(self) -> bool:
         """Load the transcript an earlier session of this call stored (rejoin), exactly once,
-        then format the entries that waited for it.
+        then format the entries that waited for it. Returns whether it is loaded.
 
-        A transient read error is retried: treating an existing object as empty would make the
-        next PUT destroy the earlier session's transcript. An object this session can never
+        A read error may be transient: it is retried, and if it keeps failing the entries keep
+        waiting and the next flush tries again. The object is never treated as empty, which
+        would overwrite the earlier session's transcript. An object this session can never
         read (another format or key) is never written over.
         """
         if self._formatter is not None:
-            return
+            return True
 
         last_error: Exception | None = None
         for attempt in range(1, self._base_load_max_retries + 1):
             try:
                 if self.bucket is None:
                     self._start_formatter(TranscriptFormatter())
-                    return
+                    return True
                 existing = await asyncio.to_thread(self.bucket.read_object, self.storage_filename)
                 if existing is None:
                     logger.info(f"[STORAGE:APPEND] no prior transcript | file={self.storage_filename}")
                     self._start_formatter(TranscriptFormatter())
-                    return
+                    return True
                 formatter = self._open_prior(existing)
+                self._version = existing.version
                 logger.info(
                     f"[STORAGE:APPEND] prior transcript loaded | file={self.storage_filename}, "
                     f"entries={formatter.entry_count}, attempt={attempt}/{self._base_load_max_retries}"
                 )
                 self._start_formatter(formatter)
-                return
+                return True
             except TranscriptUnreadableError as e:
                 logger.error(
                     f"[STORAGE:APPEND] base_unreadable | file={self.storage_filename}, reason={e}, action=not_writing"
                 )
                 self._base_unreadable = True
                 self._start_formatter(TranscriptFormatter())
-                return
+                return True
             except Exception as e:  # noqa: BLE001 - any read error may be transient: retried, then logged
                 last_error = e
                 if attempt < self._base_load_max_retries:
@@ -206,12 +219,11 @@ class TranscriptionStorage:
                     )
                     await asyncio.sleep(backoff)
 
-        # All retries failed while the object may exist: as a last resort, start fresh.
         logger.error(
-            f"[STORAGE:APPEND] base_load_giving_up | retries={self._base_load_max_retries}, "
-            f"accepting_data_loss=true, last_error={type(last_error).__name__}"
+            f"[STORAGE:APPEND] base_load_deferred | retries={self._base_load_max_retries}, "
+            f"pending={len(self._pending)}, action=retry_next_flush, last_error={type(last_error).__name__}"
         )
-        self._start_formatter(TranscriptFormatter())
+        return False
 
     def _open_prior(self, existing: StoredObject) -> TranscriptFormatter:
         meta = existing.metadata
@@ -251,8 +263,7 @@ class TranscriptionStorage:
 
     async def _upload_current(self, stage: str):
         """Replace the object with the whole transcript so far, sealed when there is a key."""
-        await self._ensure_base_loaded()
-        if self._base_unreadable or self._formatter is None:
+        if not await self._ensure_base_loaded() or self._base_unreadable or self._write_conflict:
             return
         text = self._formatter.render()
         if not text:
@@ -273,10 +284,18 @@ class TranscriptionStorage:
         }
         if self._sealer is not None:
             data = await asyncio.to_thread(self._sealer.seal, text)
-            metadata.update({META_VERSION: FORMAT_VERSION, META_WRAPPED_KEY: self._sealer.wrapped_key})
+            metadata.update(self._sealer.metadata)
         else:
             data = text.encode("utf-8")
-        await asyncio.to_thread(self.bucket.write_object, self.storage_filename, data, CONTENT_TYPE, metadata)
+        try:
+            self._version = await asyncio.to_thread(
+                self.bucket.write_object, self.storage_filename, data, CONTENT_TYPE, metadata, self._version
+            )
+        except ObjectChangedError:
+            # Another session of this call wrote it since: never overwrite what it stored.
+            self._write_conflict = True
+            logger.error(f"transcript_write_conflict | file={self.storage_filename}, action=not_writing")
+            return
         self._has_uploaded = True
         logger.info(
             f"transcript_uploaded | stage={stage}, file={self.storage_filename}, "
