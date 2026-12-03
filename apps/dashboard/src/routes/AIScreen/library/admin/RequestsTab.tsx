@@ -22,17 +22,14 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   approveAgentRequest,
-  approveGatewayRequest,
   approveMcpEdit,
   approveServerPublish,
   approveWorkflowGlobalRequest,
   listMcpEditRequests,
-  listPendingGatewayRequests,
   listMcpPublishRequests,
   listPendingRequests,
   listWorkflowGlobalRequests,
   rejectAgentRequest,
-  rejectGatewayRequest,
   rejectMcpEdit,
   rejectServerPublish,
   rejectWorkflowGlobalRequest,
@@ -45,14 +42,12 @@ import type {
   McpEditRequest,
   McpPublishRequest,
 } from '@/services/claw/clawAdminTypes';
-import type { GatewayRequest } from '@/services/claw/clawMcpTypes';
 import { OrgBadge } from './components/AdminTable';
 import { FilterSelect } from './components/FilterSelect';
 import { TabMessage } from './components/TabMessage';
 import { RegistrationFlowDialog } from './components/RegistrationFlowDialog';
 import {
   adminAgentsPrefix,
-  gatewayRequestsKey,
   mcpEditKey,
   mcpPublishKey,
   pendingRequestsKey,
@@ -67,7 +62,7 @@ import { AdminSearchField } from './components/AdminSearchField';
 import { HighlightMatch } from './components/HighlightMatch';
 import type { AgentRegistration } from './hooks/useAgentRegistration';
 
-type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'mcpEdit' | 'gateway' | 'workflow';
+type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'mcpEdit' | 'workflow';
 
 const KIND_OPTIONS = [
   { value: '', label: 'All types', icon: <FilterFunnel className='size-4' aria-hidden /> },
@@ -81,11 +76,6 @@ const KIND_OPTIONS = [
   {
     value: 'mcpEdit',
     label: 'Connector edit',
-    icon: <PluginAddonDefault className='size-4' aria-hidden />,
-  },
-  {
-    value: 'gateway',
-    label: 'Gateway registration',
     icon: <PluginAddonDefault className='size-4' aria-hidden />,
   },
   { value: 'workflow', label: 'Workflow', icon: <GitBranch className='size-4' aria-hidden /> },
@@ -348,33 +338,11 @@ const McpEditDetail = ({
   );
 };
 
-const GatewayDetail = ({ request }: { request: GatewayRequest }): ReactElement => (
-  <DetailShell>
-    {[
-      ['Service', request.serviceName],
-      ['Backend', `${request.backendId} · ${request.backendUrl}`],
-      ['Token endpoint', request.tokenEndpointUrl ?? '(none)'],
-      ['Auth header', request.xAuthHeaderName ?? '(default)'],
-      ['Tools', String(request.toolCount)],
-    ].map(([label, value]) => (
-      <div key={label} className='flex flex-col gap-0.5'>
-        <span className='text-xs font-medium text-foreground'>{label}</span>
-        <span className='break-all text-xs text-muted-foreground'>{value}</span>
-      </div>
-    ))}
-    <span className='text-xs text-muted-foreground'>
-      Approving makes the service live for everyone. The gateway checks the backend URL when you
-      approve.
-    </span>
-  </DetailShell>
-);
-
 const KIND_ICON: Record<RequestKindTag, ReactNode> = {
   agent: <Bot className='size-4' aria-hidden />,
   skill: <LayerTwo className='size-4' aria-hidden />,
   mcp: <PluginAddonDefault className='size-4' aria-hidden />,
   mcpEdit: <PluginAddonDefault className='size-4' aria-hidden />,
-  gateway: <PluginAddonDefault className='size-4' aria-hidden />,
   workflow: <GitBranch className='size-4' aria-hidden />,
 };
 
@@ -383,7 +351,6 @@ const KIND_TOOLTIP: Record<RequestKindTag, string> = {
   skill: 'Skill request',
   mcp: 'MCP connector request',
   mcpEdit: 'Connector edit request',
-  gateway: 'Gateway registration request',
   workflow: 'Workflow request',
 };
 
@@ -434,17 +401,7 @@ export function RequestsTab({
     enabled: Boolean(userId),
   });
   // Edit requests carry only the proposer's claw id; resolve names the same way the People tab does.
-  const gatewayRequests = useQuery({
-    queryKey: gatewayRequestsKey(),
-    queryFn: listPendingGatewayRequests,
-    enabled: Boolean(userId),
-  });
-  const proposerIds = [
-    ...new Set([
-      ...(mcpEdits.data ?? []).map(r => r.proposedByUserId),
-      ...(gatewayRequests.data ?? []).map(r => r.requestedByUserId),
-    ]),
-  ];
+  const proposerIds = [...new Set((mcpEdits.data ?? []).map(r => r.proposedByUserId))];
   const proposers = useQuery({
     queryKey: ['claw-users', proposerIds],
     queryFn: () => Promise.all(proposerIds.map(id => getClawUser(id, userId).catch(() => null))),
@@ -473,9 +430,6 @@ export function RequestsTab({
   }, [queryClient]);
   const refreshMcpEdits = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: mcpEditKey() });
-  }, [queryClient]);
-  const refreshGateway = useCallback((): void => {
-    void queryClient.invalidateQueries({ queryKey: gatewayRequestsKey() });
   }, [queryClient]);
   const refreshWorkflows = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: workflowRequestsKey(scope) });
@@ -580,43 +534,6 @@ export function RequestsTab({
     onSettled: refreshMcpEdits,
   });
 
-  const dropGateway = async (requestId: string): Promise<GatewayRequest[] | undefined> => {
-    await queryClient.cancelQueries({ queryKey: gatewayRequestsKey() });
-    const previous = queryClient.getQueryData<GatewayRequest[]>(gatewayRequestsKey());
-    queryClient.setQueryData<GatewayRequest[]>(gatewayRequestsKey(), old =>
-      old?.filter(r => r.id !== requestId),
-    );
-    return previous;
-  };
-
-  const approveGateway = useMutation({
-    mutationFn: approveGatewayRequest,
-    onMutate: dropGateway,
-    onSuccess: () => {
-      toast.success('Service approved and live');
-      void queryClient.invalidateQueries({ queryKey: ['claw-gateway-services'] });
-    },
-    onError: (error, _id, previous) => {
-      queryClient.setQueryData(gatewayRequestsKey(), previous);
-      toast.error(clawErrorText(error, 'Approve failed'));
-    },
-    onSettled: refreshGateway,
-  });
-
-  const rejectGateway = useMutation({
-    mutationFn: rejectGatewayRequest,
-    onMutate: requestId => {
-      closeReject();
-      return dropGateway(requestId);
-    },
-    onSuccess: () => toast.success('Registration rejected'),
-    onError: (error, _id, previous) => {
-      queryClient.setQueryData(gatewayRequestsKey(), previous);
-      toast.error(clawErrorText(error, 'Could not reject the registration'));
-    },
-    onSettled: refreshGateway,
-  });
-
   const approveWorkflow = useMutation({
     mutationFn: (requestId: string) => approveWorkflowGlobalRequest(userId, requestId),
     onSuccess: () => {
@@ -645,8 +562,6 @@ export function RequestsTab({
     rejectMcp.isPending ||
     approveMcpEditRequest.isPending ||
     rejectMcpEditRequest.isPending ||
-    approveGateway.isPending ||
-    rejectGateway.isPending ||
     approveWorkflow.isPending ||
     rejectWorkflow.isPending;
 
@@ -657,8 +572,6 @@ export function RequestsTab({
   const { mutate: runRejectMcp } = rejectMcp;
   const { mutate: runApproveMcpEdit } = approveMcpEditRequest;
   const { mutate: runRejectMcpEdit } = rejectMcpEditRequest;
-  const { mutate: runApproveGateway } = approveGateway;
-  const { mutate: runRejectGateway } = rejectGateway;
   const { mutate: runApproveWorkflow } = approveWorkflow;
   const { mutate: runRejectWorkflow } = rejectWorkflow;
 
@@ -752,26 +665,6 @@ export function RequestsTab({
       });
     }
 
-    for (const request of gatewayRequests.data ?? []) {
-      all.push({
-        key: `gateway-${request.id}`,
-        kind: 'gateway',
-        title: request.serviceName,
-        requesterId: request.requestedByUserId,
-        requesterName:
-          proposers.data?.find(u => u?.id === request.requestedByUserId)?.name ??
-          'Unknown requester',
-        occurredAt: request.createdAt,
-        extra: `${request.toolCount} ${request.toolCount === 1 ? 'tool' : 'tools'} · ${request.backendUrl}`,
-        detail: <GatewayDetail request={request} />,
-        approveLabel: 'Approve',
-        onApprove: () => runApproveGateway(request.id),
-        onReject: () => runRejectGateway(request.id),
-        rejectPlaceholder: 'Reason (the requester is not shown it yet)',
-        sortAt: timestamp(request.createdAt),
-      });
-    }
-
     for (const request of workflowRequests.data ?? []) {
       if (orgId && request.orgId !== orgId) continue;
       const who =
@@ -800,7 +693,6 @@ export function RequestsTab({
     agentRequests.data,
     mcpRequests.data,
     mcpEdits.data,
-    gatewayRequests.data,
     proposers.data,
     catalog.data,
     workflowRequests.data,
@@ -818,8 +710,6 @@ export function RequestsTab({
     runRejectMcp,
     runApproveMcpEdit,
     runRejectMcpEdit,
-    runApproveGateway,
-    runRejectGateway,
     runApproveWorkflow,
     runRejectWorkflow,
   ]);
@@ -834,13 +724,12 @@ export function RequestsTab({
     agentRequests.isPending ||
     mcpRequests.isPending ||
     mcpEdits.isPending ||
-    gatewayRequests.isPending ||
     workflowRequests.isPending;
   const isError =
-    agentRequests.isError && mcpRequests.isError && mcpEdits.isError && gatewayRequests.isError && workflowRequests.isError;
+    agentRequests.isError && mcpRequests.isError && mcpEdits.isError && workflowRequests.isError;
   const partialError =
     !isError &&
-    (agentRequests.isError || mcpRequests.isError || mcpEdits.isError || gatewayRequests.isError || workflowRequests.isError);
+    (agentRequests.isError || mcpRequests.isError || mcpEdits.isError || workflowRequests.isError);
 
   const filterBar = (
     <AdminToolbarPortal>

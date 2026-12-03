@@ -2,6 +2,7 @@ export type AgentDetailTabId =
   | 'persona'
   | 'behaviour'
   | 'tools'
+  | 'connections'
   | 'knowledge'
   | 'people'
   | 'call-graph'
@@ -12,12 +13,15 @@ export interface AgentDetailTab {
   label: string;
   /** Delegation is the owner's call — contributors don't see the inbox. */
   ownerOnly?: boolean;
+  /** Every route behind it needs owner, contributor or admin. */
+  editorOnly?: boolean;
 }
 
 export const AGENT_DETAIL_TABS: readonly AgentDetailTab[] = [
   { id: 'persona', label: 'Persona' },
   { id: 'behaviour', label: 'Behaviour' },
   { id: 'tools', label: 'Tools' },
+  { id: 'connections', label: 'Connections', editorOnly: true },
   { id: 'knowledge', label: 'Knowledge' },
   { id: 'people', label: 'People' },
   { id: 'call-graph', label: 'Call graph', ownerOnly: true },

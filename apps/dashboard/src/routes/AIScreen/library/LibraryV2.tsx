@@ -76,7 +76,7 @@ const LIBRARY_TABS = [
 ] as const satisfies readonly LibraryTab[];
 
 /** Params owned by a tab — cleared on switch so filters never leak across tabs. */
-const TAB_SCOPED_PARAMS = ['q', 'category', 'source', 'hub', 'view'];
+const TAB_SCOPED_PARAMS = ['q', 'category', 'source', 'hub'];
 
 /** `channelId` scopes the hub to one SDLC hub's agents: its members plus agents pending approval. */
 const LibraryV2 = ({
@@ -195,7 +195,7 @@ const LibraryV2 = ({
                 Add agent
               </Button>
             ))}
-          {activeTab.create && !(activeTab.id === 'mcp' && searchParams.get('view') === 'gateway') && (
+          {activeTab.create && (
             <Button
               type='button'
               className='shrink-0'

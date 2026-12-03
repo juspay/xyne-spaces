@@ -1,5 +1,3 @@
-import { isGatewayUnconfigured } from './clawMcpService';
-import type { GatewayRequest } from './clawMcpTypes';
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
 import type {
   AdminAccessFlags,
@@ -197,30 +195,6 @@ export async function rejectMcpEdit(
     method: 'POST',
     body: JSON.stringify(note ? { note } : {}),
   });
-}
-
-/** Empty, not an error, while the gateway is unconfigured: there is simply nothing to review. */
-export async function listPendingGatewayRequests(): Promise<GatewayRequest[]> {
-  try {
-    return await clawApiRequest<GatewayRequest[]>('/gateway-registry/requests');
-  } catch (error) {
-    if (isGatewayUnconfigured(error)) return [];
-    throw error;
-  }
-}
-
-export async function approveGatewayRequest(requestId: string): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/gateway-registry/requests/${encodeURIComponent(requestId)}/approve`,
-    { method: 'POST', body: '{}' },
-  );
-}
-
-export async function rejectGatewayRequest(requestId: string): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/gateway-registry/requests/${encodeURIComponent(requestId)}/reject`,
-    { method: 'POST', body: '{}' },
-  );
 }
 
 export async function listWorkflowGlobalRequests(

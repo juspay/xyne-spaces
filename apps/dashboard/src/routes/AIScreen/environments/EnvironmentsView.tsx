@@ -29,6 +29,13 @@ import {
   type SdlcSandboxProfile,
 } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import Input from '@/components/ui/Input';
 import { Panel, ResizableGroup, Separator } from '@/components/ui/Resizable/Resizable';
 import { Tabs } from '@/components/ui/Tabs';
@@ -718,6 +725,19 @@ export function EnvironmentsView({
     [visibleChannels],
   );
   const hubLabel = hubOptions.find(option => option.id === hubFilter)?.name ?? 'All hubs';
+  // Repositories belong to a hub, so off a hub this opens the hub's Add repository dialog.
+  const addToHub = (hubId: string): void =>
+    void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc/${hubId}/environments`, {
+      state: { addRepository: true },
+    });
+  const pickedHub = hubFilter ?? (hubOptions.length === 1 ? hubOptions[0]?.id : undefined);
+  const addRepository =
+    onAddRepository ??
+    (pickedHub
+      ? (): void => addToHub(pickedHub)
+      : hubOptions.length === 0
+        ? (): void => void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)
+        : null);
 
   const q = query.trim().toLowerCase();
   const visible = (rows ?? []).filter(
@@ -751,7 +771,7 @@ export function EnvironmentsView({
             <h1 className='text-2xl font-semibold tracking-tight'>Environments</h1>
             <p className='mt-1.5 text-sm leading-6 text-muted-foreground'>
               The sandboxes each repository&apos;s agents can boot into: source, boot steps and
-              timeouts.
+              timeouts. Add a repository to a hub, then give it a sandbox profile.
               {isClawAdmin && (
                 <>
                   {' '}
@@ -794,18 +814,47 @@ export function EnvironmentsView({
                 trackName='Filter environments by hub'
                 searchable
               />
-              {onAddRepository && hubFilter === channelId && (
+              {(channelId ? onAddRepository && hubFilter === channelId : true) && (
                 <>
                   <span className='h-6 w-px bg-border' aria-hidden />
-                  <Button
-                    onClick={onAddRepository}
-                    className='h-10'
-                    data-track-category='Environments'
-                    data-track-name='Add repository'
-                  >
-                    <Plus className='size-4' />
-                    Add repository
-                  </Button>
+                  {addRepository ? (
+                    <Button
+                      onClick={addRepository}
+                      className='h-10'
+                      data-track-category='Environments'
+                      data-track-name='Add repository'
+                    >
+                      <Plus className='size-4' />
+                      Add repository
+                    </Button>
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          className='h-10'
+                          data-track-category='Environments'
+                          data-track-name='Add repository: pick hub'
+                        >
+                          <Plus className='size-4' />
+                          Add repository
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end' className='max-h-80 overflow-y-auto'>
+                        <DropdownMenuLabel>Add to which hub?</DropdownMenuLabel>
+                        {hubOptions.map(hub => (
+                          <DropdownMenuItem
+                            key={hub.id}
+                            onSelect={() => addToHub(hub.id)}
+                            data-track-category='Environments'
+                            data-track-name='Add repository: hub chosen'
+                          >
+                            {channelIcon(hub.visibility)}
+                            {hub.name}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </>
               )}
             </div>
@@ -826,7 +875,7 @@ export function EnvironmentsView({
                         boot into.
                       </p>
                       <p className='mt-1'>
-                        Open a hub and choose Add repository to bring the first one in.
+                        Choose Add repository to bring the first one in from a hub.
                       </p>
                       <Button
                         variant='outline'

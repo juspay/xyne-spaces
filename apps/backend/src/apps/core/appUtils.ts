@@ -159,13 +159,13 @@ export async function configureWebhook(appId: string, webhookUrl: string, worksp
     }
     if (!(await isInstallWebhookHostAllowed(webhookUrl, installedApp.appId))) {
       // The creator may set the app's own webhook (apps.update), so a creator whose app has
-      // none yet (e.g. a claw agent app) sets it here instead of failing the install.
+      // none yet (e.g. a claw agent app) sets it here instead of failing the install. No
+      // version bump: this install already gets the same URL, so it has nothing to update.
       const app = await repositories.apps.findById(appId);
       if (!userId || app?.createdBy !== userId || app.webhookUrl) {
         throw new Error('[CONFIGURE-WEBHOOK] This webhook host is reserved for the app it belongs to');
       }
       await repositories.apps.update(appId, { webhookUrl });
-      await repositories.apps.bumpVersion(appId);
     }
 
     const updatedInstalledApp = await repositories.installedApps.update(
