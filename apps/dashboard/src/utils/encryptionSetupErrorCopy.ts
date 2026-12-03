@@ -19,11 +19,11 @@ export function encryptionSetupErrorCopy(error: Error): { title: string; body: s
       body: 'Something between this device and Xyne, often a VPN, proxy or firewall, refused the connection. Turn it off or try another network, then try again. If it keeps happening, contact your IT admin or support.',
     };
   }
-  // A code went out for this sign-in less than a minute ago.
+  // A code went out for this sign-in a few seconds ago.
   if (error instanceof TransitKeyVerificationError && error.code === 'TRANSIT_KEY_CODE_COOLDOWN') {
     return {
       title: 'A verification code was just sent',
-      body: 'Wait a minute, then try again.',
+      body: 'Wait a few seconds, then try again.',
     };
   }
   // This device needs an emailed code and none could be sent (today's limit, or the email failed).

@@ -71,9 +71,9 @@ const optionalString = (value: unknown, max: number): string | undefined | null 
   value === undefined || value === null ? undefined : typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
 
 const challengeExpired = { error: 'Verification code expired', code: 'TRANSIT_KEY_CHALLENGE_EXPIRED' };
-const dailyLimit = { error: 'Too many verification codes today', code: 'TRANSIT_KEY_VERIFICATION_LIMIT' };
+const dailyLimit = { error: 'Too many verification codes, try again later', code: 'TRANSIT_KEY_VERIFICATION_LIMIT' };
 const emailFailed = { error: 'Could not send the verification code', code: 'TRANSIT_KEY_CODE_EMAIL_FAILED' };
-const codeCooldown = { error: 'Wait a minute before requesting another code', code: 'TRANSIT_KEY_CODE_COOLDOWN' };
+const codeCooldown = { error: 'Wait a few seconds before requesting another code', code: 'TRANSIT_KEY_CODE_COOLDOWN' };
 
 /**
  * Sends the sealed code email; on failure the challenge is dropped so the next attempt issues a
