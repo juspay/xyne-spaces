@@ -17,9 +17,6 @@ export const MENU_ITEM_ICON_GAP = 19;
 export const MENU_ITEM_TEXT_SIZE = 16;
 export const MENU_SEPARATOR_HEIGHT = 8;
 
-/** How much of the menu's colour lies over the frost behind it. */
-export const MENU_TINT_ALPHA = 0.82;
-
 /** The dim over the screen behind an open menu, at its strongest. */
 export const MENU_DIM_OPACITY = 0x1a / 255;
 

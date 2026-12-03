@@ -40,7 +40,7 @@ export default function PowerSavingScreen(): ReactElement {
         <SettingsRow
           leading={<SettingsIconTile icon={Droplet} color='cyan' />}
           title='Liquid glass'
-          subtitle={CAN_DRAW_GLASS ? 'Glass bottom bar and buttons' : GLASS_REQUIREMENT}
+          subtitle={CAN_DRAW_GLASS ? 'Glass bottom bar, buttons and menus' : GLASS_REQUIREMENT}
           {...(CAN_DRAW_GLASS ? { onPress: () => setLiquidGlass(!liquidGlass) } : null)}
           trailing={
             <Switch

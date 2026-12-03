@@ -19,20 +19,23 @@ import { useVisualEffects } from './visual-effects';
  *   a dark tint.
  * - Bar: the bar colour at 76% over the frost, 85% over glass — glass shows
  *   the content far sharper, so it takes more tint to keep icons readable.
+ * - Menu: the menu colour at 82% over the frost, enough for its rows to read
+ *   over whatever list is behind it; 85% over glass, as for the bar.
  */
 const TINT_ALPHA = {
   header: { light: 216 / 255, dark: 178 / 255 },
   bar: { light: 0.76, dark: 0.76 },
+  menu: { light: 0.82, dark: 0.82 },
 } as const;
 
 const GLASS_TINT_ALPHA = 0.85;
 
 /**
- * Which surfaces are glass. The bar's floating pieces are; the header, which
- * spans the screen edge to edge, stays frosted — glass reads as a pane only
- * when its rounded rim is on show.
+ * Which surfaces are glass. The bar's floating pieces and menus are; the
+ * header, which spans the screen edge to edge, stays frosted — glass reads as
+ * a pane only when its rounded rim is on show.
  */
-const USES_GLASS = { header: false, bar: true } as const;
+const USES_GLASS = { header: false, bar: true, menu: true } as const;
 
 export type ChromeBlurVariant = keyof typeof TINT_ALPHA;
 

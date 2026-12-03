@@ -7,13 +7,13 @@ import {
   type LayoutChangeEvent,
   type ViewStyle,
 } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useDerivedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 
 import { Portal } from '@/src/components/primitives/portal';
 import { cssVar } from '@/src/design-system';
-import { ChromeBlur, EffectSurface } from '@/src/ui/chrome-blur';
+import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { useGlassColors } from '@/src/ui/glass-button';
 
 import {
@@ -28,7 +28,6 @@ import {
   MENU_PADDING_Y,
   MENU_RADIUS,
   MENU_SCREEN_MARGIN,
-  MENU_TINT_ALPHA,
 } from './constants';
 import { DropdownMenuProvider, useDropdownMenu, type MenuSession } from './context';
 import { smoothstep } from './motion';
@@ -97,8 +96,6 @@ function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactEleme
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const colors = useGlassColors();
-  const { theme } = useUniwind();
-  const background = useCSSVariable(cssVar('background')) as string;
   const scrim = useCSSVariable(cssVar('scrim')) as string;
 
   const { trigger } = session;
@@ -134,21 +131,31 @@ function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactEleme
     opacity: MENU_DIM_OPACITY * progressOf(width.get(), height.get()),
   }));
 
-  const shapeAnimatedStyle = useAnimatedStyle(() => {
+  /**
+   * The shape's corner: the trigger's round end, easing to the menu's corner
+   * as it settles. Shared by the clip and the surface, so glass bends light
+   * along the same rim the clip cuts.
+   */
+  const shapeRadius = useDerivedValue(() => {
     const start = startRect.get();
     const shape = shapeAt(start, endRect.get(), width.get(), height.get());
     const settled = Math.min(Math.max(height.get(), 0), 1);
     const startRadius = start.height / 2;
+    return Math.min(
+      Math.min(shape.width, shape.height) / 2,
+      startRadius + (MENU_RADIUS - startRadius) * settled,
+    );
+  });
+
+  const shapeAnimatedStyle = useAnimatedStyle(() => {
+    const shape = shapeAt(startRect.get(), endRect.get(), width.get(), height.get());
     const squash = wobble.get();
     return {
       left: shape.x,
       top: shape.y,
       width: shape.width,
       height: shape.height,
-      borderRadius: Math.min(
-        Math.min(shape.width, shape.height) / 2,
-        startRadius + (MENU_RADIUS - startRadius) * settled,
-      ),
+      borderRadius: shapeRadius.get(),
       opacity: active.get(),
       transform: [{ scaleX: 1 + squash }, { scaleY: 1 - squash }],
     };
@@ -197,14 +204,7 @@ function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactEleme
         pointerEvents={phase === 'open' ? 'box-none' : 'none'}
         style={[styles.shape, { boxShadow: colors.shadow }, shapeAnimatedStyle]}
       >
-        <EffectSurface
-          style={StyleSheet.absoluteFill}
-          baseColor={background}
-          tintColor={colors.surface}
-          tintAlpha={MENU_TINT_ALPHA}
-          colorScheme={theme === 'dark' ? 'dark' : 'light'}
-          material='frost'
-        />
+        <ChromeBlur variant='menu' color={colors.surface} cornerRadius={shapeRadius} />
         <Animated.View
           pointerEvents='none'
           style={[
