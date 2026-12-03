@@ -5,7 +5,8 @@ import { config } from '@/config/env';
  * The token a Claw agent run acts as its user with (/internal/claw/user/...): minted when a user
  * runs an agent (the Xyne AI page, the dashboard AI, the daily brief) or mentions one in a channel,
  * and sent back by Claw inside each call's encrypted envelope. Its own secret and audience keep it
- * off every other route; the user is re-checked against the DB on each call.
+ * off every other route. The encryption service verifies it with the same secret when it opens the
+ * envelope (claw-user/open); the user is re-checked against the DB on each call.
  */
 const AUDIENCE = 'claw-user';
 const ISSUER = 'xyne';
@@ -35,16 +36,16 @@ export function mintClawUserToken(claims: ClawUserClaims): string | undefined {
   });
 }
 
-/** The claims of a valid token, else undefined. */
-export function verifyClawUserToken(token: string): ClawUserClaims | undefined {
-  if (!clawUserTokensEnabled()) return undefined;
-  try {
-    const claims = jwt.verify(token, config.clawUser.jwtSecret, { algorithms: ['HS256'], audience: AUDIENCE, issuer: ISSUER }) as Partial<ClawUserClaims>;
-    if (typeof claims.sub !== 'string' || typeof claims.workspaceId !== 'string' || typeof claims.memberId !== 'string') return undefined;
-    return { sub: claims.sub, workspaceId: claims.workspaceId, memberId: claims.memberId, ...(typeof claims.appId === 'string' ? { appId: claims.appId } : {}) };
-  } catch {
-    return undefined;
-  }
+/**
+ * The claims of a token the encryption service verified as it opened the envelope (signature,
+ * audience, issuer, expiry), or undefined when they are not the claims this file mints.
+ */
+export function clawUserTokenClaims(token: string): ClawUserClaims | undefined {
+  const claims = jwt.decode(token, { json: true });
+  if (!claims) return undefined;
+  const { sub, workspaceId, memberId, appId } = claims;
+  if (typeof sub !== 'string' || typeof workspaceId !== 'string' || typeof memberId !== 'string') return undefined;
+  return { sub, workspaceId, memberId, ...(typeof appId === 'string' ? { appId } : {}) };
 }
 
 /** The header that carries a run's token to claw-auth. */

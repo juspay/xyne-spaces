@@ -642,7 +642,8 @@ const envSchema = Joi.object({
   // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
   DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
-  // mints for an agent run (empty: those routes refuse every call); it is valid for
+  // mints for an agent run (empty: none is minted); the encryption service verifies it with the same
+  // secret when it opens a call's envelope. It is valid for
   // CLAW_USER_JWT_TTL_SECONDS, without refresh. Each call's envelope (encrypted to the pinned Claw
   // key, version CLAW_USER_KEY_VERSION) carries when it was made, and is refused once older than
   // CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.

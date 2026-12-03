@@ -3,7 +3,7 @@ import { UserStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { getEncryptionProvider } from '@/services/encryption';
-import { verifyClawUserToken } from '@/services/clawUserToken';
+import { clawUserTokenClaims } from '@/services/clawUserToken';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { logger } from '@/utils/logger';
 
@@ -16,9 +16,10 @@ import { logger } from '@/utils/logger';
  * - a call without one (GET, multipart uploads) sends `{ jwt, iat }` in the CLAW_USER_ENVELOPE_HEADER
  *   header; its query and file parts are sent as they are (no contract encrypts them).
  * `jwt` is the token the backend minted for the run (services/clawUserToken.ts), `iat` when Claw
- * made the call (ms since the epoch). The encryption service opens the envelope; the contract's
- * encrypted fields come back sealed for the Claw lane, so the backend never holds them as
- * plaintext, and the route's encryption steps turn them into workspace-DEK ciphertext.
+ * made the call (ms since the epoch). The encryption service opens the envelope and verifies the
+ * token (CLAW_USER_JWT_SECRET: signature, audience, issuer, expiry) before it answers; the
+ * contract's encrypted fields come back sealed for the Claw lane, so the backend never holds them
+ * as plaintext, and the route's encryption steps turn them into workspace-DEK ciphertext.
  */
 
 /** Where a call without a body sends its envelope. */
@@ -52,9 +53,9 @@ function refuse(res: Response, reason: string, req: Request): void {
 }
 
 /**
- * The login of a Claw user route: opens the envelope, refuses one older than
- * CLAW_USER_REQUEST_MAX_AGE_SECONDS, verifies the token and that the encryption service read the
- * same workspace from it, and loads the user with the session login's checks. The answer is
+ * The login of a Claw user route: has the encryption service open the envelope and verify its
+ * token, refuses one older than CLAW_USER_REQUEST_MAX_AGE_SECONDS, and loads the token's user with
+ * the session login's checks. The answer is
  * encrypted for the Claw lane (`req.proxyClient`), as the route's encryption steps do for the proxy.
  */
 export function clawUserLogin(encryptFields: readonly string[]): RequestHandler {
@@ -65,7 +66,6 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
       const sent = req.body as { envelope?: unknown } | undefined;
       const envelope = fromHeader ?? (typeof sent?.envelope === 'string' && sent.envelope ? sent.envelope : undefined);
       if (!envelope) return refuse(res, 'no envelope', req);
-      if (!config.clawUser.jwtSecret) return refuse(res, 'CLAW_USER_JWT_SECRET not set', req);
 
       const version = config.clawUser.keyVersion;
       let opened: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['openClawUserEnvelope']>>;
@@ -80,9 +80,9 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
       if (!Number.isFinite(opened.iat) || opened.iat > now + FUTURE_SKEW_MS || now - opened.iat > config.clawUser.requestMaxAgeSeconds * 1000) {
         return refuse(res, 'envelope expired', req);
       }
-      const claims = verifyClawUserToken(opened.jwt);
-      if (!claims) return refuse(res, 'token invalid', req);
-      if (claims.workspaceId !== opened.workspaceId) return refuse(res, 'workspace mismatch', req);
+      // Verified by the encryption service as it opened the envelope.
+      const claims = clawUserTokenClaims(opened.jwt);
+      if (!claims) return refuse(res, 'token claims invalid', req);
 
       // The session login's checks (middleware/auth.ts).
       const [user, orgMember] = await Promise.all([
