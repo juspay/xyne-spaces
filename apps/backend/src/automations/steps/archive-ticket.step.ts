@@ -4,6 +4,8 @@ import { StepCategory } from '../types/categories';
 import type { AutomationContext } from '../types/context';
 import { variableRef } from '../engine/variable-ref';
 import { repositories } from '@/database/repositories';
+import { syncUserWorkload } from '@/utils/workloadUtils';
+import { logger } from '@/utils/logger';
 
 const ArchiveTicketConfigSchema = z.object({
   ticketId: variableRef(z.string().min(1)),
@@ -36,11 +38,22 @@ export class ArchiveTicketStep extends BaseActionStep<typeof ArchiveTicketConfig
   ): Promise<ArchiveTicketOutput> {
     const ticketId = config.ticketId as string;
     const archived = config.archived;
-    await repositories.tickets.updateTicketFields(
+    const ticket = await repositories.tickets.updateTicketFields(
       ticketId,
       { isArchived: archived },
       context.automation.createdById,
     );
+
+    // Archived tickets do not count toward workload, so refresh the assignee's count now.
+    // Best-effort: a failed refresh must not fail the step.
+    if (ticket?.assignedTo && ticket.userGroupId) {
+      try {
+        await syncUserWorkload(ticket.assignedTo, ticket.userGroupId, ticket.boardId, context.automation.createdById);
+      } catch (error) {
+        logger.error(`[Workload Sync] Failed after archive change on ticket ${ticketId}:`, error);
+      }
+    }
+
     return { ticketId, archived };
   }
 }

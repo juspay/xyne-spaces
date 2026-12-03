@@ -5,6 +5,7 @@ import { logger } from '@/utils/logger';
 import { createTicketWithConversation } from '../core/ticketutils';
 import { Prisma } from '@prisma/client';
 import { repositories } from '@/database/repositories';
+import { syncUserWorkload } from '@/utils/workloadUtils';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { ticketService } from '@/services/ticketService';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
@@ -981,8 +982,18 @@ export class TicketController {
       if (isArchived !== undefined) directUpdates.isArchived = isArchived;
 
       if (Object.keys(directUpdates).length > 0) {
-        await repositories.tickets.updateTicketFields(ticketId, directUpdates, userId);
+        const updatedTicket = await repositories.tickets.updateTicketFields(ticketId, directUpdates, userId);
         logger.info(`[TicketController] Ticket direct fields updated: ${ticketId}`, { fields: Object.keys(directUpdates) });
+
+        // Archived tickets do not count toward workload, so refresh the assignee's count now.
+        // Best-effort: a failed refresh must not fail the update.
+        if (directUpdates.isArchived !== undefined && updatedTicket?.assignedTo && updatedTicket.userGroupId) {
+          try {
+            await syncUserWorkload(updatedTicket.assignedTo, updatedTicket.userGroupId, updatedTicket.boardId, userId);
+          } catch (error) {
+            logger.error(`[Workload Sync] Failed after archive change on ticket ${ticketId}:`, error);
+          }
+        }
       }
 
       if (tags !== undefined) {
