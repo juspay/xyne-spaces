@@ -29,94 +29,38 @@ async function getProjectAssignmentRoleIds(projectId: string): Promise<string[]>
 }
 
 /**
- * All roleIds the user currently holds, unioned across both binding tables:
- *   - user_role_mappings (direct)
- *   - user_group_mappings.roleId (via group)
- *
- * Single-user form of {@link resolveUserRoleIds}, which owns the rule — keeping
- * a second copy here is how the two would drift apart.
- */
-async function getUserRoleIds(userId: string): Promise<string[]> {
-  return (await resolveUserRoleIds([userId])).get(userId) ?? [];
-}
-
-/**
  * Sync UserWorkloadMapping for a specific user on a specific board.
  *
  * A ticket counts toward the user's workload on this board if:
  *   - it is directly assigned to the user (ticket.assignedTo === userId), OR
- *   - the user holds a role (via user_role_mappings or user_group_mappings.roleId)
- *     that matches any roleId in `metadata.assignmentRoles` of any board in the
- *     same project as this board.
+ *   - the user is the person in one of its role slots (TicketAssignment.userId)
+ *     for a roleId in `metadata.assignmentRoles` of any board in the same
+ *     project as this board.
  * activeTasks further restricts to statusV2 IN (TODO, STARTED).
- *
- * Callers that sync multiple boards for the same user (e.g.
- * `syncUserWorkloadAllBoards`) should pass pre-fetched `userRoleIds` to avoid
- * re-querying the user's roles on every iteration.
  */
 export async function syncUserWorkload(
   userId: string,
   userGroupId: string,
   boardId: string,
   createdBy: string,
-  userRoleIds?: string[],
 ): Promise<void> {
-  await syncWorkloadForUsers(
-    [userId],
-    userGroupId,
-    boardId,
-    createdBy,
-    userRoleIds !== undefined ? new Map([[userId, userRoleIds]]) : undefined,
-  );
-}
-
-/**
- * All roleIds held by each of the given users, in one pair of queries.
- * Pre-resolved entries in `provided` are used as-is (callers that already know a
- * user's roles should pass them, exactly as the single-user path allowed).
- */
-async function resolveUserRoleIds(
-  userIds: string[],
-  provided?: Map<string, string[]>,
-): Promise<Map<string, string[]>> {
-  const resolved = new Map<string, string[]>();
-  const missing: string[] = [];
-  for (const userId of userIds) {
-    const preResolved = provided?.get(userId);
-    if (preResolved !== undefined) resolved.set(userId, preResolved);
-    else missing.push(userId);
-  }
-  if (missing.length === 0) return resolved;
-
-  const [directMappings, groupMappings] = await Promise.all([
-    db.userRoleMapping.findMany({
-      where: { userId: { in: missing }, role: { isActive: true } },
-      select: { userId: true, roleId: true },
-    }),
-    db.userGroupMapping.findMany({
-      where: { userId: { in: missing }, roleId: { not: null }, role: { isActive: true } },
-      select: { userId: true, roleId: true },
-    }),
-  ]);
-
-  const roleIdsByUserId = new Map<string, Set<string>>(missing.map(id => [id, new Set<string>()]));
-  for (const mapping of directMappings) roleIdsByUserId.get(mapping.userId)?.add(mapping.roleId);
-  for (const mapping of groupMappings) {
-    if (mapping.roleId) roleIdsByUserId.get(mapping.userId)?.add(mapping.roleId);
-  }
-  for (const [userId, roleIds] of roleIdsByUserId) resolved.set(userId, Array.from(roleIds));
-  return resolved;
+  await syncWorkloadForUsers([userId], userGroupId, boardId, createdBy);
 }
 
 /**
  * Bulk form of {@link syncUserWorkload} and the single implementation of the
  * workload counting rules — the single-user function delegates here.
  *
- * Counting semantics are unchanged: a ticket counts toward a user's workload on
- * this board when it is directly assigned to them, or when it carries a role
- * assignment for a role they hold that is configured in `metadata.assignmentRoles`
+ * A ticket counts toward a user's workload on this board when it is directly
+ * assigned to them, or when they are the person in one of its role slots
+ * (TicketAssignment.userId) for a role configured in `metadata.assignmentRoles`
  * of any board in the project. `activeTasks` further restricts to
  * statusV2 IN (TODO, STARTED).
+ *
+ * A role slot counts only for the person in it, not for everyone who holds the
+ * role. Counted for every holder, each QA member would carry every QA ticket on
+ * the board, so the scorer could not tell who actually holds the QA work and
+ * picking the least-loaded QA member for a slot would balance nothing.
  *
  * Archived tickets never count. Archiving hides a ticket from the desk without closing
  * it, after which nobody can work it, close it, or hand it off (the reassignment queue
@@ -134,7 +78,6 @@ export async function syncWorkloadForUsers(
   userGroupId: string,
   boardId: string,
   createdBy: string,
-  userRoleIdsByUserId?: Map<string, string[]>,
 ): Promise<void> {
   const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
   if (uniqueUserIds.length === 0) return;
@@ -155,9 +98,8 @@ export async function syncWorkloadForUsers(
   // the assignment hot path (every evaluate* call refreshes its candidate pool), so
   // materialising a board's whole ticket set here would put an unbounded transfer in
   // front of every ticket creation.
-  const [projectAssignmentRoleIds, roleIdsByUserId, directCounts, existingRows] = await Promise.all([
+  const [projectAssignmentRoleIds, directCounts, existingRows] = await Promise.all([
     getProjectAssignmentRoleIds(board.projectId),
-    resolveUserRoleIds(uniqueUserIds, userRoleIdsByUserId),
     db.ticket.groupBy({
       by: ['assignedTo', 'statusV2'],
       where: { boardId, userGroupId, isArchived: false, assignedTo: { in: uniqueUserIds } },
@@ -186,50 +128,41 @@ export async function syncWorkloadForUsers(
     if (isActiveStatus(row.statusV2)) counts.activeTasks += n;
   }
 
-  // Role-matched tickets are added on top. Scoped to this board through the relation
-  // filter — the old per-user COUNT reached the same set because its ticket predicate
-  // carried boardId/userGroupId, so narrowing here preserves the semantics while
-  // keeping the scan proportional to role-assigned tickets rather than all of them.
+  // Role-slot tickets are added on top, each for the person named in the slot. Scoped
+  // to this board through the relation filter and to these users through the slot's
+  // userId, so the scan stays proportional to their slots rather than to every
+  // role-assigned ticket on the board.
   if (projectAssignmentRoleIds.length > 0) {
-    const roleAssignments = await db.ticketAssignment.findMany({
+    const slotAssignments = await db.ticketAssignment.findMany({
       where: {
+        userId: { in: uniqueUserIds },
         roleId: { in: projectAssignmentRoleIds },
         ticket: { boardId, userGroupId, isArchived: false },
       },
-      select: { ticketId: true, roleId: true },
+      select: { ticketId: true, userId: true },
     });
 
-    if (roleAssignments.length > 0) {
-      const roleTickets = await db.ticket.findMany({
-        where: { id: { in: Array.from(new Set(roleAssignments.map(a => a.ticketId))) } },
+    if (slotAssignments.length > 0) {
+      const slotTickets = await db.ticket.findMany({
+        where: { id: { in: Array.from(new Set(slotAssignments.map(a => a.ticketId))) } },
         select: { id: true, assignedTo: true, statusV2: true },
       });
-      const roleTicketById = new Map(roleTickets.map(t => [t.id, t]));
+      const slotTicketById = new Map(slotTickets.map(t => [t.id, t]));
 
-      const ticketIdsByRoleId = new Map<string, Set<string>>();
-      for (const assignment of roleAssignments) {
-        if (!assignment.roleId) continue;
-        if (!ticketIdsByRoleId.has(assignment.roleId)) ticketIdsByRoleId.set(assignment.roleId, new Set());
-        ticketIdsByRoleId.get(assignment.roleId)!.add(assignment.ticketId);
-      }
-
-      for (const userId of uniqueUserIds) {
-        const userRoleIds = roleIdsByUserId.get(userId) ?? [];
-        const counts = countsByUserId.get(userId)!;
-        const seen = new Set<string>();
-        for (const roleId of projectAssignmentRoleIds) {
-          if (!userRoleIds.includes(roleId)) continue;
-          for (const ticketId of ticketIdsByRoleId.get(roleId) ?? []) {
-            if (seen.has(ticketId)) continue;
-            seen.add(ticketId);
-            const ticket = roleTicketById.get(ticketId);
-            // Already counted on the directly-assigned side; the original OR
-            // counted such a ticket once, so it must not be added twice.
-            if (!ticket || ticket.assignedTo === userId) continue;
-            counts.totalTasks += 1;
-            if (isActiveStatus(ticket.statusV2)) counts.activeTasks += 1;
-          }
-        }
+      // One person can fill more than one slot on the same ticket; it still counts once.
+      const counted = new Set<string>();
+      for (const { ticketId, userId } of slotAssignments) {
+        if (!userId) continue;
+        const ticket = slotTicketById.get(ticketId);
+        // Already counted on the directly-assigned side, so it must not be added twice.
+        if (!ticket || ticket.assignedTo === userId) continue;
+        const key = `${userId}#${ticketId}`;
+        if (counted.has(key)) continue;
+        counted.add(key);
+        const counts = countsByUserId.get(userId);
+        if (!counts) continue;
+        counts.totalTasks += 1;
+        if (isActiveStatus(ticket.statusV2)) counts.activeTasks += 1;
       }
     }
   }
@@ -291,6 +224,32 @@ export async function syncWorkloadForUsers(
 }
 
 /**
+ * Refresh everyone a ticket counts toward on its board: the direct assignee and the
+ * people in its role slots. Use it when a change moves all of their counts at once
+ * (archiving or restoring the ticket, or a status change into or out of
+ * TODO/STARTED); refreshing the assignee alone leaves the slot holders stale.
+ */
+export async function syncWorkloadForTicket(
+  ticket: {
+    id: string;
+    assignedTo?: string | null;
+    userGroupId?: string | null;
+    boardId?: string | null;
+  },
+  updatedBy: string,
+): Promise<void> {
+  if (!ticket.userGroupId || !ticket.boardId) return;
+  const slots = await db.ticketAssignment.findMany({
+    where: { ticketId: ticket.id, userId: { not: null } },
+    select: { userId: true },
+  });
+  const userIds = [ticket.assignedTo, ...slots.map(slot => slot.userId)].filter(
+    (id): id is string => Boolean(id),
+  );
+  await syncWorkloadForUsers(userIds, ticket.userGroupId, ticket.boardId, updatedBy);
+}
+
+/**
  * Sync workload for a user across all boards in a user group
  * Useful when reassigning tickets or bulk updates
  */
@@ -313,11 +272,10 @@ export async function syncUserWorkloadAllBoards(
 
   const boardIds = tickets.map((t: any) => t.boardId);
   if (boardIds.length === 0) return;
-  const userRoleIds = await getUserRoleIds(userId);
 
   // Sync workload for each board
   for (const boardId of boardIds) {
-    await syncUserWorkload(userId, userGroupId, boardId, createdBy, userRoleIds);
+    await syncUserWorkload(userId, userGroupId, boardId, createdBy);
   }
 }
 

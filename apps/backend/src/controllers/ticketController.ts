@@ -29,7 +29,7 @@ import {
   TicketBoardSuggestionResponse,
 } from '../types/ticket';
 import { evaluateAssignmentRule } from '../utils/assignmentEngine';
-import { syncUserWorkload } from '../utils/workloadUtils';
+import { syncUserWorkload, syncWorkloadForTicket } from '../utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf, secondaryAssignmentsOf } from '../services/ticketAssignmentService';
 import {
   buildPartialCustomFieldWritePayload,
@@ -2022,15 +2022,15 @@ export class TicketController {
   };
 
   /**
-   * Refresh the assignee's workload after a ticket's archived flag changed (archived tickets
-   * do not count toward it). Fire-and-forget: a failed refresh must not fail the request.
+   * Refresh workload after a ticket's archived flag changed (archived tickets do not count
+   * toward it), for its assignee and the people in its role slots. Fire-and-forget: a failed
+   * refresh must not fail the request.
    */
   private refreshWorkloadAfterArchiveChange(
     ticket: { id: string; assignedTo: string | null; userGroupId: string | null; boardId: string },
     actorId: string,
   ): void {
-    if (!ticket.assignedTo || !ticket.userGroupId) return;
-    syncUserWorkload(ticket.assignedTo, ticket.userGroupId, ticket.boardId, actorId).catch((err) => {
+    syncWorkloadForTicket(ticket, actorId).catch((err) => {
       logger.error(`[Workload Sync] Failed after archive change on ticket ${ticket.id}:`, err);
     });
   }
