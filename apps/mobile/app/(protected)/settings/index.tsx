@@ -220,6 +220,12 @@ export default function AccountSettingsScreen(): ReactElement {
 
           <SettingsCard>
             <SettingsRow
+              leading={<SettingsIconTile icon={UserRound} color='blue' />}
+              title='Account'
+              subtitle='Display name, phone, birthday'
+              onPress={() => router.push('/profile')}
+            />
+            <SettingsRow
               leading={
                 hasCustomStatus && statusEmoji ? (
                   <ReactionEmojiDisplay emojiName={statusEmoji} size={22} />
@@ -260,11 +266,6 @@ export default function AccountSettingsScreen(): ReactElement {
               title='Availability'
               subtitle={assignmentAvailabilityLabel}
               onPress={() => router.push('/settings/availability' as Href)}
-            />
-            <SettingsRow
-              leading={<SettingsIconTile icon={UserRound} color='blue' />}
-              title='Profile details'
-              onPress={() => router.push('/profile')}
             />
           </SettingsCard>
 
