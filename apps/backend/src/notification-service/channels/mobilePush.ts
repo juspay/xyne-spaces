@@ -116,6 +116,7 @@ export class MobilePushChannel {
         relatedEntityId: payload.relatedEntityId,
         metadata: payload.metadata,
         prefetchOnly: payload.prefetchOnly,
+        messageEnc: payload.messageEnc,
       }, platform, appVersion);
 
       if (isIncomingCall) {

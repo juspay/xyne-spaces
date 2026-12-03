@@ -7,6 +7,17 @@
  * "Deploy!" but not "redeployment" or "deployments".
  */
 
+import { flowMessageSearchText } from './flowJsonText.js';
+import { getPlainTextNotificationContent } from './notificationPreview.js';
+
+// In @xyne/shared so the encryption extractor matches keywords on content the backend holds
+// encrypted (compose keywordMatches).
+
+/** A message's plain text to scan for keywords: a flow card's label and body, else the HTML as text. */
+export function getKeywordScanText(content: string): string {
+  return flowMessageSearchText(content) ?? getPlainTextNotificationContent(content);
+}
+
 /** Escape regex metacharacters so keywords match literally (e.g. "c++"). */
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

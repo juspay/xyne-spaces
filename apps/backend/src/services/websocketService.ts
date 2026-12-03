@@ -1369,7 +1369,7 @@ class WebSocketService {
         // Enforce strict orgMemberId match — guards against cross-tenant leakage.
         if (socket.orgMemberId !== orgMemberId) continue;
 
-        await this.handleNotificationEvent(sourceUserId, orgMemberId, socketId, event);
+        await this.handleNotificationEvent(sourceUserId, orgMemberId, socketId, event, (socket as any).user?.sid);
       }
     } catch (error) {
       logger.error(`[ORGMEMBER-EVENT] Error handling event for orgMember ${orgMemberId}:`, error);
@@ -1414,7 +1414,7 @@ class WebSocketService {
    * Helper to handle notification events with edge creation and platform filtering
    * Returns true if the event was fully handled (emitted or skipped), false if it should fall back to standard emission
    */
-  private async handleNotificationEvent(userId: string, orgMemberId: string, socketId: string, event: any): Promise<boolean> {
+  private async handleNotificationEvent(userId: string, orgMemberId: string, socketId: string, event: any, sessionId?: string): Promise<boolean> {
     try {
       const platform = await redisService.getOrgMemberSocketPlatform(orgMemberId, socketId);
       
@@ -1442,11 +1442,17 @@ class WebSocketService {
         NotificationDeliveryMethod.BROWSER
       );
       
-      // Emit with the new specific ID
+      // Emit with the new specific ID; this tab gets only its own session's ciphertext.
+      const { previews, initialMessageMd, ...data } = event.data?.data ?? {};
+      const messageEnc: string | undefined = sessionId ? previews?.[sessionId] : undefined;
+      const initialMessageMdEnc: string | undefined = sessionId ? initialMessageMd?.[sessionId] : undefined;
       this.io?.to(socketId).emit(event.type, {
         notification: {
           ...event.data,
-          id: notificationEntry.id,
+          ...(event.data?.data && {
+            data: { ...data, ...(messageEnc && { messageEnc }), ...(initialMessageMdEnc && { initialMessageMdEnc }) },
+          }),
+          id: notificationEntry.id, 
         },
         timestamp: event.timestamp
       });

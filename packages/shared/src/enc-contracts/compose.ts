@@ -18,6 +18,8 @@ import { validateFlowDefinition } from '../validation/flowSchema.js';
 import { sanitizeMessageContent } from '../sanitize/messageContent.js';
 import type { SlackAttachment, SlackBlock } from '../slack/blockKitTypes.js';
 import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js';
+import { getNotificationPreviewContent, truncateNotificationPreview } from '../utils/notificationPreview.js';
+import { getKeywordScanText, matchKeywordsForUsers } from '../utils/keywordMatch.js';
 
 /**
  * A value the server stores encrypted but cannot build itself, because it is made from values it
@@ -367,6 +369,41 @@ export const markdownContentTemplate = defineComposeTemplate({
   build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
+/**
+ * A message's notification preview: its text as notifications show it (forward summary, flow card
+ * label or plain text), cut to 100 characters. Built here so the encryption service can encrypt
+ * it to each recipient device's transit key; the backend never reads it.
+ */
+export const notificationPreviewTemplate = defineComposeTemplate({
+  name: 'notificationPreview',
+  inputs: z.object({
+    content: unreadableString(),
+    msgType: z.string(),
+    hasAttachment: z.boolean(),
+  }),
+  build: inputs =>
+    truncateNotificationPreview(getNotificationPreviewContent(inputs.content, inputs.msgType, inputs.hasAttachment)),
+});
+
+/**
+ * Which of each user's notification keywords a message contains, as JSON `{ userId: [keyword] }`
+ * (users with no match left out). Built here so the backend picks keyword recipients without
+ * reading the message; the result names keywords, never the text around them.
+ */
+export const keywordMatchesTemplate = defineComposeTemplate({
+  name: 'keywordMatches',
+  inputs: z.object({
+    content: unreadableString(),
+    keywordsByUser: z.record(z.string(), z.array(z.string())),
+  }),
+  build: inputs =>
+    JSON.stringify(
+      Object.fromEntries(
+        matchKeywordsForUsers(getKeywordScanText(inputs.content), new Map(Object.entries(inputs.keywordsByUser))),
+      ),
+    ),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   forwardedMessage: forwardedMessageTemplate,
@@ -376,6 +413,8 @@ export const COMPOSE_TEMPLATES = {
   repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
+  notificationPreview: notificationPreviewTemplate,
+  keywordMatches: keywordMatchesTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

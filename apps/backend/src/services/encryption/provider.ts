@@ -4,6 +4,10 @@ import type {
   ClientEncryptionConfig,
   ComposeInput,
   ComposeItemResult,
+  KeywordMatches,
+  MatchKeywordsInput,
+  NotificationPreviews,
+  NotificationPreviewsInput,
   DeriveFactsInput,
   EncryptBatchItem,
   EncryptedFieldConfig,
@@ -99,6 +103,14 @@ const provider: EncryptionProvider = {
 
   async compose(_input: ComposeInput): Promise<ComposeItemResult[]> {
     return unsupported('compose');
+  },
+
+  async notificationPreviews(_input: NotificationPreviewsInput): Promise<NotificationPreviews> {
+    return unsupported('notificationPreviews');
+  },
+
+  async matchKeywords(_input: MatchKeywordsInput): Promise<KeywordMatches> {
+    return unsupported('matchKeywords');
   },
 
   async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {

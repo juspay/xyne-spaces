@@ -2110,6 +2110,9 @@ importers:
       fuse.js:
         specifier: 7.5.0
         version: 7.5.0
+      html-to-text:
+        specifier: 9.0.5
+        version: 9.0.5
       isomorphic-dompurify:
         specifier: 2.36.0
         version: 2.36.0(@noble/hashes@2.2.0)
@@ -2129,6 +2132,9 @@ importers:
       '@tanstack/react-query':
         specifier: 5.101.4
         version: 5.101.4(react@19.2.3)
+      '@types/html-to-text':
+        specifier: 9.0.4
+        version: 9.0.4
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

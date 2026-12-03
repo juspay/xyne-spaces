@@ -49,7 +49,8 @@ import { Platform,
   NotificationDeliveryMethod,
   NotificationType,
   UserStatus,
-  UserType, MessageType, parseSlashCommandArtifactMessage, decodeFlowJsonAttribute, flowCardLabel } from '@xyne/shared';
+  UserType, MessageType, parseSlashCommandArtifactMessage,
+  getNotificationPreviewContent } from '@xyne/shared';
 import { handleEventSubscriptionsForUsers } from '@/apps/core/eventSubscriptionUtils';
 import { BaseAppEvent, AppEventType, AppMentionEventPayload, DMEventPayload, UserMentionedEventPayload } from '@/apps/types';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -62,13 +63,8 @@ import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
 import { extractBotMentions, executeBotForMention, CHAT_ENABLED_BOT_IDS } from '@/services/bots';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
-import {
-  cleanNotificationText,
-  flowMessagePreviewText,
-  flowMessageSearchText,
-  getFlowJsonRawTextForMentions,
-} from '@/utils/flowJson';
-import { matchKeywordsForUsers } from '@/utils/keywordMatchUtils';
+import { getFlowJsonRawTextForMentions } from '@/utils/flowJson';
+import { matchNotificationKeywords, type NotificationPreviewSource } from '@/services/encryption/notificationPreviews';
 import type { BotDefinition } from '@/bots/unified/types/unified-bot';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { prefetchFilterData, type PrefetchedFilterData } from '@/services/notificationFilterService';
@@ -87,82 +83,6 @@ import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServi
 const messageAttachmentRepository = new MessageAttachmentRepository();
 const channelRepository = new ChannelRepository();
 const installedAppsRepository = new InstalledAppsRepository();
-
-/**
- * Friendly notification label for a flow CARD whose title/content doesn't live
- * in text `content` props — so extractTextFromFlowJson returns '' and the
- * preview would otherwise fall back to the meaningless "Flow JSON" text node.
- *
- * Handles slash-command artifacts (matched first, via the shared registry, so
- * callers never inspect command-specific markers) plus the plan, diff, code,
- * ticket, chart and user-question artifacts. Returns null for other flows so
- * the caller keeps its existing extraction.
- */
-function getFlowCardNotificationLabel(content: string): string | null {
-  if (!content.includes('data-flow-json')) return null;
-
-  const slashCommandArtifact = parseSlashCommandArtifactMessage(content);
-  if (slashCommandArtifact) {
-    const label = slashCommandArtifact.definition.badge;
-    const body = cleanNotificationText(slashCommandArtifact.body);
-    return body ? `${label}: ${body}` : `${label} slash command posted`;
-  }
-
-  const flow = decodeFlowJsonAttribute(content);
-  return flow ? flowCardLabel(flow) : null;
-}
-
-function getNotificationPreviewContent(content: string, msgType: string, hasAttachment: boolean): string {
-  let cleanContent = '';
-
-  if (msgType === 'FORWARDED') {
-    const forwardedMessage = parseForwardedMessageXml(content);
-    if (forwardedMessage) {
-      const notePreview = forwardedMessage.optionalText
-        ? getPlainTextNotificationContent(forwardedMessage.optionalText)
-        : '';
-      const forwardedPreview = getPlainTextNotificationContent(forwardedMessage.content);
-      const forwardedSummary = forwardedPreview
-        ? `Forwarded from ${forwardedMessage.originalSenderName}: ${forwardedPreview}`
-        : `Forwarded a message from ${forwardedMessage.originalSenderName}`;
-
-      cleanContent = [notePreview, forwardedSummary]
-        .filter(Boolean)
-        .join(' ');
-    }
-  }
-
-  if (!cleanContent) {
-    // Flow CARDS (plan, etc.) carry no text `content` props — show a friendly
-    // label ("📋 Shared a plan: …") instead of the raw FlowJSON / "Flow JSON"
-    // placeholder. Other flows fall back to component-tree text extraction.
-    const flowCardLabel = getFlowCardNotificationLabel(content);
-    if (flowCardLabel) {
-      cleanContent = flowCardLabel;
-    } else {
-      // For flow JSON messages, extract text from the component tree instead of
-      // parsing HTML (which only sees the literal "Flow JSON" text node).
-      cleanContent = flowMessagePreviewText(content) ?? getPlainTextNotificationContent(content);
-    }
-  }
-
-  if (!cleanContent && hasAttachment) {
-    return msgType === 'FORWARDED' ? 'Forwarded an attachment' : 'Sent an attachment';
-  }
-
-  return cleanContent;
-}
-
-function getPlainTextNotificationContent(content: string): string {
-  return extractPlainTextFromHtml(content).replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Plain text to scan for keyword notifications.
- */
-function getKeywordScanText(content: string): string {
-  return flowMessageSearchText(content) ?? getPlainTextNotificationContent(content);
-}
 
 export function formatDmChannelName(names: string[], maxVisible: number = 2): string {
   const visible = names.slice(0, maxVisible);
@@ -380,6 +300,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     const channelName = channel?.name || 'Unknown Channel';
     const senderName = sender?.displayName || sender?.name || 'Someone';
     const cleanContent = getNotificationPreviewContent(content, message.msgType, message.hasAttachment);
+    // What each device's encrypted preview is built from (notification encryption).
+    const previewSource: NotificationPreviewSource = { workspaceId: this.ctx.workspaceId, content, msgType: message.msgType, hasAttachment: message.hasAttachment };
     // Which commands may address the whole channel is decided by the server-side
     // registry keyed on the command id — never by anything the sending client
     // wrote into message content.
@@ -529,6 +451,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         message.hasAttachment,
         dmPrefetchedData,
         derived,
+        previewSource,
       );
       return;
     }
@@ -646,9 +569,9 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // and deactivated users never match. Runs for top-level messages AND
     // thread replies — keyword recipients are notified regardless of thread
     // subscription. DM channels never reach this point (early return above).
-    const keywordScanText = getKeywordScanText(content);
+    // With notification encryption on, the encryption service matches (content may be ciphertext).
     let keywordMatchesByUser = new Map<string, string[]>();
-    if (keywordScanText && prefetchedData) {
+    if (content && prefetchedData) {
       const candidateKeywords = new Map<string, string[]>();
       for (const participant of channelParticipants) {
         const userId = participant.userId;
@@ -659,7 +582,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         const keywords = prefetchedData.preferences.get(userId)?.notificationKeywords;
         if (keywords?.length) candidateKeywords.set(userId, keywords);
       }
-      keywordMatchesByUser = matchKeywordsForUsers(keywordScanText, candidateKeywords);
+      keywordMatchesByUser = await matchNotificationKeywords(this.ctx.workspaceId, content, candidateKeywords);
     }
     const keywordUserIds = [...keywordMatchesByUser.keys()];
     const keywordUserIdSet = new Set(keywordUserIds);
@@ -685,6 +608,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
             this.ctx.workspaceId,
             sender?.picture ?? '',
             prefetchedData,
+            previewSource,
           );
         } catch (error) {
           logger.error('[SIDE-EFFECT] Spaces channel message notifications failed', { error });
@@ -715,6 +639,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
               senderName,
               senderPicture: sender?.picture ?? '',
               cleanContent,
+              previewSource,
               isReply: !!isReply,
               isDM: isOneToOneDM,
               mentionType: groupMentionType,
@@ -775,6 +700,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           !!isReply,
           sender?.picture ?? '',
           prefetchedData,
+          previewSource,
         );
 
         deliveredKeywordUserIds = deliveredUserIds;
@@ -844,6 +770,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         false,
         replyExcludedUserIds,
         this.ctx.workspaceId,
+        previewSource,
       );
     }
 
@@ -1410,6 +1337,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     isGroupDM: boolean = false,
     excludedUserIds: string[] = [],
     workspaceId?: string,
+    previewSource?: NotificationPreviewSource,
   ): Promise<void> {
     const channelParticipantIds = new Set(channelParticipants.map(p => p.userId));
     const participants = await db.conversationParticipant.findMany({
@@ -1469,6 +1397,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         senderPicture,
         prefetchedData,
         isGroupDM,
+        previewSource,
       );
 
       slackRecipientEmails = getSlackRecipientEmails(replyEmails, deliveredUserIds, userEmailMap);
@@ -1505,6 +1434,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     hasAttachment: boolean,
     prefetchedData?: PrefetchedFilterData,
     derived?: DerivedFacts,
+    previewSource?: NotificationPreviewSource,
   ): Promise<void> {
     const isReply = !!(initialMessageId && initialMessageId !== messageId);
     if (mentionType) {
@@ -1569,6 +1499,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
                 senderPicture,
                 prefetchedData,
                 true, // isGroupDM
+                previewSource,
               );
               return deliveredUserIds;
             } catch (error) {
@@ -1665,6 +1596,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
                 senderPicture,
                 prefetchedData,
                 true, // isGroupDM
+                previewSource,
               );
             } catch (error) {
               logger.error('[SIDE-EFFECT] GROUP_DM thread mention notifications failed', { error });
@@ -1704,6 +1636,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         scopeType === ChannelScopeType.GROUP_DM,
         [],
         this.ctx.workspaceId,
+        previewSource,
       );
     } else {
       const recipientIds = channelParticipants
@@ -1747,6 +1680,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
               senderPicture,
               prefetchedData,
               true, // isGroupDM
+              previewSource,
             );
             return deliveredUserIds;
           } catch (error) {
@@ -1848,6 +1782,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
               senderPicture,
               prefetchedData,
               true, // isGroupDM
+              previewSource,
             );
             allDeliveredUserIds = deliveredUserIds;
           } catch (error) {
@@ -1890,6 +1825,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
             senderPicture,
             channelName,
             prefetchedData,
+            previewSource,
           );
           allDeliveredUserIds = [...allDeliveredUserIds, ...deliveredUserIds];
         } catch (error) {

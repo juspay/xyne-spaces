@@ -29,6 +29,7 @@ import {
   shouldPrefetchActivities,
 } from './message/messageContext';
 import { appendMessageToGroup, clearMessageGroup } from './message/messageStore';
+import { openEncryptedPreview } from './message/encryptedPreview';
 import { addSosAlert, extractSosAlert, getOwnedSosAlert, presentSosNotification } from './sos';
 import {
   warmZeroFromNotification,
@@ -258,6 +259,7 @@ class NotificationService {
     }
 
     const data = normalizeData(message.data);
+    if (!iosApnsOwnsBanner) await openEncryptedPreview(data);
     let pendingWarm: ParsedMessage | null = null;
 
     // Call control pushes (ring / dismiss / missed) belong to the native call

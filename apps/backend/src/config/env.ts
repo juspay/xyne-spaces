@@ -533,6 +533,8 @@ const envSchema = Joi.object({
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).required(),
   ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
+  // Notification encryption: per-device encrypted previews, keyword matching in the encryption service, no plaintext bodies.
+  NOTIFICATION_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
@@ -1497,6 +1499,7 @@ export const config = {
   enc: {
     clientEncryptionEnabled: envVars.ZERO_CLIENT_ENCRYPTION_ENABLED as boolean,
     apiClientEncryptionEnabled: envVars.API_CLIENT_ENCRYPTION_ENABLED as boolean,
+    notificationEncryptionEnabled: envVars.NOTIFICATION_ENCRYPTION_ENABLED as boolean,
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
     enableDbDecryption: envVars.ENABLE_DB_DECRYPTION as boolean,
     enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
