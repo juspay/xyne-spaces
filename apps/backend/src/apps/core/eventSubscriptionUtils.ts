@@ -7,6 +7,7 @@ import { getEncryptionProvider } from '@/services/encryption';
 import { decrypt } from '@/services/encryptionService';
 import { prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { externalBody } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
 
@@ -25,7 +26,9 @@ export async function sendWebhookNotification(
     event: BaseAppEvent,
     signingSecret: string,
 ): Promise<{ status: number; body: unknown }> {
-    const payload = JSON.stringify(event);
+    // Sealed fields (message content, file names, call titles) go out as the values they hold:
+    // ciphertext the egress proxy opens inside its seal, or the text when nothing is encrypted.
+    const payload = externalBody(event);
     const signature = signWebhookPayload(payload, signingSecret);
 
     const { url, headers, isInternal } = await prepareAppWebhookDispatch(webhookUrl, {

@@ -114,6 +114,41 @@ while IFS='|' read -r dir name kind allowed hint; do
   fi
 done <<< "$RULES"
 
+# Raw SQL skips the unreadable layer (apps/backend/src/database/unreadableLayer.ts): its rows come back
+# as plain strings. A raw query naming a sealed column (SEALED_COLUMNS) fails here, unless the query
+# carries an `unreadable-raw-sql-ok: <reason>` comment saying why its rows never reach code as text.
+SEALED_FILE="$REPO_ROOT/apps/backend/src/database/sealedColumns.ts"
+if [ -f "$SEALED_FILE" ]; then
+  SEALED_COLS=$(awk '/^export const SEALED_COLUMNS/{on=1} on && /\] *,? *$/{print} on && /^\}/{exit}' "$SEALED_FILE" \
+    | grep -o "'[A-Za-z_]*'" | tr -d "'" | sort -u | paste -sd'|' -)
+  RAW_HITS=""
+  while IFS= read -r file; do
+    rel="${file#"$REPO_ROOT/"}"
+    h=$(awk -v cols="$SEALED_COLS" -v rel="$rel" '
+      /\$(queryRaw|executeRaw)(Unsafe)?/ { on = 1; start = NR; text = ""; ticks = 0 }
+      on { text = text " " $0; ticks += gsub(/`/, "`") }
+      # The query ends at its closing backtick (the second one), or on its own line when its
+      # argument is a string (no backtick on the line and the call closes there).
+      on && (ticks >= 2 || (NR == start && ticks == 0 && /\)/) || NR - start > 200) {
+        on = 0
+        if (text !~ /unreadable-raw-sql-ok:/ && match(text, "[^A-Za-z_](" cols ")[^A-Za-z_]")) {
+          printf "%s:%d: raw SQL names a sealed column (%s)\n", rel, start, substr(text, RSTART + 1, RLENGTH - 2)
+        }
+      }' "$file")
+    [ -n "$h" ] && RAW_HITS="${RAW_HITS}${h}"$'\n'
+  done < <(find "$REPO_ROOT/apps/backend/src" -name '*.ts' | grep -Ev "$EXCLUDED_RE")
+  if [ -n "$RAW_HITS" ]; then
+    failed=1
+    echo -e "${RED}❌ Unreadable boundary guard: raw SQL reads or writes a sealed column${RESET}"
+    echo ""
+    echo "$RAW_HITS" | sed '/^$/d' | sed 's/^/    /'
+    echo ""
+    echo "  Read sealed columns through db (they come back as UnreadableString), or add"
+    echo "  \`unreadable-raw-sql-ok: <reason>\` in the query when its rows never reach code as text."
+    echo ""
+  fi
+fi
+
 if [ "$failed" -ne 0 ]; then
   echo "Each of these turns an encrypted value into another form (or reads it). They stay in the files"
   echo "above so no other code can see or convert a sensitive value. See scripts/validate-unreadable-boundaries.sh."

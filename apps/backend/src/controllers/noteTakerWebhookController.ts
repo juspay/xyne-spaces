@@ -225,8 +225,6 @@ class NoteTakerWebhookController {
       id: call.id,
       externalId: call.externalId,
       channelId: null,
-      // The title is sealed: automation payloads carry ids, and a consumer re-reads the call by id.
-      title: null,
       callType: call.callType as CallType,
       startedAt: call.startedAt,
     }).catch((autoError) => {
@@ -347,8 +345,6 @@ class NoteTakerWebhookController {
         id: call.id,
         externalId: call.externalId,
         channelId: null,
-        // Title and summary are sealed: automation payloads carry ids, and a consumer re-reads the call by id.
-        title: null,
         callType: call.callType as CallType,
         startedAt: call.startedAt,
         endedAt,

@@ -7,6 +7,7 @@ import { cacContextOf } from '@/services/cacConfigService';
 import { classifyQueryIntent } from '@/services/queryIntent';
 import { searchVespa } from '@/services/vespaSearch';
 import { vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
+import { boxHitText } from '../hitText';
 
 // ─── cmd+K search for the Claw MCP (/vespaSearch/claw/...) ──────────────────────
 
@@ -67,7 +68,7 @@ export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswe
     throw appErrorAnswer(new AppError(`Query validation error: ${error.details.map((detail) => detail.message).join(', ')}`, 400));
   }
   const filters = await checkSearchFilters(value);
-  if (filters.kind === 'answer') return filters.body as { success: true };
+  if (filters.kind === 'answer') return boxHitText(filters.body) as z.output<typeof api.vespaSearch.claw.search.response>;
   if (filters.kind === 'error') {
     if (filters.error instanceof AppError) throw appErrorAnswer(filters.error);
     throw filters.error;
@@ -79,5 +80,6 @@ export const clawSearch = controller(api.vespaSearch.claw.search, { encryptAnswe
     userAgent: (Array.isArray(userAgent) ? userAgent[0] : userAgent) ?? '',
   });
   if (status >= 400) throw new ContractError(status, body);
-  return body as { success: true };
+  // Hit text goes out as the contract marks it (sealed columns opened by the framework).
+  return boxHitText(body) as z.output<typeof api.vespaSearch.claw.search.response>;
 });

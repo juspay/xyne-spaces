@@ -1,5 +1,6 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 
 // ─── Attachment files (/attachments/...): dashboard login. ───────────────────────────────
 // Reading an attachment's bytes: the stream (Range / 206 for players), the download and the
@@ -33,7 +34,8 @@ export const attachments = route('/attachments', {
       attachments: z.array(
         z.object({
           id: z.string(),
-          originalFilename: z.string(),
+          /** Sealed (MessageAttachment.originalFilename): opened as the answer goes out. */
+          originalFilename: unreadableString(),
           mimetype: z.string(),
           size: z.number(),
           url: z.string(),

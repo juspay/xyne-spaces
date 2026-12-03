@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { chatMessages, externalBody, type SealedChatMessage, type SealedPart, type SealedText } from '@/services/encryption/egress';
+import { holdsSealed } from '@/services/llm/sealedPrompt';
 import { logger } from '@/utils/logger';
 
 /**
@@ -32,8 +34,9 @@ export interface GatewayLlmTask {
   operation: string;
   /** For logs only. */
   callId: string;
-  userPrompt: string;
-  systemPrompt?: string;
+  /** Plain text, or SealedText when it holds sealed values (opened only inside the seal). */
+  userPrompt: string | SealedText;
+  systemPrompt?: string | SealedText;
   model: string;
   /** The call's workspace: the prompt goes out (and the reply comes back) under its DEK. */
   workspaceId: string;
@@ -140,14 +143,20 @@ function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext'): GatewayRun {
 
 /** The egress proxy's `POST /deliver` with a sealed call-litellm request; the reply content as the proxy encrypted it (CEK). */
 async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<string> {
-  const messages = [
-    ...(task.systemPrompt ? [{ role: 'system', content: task.systemPrompt }] : []),
+  const prompts: SealedChatMessage[] = [
+    ...(task.systemPrompt ? [{ role: 'system' as const, content: task.systemPrompt }] : []),
     { role: 'user', content: task.userPrompt },
   ];
+  // A sealed value goes as its own content part, as the value it holds (workspace-DEK
+  // ciphertext): the encryption service opens it inside the seal. Plain prompts stay one string.
+  const parts = prompts.flatMap((m): SealedText => (Array.isArray(m.content) ? (m.content as SealedText) : [m.content as SealedPart]));
+  const sealedParts = holdsSealed(parts);
+  const messages = chatMessages(prompts, sealedParts);
   run.log('call_ai_gateway_started', {
     model: task.model,
     messages: messages.length,
-    promptChars: messages.reduce((n, m) => n + m.content.length, 0),
+    promptChars: parts.reduce((n, part) => n + (typeof part === 'string' ? part.length : 0), 0),
+    sealedParts,
     egressUrl: config.internal.transitProxyEgressUrl,
     egressKeyVersion: config.internal.transitProxyEgressKeyVersion,
   });
@@ -159,7 +168,8 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
   try {
     ({ sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: proxyClient(),
-      body: JSON.stringify({ model: task.model, stream: false, messages }),
+      body: externalBody({ model: task.model, stream: false, messages }),
+      ...(sealedParts ? { workspaceId: task.workspaceId } : {}),
       target: { type: 'call-litellm', path: LLM_PATH },
     }));
   } catch (error) {

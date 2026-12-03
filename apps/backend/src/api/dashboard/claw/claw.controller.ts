@@ -1,4 +1,4 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
+import { api, DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -19,7 +19,6 @@ import { executeQueryPlan } from '@/services/dynamicDashboard/queryEngine';
 import { tableKey } from '@/services/dynamicDashboard/tableKeys';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Dashboard-ai Claw tools (/dashboard/claw/...) ──────────────────────────────
 // Each MCP tool on the xyne-dashboard server calls one of these routes; the answer's `text` is
@@ -346,15 +345,6 @@ export const dashboardDrillResult = controller(api.dashboard.claw.drillResult, {
 );
 
 /**
- * The description as it is stored, opened at the write boundary (unwrapForWrite,
- * dashboards.description): workspace-DEK ciphertext when claw's call came through the transit
- * proxy, else plaintext.
- */
-function storedDescription(description: UnreadableString): string {
-  return (unwrapForWrite('dashboards', { description }) as { description: string }).description;
-}
-
-/**
  * POST /dashboard/claw/set-meta: the title in `args`, the description top level and encrypted.
  * A description in `args` is refused, so it never arrives in plaintext past the transit proxy.
  */
@@ -370,7 +360,7 @@ export const setMeta = controller(
     if ('description' in body.args) {
       throw dashboardClawRefusal(400, 'Invalid request: args.description: send description at the top level, not in args');
     }
-    const description = body.description === undefined ? undefined : storedDescription(body.description);
+    const description = body.description === undefined ? undefined : body.description;
     return runEmitTool('set_dashboard_meta', ctx, {
       dataSourceId: body.dataSourceId,
       draftId: body.draftId,

@@ -1,7 +1,14 @@
-import type { DecisionAnswer, DecisionQuestion } from '@/services/decision/types';
+import type { SealedText } from '@/services/encryption/egress';
+import type {
+  ChoiceQuestion,
+  DecisionAnswer,
+  ScoreQuestion,
+  YesNoQuestion,
+} from '@/services/decision/types';
 import type { ProactivityConfig, QuestionText } from './config';
 import type {
   AgentCard,
+  MessageText,
   Deadline,
   Draft,
   Episode,
@@ -19,10 +26,21 @@ import type {
   Watch,
 } from './types';
 
+/**
+ * Text going to XOR: plain, or SealedText when it quotes messages' sealed text. Plain parts are
+ * joined before XOR sees them; sealed ones are made one value where the request leaves (trace.ts).
+ */
+export type PolicyText = string | SealedText;
+
+type WithText<Q> = Omit<Q, 'instructions'> & { instructions: PolicyText };
+/** A typed question whose instructions may quote sealed text. */
+export type PolicyQuestion = WithText<YesNoQuestion> | WithText<ChoiceQuestion> | WithText<ScoreQuestion>;
+export type PolicyState = PolicyText | Record<string, PolicyText>;
+
 /** The XOR call the policy makes; `askDecision` in production, a fake in tests and replay. */
 export type XorClient = (
-  state: string | Record<string, unknown>,
-  questions: Record<string, DecisionQuestion>,
+  state: PolicyState,
+  questions: Record<string, PolicyQuestion>,
   timeoutMs: number
 ) => Promise<Record<string, DecisionAnswer> | null>;
 
@@ -77,7 +95,7 @@ export class ProactivityPolicy {
     if (room.customerFacing) return { kind: 'ignore', reason: 'customer_facing' };
     if (room.mode === 'OFF') return { kind: 'ignore', reason: 'channel_off' };
     if (message.tagsAgent) return { kind: 'ignore', reason: 'tags_agent' };
-    if (!message.text.trim()) return { kind: 'ignore', reason: 'empty' };
+    if (!message.hasText) return { kind: 'ignore', reason: 'empty' };
     if (message.isReply && room.exchange) return { kind: 'followUp', reason: 'reply_to_agent' };
     // A reply in a conversation between people is first theirs: it waits until the
     // thread goes quiet, and the gate asks whether it was meant for the room at all.
@@ -117,15 +135,12 @@ export class ProactivityPolicy {
    * different question starts its own, so it's routed, answered and checked on its own.
    * Joins when XOR can't say, as before this check.
    */
-  async sameTopic(earlier: string[], next: string): Promise<boolean> {
+  async sameTopic(earlier: MessageText[], next: MessageText): Promise<boolean> {
     if (earlier.length === 0) return true;
-    const state = [
-      'Earlier messages:',
-      ...earlier.map((text) => clean(text)),
-      '',
-      'New message:',
-      clean(next),
-    ].join('\n');
+    const state = joinText(
+      ['Earlier messages:', ...earlier.map((text) => cleanText(text)), '', 'New message:', cleanText(next)],
+      '\n'
+    );
     const probabilities = await this.ask(state, {
       same_topic: noul(this.config.questions.same_topic, {}),
     });
@@ -151,7 +166,7 @@ export class ProactivityPolicy {
     const names = (Object.keys(gateQuestions) as Array<keyof typeof gateQuestions>).filter(
       (name) => !nothingSince || (name !== 'already_answered' && name !== 'someone_took_it')
     );
-    const questions: Record<string, DecisionQuestion> = {};
+    const questions: Record<string, PolicyQuestion> = {};
     for (const message of asked) {
       for (const name of names) {
         questions[`${message.label}_${name}`] = noul(gateQuestions[name], {
@@ -221,7 +236,7 @@ export class ProactivityPolicy {
   async route(snapshot: Snapshot, agents: AgentCard[]): Promise<Route> {
     if (agents.length === 0) return { kind: 'none', reason: 'no_agents', probabilities: {} };
 
-    const questions: Record<string, DecisionQuestion> = {};
+    const questions: Record<string, PolicyQuestion> = {};
     agents.forEach((agent, i) => {
       questions[`agent_${i}`] = noul(this.config.questions.route, {
         agent: cardOf(agent),
@@ -300,7 +315,7 @@ export class ProactivityPolicy {
 
     const compared = comparedReplies(latest, this.config.context.comparedReplies);
     const q = this.config.questions;
-    const questions: Record<string, DecisionQuestion> = {};
+    const questions: Record<string, PolicyQuestion> = {};
     // With nothing said since the question, nobody can have answered or taken it; asking
     // anyway only lets XOR mistake the draft itself for an answer.
     const nothingSince = latest.after.length === 0;
@@ -311,7 +326,7 @@ export class ProactivityPolicy {
     }
     for (const message of compared) {
       questions[`same_answer_${message.label}`] = noul(q.same_answer, {
-        reply: clean(message.text),
+        reply: cleanText(message.text),
         draft: clean(draft.text),
       });
       questions[`contradicts_${message.label}`] = noul(q.contradicts, {
@@ -396,11 +411,11 @@ export class ProactivityPolicy {
     if (exchange.followUps >= t.max)
       return { answer: false, reason: 'follow_up_limit', probabilities: {} };
 
-    const questions: Record<string, DecisionQuestion> = {};
+    const questions: Record<string, PolicyQuestion> = {};
     for (const [name, text] of Object.entries(this.config.questions.followUp))
       questions[name] = noul(text, {});
     const probabilities = await this.ask(
-      { conversation: renderMessages(thread), reply: `${reply.senderName}: ${clip(reply.text)}` },
+      { conversation: renderMessages(thread), reply: joinText([`${reply.senderName}: `, clipText(reply.text)], '') },
       questions
     );
     if (!probabilities) return { answer: false, reason: 'xor_unavailable', probabilities: {} };
@@ -420,10 +435,10 @@ export class ProactivityPolicy {
 
   /** Yes/no answers by key, or null when XOR can't answer them all. */
   private async ask(
-    state: string | Record<string, unknown>,
-    questions: Record<string, DecisionQuestion>
+    state: PolicyState,
+    questions: Record<string, PolicyQuestion>
   ): Promise<Probabilities | null> {
-    const answers = await this.xor(state, questions, this.config.limits.xorTimeoutMs);
+    const answers = await this.xor(plainState(state), plainQuestions(questions), this.config.limits.xorTimeoutMs);
     if (!answers) return null;
     const probabilities: Probabilities = {};
     for (const key of Object.keys(questions)) {
@@ -461,10 +476,42 @@ function comparedReplies(latest: Snapshot, max: number): SnapshotMessage[] {
   return [...own, ...rest].sort((a, b) => a.at - b.at);
 }
 
-const fill = (template: string, values: Record<string, string>): string =>
-  template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+/** Text as SealedText parts. */
+const partsOf = (text: PolicyText): SealedText => (typeof text === 'string' ? [text] : text);
 
-const noul = (text: QuestionText, values: Record<string, string>): DecisionQuestion => ({
+/** `items` joined with `separator`, the sealed parts kept apart. */
+const joinText = (items: readonly PolicyText[], separator: string): SealedText =>
+  items.flatMap((item, index) => [...(index > 0 ? [separator] : []), ...partsOf(item)]);
+
+/** Plain text as one string, so XOR (and a fake in tests) sees what it saw before. */
+const plainText = (text: PolicyText): PolicyText =>
+  typeof text === 'string' || text.some((part) => typeof part !== 'string') ? text : text.join('');
+
+const plainState = (state: PolicyState): PolicyState =>
+  typeof state === 'string' || Array.isArray(state)
+    ? plainText(state as PolicyText)
+    : Object.fromEntries(Object.entries(state).map(([key, value]) => [key, plainText(value)]));
+
+const plainQuestions = (questions: Record<string, PolicyQuestion>): Record<string, PolicyQuestion> =>
+  Object.fromEntries(
+    Object.entries(questions).map(([key, question]) => [key, { ...question, instructions: plainText(question.instructions) }])
+  ) as Record<string, PolicyQuestion>;
+
+/** `template` with each {key} replaced by its value, which may quote sealed text. */
+const fill = (template: string, values: Record<string, PolicyText>): PolicyText => {
+  const parts: (string | SealedText)[] = [];
+  let last = 0;
+  for (const match of template.matchAll(/\{(\w+)\}/g)) {
+    const value = values[match[1]];
+    if (value === undefined) continue;
+    parts.push(template.slice(last, match.index), value);
+    last = (match.index ?? 0) + match[0].length;
+  }
+  parts.push(template.slice(last));
+  return plainText(joinText(parts, ''));
+};
+
+const noul = (text: QuestionText, values: Record<string, PolicyText>): PolicyQuestion => ({
   type: 'noul',
   instructions: fill(text.instructions, values),
   ...(text.criteria ? { criteria: text.criteria } : {}),
@@ -477,6 +524,9 @@ const visible = (text: string): boolean =>
 const clip = (text: string, max = MAX_TEXT): string =>
   text.length > max ? `${text.slice(0, max)}…` : text;
 
+/** A message's text clipped: a sealed one comes already clipped (snapshot.ts, same limit). */
+const clipText = (text: MessageText): PolicyText => (typeof text === 'string' ? clip(text) : [text.clip]);
+
 /**
  * Other people's text going into a question. Runs of quote marks can't close the fence
  * early, and backticks become quotes, because in XOR's instructions they point into
@@ -485,24 +535,27 @@ const clip = (text: string, max = MAX_TEXT): string =>
 const clean = (text: string, max = MAX_TEXT): string =>
   clip(text, max).replace(/"{3,}/g, '"').replace(/`/g, "'");
 
+/** A message's text cleaned: a sealed one comes already cleaned (snapshot.ts, same limit). */
+const cleanText = (text: MessageText): PolicyText => (typeof text === 'string' ? clean(text) : [text.clean]);
+
 /** An agent's routing card, whole: claw-auth already caps it. */
 const cardOf = (agent: AgentCard): string => clean(`${agent.name}: ${agent.description}`, CARD_MAX);
 
-const quoteMessage = (m: SnapshotMessage): string =>
-  `Message [${m.label}] from ${clean(m.senderName)}:\n"""\n${clean(m.text)}\n"""`;
+const quoteMessage = (m: SnapshotMessage): PolicyText =>
+  joinText([`Message [${m.label}] from ${clean(m.senderName)}:\n"""\n`, cleanText(m.text), '\n"""'], '');
 
 const time = (at: number): string => new Date(at).toISOString().slice(11, 19);
 
-const line = (m: SnapshotMessage): string =>
-  `[${m.label}] ${time(m.at)} ${m.senderName}${m.fromAgent ? ' (agent)' : ''}: ${clip(m.text)}`;
+const line = (m: SnapshotMessage): PolicyText =>
+  joinText([`[${m.label}] ${time(m.at)} ${m.senderName}${m.fromAgent ? ' (agent)' : ''}: `, clipText(m.text)], '');
 
-const renderMessages = (messages: SnapshotMessage[]): string => messages.map(line).join('\n');
+const renderMessages = (messages: SnapshotMessage[]): PolicyText => joinText(messages.map(line), '\n');
 
 /** The question for routing: what was asked, and for a reply the thread it's in. */
-const renderAsked = (snapshot: Snapshot): string => render({ ...snapshot, after: [] });
+const renderAsked = (snapshot: Snapshot): PolicyText => render({ ...snapshot, after: [] });
 
 /** The conversation as XOR reads it: what was asked, and what came after. */
-export function render(snapshot: Snapshot): string {
+export function render(snapshot: Snapshot): PolicyText {
   const parts = snapshot.before.length
     ? [
         `Channel #${snapshot.channelName}. Earlier in the thread:`,
@@ -516,5 +569,5 @@ export function render(snapshot: Snapshot): string {
         renderMessages(snapshot.asked),
       ];
   if (snapshot.after.length > 0) parts.push('', 'After that:', renderMessages(snapshot.after));
-  return parts.join('\n');
+  return plainText(joinText(parts, '\n'));
 }

@@ -6,7 +6,7 @@
  */
 
 import { MessageRepository } from '@/database/repositories/messageRepository';
-import { MessageType } from '@xyne/shared';
+import { MessageType, type UnreadableString } from '@xyne/shared';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { websocketService } from '@/services/websocketService';
@@ -46,8 +46,12 @@ function serializeToolOutputsToHtml(outputs: unknown[]): string {
 export interface ExecutionRequest {
   /** Bot ID to execute */
   botId: string;
-  /** User's message/input */
-  message: string;
+  /**
+   * User's message/input: the stored message (sealed) or a plain text. A sealed message stays
+   * sealed on its way out: an external bot's request carries it as a whole value (egress
+   * gateway), an internal bot gets it in process, and a queued job carries ids only.
+   */
+  message: string | UnreadableString;
   /** Channel where execution occurs */
   channelId: string;
   /** Conversation ID */

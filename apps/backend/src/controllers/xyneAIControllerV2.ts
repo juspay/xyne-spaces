@@ -53,6 +53,7 @@ import {
 import { buildCmdkAnswerContext } from '@/services/cmdkAnswer/context';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { resolveAuthorizedSdlcLinkedContext } from '@/sdlc/SdlcLinkedContextResolver';
+import type { SealedText } from '@/services/encryption/egress';
 import {
   buildSdlcAskAiContext,
   resolveSdlcAskAiSelectedArtifact,
@@ -460,7 +461,7 @@ export class XyneAIControllerV2 {
 
     return stream(async (res) => {
       try {
-        let sdlcDashboardContext: string | undefined;
+        let sdlcDashboardContext: SealedText | undefined;
         // Honour the caller's pinned repository; otherwise the hub's oldest membership,
         // which is exact whenever the hub covers one.
         const sdlcChannelId = effectiveChannelIds[0];

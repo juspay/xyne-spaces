@@ -3,7 +3,8 @@ import { asNoulQuestions, readNouls } from './classifierClient';
 import { askEngine, type AskOptions } from './engines';
 import { compareInBackground } from './evaluation';
 import { configuredEngine, isEngineConfigured } from './targets';
-import type { DecisionAnswer, DecisionQuestion, QuestionFeature, YesNoQuestion } from './types';
+import { holdsBox } from './sealedState';
+import type { DecisionAnswer, DecisionQuestion, DecisionState, QuestionFeature, YesNoQuestion } from './types';
 
 export interface AskDecisionOptions extends AskOptions {
   /** shadow: asked alongside a live LLM, so the answer is not the one users get. */
@@ -18,7 +19,7 @@ export interface AskDecisionOptions extends AskOptions {
  */
 export async function askDecision(
   feature: QuestionFeature,
-  state: string | Record<string, unknown>,
+  state: DecisionState,
   questions: Record<string, DecisionQuestion>,
   timeoutMs: number,
   signal?: AbortSignal,
@@ -32,16 +33,21 @@ export async function askDecision(
   if (signal?.aborted) return run.answer;
 
   recordRun(feature, run, role);
-  // A shadow answer was never shown to anyone, so it can't stand in for the live one.
-  if (role === 'live') compareInBackground(feature, engine, state, questions, run.answer);
+  // A shadow answer was never shown to anyone, so it can't stand in for the live one. A sealed
+  // state or instruction is not queued: job data in Redis carries no sealed text, and the
+  // comparison has no row to re-read it from.
+  if (role === 'live' && !holdsBox(state) && !holdsBox(questions)) {
+    compareInBackground(feature, engine, state as string | Record<string, unknown>, questions, run.answer);
+  }
   return run.answer;
 }
 
 /** Yes/no questions through askDecision: P(yes) per question, null unless every answer is usable. */
 export const askDecisionNouls = async (
   feature: QuestionFeature,
-  state: string,
+  state: DecisionState,
   questions: Record<string, YesNoQuestion>,
-  timeoutMs: number
+  timeoutMs: number,
+  options: Pick<AskDecisionOptions, 'workspaceId'> = {}
 ): Promise<Record<string, number> | null> =>
-  readNouls(await askDecision(feature, state, asNoulQuestions(questions), timeoutMs));
+  readNouls(await askDecision(feature, state, asNoulQuestions(questions), timeoutMs, undefined, options));

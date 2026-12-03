@@ -190,6 +190,42 @@ export const appsChatAgentProgressResponseSchema = z.object({
   suppressed: z.literal(true).optional(),
 });
 
+// ─── Reads of stored messages: their content and file names are sealed, opened as the answer
+// goes out (the contract marks them unreadableString()).
+
+const appsChatLimit = z.string().optional().transform((val) => (val ? parseInt(val, 10) : 1000));
+
+const appsStoredAttachment = z.object({
+  attachmentId: z.string(),
+  fileName: unreadableString(),
+  fileSize: z.number(),
+  mimeType: z.string(),
+  fileUrl: z.string(),
+});
+const dateish = z.union([z.date(), z.string()]);
+
+/** channelHistory's query: the channel (channelId, else channelName, else conversationId), page by `cursor`. */
+export const appsChatChannelHistoryQuerySchema = z
+  .object({
+    channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
+    channelName: z.string().min(1, 'Channel name is required').trim().optional(),
+    conversationId: z.string().min(1, 'Conversation ID is required').trim().optional(),
+    limit: appsChatLimit,
+    cursor: z.string().optional(),
+  })
+  .refine((data) => !!data.channelId || !!data.channelName || !!data.conversationId, {
+    message: 'Either channelId, channelName, or conversationId is required',
+    path: ['channelId'],
+  });
+
+export const appsChatConversationRepliesQuerySchema = z.object({
+  channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
+  channelName: z.string().min(1, 'Channel name is required').trim().optional(),
+  conversationId: z.string().min(1, 'Conversation ID is required').trim(),
+  limit: appsChatLimit,
+  cursor: z.string().optional(),
+});
+
 /** `/apps/chat`: the native chat API for bots. Key order is the mount order. */
 export const chat = route('/chat', {
   postMessage: {
@@ -227,5 +263,63 @@ export const chat = route('/chat', {
     path: '/agentProgress',
     body: appsChatAgentProgressBodySchema,
     response: appsChatAgentProgressResponseSchema,
+  },
+  /** A channel's conversations (their first messages), newest first, a page at a time. */
+  channelHistory: {
+    method: 'GET',
+    path: '/channelHistory',
+    query: appsChatChannelHistoryQuerySchema,
+    response: z.object({
+      items: z.array(
+        z.object({
+          initialMessageId: z.string(),
+          conversationId: z.string(),
+          content: unreadableString(),
+          /** The content, or "Sent an attachment" when it is blank. */
+          cleanContent: unreadableString(),
+          userId: z.string(),
+          createdAt: dateish,
+          ticketId: z.string().optional(),
+          attachments: z.array(appsStoredAttachment).optional(),
+        }),
+      ),
+      nextCursor: z.string().optional(),
+      hasMore: z.boolean(),
+      channelId: z.string(),
+    }),
+  },
+  /** A conversation's messages, a page at a time. */
+  conversationReplies: {
+    method: 'GET',
+    path: '/conversationReplies',
+    query: appsChatConversationRepliesQuerySchema,
+    response: z.object({
+      items: z.array(
+        z.object({
+          messageId: z.string(),
+          conversationId: z.string(),
+          parentMessageId: z.string().nullable(),
+          content: unreadableString(),
+          cleanContent: unreadableString(),
+          userId: z.string(),
+          createdAt: dateish,
+          ticketId: z.string().optional(),
+          attachments: z.array(appsStoredAttachment).optional(),
+        }),
+      ),
+      nextCursor: z.string().optional(),
+      hasMore: z.boolean(),
+      channelId: z.string(),
+    }),
+  },
+  /** A conversation's attachments (their stored rows; `originalFilename` sealed). */
+  conversationAttachments: {
+    method: 'GET',
+    path: '/conversationAttachments',
+    query: z.object({ conversationId: z.string().min(1, 'Conversation ID is required').trim() }),
+    response: z.object({
+      conversationId: z.string(),
+      attachments: z.array(z.looseObject({ id: z.string(), originalFilename: unreadableString() })),
+    }),
   },
 });

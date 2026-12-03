@@ -43,7 +43,7 @@ export async function chatCompletion(request: ChatCompletionRequest): Promise<Ch
   const baseUrl = request.credential.baseUrl.replace(/\/+$/, '');
   const response = await sendExternal({
     operation: request.operation,
-    target: { type: 'litellm', baseUrl, apiKey: request.credential.apiKey, path: CHAT_PATH },
+    encryptReply: true,
     direct: { url: `${baseUrl}${CHAT_PATH}`, headers: { Authorization: `Bearer ${request.credential.apiKey}` } },
     body: { model: request.model, stream: false, ...request.options, messages: chatMessages(request.messages, viaGateway) },
     ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),

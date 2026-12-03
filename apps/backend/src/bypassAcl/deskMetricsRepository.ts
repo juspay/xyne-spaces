@@ -1034,6 +1034,7 @@ export class DeskMetricsRepository {
           c."ticketId" AS ticket_id,
           t."xyneId" AS xyne_id,
           t."channelId" AS channel_id,
+          -- unreadable-raw-sql-ok: t.title is tickets.title (not sealed); ticket_activities rows read are CSAT only
           t.title,
           c.created_at,
           t.priority::text AS priority,

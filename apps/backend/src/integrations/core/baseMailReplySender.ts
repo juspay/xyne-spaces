@@ -5,10 +5,13 @@
  * uses the *initial* one) so callers stay provider-agnostic.
  */
 
+import type { MailAttachmentContent, MailText } from '@/services/email/sealedMail';
+
+/** A file sent with a mail. Its name and a text content may hold sealed parts (see sealedMail). */
 export interface OutgoingAttachment {
-  name: string;
+  name: MailText;
   contentType: string;
-  content: Buffer | string;
+  content: MailAttachmentContent;
   cid?: string;
   isInline?: boolean;
 }
@@ -16,7 +19,8 @@ export interface OutgoingAttachment {
 export interface MailReplyContext {
   encryptedCredentials: string;
   sourceId: string;
-  body: string;
+  /** HTML body; may hold sealed parts (a call invite's title). */
+  body: MailText;
   subject: string;
   to: string[];
   cc: string[];
@@ -40,7 +44,7 @@ export interface NewMailContext {
   encryptedCredentials: string;
   sourceId: string;
   subject: string;
-  body: string;
+  body: MailText;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -51,6 +55,7 @@ export interface NewMailContext {
 export class AttachmentUploadError extends Error {
   readonly failedAttachments: Array<{ name: string; reason: string }>;
 
+  /** `name` is the attachment's plain name, or a generic one when its name is sealed. */
   constructor(failedAttachments: Array<{ name: string; reason: string }>) {
     super(
       `Failed to upload ${failedAttachments.length} attachment(s): ${failedAttachments.map(f => f.name).join(', ')}`,

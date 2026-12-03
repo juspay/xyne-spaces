@@ -5,6 +5,7 @@ import {
   MAX_DUPLICATE_LOOKBACK_DAYS,
   MAX_DUPLICATE_SCOPE_FIELDS,
   TicketReferenceRelation,
+  UnreadableString,
   derive,
 } from '@xyne/shared';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
@@ -211,9 +212,11 @@ const QUERY_DESCRIPTION_MAX_LENGTH = 1500;
 
 // Desk tickets carry raw HTML email bodies, so strip markup before it reaches the
 // lexical term and the embedding.
-const buildDuplicateSearchQuery = (title: string, description: string): string => {
+// A saved ticket's description is sealed: there is no sealed-capable search query yet, so
+// the query is its title alone then (the LLM / Jev analysis still gets the description).
+const buildDuplicateSearchQuery = (title: string, description: string | UnreadableString): string => {
   const plainTitle = extractPlainTextFromHtml(title).trim() || title.trim();
-  const plainDescription = extractPlainTextFromHtml(description).trim();
+  const plainDescription = typeof description === 'string' ? extractPlainTextFromHtml(description).trim() : '';
   return `${plainTitle}\n\n${plainDescription.slice(0, QUERY_DESCRIPTION_MAX_LENGTH)}`.trim();
 };
 
@@ -555,6 +558,7 @@ class TicketDuplicateService {
       excludeTicketIds,
       preference,
       asOfTimestamp: ticket.createdAt.getTime(),
+      workspaceId: ticket.workspaceId,
     });
 
     // Only a completed run is reused; a failed search or analysis is retried next open.
@@ -595,7 +599,7 @@ class TicketDuplicateService {
 
   async checkDuplicates(params: {
     title: string;
-    description: string;
+    description: string | UnreadableString;
     projectId: string;
     userId: string;
     limit: number;
@@ -609,8 +613,10 @@ class TicketDuplicateService {
     // Detect as of this epoch-ms instant (a saved ticket's creation): only tickets created
     // before it, within the desk's window ending at it. Omitted means now.
     asOfTimestamp?: number;
+    /** The ticket's workspace: required when the description is sealed. */
+    workspaceId?: string;
   }): Promise<{ candidates: TicketDuplicateCandidate[]; analysis: TicketDuplicateCheckAnalysis }> {
-    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, jevOnly, asOfTimestamp } = params;
+    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, jevOnly, asOfTimestamp, workspaceId } = params;
 
     if (jevOnly && !(await isJevScoringEnabled())) {
       return {
@@ -696,7 +702,7 @@ class TicketDuplicateService {
     const analysis = await this.analyzeDuplicate(
       { title, description },
       candidates,
-      { userId, projectId, ...(excludeTicketId ? { ticketId: excludeTicketId } : {}) },
+      { userId, projectId, ...(excludeTicketId ? { ticketId: excludeTicketId } : {}), ...(workspaceId ? { workspaceId } : {}) },
       { jevOnly: jevOnly === true },
     );
 
@@ -741,7 +747,7 @@ class TicketDuplicateService {
   }
 
   async analyzeDuplicate(
-    ticket: { title: string; description: string },
+    ticket: { title: string; description: string | UnreadableString },
     candidates: TicketDuplicateCandidate[],
     context: TicketDuplicateContext,
     options: { jevOnly?: boolean } = {},
@@ -800,7 +806,7 @@ class TicketDuplicateService {
 
   private async getDuplicateCandidates(params: {
     title: string;
-    description: string;
+    description: string | UnreadableString;
     projectId: string;
     userId: string;
     limit: number;
@@ -894,7 +900,7 @@ class TicketDuplicateService {
     ticketId: string;
     ticketCreatedBy: string;
     title: string;
-    description: string;
+    description: string | UnreadableString;
     projectId: string;
     userId: string;
     parentTicketId?: string;
@@ -903,9 +909,10 @@ class TicketDuplicateService {
     scopeFieldValues?: DuplicateScopeFieldValue[];
     preference?: DbEmailChannelPreference | null;
     asOfTimestamp?: number;
+    workspaceId?: string;
   }): Promise<DuplicateDetectionOutcome | null> {
     try {
-      const { ticketId, ticketCreatedBy, title, description, projectId, userId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, preference, asOfTimestamp } = params;
+      const { ticketId, ticketCreatedBy, title, description, projectId, userId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, preference, asOfTimestamp, workspaceId } = params;
       const { candidates, analysis } = await this.checkDuplicates({
         title,
         description,
@@ -919,6 +926,7 @@ class TicketDuplicateService {
         scopeFieldValues,
         preference,
         asOfTimestamp,
+        workspaceId,
       });
 
       const noLink: DuplicateDetectionOutcome = {

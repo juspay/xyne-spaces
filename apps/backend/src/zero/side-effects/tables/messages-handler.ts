@@ -1,7 +1,15 @@
 import { v4 as uuidv4 } from 'uuid';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
-import { derive, getSlashCommandArtifactDefinition, type UnreadableString } from '@xyne/shared';
+import {
+  botMentionQuestionHtmlTemplate,
+  derive,
+  getSlashCommandArtifactDefinition,
+  joinTextTemplate,
+  messagePreviewMdTemplate,
+  type UnreadableString,
+} from '@xyne/shared';
+import { composeSafe } from '@/services/encryption/compose';
 import { readRowFacts, type RowFacts } from '@/database/readFacts';
 
 /**
@@ -52,9 +60,7 @@ import { logger } from '@/utils/logger';
 import { emitMessageReceived } from '@/automations/triggers/message-received.trigger';
 import { activityTrackingService } from '@/services/activityTrackingService';
 import { Platform,
-  serializeMessagePreviewMd,
   serializeLinkPreviewMd,
-  parseLinkPreviewMd,
   serializeCallPreviewMd,
   type MessagePreviewData,
   type TicketPreviewSnapshot,
@@ -78,8 +84,6 @@ import { linkPreviewService, type ExternalLinkMetadata } from '@/services/linkPr
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
 import { extractBotMentions, executeBotForMention, CHAT_ENABLED_BOT_IDS } from '@/services/bots';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
-import { flowMessageSearchText } from '@/utils/flowJson';
 import { matchKeywordsForUsers } from '@/utils/keywordMatchUtils';
 import type { BotDefinition } from '@/bots/unified/types/unified-bot';
 import { messageMetadataService } from '@/services/messageMetadataService';
@@ -115,16 +119,6 @@ function getNotificationPreviewContent(
   return hasAttachment ? 'Sent an attachment' : 'Sent a message';
 }
 
-function getPlainTextNotificationContent(content: string): string {
-  return extractPlainTextFromHtml(content).replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Plain text to scan for keyword notifications.
- */
-function getKeywordScanText(content: string): string {
-  return flowMessageSearchText(content) ?? getPlainTextNotificationContent(content);
-}
 
 export function formatDmChannelName(names: string[], maxVisible: number = 2): string {
   const visible = names.slice(0, maxVisible);
@@ -134,6 +128,23 @@ export function formatDmChannelName(names: string[], maxVisible: number = 2): st
   }
   const suffix = remainder === 1 ? 'and 1 other' : `and ${remainder} others`;
   return `${visible.join(', ')} ${suffix}`;
+}
+
+
+/** The previous content's facts: carried by a queued job (contentFacts), else derived from the sealed content. */
+async function previousContentFacts(
+  previousValue: MessagePreviousValue,
+  workspaceId: string,
+): Promise<{ slashArtifactCommand: string | null; textDigest: string | null } | null> {
+  if (previousValue.contentFacts) return previousValue.contentFacts;
+  if (previousValue.content === undefined) return null;
+  const facts = await readRowFacts(
+    'Message',
+    { content: previousValue.content },
+    { content: { slashArtifactCommand: derive.slashArtifactCommand, textDigest: derive.textDigest } },
+    workspaceId,
+  );
+  return { slashArtifactCommand: facts.content?.slashArtifactCommand ?? null, textDigest: facts.content?.textDigest ?? null };
 }
 
 export class MessagesSideEffectHandler extends BaseSideEffectHandler {
@@ -600,7 +611,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // and deactivated users never match. Runs for top-level messages AND
     // thread replies — keyword recipients are notified regardless of thread
     // subscription. DM channels never reach this point (early return above).
-    const keywordScanText = getKeywordScanText(content);
+    // The content is sealed, so the keywords cannot be matched against its text here. Keyword
+    // matching waits for the `keywordMatches` fact (Siraj's PR #3766); until then no keyword
+    // notifications are sent (scanning the sealed value would throw and stop this handler).
+    const keywordScanText: string = '';
     let keywordMatchesByUser = new Map<string, string[]>();
     if (keywordScanText && prefetchedData) {
       const candidateKeywords = new Map<string, string[]>();
@@ -766,6 +780,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // Handle bot mentions in channels - trigger bot execution when @mentioned
     await this.handleBotMentions(
       message,
+      contentFacts?.userIds ?? [],
       conversation,
       channel,
       sender,
@@ -1242,22 +1257,22 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     });
     if (!channel) return false;
 
-    const rawContent = targetMessage.content;
-    const plainForLength = rawContent
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    // The linked message's content, its link preview, its attachments' names and its ticket's
+    // description are sealed: the preview is composed (messagePreviewMd) from them, with every
+    // other field plain. Long content (over 300 visible characters) is cut to 600, as before.
+    const targetFacts = await readRowFacts(
+      'Message',
+      targetMessage,
+      { content: { textLength: derive.textLength } },
+      this.ctx.workspaceId,
+    );
+    const contentMaxLength = (targetFacts.content?.textLength ?? 0) > 300 ? 600 : undefined;
 
-    // Read nested link preview from link_preview_md (new) or fall back to metadata.linkPreview (legacy)
-    let nestedLinkPreview: Record<string, unknown> | undefined;
-    if (targetMessage.link_preview_md) {
-      const parsed = parseLinkPreviewMd(targetMessage.link_preview_md);
-      if (parsed) {
-        nestedLinkPreview = parsed as unknown as Record<string, unknown>;
-      }
-    } else {
+    // Nested link preview: link_preview_md (new, sealed: composed in) or metadata.linkPreview (legacy)
+    let legacyNestedLinkPreview: Record<string, unknown> | undefined;
+    if (!targetMessage.link_preview_md) {
       const msgMeta = targetMessage.metadata as Record<string, unknown> | null;
-      nestedLinkPreview = msgMeta?.['linkPreview'] as Record<string, unknown> | undefined;
+      legacyNestedLinkPreview = msgMeta?.['linkPreview'] as Record<string, unknown> | undefined;
     }
 
     // Skip ticket attach for message-level links so a copied reply doesn't render as the ticket card.
@@ -1267,12 +1282,12 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           where: { conversationId: targetMessage.conversationId },
         });
 
+    // Attachments without their (sealed) names: the template puts them back, in this order.
     const attachments = messageAttachments.map((att) => ({
       id: att.id,
       entityType: att.entityType,
       entityId: att.entityId,
       storageProvider: att.storageProvider,
-      originalFilename: att.originalFilename,
       mimetype: att.mimetype,
       size: att.size,
       width: att.width ?? null,
@@ -1286,7 +1301,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       thumbnailUrl: att.thumbnailUrl ?? null,
     }));
 
-    const previewData: MessagePreviewData = {
+    const previewData: Omit<MessagePreviewData, 'content' | 'attachments' | 'ticket'> & {
+      attachments?: typeof attachments;
+      ticket?: Omit<TicketPreviewSnapshot, 'description'>;
+    } = {
       url: rawUrl,
       messageId: targetMessage.messageId,
       channelId: channel.id,
@@ -1295,17 +1313,15 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       senderId: senderUser.id,
       senderName: senderUser.displayName || senderUser.name,
       senderAvatar: senderUser.picture ?? undefined,
-      content: plainForLength.length > 300 ? rawContent.slice(0, 600) : rawContent,
       timestamp: targetMessage.createdAt.toISOString(),
       replyCount: conv.replyCount,
       isDeleted: targetMessage.isDeleted,
       hasAttachment: attachments.length > 0,
       attachments: attachments.length > 0 ? attachments : undefined,
-      nestedLinkPreview: nestedLinkPreview ?? undefined,
+      nestedLinkPreview: legacyNestedLinkPreview ?? undefined,
       ticket: ticket ? {
         id: ticket.id,
         title: ticket.title,
-        description: ticket.description,
         statusV2: ticket.statusV2,
         priority: ticket.priority,
         xyneId: ticket.xyneId,
@@ -1319,11 +1335,26 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         boardId: ticket.boardId,
         createdAt: ticket.createdAt.toISOString(),
         updatedAt: ticket.updatedAt.toISOString(),
-      } satisfies TicketPreviewSnapshot : undefined,
+      } : undefined,
     };
 
-    const md = serializeMessagePreviewMd(previewData);
-    if (!md) return false;
+    const composed = await composeSafe(
+      {
+        template: messagePreviewMdTemplate,
+        inputs: {
+          // Plain JSON fields only (undefined dropped, as the md serializer drops them).
+          preview: JSON.parse(JSON.stringify(previewData)) as Record<string, unknown>,
+          content: targetMessage.content,
+          ...(contentMaxLength ? { contentMaxLength } : {}),
+          attachmentNames: messageAttachments.map((att) => att.originalFilename),
+          ticketDescription: ticket?.description ?? null,
+          nestedLinkPreviewMd: targetMessage.link_preview_md ?? null,
+        },
+      },
+      { workspaceId: this.ctx.workspaceId },
+    );
+    if (composed.unchanged) return false;
+    const md = composed.value;
 
     await withWorkspaceScope(() => db.message.update({
       where: { messageId },
@@ -1990,15 +2021,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     const { entityId: messageId } = job;
     const previousValue = job.previousValue as MessagePreviousValue | undefined;
     // The content is sealed: whether it was a slash-command artifact is a fact.
-    const previousFacts = previousValue
-      ? await readRowFacts(
-          'Message',
-          { content: previousValue.content ?? null },
-          { content: { slashArtifactCommand: derive.slashArtifactCommand } },
-          this.ctx.workspaceId,
-        )
-      : null;
-    if (!previousValue || previousFacts?.content?.slashArtifactCommand) {
+    const previousFacts = previousValue ? await previousContentFacts(previousValue, this.ctx.workspaceId) : null;
+    if (!previousValue || previousFacts?.slashArtifactCommand) {
       await syncMessageArtifact(db, messageId);
     }
     // Emit MESSAGE.DELETED to trigger cleanup of surface links and nudges.
@@ -2205,13 +2229,12 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     } as const;
     const [currentFacts, previousFacts] = await Promise.all([
       readRowFacts('Message', currentMessage, factsSpec, this.ctx.workspaceId),
-      readRowFacts('Message', { content: previousValue.content ?? null }, factsSpec, this.ctx.workspaceId),
+      previousContentFacts(previousValue, this.ctx.workspaceId),
     ]);
     const touchesArtifact =
-      !!currentFacts.content?.slashArtifactCommand || !!previousFacts.content?.slashArtifactCommand;
+      !!currentFacts.content?.slashArtifactCommand || !!previousFacts?.slashArtifactCommand;
     const contentChanged =
-      previousValue.content !== undefined &&
-      currentFacts.content?.textDigest !== previousFacts.content?.textDigest;
+      previousFacts !== null && currentFacts.content?.textDigest !== previousFacts.textDigest;
 
     if (!previousValue.isDeleted && currentMessage.isDeleted) {
       if (touchesArtifact) await syncMessageArtifact(db, previousValue.messageId);
@@ -2385,7 +2408,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
    * Handle bot mentions - trigger bot execution when @mentioned in channels/threads
    */
   private async handleBotMentions(
-    message: { messageId: string; senderId: string; content: string; conversationId: string },
+    message: { messageId: string; senderId: string; content: UnreadableString; conversationId: string },
+    mentionedUserIds: string[],
     conversation: { channelId: string; initialMessageId: string | null },
     channel: { id?: string; name: string | null; scopeType: string | null } | null,
     sender: { name: string; userType?: string } | null,
@@ -2421,8 +2445,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       // Check if this is a thread reply
       const isThreadReply = conversation.initialMessageId && conversation.initialMessageId !== message.messageId;
 
-      // Extract bot user IDs from explicit @mentions in content
-      const botMentions = await extractBotMentions(message.content);
+      // Bot users among the explicit @mentions (a fact of the sealed content)
+      const botMentions = await extractBotMentions(mentionedUserIds);
 
       // Thread continuation: if the user replies in a thread that was started by a bot
       // (with no explicit @mention), auto-route to that same bot. This allows natural
@@ -2485,18 +2509,17 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
             continue;
           }
 
-          // Extract plain-text question. Both paths must strip HTML since message
-          // content is stored as TipTap HTML, not plain text.
-          let question = threadBotInfo
-            ? extractPlainTextFromHtml(message.content)
-            : this.extractQuestionFromMention(message.content, botUserId);
-
-          if (!question.trim()) {
-            const isFirstMessageInThread = conversation.initialMessageId === message.messageId;
-            question = (isFirstMessageInThread || !conversation.initialMessageId)
+          // The question is the message as plain text (for an explicit mention, without the
+          // bot's own mention span), composed from the sealed content; the fallback stands in
+          // when it is empty.
+          const isFirstMessageInThread = conversation.initialMessageId === message.messageId;
+          const question = await this.composeBotQuestion(
+            message.content,
+            threadBotInfo ? null : botUserId,
+            (isFirstMessageInThread || !conversation.initialMessageId)
               ? 'What all can you do and how can you help me?'
-              : 'What happened in this thread until now?';
-          }
+              : 'What happened in this thread until now?',
+          );
 
           await executeBotForMention({
             bot: { botUserId, botId, botDefinition },
@@ -2523,15 +2546,24 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
   }
 
   /**
-   * Extract the question from an explicit @mention message: removes the bot's
-   * mention span then strips remaining HTML tags to return plain text.
+   * The question a bot is asked: the message's text (HTML stripped), without the bot's own
+   * mention span when `botUserId` is given; `fallback` when that leaves nothing.
    */
-  private extractQuestionFromMention(content: string, botUserId: string): string {
-    return extractPlainTextFromHtml(
-      content.replace(
-        new RegExp(`<span[^>]*data-user-id="${botUserId}"[^>]*>@[^<]*</span>`, 'g'),
-        '',
-      ),
+  private async composeBotQuestion(
+    content: UnreadableString,
+    botUserId: string | null,
+    fallback: string,
+  ): Promise<UnreadableString | string> {
+    const workspaceId = this.ctx.workspaceId;
+    let html = content;
+    if (botUserId) {
+      const stripped = await composeSafe({ template: botMentionQuestionHtmlTemplate, inputs: { content, botUserId } }, { workspaceId });
+      if (!stripped.unchanged) html = stripped.value;
+    }
+    const question = await composeSafe(
+      { template: joinTextTemplate, inputs: { parts: [{ sealed: html, steps: ['stripHtml'], fallback }] } },
+      { workspaceId },
     );
+    return question.unchanged ? fallback : question.value;
   }
 }

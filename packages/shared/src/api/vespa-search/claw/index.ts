@@ -1,5 +1,6 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { searchAnswerSchema } from '../hits.js';
 
 // ── cmd+K search for the Claw MCP (/vespaSearch/claw) ──
 // /schema is not moved: it answers text/plain, which a typed route cannot send.
@@ -18,7 +19,7 @@ export const claw = route('/claw', {
     method: 'GET',
     path: '',
     query: z.record(z.string(), z.unknown()),
-    response: z.looseObject({ success: z.literal(true) }),
+    response: searchAnswerSchema.extend({ success: z.literal(true) }),
   },
   intent: {
     method: 'GET',

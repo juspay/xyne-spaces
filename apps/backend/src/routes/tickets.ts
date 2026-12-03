@@ -57,7 +57,7 @@ router.patch('/:ticketId', ticketController.updateTicket);
 // Workflow metrics for tickets dashboard
 router.get('/workflow-metrics', analyticsAuthMiddleware.requireWorkspaceContext, analyticsController.getWorkflowMetrics);
 // Disabled (LLM)
-// router.post('/duplicates', validate(ticketDuplicateCheckSchema), ticketController.checkDuplicateTickets);
+// (the duplicates check was removed: it was not routed)
 // router.post('/:ticketId/duplicates/recheck', ticketController.recheckTicketDuplicates);
 // router.post('/suggest-board', validate(ticketBoardSuggestionSchema), ticketController.suggestBoard);
 // router.post('/suggest-fields', validate(ticketFieldSuggestionsSchema), ticketController.suggestFields);

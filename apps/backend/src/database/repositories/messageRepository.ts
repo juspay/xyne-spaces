@@ -1,7 +1,7 @@
 import { BaseRepository } from './base';
 import { PaginationOptions, PaginatedResult, QueryOptions } from '@/types/database';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
-import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType, type UnreadableString } from '@xyne/shared';
+import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType, UnreadableString } from '@xyne/shared';
 import type { DbMessage } from '@/database/db';
 
 //import { queueMessageIngestion } from '@/queues/vespaQueue';
@@ -13,7 +13,7 @@ export interface CreateMessageInput {
   conversationId: string;
   childConversationId?: string;
   senderId: string;
-  content: string;
+  content: string | UnreadableString;
   msgType?: MessageType; // 'USER' | 'BOT'
   hasAttachment?: boolean;
   showInChannel?: boolean;
@@ -26,7 +26,7 @@ export interface CreateMessageInput {
 }
 
 export interface UpdateMessageInput {
-  content?: string;
+  content?: string | UnreadableString;
   childConversationId?: string;
   msgType?: MessageType;
   hasAttachment?: boolean;
@@ -93,8 +93,9 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
   }
 
   // Markdown messages render via rehype-raw on the client (raw HTML executes),
-  private sanitizeMarkdownContent(data: { content?: string; metadata?: Record<string, any> | null }): void {
-    if (data.metadata?.contentFormat === 'markdown' && data.content) {
+  // A sealed content was cleaned by compose when it was built (markdownContentTemplate).
+  private sanitizeMarkdownContent(data: { content?: string | UnreadableString; metadata?: Record<string, any> | null }): void {
+    if (data.metadata?.contentFormat === 'markdown' && typeof data.content === 'string' && data.content) {
       data.content = sanitizeMessageContent(data.content);
     }
   }
@@ -161,18 +162,25 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
     
     // Content is required unless there are attachments OR it's a SYSTEM message with metadata
     const isSystemMessageWithMetadata = data.msgType === MessageType.SYSTEM && data.metadata;
-    if (!data.hasAttachment && !isSystemMessageWithMetadata && (!data.content || data.content.trim() === '')) {
+    // A sealed content (a box) has no text to look at here: it is checked like stored ciphertext,
+    // by the length the encryption service measured when the caller passes it.
+    const sealed = data.content instanceof UnreadableString;
+    const text = typeof data.content === 'string' ? data.content : undefined;
+    if (!data.hasAttachment && !isSystemMessageWithMetadata && !sealed && (!text || text.trim() === '')) {
       throw new Error('content is required when no attachments are present');
     }
-    
+    if (sealed && data.contentLength !== undefined) {
+      this.validateVisibleLength(data.contentLength);
+    }
+
     // Validate content if provided
-    if (data.content && data.content.trim() !== '') {
-      await this.validateString(data.content, 'content');
+    if (text && text.trim() !== '') {
+      await this.validateString(text, 'content');
       // Ciphertext has no visible length to measure. A caller that turned plaintext into it
       // passes the length the encryption service measured with the same rule (derived
       // `text.length`); ciphertext copied from a stored row was checked when first written.
-      if (!isEncryptedField(data.content)) {
-        this.validateContentLength(data.content); // Max 10k visible characters
+      if (!isEncryptedField(text)) {
+        this.validateContentLength(text); // Max 10k visible characters
       } else if (data.contentLength !== undefined) {
         this.validateVisibleLength(data.contentLength);
       }
@@ -260,7 +268,8 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
   }
 
   async update(id: string, data: UpdateMessageInput): Promise<DbMessage> {
-    if (data.content) {
+    // A sealed content (a box) has no text to look at: it is checked when it was composed.
+    if (typeof data.content === 'string' && data.content) {
       await this.validateString(data.content, 'content');
       // As on create: ciphertext has no visible length to measure (its own length is not the
       // text's), so it is not checked here.
@@ -478,13 +487,18 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
     await this.validateString(data.conversationId, 'conversationId');
     await this.validateString(data.senderId, 'senderId');
     
-    if (!data.hasAttachment && (!data.content || data.content.trim() === '')) {
+    const sealedContent = data.content instanceof UnreadableString;
+    const plainContent = typeof data.content === 'string' ? data.content : undefined;
+    if (!data.hasAttachment && !sealedContent && (!plainContent || plainContent.trim() === '')) {
       throw new Error('content is required when no attachments are present');
     }
-    
-    if (data.content && data.content.trim() !== '') {
-      await this.validateString(data.content, 'content');
-      this.validateContentLength(data.content); // Max 10k visible characters
+    if (sealedContent && data.contentLength !== undefined) {
+      this.validateVisibleLength(data.contentLength);
+    }
+
+    if (plainContent && plainContent.trim() !== '') {
+      await this.validateString(plainContent, 'content');
+      this.validateContentLength(plainContent); // Max 10k visible characters
     }
 
     if (data.msgType) {

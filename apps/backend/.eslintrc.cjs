@@ -66,6 +66,13 @@ const SEALED_MODELS = [
 const DB_TYPES_MESSAGE =
   'Use the types in @/database/db (Db, DbTx, DbMessage, DbTicket<{ include: ... }>, ...): Prisma\'s own types say string where db returns an UnreadableString.';
 const DB_TYPE_IMPORT_PATHS = [{ name: '@prisma/client', importNames: ['PrismaClient', ...SEALED_MODELS], message: DB_TYPES_MESSAGE }];
+// A Postgres driver reads tables around the unreadable layer (sealed columns would come back as
+// plain strings). Only Zero's own connection and the dashboard connectors (customer data sources,
+// not our tables) use one.
+const PG_DRIVER_IMPORT_PATHS = [
+  { name: 'pg', message: 'Read our tables through db (src/database/client.ts): sealed columns come back as UnreadableString there.' },
+  { name: 'postgres', message: 'Read our tables through db (src/database/client.ts): sealed columns come back as UnreadableString there.' },
+];
 const DB_TYPE_SYNTAX = [
   { selector: "TSQualifiedName[left.name='Prisma'][right.name='TransactionClient']", message: DB_TYPES_MESSAGE },
   {
@@ -103,7 +110,7 @@ module.exports = {
     'no-case-declarations': 'off',
     'no-console': 'error',
     'no-restricted-imports': ['error', {
-      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS],
+      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS, ...PG_DRIVER_IMPORT_PATHS],
       patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS],
     }],
     'no-restricted-syntax': ['error', ...DB_TYPE_SYNTAX],
@@ -159,6 +166,13 @@ module.exports = {
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
         'no-restricted-syntax': 'off',
+      },
+    },
+    {
+      // Zero's own upstream connection, and the dynamic-dashboard connectors (customer databases).
+      files: ['src/zero/server.ts', 'src/services/dynamicDashboard/dataSource/connectors/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
       },
     },
   ],

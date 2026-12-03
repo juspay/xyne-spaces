@@ -14,7 +14,15 @@
      VespaCallDocument
    } from '@/vespa/src/types';
    import { logger } from '@/utils/logger';
+import type { UnreadableString } from '@xyne/shared';
 import type { Db } from '@/database/db';
+
+/**
+ * A hit's display text: plain, or a sealed column as `db` read it (message content, ticket description,
+ * attachment name, canvas / call title, call or RCA summary; see displayFields.ts). The search answer's
+ * contract opens the sealed ones for the caller.
+ */
+export type HitText = string | UnreadableString;
 
    // Frontend-compatible result type (matches DisplaySearchResult from dashboard/src/types/search.ts)
    
@@ -22,9 +30,9 @@ import type { Db } from '@/database/db';
    export interface TransformedSearchResult {
      id: string;
      type: 'user' | 'conversation' | 'channel' | 'ticket' | 'attachment' | 'collection' | 'call';
-     title: string; // Channel name for messages, document title for others
-     subtitle: string;
-     context?: string; // Message content for display (used by SearchResultItem)
+     title: HitText; // Channel name for messages, document title for others
+     subtitle: HitText;
+     context?: HitText; // Message content for display (used by SearchResultItem)
      /** Collection hits under the `claw` summary: the matched chunks, best first. `index` is the
       *  chunk's position in the file (what kb-get-chunks pages by), left off when it can't be
       *  recovered. */
@@ -67,7 +75,7 @@ import type { Db } from '@/database/db';
        assignedTo?: string;
        assigneeName?: string;
        attachmentId?: string;
-       fileName?: string;
+       fileName?: HitText;
        fileSize?: number;
        mimeType?: string;
        internalUrl?: string;
@@ -91,7 +99,7 @@ import type { Db } from '@/database/db';
        participantResponses?: string[];
        participantNames?: string[];
        participantEmails?: string[];
-       title?: string;
+       title?: HitText | null;
        createdByUserId?: string;
        roomLink?: string;
        callOrigin?: string;

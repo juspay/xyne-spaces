@@ -531,6 +531,8 @@ export const auth = defineAuth(api, {
     addLabels: 'session',
     removeLabels: 'session',
     mentions: 'session',
+    markdown: 'session',
+    updateMarkdown: 'session',
     upload: 'session',
     create: 'session',
   },

@@ -13,6 +13,7 @@ import { callSubject, isRecording } from '@/utils/callTypeUtils';
 import { extractEmailAddress } from '@/utils/email';
 import { readFromYSweet } from '@/utils/ysweetUtils';
 import { logger } from '@/utils/logger';
+import { SealedMailTooLargeError, attachmentByteLength, concatMailText, type MailText } from '@/services/email/sealedMail';
 
 type SendRecordingEmailInput = RouteBody<typeof api.calls.call.sendEmail>;
 type RecordingEmailAttachmentKind = SendRecordingEmailInput['attachments'][number];
@@ -55,16 +56,6 @@ const normalizedEmail = (value: string): string => value.trim().toLowerCase();
 const normalizeRecipients = (recipients: readonly string[]): string[] => [
   ...new Set(recipients.map(normalizedEmail).filter(Boolean)),
 ];
-
-const filenameStem = (value: string, fallback: string): string => {
-  const sanitized = value
-    .trim()
-    .replace(/[\\/:*?"<>|]+/g, '-')
-    .replace(/\s+/g, ' ')
-    .replace(/\.+$/g, '')
-    .trim();
-  return sanitized || fallback;
-};
 
 const filenameFromStoragePath = (path: string, fallback: string): string =>
   path.split('/').filter(Boolean).pop() || fallback;
@@ -440,11 +431,11 @@ export class RecordingEmailController {
     const markdown = await convertBlockNoteToMarkdown(
       ySweetBlocks.length > 0 ? ySweetBlocks : storedBlocks
     );
-    const content = Buffer.from(
-      `# ${canvas.title || fallbackTitle}\n\n${markdown}`.trimEnd() + '\n',
-      'utf8'
-    );
-    if (content.length > MAX_ATTACHMENT_BYTES) {
+    // The canvas title is sealed: the file's heading and name are built where the mail is built.
+    const body = markdown.trimEnd();
+    const heading: MailText = [{ sealed: canvas.title, fallback: fallbackTitle }];
+    const content = { text: concatMailText('# ', heading, body ? `\n\n${body}\n` : '\n') };
+    if (attachmentByteLength(content) > MAX_ATTACHMENT_BYTES) {
       throw new RecordingEmailError(
         'Canvas attachment exceeds the 25MB email attachment limit',
         400
@@ -452,7 +443,7 @@ export class RecordingEmailController {
     }
 
     return {
-      name: `${filenameStem(canvas.title, fallbackTitle)}.md`,
+      name: [{ sealed: canvas.title, steps: ['filenameStem'], fallback: fallbackTitle }, '.md'],
       contentType: 'text/markdown',
       content,
     };
@@ -530,14 +521,7 @@ export class RecordingEmailController {
       );
     }
 
-    const totalBytes = attachments.reduce(
-      (sum, attachment) =>
-        sum +
-        (Buffer.isBuffer(attachment.content)
-          ? attachment.content.length
-          : Buffer.byteLength(attachment.content)),
-      0
-    );
+    const totalBytes = attachments.reduce((sum, attachment) => sum + attachmentByteLength(attachment.content), 0);
     if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       throw new RecordingEmailError(
         'Selected attachments exceed the 25MB email attachment limit. Remove a file and try again.',
@@ -601,17 +585,23 @@ export class RecordingEmailController {
       throw new RecordingEmailError('The connected email provider cannot send new email', 400);
     }
 
-    const result = await adapter.sendMailNew({
-      encryptedCredentials: sender.encryptedCredentials,
-      sourceId: sender.sourceId,
-      subject: input.subject.trim(),
-      body: input.body,
-      to,
-      cc,
-      bcc: [],
-      fromEmailAddress: sender.email,
-      ...(attachments.length > 0 ? { fileAttachments: attachments } : {}),
-    });
+    const result = await adapter
+      .sendMailNew({
+        encryptedCredentials: sender.encryptedCredentials,
+        sourceId: sender.sourceId,
+        subject: input.subject.trim(),
+        body: input.body,
+        to,
+        cc,
+        bcc: [],
+        fromEmailAddress: sender.email,
+        ...(attachments.length > 0 ? { fileAttachments: attachments } : {}),
+      })
+      .catch((error: unknown) => {
+        // A canvas attachment's sealed title puts the whole Gmail message through the encryption service, which takes a bounded size.
+        if (error instanceof SealedMailTooLargeError) throw new RecordingEmailError(error.message, 400);
+        throw error;
+      });
 
     logger.info('[RecordingEmail] sent', {
       callId: call.externalId,

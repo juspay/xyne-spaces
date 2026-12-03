@@ -35,7 +35,7 @@ import { findFormEntityValue } from '@/database/repositories/formEntityValueRepo
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { SafeStorageService, type EncryptedLayout } from '@/services/storage/safeStorageService';
 import { currentRequest } from '@/database/tenant/context';
-import { ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
+import { answerAsContract, ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
 import { uploadMultiple } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 import type { DbMessageAttachment } from '@/database/db';
@@ -1089,7 +1089,9 @@ export class AttachmentController {
   uploadAttachments = async (req: Request, res: Response): Promise<void> => {
     try {
       const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-      res.status(200).json(await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']));
+      const uploaded = await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']);
+      // The typed route's answer step: its contract opens the sealed file names.
+      res.status(200).json(await answerAsContract(api.attachments.upload, req, uploaded));
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
       res.status(error.status).json(error.body);
@@ -1102,7 +1104,7 @@ export class AttachmentController {
 type UploadedAttachments = {
   success: true;
   count: number;
-  attachments: Array<Pick<MessageAttachment, 'id' | 'originalFilename' | 'mimetype' | 'size' | 'url' | 'thumbnailUrl'>>;
+  attachments: Array<Pick<DbMessageAttachment, 'id' | 'originalFilename' | 'mimetype' | 'size' | 'url' | 'thumbnailUrl'>>;
 };
 
 /** The instance whose typed controllers (stream, download, thumbnail, upload) the API routes file places. */

@@ -97,6 +97,7 @@ export class SummarizeController {
         channelId: conversation.channelId,
         summarizationType: 'thread',
         modelName: agentsConfig.summariserModelName,
+        workspaceId: conversation.workspaceId,
       };
 
       const messageIdMappingObj: { [index: number]: string } = {};
@@ -300,6 +301,7 @@ export class SummarizeController {
         channelId: conversation.channelId,
         summarizationType: 'emailThread',
         modelName: allJAFAttachments.length > 0 ? agentsConfig.attachmentSummariserModelName : agentsConfig.deskSummariserModelName,
+        workspaceId: conversation.workspaceId,
       };
 
       const messageIdMappingObj: { [index: number]: string } = {};
@@ -358,7 +360,7 @@ export class SummarizeController {
 
       const channel = await db.channel.findUnique({
         where: { id: channelId },
-        select: { id: true, name: true },
+        select: { id: true, name: true, workspaceId: true },
       });
 
       if (!channel) {
@@ -456,6 +458,7 @@ export class SummarizeController {
         channelId,
         summarizationType: 'channel',
         modelName: agentsConfig.summariserModelName,
+        workspaceId: channel.workspaceId,
       };
 
       const messageIdMappingObj: { [index: number]: string } = {};
@@ -578,6 +581,8 @@ summarizeSearchMessage = async (req: Request, res: Response): Promise<void> => {
       summarizationType: 'searchMessage',
       searchQuery, // Include search query in context
       modelName: agentsConfig.summariserModelName,
+      // The search results come as plain text in the request; nothing sealed is sent.
+      workspaceId: (req as any).user?.workspaceId ?? '',
     };
 
     // Create message index to ID and conversationId mapping for citations (1-based index)
