@@ -33,7 +33,6 @@ import {
   UserPresenceStatus,
   FormContextType,
   FormEntityType,
-  QueryVisualizationType,
   DocType,
   UserResponsibility,
   AccessType,
@@ -13359,55 +13358,6 @@ export function createMutators(
       ),
     },
     query: {
-      upsert: defineContractMutator('query.upsert',
-        async ({ tx, args: { id, title, queryJson, entityType, targetEntity, visualType, dashboardId, createdBy, timestamp, mappingId } }) => {
-          const now = timestamp;
-
-          const existingQuery = await tx.run(zql.queries.where('id', id).one())
-
-          await tx.mutate.queries.upsert({
-            workspaceId: authData.workspaceId,
-            id: id,
-            title: title.trim(),
-            queryJson,
-            entityType: entityType ?? null,
-            targetEntity: targetEntity ?? null,
-            visualType: visualType ? (visualType as QueryVisualizationType) : null,
-            createdBy: existingQuery?.createdBy ?? createdBy,
-            updatedAt: now,
-            createdAt: existingQuery?.createdAt ?? now,
-          });
-
-          // If dashboardId is provided, create the mapping
-          if (dashboardId) {
-            // Check for duplicate mapping
-            const duplicate = await tx.run(
-              zql.dashboard_queries_mapping
-                .where('dashboardId', dashboardId)
-                .where('queryId', id)
-                .one(),
-            );
-            if (!duplicate) {
-              const newMappingId = mappingId;
-              if (!newMappingId) {
-                throw new Error('mappingId is required when creating a new dashboard query mapping');
-              }
-              const existingMappings = await tx.run(
-                zql.dashboard_queries_mapping.where('dashboardId', dashboardId),
-              );
-              await tx.mutate.dashboard_queries_mapping.insert({
-                workspaceId: authData.workspaceId,
-                id: newMappingId,
-                dashboardId,
-                queryId: id,
-                sequence: existingMappings.length,
-                createdAt: now,
-                updatedAt: now,
-              });
-            }
-          }
-        },
-      ),
       delete: defineContractMutator('query.delete',
         async ({ tx, args: { id } }) => {
           const mapping = await tx.run(zql.dashboard_queries_mapping.where('queryId', id).one());

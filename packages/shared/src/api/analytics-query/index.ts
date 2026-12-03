@@ -1,6 +1,6 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
-import { FormEntityType } from '../../zero/types.js';
+import { FormEntityType, QueryVisualizationType } from '../../zero/types.js';
 
 // ── Analytics query (/analytics-query): the query builder's field list, validate and run ──
 // Logged-in users in a workspace with ANALYTICS admin access (admins and owners). Rows are still
@@ -218,12 +218,24 @@ export const analyticsQuery = route('/analytics-query', {
       data: z.object({ system: z.array(fieldInfo), custom: z.array(fieldInfo) }),
     }),
   },
-  /** Checks a query against the entity's fields without running it. */
-  validate: {
+  /**
+   * Saves a query as a dashboard widget: creates it, or replaces the one `id` names. The query is
+   * checked as a run checks it (an invalid one is refused, not stored), and the author is the caller.
+   * With `dashboardId`, the widget is added to that dashboard (once). Answers the widget's id.
+   */
+  save: {
     method: 'POST',
-    path: '/validate',
-    body: analyticsQueryBody,
-    response: z.object({ success: z.literal(true), valid: z.literal(true) }),
+    path: '/queries',
+    body: z.object({
+      id: z.string().min(1).max(MAX_FIELD_NAME_LENGTH).optional(),
+      title: z.string().trim().min(1).max(200),
+      visualType: z.nativeEnum(QueryVisualizationType),
+      /** The widget's serialized grid cell. */
+      position: z.string().max(200).optional(),
+      dashboardId: z.string().min(1).max(MAX_FIELD_NAME_LENGTH).optional(),
+      query: analyticsQueryBody,
+    }),
+    response: z.object({ success: z.literal(true), id: z.string() }),
   },
   /** Runs a query: rows, or one row per group with its aggregations. */
   run: {

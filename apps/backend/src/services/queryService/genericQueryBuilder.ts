@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import {
   GenericQuery,
   Aggregation,
@@ -10,9 +10,17 @@ import {
   isSupportedEntityType,
   normalizeValueForOperator,
   MAX_QUERY_LIMIT,
+  type SupportedEntityType,
 } from './types';
 import { PrismaFieldType, getFieldMetadata, getModelFields, hasField } from './genericFieldRegistry';
 import { logger } from '@/utils/logger';
+
+/** The reads the builder makes on a model (see getModel). */
+interface ReadDelegate {
+  findMany(args: object): Promise<unknown[]>;
+  aggregate(args: object): Promise<unknown>;
+  groupBy(args: object): Promise<unknown[]>;
+}
 
 /** Returned to the caller instead of the raw error, which can carry Prisma's view of the schema. */
 function executionFailure(code: string, error: unknown, startTime: number): QueryResult {
@@ -134,7 +142,7 @@ export class GenericQueryBuilder {
    * Find the best default date field for an entity.
    * Prefers createdAt, then updatedAt, then any DateTime field.
    */
-  private getDefaultDateField(modelName: string): string | undefined {
+  private getDefaultDateField(modelName: Prisma.ModelName): string | undefined {
     const fields = getModelFields(modelName);
     if (!fields) return undefined;
 
@@ -166,17 +174,20 @@ export class GenericQueryBuilder {
    * Get the Prisma model for a given entity type.
    * Uses a whitelist approach to prevent SQL injection via dynamic model access.
    */
-  private getModel(entityType: string) {
-    const modelMap: Record<string, any> = {
+  /**
+   * The entity's model, as the reads this builder makes on it. Its args are built at run time
+   * (field names arrive in the request, checked against ANALYTICS_ENTITIES), so they are plain
+   * objects rather than each model's own Prisma input types. The type offers reads only.
+   */
+  private getModel(entityType: string): ReadDelegate {
+    if (!isSupportedEntityType(entityType)) {
+      throw new Error(`Unsupported entity type: ${entityType}`);
+    }
+    const models: Record<SupportedEntityType, unknown> = {
       TICKET: this.prisma.ticket,
       USER_WORKLOAD_MAPPING: this.prisma.userWorkloadMapping,
     };
-
-    const model = Object.prototype.hasOwnProperty.call(modelMap, entityType) ? modelMap[entityType] : undefined;
-    if (!model) {
-      throw new Error(`Unsupported entity type: ${entityType}`);
-    }
-    return model;
+    return models[entityType] as ReadDelegate;
   }
 
   /**
@@ -632,18 +643,12 @@ export class GenericQueryBuilder {
         // Use { NOT: { [field]: { not: null } } } which means "NOT (field IS NOT NULL)" = "field IS NULL"
         return fieldMetadata.isRequired ? { NOT: { [field]: { not: null } } } : { [field]: null };
       }
-      if (fieldMetadata.enumValues) {
-        return fieldMetadata.isRequired ? { NOT: { [field]: { not: null } } } : { [field]: null };
-      }
       return { OR: [{ [field]: null }, { [field]: '' }] };
     }
 
     if (operator === 'isNotEmpty') {
       if (fieldMetadata.type === 'DateTime') {
         // For required fields, isNotEmpty is always true - no filter needed
-        return fieldMetadata.isRequired ? {} : { [field]: { not: null } };
-      }
-      if (fieldMetadata.enumValues) {
         return fieldMetadata.isRequired ? {} : { [field]: { not: null } };
       }
       return {
