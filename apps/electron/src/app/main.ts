@@ -17,7 +17,6 @@ import { installElectronLogStackHook, Logger } from '../services/logger/Logger';
 import { localHarnessBridge } from '../services/local-harness';
 import { BrowserWindow } from 'electron';
 import { EnrollmentEvent } from '../services/logger/enrollment-events';
-import { startVersionChecker, stopVersionChecker } from '../services/version-checker';
 import ElectronEvent from '../services/logger/electron-events';
 import { meetingDetectorService } from '../services/meeting-detector';
 import { initTray } from '../services/tray';
@@ -105,9 +104,6 @@ app.on('before-quit', async () => {
 
   // Log app quit event
   Logger.info(ElectronEvent.APP_QUIT, {}, 'App');
-
-  // Stop version checker
-  stopVersionChecker();
 
   // Stop meeting detector
   meetingDetectorService.stop();
@@ -206,9 +202,6 @@ async function initializeApp(): Promise<void> {
   if (config.useBundledUI) {
     void initializeUIUpdater();
   }
-  // Start version checker to auto-reload on new deployments
-  startVersionChecker();
-
   // Start meeting detector (macOS only, event-driven)
   startMeetingDetectorInBackground();
 

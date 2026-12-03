@@ -11,6 +11,7 @@ import { canvasService, fetchTicketPerAttempt } from '../services/Canvas/canvasS
 import type { YSweetAuthToken } from '../services/Canvas/canvasService';
 import { canvasPrefetchService } from '../services/Canvas/canvasPrefetchService';
 import { stopYjsProviderPermanently } from '../services/Canvas/yjsProviderTeardown';
+import { setCanvasUnsynced } from '../services/Canvas/unsyncedCanvasChanges';
 import { withFrameEncryption } from '../services/Canvas/encryptedWebSocket';
 import { logger, Event } from '../utils/logger';
 import { afterReturn, usePageCoverage } from './usePageCoverage';
@@ -126,9 +127,15 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
+  const unsyncedIdRef = useRef(Symbol('canvas'));
   useEffect(() => {
     hasLocalChangesRef.current = hasLocalChanges;
+    setCanvasUnsynced(unsyncedIdRef.current, hasLocalChanges);
   }, [hasLocalChanges]);
+  useEffect(() => {
+    const id = unsyncedIdRef.current;
+    return (): void => setCanvasUnsynced(id, false);
+  }, []);
 
   // Present to the others only while the canvas is on screen: not under full-page search, as
   // leaving the canvas made the user, and present again once back on it.
