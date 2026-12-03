@@ -105,9 +105,8 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
     const tabs = canViewHistory
       ? DESK_SETTINGS_TABS
       : DESK_SETTINGS_TABS.filter(tab => tab.id !== 'history');
-    if (isCall) {
-      return tabs.filter(tab => ['assignment', 'Agent', 'metrics', 'history'].includes(tab.id));
-    }
+    // Only call and app desks use a call connection.
+    const tabs = isCall || isApp ? visible : visible.filter(tab => tab.id !== 'telephony');
     return isEmail || isSocial ? tabs : tabs.filter(tab => tab.id !== 'automation');
   }, [isCall, isEmail, isSocial, canViewHistory]);
 
