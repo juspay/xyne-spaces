@@ -986,11 +986,11 @@ export class TicketController {
         logger.info(`[TicketController] Ticket direct fields updated: ${ticketId}`, { fields: Object.keys(directUpdates) });
       }
 
-      // A status change (set directly, or by a stage move from the stage's default status) or an
-      // archive/restore changes the workload of the ticket's assignee and the people in its role
-      // slots. Read after every update above so the refresh sees the final assignee, group and
-      // board. Best-effort: a failed refresh must not fail the update.
-      if (statusV2 !== undefined || stageName || isArchived !== undefined) {
+      // A stage move can change the status (to the stage's default status) without going through
+      // updateTicketFields, which refreshes workload for direct status and archive changes. Read
+      // after every update above so the refresh sees the final assignee, group and board.
+      // Best-effort: a failed refresh must not fail the update.
+      if (stageName) {
         try {
           const current = await prismaClient.ticket.findUnique({
             where: { id: ticketId },

@@ -1,7 +1,6 @@
 import { DatabaseClient } from '@/database/client';
 import { TicketStatusV2 } from '@xyne/shared';
 import { withWorkspaceScope } from '@/database/tenant/context';
-import { repositories } from '@/database/repositories';
 import { logger } from './logger';
 
 const db = DatabaseClient.getInstance();
@@ -106,7 +105,7 @@ export async function syncWorkloadForUsers(
       _count: { _all: true },
     }),
     withWorkspaceScope(() =>
-      repositories.userWorkloadMapping.findMany({
+      db.userWorkloadMapping.findMany({
         where: { userGroupId, boardId, userId: { in: uniqueUserIds } },
       }),
     ),
@@ -196,7 +195,7 @@ export async function syncWorkloadForUsers(
     changed.map(({ userId, activeTasks, totalTasks }) =>
       // Writes the row of the assignee rather than the caller, so it runs above the caller's own scope.
       withWorkspaceScope(() =>
-        repositories.userWorkloadMapping.upsert({
+        db.userWorkloadMapping.upsert({
           where: {
             userId_userGroupId_boardId: {
               userId,
