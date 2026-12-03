@@ -63,11 +63,13 @@ const loginQuery = z.object({
   invitationId: z.string().optional(),
 });
 const callbackQuery = z.object({ code: z.string().optional(), state: z.string().optional(), error: z.string().optional() });
+// The desktop app sends `null` for a value it does not have (`invitationId` when the login has no
+// invitation, `codeVerifier` after a restart), so each field may be null as well as missing.
 const exchangeElectronBody = z.object({
-  code: z.string().optional(),
-  state: z.string().optional(),
-  codeVerifier: z.string().optional(),
-  invitationId: z.string().optional(),
+  code: z.string().nullish(),
+  state: z.string().nullish(),
+  codeVerifier: z.string().nullish(),
+  invitationId: z.string().nullish(),
 });
 const cookies = AUTH_FLOW_COOKIES;
 
