@@ -15,10 +15,9 @@ import { logger } from '@/utils/logger';
  * - a call with a body sends `{ "envelope": "<ciphertext>" }` as its JSON body;
  * - a call without one (GET, multipart uploads) sends `{ jwt, iat }` in the CLAW_USER_ENVELOPE_HEADER
  *   header; its query and file parts are sent as they are (no contract encrypts them).
- * `jwt` is the token Claw signs for the user it acts as (ES256, its signing key), `iat` when Claw
- * made the call (ms since the epoch). The encryption service opens the envelope and verifies the
- * token (Claw's signing public key, PROXY_CLAW_SIGNING_KEYS: signature, audience, issuer, expiry)
- * before it answers; the
+ * `jwt` names the user Claw acts as, `iat` when Claw made the call (ms since the epoch). The
+ * encryption service opens the envelope with Claw's pinned key: only Claw's private key makes one
+ * that opens, so an envelope that opens is Claw's call. The
  * contract's encrypted fields come back sealed for the Claw lane, so the backend never holds them
  * as plaintext, and the route's encryption steps turn them into workspace-DEK ciphertext.
  */
@@ -54,8 +53,8 @@ function refuse(res: Response, reason: string, req: Request): void {
 }
 
 /**
- * The login of a Claw user route: has the encryption service open the envelope and verify its
- * token, refuses one older than CLAW_USER_REQUEST_MAX_AGE_SECONDS, and loads the token's user with
+ * The login of a Claw user route: has the encryption service open the envelope, refuses one older
+ * than CLAW_USER_REQUEST_MAX_AGE_SECONDS, and loads the token's user with
  * the session login's checks. The answer is
  * encrypted for the Claw lane (`req.proxyClient`), as the route's encryption steps do for the proxy.
  */
@@ -80,7 +79,7 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
       if (!Number.isFinite(opened.iat) || opened.iat > now + FUTURE_SKEW_MS || now - opened.iat > config.clawUser.requestMaxAgeSeconds * 1000) {
         return refuse(res, 'envelope expired', req);
       }
-      // Verified by the encryption service as it opened the envelope.
+      // Claw's: the envelope opened with its pinned key.
       const claims = clawUserTokenClaims(opened.jwt);
       if (!claims) return refuse(res, 'token claims invalid', req);
 

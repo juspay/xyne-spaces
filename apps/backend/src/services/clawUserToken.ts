@@ -5,8 +5,8 @@ import { config } from '@/config/env';
  * The token the backend gives a Claw agent run for its user: minted (HS256, CLAW_USER_JWT_SECRET)
  * when a user runs an agent (the Xyne AI page, the dashboard AI, the daily brief) or mentions one
  * in a channel. Its own secret and audience keep it off every other route. Claw's own calls as a
- * user (/internal/claw/user/...) carry a token Claw signs itself (ES256, its signing key), which the
- * encryption service verifies: clawUserTokenClaims reads it.
+ * user (/internal/claw/user/...) carry a token inside the envelope only Claw can encrypt:
+ * clawUserTokenClaims reads it.
  */
 const AUDIENCE = 'claw-user';
 const ISSUER = 'xyne';
@@ -37,9 +37,8 @@ export function mintClawUserToken(claims: ClawUserClaims): string | undefined {
 }
 
 /**
- * The claims of the token in a Claw call as a user, which the encryption service verified as it
- * opened the envelope (ES256 with Claw's signing public key, PROXY_CLAW_SIGNING_KEYS: signature,
- * audience, issuer, expiry), or undefined when they are not the claims a Claw user token carries.
+ * The claims of the token in a Claw call as a user (Claw's: the encryption service opened its
+ * envelope with Claw's pinned key), or undefined when they are not the claims a Claw user token carries.
  */
 export function clawUserTokenClaims(token: string): ClawUserClaims | undefined {
   const claims = jwt.decode(token, { json: true });

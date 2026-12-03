@@ -264,12 +264,10 @@ export type OpenClawUserEnvelopeInput = {
 };
 
 export type OpenClawUserEnvelopeResult = {
-  /** As Claw sent it, verified by the encryption service (ES256 with Claw's signing public key: signature, audience, issuer, expiry). */
+  /** As Claw sent it: the envelope opened with the pinned Claw key, so it is Claw's. */
   jwt: string;
   /** When Claw made the request (ms since the epoch). */
   iat: number;
-  /** The verified JWT's workspaceId claim. */
-  workspaceId: string;
   /** The payload; its encrypted fields are Claw-lane transit ciphertext for transformRequest. */
   body: unknown;
   /** The version of the pinned Claw key that opened it (Claw's latest): the call's later encryption steps name it. */
