@@ -28,10 +28,9 @@ import {
   SidebarLeftClose,
   WalletDefault,
 } from '@xyne/icons';
-import { Download, Server, X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useClawAdminAccessQuery } from '../../hooks/useClawAdminAccess';
-import { useHasResourceAccess } from '../../hooks/usePermissions';
 import { useClawOrgManageAccess } from '../../hooks/useClawOrganization';
 import { useAuth } from '../../hooks/useAuth';
 import { useDailyBriefEnabled } from '../../hooks/useDailyBriefEnabled';
@@ -113,8 +112,6 @@ export interface AINavItem {
   /** Analytics name; emitted as data-track-* on the nav link when set. */
   trackName?: string;
   adminOnly?: boolean;
-  /** Claw admins and SDLC admins. */
-  sdlcAdminOnly?: boolean;
   orgManagerOnly?: boolean;
   /** Hidden unless the user has the scheduled morning brief switched on. */
   dailyBriefOnly?: boolean;
@@ -124,12 +121,10 @@ export function useVisibleAINavItems(onDailyBriefRoute = false): AINavItem[] {
   const { user } = useAuth();
   const { isAdmin } = useClawAdminAccessQuery(user?.id);
   const { canManage: canManageOrg } = useClawOrgManageAccess();
-  const isSdlcAdmin = useHasResourceAccess('SDLC');
   const { enabled: dailyBriefEnabled } = useDailyBriefEnabled();
   return NAV_ITEMS.filter(
     item =>
       (!item.adminOnly || isAdmin) &&
-      (!item.sdlcAdminOnly || isAdmin || isSdlcAdmin) &&
       (!item.orgManagerOnly || canManageOrg) &&
       (!item.dailyBriefOnly || dailyBriefEnabled === true || onDailyBriefRoute),
   );
@@ -149,14 +144,6 @@ export const NAV_ITEMS: AINavItem[] = [
     description: 'Agents, also called bots or AI helpers, with their skills and MCP tools',
     icon: LayoutGridStackDown as NavIcon,
     to: '/ai/library',
-  },
-  {
-    key: 'environments',
-    label: 'Environments',
-    description: 'Sandbox setups for SDLC repositories',
-    icon: Server as NavIcon,
-    to: '/ai/environments',
-    sdlcAdminOnly: true,
   },
   {
     key: 'digital-twin',

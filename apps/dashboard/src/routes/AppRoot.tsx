@@ -224,7 +224,6 @@ import type { ScreenSource } from '../types/electron';
 import ConfluenceMigrationScreen from './ConfluenceMigrationScreen/ConfluenceMigrationScreen';
 import AIScreen from './AIScreen/AIScreen';
 import AILibraryScreen from './AIScreen/screens/AILibraryScreen';
-import AIEnvironmentsScreen from './AIScreen/screens/AIEnvironmentsScreen';
 import AISandboxProfileScreen from './AIScreen/screens/AISandboxProfileScreen';
 import AIAdminScreen from './AIScreen/screens/AIAdminScreen';
 import AIAgentCreateScreen from './AIScreen/screens/AIAgentCreateScreen';
@@ -1128,14 +1127,8 @@ export const router = createBrowserRouter([
                   { path: 'daily-brief', element: <AIDailyBriefScreen /> },
                   { path: 'daily-brief/:briefDate', element: <AIDailyBriefScreen /> },
                   { path: 'library', element: <AILibraryScreen /> },
-                  {
-                    path: 'environments',
-                    element: (
-                      <RequireClawAdmin orSdlcAdmin>
-                        <AIEnvironmentsScreen />
-                      </RequireClawAdmin>
-                    ),
-                  },
+                  // Sandbox profiles now live in Admin; keep old links working.
+                  { path: 'environments', element: <Navigate to='../admin?tab=sandbox' replace /> },
                   { path: 'environments/profile/new', element: <AISandboxProfileScreen /> },
                   { path: 'environments/profile/:key/edit', element: <AISandboxProfileScreen /> },
                   {

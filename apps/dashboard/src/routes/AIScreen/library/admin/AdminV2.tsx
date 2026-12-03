@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useMemo, useState, type ReactElement } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Select,
@@ -28,6 +28,7 @@ import { RequestsTab } from './RequestsTab';
 import { AdminFooterSlotProvider, AdminToolbarSlotProvider } from './components/AdminToolbarSlot';
 import { ScheduledTab } from './ScheduledTab';
 import { UsageTab } from './UsageTab';
+import { EnvironmentsView } from '../../environments/EnvironmentsView';
 
 const PeopleTab = lazy(() => import('./PeopleTab').then(m => ({ default: m.PeopleTab })));
 import {
@@ -47,6 +48,7 @@ const ADMIN_TABS = [
   'usage',
   'scheduled',
   'global-mcp',
+  'sandbox',
   'people',
 ] as const;
 type TabKey = (typeof ADMIN_TABS)[number];
@@ -64,7 +66,6 @@ export default function AdminV2(): ReactElement {
   );
   const myOrgId = workspace?.orgId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
-  const { workspaceId } = useParams<{ workspaceId?: string }>();
   const [orgFilter, setOrgFilter] = useState<string>(MY_ORG);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null);
@@ -176,6 +177,7 @@ export default function AdminV2(): ReactElement {
       { id: 'usage', label: 'Usage' },
       { id: 'scheduled', label: 'Scheduled' },
       { id: 'global-mcp', label: 'Global MCP' },
+      { id: 'sandbox', label: 'Sandbox' },
       { id: 'people', label: 'People' },
     ],
     [],
@@ -229,18 +231,6 @@ export default function AdminV2(): ReactElement {
             trackPrefix='Admin tab'
           />
           <div ref={setToolbarSlot} className='flex flex-col gap-3 empty:hidden' />
-          <p className='text-xs text-muted-foreground'>
-            Sandbox profiles are managed in{' '}
-            <Link
-              to={`${workspaceId ? `/${workspaceId}` : ''}/ai/environments`}
-              className='text-primary hover:underline'
-              data-track-category='Claw Admin'
-              data-track-name='Open Environments'
-            >
-              Environments
-            </Link>
-            .
-          </p>
         </div>
       </div>
 
@@ -275,6 +265,11 @@ export default function AdminV2(): ReactElement {
             />
           )}
           {tab === 'global-mcp' && <GlobalMcpTab userId={userId} />}
+          {tab === 'sandbox' && (
+            <div className='min-h-0 flex-1'>
+              <EnvironmentsView inAdmin />
+            </div>
+          )}
           {tab === 'people' && (
             <Suspense fallback={null}>
               <PeopleTab userId={userId} />

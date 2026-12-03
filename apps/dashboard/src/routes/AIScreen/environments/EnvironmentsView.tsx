@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -659,13 +660,81 @@ function RepoGroup({
   );
 }
 
-/** Repository → Sandbox Profile links. `channelId` is the SDLC hub the view opens filtered to. */
+/** A hub splits list and detail side by side; Admin's narrow column opens the detail in a drawer. */
+function EnvironmentsLayout({
+  inAdmin,
+  detail,
+  title,
+  onClose,
+  children,
+}: {
+  inAdmin: boolean;
+  detail: ReactNode;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}): ReactElement {
+  if (!inAdmin) {
+    return (
+      <ResizableGroup orientation='horizontal' className='flex h-full w-full bg-background'>
+        {children}
+        {detail && (
+          <>
+            <Separator className='w-px cursor-col-resize bg-border transition-colors hover:bg-primary active:bg-primary' />
+            <Panel id='environments-detail' defaultSize='50%' minSize='30%'>
+              {detail}
+            </Panel>
+          </>
+        )}
+      </ResizableGroup>
+    );
+  }
+  return (
+    <>
+      {children}
+      <DialogPrimitive.Root open={Boolean(detail)} onOpenChange={open => !open && onClose()}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className='fixed inset-0 z-50 bg-black/40' />
+          <DialogPrimitive.Content
+            className='fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l border-border bg-background shadow-xl focus:outline-hidden'
+            aria-describedby={undefined}
+          >
+            <DialogPrimitive.Title className='sr-only'>{title}</DialogPrimitive.Title>
+            {detail}
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </>
+  );
+}
+
+const ListPane = ({
+  inAdmin,
+  children,
+}: {
+  inAdmin: boolean;
+  children: ReactNode;
+}): ReactElement =>
+  inAdmin ? (
+    <>{children}</>
+  ) : (
+    <Panel id='environments-list' minSize='35%'>
+      {children}
+    </Panel>
+  );
+
+/**
+ * Repository → Sandbox Profile links. `channelId` is the SDLC hub the view opens filtered to;
+ * `inAdmin` is Admin's Sandbox tab, which owns the page title.
+ */
 export function EnvironmentsView({
   channelId,
   hubRepoIds,
   onAddRepository,
+  inAdmin = false,
 }: {
   channelId?: string | undefined;
+  inAdmin?: boolean;
   /** The hub's live repository ids; a change refetches the list. */
   hubRepoIds?: string[];
   onAddRepository?: (() => void) | undefined;
@@ -714,7 +783,7 @@ export function EnvironmentsView({
   const profileFormPath = (path: string, params: Record<string, string> = {}): string =>
     `${workspaceId ? `/${workspaceId}` : ''}/ai/environments/profile/${path}?${new URLSearchParams({
       ...params,
-      returnTo: location.pathname,
+      returnTo: `${location.pathname}${location.search}`,
     }).toString()}`;
 
   const hubOptions = useMemo(
@@ -758,21 +827,38 @@ export function EnvironmentsView({
   const showOthers = !hubFilter && !q && otherProfiles.length > 0;
 
   return (
-    <ResizableGroup orientation='horizontal' className='flex h-full w-full bg-background'>
-      <Panel id='environments-list' minSize='35%'>
+    <EnvironmentsLayout
+      inAdmin={inAdmin}
+      title={selectedProfile?.config.name ?? 'Sandbox'}
+      onClose={() => setSelection(null)}
+      detail={
+        selectedProfile && (
+          <SandboxPanel
+            key={`${selection?.repoId ?? ''}:${selectedProfile.key}`}
+            url={selectedRow?.url ?? selectedProfile.config.repoUrl}
+            profile={selectedProfile}
+            onClose={() => setSelection(null)}
+            onEdit={() =>
+              void navigate(profileFormPath(`${encodeURIComponent(selectedProfile.key)}/edit`))
+            }
+          />
+        )
+      }
+    >
+      <ListPane inAdmin={inAdmin}>
         <div className='h-full overflow-y-auto scrollbar-gutter-stable'>
-          {/* Inside an SDLC hub it takes the hub pages' width; the AI screen keeps its own. */}
+          {/* Inside an SDLC hub it takes the hub pages' width; Admin's column is already set. */}
           <div
             className={cn(
-              'mx-auto flex min-h-full flex-col px-8 pb-8 pt-8',
-              channelId ? 'w-full max-w-6xl' : 'max-w-ai-content',
+              'mx-auto flex min-h-full w-full flex-col pb-8',
+              !inAdmin && 'max-w-6xl px-8 pt-8',
             )}
           >
-            <h1 className='text-2xl font-semibold tracking-tight'>Environments</h1>
-            <p className='mt-1.5 text-sm leading-6 text-muted-foreground'>
+            {!inAdmin && <h1 className='text-2xl font-semibold tracking-tight'>Environments</h1>}
+            <p className={cn('text-sm leading-6 text-muted-foreground', !inAdmin && 'mt-1.5')}>
               The sandboxes each repository&apos;s agents can boot into: source, boot steps and
               timeouts. Add a repository to a hub, then give it a sandbox profile.
-              {isClawAdmin && (
+              {isClawAdmin && !inAdmin && (
                 <>
                   {' '}
                   Admins also see the other agent controls in{' '}
@@ -946,23 +1032,7 @@ export function EnvironmentsView({
             </div>
           </div>
         </div>
-      </Panel>
-      {selectedProfile && (
-        <>
-          <Separator className='w-px cursor-col-resize bg-border transition-colors hover:bg-primary active:bg-primary' />
-          <Panel id='environments-detail' defaultSize='50%' minSize='30%'>
-            <SandboxPanel
-              key={`${selection?.repoId ?? ''}:${selectedProfile.key}`}
-              url={selectedRow?.url ?? selectedProfile.config.repoUrl}
-              profile={selectedProfile}
-              onClose={() => setSelection(null)}
-              onEdit={() =>
-                void navigate(profileFormPath(`${encodeURIComponent(selectedProfile.key)}/edit`))
-              }
-            />
-          </Panel>
-        </>
-      )}
-    </ResizableGroup>
+      </ListPane>
+    </EnvironmentsLayout>
   );
 }
