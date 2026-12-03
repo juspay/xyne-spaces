@@ -1117,6 +1117,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       ...(!isMessageDeleted && shouldShowCopyButton && { onCopyMessage: handleCopyMessage }),
       ...(!isMessageDeleted && { onEmojiPickerOpenChange: setIsEmojiPickerOpen }),
       isChannelArchived: channel?.isArchived ?? false,
+      placement: showAvatar === false ? 'continuation' : 'default',
       ...(context === 'channel' &&
         !isSystemMessage &&
         !isMessageDeleted &&
