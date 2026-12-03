@@ -11,10 +11,9 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
-import { BlurSurface } from '@/modules/xyne-blur';
 import { Portal } from '@/src/components/primitives/portal';
 import { cssVar } from '@/src/design-system';
-import { ChromeBlur } from '@/src/ui/chrome-blur';
+import { ChromeBlur, EffectSurface } from '@/src/ui/chrome-blur';
 import { useGlassColors } from '@/src/ui/glass-button';
 
 import {
@@ -198,7 +197,7 @@ function MenuOverlay({ session, align, children }: MenuOverlayProps): ReactEleme
         pointerEvents={phase === 'open' ? 'box-none' : 'none'}
         style={[styles.shape, { boxShadow: colors.shadow }, shapeAnimatedStyle]}
       >
-        <BlurSurface
+        <EffectSurface
           style={StyleSheet.absoluteFill}
           baseColor={background}
           tintColor={colors.surface}

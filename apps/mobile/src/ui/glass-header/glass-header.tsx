@@ -4,7 +4,7 @@ import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reani
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUniwind } from 'uniwind';
 
-import { BlurSurface } from '@/modules/xyne-blur';
+import { EffectSurface } from '@/src/ui/chrome-blur';
 
 import {
   GLASS_HEADER_BACKDROP_EXTRA,
@@ -71,7 +71,7 @@ function GlassHeaderRoot({ reveal, backgroundColor, children }: GlassHeaderProps
           pointerEvents='none'
           style={[StyleSheet.absoluteFill, backdropAnimatedStyle]}
         >
-          <BlurSurface
+          <EffectSurface
             style={StyleSheet.absoluteFill}
             fadeEdge='bottom'
             baseColor={backgroundColor}
@@ -116,7 +116,10 @@ type GlassHeaderTitleProps = {
 };
 
 /** The title, centred on the bar. Unless `alwaysVisible`, it shows once the header is revealed. */
-function GlassHeaderTitle({ children, alwaysVisible = false }: GlassHeaderTitleProps): ReactElement {
+function GlassHeaderTitle({
+  children,
+  alwaysVisible = false,
+}: GlassHeaderTitleProps): ReactElement {
   const reveal = useReveal('Title');
   const titleAnimatedStyle = useAnimatedStyle(() => ({
     opacity: alwaysVisible ? 1 : reveal.get(),

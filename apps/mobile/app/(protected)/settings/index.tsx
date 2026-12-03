@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  BatteryMedium,
   Bell,
   Camera,
   ChevronLeft,
@@ -295,6 +296,12 @@ export default function AccountSettingsScreen(): ReactElement {
               trailing={
                 <Switch isSelected={hapticsEnabled} onSelectedChange={handleHapticsToggle} />
               }
+            />
+            <SettingsRow
+              leading={<SettingsIconTile icon={BatteryMedium} color='orange' />}
+              title='Power saving'
+              subtitle='Blur and liquid glass'
+              onPress={() => router.push('/settings/power-saving' as Href)}
             />
           </SettingsCard>
 

@@ -1,9 +1,15 @@
 import { type ReactElement } from 'react';
 import { StyleSheet } from 'react-native';
-import Animated, { type SharedValue, useAnimatedProps } from 'react-native-reanimated';
+import Animated, {
+  type SharedValue,
+  useAnimatedProps,
+  useAnimatedStyle,
+} from 'react-native-reanimated';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
-import { BlurSurface, isGlassSupported } from '@/modules/xyne-blur';
+import { BlurSurface } from '@/modules/xyne-blur';
+
+import { useVisualEffects } from './visual-effects';
 
 /**
  * How much of the surface's own colour lies over the blur.
@@ -46,28 +52,59 @@ function isSharedRadius(value: number | SharedValue<number>): value is SharedVal
 
 /**
  * The frosted background for the Spaces header and bottom bar — liquid glass
- * for the bar, where the device can draw it. Lay it first inside the surface;
- * it fills it.
+ * for the bar, where the device can draw it and the user has it on. Lay it
+ * first inside the surface; it fills it.
  *
  * Follows the theme by itself: the colours come from theme tokens, and a theme
- * switch hands the native surface new ones.
+ * switch hands the native surface new ones. With blur off in Settings → Power
+ * saving, and no glass, it is the surface's colour alone, with no native blur.
  *
  * Only shows content that sits inside a `BlurTarget` (Android). Wrap a
  * screen's list in one; never wrap the surface itself.
  */
 export function ChromeBlur({ variant, color, cornerRadius = 0 }: ChromeBlurProps): ReactElement {
+  const { blur, glass } = useVisualEffects();
+  const isGlass = USES_GLASS[variant] && glass;
+
+  // Which kind of radius it is gets settled here: the worklets below run on
+  // the UI thread, where a plain JS helper cannot be called.
+  const sharedRadius = isSharedRadius(cornerRadius) ? cornerRadius : null;
+  const staticRadius = sharedRadius ? 0 : (cornerRadius as number);
+
+  if (!blur && !isGlass) {
+    return <PlainChrome color={color} sharedRadius={sharedRadius} staticRadius={staticRadius} />;
+  }
+  return (
+    <BlurredChrome
+      variant={variant}
+      color={color}
+      isGlass={isGlass}
+      sharedRadius={sharedRadius}
+      staticRadius={staticRadius}
+    />
+  );
+}
+
+type ChromeRadius = {
+  /** A radius that animates (the pill opening into the menu), or null for `staticRadius`. */
+  sharedRadius: SharedValue<number> | null;
+  staticRadius: number;
+};
+
+function BlurredChrome({
+  variant,
+  color,
+  isGlass,
+  sharedRadius,
+  staticRadius,
+}: ChromeRadius & { variant: ChromeBlurVariant; color: string; isGlass: boolean }): ReactElement {
   const { theme } = useUniwind();
   const scheme = theme === 'dark' ? 'dark' : 'light';
   // What goes under the content: the screen's own background.
   const base = useCSSVariable('--color-spaces-background') as string;
-  const isGlass = USES_GLASS[variant] && isGlassSupported;
 
-  // A radius that animates (the pill opening into the menu) reaches the native
-  // view on the UI thread, without a React render per frame. Which kind it is
-  // gets settled here: the worklet below runs on the UI thread, where a plain
-  // JS helper cannot be called.
-  const sharedRadius = isSharedRadius(cornerRadius) ? cornerRadius : null;
-  const staticRadius = sharedRadius ? 0 : (cornerRadius as number);
+  // An animating radius reaches the native view on the UI thread, without a
+  // React render per frame.
   const radiusProps = useAnimatedProps(() => ({
     cornerRadius: sharedRadius ? sharedRadius.get() : staticRadius,
   }));
@@ -81,6 +118,24 @@ export function ChromeBlur({ variant, color, cornerRadius = 0 }: ChromeBlurProps
       colorScheme={scheme}
       material={isGlass ? 'glass' : 'frost'}
       animatedProps={radiusProps}
+    />
+  );
+}
+
+/** Blur off: the surface's own colour, rounded like the surface it fills. */
+function PlainChrome({
+  color,
+  sharedRadius,
+  staticRadius,
+}: ChromeRadius & { color: string }): ReactElement {
+  const radiusAnimatedStyle = useAnimatedStyle(() => ({
+    borderRadius: sharedRadius ? sharedRadius.get() : staticRadius,
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents='none'
+      style={[StyleSheet.absoluteFill, { backgroundColor: color }, radiusAnimatedStyle]}
     />
   );
 }
