@@ -165,6 +165,8 @@ const TYPE_SPECIFIC_OPERATORS: Record<FieldType, ComparisonOperator[]> = {
   select: ['in', 'notIn'],
 };
 
+export const PARTIAL_MATCH_OPERATORS: readonly ComparisonOperator[] = ['contains', 'startsWith', 'endsWith'];
+
 const UNIVERSAL_OPERATORS: ComparisonOperator[] = ['equals', 'notEquals', 'isEmpty', 'isNotEmpty'];
 
 export function isOperatorValidForType(operator: ComparisonOperator, fieldType: FieldType): boolean {
@@ -185,6 +187,8 @@ export interface FieldInfo {
   enumType?: string;
   enumValues?: string[];
   fieldId?: string;
+  /** Text stored encrypted: matched whole (through its hash), never by part. */
+  exactMatchOnly?: boolean;
 }
 
 export interface AvailableFields {

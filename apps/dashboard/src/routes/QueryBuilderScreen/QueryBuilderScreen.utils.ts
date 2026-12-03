@@ -46,14 +46,20 @@ const TYPE_SPECIFIC_OPERATORS: Record<FieldType, ComparisonOperator[]> = {
  */
 const UNIVERSAL_OPERATORS: ComparisonOperator[] = ['equals', 'notEquals', 'isEmpty', 'isNotEmpty'];
 
+/** Not offered for text stored encrypted, which the backend can only match whole. */
+const PARTIAL_MATCH_OPERATORS: ComparisonOperator[] = ['contains', 'startsWith', 'endsWith'];
+
 /**
  * Get all valid operators for a given field type
  */
 export function getOperatorsForFieldType(
   fieldType: FieldType,
   isRequired?: boolean,
+  exactMatchOnly?: boolean,
 ): ComparisonOperator[] {
-  const allOperators = [...UNIVERSAL_OPERATORS, ...TYPE_SPECIFIC_OPERATORS[fieldType]];
+  const allOperators = [...UNIVERSAL_OPERATORS, ...TYPE_SPECIFIC_OPERATORS[fieldType]].filter(
+    op => !exactMatchOnly || !PARTIAL_MATCH_OPERATORS.includes(op),
+  );
   if (isRequired) {
     return allOperators.filter(op => op !== 'isEmpty' && op !== 'isNotEmpty');
   }
@@ -96,6 +102,7 @@ export interface FieldOption {
   fieldId?: string;
   isRequired?: boolean;
   aggregatable?: boolean;
+  exactMatchOnly?: boolean;
 }
 
 export interface UserGroup {
@@ -149,10 +156,12 @@ export function buildFieldsConfig(
       isCustom: field.isCustom ?? false,
       type: field.type,
       ...(field.aggregatable !== undefined ? { aggregatable: field.aggregatable } : {}),
-      operators: getOperatorsForFieldType(field.type, field.isRequired).map(op => ({
-        name: op,
-        label: getOperatorLabel(op),
-      })),
+      operators: getOperatorsForFieldType(field.type, field.isRequired, field.exactMatchOnly).map(
+        op => ({
+          name: op,
+          label: getOperatorLabel(op),
+        }),
+      ),
       valueEditorType: 'text',
     };
 

@@ -13,6 +13,7 @@ import {
   logicalFilterToFilterGroup,
 } from '../../routes/QueryBuilderScreen/QueryBuilderScreen.utils';
 import { apiInstance } from '../../services/clients/apiClient';
+import { getApiErrorMessage } from '../../utils/apiError';
 import type { FilterGroup } from '../../utils/queryBuilder';
 import { mutators } from '../../zero/mutators';
 import { queries } from '../../zero/queries';
@@ -53,6 +54,7 @@ interface FieldInfo {
   enumValues?: string[];
   fieldId?: string;
   isCustom?: boolean;
+  exactMatchOnly?: boolean;
 }
 
 interface AvailableFields {
@@ -213,6 +215,7 @@ export const QueryDashboardScreen: React.FC = () => {
             isCustom: true,
             fieldId: f.fieldId,
             aggregatable: f.aggregatable,
+            ...(f.exactMatchOnly ? { exactMatchOnly: true } : {}),
             ...(f.enumValues ? { enumValues: f.enumValues } : {}),
           }));
           const config = buildFieldsConfig([...systemFields, ...customFields]);
@@ -380,11 +383,7 @@ export const QueryDashboardScreen: React.FC = () => {
       resetForm();
       setShowCreateModal(false);
     } catch (error: unknown) {
-      if (error instanceof Error) {
-        setErrorMessage(error.message || 'Failed to validate query');
-      } else {
-        setErrorMessage('Failed to validate query');
-      }
+      setErrorMessage(getApiErrorMessage(error, 'Failed to validate query'));
     }
   };
 
