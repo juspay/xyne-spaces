@@ -12,7 +12,6 @@ import {
   Copy,
   EllipsisVertical,
   FlaskConical,
-  LogOut,
   MessageCircle,
   Palette,
   Signal,
@@ -70,7 +69,7 @@ import { formatDateTime, resolveAssignmentUnavailableUntil } from './utils';
 export default function AccountSettingsScreen(): ReactElement {
   const router = useRouter();
   const clearOwnStatus = useClearOwnStatus();
-  const { user, signOut } = useAuth();
+  const { user } = useAuth();
   const userId = user?.user_id ?? '';
   const userData = useUser(userId);
   const [usersWithPresence] = useQuery(queries.getUsers());
@@ -121,13 +120,6 @@ export default function AccountSettingsScreen(): ReactElement {
   const background = useCSSVariable(cssVar('grouped-background')) as string;
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
-
-  const signOutWithWarning = (): void => {
-    // Sign-out is destructive and has no confirmation step, so it gets
-    // the heavier warning haptic rather than a plain tap.
-    void haptics.warning();
-    void signOut();
-  };
 
   const copyEmail = async (): Promise<void> => {
     const email = user?.email?.trim();
@@ -325,15 +317,6 @@ export default function AccountSettingsScreen(): ReactElement {
             </SettingsCard>
           ) : null}
 
-          <SettingsCard>
-            <SettingsRow
-              leading={<SettingsIconTile icon={LogOut} color='red' />}
-              title='Sign out'
-              destructive
-              onPress={signOutWithWarning}
-            />
-          </SettingsCard>
-
           {APP_VERSION_LABEL ? (
             <Text style={[styles.footer, { color: muted }]}>App Version {APP_VERSION_LABEL}</Text>
           ) : null}
@@ -363,10 +346,6 @@ export default function AccountSettingsScreen(): ReactElement {
                 onSelect={() => router.push('/settings/profile-photo' as Href)}
               >
                 Profile photo
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item icon={LogOut} destructive onSelect={signOutWithWarning}>
-                Sign out
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu>
