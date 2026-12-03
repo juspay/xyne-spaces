@@ -3,18 +3,37 @@ import { z } from 'zod';
 import { jobIdParams, openBody, serviceObject } from '../shared.js';
 
 // ── Jira migration (/migration/jira/...). TICKET-MIGRATION admins. ──
-// Moves or purges what a Jira import created, and reports on imports. Every answer is
-// `{ success: true, data }`; run results and job records are the migration services' own
-// objects, passed through whole. Bodies are read and checked by the handlers. Preview,
-// resolve-users, execute and bulk-execute stay on the Express router (migration/jira): they fetch
-// issues and comments from Jira.
+// Previews and runs imports from a Jira project, moves or purges what an import created, and
+// reports on imports. Every answer is `{ success: true, data }`; previews, run results and job
+// records are the migration services' own objects, passed through whole. Bodies are read and
+// checked by the handlers. The backend reads Jira with the server's Jira credentials: issue text
+// and people are plain here, and are encrypted at rest when an import writes them.
 
 const ok = <T extends z.ZodType>(data: T) => z.object({ success: z.literal(true), data });
 const serviceAnswer = ok(serviceObject);
 const jobAction = (action: string) => ({ method: 'POST', path: `/${action}/:jobId`, params: jobIdParams, response: ok(serviceObject.nullable()) }) as const;
 
+/** A started import job: its id and project key, and the board and targets as the body gave them. */
+const startedJob = z.object({
+  jobId: z.string(),
+  jiraProjectKey: z.string(),
+  jiraBoardId: z.unknown(),
+  jiraBoardName: z.unknown(),
+  targetProjectId: z.unknown(),
+  targetBoardId: z.unknown(),
+  targetChannelId: z.unknown(),
+});
+
 /** `/migration/jira`. Key order is the mount order. */
 export const jira = route('/jira', {
+  /** What an import of a Jira project (or some of its issues) would bring in, page by page. */
+  preview: { method: 'POST', path: '/preview', body: openBody, response: serviceAnswer },
+  /** The Jira people an import would meet, matched to users where possible, page by page. */
+  resolveUsers: { method: 'POST', path: '/resolve-users', body: openBody, response: serviceAnswer },
+  /** Starts an import; it runs in the background (`status`, `pause`, `resume`, `stop`). */
+  execute: { method: 'POST', path: '/execute', body: openBody, response: ok(z.object({ jobId: z.string() })) },
+  /** Starts several imports, run one after another in the background. */
+  bulkExecute: { method: 'POST', path: '/bulk-execute', body: openBody, response: ok(z.object({ jobs: z.array(startedJob) })) },
   /** The boards of a Jira project (`projectKey`). */
   boards: {
     method: 'GET',

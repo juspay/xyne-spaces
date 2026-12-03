@@ -12,10 +12,11 @@ import { whatsapp } from './whatsapp/index.js';
 
 // ─── Migration tools (/migration/...): dashboard login, mounted only where migration routes are
 // ─── on (the migration server, MIGRATION_ROUTES_ENABLED). Each area's own admin grant.
-// Still on Express (migration/index.ts): the Slack migration bot's callbacks, which verify Slack's
-// signature over the raw body, and the routes where the backend holds imported content as plain
-// text (fetched from Jira, Confluence or Slack with the backend's credentials, or parsed from an
-// uploaded WhatsApp archive), which stay as they were.
+// Imports read their source (Jira, Confluence, Slack with the server's credentials, or an
+// uploaded WhatsApp archive) as plain text and store it encrypted at rest, as the Notion
+// migration does. Still on Express (migration/index.ts): the Slack migration bot's callbacks,
+// which verify Slack's signature over the raw body and answer in Slack's formats, and the
+// unknown-group backfill, which reads and rewrites stored message text.
 
 /** `/migration`. Key order is the mount order. */
 export const migration = route('/migration', {

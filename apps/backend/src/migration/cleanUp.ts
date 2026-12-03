@@ -5,9 +5,10 @@ import { authorize } from '@/middleware/authorize';
 import { UnknownGroupBackfillController } from '@/controllers/unknownGroupBackfillController';
 
 /**
- * The clean-up route still on Express: the unknown-group backfill, which re-fetches the original
- * messages from Slack and rewrites stored message text (the backend holds that content as plain
- * text, so it stays here as it was). The other clean-ups are typed (api.migration.cleanup).
+ * The clean-up route still on Express: the unknown-group backfill. It finds stored messages with a
+ * text search on message content, reads that stored (encrypted) text and rewrites it, which needs
+ * a redesign before it fits the typed routes' encryption rules, so it stays here as it was. The
+ * other clean-ups are typed (api.migration.cleanup).
  */
 const router = Router();
 const migrationAdminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);

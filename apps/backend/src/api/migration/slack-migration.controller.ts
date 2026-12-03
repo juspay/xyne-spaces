@@ -8,10 +8,12 @@ import { slackMigrationLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 
 /**
- * Self-serve Slack migration routes on the typed framework: listing, deleting and controlling
- * jobs and queues; no req/res, same answers as the Express routes they replace. The routes that
- * collect from Slack or ingest a dump stay on migration/self-serve/routes.ts. Login and workspace
- * scope come from routes.ts; every route has the per-user rate limit the Express router had.
+ * Self-serve Slack migration routes on the typed framework (migration/self-serve/routes.ts
+ * before): submitting, listing, deleting and controlling jobs, queues and ingestion; no req/res,
+ * same answers as the Express routes. A DM submission carries the member's own Slack token, which
+ * the service uses to read their DMs; collected messages are staged encrypted with the migration
+ * keys and written encrypted at rest when ingested. Login and workspace scope come from routes.ts;
+ * every route has the per-user rate limit the Express router had.
  */
 
 const ok = <T>(data: T) => ({ success: true as const, data });
@@ -60,6 +62,32 @@ export const myMigrations = controller(api.migration.slackMigration.mine, limite
   ok(await answer('mine', () => service.getMineList(actorOf(user)))),
 );
 
+/** Collect the member's own DMs with their Slack user token (202: queued). */
+export const submitDmMigration = controller(api.migration.slackMigration.dm, limited, async ({ body, user }, reply) => {
+  const job = await answer('dm', () => service.submitDm(actorOf(user), body.token as string));
+  reply.status(202);
+  return ok(job);
+});
+
+/** Collect a Slack channel into a channel here (202: queued). */
+export const submitChannelMigration = controller(api.migration.slackMigration.channel, limited, async ({ body, user }, reply) => {
+  const job = await answer('channel', () =>
+    service.submitChannel(actorOf(user), {
+      slackChannelId: body.slackChannelId as string,
+      xyneChannelId: body.xyneChannelId as string,
+      startDate: body.startDate as string,
+      announceInSlack: !!body.announceInSlack,
+    }),
+  );
+  reply.status(202);
+  return ok(job);
+});
+
+/** The submitter resumes their own stopped or failed job (the service checks ownership). */
+export const resumeMyMigration = controller(api.migration.slackMigration.resumeMine, limited, async ({ params, user }) =>
+  ok(await answer('resumeMine', () => service.resume(params.id, actorOf(user), true))),
+);
+
 export const migrationAnnouncement = controller(api.migration.slackMigration.announcement, limited, async ({ user }) =>
   ok(await answer('announcement', () => service.getAnnouncement(actorOf(user)))),
 );
@@ -86,11 +114,36 @@ export const ingestionStatus = controller(api.migration.slackMigration.ingestion
   ok(await answer('ingestion', () => service.ingestionStatus(actorOf(user).userId))),
 );
 
+/** Starts the ingestion worker (`approve` only stages jobs). */
+export const startIngestion = controller(api.migration.slackMigration.startIngestion, limited, async ({ user }) =>
+  ok(await answer('startIngestion', () => service.startIngestion(actorOf(user)))),
+);
+
 export const stopIngestion = controller(api.migration.slackMigration.stopIngestion, limited, async ({ user }) =>
   ok(await answer('stopIngestion', () => service.stopIngestion(actorOf(user)))),
 );
 
 // ── Admins: one job ────────────────────────────────────────────────────────
+
+/** Moves a job awaiting approval into ingestion. */
+export const approveMigrationJob = controller(api.migration.slackMigration.approve, adminOnly, async ({ params, user }) =>
+  ok(await answer('approve', () => service.approve(params.id, actorOf(user)))),
+);
+
+/** Collects the messages sent since the last collection (while awaiting approval). */
+export const refreshMigrationJob = controller(api.migration.slackMigration.refresh, adminOnly, async ({ params, user }) =>
+  ok(await answer('refresh', () => service.refresh(params.id, actorOf(user)))),
+);
+
+/** Resumes a stopped or failed job. */
+export const resumeMigrationJob = controller(api.migration.slackMigration.resume, adminOnly, async ({ params, user }) =>
+  ok(await answer('resume', () => service.resume(params.id, actorOf(user)))),
+);
+
+/** Resets a finished job to await approval, so Approve ingests its stored dump again (no new collection). */
+export const reingestMigrationJob = controller(api.migration.slackMigration.reingest, adminOnly, async ({ params, user }) =>
+  ok(await answer('reingest', () => service.reingest(params.id, actorOf(user)))),
+);
 
 export const stopMigrationJob = controller(api.migration.slackMigration.stop, adminOnly, async ({ params, user }) =>
   ok(await answer('stop', () => service.stop(params.id, actorOf(user)))),

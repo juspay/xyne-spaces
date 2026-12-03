@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
 import { readFile, rm } from 'fs/promises';
-import type { Request, Response } from 'express';
 import { api } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
@@ -11,13 +10,7 @@ import {
 } from '@/services/whatsappMigrationService';
 import { whatsAppMigrationProgressService } from '@/services/whatsappMigrationProgressService';
 import type { WhatsAppNameEmailMapping } from '@/services/whatsapp/userResolver';
-
-type MulterRequest = Request & {
-  files?: {
-    archive?: Express.Multer.File[];
-    mappingFile?: Express.Multer.File[];
-  };
-};
+import { chatArchiveUpload, uploadedFile } from '@/migration/whatsapp/uploads';
 
 const db = DatabaseClient.getInstance();
 
@@ -110,9 +103,12 @@ function parseMappingCsvContent(content: string): WhatsAppNameEmailMapping[] {
     );
 }
 
-async function parseMappingsFromRequest(req: MulterRequest): Promise<WhatsAppNameEmailMapping[]> {
-  const bodyMappings = parseMappings(req.body.mappingJson ?? req.body.mappings);
-  const mappingFile = req.files?.mappingFile?.[0];
+/** The name → email mappings of a request: from its body (`mappingJson` or `mappings`) and its mapping file, deduplicated by name. */
+async function parseMappingsFromUpload(
+  body: Record<string, unknown>,
+  mappingFile: Express.Multer.File | undefined,
+): Promise<WhatsAppNameEmailMapping[]> {
+  const bodyMappings = parseMappings(body.mappingJson ?? body.mappings);
   if (!mappingFile?.path) {
     return bodyMappings;
   }
@@ -167,22 +163,20 @@ export class WhatsAppMigrationController {
     }
   });
 
-  preview = async (req: MulterRequest, res: Response): Promise<void> => {
-    const archive = req.files?.archive?.[0];
-    const mappingFile = req.files?.mappingFile?.[0];
+  preview = controller(api.migration.whatsapp.preview, { upload: chatArchiveUpload }, async ({ body, files, user }) => {
+    const archive = uploadedFile(files, 'archive');
+    const mappingFile = uploadedFile(files, 'mappingFile');
     try {
       if (!archive) {
-        res.status(400).json({ error: 'archive zip file is required' });
-        return;
+        throw new ContractError(400, { error: 'archive zip file is required' });
       }
 
-      const workspaceId = req.user?.workspaceId;
+      const workspaceId = user?.workspaceId;
       if (!workspaceId) {
-        res.status(401).json({ error: 'Authenticated workspace required for WhatsApp preview' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated workspace required for WhatsApp preview' });
       }
 
-      const mappings = await parseMappingsFromRequest(req);
+      const mappings = await parseMappingsFromUpload(body, mappingFile);
       logger.info('[WhatsAppMigration] Preview requested', {
         workspaceId,
         archiveOriginalName: archive.originalname,
@@ -207,40 +201,38 @@ export class WhatsAppMigrationController {
         warningCount: result.warnings.length,
       });
 
-      res.json({ success: true, data: result });
+      return { success: true as const, data: result };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('WhatsApp migration preview failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to preview WhatsApp migration',
       });
     } finally {
       await cleanupUploadedFiles([archive, mappingFile]);
     }
-  };
+  });
 
-  execute = async (req: MulterRequest, res: Response): Promise<void> => {
-    const archive = req.files?.archive?.[0];
-    const mappingFile = req.files?.mappingFile?.[0];
+  execute = controller(api.migration.whatsapp.execute, { upload: chatArchiveUpload }, async ({ body, files, user }) => {
+    const archive = uploadedFile(files, 'archive');
+    const mappingFile = uploadedFile(files, 'mappingFile');
     try {
       if (!archive) {
-        res.status(400).json({ error: 'archive zip file is required' });
-        return;
+        throw new ContractError(400, { error: 'archive zip file is required' });
       }
 
-      const actorUserId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const actorUserId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!actorUserId || !workspaceId) {
         await cleanupUploadedFiles([archive, mappingFile]);
-        res.status(401).json({ error: 'Authenticated user required for WhatsApp migration' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated user required for WhatsApp migration' });
       }
 
-      const { targetChannelId } = req.body as { targetChannelId?: string };
+      const { targetChannelId } = body as { targetChannelId?: string };
 
       if (!targetChannelId) {
         await cleanupUploadedFiles([archive, mappingFile]);
-        res.status(400).json({ error: 'targetChannelId is required' });
-        return;
+        throw new ContractError(400, { error: 'targetChannelId is required' });
       }
 
       // Resolves the target channel by workspace, not by the caller's own membership — the
@@ -251,20 +243,17 @@ export class WhatsAppMigrationController {
         });
       if (!channel) {
         await cleanupUploadedFiles([archive, mappingFile]);
-        res.status(404).json({ error: 'Target channel not found' });
-        return;
+        throw new ContractError(404, { error: 'Target channel not found' });
       }
       if (channel.workspaceId !== workspaceId) {
         await cleanupUploadedFiles([archive, mappingFile]);
-        res.status(403).json({ error: 'Target channel does not belong to your workspace' });
-        return;
+        throw new ContractError(403, { error: 'Target channel does not belong to your workspace' });
       }
 
-      const mappings = await parseMappingsFromRequest(req);
+      const mappings = await parseMappingsFromUpload(body, mappingFile);
       if (mappings.length === 0) {
         await cleanupUploadedFiles([archive, mappingFile]);
-        res.status(400).json({ error: 'Provide at least one mapping in textarea or CSV file' });
-        return;
+        throw new ContractError(400, { error: 'Provide at least one mapping in textarea or CSV file' });
       }
 
       const jobId = randomUUID();
@@ -280,7 +269,7 @@ export class WhatsAppMigrationController {
         mappings,
         actorUserId,
         workspaceId,
-        createMissingUsers: req.body.createMissingUsers !== 'false' && req.body.createMissingUsers !== false,
+        createMissingUsers: body.createMissingUsers !== 'false' && body.createMissingUsers !== false,
       };
 
       logger.info('[WhatsAppMigration] Execute requested', {
@@ -294,8 +283,7 @@ export class WhatsAppMigrationController {
         hasMappingFile: Boolean(mappingFile),
       });
 
-      res.json({ success: true, data: { jobId } });
-
+      // The import runs in the background; the answer goes out at once.
       void Promise.resolve()
         .then(async () => {
           await whatsAppMigrationService.execute(jobId, input);
@@ -305,16 +293,17 @@ export class WhatsAppMigrationController {
             jobId,
           });
         });
+
+      return { success: true as const, data: { jobId } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       await cleanupUploadedFiles([archive, mappingFile]);
       logger.error('WhatsApp migration execute failed', error);
-      if (!res.headersSent) {
-        res.status(500).json({
-          error: error instanceof Error ? error.message : 'Failed to execute WhatsApp migration',
-        });
-      }
+      throw new ContractError(500, {
+        error: error instanceof Error ? error.message : 'Failed to execute WhatsApp migration',
+      });
     }
-  };
+  });
 
   status = controller(api.migration.whatsapp.status, async ({ params }) => {
     try {

@@ -123,12 +123,34 @@ export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmai
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
 export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 export { reconstructStages } from '@/api/migration/reconstruct-stages.controller';
-export { deleteMigrationJob, deleteMyMigration, exportMigrationJobs, ingestionStatus, listMigrationJobs, migrationAnnouncement, myMigrations, pauseMigrationQueue, prioritizeMigrationJob, resumeMigrationQueue, stopIngestion, stopMigrationJob } from '@/api/migration/slack-migration.controller';
+export {
+  approveMigrationJob,
+  deleteMigrationJob,
+  deleteMyMigration,
+  exportMigrationJobs,
+  ingestionStatus,
+  listMigrationJobs,
+  migrationAnnouncement,
+  myMigrations,
+  pauseMigrationQueue,
+  prioritizeMigrationJob,
+  refreshMigrationJob,
+  reingestMigrationJob,
+  resumeMigrationJob,
+  resumeMigrationQueue,
+  resumeMyMigration,
+  startIngestion,
+  stopIngestion,
+  stopMigrationJob,
+  submitChannelMigration,
+  submitDmMigration,
+} from '@/api/migration/slack-migration.controller';
 export { backfillPresenceStatus } from '@/api/migration/users-data-migration.controller';
 export { confluenceMigrationController } from '@/controllers/confluenceMigrationController';
 export { jiraMigrationController } from '@/controllers/jiraMigrationController';
 export { MigrationCleanupController } from '@/controllers/migrationCleanupController';
 export { RoleFrameworkBackfillController } from '@/controllers/roleFrameworkBackfillController';
+export { whatsappBulkMigrationController } from '@/controllers/whatsappBulkMigrationController';
 export { whatsappMigrationController } from '@/controllers/whatsappMigrationController';
 export { WorkspaceIdBackfillController } from '@/controllers/workspaceIdBackfillController';
 export { triggerVespaWorkspaceBackfill, vespaWorkspaceBackfillStatus } from '@/migration/vespaWorkspaceBackfill';

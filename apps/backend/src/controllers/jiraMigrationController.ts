@@ -1,7 +1,6 @@
 import { syncToYSweet } from '@/utils/ysweetUtils';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { randomUUID } from 'crypto';
-import { Request, Response } from 'express';
 import { api } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
 import { jiraMigrationPreviewService } from '@/services/jiraMigrationPreviewService';
@@ -48,6 +47,28 @@ const sleep = async (ms: number): Promise<void> => {
   if (ms <= 0) return;
   await new Promise(resolve => setTimeout(resolve, ms));
 };
+
+type IssueFilters = NonNullable<JiraMigrationExecuteInput['filters']>;
+
+/** The `filters` of a preview or execute body: each account-id / label / epic list, its strings only. */
+function issueFilters(raw: unknown): IssueFilters | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const filters = raw as Record<string, unknown>;
+  const strings = (key: keyof IssueFilters) => {
+    const value = filters[key];
+    return Array.isArray(value) ? { [key]: value.filter((item: unknown): item is string => typeof item === 'string') } : {};
+  };
+  return {
+    ...strings('reporterAccountIds'),
+    ...strings('creatorAccountIds'),
+    ...strings('assigneeAccountIds'),
+    ...strings('labels'),
+    ...strings('epicKeys'),
+  };
+}
+
+/** Import bodies keep the 50 MB JSON limit the Express migration router had. */
+const IMPORT_BODY = { bodyLimit: '50mb' };
 
 export class JiraMigrationController {
   moveJiraProjectBoard = controller(api.migration.jira.moveJiraProjectBoard, async ({ body, user }) => {
@@ -1077,27 +1098,19 @@ export class JiraMigrationController {
     }
   });
 
-  preview = async (req: Request, res: Response): Promise<void> => {
+  preview = controller(api.migration.jira.preview, IMPORT_BODY, async ({ body }) => {
     try {
-      const { jiraProjectKey, targetProjectId, targetBoardId, targetChannelId } = req.body as {
+      const { jiraProjectKey, targetProjectId, targetBoardId, targetChannelId } = body as {
         jiraProjectKey?: string;
         targetProjectId?: string;
         targetBoardId?: string;
         targetChannelId?: string;
-        issueKeys?: string[];
-        jiraBoardId?: number;
-        nextPageToken?: string;
-        maxResults?: number;
-        dateFrom?: string;
-        filters?: { reporterAccountIds?: string[]; creatorAccountIds?: string[]; assigneeAccountIds?: string[]; labels?: string[]; epicKeys?: string[] };
-        loadFilterOptions?: boolean;
       };
 
       if (!jiraProjectKey || !targetProjectId || !targetBoardId || !targetChannelId) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'jiraProjectKey, targetProjectId, targetBoardId, and targetChannelId are required',
         });
-        return;
       }
 
       const result = await jiraMigrationPreviewService.preview({
@@ -1105,91 +1118,75 @@ export class JiraMigrationController {
         targetProjectId,
         targetBoardId,
         targetChannelId,
-        issueKeys: Array.isArray(req.body.issueKeys)
-          ? req.body.issueKeys.filter((value: unknown): value is string => typeof value === 'string')
+        issueKeys: Array.isArray(body.issueKeys)
+          ? body.issueKeys.filter((value: unknown): value is string => typeof value === 'string')
           : undefined,
-        ...(typeof req.body.jiraBoardId === 'number' ? { jiraBoardId: req.body.jiraBoardId } : {}),
-        nextPageToken: req.body.nextPageToken,
-        maxResults: req.body.maxResults,
-        dateFrom: typeof req.body.dateFrom === 'string' ? req.body.dateFrom : undefined,
-        loadFilterOptions: req.body.loadFilterOptions === true,
-        filters: req.body.filters && typeof req.body.filters === 'object' ? {
-          ...(Array.isArray(req.body.filters.reporterAccountIds) ? { reporterAccountIds: req.body.filters.reporterAccountIds.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.creatorAccountIds) ? { creatorAccountIds: req.body.filters.creatorAccountIds.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.assigneeAccountIds) ? { assigneeAccountIds: req.body.filters.assigneeAccountIds.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.labels) ? { labels: req.body.filters.labels.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.epicKeys) ? { epicKeys: req.body.filters.epicKeys.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-        } : undefined,
+        ...(typeof body.jiraBoardId === 'number' ? { jiraBoardId: body.jiraBoardId } : {}),
+        nextPageToken: body.nextPageToken,
+        maxResults: body.maxResults,
+        dateFrom: typeof body.dateFrom === 'string' ? body.dateFrom : undefined,
+        loadFilterOptions: body.loadFilterOptions === true,
+        filters: issueFilters(body.filters),
       });
 
-      res.json({ success: true, data: result });
+      return { success: true as const, data: result };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Jira migration preview failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to preview Jira migration',
       });
     }
-  };
+  });
 
-  resolveUsers = async (req: Request, res: Response): Promise<void> => {
+  resolveUsers = controller(api.migration.jira.resolveUsers, IMPORT_BODY, async ({ body }) => {
     try {
-      const { jiraProjectKey } = req.body as { jiraProjectKey?: string };
+      const { jiraProjectKey } = body as { jiraProjectKey?: string };
       if (!jiraProjectKey) {
-        res.status(400).json({ error: 'jiraProjectKey is required' });
-        return;
+        throw new ContractError(400, { error: 'jiraProjectKey is required' });
       }
 
       const input: JiraMigrationResolveUsersInput = {
         jiraProjectKey,
-        issueKeys: Array.isArray(req.body.issueKeys) ? req.body.issueKeys : undefined,
-        dateFrom: typeof req.body.dateFrom === 'string' ? req.body.dateFrom : undefined,
-        includeComments: req.body.includeComments !== false,
-        includeAttachments: req.body.includeAttachments !== false,
-        nextPageToken: typeof req.body.nextPageToken === 'string' ? req.body.nextPageToken : null,
-        pageSize: typeof req.body.pageSize === 'number' ? req.body.pageSize : undefined,
+        issueKeys: Array.isArray(body.issueKeys) ? body.issueKeys : undefined,
+        dateFrom: typeof body.dateFrom === 'string' ? body.dateFrom : undefined,
+        includeComments: body.includeComments !== false,
+        includeAttachments: body.includeAttachments !== false,
+        nextPageToken: typeof body.nextPageToken === 'string' ? body.nextPageToken : null,
+        pageSize: typeof body.pageSize === 'number' ? body.pageSize : undefined,
         userEmailMappings:
-          req.body.userEmailMappings && typeof req.body.userEmailMappings === 'object' && !Array.isArray(req.body.userEmailMappings)
-            ? (req.body.userEmailMappings as Record<string, string>)
+          body.userEmailMappings && typeof body.userEmailMappings === 'object' && !Array.isArray(body.userEmailMappings)
+            ? (body.userEmailMappings as Record<string, string>)
             : undefined,
       };
 
       const result = await jiraMigrationImportService.resolveUsers(input);
-      res.json({ success: true, data: result });
+      return { success: true as const, data: result };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Jira migration resolve-users failed', error);
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to resolve Jira users' });
+      throw new ContractError(500, { error: error instanceof Error ? error.message : 'Failed to resolve Jira users' });
     }
-  };
+  });
 
-  execute = async (req: Request, res: Response): Promise<void> => {
+  execute = controller(api.migration.jira.execute, IMPORT_BODY, async ({ body, user }) => {
     try {
-      const { jiraProjectKey, targetProjectId, targetBoardId, targetChannelId } = req.body as {
+      const { jiraProjectKey, targetProjectId, targetBoardId, targetChannelId } = body as {
         jiraProjectKey?: string;
         targetProjectId?: string;
         targetBoardId?: string;
         targetChannelId?: string;
-        issueKeys?: string[];
-        jiraBoardId?: number;
-        dateFrom?: string;
-        statusV2Mappings?: Record<string, string>;
-        skipCustomFieldIds?: string[];
-        jiraStatusSequence?: string[];
-        excludedStageNames?: string[];
-        filters?: { reporterAccountIds?: string[]; creatorAccountIds?: string[]; assigneeAccountIds?: string[]; labels?: string[]; epicKeys?: string[] };
-        userEmailMappings?: Record<string, string>;
       };
 
       if (!jiraProjectKey || !targetProjectId || !targetBoardId || !targetChannelId) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'jiraProjectKey, targetProjectId, targetBoardId, and targetChannelId are required',
         });
-        return;
       }
 
-      const actorUserId = req.user?.id;
+      const actorUserId = user?.id;
       if (!actorUserId) {
-        res.status(401).json({ error: 'Authenticated user required for Jira migration' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated user required for Jira migration' });
       }
 
       const input: JiraMigrationExecuteInput = {
@@ -1197,91 +1194,79 @@ export class JiraMigrationController {
         targetProjectId,
         targetBoardId,
         targetChannelId,
-        issueKeys: Array.isArray(req.body.issueKeys) ? req.body.issueKeys : undefined,
-        ...(typeof req.body.jiraBoardId === 'number' ? { jiraBoardId: req.body.jiraBoardId } : {}),
-        ...(typeof req.body.jiraBoardName === 'string' ? { jiraBoardName: req.body.jiraBoardName } : {}),
-        dateFrom: typeof req.body.dateFrom === 'string' ? req.body.dateFrom : undefined,
-        filters: req.body.filters && typeof req.body.filters === 'object' ? {
-          ...(Array.isArray(req.body.filters.reporterAccountIds) ? { reporterAccountIds: req.body.filters.reporterAccountIds.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.creatorAccountIds) ? { creatorAccountIds: req.body.filters.creatorAccountIds.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.assigneeAccountIds) ? { assigneeAccountIds: req.body.filters.assigneeAccountIds.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.labels) ? { labels: req.body.filters.labels.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-          ...(Array.isArray(req.body.filters.epicKeys) ? { epicKeys: req.body.filters.epicKeys.filter((value: unknown): value is string => typeof value === 'string') } : {}),
-        } : undefined,
+        issueKeys: Array.isArray(body.issueKeys) ? body.issueKeys : undefined,
+        ...(typeof body.jiraBoardId === 'number' ? { jiraBoardId: body.jiraBoardId } : {}),
+        ...(typeof body.jiraBoardName === 'string' ? { jiraBoardName: body.jiraBoardName } : {}),
+        dateFrom: typeof body.dateFrom === 'string' ? body.dateFrom : undefined,
+        filters: issueFilters(body.filters),
         statusV2Mappings:
-          req.body.statusV2Mappings && typeof req.body.statusV2Mappings === 'object'
-            ? req.body.statusV2Mappings
+          body.statusV2Mappings && typeof body.statusV2Mappings === 'object'
+            ? body.statusV2Mappings
             : {},
-        skipCustomFieldIds: Array.isArray(req.body.skipCustomFieldIds)
-          ? req.body.skipCustomFieldIds.filter((fieldId: unknown): fieldId is string => typeof fieldId === 'string')
+        skipCustomFieldIds: Array.isArray(body.skipCustomFieldIds)
+          ? body.skipCustomFieldIds.filter((fieldId: unknown): fieldId is string => typeof fieldId === 'string')
           : [],
-        jiraStatusSequence: Array.isArray(req.body.jiraStatusSequence)
-          ? req.body.jiraStatusSequence.filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
+        jiraStatusSequence: Array.isArray(body.jiraStatusSequence)
+          ? body.jiraStatusSequence.filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
           : undefined,
-        excludedStageNames: Array.isArray(req.body.excludedStageNames)
-          ? req.body.excludedStageNames.filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
+        excludedStageNames: Array.isArray(body.excludedStageNames)
+          ? body.excludedStageNames.filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
           : undefined,
         userEmailMappings:
-          req.body.userEmailMappings && typeof req.body.userEmailMappings === 'object' && !Array.isArray(req.body.userEmailMappings)
-            ? (req.body.userEmailMappings as Record<string, string>)
+          body.userEmailMappings && typeof body.userEmailMappings === 'object' && !Array.isArray(body.userEmailMappings)
+            ? (body.userEmailMappings as Record<string, string>)
             : undefined,
       };
 
       if (Object.keys(input.statusV2Mappings).length === 0) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'statusV2Mappings is required and must include Jira status to StatusV2 mappings',
         });
-        return;
       }
 
       const jobId = randomUUID();
       await jiraMigrationProgressService.createJob(jobId, input);
 
-      res.json({ success: true, data: { jobId } });
-
+      // The import runs in the background; the answer goes out at once.
       void this.runMigrationJob(jobId, input, actorUserId);
+      return { success: true as const, data: { jobId } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Jira migration execution failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to execute Jira migration',
       });
     }
-  };
+  });
 
-  bulkExecute = async (req: Request, res: Response): Promise<void> => {
+  bulkExecute = controller(api.migration.jira.bulkExecute, IMPORT_BODY, async ({ body, user }) => {
     try {
-      const actorUserId = req.user?.id;
+      const actorUserId = user?.id;
       if (!actorUserId) {
-        res.status(401).json({ error: 'Authenticated user required for Jira migration' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated user required for Jira migration' });
       }
 
-      const jobsRaw = (req.body as { jobs?: unknown }).jobs;
+      const jobsRaw = (body as { jobs?: unknown }).jobs;
       if (!Array.isArray(jobsRaw) || jobsRaw.length === 0) {
-        res.status(400).json({ error: 'jobs is required and must be a non-empty array' });
-        return;
+        throw new ContractError(400, { error: 'jobs is required and must be a non-empty array' });
       }
 
       const jobs: JiraMigrationExecuteInput[] = [];
       for (const item of jobsRaw) {
         if (!item || typeof item !== 'object') {
-          res.status(400).json({ error: 'Each job must be an object' });
-          return;
+          throw new ContractError(400, { error: 'Each job must be an object' });
         }
         const job = item as Partial<JiraMigrationExecuteInput> & Record<string, unknown>;
         if (!job.jiraProjectKey || !job.targetProjectId || !job.targetBoardId || !job.targetChannelId) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'Each job must include jiraProjectKey, targetProjectId, targetBoardId, and targetChannelId',
           });
-          return;
         }
         if (!job.statusV2Mappings || typeof job.statusV2Mappings !== 'object' || Array.isArray(job.statusV2Mappings)) {
-          res.status(400).json({ error: 'Each job must include statusV2Mappings' });
-          return;
+          throw new ContractError(400, { error: 'Each job must include statusV2Mappings' });
         }
         if (Object.keys(job.statusV2Mappings as Record<string, string>).length === 0) {
-          res.status(400).json({ error: 'Each job must include non-empty statusV2Mappings' });
-          return;
+          throw new ContractError(400, { error: 'Each job must include non-empty statusV2Mappings' });
         }
 
         jobs.push(job as JiraMigrationExecuteInput);
@@ -1303,9 +1288,7 @@ export class JiraMigrationController {
         }),
       );
 
-      res.json({ success: true, data: { jobs: startedJobs } });
-
-      // Run sequentially to avoid hammering Jira API / DB.
+      // Run sequentially in the background to avoid hammering Jira API / DB; the answer goes out at once.
       void (async () => {
         for (let index = 0; index < jobs.length; index += 1) {
           const input = jobs[index];
@@ -1333,13 +1316,16 @@ export class JiraMigrationController {
           }
         }
       })();
+
+      return { success: true as const, data: { jobs: startedJobs } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Jira migration bulk execution failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to bulk execute Jira migration',
       });
     }
-  };
+  });
 
   status = controller(api.migration.jira.status, async ({ params }) => {
     try {
