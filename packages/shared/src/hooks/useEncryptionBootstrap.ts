@@ -51,6 +51,7 @@ export const EncryptionBootstrapProvider = EncryptionBootstrapContext.Provider;
 export const useEncryptionBootstrap = (): EncryptionBootstrapContextValue =>
   useContext(EncryptionBootstrapContext);
 
+/** Who to set up for. Without a workspace there is no key pair to use, so nothing is set up. */
 export interface EncryptionBootstrapScope {
   workspaceId: string | null;
   userId: string | null;
@@ -79,7 +80,7 @@ export interface EncryptionBootstrapCache {
 }
 
 export interface EncryptionBootstrapOptions {
-  /** The device's one transit key store (see TransitKeyStore). */
+  /** The device's one transit key store, which keeps a pair per workspace (see TransitKeyStore). */
   keyStore: TransitKeyStore;
   /** Where a failed setup is reported, at error level; the console by default. */
   logger?: Logger;
@@ -113,6 +114,7 @@ const readyState = (
 
 async function bootstrapOnline(
   keyStore: TransitKeyStore,
+  workspaceId: string,
 ): Promise<{ state: EncryptionBootstrapState; snapshot: EncryptionBootstrapSnapshot }> {
   const config = await fetchEncryptionConfig();
 
@@ -129,11 +131,11 @@ async function bootstrapOnline(
     };
   }
 
-  // The client's key pair is registered with the session; the server's public keys come
+  // The workspace's key pair is registered with the session; the server's public keys come
   // back and the keyring derives the transit keys from both. With API client encryption
   // on, the manifest then arrives encrypted for that key, so bootstrap is not ready until
   // both are in place.
-  const pair = await keyStore.getOrCreate();
+  const pair = await keyStore.getOrCreate(workspaceId);
   const serverKeys = await registerTransitKey(pair.publicKey);
   const keyring = new TransitKeyring(pair, serverKeys, fetchTransitServerKeys);
   if (config.apiClientEncryptionEnabled) {
@@ -157,12 +159,14 @@ async function bootstrapOnline(
 }
 
 /**
- * The setup a snapshot describes, made without the server: the device's own key, the saved
- * server keys and the saved manifest. Null when the snapshot cannot serve this device (its key
- * changed, so the server never saw this one, or the manifest was kept for another key).
+ * The setup a snapshot describes, made without the server: the workspace's key pair, the saved
+ * server keys and the saved manifest. Null when the snapshot cannot serve this device (the pair
+ * is not the one it was saved with, so the server never saw this one, or the manifest was kept
+ * for another key).
  */
 async function bootstrapFromSnapshot(
   keyStore: TransitKeyStore,
+  workspaceId: string,
   snapshot: EncryptionBootstrapSnapshot,
 ): Promise<EncryptionBootstrapState | null> {
   const { config } = snapshot;
@@ -170,7 +174,7 @@ async function bootstrapFromSnapshot(
     return readyState(config, null, true);
   }
   if (!snapshot.serverKeys) return null;
-  const pair = await keyStore.getOrCreate();
+  const pair = await keyStore.getOrCreate(workspaceId);
   if (pair.publicKey !== snapshot.publicKey) return null;
   const keyring = new TransitKeyring(pair, snapshot.serverKeys, fetchTransitServerKeys);
   if (config.apiClientEncryptionEnabled) {
@@ -190,23 +194,24 @@ async function bootstrapFromSnapshot(
  * Sets up from the saved result when there is one this device can use, so the app opens on its
  * cache whatever the network or the server is doing (revalidate then checks with the server).
  * Otherwise sets up against the server and saves the result. A key store failure fails as it is.
- * A new session always goes to the server: the server looks the key up by session, and this one
- * has registered none yet. Exported for tests.
+ * A new session always goes to the server: the server looks the key up by session and workspace,
+ * and this one has registered none yet. Exported for tests.
  */
 export async function performEncryptionBootstrap(
   keyStore: TransitKeyStore,
+  workspaceId: string,
   scopeKey: string,
   options: Pick<EncryptionBootstrapOptions, 'cache'> & { newSession?: boolean } = {},
 ): Promise<EncryptionBootstrapState> {
   const saved = options.newSession ? null : options.cache?.load(scopeKey);
-  const fromSaved = saved ? await bootstrapFromSnapshot(keyStore, saved) : null;
+  const fromSaved = saved ? await bootstrapFromSnapshot(keyStore, workspaceId, saved) : null;
   if (fromSaved) {
     consoleLogger.info(Event.ENCRYPTION_KEY_REGISTRATION_SUCCESS, {
       message: '[encryptionlog] Set up from the last saved setup; checking with the server',
     });
     return fromSaved;
   }
-  const { state, snapshot } = await bootstrapOnline(keyStore);
+  const { state, snapshot } = await bootstrapOnline(keyStore, workspaceId);
   options.cache?.save(scopeKey, snapshot);
   return state;
 }
@@ -251,6 +256,7 @@ export function useEncryptionBootstrapInit(
   options: EncryptionBootstrapOptions,
 ): EncryptionBootstrapContextValue {
   const scopeKey = JSON.stringify([scope.workspaceId, scope.userId]);
+  const workspaceId = scope.workspaceId || null;
   const keyStore = useRef(options.keyStore);
   keyStore.current = options.keyStore;
   const logger = useRef(options.logger ?? consoleLogger);
@@ -290,9 +296,10 @@ export function useEncryptionBootstrapInit(
     setScopedState(current =>
       current.scopeKey === scopeKey ? current : { scopeKey, state: initialState() },
     );
+    if (!workspaceId) return;
 
     if (!globalFetch || globalFetch.scopeKey !== scopeKey) {
-      const promise = performEncryptionBootstrap(keyStore.current, scopeKey, {
+      const promise = performEncryptionBootstrap(keyStore.current, workspaceId, scopeKey, {
         cache: cache.current,
         newSession: newSession.current,
       });
@@ -325,7 +332,7 @@ export function useEncryptionBootstrapInit(
           });
         }
       });
-  }, [bootstrapVersion, scopeKey]);
+  }, [bootstrapVersion, scopeKey, workspaceId]);
 
   const state = useMemo(
     () => (scopedState.scopeKey === scopeKey ? scopedState.state : initialState()),
@@ -337,11 +344,11 @@ export function useEncryptionBootstrapInit(
   const latestState = useRef(state);
   latestState.current = state;
   const revalidate = useCallback(() => {
-    if (!latestState.current.fromSavedSetup || revalidating.current) return;
+    if (!workspaceId || !latestState.current.fromSavedSetup || revalidating.current) return;
     revalidating.current = true;
     const startedVersion = requestVersion.current;
     const previous = latestState.current;
-    bootstrapOnline(keyStore.current)
+    bootstrapOnline(keyStore.current, workspaceId)
       .then(({ state: fresh, snapshot }) => {
         if (currentScopeKey.current !== scopeKey || requestVersion.current !== startedVersion) return;
         // The snapshot the saved-setup keyring was built from, read before it is replaced.
@@ -378,7 +385,7 @@ export function useEncryptionBootstrapInit(
       .finally(() => {
         revalidating.current = false;
       });
-  }, [scopeKey]);
+  }, [scopeKey, workspaceId]);
 
   return useMemo(() => ({ ...state, reset, revalidate }), [state, reset, revalidate]);
 }

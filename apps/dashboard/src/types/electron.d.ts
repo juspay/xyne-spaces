@@ -69,12 +69,19 @@ export type SpacesMcpSignOutResult =
 export interface ElectronAPI {
   openExternal: (url: string) => void;
   /**
-   * The transit encryption key, held by the desktop app's main process (the Secure Enclave on
-   * macOS). Absent on desktop builds that predate it.
+   * The transit encryption keys, one per workspace, held by the desktop app's main process (the
+   * Secure Enclave on macOS). Absent on desktop builds that predate them.
    */
   transitKey?: {
+    // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
     getPublicKey: () => Promise<Uint8Array>;
+    // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
     deriveSharedSecret: (serverPoint: Uint8Array) => Promise<Uint8Array>;
+    /** The workspace's public key; its key is created on first use. */
+    getScopedPublicKey?: (scope: string) => Promise<Uint8Array>;
+    deriveScopedSharedSecret?: (scope: string, serverPoint: Uint8Array) => Promise<Uint8Array>;
+    /** Deletes every workspace's key. */
+    clearScopedKeys?: () => Promise<void>;
   };
   getWebviewPreloadPath?: () => string;
   // Only exposed by the webview preload (`electron/src/webview-preload.js`),

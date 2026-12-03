@@ -273,12 +273,20 @@ const electronAPI = {
   setUserEmail: (email: string) => ipcRenderer.send('set-user-email', email),
   getClientSessionId: () => ipcRenderer.invoke('logger:get-client-session-id'),
 
-  // Transit encryption key, held by the main process (Secure Enclave on macOS): the page gets
-  // only the public key and ECDH results with the encryption service's public keys.
+  // Transit encryption keys, one per workspace, held by the main process (Secure Enclave on
+  // macOS): the page gets only public keys and ECDH results with the encryption service's
+  // public keys.
   transitKey: {
+    // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
     getPublicKey: (): Promise<Uint8Array> => ipcRenderer.invoke('transit-key:get-public-key'),
+    // Legacy (desktop build without scoped transit keys): remove once those builds are unsupported.
     deriveSharedSecret: (serverPoint: Uint8Array): Promise<Uint8Array> =>
       ipcRenderer.invoke('transit-key:derive', serverPoint),
+    getScopedPublicKey: (scope: string): Promise<Uint8Array> =>
+      ipcRenderer.invoke('transit-key:get-scoped-public-key', scope),
+    deriveScopedSharedSecret: (scope: string, serverPoint: Uint8Array): Promise<Uint8Array> =>
+      ipcRenderer.invoke('transit-key:derive-scoped', scope, serverPoint),
+    clearScopedKeys: (): Promise<void> => ipcRenderer.invoke('transit-key:clear-scoped'),
   },
 
   // Browser Settings APIs

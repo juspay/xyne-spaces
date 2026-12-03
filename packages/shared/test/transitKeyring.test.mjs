@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   TransitKeyring,
   generateTransitKeyPair,
+  isTransitKeyScope,
   parseTransitKeyId,
   transitKeyId,
   webCryptoTransitKeyPair,
@@ -120,4 +121,13 @@ test('socket key matches the cross-service vector', async () => {
   const key = await ring.socketKey(1, Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex').toString('base64'), 'doc-123');
   const expected = await crypto.subtle.importKey('raw', Buffer.from('92104fe4fbe6aedb7d12a804ad5c8f7dbb08e240b1fd6d40271b070306cda421', 'hex'), 'AES-GCM', false, ['encrypt', 'decrypt']);
   assert.equal(await roundTrip(expected, key, 'frame'), 'frame');
+});
+
+test('a key scope is a workspace id: 1 to 48 letters, digits, - or _', () => {
+  for (const scope of ['ws1', '7f9c2a4e-1b2d-4c3e-9f8a-0b1c2d3e4f5a', 'a', 'A_b-C', 'x'.repeat(48)]) {
+    assert.equal(isTransitKeyScope(scope), true, scope);
+  }
+  for (const scope of ['', 'x'.repeat(49), 'ws/1', 'ws 1', 'ws.1', '../pair', 'wś', null, undefined, 42]) {
+    assert.equal(isTransitKeyScope(scope), false, String(scope));
+  }
 });
