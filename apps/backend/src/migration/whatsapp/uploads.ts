@@ -87,7 +87,7 @@ const single = multerFor('xyne-whatsapp-imports', 'archive', 'archive must be a 
 const bulk = multerFor('xyne-whatsapp-bulk-imports', 'archives', 'archives must be .zip files', 201);
 
 /** One chat archive (`archive`) and an optional `mappingFile`: preview and execute. */
-export const chatArchiveUpload = adminUpload(
+export const chatArchiveUpload: RequestHandler = adminUpload(
   single.fields([
     { name: 'archive', maxCount: 1 },
     { name: 'mappingFile', maxCount: 1 },
@@ -95,10 +95,10 @@ export const chatArchiveUpload = adminUpload(
 );
 
 /** Up to 200 chat archives (`archives`): bulk stage. */
-export const bulkArchivesUpload = adminUpload(bulk.fields([{ name: 'archives', maxCount: 200 }]));
+export const bulkArchivesUpload: RequestHandler = adminUpload(bulk.fields([{ name: 'archives', maxCount: 200 }]));
 
 /** An optional `mappingFile`: bulk preview and start. */
-export const bulkMappingUpload = adminUpload(bulk.fields([{ name: 'mappingFile', maxCount: 1 }]));
+export const bulkMappingUpload: RequestHandler = adminUpload(bulk.fields([{ name: 'mappingFile', maxCount: 1 }]));
 
 /** The first uploaded file of `field`, if any. */
 export function uploadedFile(files: Express.Multer.File[] | undefined, field: string): Express.Multer.File | undefined {
