@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod/v3';
 import { db } from '@/database/client';
 import { buildWorkspaceCanvasUrl, convertMarkdownToBlockNote } from '@/services/canvasService';
-import { syncToYSweet } from '@/utils/ysweetUtils';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
@@ -88,7 +88,7 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
       data: { id: uuidv4(), canvasId, workspaceId, userId: createdBy, role: CanvasRole.OWNER, joinedAt: now, updatedAt: now },
     });
 
-    if (!(await syncToYSweet(canvasId, blocks, createdBy))) {
+    if (!(await writeCanvasContent(canvasId, blocks, { markdown }))) {
       await db.canvas
         .update({ where: { id: canvasId }, data: { isArchived: true } })
         .catch((err) => logger.error(`[CREATE_CANVAS] Archiving canvas ${canvasId} after a failed sync failed:`, err));

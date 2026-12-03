@@ -1,8 +1,7 @@
 import { apiInstance } from '../clients/apiClient';
 import { toast } from 'sonner';
 import { getFileDimensions } from '../../components/ui/utils/files';
-import { QueryClient } from '@tanstack/react-query';
-import { logger, Event } from '../../utils/logger';
+import { openCanvasSession } from './contentCipherSocket';
 
 export interface YSweetAuthRequest {
   docId: string;
@@ -10,6 +9,11 @@ export interface YSweetAuthRequest {
   projectId?: string;
   folderId?: string;
   title?: string;
+}
+
+export interface CanvasOpenRequest extends YSweetAuthRequest {
+  createCanvas?: boolean;
+  migrate?: boolean;
 }
 
 export interface CreateCollaborativeCanvasRequest {
@@ -26,9 +30,13 @@ export interface YSweetAuthToken {
   docId: string;
   token?: string;
   authorization?: 'full' | 'read-only';
-  /** Set when the socket is encrypted: base64 nonce and server key version for the socket key. */
-  nonce?: string;
-  keyVersion?: number;
+}
+
+/** `POST /api/canvas/open` reply. `canvasContentKey` null = legacy plaintext canvas. */
+interface CanvasOpenResponse extends Omit<YSweetAuthToken, 'token' | 'baseUrl'> {
+  ticket: string;
+  canvasContentKey: string | null;
+  migrationEnabled?: boolean;
 }
 
 export interface CanvasFileUploadResponse {
@@ -64,68 +72,49 @@ export function fetchTicketPerAttempt(provider: object): void {
   };
 }
 
-// Cache for prefetched canvas data
-const prefetchedCanvases = new Map<string, { token: YSweetAuthToken; timestamp: number }>();
-const PREFETCH_CACHE_TTL = 1000 * 60 * 50; // 50 minutes (same as staleTime)
-
 export class CanvasService {
-  /** Canvas metadata (docId, authorization) without a token. */
-  async getYSweetAuthToken(request: YSweetAuthRequest): Promise<YSweetAuthToken> {
-    const response = await apiInstance.post<YSweetAuthToken>('/ysweet/auth', {
-      ...request,
-      tokenType: 'none',
-    });
-    return response.data;
+  /** Ticket + CanvasContentKey (transit-wrapped); get-or-create with `createCanvas`. */
+  async openCanvas(
+    request: CanvasOpenRequest,
+  ): Promise<YSweetAuthToken & { canvasContentKey: string | null; migrationEnabled?: boolean }> {
+    const { data } = await apiInstance.post<CanvasOpenResponse>('/canvas/open', request);
+    const { ticket, ...rest } = data;
+    // `@y-sweet/sdk` types require `baseUrl`; the client only reads `url`.
+    return { ...rest, baseUrl: '', token: ticket };
   }
 
-  /** A single-use WebSocket ticket. Only the provider's connect should ask for one. */
-  async getYSweetTicket(request: YSweetAuthRequest): Promise<YSweetAuthToken> {
-    const response = await apiInstance.post<YSweetAuthToken>('/ysweet/auth', {
+  /** the old `/ysweet/auth` route, only for a legacy canvas on a backend without `/canvas/open`. */
+  async getLegacyTicket(request: YSweetAuthRequest): Promise<YSweetAuthToken> {
+    const { data } = await apiInstance.post<YSweetAuthToken & { nonce?: string }>('/ysweet/auth', {
       ...request,
       tokenType: 'ticket',
     });
-    return response.data;
+    // A frame-encrypted socket (old y-sweet socket key): this bundle no longer speaks it.
+    if (data.nonce) throw new Error('This canvas needs a newer backend');
+    return data;
+  }
+
+  /** The canvas key only, for reads outside an open canvas. View access. */
+  async getCanvasKey(docId: string): Promise<string | null> {
+    const { data } = await apiInstance.post<{ canvasContentKey: string | null }>('/canvas/key', {
+      docId,
+    });
+    return data.canvasContentKey;
   }
 
   async createCollaborativeCanvas(
     request: CreateCollaborativeCanvasRequest,
   ): Promise<YSweetAuthToken> {
-    const response = await apiInstance.post<YSweetAuthToken>('/ysweet/auth', {
+    // Through the shared session: the editor and prefetch reuse this reply.
+    const { token } = await openCanvasSession({
       docId: request.id,
-      channelId: request.channelId,
-      projectId: request.projectId,
-      folderId: request.folderId,
+      createCanvas: true,
+      ...(request.channelId ? { channelId: request.channelId } : {}),
+      ...(request.projectId ? { projectId: request.projectId } : {}),
+      ...(request.folderId ? { folderId: request.folderId } : {}),
       title: request.title || 'Untitled Canvas',
-      tokenType: 'none',
     });
-    return response.data;
-  }
-
-  async prefetchCanvas(
-    queryClient: QueryClient,
-    canvasId: string,
-    options?: { channelId?: string },
-  ): Promise<void> {
-    const cached = prefetchedCanvases.get(canvasId);
-    if (cached && Date.now() - cached.timestamp < PREFETCH_CACHE_TTL) {
-      return;
-    }
-
-    try {
-      const token = await this.getYSweetAuthToken({
-        docId: canvasId,
-        ...(options?.channelId ? { channelId: options.channelId } : {}),
-      });
-
-      queryClient.setQueryData(['ysweet-auth', canvasId, options?.channelId], token);
-
-      prefetchedCanvases.set(canvasId, { token, timestamp: Date.now() });
-    } catch (error) {
-      logger.warn(Event.CANVAS_PREFETCH_FAILED, {
-        canvasId,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
+    return token;
   }
 
   async uploadCanvasFile(canvasId: string, file: File): Promise<string> {

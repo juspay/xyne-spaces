@@ -526,6 +526,8 @@ export const auth = defineAuth(api, {
   sdlc: 'session',
   canvas: {
     claw: 'user-or-app',
+    open: 'session',
+    key: 'session',
     labelSuggestions: 'session',
     labels: 'session',
     addLabels: 'session',

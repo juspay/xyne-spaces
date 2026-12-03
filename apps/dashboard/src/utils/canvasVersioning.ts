@@ -12,6 +12,16 @@ import { toast } from 'sonner';
 import { v4 as uuidv4 } from 'uuid';
 import { useZero } from '../hooks/useZero';
 import { mutators } from '../zero/mutators';
+import { BlockNoteEditor } from '@blocknote/core';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { canvasKeysFor, openCanvasSession } from '../services/Canvas/contentCipherSocket';
+import { canvasSchema } from '../components/Canvas/canvasSchema';
+import {
+  isMigratingMarker,
+  openCanvasContent,
+  sealCanvasContent,
+  settleCanvasWrite,
+} from './canvasDbSnapshot';
 
 export type CanvasContentDiffPart = {
   type: 'same' | 'added' | 'removed';
@@ -31,6 +41,7 @@ type CopyableCanvasVersion = {
 };
 
 type CopyableCanvas = {
+  isCollaborative?: boolean;
   title?: string | null;
   channelId?: string | null;
   folderId?: string | null;
@@ -63,6 +74,7 @@ export type CanvasVersionCopyResult = {
   folderId?: string;
   projectId?: string;
   visibility?: CanvasVisibility;
+  isCollaborative: boolean;
   createdAt: number;
 };
 
@@ -88,7 +100,7 @@ interface UseCanvasVersionCopyCreatedHandlerOptions<TCanvas, TContent, TPreviewV
   setShowVersionHistory: Dispatch<SetStateAction<boolean>>;
 }
 
-interface UseCanvasVersionSaveOptions<TCanvas extends { id?: string }> {
+interface UseCanvasVersionSaveOptions<TCanvas extends { id?: string; isCollaborative?: boolean }> {
   canEditRef: MutableRefObject<boolean>;
   getDefaultCanvas: () => TCanvas | null;
 }
@@ -195,7 +207,7 @@ export const useCanvasVersionRename = <TVersion extends RenameableCanvasVersion>
   );
 };
 
-export const useCanvasVersionSave = <TCanvas extends { id?: string }>({
+export const useCanvasVersionSave = <TCanvas extends { id?: string; isCollaborative?: boolean }>({
   canEditRef,
   getDefaultCanvas,
 }: UseCanvasVersionSaveOptions<TCanvas>): ((
@@ -214,6 +226,8 @@ export const useCanvasVersionSave = <TCanvas extends { id?: string }>({
       if (!canvasToVersion?.id || !canEditRef.current) return;
 
       const normalizedBlocks = normalizeCanvasContent(blocks);
+      // A row's blob or migration marker is not a version.
+      if (!Array.isArray(normalizedBlocks)) return;
       if (isCanvasContentEmpty(normalizedBlocks)) {
         if (showSuccessToast) {
           toast.info('Add content before saving a version');
@@ -221,16 +235,24 @@ export const useCanvasVersionSave = <TCanvas extends { id?: string }>({
         return;
       }
 
+      // Only collaborative canvases have a key. The save may run after the editor closed.
+      const keyed =
+        canvasToVersion.isCollaborative !== false && !!(await canvasKeysFor(canvasToVersion.id));
+      // a keyed canvas's version is the server's copy of its DB blob: write the latest edits first.
+      if (keyed) await settleCanvasWrite(canvasToVersion.id);
       const timestamp = Date.now();
-      const contentHash = await createCanvasContentHash(normalizedBlocks);
       const result = z.mutate(
         mutators.canvasVersion.save({
           id: uuidv4(),
           canvasId: canvasToVersion.id,
           name: formatCanvasVersionName(timestamp),
-          content: normalizedBlocks as ReadonlyJSONValue,
-          contentHash,
           timestamp,
+          ...(keyed
+            ? {}
+            : {
+                content: normalizedBlocks as ReadonlyJSONValue,
+                contentHash: await createCanvasContentHash(normalizedBlocks),
+              }),
         }),
       );
       const serverResult = await result.server;
@@ -341,6 +363,8 @@ export const useCanvasVersionRestore = <
           throw new Error(serverResult.error.message || 'Failed to restore canvas version');
         }
 
+        // From a preview, the live editor remounts: write to it, not to the preview editor.
+        const previewEditor = previewVersionRef.current ? editorRef.current : null;
         previewVersionRef.current = null;
         setPreviewVersion(null);
         setShowVersionDiff(false);
@@ -359,9 +383,12 @@ export const useCanvasVersionRestore = <
             : prev,
         );
 
-        window.setTimeout(() => {
-          editorRef.current?.replaceContent(restoredContent);
-        }, 0);
+        const write = (tries: number): void => {
+          const live = editorRef.current;
+          if (live && live !== previewEditor) live.replaceContent(restoredContent);
+          else if (tries < 100) window.setTimeout(() => write(tries + 1), 50);
+        };
+        window.setTimeout(() => write(0), 0);
 
         toast.success('Version restored');
       } catch {
@@ -417,26 +444,44 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
       const title = `${canvasTitle} ${versionName}`;
       const timestamp = Date.now();
 
+      const isCollaborative = Boolean(canvas.isCollaborative);
+      const location = {
+        ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
+        ...(canvas.folderId ? { folderId: canvas.folderId } : {}),
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+      };
+
       setCopyingVersionId(version.id);
       try {
-        const result = z.mutate(
-          mutators.canvas.create({
-            id: newCanvasId,
-            title,
-            content: version.content as ReadonlyJSONValue,
-            ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
-            ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
-            ...(canvas.folderId ? { folderId: canvas.folderId } : {}),
-            ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
-            timestamp,
-            participantId: uuidv4(),
-            connectId: uuidv4(),
-          }),
-        );
-        const serverResult = await result.server;
+        if (isCollaborative) {
+          await createCanvasWithBlocks(
+            z,
+            {
+              id: newCanvasId,
+              title,
+              ...location,
+              ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
+            },
+            normalizeCanvasContent(version.content) as unknown[],
+          );
+        } else {
+          const result = z.mutate(
+            mutators.canvas.create({
+              id: newCanvasId,
+              title,
+              content: version.content as ReadonlyJSONValue,
+              ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
+              ...location,
+              timestamp,
+              participantId: uuidv4(),
+              connectId: uuidv4(),
+            }),
+          );
+          const serverResult = await result.server;
 
-        if (serverResult.type === 'error') {
-          throw new Error(serverResult.error.message || 'Failed to copy canvas version');
+          if (serverResult.type === 'error') {
+            throw new Error(serverResult.error.message || 'Failed to copy canvas version');
+          }
         }
 
         toast.success('Canvas copy created');
@@ -448,6 +493,7 @@ export const useCanvasVersionCopy = <TVersion extends CopyableCanvasVersion>({
           ...(canvas.folderId ? { folderId: canvas.folderId } : {}),
           ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
           ...(canvas.visibility ? { visibility: canvas.visibility } : {}),
+          isCollaborative,
           createdAt: timestamp,
         });
       } catch {
@@ -500,7 +546,7 @@ export const useCanvasVersionCopyCreatedHandler = <TCanvas, TContent, TPreviewVe
         createdBy: userId || '',
         visibility: copy.visibility || CanvasVisibility.PRIVATE,
         isTemplate: false,
-        isCollaborative: false,
+        isCollaborative: copy.isCollaborative,
         isStarred: false,
         createdAt: copy.createdAt,
         updatedAt: copy.createdAt,
@@ -575,6 +621,71 @@ const normalizeCanvasValue = (value: unknown): unknown => {
 
 export const stableStringifyCanvasContent = (content: unknown): string =>
   JSON.stringify(normalizeCanvasValue(content));
+
+/** A version with its content opened when it is sealed with the canvas key. */
+export const openCanvasVersion = async <
+  T extends { id: string; canvasId: string; content: unknown },
+>(
+  version: T,
+): Promise<T> => {
+  if (!isEncryptedBlob(version.content)) return version;
+  return { ...version, content: await readCanvasBlocks(version.canvasId, version.content) };
+};
+
+let headlessEditor: BlockNoteEditor | null = null;
+const headless = (): BlockNoteEditor =>
+  (headlessEditor ??= BlockNoteEditor.create({
+    schema: canvasSchema,
+  }) as unknown as BlockNoteEditor);
+
+const blocksToMarkdown = (blocks: unknown[]): string =>
+  headless().blocksToMarkdownLossy(
+    blocks as Parameters<BlockNoteEditor['blocksToMarkdownLossy']>[0],
+  );
+
+/** Blocks of any `canvases.content`: legacy plaintext, migration marker or content blob. */
+export const readCanvasBlocks = async (canvasId: string, content: unknown): Promise<unknown[]> => {
+  if (isMigratingMarker(content)) return content.legacy;
+  if (!isEncryptedBlob(content)) return Array.isArray(content) ? (content as unknown[]) : [];
+  const keys = await canvasKeysFor(canvasId);
+  if (!keys) throw new Error('No key for this content-encrypted canvas');
+  const opened = await openCanvasContent(keys, canvasId, content);
+  return opened.blocks ?? (headless().tryParseMarkdownToBlocks(opened.markdown) as unknown[]);
+};
+
+/**
+ * a collaborative copy. `/api/canvas/open` creates the row and its key; the content goes to
+ * the DB sealed with the new key, and the editor writes it into the empty doc on open.
+ */
+export const createCanvasWithBlocks = async (
+  z: ReturnType<typeof useZero>,
+  request: {
+    id: string;
+    title: string;
+    channelId?: string;
+    folderId?: string;
+    projectId?: string;
+    visibility?: CanvasVisibility;
+  },
+  blocks: unknown[],
+): Promise<void> => {
+  const { id, visibility, ...location } = request;
+  const { keys } = await openCanvasSession({ docId: id, createCanvas: true, ...location });
+  const content = keys
+    ? await sealCanvasContent(keys, id, blocks, blocksToMarkdown(blocks))
+    : blocks;
+  const result = await z.mutate(
+    mutators.canvas.update({
+      id,
+      content: content as unknown as ReadonlyJSONValue,
+      // the row `/canvas/open` just created has no envelope yet.
+      baseRev: 0,
+      ...(visibility ? { visibility } : {}),
+      timestamp: Date.now(),
+    }),
+  ).server;
+  if (result.type === 'error') throw new Error(result.error.message || 'Failed to copy canvas');
+};
 
 export const normalizeCanvasContent = <T>(content: T): T =>
   JSON.parse(stableStringifyCanvasContent(content)) as T;

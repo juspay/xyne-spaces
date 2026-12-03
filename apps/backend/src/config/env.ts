@@ -308,6 +308,9 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
+  // holds their letters and values encrypted. Needs transit encryption.
+  CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -1257,6 +1260,7 @@ export const config = {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
+    contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,

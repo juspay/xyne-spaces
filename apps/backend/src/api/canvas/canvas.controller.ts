@@ -20,7 +20,7 @@ import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
 import { uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
-import { initializeYSweetDoc } from '@/utils/ysweetUtils';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
 
@@ -765,11 +765,12 @@ export type CreatedCanvas = {
   url: string;
   visibility: 'PUBLIC' | 'PRIVATE';
   channelId: string | null;
+  viewAccessId: string;
 };
 
 /**
  * A new canvas from `title` and `markdown`, owned by `user`; refusals and failures are
- * ContractErrors (403 no user, 400 missing title or markdown, 500). The typed session route's
+ * ContractErrors (403 no user, 400 missing title or a non-string markdown, 500). The typed session route's
  * and the Claw Express copy's (`POST /api/canvas/claw/create`, CanvasController.createCanvas)
  * shared step, and the SDK's through that copy.
  */
@@ -780,16 +781,16 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       throw new ContractError(403, { error: 'Unauthorized' });
     }
 
-    // Unchecked fields, as the route has always read them.
+    // Unchecked fields, as the route has always read them. claw-auth sends no markdown: it writes the content itself, after this call.
     const { title, markdown, visibility, channelId, sdlcFolderId } = body as {
       title: string;
-      markdown: string;
+      markdown?: unknown;
       visibility?: unknown;
       channelId?: string;
       sdlcFolderId?: unknown;
     };
-    if (!title || !markdown) {
-      throw new ContractError(400, { error: 'Title and markdown are required' });
+    if (!title || (markdown !== undefined && typeof markdown !== 'string')) {
+      throw new ContractError(400, { error: 'Title is required and markdown must be a string' });
     }
     const prisma = DatabaseClient.getInstance();
     const now = new Date();
@@ -801,7 +802,7 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
     const participantId = uuidv4();
     const connectId = newConnectId();
 
-    const blocks = await convertMarkdownToBlockNote(markdown);
+    const blocks = markdown ? await convertMarkdownToBlockNote(markdown) : [];
 
     await prisma.$transaction([
       prisma.canvas.create({
@@ -885,8 +886,8 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       }
     }
 
-    const ysweetInitialized = await initializeYSweetDoc(canvasId, blocks, creatorId);
-    if (!ysweetInitialized) {
+    // also the key, while the doc is empty, so claw-auth never writes a keyless new canvas.
+    if (!(await writeCanvasContent(canvasId, blocks, markdown ? { markdown } : {}))) {
       throw new ContractError(500, { error: 'Failed to initialize canvas content' });
     }
 
@@ -898,6 +899,8 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       url: canvasUrl,
       visibility: visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE',
       channelId: channelId || null,
+      // the canonical id opens the canvas wherever an access id does.
+      viewAccessId: canvasId,
     };
   } catch (error) {
     throw canvasFailure(error, '[CANVAS-CREATE] Error:', { error: 'Failed to create canvas' });

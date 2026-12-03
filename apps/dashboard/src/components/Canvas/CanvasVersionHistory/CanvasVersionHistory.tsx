@@ -17,7 +17,8 @@ import { queries } from '../../../zero/queries';
 import { cn } from '../../../utils/classNames';
 import { useUsers } from '../../../hooks/useUsers';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
-import { formatCanvasVersionName } from '../../../utils/canvasVersioning';
+import { formatCanvasVersionName, openCanvasVersion } from '../../../utils/canvasVersioning';
+import { toast } from 'sonner';
 
 export type CanvasVersionRecord = CanvasVersion & {
   content: PartialBlock[];
@@ -67,6 +68,15 @@ export const CanvasVersionHistory = ({
   if (!open) return null;
 
   const versionRows = versions as CanvasVersionRecord[];
+
+  // Versions of a content-encrypted canvas are sealed; every action gets the opened content.
+  const opened =
+    (act: (version: CanvasVersionRecord) => unknown) =>
+    (version: CanvasVersionRecord): void => {
+      openCanvasVersion(version)
+        .then(act)
+        .catch(() => toast.error('Could not open this version'));
+    };
 
   const getAuthorName = (createdBy?: string | null): string => {
     if (!createdBy) return 'Unknown';
@@ -148,7 +158,7 @@ export const CanvasVersionHistory = ({
                         type='button'
                         className='min-w-0 flex-1 text-left'
                         onClick={() => {
-                          onPreview(version);
+                          opened(onPreview)(version);
                           onClose();
                         }}
                         data-track-category='CANVAS'
@@ -190,7 +200,7 @@ export const CanvasVersionHistory = ({
                           <DropdownMenuContent align='end' className='w-40'>
                             <DropdownMenuItem
                               onClick={() => {
-                                void onMakeCopy(version);
+                                opened(onMakeCopy)(version);
                               }}
                               data-track-category='CANVAS'
                               data-track-name='COPY_CANVAS_VERSION'
@@ -200,7 +210,7 @@ export const CanvasVersionHistory = ({
                               Make a copy
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              onClick={() => onRestore(version)}
+                              onClick={() => opened(onRestore)(version)}
                               data-track-category='CANVAS'
                               data-track-name='RESTORE_CANVAS_VERSION'
                               disabled={isRestoring || isRenaming || isCopying}

@@ -14,9 +14,9 @@ export const ysweetValidateResponse = z.object({ allowed: z.boolean() });
 /** `/ysweet`. Key order is the mount order. */
 export const ysweet = route('/ysweet', {
   /**
-   * A y-sweet client token for a canvas (`docId`, `tokenType`: 'ticket' or 'none'; a canvas the
-   * caller may create is created): y-sweet's ClientToken as it answers it, the URLs rewritten to
-   * the caller's host, plus `nonce` / `keyVersion` for an encrypted socket.
+   * Deprecated (old bundles; /canvas/open replaces it): a y-sweet client token for a canvas
+   * (`docId`; a canvas the caller may create is created), the URLs rewritten to the caller's
+   * host, `token` left out for `tokenType: 'none'`. A keyed canvas answers 409 SOCKET_KEY_UNAVAILABLE.
    */
   auth: {
     method: 'POST',

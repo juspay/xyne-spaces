@@ -50,6 +50,29 @@ import {
 import { defineRequestContract, type RequestContract } from './define.js';
 import { derive } from './extractors.js';
 import { unreadableString } from './unreadable-string.js';
+import type { ReadonlyJSONObject, ReadonlyJSONValue } from '@rocicorp/zero';
+import type { CanvasStoredContent } from '../crypto/canvasBlob.js';
+
+// a block is any JSON object: BlockNote owns its shape. Unlisted keys are kept, not checked.
+const canvasBlocks = z.array(
+  z.custom<ReadonlyJSONObject>(v => typeof v === 'object' && v !== null && !Array.isArray(v)),
+);
+const otherKeys = z.custom<ReadonlyJSONValue>();
+
+/** `canvases.content` as a writer sends it: a content blob, the migration marker or plain blocks. */
+export const canvasStoredContentSchema: z.ZodType<CanvasStoredContent, ReadonlyJSONValue> = z.union([
+  z.object({
+    _enc: z.literal('v1'),
+    keyVersion: z.number(),
+    data: z.string(),
+    stateHash: z.string().optional(),
+    contentHash: z.string().optional(),
+    apply: z.literal('markdown').optional(),
+    rev: z.number().optional(),
+  }).catchall(otherKeys),
+  z.object({ _migrating: z.literal('v1'), legacySv: z.string(), legacy: canvasBlocks, rev: z.number().optional() }).catchall(otherKeys),
+  canvasBlocks,
+]);
 
 /**
  * Every Zero mutator's request type, by mutator name: the zod schema of its args and
@@ -523,7 +546,7 @@ export const mutatorContracts = {
     schema: z.object({
       id: z.string(),
       title: unreadableString().optional(),
-      content: z.any().optional(),
+      content: canvasStoredContentSchema.optional(),
       visibility: z.nativeEnum(CanvasVisibility).optional(),
       isCollaborative: z.boolean().optional(),
       folderId: z.string().nullable().optional(),
@@ -532,6 +555,7 @@ export const mutatorContracts = {
       timestamp: z.number(),
       viewAccessId: z.string().optional(),
       editAccessId: z.string().optional(),
+      baseRev: z.number().int().min(0).optional(),
     }),
   }),
 
@@ -562,21 +586,15 @@ export const mutatorContracts = {
     }),
   }),
 
-  /**
-   * Mentions arrive separately as `mentionedUserIds`. `anchorText` lists one fact so that "no facts"
-   * means it was empty (`anchorText || null`).
-   */
+  /** Mentions arrive separately as `mentionedUserIds`. `anchorText` is already a CanvasContentKey blob. */
   'canvasComment.createThread': defineRequestContract({
-    sourceToDerived: {
-      body: {},
-      anchorText: { textLength: derive.textLength },
-    },
+    sourceToDerived: { body: {} },
     schema: z.object({
       threadId: z.string(),
       commentId: z.string(),
       canvasId: z.string(),
       blockId: z.string().min(1),
-      anchorText: unreadableString().optional(),
+      anchorText: z.string().optional(),
       body: unreadableString(z.string().min(1)),
       mentionedUserIds: z.array(z.string()).default([]),
       timestamp: z.number(),
@@ -664,13 +682,22 @@ export const mutatorContracts = {
     }),
   }),
 
+  'canvasVersion.reseal': defineRequestContract({
+    schema: z.object({
+      id: z.string(),
+      content: canvasStoredContentSchema,
+      contentHash: z.string().min(1),
+      timestamp: z.number(),
+    }),
+  }),
+
   'canvasVersion.save': defineRequestContract({
     schema: z.object({
       id: z.string(),
       canvasId: z.string(),
       name: z.string().min(1).max(120),
-      content: z.any(),
-      contentHash: z.string().min(1),
+      content: canvasStoredContentSchema.optional(),
+      contentHash: z.string().min(1).optional(),
       timestamp: z.number(),
     }),
   }),

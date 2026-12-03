@@ -141,8 +141,12 @@ import {
 } from '@xyne/shared';
 import {
   ATTACHMENT_STILL_UPLOADING,
+  checkCanvasContentWrite,
   isAttachmentUploaded,
   isAttachmentUploadInFlight,
+  isCanvasContentKeyed,
+  canvasVersionContent,
+  isCanvasMigrating,
 } from '@xyne/shared/zero/mutators';
 import {
   validateFieldBranches,
@@ -180,8 +184,7 @@ import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import { releaseDevTicketNotifyService } from '@/services/release/releaseDevTicketNotifyService';
 import { EntitySequenceService } from '@/services/entitySequenceService';
-import { syncToYSweet } from '@/utils/ysweetUtils';
-import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 
 import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
@@ -10048,6 +10051,10 @@ export function createMutators(
             return strongestRole;
           };
 
+          // hold the row, so the rev check below and the write see the same content.
+          if (params.content !== undefined && tx.location === 'server') {
+            await tx.dbTransaction.query('SELECT 1 FROM "canvases" WHERE "id" = $1 FOR UPDATE', [params.id]);
+          }
           // Verify user has edit access
           const canvas = await tx.run(zql.canvases.where('id', params.id).one());
           if (!canvas) {
@@ -10146,13 +10153,19 @@ export function createMutators(
             collaborationCreatorName = creator?.name ?? null;
           }
 
+          const content = params.content === undefined ? undefined : checkCanvasContentWrite(canvas, params.content, params.baseRev);
+          // writing the migration marker is not an edit.
+          const markerOnly = isCanvasMigrating(params.content) && params.title === undefined;
+          // a Slack import's HTML copy goes once the content is sealed.
+          const { sourceHtml, ...metadataWithoutHtml } = (canvas.metadata ?? {}) as Record<string, unknown>;
+          const dropSourceHtml = sourceHtml !== undefined && isEncryptedBlob(content);
           await tx.mutate.canvases.update({
             id: canvas.id,
-            lastEditedBy: authData.sub,
-            lastEditedAt: params.timestamp,
+            ...(!markerOnly && { lastEditedBy: authData.sub, lastEditedAt: params.timestamp }),
             updatedAt: params.timestamp,
             ...(params.title !== undefined && { title: params.title }),
-            ...(params.content !== undefined && { content: params.content }),
+            ...(content !== undefined && { content: content as never }),
+            ...(dropSourceHtml && { metadata: metadataWithoutHtml as never }),
             ...(params.visibility !== undefined && { visibility: params.visibility }),
             ...(params.isCollaborative !== undefined && { isCollaborative: params.isCollaborative }),
             ...(params.folderId !== undefined && { folderId: params.folderId }),
@@ -10305,7 +10318,7 @@ export function createMutators(
     canvasComment: {
       createThread: defineContractMutator(
         'canvasComment.createThread',
-        async ({ tx, facts, args: { threadId, commentId, canvasId, blockId, anchorText, body, mentionedUserIds, timestamp } }) => {
+        async ({ tx, args: { threadId, commentId, canvasId, blockId, anchorText, body, mentionedUserIds, timestamp } }) => {
           await assertCanvasCommentEditAccess(
             tx,
             canvasId,
@@ -10321,8 +10334,7 @@ export function createMutators(
             workspaceId: authData.workspaceId,
             canvasId,
             blockId,
-            // No facts means the anchor text was empty (or missing), as `anchorText || null` had it.
-            anchorText: facts.anchorText ? anchorText : null,
+            anchorText: anchorText || null,
             initialCommentId: commentId,
             commentCount: 1,
             status: CanvasCommentThreadStatus.OPEN,
@@ -10510,7 +10522,7 @@ export function createMutators(
     },
     canvasVersion: {
       save: defineContractMutator('canvasVersion.save',
-        async ({ tx, args: { id, canvasId, name, content, contentHash, timestamp } }) => {
+        async ({ tx, args: { id, canvasId, name, timestamp, ...sent } }) => {
           const canvas = await tx.run(zql.canvases.where('id', canvasId).one());
           if (!canvas) {
             throw new Error('Canvas not found');
@@ -10521,6 +10533,7 @@ export function createMutators(
           if (!canEdit) {
             throw new Error('You do not have permission to edit this canvas');
           }
+          const { content, contentHash } = canvasVersionContent(canvas, id, sent);
 
           const existingVersion = await tx.run(
             zql.canvas_versions
@@ -10593,6 +10606,8 @@ export function createMutators(
             throw new Error('You do not have permission to edit this canvas');
           }
 
+          // a collaborative canvas is restored by the browser, through its editor, whatever
+          // the version format; the server never writes its content.
           await tx.mutate.canvases.update({
             id: canvas.id,
             lastEditedBy: authData.sub,
@@ -10605,16 +10620,29 @@ export function createMutators(
             id: version.id,
             updatedAt: timestamp,
           });
-
-          if (canvas.isCollaborative) {
-            asyncTasks.push(async () => {
-              try {
-                await syncToYSweet(canvas.id, version.content as unknown as BlockNoteBlock[], authData.sub);
-              } catch (error) {
-                logger.error('[MUTATOR-CANVAS-VERSION-RESTORE] Failed to sync Y-Sweet:', error);
-              }
-            });
+        },
+      ),
+      reseal: defineContractMutator('canvasVersion.reseal',
+        async ({ tx, args: { id, content, contentHash, timestamp } }) => {
+          const version = await tx.run(zql.canvas_versions.where('id', id).one());
+          if (!version) {
+            throw new Error('Canvas version not found');
           }
+          const canvas = await tx.run(zql.canvases.where('id', version.canvasId).one());
+          if (!canvas) {
+            throw new Error('Canvas not found');
+          }
+          if (!(await hasCanvasVersionEditAccess(tx, canvas, authData.sub))) {
+            throw new Error('You do not have permission to edit this canvas');
+          }
+          // only plaintext → blob, so a crashed migration can resume and nothing goes back.
+          // only once the canvas has its key, or an editor could destroy a legacy history.
+          if (!isCanvasContentKeyed(canvas) || !isEncryptedBlob(content)) {
+            throw new Error('CANVAS_VERSION_RESEAL_REFUSED: only a plaintext version can be resealed, with a blob');
+          }
+          // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
+          if (isEncryptedBlob(version.content)) return;
+          await tx.mutate.canvas_versions.update({ id, content: content as never, contentHash, updatedAt: timestamp });
         },
       ),
     },

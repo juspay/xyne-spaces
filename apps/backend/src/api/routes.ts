@@ -56,6 +56,8 @@ import {
   canvasLabels,
   canvasLabelSuggestions,
   canvasMentions,
+  canvasKey,
+  canvasOpen,
   channelController,
   channelEmailStatus,
   channelInfo,
@@ -241,8 +243,10 @@ import {
   instagramOAuthStart,
   installAppHandler,
   internalAutodraftCallback,
+  internalCanvasContent,
   internalCanvasRead,
   internalCanvasUpdate,
+  internalCanvasWrite,
   internalContentComposeBatch,
   internalContentExtract,
   internalContentExtractBatch,
@@ -1640,6 +1644,8 @@ export const routes = implement(api, {
     claw: {
       create: clawCreateCanvas,
     },
+    open: canvasOpen,
+    key: canvasKey,
     labelSuggestions: canvasLabelSuggestions,
     labels: canvasLabels,
     addLabels: addCanvasLabels,
@@ -1715,6 +1721,8 @@ export const routes = implement(api, {
     canvas: {
       read: internalCanvasRead,
       update: internalCanvasUpdate,
+      content: internalCanvasContent,
+      write: internalCanvasWrite,
     },
     transitProxy: {
       verifyToken: internalTransitProxyVerifyToken,

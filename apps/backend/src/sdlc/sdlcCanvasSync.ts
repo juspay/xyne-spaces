@@ -1,34 +1,51 @@
+import type { ReadonlyJSONValue } from '@rocicorp/zero';
+import type { CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { readFromYSweet } from '@/utils/ysweetUtils';
+import { readCanvasContent, writeCanvasContent, type WrittenCanvas } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
+import { isCanvasRevConflict } from '@/bypassAcl/ysweetServices';
 
-export interface CommittedCanvas<T> {
-  artifact: T;
-  canvasId: string;
-  content: BlockNoteBlock[];
-}
+const writeFailed = () => new Error('Canvas collaboration write failed. Retry the artifact update.');
 
-export type CanvasSync = (canvasId: string, content: BlockNoteBlock[], userId: string) => Promise<boolean>;
-
-export async function commitAndSyncCanvasArtifact<T>(
-  commit: () => Promise<CommittedCanvas<T>>,
-  sync: CanvasSync,
-  userId: string
+/**
+ * Edit of an existing canvas: Y-Sweet through Enc first, then `commit` stores
+ * `written.content` (blob or legacy blocks) with its SDLC rows in one transaction.
+ */
+export async function writeCanvasThenCommit<T>(
+  canvasId: string,
+  blocks: BlockNoteBlock[],
+  commit: (written: WrittenCanvas) => Promise<T>,
 ): Promise<T> {
-  const committed = await commit();
-  const synced = await sync(committed.canvasId, committed.content, userId);
-  if (!synced) {
-    throw new Error('Canvas was saved, but collaboration sync failed. Retry the artifact update.');
+  // `commit` writes on `written.baseRev`; a newer DB write in between means build again.
+  for (let attempt = 1; ; attempt++) {
+    const written = await writeCanvasContent(canvasId, blocks, { dbWrite: false });
+    if (!written) throw writeFailed();
+    try {
+      return await commit(written);
+    } catch (error) {
+      if (!isCanvasRevConflict(error) || attempt === 3) throw error;
+    }
   }
-  return committed.artifact;
 }
 
-/** The live collaborative body, falling back to the stored snapshot before the first sync. */
-export async function readCanvasMarkdown(canvas: {
-  id: string;
-  createdBy: string;
-  content: unknown;
-}): Promise<string> {
-  const live = await readFromYSweet(canvas.id, canvas.createdBy);
-  return convertBlockNoteToMarkdown(live.length > 0 ? live : (canvas.content as BlockNoteBlock[]));
+/**
+ * New canvas: the row commits first, with `content: []` (Y-Sweet needs the row for the doc's store
+ * key), then the content goes to Y-Sweet and the DB JSON.
+ */
+export async function commitThenWriteCanvas<T>(
+  commit: () => Promise<{ artifact: T; canvasId: string }>,
+  blocks: BlockNoteBlock[],
+): Promise<{ artifact: T; written: WrittenCanvas }> {
+  const { artifact, canvasId } = await commit();
+  const written = await writeCanvasContent(canvasId, blocks);
+  if (!written) throw writeFailed();
+  return { artifact, written };
+}
+
+/** Section edits need the text: a keyed canvas is edited by claw-auth instead. */
+export async function readCanvasMarkdown(canvas: { id: string; content: CanvasStoredContent | ReadonlyJSONValue }): Promise<string> {
+  const content = await readCanvasContent({ ...canvas, isCollaborative: true });
+  if (content.encrypted) throw new AppError('Edit sections of an encrypted canvas through claw-auth', 409, 'CANVAS_ENCRYPTED');
+  return convertBlockNoteToMarkdown(content.blocks);
 }

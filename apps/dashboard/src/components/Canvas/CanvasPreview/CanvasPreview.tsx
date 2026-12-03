@@ -4,7 +4,13 @@ import { useParams, useLocation } from 'react-router-dom';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
-import { BlockNoteEditor, BlockSchema, InlineContentSchema, StyleSchema } from '@blocknote/core';
+import {
+  BlockNoteEditor,
+  BlockSchema,
+  InlineContentSchema,
+  PartialBlock,
+  StyleSchema,
+} from '@blocknote/core';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/mantine/style.css';
 
@@ -18,6 +24,9 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
+import { useQuery } from '@tanstack/react-query';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { readCanvasBlocks } from '../../../utils/canvasVersioning';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -52,13 +61,23 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   );
   const canvas = zeroCanvas as unknown as Canvas;
 
+  // A content-encrypted canvas keeps a current blob: open it with `/api/canvas/key`.
+  const blob = isEncryptedBlob(canvas?.content) ? canvas.content : null;
+  const { data: blobBlocks } = useQuery({
+    queryKey: ['canvas-preview-content', canvas?.id, blob?.data],
+    queryFn: () => readCanvasBlocks(canvas.id, blob),
+    enabled: Boolean(blob),
+    staleTime: Infinity,
+  });
+  const content = blob ? blobBlocks : canvas?.content;
+
   // Ensure we have valid content for BlockNote (blocks unknown to the schema stripped)
   const validContent = useMemo(
     () =>
-      canvas?.content && Array.isArray(canvas.content) && canvas.content.length > 0
-        ? removeUnknownBlocks(canvas.content, knownCanvasBlockTypes)
+      content && Array.isArray(content) && content.length > 0
+        ? removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes)
         : undefined,
-    [canvas?.content],
+    [content],
   );
 
   // Create a read-only editor instance with URL resolver
@@ -157,8 +176,8 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     );
   }
 
-  // Collaborative canvases show a placeholder since content lives in Y-Sweet
-  if (!canvas.content || canvas.isCollaborative) {
+  // Legacy collaborative canvases show a placeholder: their DB content is stale.
+  if (blob ? !validContent : !canvas.content || canvas.isCollaborative) {
     return (
       <div
         className='relative flex items-center gap-3 p-3 bg-card rounded-2xl border border-border w-full max-w-[460px] hover:shadow-xs transition-shadow cursor-pointer'

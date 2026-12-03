@@ -1,5 +1,5 @@
 
-import { ensureFolderPathTx, createTx, editTx, moveTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
+import { ensureFolderPathTx, createTx, editTx, moveTx, recordVersionTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
 import {  type PrismaClient } from '@prisma/client';
 import {
   
@@ -15,9 +15,8 @@ import { AppError } from '@/middleware/errorHandler';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
-import { syncToYSweet } from '@/utils/ysweetUtils';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { commitAndSyncCanvasArtifact, readCanvasMarkdown } from '../sdlcCanvasSync';
+import { commitThenWriteCanvas, readCanvasMarkdown, writeCanvasThenCommit } from '../sdlcCanvasSync';
 import { ensureHubWikiFolder, ensureRepositoryWikiFolder } from '../hubFolders';
 import { mutateMarkdownSection } from '../markdownSection';
 import { isSdlcHubAdmin } from '../sdlcChannelMembership';
@@ -93,12 +92,7 @@ export class SdlcWikiPageStore {
   }
 
   async write(input: WriteSdlcWikiPageInput): Promise<WikiPageEntry> {
-    if (
-      !(await this.isGenerationRun(input))
-      && !(await isSdlcHubAdmin(this.prisma, { userId: input.actorUserId }, input.channelId))
-    ) {
-      throw new AppError('Only hub admins can edit the Wiki', 403);
-    }
+    await this.requireWriter(input);
     const scope = await this.scope(input);
     const { page } = input;
     switch (page.action) {
@@ -112,6 +106,22 @@ export class SdlcWikiPageStore {
       case 'move':
         return this.move(scope, page);
     }
+  }
+
+  private async requireWriter(input: Pick<WriteSdlcWikiPageInput, 'channelId' | 'actorUserId' | 'repoId' | 'generationCommit'>): Promise<void> {
+    if (
+      !(await this.isGenerationRun(input))
+      && !(await isSdlcHubAdmin(this.prisma, { userId: input.actorUserId }, input.channelId))
+    ) {
+      throw new AppError('Only hub admins can edit the Wiki', 403);
+    }
+  }
+
+  /** `sdlc=wiki` (claw-auth section edits): the rule of `write`, then the page in that scope. */
+  async requireWritablePage(input: WikiScopeInput & { generationCommit?: string }, canvasId: string) {
+    await this.requireWriter(input);
+    const scope = await this.scope(input);
+    return { scope, page: await this.requirePage(scope, canvasId) };
   }
 
   /** Wiki generation ran as a workflow V2 run, which this build no longer has: no write is one. */
@@ -280,11 +290,11 @@ export class SdlcWikiPageStore {
     ]);
     const content = await convertMarkdownToBlockNote(page.markdown);
     const actor = { workspaceId: scope.workspaceId, userId: scope.actorUserId };
-    const canvasId = await commitAndSyncCanvasArtifact(
-      () => createTx(this, scope, page, content, typeFolderId, commitSha, actor, parentId),
-      syncToYSweet,
-      scope.actorUserId
+    const { artifact: canvasId, written } = await commitThenWriteCanvas(
+      () => createTx(this, scope, page, typeFolderId, commitSha, actor, parentId),
+      content,
     );
+    await recordVersionTx(this, scope, canvasId, page.markdown, written, commitSha);
     this.index(scope, canvasId);
     return this.entry(scope, canvasId);
   }
@@ -307,11 +317,10 @@ export class SdlcWikiPageStore {
       });
     }
     const content = await convertMarkdownToBlockNote(markdown);
-    // Wiki canvases give the hub read-only access, so sync as the creator, who can edit.
-    await commitAndSyncCanvasArtifact(
-      () => editTx(this, existing, page, content, scope, markdown, commitSha),
-      (canvasId, blocks) => syncToYSweet(canvasId, blocks, existing.createdBy),
-      existing.createdBy
+    await writeCanvasThenCommit(
+      existing.id,
+      content,
+      (written) => editTx(this, existing, page, written.content, written.baseRev, scope, markdown, commitSha),
     );
     this.index(scope, existing.id);
     return this.entry(scope, existing.id);

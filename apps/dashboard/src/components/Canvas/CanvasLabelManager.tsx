@@ -15,7 +15,7 @@ import {
   getDedupedCanvasLabelNames,
   normalizeCanvasLabelName,
 } from './canvasLabelUtils';
-import { notifyCanvasLabelsChanged } from './useCanvasLabels';
+import { notifyCanvasLabelsChanged, useStoredCanvasLabels } from './useCanvasLabels';
 
 interface CanvasLabelManagerProps {
   canvas: Canvas;
@@ -47,33 +47,18 @@ export const CanvasLabelManager = ({
     [labels],
   );
 
+  // The canvas row object changes on every content write: reset only for a new id or label set.
+  const canvasRef = useRef(canvas);
+  canvasRef.current = canvas;
+  const canvasId = canvas.id;
+  const labelsKey = getCanvasLabels(canvas)
+    .map(label => `${label.id}:${label.name}`)
+    .join('|');
+  const storedLabels = useStoredCanvasLabels(canvasId);
+
   useEffect(() => {
-    let cancelled = false;
-    setLabels(getCanvasLabels(canvas));
-
-    if (!canvas.id || canvas.id === 'new') {
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    canvasLabelsApi
-      .getCanvasLabels([canvas.id])
-      .then(labelsByCanvasId => {
-        if (!cancelled) {
-          setLabels(labelsByCanvasId[canvas.id] ?? []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLabels(getCanvasLabels(canvas));
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [canvas]);
+    setLabels(storedLabels ?? getCanvasLabels(canvasRef.current));
+  }, [canvasId, labelsKey, storedLabels]);
 
   useEffect(() => {
     if (!pickerOpen) return;

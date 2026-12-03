@@ -3,18 +3,23 @@ import { ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { config } from '@/config/env';
-import { getEncryptionProvider, type YSweetDocKey, type YSweetSocketKey } from '@/services/encryption';
+import { getEncryptionProvider, type YSweetDocKey } from '@/services/encryption';
 import { getPreparedYSweetDocKey } from '@/services/ysweetDocKeys';
 import { logger } from '@/utils/logger';
 import { getTrustedOriginalHost, type UrlRequest } from '@/utils/publicUrls';
-import { YSweetHttpError, ysweetGetOrCreateDocAndToken } from '@/utils/ysweetUtils';
-import type { ClientToken } from '@y-sweet/sdk';
+import * as Y from 'yjs';
+import { ysweetCloseSessions, ysweetGetAsUpdate, ysweetGetClientToken } from '@/utils/ysweetUtils';
+import { isMigrating, provisionCanvasDek } from '@/utils/canvasContentWriter';
+import type { CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
+import { markCanvasContentKeyed, readCanvasRowForWrite, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
+import { canvasContentRev, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
+import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { DatabaseClient, readReplicaDb } from '@/database/client';
 import { superpositionClient } from '@/services/superpositionClient';
 
 /**
- * Y-Sweet (controllers/ysweetController.ts and routes/ysweet.ts before): a canvas's client token
- * for the browser (POST /api/ysweet/auth), and the y-sweet server's own calls (`ysweet-token`
+ * Y-Sweet (controllers/ysweetController.ts and routes/ysweet.ts before): opening a canvas for the
+ * browser (POST /api/canvas/open, /api/canvas/key, the legacy POST /api/ysweet/auth), and the y-sweet server's own calls (`ysweet-token`
  * login): access re-validation (POST /internal/ysweet/validate, legacy POST /api/ysweet/validate)
  * and a doc's storage key (POST /internal/ysweet/storage-key, api/internal-api/ysweet).
  */
@@ -45,9 +50,6 @@ async function getValidateDbInstance() {
   logger.info('[YSweet] Read replica not available, using main database for validateAccess');
   return DatabaseClient.getInstance();
 }
-
-const TOKEN_VALID_SECONDS = 30;
-const TOKEN_TYPES = ['ticket', 'none'];
 
 const isDevelopment = config.env === 'development' || config.isTestEnv;
 
@@ -150,13 +152,23 @@ function processClientTokenUrls(
   }
 }
 
-async function getClientToken(
-  body: unknown,
-  user: AuthenticatedUser | undefined,
-  req: UrlRequest
-): Promise<Record<string, unknown>> {
+type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
+
+/** The session's access token, as the session login read it: Enc transit-encrypts the canvas key to it. */
+function sessionToken({ headers, cookies }: CanvasCaller): string {
+  const header = headers['x-workspace-id'];
+  const workspaceId = (typeof header === 'string' ? header : undefined) || cookies[LAST_WORKSPACE_COOKIE];
+  return (workspaceId ? cookies[workspaceTokenCookieName(workspaceId)] : undefined) ?? '';
+}
+
+/**
+ * `POST /api/canvas/open` (`open`): one call per socket attempt. Get-or-create (`createCanvas`),
+ * lazy migration (`migrate`), one Enc `open-key`, one Y-Sweet ticket. `canvasContentKey: null` = legacy.
+ * Deprecated `/api/ysweet/auth` (`legacy`) for old bundles (removed in release 3): ticket as `token`, no key.
+ */
+async function openCanvas(body: unknown, caller: CanvasCaller, mode: 'open' | 'legacy') {
   try {
-    const { docId, channelId, projectId, folderId, title, tokenType } = body as Record<string, unknown>;
+    const { docId, channelId, projectId, folderId, title, createCanvas, migrate, tokenType } = (body ?? {}) as Record<string, unknown>;
 
     if (!docId || typeof docId !== 'string') {
       throw new ContractError(400, {
@@ -165,15 +177,7 @@ async function getClientToken(
       });
     }
 
-    // No legacy reusable token: a leaked one would open the doc's HTTP routes for its lifetime.
-    if (!TOKEN_TYPES.includes(tokenType as string)) {
-      throw new ContractError(400, {
-        error: 'Invalid request',
-        message: "tokenType must be 'ticket' or 'none'"
-      });
-    }
-
-    const userId = user?.id;
+    const userId = caller.user?.id;
     if (!userId) {
       throw new ContractError(403, {
         error: 'Unauthorized',
@@ -181,22 +185,10 @@ async function getClientToken(
       });
     }
 
-    let authResult;
-    let canEdit = false;
+    const authResult = await canvasAuthService.checkCanvasAccess(docId, userId);
+    let canEdit = authResult.canEdit;
 
-    try {
-      authResult = await canvasAuthService.checkCanvasAccess(docId, userId);
-      canEdit = authResult.canEdit;
-    } catch (error) {
-      logger.error('[YSweet] Error checking canvas access:', error);
-      throw error;
-    }
-
-    // Backward-compat: if the client sent a legacy viewAccessId/editAccessId
-    // as `docId`, `checkCanvasAccess` transparently resolved it to the
-    // canonical row. Use the canonical id for both canvas creation and the
-    // y-sweet doc key so we don't fork a duplicate row or a duplicate
-    // y-sweet document under the legacy string.
+    // A legacy viewAccessId/editAccessId resolves to the canonical row: one row, one y-sweet doc.
     const canonicalDocId = authResult.canvas?.id ?? docId;
 
     if (authResult.crossWorkspace) {
@@ -206,7 +198,12 @@ async function getClientToken(
       });
     }
 
+    let created = false;
     if (!authResult.canvas) {
+      // The old route always got-or-created.
+      if (mode === 'open' && createCanvas !== true) {
+        throw new ContractError(404, { error: 'Not found', message: 'Canvas not found' });
+      }
       try {
         await canvasAuthService.createCanvasForUser(canonicalDocId, userId, {
           channelId: typeof channelId === 'string' ? channelId : undefined,
@@ -215,6 +212,7 @@ async function getClientToken(
           title: typeof title === 'string' ? title : undefined,
         });
         canEdit = true;
+        created = true;
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : '';
         if (errorMessage.includes('permission to create canvas')) {
@@ -237,79 +235,123 @@ async function getClientToken(
       });
     }
 
-    logger.debug(`[YSweet] Generating token for canvas ${canonicalDocId}`, {
-      userId,
-      canEdit,
-      hasAccess: authResult.hasAccess,
-    });
+    const migrating = mode === 'open' && migrate === true;
+    if (migrating && !canEdit) {
+      throw new ContractError(403, { error: 'Forbidden', message: 'Edit access required to migrate' });
+    }
+    // the key comes only after the marker is in the DB, so a crash can resume.
+    const marker = migrating ? await readCanvasRowForWrite(canonicalDocId) : null;
+    if (migrating && !isMigrating(marker?.content)) {
+      throw new ContractError(409, { error: 'Write the migration marker first', code: 'CANVAS_NOT_MIGRATING' });
+    }
 
-    const authorization = canvasAuthService.getYSweetAuthorizationLevel(canEdit);
-
-    logger.debug('[YSweet] Using ENV URL for y-sweet', {
-      ysweetUrl: config.ysweet.url,
-    });
-
-    const sid = user?.sid;
-    const transitOn = config.enc.clientEncryptionEnabled || config.enc.apiClientEncryptionEnabled;
-    let socketKey: YSweetSocketKey | undefined;
-    if (tokenType === 'ticket' && transitOn && sid) {
-      try {
-        socketKey = await getEncryptionProvider().mintYSweetSocketKey(sid, canonicalDocId);
-      } catch (error) {
-        // A plain ticket still works when y-sweet is plain. An encrypted y-sweet answers 409, sent
-        // on as 503 SOCKET_KEY_UNAVAILABLE. Mint 503: socket encryption not configured.
-        const status = (error as { status?: number }).status;
-        logger[status === 503 ? 'debug' : 'warn']('[YSweet] Socket key mint failed, issuing a plain ticket', {
-          docId: canonicalDocId,
-          status,
-          error: error instanceof Error ? error.message : String(error),
-        });
+    if (mode === 'legacy') {
+      const row = await readCanvasRowForWrite(canonicalDocId);
+      if (row && (isCanvasContentKeyed(row) || isMigrating(row.content))) {
+        // an old bundle would type plaintext into the cipher doc. It stops on this code with a toast.
+        throw new ContractError(409, { error: 'Reload the app to open this canvas', code: 'SOCKET_KEY_UNAVAILABLE', reason: 'CANVAS_ENCRYPTED' });
       }
     }
 
-    const clientToken: ClientToken & { wsEncrypted?: boolean; nonce?: string; keyVersion?: number } =
-      await ysweetGetOrCreateDocAndToken(canonicalDocId, {
-        authorization,
-        userId,
-        validForSeconds: TOKEN_VALID_SECONDS,
-        ticket: tokenType === 'ticket',
-        ...(socketKey ? { wsKey: socketKey.wrappedKey } : {}),
-      });
-    // Only the socket needs a token. Every other caller reads docId and authorization.
-    if (tokenType === 'none') delete clientToken.token;
-    // y-sweet without a socket grant key ignores wsKey: the client then opens a plain socket.
-    if (socketKey && clientToken.wsEncrypted) {
-      clientToken.nonce = socketKey.nonce;
-      clientToken.keyVersion = socketKey.keyVersion;
+    const authorization = canvasAuthService.getYSweetAuthorizationLevel(canEdit);
+    const canvasContentKey = mode === 'open' ? await openKey(caller, canonicalDocId, created || migrating) : null;
+    // plain sockets of the doc close; every reconnect gets a ticket with the key.
+    if (migrating && canvasContentKey && marker && isMigrating(marker.content)) {
+      await ysweetCloseSessions([], [canonicalDocId]);
+      await pinLegacySv(canonicalDocId, marker.content);
     }
-    delete clientToken.wsEncrypted;
 
-    logger.debug('[YSweet] Received client token from y-sweet', {
-      baseUrl: clientToken.baseUrl,
-      url: clientToken.url,
-      docId: clientToken.docId,
+    const { token, ...clientToken } = await ysweetGetClientToken(canonicalDocId, {
+      authorization,
+      userId,
+      ...(caller.user?.sid ? { sid: caller.user.sid } : {}),
     });
+    processClientTokenUrls(clientToken, caller);
 
-    processClientTokenUrls(clientToken, req);
-
-    logger.info('[YSweet] Returning processed client token', {
+    logger.info('[YSweet] Canvas opened', {
       docId: canonicalDocId,
+      mode,
+      keyed: Boolean(canvasContentKey),
       baseUrl: clientToken.baseUrl,
       url: clientToken.url,
     });
 
-    return { ...clientToken };
+    return { clientToken, token: mode === 'legacy' && tokenType === 'none' ? undefined : token, canvasContentKey };
   } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('Error in getClientToken:', error);
-    // y-sweet encrypts sockets and the mint failed: retrying gets the same answer.
-    if (error instanceof YSweetHttpError && error.status === 409) {
-      throw new ContractError(503, { error: 'Socket key unavailable', code: 'SOCKET_KEY_UNAVAILABLE' });
-    }
-    throw new ContractError(500, {
-      error: 'Failed to get client token'
-    });
+    throw keyError(error, 'open');
   }
+}
+
+/** `POST /api/canvas/key`: the key only, for view access; no Y-Sweet call. */
+async function readCanvasKey(body: unknown, caller: CanvasCaller): Promise<{ canvasContentKey: string | null }> {
+  try {
+    const { docId } = (body ?? {}) as Record<string, unknown>;
+    const userId = caller.user?.id;
+    if (!docId || typeof docId !== 'string') {
+      throw new ContractError(400, { error: 'Invalid request', message: 'docId is required and must be a string' });
+    }
+    if (!userId) {
+      throw new ContractError(403, { error: 'Unauthorized', message: 'User authentication required' });
+    }
+    const auth = await canvasAuthService.checkCanvasAccess(docId, userId);
+    if (!auth.canvas || !auth.hasAccess) {
+      throw new ContractError(403, { error: 'Forbidden', message: 'Access denied' });
+    }
+    return { canvasContentKey: await openKey(caller, auth.canvas.id, false) };
+  } catch (error) {
+    throw keyError(error, 'canvasKey');
+  }
+}
+
+/** `create` only when the flag is on: a new canvas, or a lazy migration. */
+async function openKey(caller: CanvasCaller, canvasId: string, wantCreate: boolean): Promise<string | null> {
+  const row = await readCanvasRowForWrite(canvasId);
+  if (!row) throw new Error(`Canvas ${canvasId} has no row`);
+  const keyed = isCanvasContentKeyed(row);
+  const create = wantCreate && config.ysweet.contentEncryption;
+  // with the flag off, a canvas without a key never waits on Enc.
+  if (!keyed && !create && !config.ysweet.contentEncryption) return null;
+  if (create) await provisionCanvasDek(row.workspaceId);
+  let wrappedKey: string | null;
+  try {
+    ({ wrappedKey } = await getEncryptionProvider().openCanvasContentKey({
+      workspaceId: row.workspaceId,
+      canvasId,
+      create,
+      authToken: sessionToken(caller),
+    }));
+  } catch (error) {
+    // a legacy canvas still opens plain; a keyed canvas or a new key fails closed.
+    if (keyed || create) throw error;
+    logger.warn('[YSweet] open-key failed for a canvas without a key, opening it plain', { canvasId, error });
+    return null;
+  }
+  // every plaintext guard reads this flag, set before the browser can write with the key.
+  if (wrappedKey && !keyed) await markCanvasContentKeyed(canvasId);
+  return wrappedKey;
+}
+
+/**
+ * `legacySv` from Y-Sweet once every plain socket is closed, not the migrating tab's own
+ * doc: a collaborator's last plaintext edit is then below it, passed through as plaintext.
+ */
+async function pinLegacySv(canvasId: string, marker: CanvasMigratingMarker): Promise<void> {
+  const doc = new Y.Doc();
+  const state = await ysweetGetAsUpdate(canvasId);
+  if (state.length > 0) Y.applyUpdate(doc, state);
+  const legacySv = Buffer.from(Y.encodeStateVector(doc)).toString('base64');
+  const rev = canvasContentRev(marker);
+  await writeCanvasRowContent(canvasId, { ...marker, legacySv, rev: rev + 1 }, rev);
+}
+
+function keyError(error: unknown, op: string): ContractError {
+  if (error instanceof ContractError) return error;
+  logger.error(`[YSweet] ${op} failed:`, error);
+  // Enc 503 TRANSIT_KEY_REQUIRED: this session registered no transit key.
+  if ((error as { body?: { code?: unknown } }).body?.code === 'TRANSIT_KEY_REQUIRED') {
+    return new ContractError(503, { error: 'Canvas key unavailable', code: 'CANVAS_KEY_UNAVAILABLE' });
+  }
+  return new ContractError(500, { error: 'Failed to open canvas' });
 }
 
 /**
@@ -396,9 +438,28 @@ export async function getYSweetStorageKey(body: unknown): Promise<YSweetDocKey> 
   }
 }
 
-/** POST /api/ysweet/auth, session login: a canvas's y-sweet client token. */
-export const ysweetAuth = controller(api.ysweet.auth, async ({ body, user, headers, protocol }) =>
-  getClientToken(body, user, { headers, protocol }),
+/** POST /api/ysweet/auth, session login: a canvas's y-sweet client token, for old bundles. */
+export const ysweetAuth = controller(api.ysweet.auth, async ({ body, user, headers, cookies, protocol }) => {
+  const { clientToken, token } = await openCanvas(body, { user, headers, cookies, protocol }, 'legacy');
+  return token === undefined ? { ...clientToken } : { ...clientToken, token };
+});
+
+/** POST /api/canvas/open, session login: the canvas's Y-Sweet ticket and its CanvasContentKey. */
+export const canvasOpen = controller(api.canvas.open, async ({ body, user, headers, cookies, protocol }) => {
+  const { clientToken, token, canvasContentKey } = await openCanvas(body, { user, headers, cookies, protocol }, 'open');
+  return {
+    url: clientToken.url,
+    docId: clientToken.docId,
+    authorization: clientToken.authorization,
+    ticket: token,
+    canvasContentKey,
+    migrationEnabled: config.ysweet.contentEncryption,
+  };
+});
+
+/** POST /api/canvas/key, session login: the canvas's CanvasContentKey only. */
+export const canvasKey = controller(api.canvas.key, async ({ body, user, headers, cookies, protocol }) =>
+  readCanvasKey(body, { user, headers, cookies, protocol }),
 );
 
 /** POST /api/ysweet/validate (legacy address of /internal/ysweet/validate), `ysweet-token` login. */
