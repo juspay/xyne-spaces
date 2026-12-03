@@ -15,14 +15,19 @@ import {
   
   DEFAULT_SUMMARY_FIELDS,
   MessageType,
-  
-  
+  normalizeDetailedSummaryMarkdown,
   SUMMARY_MAX_INPUT_CHARS,
   UserType,
+  type CallSummaryInputs,
 } from '@xyne/shared';
+import { config } from '@/config/env';
+import type { CanvasBlobEnvelope, SealedCanvasReply, SealedMarkedItem } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
 import type { Call, Prisma, SummaryTemplate } from '@prisma/client';
+import { canvasContentRev, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
+import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
+import { canvasRefToken, newCanvasRefNonce } from '@/utils/canvasRef';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
 import { getCanvasUrl, findExistingDetailedSummaryCanvas } from '@/services/canvasService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
@@ -85,8 +90,9 @@ interface CanvasSideEffectContext {
   workspaceId: string;
 }
 
-import { executeStreamingLlmRequest, type SummaryModelType } from './callLlmRetry';
-import { initializeYSweetDoc, syncToYSweet } from '@/utils/ysweetUtils.js';
+import { executeStreamingLlmRequest, type SummaryModelType, type SummaryReplyCanvas } from './callLlmRetry';
+import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
+import { writeCanvasContent } from '@/utils/canvasContentWriter.js';
 import { updateCallMessageMetadataTx } from '@/bypassAcl/transactions/callDocumentService';
 
 export interface RecordingSummaryTemplateSelection<T extends SummaryTemplateCandidate = SummaryTemplate> {
@@ -112,33 +118,6 @@ function sanitizeInput(input: string | null): string {
   return sanitized.length > maxLength ? sanitized.substring(0, maxLength) : sanitized;
 }
 
-/**
- * Some legacy custom-template prompts cause the model to copy the template
- * prompt-generation response shape and return { "systemPrompt": "..." }.
- * Accept that response defensively, but keep ordinary Markdown untouched.
- */
-function normalizeDetailedSummaryMarkdown(content: string): string {
-  const trimmed = content.trim();
-  const fencedJson = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1];
-  const candidate = fencedJson ?? trimmed;
-
-  try {
-    const parsed: unknown = JSON.parse(candidate);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      typeof (parsed as Record<string, unknown>).systemPrompt === 'string'
-    ) {
-      return ((parsed as Record<string, unknown>).systemPrompt as string).trim();
-    }
-  } catch {
-    // Normal Markdown is not JSON and should pass through unchanged.
-  }
-
-  return content;
-}
-
 function renderPromptTemplate(template: string, values: Record<string, string>): string {
   const replacements = new Map(Object.entries(values));
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) =>
@@ -156,6 +135,8 @@ function renderPromptTemplate(template: string, values: Record<string, string>):
 const CITATION_TOKEN_RE = /\[clf-(\d+)\]/g;
 const MAX_CITATION_SNIPPET = 300;
 export const INITIAL_DETAILED_SUMMARY_CANVAS_VERSION = 1;
+/** A generated `calls.markedItems` entry: plaintext text (legacy canvas) or sealed. */
+export type SummaryMarkedItem = RecordingSummaryMarkedItem | SealedMarkedItem;
 
 export interface CitationSegment {
   n: number;
@@ -1260,6 +1241,7 @@ export class CallDocumentService {
     template: SummaryTemplate,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
     modelType?: SummaryModelType,
+    replyCanvas?: SummaryReplyCanvas,
   ): Promise<string | null> {
     const context = sanitizeInput(template.autoTriggerPrompt).trim();
     const sections = sanitizeInput(formatSummaryTemplateSections(template.sections));
@@ -1279,6 +1261,7 @@ export class CallDocumentService {
       ...(systemPrompt ? { systemPrompt } : {}),
       ...(modelType ? { modelType } : {}),
       onDelta,
+      ...(replyCanvas ? { replyCanvas } : {}),
     });
 
     if (!result.ok) {
@@ -1298,6 +1281,7 @@ export class CallDocumentService {
     customPrompt: string | undefined,
     channelSummaryFields: string | undefined,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
+    replyCanvas?: SummaryReplyCanvas,
   ): Promise<string | null> {
     if (!template) {
       return this.generateDetailedSummary(
@@ -1309,6 +1293,9 @@ export class CallDocumentService {
         DETAILED_SUMMARY_PROMPT,
         DEFAULT_SUMMARY_FIELDS,
         onDelta,
+        undefined,
+        undefined,
+        replyCanvas,
       );
     }
 
@@ -1321,8 +1308,12 @@ export class CallDocumentService {
       buildRecordingDetailedSummaryPrompt(getMandatorySummarySectionState(template.sections)),
       DEFAULT_RECORDING_SUMMARY_FIELDS,
       onDelta ? accumulated => onDelta(normalizeDetailedSummaryMarkdown(accumulated)) : undefined,
+      undefined,
+      undefined,
+      replyCanvas,
     );
-    return rawSummary ? normalizeDetailedSummaryMarkdown(rawSummary) : null;
+    // '' with replyCanvas: Enc normalized it.
+    return rawSummary === null ? null : normalizeDetailedSummaryMarkdown(rawSummary);
   }
 
   /**
@@ -1380,12 +1371,13 @@ export class CallDocumentService {
     citationSegments?: CitationContext['segments'],
     modelType?: SummaryModelType,
     unnumberedTranscript?: string,
+    replyCanvas?: SummaryReplyCanvas,
   ): Promise<{
     summary: string;
     template: SummaryTemplate;
-    markedItems: RecordingSummaryMarkedItem[];
-    // The untouched model output of a bot-created call's template summary.
-    rawSummary?: string;
+    markedItems: SummaryMarkedItem[];
+    // The untouched model output of a bot-created call's template summary; a blob when sealed.
+    rawSummary?: string | CanvasBlobEnvelope;
   } | null> {
     const call = await repositories.calls.findByExternalId(callId);
     if (!call?.workspaceId) return null;
@@ -1430,13 +1422,14 @@ export class CallDocumentService {
         selectedTemplate,
         onDelta,
         modelType,
+        replyCanvas,
       );
-      if (!rawSummary) return null;
+      if (rawSummary === null || (!rawSummary && !replyCanvas?.sealed)) return null;
       return {
         summary: stripRecordingSummaryMarkedItemAnnotations(rawSummary),
         template: selectedTemplate,
         markedItems: [],
-        rawSummary,
+        rawSummary: replyCanvas?.sealed?.rawSummary ?? rawSummary,
       };
     }
 
@@ -1453,6 +1446,7 @@ export class CallDocumentService {
       onDelta,
       citationSegments,
       modelType,
+      replyCanvas,
     });
     return rendered ? { ...rendered, template } : null;
   }
@@ -1493,9 +1487,10 @@ export class CallDocumentService {
       citationSegments?: CitationContext['segments'];
       modelType?: SummaryModelType;
       credentialUserId?: string;
+      replyCanvas?: SummaryReplyCanvas;
     },
-  ): Promise<{ summary: string; markedItems: RecordingSummaryMarkedItem[] } | null> {
-    const { onDelta, citationSegments, modelType, credentialUserId } = options;
+  ): Promise<{ summary: string; markedItems: SummaryMarkedItem[] } | null> {
+    const { onDelta, citationSegments, modelType, credentialUserId, replyCanvas } = options;
     // A Scribe admin may have switched off Decisions / Action Items on this template;
     // the prompt must then stop asking for those sections and their annotations.
     const mandatorySections = getMandatorySummarySectionState(template.sections);
@@ -1516,16 +1511,19 @@ export class CallDocumentService {
         : undefined,
       modelType,
       credentialUserId,
+      replyCanvas,
     );
 
-    if (!rawSummary) return null;
+    if (rawSummary === null || (!rawSummary && !replyCanvas?.sealed)) return null;
 
     const normalizedSummary = normalizeDetailedSummaryMarkdown(rawSummary);
     const markedItems = (
-      citationSegments
-        ? extractMarkedItemsFromRecordingSummary(normalizedSummary, citationSegments)
-        : []
-    ).filter((item) =>
+      replyCanvas?.sealed
+        ? replyCanvas.sealed.markedItems
+        : citationSegments
+          ? extractMarkedItemsFromRecordingSummary(normalizedSummary, citationSegments)
+          : []
+    ).filter((item: SummaryMarkedItem) =>
       item.type === 'decision' ? mandatorySections.decisions : mandatorySections.actionItems,
     );
     const summary = stripRecordingSummaryMarkedItemAnnotations(normalizedSummary);
@@ -1547,6 +1545,7 @@ export class CallDocumentService {
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
     modelType?: SummaryModelType,
     credentialUserId?: string,
+    replyCanvas?: SummaryReplyCanvas,
   ): Promise<string | null> {
     // Use people who actually spoke in the transcript. A channel roster can contain
     // members who never joined or contributed to this particular call.
@@ -1577,10 +1576,12 @@ export class CallDocumentService {
 
     // Participants' shared notes canvas (series-wide for recurring calls) is extra
     // context for the summary. Recordings keep their own summary inputs.
-    const notesMarkdown = call && !isRecording(call)
+    const notes = call && !isRecording(call)
       ? await callNotesCanvasService.getNotesMarkdown(call)
       : null;
-    const sanitizedNotes = notesMarkdown ? sanitizeInput(notesMarkdown) : '';
+    // A keyed notes canvas goes as a ref only the egress proxy can fill in; without it, no notes.
+    const notesRef = notes && 'ref' in notes && isGatewayLlmEnabled() ? { nonce: newCanvasRefNonce(), refs: [notes.ref] } : undefined;
+    const sanitizedNotes = notes && 'markdown' in notes ? sanitizeInput(notes.markdown) : notesRef ? canvasRefToken(notesRef.nonce, 0) : '';
 
     const sanitizedTranscript = sanitizeInput(transcript);
     const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
@@ -1620,6 +1621,8 @@ MANDATORY OUTPUT CONTRACT:
       ...(effectiveSystemPrompt ? { systemPrompt: effectiveSystemPrompt } : {}),
       ...(modelType ? { modelType } : {}),
       onDelta,
+      ...(notesRef ? { canvasRefs: notesRef } : {}),
+      ...(replyCanvas ? { replyCanvas } : {}),
     });
 
     if (!result.ok) {
@@ -1686,7 +1689,7 @@ MANDATORY OUTPUT CONTRACT:
       ({ accessMode } = await createPRDCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, accessMode, callCreatorUserId));
 
       // Initialize Y-Sweet for collaborative editing
-      const ysweetInitialized = await initializeYSweetDoc(canvasId, content, createdByUserId);
+      const ysweetInitialized = await writeCanvasContent(canvasId, content);
       if (!ysweetInitialized) {
         logger.warn(`[CallDocumentService] Y-Sweet init failed for PRD canvas ${canvasId}`);
       }
@@ -1764,7 +1767,7 @@ MANDATORY OUTPUT CONTRACT:
       ({ accessMode } = await createDetailedSummaryCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, mentionedUserIds, options, accessMode, callCreatorUserId));
 
       // Initialize Y-Sweet for collaborative editing
-      const ysweetInitialized = await initializeYSweetDoc(canvasId, sanitizedContent as unknown as BlockNoteBlock[], createdByUserId);
+      const ysweetInitialized = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[], { markdown: markdownSummary });
       if (!ysweetInitialized) {
         logger.warn(`[CallDocumentService] Y-Sweet init failed for detailed summary canvas ${canvasId}`);
       }
@@ -1831,18 +1834,17 @@ MANDATORY OUTPUT CONTRACT:
       // DB version/metadata — return null so the caller reports the failure
       // instead of leaving a canvas whose recorded version doesn't match its
       // (unchanged) content.
-      const ysweetSynced = await syncToYSweet(canvasId, sanitizedContent as unknown as BlockNoteBlock[], updatedByUserId);
+      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[], { markdown: markdownSummary });
       if (!ysweetSynced) {
         logger.error(`[CallDocumentService] Y-Sweet sync failed for canvas ${canvasId}; aborting update`);
         return null;
       }
 
-      // Update existing canvas; content is kept empty in DB (Y-Sweet is source of truth)
+      // The content (DB JSON too) is written above.
       await prisma.canvas.update({
         where: { id: canvasId },
         data: {
           title,
-          content: [],
           lastEditedBy: updatedByUserId,
           lastEditedAt: now,
           updatedAt: now,
@@ -1904,7 +1906,7 @@ MANDATORY OUTPUT CONTRACT:
 
       // Y-Sweet is the source of truth; write the authoritative content first and
       // bail out if it fails rather than reporting a success that never landed.
-      const ysweetSynced = await syncToYSweet(canvasId, sanitizedContent as unknown as BlockNoteBlock[], updatedByUserId);
+      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[], { markdown: markdownSummary });
       if (!ysweetSynced) {
         logger.error(`[CallDocumentService] Final Y-Sweet sync failed for canvas ${canvasId}`);
         return false;
@@ -1915,7 +1917,6 @@ MANDATORY OUTPUT CONTRACT:
         where: { id: canvasId },
         data: {
           title,
-          content: [],
           lastEditedBy: updatedByUserId,
           lastEditedAt: now,
           updatedAt: now,
@@ -1967,7 +1968,7 @@ MANDATORY OUTPUT CONTRACT:
   async syncStreamingDetailedSummaryCanvas(
     canvasId: string,
     markdownSummary: string,
-    updatedByUserId: string,
+    _updatedByUserId: string,
     citationCtx?: CitationContext,
   ): Promise<boolean> {
     try {
@@ -1978,11 +1979,11 @@ MANDATORY OUTPUT CONTRACT:
       );
       if (blocks.length === 0) return true;
 
-      return await syncToYSweet(
+      return Boolean(await writeCanvasContent(
         canvasId,
         sanitizeBlockNoteContent(blocks) as unknown as BlockNoteBlock[],
-        updatedByUserId,
-      );
+        { markdown: markdownSummary },
+      ));
     } catch (error) {
       logger.error(
         `[CallDocumentService] Failed to sync streaming detailed summary canvas ${canvasId}:`,
@@ -2334,28 +2335,31 @@ A comprehensive detailed summary has been generated from this call.
    * and remove the Vespa document. Best-effort — each step is independent so
    * one failure doesn't block the others.
    */
-  private async cleanupFailedDetailedSummaryCanvas(
+  async cleanupFailedDetailedSummaryCanvas(
     canvasId: string,
-    conversationId: string,
+    conversationId: string | null,
     callId: string,
-    userId: string,
+    _userId: string,
   ): Promise<void> {
     logger.warn(`[CallDocumentService] Cleaning up failed detailed summary canvas ${canvasId} for call ${callId}`);
 
-    try {
-      const message = await repositories.messages.findExistingDetailedSummaryMessage(conversationId, callId);
-      if (message) {
-        await repositories.messages.delete(message.messageId);
-        await repositories.conversations.decrementReplyCount(conversationId);
+    // A recording summary (no conversation) posted nothing.
+    if (conversationId) {
+      try {
+        const message = await repositories.messages.findExistingDetailedSummaryMessage(conversationId, callId);
+        if (message) {
+          await repositories.messages.delete(message.messageId);
+          await repositories.conversations.decrementReplyCount(conversationId);
+        }
+      } catch (error) {
+        logger.error('[CallDocumentService] Cleanup: failed to remove detailed summary message:', error);
       }
-    } catch (error) {
-      logger.error('[CallDocumentService] Cleanup: failed to remove detailed summary message:', error);
-    }
 
-    try {
-      await this.updateCallMessageMetadata(conversationId, callId, 'detailedSummaryCanvasUrl', null);
-    } catch (error) {
-      logger.error('[CallDocumentService] Cleanup: failed to clear call metadata:', error);
+      try {
+        await this.updateCallMessageMetadata(conversationId, callId, 'detailedSummaryCanvasUrl', null);
+      } catch (error) {
+        logger.error('[CallDocumentService] Cleanup: failed to clear call metadata:', error);
+      }
     }
 
     // The installed Y-Sweet SDK has no document-deletion API. Clear the shared
@@ -2363,7 +2367,7 @@ A comprehensive detailed summary has been generated from this call.
     // This is not physical deletion: CRDT history remains subject to Y-Sweet's
     // own retention policy until its SDK exposes a supported delete operation.
     try {
-      const ysweetCleared = await syncToYSweet(canvasId, [], userId);
+      const ysweetCleared = await writeCanvasContent(canvasId, []);
       if (!ysweetCleared) {
         logger.warn(`[CallDocumentService] Cleanup: failed to clear Y-Sweet canvas ${canvasId}`);
       }
@@ -2482,8 +2486,7 @@ A comprehensive detailed summary has been generated from this call.
    */
   private async persistCallMarkedItems(
     callId: string,
-    annotatedMarkdown: string,
-    segments: CitationContext['segments'],
+    items: SummaryMarkedItem[],
     template: SummaryTemplate | null = null,
   ): Promise<void> {
     try {
@@ -2491,7 +2494,7 @@ A comprehensive detailed summary has been generated from this call.
       const mandatorySections = template
         ? getMandatorySummarySectionState(template.sections)
         : { decisions: true, actionItems: true };
-      const generated = extractMarkedItemsFromRecordingSummary(annotatedMarkdown, segments).filter(
+      const generated = items.filter(
         item =>
           item.type === 'decision' ? mandatorySections.decisions : mandatorySections.actionItems,
       );
@@ -2530,6 +2533,106 @@ A comprehensive detailed summary has been generated from this call.
   }
 
   /**
+   * whether a summary run goes through Enc `canvas/reply`: the gateway is on and the summary
+   * canvas has a key (an existing blob, or a new canvas while CANVAS_CONTENT_ENCRYPTION_ENABLED).
+   */
+  async sealsSummary(existingCanvasId: string | undefined): Promise<boolean> {
+    if (!isGatewayLlmEnabled()) return false;
+    if (!existingCanvasId) return config.ysweet.contentEncryption;
+    const row = await DatabaseClient.getInstance().canvas.findUnique({ where: { id: existingCanvasId }, select: { content: true, metadata: true } });
+    return Boolean(row && isCanvasContentKeyed(row));
+  }
+
+  /**
+   * a new sealed-summary canvas gets its key from its creation write. Without one (Enc failed)
+   * it is removed, and the summary takes the legacy path.
+   */
+  async keepKeyedSummaryCanvas(canvasId: string, conversationId: string | null, callId: string, userId: string): Promise<boolean> {
+    if (await this.sealsSummary(canvasId)) return true;
+    await this.cleanupFailedDetailedSummaryCanvas(canvasId, conversationId, callId, userId);
+    return false;
+  }
+
+  /** The callSummary compose inputs for `canvasId`: everything the template needs but the reply. */
+  summaryReplyCanvas(
+    canvasId: string,
+    workspaceId: string,
+    citationCtx: CitationContext,
+    participantMap: Map<string, ParticipantInfo> = new Map(),
+  ): SummaryReplyCanvas {
+    const inputs: Omit<CallSummaryInputs, 'reply'> = {
+      callId: citationCtx.callId,
+      segments: [...citationCtx.segments.values()].map(s => ({
+        n: s.n, timestamp: s.timestamp, speaker: s.speaker, speakerId: s.speakerId ?? '', snippet: s.text.slice(0, MAX_CITATION_SNIPPET),
+      })),
+      participants: [...participantMap.values()].map(p => ({
+        userId: p.userId, username: p.username, userEmail: p.userEmail, userPicture: p.userPicture ?? '',
+      })),
+    };
+    return { canvasId, workspaceId, compose: { template: 'callSummary', inputs } };
+  }
+
+  /**
+   * stores the summary Enc sealed for `canvasId`. The blob goes to the DB JSON only (the
+   * browser builds the live doc on open); title from the call (never the content), mention ids.
+   */
+  async writeSealedSummaryCanvas(
+    canvasId: string,
+    sealed: SealedCanvasReply,
+    opts: {
+      updatedByUserId: string;
+      callId: string;
+      callStartedAt: Date;
+      callTitle?: string | null;
+      isRecording: boolean;
+      version: number;
+      /** A new canvas: run its deferred creation side effects. */
+      inserted: boolean;
+    },
+  ): Promise<boolean> {
+    try {
+      const prisma = DatabaseClient.getInstance();
+      const now = new Date();
+      // the summary replaces whatever is stored, so a conflict only re-reads the rev. The bump
+      // makes an open tab's next write conflict, and that tab then applies this blob.
+      for (let attempt = 1; ; attempt++) {
+        const row = await prisma.canvas.findUnique({ where: { id: canvasId }, select: { content: true } });
+        const baseRev = canvasContentRev(row?.content);
+        try {
+          await writeCanvasEdit(canvasId, { ...sealed.content, rev: baseRev + 1 }, baseRev, {
+            title: `Detailed Summary - ${opts.callTitle?.trim() || formatToISTLocaleString(opts.callStartedAt)}`,
+            lastEditedBy: opts.updatedByUserId,
+            lastEditedAt: now,
+            updatedAt: now,
+            metadata: {
+              source: 'call_detailed_summary',
+              callId: opts.callId,
+              isRecording: opts.isRecording,
+              isAiGenerated: true,
+              generatedAt: now.toISOString(),
+              mentionedUserIds: sealed.facts.mentions,
+              version: opts.version,
+              contentKeyed: true,
+            },
+          });
+          break;
+        } catch (error) {
+          if (!isCanvasRevConflict(error) || attempt === 3) throw error;
+        }
+      }
+      await this.queueVespaIndexing(canvasId, opts.updatedByUserId, 'update');
+      if (opts.inserted) {
+        const { canvasHandler } = await this.createCanvasSideEffectHandler(opts.updatedByUserId);
+        await canvasHandler.onDeferredInsert({ entityId: canvasId, entityType: 'canvases', operation: 'insert' });
+      }
+      return true;
+    } catch (error) {
+      logger.error(`[CallDocumentService] Failed to write sealed detailed summary canvas ${canvasId}:`, error);
+      return false;
+    }
+  }
+
+  /**
    * Generate and post detailed summary to conversation
    */
   async generateAndPostDetailedSummary(
@@ -2539,7 +2642,7 @@ A comprehensive detailed summary has been generated from this call.
     customPrompt?: string,
     options: { callTitlePromise?: Promise<string | null> } = {},
     // `rawSummary` is the untouched model output of a bot-created call's template summary.
-  ): Promise<{ success: boolean; canvasUrl?: string; error?: string; rawSummary?: string }> {
+  ): Promise<{ success: boolean; canvasUrl?: string; error?: string; rawSummary?: string | CanvasBlobEnvelope }> {
     // Tracks a brand-new, lazily-created streaming canvas so any failure after
     // its first chunk can tear down the canvas and published message.
     let newCanvasId: string | null = null;
@@ -2642,9 +2745,10 @@ A comprehensive detailed summary has been generated from this call.
       const botTemplate = botCreated ? summaryTemplate : null;
       const generateSummary = (
         onDelta?: (accumulatedContent: string) => void | Promise<void>,
+        replyCanvas?: SummaryReplyCanvas,
       ): Promise<string | null> =>
         botTemplate
-          ? this.generateBotCallSummary(transcript, callId, botTemplate, onDelta)
+          ? this.generateBotCallSummary(transcript, callId, botTemplate, onDelta, undefined, replyCanvas)
           : this.generateAnnotatedCallSummary(
               numberedTranscript,
               callId,
@@ -2652,7 +2756,74 @@ A comprehensive detailed summary has been generated from this call.
               customPrompt,
               channel.callSummaryPrompt ?? undefined,
               onDelta,
+              replyCanvas,
             );
+
+      // the reply goes to Enc, which builds and seals the canvas; the canvas exists (with its
+      // key) before the call and its link is posted once the blob is stored.
+      let sealedCanvasId: string | null | undefined;
+      if (await this.sealsSummary(existingCanvas?.canvasId)) {
+        sealedCanvasId = existingCanvas?.canvasId ?? (await this.createDetailedSummaryCanvas(
+          callId,
+          '',
+          xyneAutomaticBot.id,
+          conversationId,
+          conversation.channelId,
+          call.startedAt,
+          call.createdByUserId,
+          resolvedCallTitle,
+          undefined,
+          channel.workspaceId,
+          { deferInsertSideEffects: true },
+        ));
+        if (sealedCanvasId && !existingCanvas && !(await this.keepKeyedSummaryCanvas(sealedCanvasId, conversationId, callId, xyneAutomaticBot.id))) {
+          sealedCanvasId = undefined;
+        }
+      }
+      if (sealedCanvasId !== undefined) {
+        const canvasId = sealedCanvasId;
+        if (!canvasId) {
+          logDetailedSummaryFailed(callId, 'canvas_create_failed');
+          return { success: false, error: 'Failed to create detailed summary canvas' };
+        }
+        newCanvasId = existingCanvas ? null : canvasId;
+        const replyCanvas = this.summaryReplyCanvas(canvasId, channel.workspaceId, citationCtx, speakerParticipantMap);
+        await generateSummary(undefined, replyCanvas);
+        if (!replyCanvas.sealed) {
+          logDetailedSummaryFailed(callId, 'generation_failed');
+          if (newCanvasId) await this.cleanupFailedDetailedSummaryCanvas(newCanvasId, conversationId, callId, xyneAutomaticBot.id);
+          return { success: false, error: 'Failed to generate detailed summary' };
+        }
+        if (!resolvedCallTitle) await callTitlePromise;
+        const version = existingCanvas ? existingCanvas.version + 1 : INITIAL_DETAILED_SUMMARY_CANVAS_VERSION;
+        const written = await this.writeSealedSummaryCanvas(canvasId, replyCanvas.sealed, {
+          updatedByUserId: xyneAutomaticBot.id,
+          callId,
+          callStartedAt: call.startedAt,
+          callTitle: resolvedCallTitle,
+          isRecording: false,
+          version,
+          inserted: !existingCanvas,
+        });
+        if (!written) {
+          logDetailedSummaryFailed(callId, existingCanvas ? 'canvas_update_failed' : 'canvas_finalize_failed');
+          if (newCanvasId) await this.cleanupFailedDetailedSummaryCanvas(newCanvasId, conversationId, callId, xyneAutomaticBot.id);
+          return { success: false, error: 'Failed to write detailed summary canvas' };
+        }
+        await this.persistCallMarkedItems(callId, replyCanvas.sealed.markedItems, summaryTemplate);
+        await this.linkDetailedSummaryCanvasToCall(callId, canvasId);
+        await this.persistCallSummaryTemplate(call, summaryTemplate);
+        const canvasUrl = getCanvasUrl(canvasId);
+        await this.postDetailedSummaryToConversation(
+          conversationId,
+          callId,
+          canvasUrl,
+          buildCanvasTitle(resolvedCallTitle),
+          channel.workspaceId,
+          version,
+        );
+        return { success: true, canvasUrl, ...(botTemplate && { rawSummary: replyCanvas.sealed.rawSummary }) };
+      }
 
       if (existingCanvas) {
         const annotatedMarkdown = await generateSummary();
@@ -2663,8 +2834,7 @@ A comprehensive detailed summary has been generated from this call.
 
         await this.persistCallMarkedItems(
           callId,
-          annotatedMarkdown,
-          citationCtx.segments,
+          extractMarkedItemsFromRecordingSummary(annotatedMarkdown, citationCtx.segments),
           summaryTemplate,
         );
         const detailedSummaryMarkdown =
@@ -2714,59 +2884,16 @@ A comprehensive detailed summary has been generated from this call.
       // canvas with that content already in Y-Sweet, then publishes its URL.
       // This avoids both an empty dangling canvas and waiting for call-title
       // generation before detailed-summary streaming can begin.
-      const SYNC_INTERVAL_MS = 300;
-      const sleepMs = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-      let latestMarkdown = '';
-      let renderedMarkdown = '';
+      // no streaming writer (the engines answer once). The first delta creates the canvas,
+      // finalize writes the authoritative content.
       let canvasUrl: string | null = null;
       let postedCanvasTitle: string | null = null;
       let canvasInitialization: Promise<void> | null = null;
       let canvasInitializationError: Error | null = null;
       const getCanvasInitializationError = (): Error | null => canvasInitializationError;
       let sideEffectContextPromise: Promise<CanvasSideEffectContext | null> | null = null;
-      let writerActive = false;
-      let writerLoop: Promise<void> | null = null;
 
-      const flushLatest = async (): Promise<void> => {
-        if (!newCanvasId || latestMarkdown === renderedMarkdown) {
-          return;
-        }
-        const snapshot = latestMarkdown;
-        try {
-          const participantMap = await participantMapPromise;
-          const { blocks } = await convertMarkdownToBlockNote(snapshot, participantMap, citationCtx);
-          if (blocks.length > 0) {
-            const synced = await syncToYSweet(
-              newCanvasId,
-              sanitizeBlockNoteContent(blocks) as unknown as BlockNoteBlock[],
-              xyneAutomaticBot.id,
-            );
-            if (!synced) {
-              throw new Error('Y-Sweet sync returned false');
-            }
-            renderedMarkdown = snapshot;
-          }
-        } catch (writeError) {
-          logger.warn(`[${callId}] detailed_summary_stream_write_failed`, {
-            error: writeError instanceof Error ? writeError.message : String(writeError),
-          });
-        }
-      };
-
-      const startWriter = (): void => {
-        writerActive = true;
-        writerLoop = (async (): Promise<void> => {
-          while (writerActive) {
-            await flushLatest();
-            await sleepMs(SYNC_INTERVAL_MS);
-          }
-        })();
-      };
-
-      const ensureStreamingCanvas = async (
-        firstMarkdown: string,
-        startLiveWriter: boolean = true,
-      ): Promise<void> => {
+      const ensureStreamingCanvas = async (firstMarkdown: string): Promise<void> => {
         if (canvasInitialization || canvasInitializationError) {
           if (canvasInitialization) {
             await canvasInitialization;
@@ -2806,7 +2933,6 @@ A comprehensive detailed summary has been generated from this call.
 
           newCanvasId = canvasId;
           await this.linkDetailedSummaryCanvasToCall(callId, canvasId);
-          renderedMarkdown = firstMarkdown;
           canvasUrl = getCanvasUrl(canvasId);
           postedCanvasTitle = buildCanvasTitle(resolvedCallTitle);
 
@@ -2820,10 +2946,6 @@ A comprehensive detailed summary has been generated from this call.
             channel.workspaceId,
             INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
           );
-
-          if (startLiveWriter) {
-            startWriter();
-          }
         })().catch((initializationError) => {
           canvasInitializationError = initializationError instanceof Error
             ? initializationError
@@ -2836,27 +2958,10 @@ A comprehensive detailed summary has been generated from this call.
         await canvasInitialization;
       };
 
-      let detailedSummaryMarkdown: string | null;
-      try {
-        detailedSummaryMarkdown = await generateSummary(async (accumulated: string) => {
-          // Stripped from every delta, partial ones included, so `[xyne-action]`
-          // is never briefly visible mid-stream.
-          const visibleMarkdown = stripRecordingSummaryMarkedItemAnnotations(accumulated);
-          latestMarkdown = visibleMarkdown;
-          await ensureStreamingCanvas(visibleMarkdown);
-        });
-      } finally {
-        // Stop the writer on success, handled failure, or throw. It is only
-        // started after the first chunk has successfully published the canvas.
-        writerActive = false;
-        if (writerLoop) {
-          await writerLoop;
-        }
-        // The loop may have gone to sleep just before the last delta arrived.
-        // Flush once after stopping so final streamed content is visible even
-        // while the independently-generated call title is still pending.
-        await flushLatest();
-      }
+      let detailedSummaryMarkdown = await generateSummary(async (accumulated: string) => {
+        // Stripped from every delta so `[xyne-action]` is never visible.
+        await ensureStreamingCanvas(stripRecordingSummaryMarkedItemAnnotations(accumulated));
+      });
 
       if (!detailedSummaryMarkdown) {
         logDetailedSummaryFailed(callId, 'generation_failed');
@@ -2871,8 +2976,7 @@ A comprehensive detailed summary has been generated from this call.
       // Markers come off the ANNOTATED copy; everything downstream renders stripped.
       await this.persistCallMarkedItems(
         callId,
-        detailedSummaryMarkdown,
-        citationCtx.segments,
+        extractMarkedItemsFromRecordingSummary(detailedSummaryMarkdown, citationCtx.segments),
         summaryTemplate,
       );
       detailedSummaryMarkdown = stripRecordingSummaryMarkedItemAnnotations(detailedSummaryMarkdown);
@@ -2881,7 +2985,7 @@ A comprehensive detailed summary has been generated from this call.
       // content delta. The response is already complete, so initialize the
       // canvas without starting a writer that nothing would later stop.
       if (!newCanvasId && !canvasInitializationError) {
-        await ensureStreamingCanvas(detailedSummaryMarkdown, false);
+        await ensureStreamingCanvas(detailedSummaryMarkdown);
       }
       const initializationFailure = getCanvasInitializationError();
       if (initializationFailure || !newCanvasId || !canvasUrl) {

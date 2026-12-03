@@ -18,6 +18,7 @@ import { validateFlowDefinition } from '../validation/flowSchema.js';
 import { sanitizeMessageContent } from '../sanitize/messageContent.js';
 import type { SlackAttachment, SlackBlock } from '../slack/blockKitTypes.js';
 import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js';
+import { buildCallSummary } from './callSummary.js';
 
 /**
  * A value the server stores encrypted but cannot build itself, because it is made from values it
@@ -367,6 +368,22 @@ export const markdownContentTemplate = defineComposeTemplate({
   build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
+/**
+ * The detailed-summary canvas from a call summary's LLM reply: the encryption service sets
+ * `reply` (the egress proxy's LLM answer, decrypted there), the backend sends the rest. Returns
+ * `CallSummaryOutput` as JSON; the encryption service seals its `markdown` as the canvas blob.
+ */
+export const callSummaryTemplate = defineComposeTemplate({
+  name: 'callSummary',
+  inputs: z.object({
+    reply: z.string(),
+    callId: z.string(),
+    segments: z.array(z.object({ n: z.number(), timestamp: z.string(), speaker: z.string(), speakerId: z.string(), snippet: z.string() })),
+    participants: z.array(z.object({ userId: z.string(), username: z.string(), userEmail: z.string(), userPicture: z.string() })),
+  }),
+  build: inputs => JSON.stringify(buildCallSummary(inputs)),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   forwardedMessage: forwardedMessageTemplate,
@@ -376,6 +393,7 @@ export const COMPOSE_TEMPLATES = {
   repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
+  callSummary: callSummaryTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

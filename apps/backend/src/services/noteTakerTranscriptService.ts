@@ -10,7 +10,7 @@ import { transcriptService, type TranscriptEntry } from '@/services/transcriptSe
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
-import { callDocumentService, numberTranscriptSegments, type CitationContext } from '@/services/callDocumentService';
+import { callDocumentService, INITIAL_DETAILED_SUMMARY_CANVAS_VERSION, numberTranscriptSegments, type CitationContext, type SummaryMarkedItem } from '@/services/callDocumentService';
 import { findExistingDetailedSummaryCanvas } from '@/services/canvasService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -28,10 +28,8 @@ import { callSubject, isRecording } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { notificationService } from '@/services/notificationService';
 import { activityService } from '@/services/activity/activityService';
-import {
-  mergeRecordingSummaryMarkedItems,
-  type RecordingSummaryMarkedItem,
-} from '@/services/recordingSummaryMarkedItems';
+import { mergeRecordingSummaryMarkedItems } from '@/services/recordingSummaryMarkedItems';
+import type { CanvasBlobEnvelope } from '@/services/encryption';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
 // Activity.actorAction for "the AI summary for this recording is ready".
@@ -41,9 +39,9 @@ const RECORDING_SUMMARY_READY_ACTION = 'recording_summary_ready';
 interface DetailedSummaryCanvasResult {
   canvasId: string;
   summaryTemplateId: string;
-  markedItems: RecordingSummaryMarkedItem[];
-  // The untouched model output of a bot-created call's template summary.
-  rawSummary?: string;
+  markedItems: SummaryMarkedItem[];
+  // The untouched model output of a bot-created call's template summary; a blob when sealed.
+  rawSummary?: string | CanvasBlobEnvelope;
 }
 
 /**
@@ -407,7 +405,7 @@ class NoteTakerTranscriptService {
    * Best-effort: neither may fail the generation flow, so each is wrapped
    * independently and its errors are logged and swallowed.
    */
-  private async notifySummaryReady(call: Call, rawSummary?: string): Promise<void> {
+  private async notifySummaryReady(call: Call, rawSummary?: string | CanvasBlobEnvelope): Promise<void> {
     const actionUrl = isRecording(call)
       ? `/recordings/${call.externalId}`
       : `/calls/${call.externalId}/detail`;
@@ -648,7 +646,7 @@ class NoteTakerTranscriptService {
     updates: {
       metadata?: Record<string, unknown>;
       labels?: string[];
-      markedItems?: RecordingSummaryMarkedItem[];
+      markedItems?: SummaryMarkedItem[];
       summaryTemplateId?: string | null;
     },
   ): Promise<void> {
@@ -916,6 +914,84 @@ class NoteTakerTranscriptService {
       // Regeneration deliberately keeps the last good canvas visible until the
       // replacement is complete. Only a brand-new recording summary streams.
       const existingCanvas = await findExistingDetailedSummaryCanvas(callId);
+
+      // Enc builds and seals the canvas from the reply; the id reaches the call (and the
+      // recording screen) only once the blob is stored, so the editor opens on the summary.
+      const sealed = await callDocumentService.sealsSummary(existingCanvas?.canvasId);
+      const sealBot = sealed ? await xyneAutomaticBotPromise : null;
+      if (sealed && !sealBot) {
+        logDetailedSummaryFailed(callId, 'bot_not_found');
+        return null;
+      }
+      let sealedCanvasId: string | null | undefined;
+      if (sealBot) {
+        sealedCanvasId = existingCanvas?.canvasId ?? (await callDocumentService.createDetailedSummaryCanvas(
+          callId,
+          '',
+          sealBot.id,
+          null,
+          null,
+          call.startedAt,
+          call.createdByUserId,
+          resolvedCallTitle,
+          undefined,
+          workspaceId,
+          { deferInsertSideEffects: true, isRecording: true },
+        ));
+        if (sealedCanvasId && !existingCanvas && !(await callDocumentService.keepKeyedSummaryCanvas(sealedCanvasId, null, callId, sealBot.id))) {
+          sealedCanvasId = undefined;
+        }
+      }
+      if (sealBot && sealedCanvasId !== undefined) {
+        const xyneAutomaticBot = sealBot;
+        const canvasId = sealedCanvasId;
+        if (!canvasId) {
+          logDetailedSummaryFailed(callId, 'canvas_create_failed');
+          return null;
+        }
+        // a new canvas that never got its summary is removed, as on the conversation path.
+        const dropNew = async () => {
+          if (!existingCanvas) await callDocumentService.cleanupFailedDetailedSummaryCanvas(canvasId, null, callId, xyneAutomaticBot.id);
+        };
+        const replyCanvas = callDocumentService.summaryReplyCanvas(canvasId, workspaceId, citationCtx);
+        const generated = await callDocumentService.generateRecordingSummary(
+          numberedTranscript,
+          callId,
+          templateId,
+          undefined,
+          citationCtx.segments,
+          modelType,
+          formattedTranscript,
+          replyCanvas,
+        );
+        if (!generated || !replyCanvas.sealed) {
+          logDetailedSummaryFailed(callId, 'generation_failed');
+          await dropNew();
+          return null;
+        }
+        const freshCallTitle = (await repositories.calls.findByExternalId(callId))?.title ?? resolvedCallTitle;
+        const written = await callDocumentService.writeSealedSummaryCanvas(canvasId, replyCanvas.sealed, {
+          updatedByUserId: xyneAutomaticBot.id,
+          callId,
+          callStartedAt: call.startedAt,
+          callTitle: freshCallTitle,
+          isRecording: true,
+          version: existingCanvas ? existingCanvas.version + 1 : INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
+          inserted: !existingCanvas,
+        });
+        if (!written) {
+          logDetailedSummaryFailed(callId, existingCanvas ? 'canvas_update_failed' : 'canvas_finalize_failed');
+          await dropNew();
+          return null;
+        }
+        return {
+          canvasId,
+          summaryTemplateId: generated.template.id,
+          markedItems: generated.markedItems,
+          ...(generated.rawSummary && { rawSummary: generated.rawSummary }),
+        };
+      }
+
       if (existingCanvas) {
         const generated = await callDocumentService.generateRecordingSummary(
           numberedTranscript,
