@@ -40,6 +40,7 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
+import { gmailPollWorker } from '@/workers/gmailPollWorker';
 import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
@@ -334,7 +335,19 @@ class WorkerService {
           logger.info('Starting Gmail Pub/Sub pull worker...');
           await gmailPubSubPullWorker.start();
         } else {
-          logger.warn('ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is push; not starting the Gmail pull worker');
+          logger.warn(`ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail pull worker`);
+        }
+      }
+
+      // Gmail polled over the Gmail API (no Pub/Sub).
+      if (appConfig.enableGmailPollWorker) {
+        if (appConfig.google.pubsubDeliveryMode === 'poll') {
+          logger.info('Initializing notification service for Gmail poll worker...');
+          await notificationService.initialize();
+          logger.info('Starting Gmail poll worker...');
+          await gmailPollWorker.start();
+        } else {
+          logger.warn(`ENABLE_GMAIL_POLL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail poll worker`);
         }
       }
 
@@ -565,6 +578,7 @@ class WorkerService {
       }
 
       await gmailPubSubPullWorker.shutdown();
+      await gmailPollWorker.shutdown();
 
       if (appConfig.enableXStreamWorker) {
         await xStreamSupervisor.stop();
