@@ -139,12 +139,15 @@ jobs:
         if: steps.affected.outputs.run == 'true'
         with:
           python-version: "3.11"
+          # pip's download cache, keyed on the pinned requirements (hashes are still checked).
+          cache: pip
+          cache-dependency-path: apps/backend/python-agent/requirements*.txt
 
       - name: Install
         if: steps.affected.outputs.run == 'true'
         run: |
-          pip install --no-cache-dir --require-hashes -r requirements.txt
-          pip install --no-cache-dir --require-hashes -r requirements-dev.txt
+          pip install --require-hashes -r requirements.txt
+          pip install --require-hashes -r requirements-dev.txt
 
       - name: Checks
         if: steps.affected.outputs.run == 'true'

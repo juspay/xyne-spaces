@@ -34,7 +34,7 @@ import { callSubject } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { RECORDING_TITLE_PROMPT } from '@/services/recordingSummaryTemplates';
-import { acquireLock, releaseLock } from '@/utils/distributedLock';
+import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
 import { mapWithConcurrency } from '@/utils/concurrency';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService'; // framework removed
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
@@ -96,12 +96,12 @@ const OBJECT_META = {
   start: 'transcript-start',
   end: 'transcript-end',
   participants: 'transcript-participants',
+  /** The text's size in bytes (a sealed object is larger). */
+  bytes: 'transcript-bytes',
   version: 'enc-v',
 } as const;
 /** `enc-v` of an object the agent sealed: only the encryption service opens it. */
 const AGENT_SEALED_VERSION = '3';
-/** What sealing adds to the text: the "XYD1" magic, a 12-byte IV and a 16-byte tag. */
-const AGENT_SEAL_OVERHEAD_BYTES = 4 + 12 + 16;
 
 
 // AI Summary prompt for call transcripts - Markdown format
@@ -546,10 +546,11 @@ export class TranscriptService {
       return Number.isFinite(value) ? value : 0;
     };
     const encrypted = meta[OBJECT_META.version] === AGENT_SEALED_VERSION;
-    const storedSize = Number(info.size ?? 0);
+    // The agent records the text's size; a plaintext object written without it is that size itself.
+    const size = OBJECT_META.bytes in meta ? num(OBJECT_META.bytes) : encrypted ? 0 : Number(info.size ?? 0);
     return {
       path,
-      size: Math.max(0, encrypted ? storedSize - AGENT_SEAL_OVERHEAD_BYTES : storedSize),
+      size,
       entryCount: num(OBJECT_META.entries),
       encrypted,
       durationSeconds: Math.round(num(OBJECT_META.end) - num(OBJECT_META.start)),
@@ -589,6 +590,7 @@ export class TranscriptService {
         [OBJECT_META.start]: String(start),
         [OBJECT_META.end]: String(end),
         [OBJECT_META.participants]: String(participantCount),
+        [OBJECT_META.bytes]: String(buffer.length),
       },
     });
     logger.info(`[${callId}] transcript_stored`, { entries_count: entries.length, path });
@@ -1790,6 +1792,9 @@ export class TranscriptService {
       });
       return;
     }
+    // A run (LLM calls) can outlast the TTL: keep the lock held until it ends, so a queue retry
+    // or the reconcile cannot start a second run alongside it.
+    const stopKeepingLock = keepLockAlive(lockHandle, 180);
 
     let pendingDetailedSummary:
       | ReturnType<typeof callDocumentService.generateAndPostDetailedSummary>
@@ -2127,6 +2132,7 @@ export class TranscriptService {
           });
         }
       }
+      stopKeepingLock();
       await releaseLock(lockHandle);
     }
   }

@@ -132,6 +132,7 @@ def test_plaintext_without_a_key():
     e = entries()
     assert obj.metadata["transcript-entries"] == str(len(e))
     assert obj.metadata["transcript-participants"] == str(len({x["user"] for x in e if x["user"]}))
+    assert obj.metadata["transcript-bytes"] == str(len(obj.data))
 
 
 def test_every_flush_is_sealed():
@@ -152,7 +153,9 @@ def test_every_flush_is_sealed():
 
     run(go())
     obj = bucket.objects["transcriptions/room-1.txt"]
-    assert FakeSealer().open(obj.data) == (FIXTURES / "transcript_formatted.txt").read_text("utf-8")
+    text = (FIXTURES / "transcript_formatted.txt").read_text("utf-8")
+    assert FakeSealer().open(obj.data) == text
+    assert obj.metadata["transcript-bytes"] == str(len(text.encode("utf-8")))  # the text's, not the sealed object's
     assert storage.ready_payload()["encrypted"] is True
 
 

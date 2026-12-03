@@ -10,7 +10,8 @@ so the bucket, and the backend reading it, only ever see ciphertext.
 
 Object: transcriptions/<safe call id>[_identified].txt
 Metadata: transcript-start (first entry's epoch seconds, so a rejoin continues the timeline),
-transcript-end, transcript-entries and transcript-participants (counts only, never names),
+transcript-end, transcript-entries, transcript-participants and transcript-bytes (counts and the
+text's size only, never names),
 and the sealer's enc-v / enc-wdek when sealed.
 """
 import asyncio
@@ -34,6 +35,8 @@ META_START = "transcript-start"
 META_ENTRIES = "transcript-entries"
 META_END = "transcript-end"
 META_PARTICIPANTS = "transcript-participants"
+# Size of the transcript text in bytes, so readers need not know how a sealed object is laid out.
+META_BYTES = "transcript-bytes"
 META_VERSION = "enc-v"
 META_WRAPPED_KEY = "enc-wdek"
 
@@ -281,6 +284,7 @@ class TranscriptionStorage:
             META_END: repr(f.end),
             META_ENTRIES: str(f.entry_count),
             META_PARTICIPANTS: str(f.participant_count),
+            META_BYTES: str(len(text.encode("utf-8"))),
         }
         if self._sealer is not None:
             data = await asyncio.to_thread(self._sealer.seal, text)

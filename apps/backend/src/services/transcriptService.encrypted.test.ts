@@ -24,7 +24,7 @@ jest.mock('@/database/repositories', () => ({
 jest.mock('@/services/storage', () => ({ getStorageService: () => ({ headObject, getFileBuffer: jest.fn() }) }));
 jest.mock('@/config/env', () => ({ config: { gcs: { transcriptionBucketName: 'transcripts' }, fileStorage: { provider: 'gcs' } } }));
 jest.mock('@/queues/vespaQueue', () => ({ vespaQueue: { addJob } }));
-jest.mock('@/utils/distributedLock', () => ({ acquireLock: jest.fn().mockResolvedValue({}), releaseLock: jest.fn() }));
+jest.mock('@/utils/distributedLock', () => ({ acquireLock: jest.fn().mockResolvedValue({}), releaseLock: jest.fn(), keepLockAlive: () => () => {} }));
 jest.mock('@/services/callAi/gatewayLlm', () => ({ isGatewayLlmEnabled: () => false }));
 jest.mock('@/utils/transcriptUnlink', () => ({ isTranscriptUnlinked: () => false }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
@@ -55,7 +55,7 @@ jest.mock('@/services/callSummaryAppEventService', () => ({}));
 
 import { transcriptService } from './transcriptService';
 
-const SEALED = { 'enc-v': '3', 'enc-wdek': 'ENC:v1|ws|abc', 'transcript-entries': '12', 'transcript-start': '100', 'transcript-end': '160', 'transcript-participants': '2' };
+const SEALED = { 'enc-v': '3', 'enc-wdek': 'ENC:v1|ws|abc', 'transcript-bytes': '1000', 'transcript-entries': '12', 'transcript-start': '100', 'transcript-end': '160', 'transcript-participants': '2' };
 const call = { id: 'c-1', externalId: 'room-1', channelId: 'ch-1', createdByUserId: 'u-1', metadata: {} };
 
 beforeEach(() => {
@@ -72,11 +72,13 @@ beforeEach(() => {
 });
 
 describe('an agent-sealed transcript', () => {
-  it('reports the text size (without the seal) and that it is encrypted', async () => {
+  it('reports the text size the agent recorded (not the sealed size) and that it is encrypted', async () => {
     const report = await transcriptService.storedTranscriptReport('room-1');
     expect(report?.transcript).toMatchObject({ size: 1000, entryCount: 12, encrypted: true, durationSeconds: 60 });
     headObject.mockResolvedValue({ size: 500, metadata: { 'transcript-entries': '3' } });
     expect((await transcriptService.storedTranscriptReport('room-1'))?.transcript).toMatchObject({ size: 500, encrypted: false });
+    headObject.mockResolvedValue({ size: 1032, metadata: { 'enc-v': '3', 'transcript-entries': '3' } });
+    expect((await transcriptService.storedTranscriptReport('room-1'))?.transcript).toMatchObject({ size: 0, encrypted: true });
   });
 
   it("records the attachment with its size and the summary as pending the gateway", async () => {

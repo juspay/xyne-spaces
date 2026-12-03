@@ -58,11 +58,20 @@ class TranscriptReadyQueue {
     return this.queue;
   }
 
-  /** Durably accepts a transcript for processing. False when this version is already queued or done. */
+  /**
+   * Durably accepts a transcript for processing. False when this version is already queued or
+   * done. A job that used up its attempts is retried, so a later webhook can still run it.
+   */
   async enqueue(callId: string, entryCount: number): Promise<boolean> {
     const queue = this.ensureQueue();
     const jobId = transcriptReadyJobId(callId, entryCount);
-    if (await queue.getJob(jobId)) {
+    const existing = await queue.getJob(jobId);
+    if (existing) {
+      if (await existing.isFailed()) {
+        await existing.retry();
+        logger.info(`${TAG} retried_failed_job | call_id=${callId}, entry_count=${entryCount}`);
+        return true;
+      }
       logger.info(`${TAG} duplicate | call_id=${callId}, entry_count=${entryCount}`);
       return false;
     }

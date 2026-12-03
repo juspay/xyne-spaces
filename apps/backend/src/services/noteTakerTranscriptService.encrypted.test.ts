@@ -8,7 +8,7 @@ const readTranscriptText = jest.fn();
 jest.mock('@prisma/client', () => ({ Prisma: {} }));
 jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId, update: updateCall } } }));
 jest.mock('@/queues/vespaQueue', () => ({ vespaQueue: { addJob } }));
-jest.mock('@/utils/distributedLock', () => ({ acquireLock: jest.fn().mockResolvedValue({}), releaseLock: jest.fn() }));
+jest.mock('@/utils/distributedLock', () => ({ acquireLock: jest.fn().mockResolvedValue({}), releaseLock: jest.fn(), keepLockAlive: () => () => {} }));
 jest.mock('@/utils/transcriptUnlink', () => ({ isTranscriptUnlinked: () => false }));
 jest.mock('@/services/transcriptService', () => ({ transcriptService: { readTranscriptText } }));
 jest.mock('@/services/callAi/gatewayLlm', () => ({ isGatewayLlmEnabled: () => false }));

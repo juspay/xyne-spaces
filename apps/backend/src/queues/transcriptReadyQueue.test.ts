@@ -5,7 +5,9 @@ const processCallWithSummary = jest.fn();
 const processTranscript = jest.fn();
 const runWithContext = jest.fn((_ctx: unknown, fn: () => unknown) => fn());
 
-jest.mock('bull', () => jest.fn());
+const getJob = jest.fn();
+const add = jest.fn();
+jest.mock('bull', () => jest.fn().mockImplementation(() => ({ getJob, add, on: jest.fn(), process: jest.fn() })));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/redisService', () => ({ redisService: { getRedisConfig: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId }, messages: { findHeadMessageByCallId } } }));
@@ -14,7 +16,7 @@ jest.mock('@/services/transcriptService', () => ({ transcriptService: { storedTr
 jest.mock('@/services/noteTakerTranscriptService', () => ({ noteTakerTranscriptService: { processTranscript } }));
 jest.mock('@xyne/shared', () => ({ CallType: { HEADLESS: 'HEADLESS' } }));
 
-import { processTranscriptReady, transcriptReadyJobId } from './transcriptReadyQueue';
+import { processTranscriptReady, transcriptReadyJobId, transcriptReadyQueue } from './transcriptReadyQueue';
 
 const report = { transcript: { path: 'transcriptions/room-1.txt', size: 10, entryCount: 3, encrypted: false, durationSeconds: 5, participantCount: 1 } };
 
@@ -56,5 +58,27 @@ describe('transcript-ready job', () => {
     findByExternalId.mockResolvedValue(null);
     await processTranscriptReady({ callId: 'room-1' });
     expect(storedTranscriptReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('transcript-ready enqueue', () => {
+  it('queues a new version under its job id', async () => {
+    getJob.mockResolvedValue(null);
+    expect(await transcriptReadyQueue.enqueue('room-1', 3)).toBe(true);
+    expect(add).toHaveBeenCalledWith('process', { callId: 'room-1' }, { jobId: transcriptReadyJobId('room-1', 3) });
+  });
+
+  it('drops a duplicate of a version still queued, running or done', async () => {
+    getJob.mockResolvedValue({ isFailed: async () => false, retry: jest.fn() });
+    expect(await transcriptReadyQueue.enqueue('room-1', 3)).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('retries a version whose job used up its attempts, so a later webhook can still run it', async () => {
+    const retry = jest.fn();
+    getJob.mockResolvedValue({ isFailed: async () => true, retry });
+    expect(await transcriptReadyQueue.enqueue('room-1', 3)).toBe(true);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(add).not.toHaveBeenCalled();
   });
 });
