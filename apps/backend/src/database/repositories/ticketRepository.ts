@@ -837,7 +837,7 @@ export class TicketRepository {
     },
     updatedBy: string,
     options: { cascadeFlow?: boolean } = {},
-  ): Promise<void> {
+  ): Promise<Prisma.TicketGetPayload<{}> | null> {
     const data: Record<string, unknown> = { updatedBy, updatedAt: new Date() };
     if (fields.title !== undefined) data.title = fields.title;
     if (fields.description !== undefined) data.description = fields.description;
@@ -851,7 +851,7 @@ export class TicketRepository {
     if (fields.aiPriority !== undefined) data.aiPriority = fields.aiPriority;
 
     if (Object.keys(data).length <= 2) {
-      return;
+      return null;
     }
 
     const needsPrevRead =
@@ -1053,28 +1053,6 @@ export class TicketRepository {
         });
       }
 
-      // Archived tickets do not count toward workload, so an archive (or restore) changes the
-      // assignee's count. Best-effort: a failed refresh must not fail the ticket update.
-      if (
-        fields.isArchived !== undefined
-        && prevSnapshot.isArchived !== fields.isArchived
-        && updatedTicket.assignedTo
-        && updatedTicket.userGroupId
-      ) {
-        try {
-          // Loaded lazily: workloadUtils imports the repositories index, which imports this file.
-          const { syncUserWorkload } = await import('@/utils/workloadUtils');
-          await syncUserWorkload(
-            updatedTicket.assignedTo,
-            updatedTicket.userGroupId,
-            updatedTicket.boardId,
-            updatedBy,
-          );
-        } catch (error) {
-          logger.error(`[Workload Sync] Failed after archive change on ticket ${ticketId}:`, error);
-        }
-      }
-
       if (Object.keys(changes).length > 0) {
         void emitTicketUpdated({
           ticket: updatedTicket as TicketLike,
@@ -1099,6 +1077,8 @@ export class TicketRepository {
         websocketService.broadcastLabelUnreadCountsUpdate(metadataSnapshot.channelId);
       }
     }
+
+    return updatedTicket;
   }
 
   async addTagsByName(
