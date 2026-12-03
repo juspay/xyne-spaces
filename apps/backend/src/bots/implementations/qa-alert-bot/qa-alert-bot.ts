@@ -1,7 +1,6 @@
 
 import { z } from 'zod';
 import { MessageType } from '@xyne/shared';
-import { Request, Response } from 'express';
 import { Bot, UnifiedBaseBot } from '@/bots/unified/index.js';
 import type { BotExecutionContext, InternalBotDefinition, BotEvent } from '@/bots/unified/types/index.js';
 import { logger } from '@/utils/logger';
@@ -341,33 +340,31 @@ export const qaAlertBot = new QaAlertBot();
 
 
 /**
- * Express handler for Jenkins webhook alerts
- * Receives webhook from Jenkins and posts alert to ticket conversation
+ * Handles a Jenkins webhook alert (its signature already checked; `body` is the parsed JSON):
+ * posts the alert to the ticket conversation. The answer's status and JSON body.
  */
-export async function handleJenkinsWebhook(req: Request, res: Response): Promise<void> {
+export async function handleJenkinsWebhook(body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
-    logger.info('[JenkinsWebhook] Received webhook:', req.body);
+    logger.info('[JenkinsWebhook] Received webhook:', body);
     let payload: JenkinsWebhookPayload;
 
-if (Buffer.isBuffer(req.body)) {
-  payload = JSON.parse(req.body.toString('utf-8'));
-} else if (typeof req.body === 'string') {
-  payload = JSON.parse(req.body);
+if (Buffer.isBuffer(body)) {
+  payload = JSON.parse(body.toString('utf-8'));
+} else if (typeof body === 'string') {
+  payload = JSON.parse(body);
 } else {
-  payload = req.body;
+  payload = body as JenkinsWebhookPayload;
 }
 
    
     if (!payload) {
       logger.warn('[JenkinsWebhook] No payload received');
-      res.status(400).json({ success: false, error: 'No payload provided' });
-      return;
+      return { status: 400, body: { success: false, error: 'No payload provided' } };
     }
 
     if (!payload.event) {
       logger.warn('[JenkinsWebhook] Missing event type in payload');
-      res.status(400).json({ success: false, error: 'Missing event type' });
-      return;
+      return { status: 400, body: { success: false, error: 'Missing event type' } };
     }
 
     logger.info(`[JenkinsWebhook] Received ${payload.event} event for branch ${payload.branch}`);
@@ -375,24 +372,33 @@ if (Buffer.isBuffer(req.body)) {
     const result = await qaAlertBot.pushMessageToChannel(payload);
 
     if (result.success) {
-      res.status(200).json({
-        success: true,
-        message: result.message,
-        conversationId: result.conversationId,
-      });
+      return {
+        status: 200,
+        body: {
+          success: true,
+          message: result.message,
+          conversationId: result.conversationId,
+        },
+      };
     } else {
       logger.warn(`[JenkinsWebhook] Failed to post message: ${result.message}`);
-      res.status(200).json({
-        success: true,
-        message: 'Webhook acknowledged but message not posted',
-        reason: result.message,
-      });
+      return {
+        status: 200,
+        body: {
+          success: true,
+          message: 'Webhook acknowledged but message not posted',
+          reason: result.message,
+        },
+      };
     }
   } catch (error) {
     logger.error('[JenkinsWebhook] Error handling webhook:', error);
-    res.status(500).json({
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error',
-    });
+    return {
+      status: 500,
+      body: {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      },
+    };
   }
 }

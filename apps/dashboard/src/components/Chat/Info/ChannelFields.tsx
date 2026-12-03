@@ -10,6 +10,7 @@ import {
   FormFieldType,
   parseFieldOptionValues,
   readFormEntityValue,
+  toFormEntityValueArgs,
 } from '@xyne/shared';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
@@ -110,20 +111,24 @@ export function ChannelFields({
 
   const save = async (fieldId: string, newValue: string[]): Promise<void> => {
     const existing = valueOf.get(fieldId);
+    const valueArgs = toFormEntityValueArgs(
+      fields.find(field => field.id === fieldId)?.type,
+      newValue,
+    );
     const result = await zero.mutate(
       existing
-        ? mutators.formEntityValue.update({
+        ? mutators.formEntityValue.updateV2({
             formEntityValueId: existing.id,
-            newValue,
+            ...valueArgs,
             updatedAt: Date.now(),
           })
-        : mutators.formEntityValue.createV2({
+        : mutators.formEntityValue.createV3({
             id: uuidv4(),
             entityId: channelId,
             entityType: FormEntityType.CHANNEL,
             fieldId,
             formId: mapping.formId,
-            newValue,
+            ...valueArgs,
             timestamp: Date.now(),
             ...(workspaceId && { contextId: workspaceId }),
           }),

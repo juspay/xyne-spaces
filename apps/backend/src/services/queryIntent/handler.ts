@@ -1,24 +1,37 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { Request, Response } from 'express';
 import { classifyQueryIntent } from './index';
-import { cacContextFromRequest } from '@/services/cacConfigService';
+import { cacContextOf } from '@/services/cacConfigService';
+import type { AuthenticatedUser } from '@/types/express';
+
+/** The intent answer: its status and JSON body (the handler sends it; the typed controller returns it). */
+export type QueryIntentAnswer = { status: number; body: { success: boolean; error?: string; data?: unknown } };
+
+/** The classification behind GET /api/vespaSearch/intent, for a checked `q`, the caller and the request headers (`x-route-env`). */
+export const queryIntentFor = async (
+  q: string,
+  user: AuthenticatedUser | undefined,
+  headers: Readonly<IncomingHttpHeaders>,
+): Promise<QueryIntentAnswer> => {
+  const userId = user?.id;
+  const workspaceId = user?.workspaceId;
+  if (!userId) {
+    return { status: 401, body: { success: false, error: 'Unauthorized' } };
+  }
+  if (!workspaceId) {
+    return { status: 403, body: { success: false, error: 'Forbidden: workspace context required' } };
+  }
+
+  const intent = await classifyQueryIntent(q, {
+    userId,
+    workspaceId,
+    cac: cacContextOf(user, headers),
+  });
+  return { status: 200, body: { success: true, data: intent } };
+};
 
 /** GET /api/vespaSearch/intent?q= → `{ success, data: QueryIntent | null }` */
 export const queryIntentHandler = async (req: Request, res: Response): Promise<void> => {
-  const userId = (req as any).user?.id;
-  const workspaceId = (req as any).user?.workspaceId;
-  if (!userId) {
-    res.status(401).json({ success: false, error: 'Unauthorized' });
-    return;
-  }
-  if (!workspaceId) {
-    res.status(403).json({ success: false, error: 'Forbidden: workspace context required' });
-    return;
-  }
-
-  const intent = await classifyQueryIntent(req.query.q as string, {
-    userId,
-    workspaceId,
-    cac: cacContextFromRequest(req),
-  });
-  res.json({ success: true, data: intent });
+  const { status, body } = await queryIntentFor(req.query.q as string, (req as any).user, req.headers);
+  res.status(status).json(body);
 };

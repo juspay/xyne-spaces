@@ -1,7 +1,9 @@
-import { Request, Response } from 'express';
+import type { Response } from 'express';
 import { z } from 'zod';
-import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { api, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
+import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { getOtelTraceId } from '@/agents/llmClient';
@@ -301,30 +303,27 @@ export class XyneAIControllerV2 {
    * Public capability flags for the Ask AI UI. (Re-homed from the removed
    * v1/v2 factory — Ask AI now always runs on claw.)
    */
-  getConfig = async (_req: Request, res: Response): Promise<void> => {
-    res.json({
-      webSearchAccessible: config.xyneAiExtended.url ? true : false,
-      deepResearchAccessible: config.xyneAiExtended.url ? true : false,
-      version: 'v2',
-      v2Enabled: true,
-    });
-  };
+  getConfig = controller(api.xyneAi.config, async () => ({
+    webSearchAccessible: config.xyneAiExtended.url ? true : false,
+    deepResearchAccessible: config.xyneAiExtended.url ? true : false,
+    version: 'v2' as const,
+    v2Enabled: true as const,
+  }));
 
   /**
    * POST /api/xyne-ai
    * Main query endpoint - proxies to xyne-claw via clawAgentService.
    */
-  query = async (req: Request, res: Response): Promise<void> => {
-    const parseResult = XyneAIRequestSchemaV2.safeParse(req.body);
+  query = controller(api.xyneAi.query, async (input) => {
+    const parseResult = XyneAIRequestSchemaV2.safeParse(input.body);
     if (!parseResult.success) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: 'Invalid input',
         details: parseResult.error.issues.map((e) => ({
           field: e.path.join('.'),
           message: e.message,
         })),
       });
-      return;
     }
 
     const {
@@ -414,17 +413,18 @@ export class XyneAIControllerV2 {
       `[XyneAIv2] Request context: ticketIds=${JSON.stringify(effectiveTicketIds)}, canvasIds=${JSON.stringify(effectiveCanvasIds)}, callIds=${JSON.stringify(effectiveCallIds)}, attachedContextCount=${effectiveAttachedContext?.length ?? 0}`
     );
 
-    const userId = (req as any).user?.id;
+    const reqUser = input.user;
+    const userId = reqUser?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
 
     const mode = draftMode ? 'draft' : 'ask';
 
-    try {
-      // Authorization check - verify user has access to ALL specified channels
-      if (effectiveChannelIds.length > 0) {
+    // Authorization check - verify user has access to ALL specified channels
+    if (effectiveChannelIds.length > 0) {
+      let accessibleChannelIds: string[];
+      try {
         const userChannelAccess = await db.channelParticipant.findMany({
           where: {
             userId,
@@ -432,320 +432,335 @@ export class XyneAIControllerV2 {
           },
           select: { channelId: true },
         });
-
-        const accessibleChannelIds = userChannelAccess.map((c) => c.channelId);
-        const inaccessibleChannels = effectiveChannelIds.filter(
-          (id: string) => !accessibleChannelIds.includes(id)
-        );
-
-        if (inaccessibleChannels.length > 0) {
-          logger.warn('[XyneAIv2] auth: forbidden channels', {
-            flow: 'xyne-ai-v2',
-            mode,
-            userId,
-            inaccessibleChannels,
-          });
-          res.status(403).json({
-            error: 'Forbidden: You do not have access to some channels',
-            inaccessibleChannels,
-          });
-          return;
-        }
+        accessibleChannelIds = userChannelAccess.map((c) => c.channelId);
+      } catch (error) {
+        throw this.queryFailure(error);
       }
 
-      let sdlcDashboardContext: string | undefined;
-      // Honour the caller's pinned repository; otherwise the hub's oldest membership,
-      // which is exact whenever the hub covers one.
-      const sdlcChannelId = effectiveChannelIds[0];
-      const pinnedRepoId =
-        effectiveResearchContext?.type === 'repository' ? effectiveResearchContext.id : null;
-      const sdlcRepoId = sdlcChannelId
-        ? ((
-            await db.sdlcEntityLink.findFirst({
-              where: {
-                channelId: sdlcChannelId,
-                targetType: 'REPOSITORY',
-                relationType: SDLC_MEMBERSHIP_RELATION,
-                ...(pinnedRepoId ? { targetId: pinnedRepoId } : {}),
-              },
-              orderBy: { createdAt: 'asc' },
-              select: { targetId: true },
-            })
-          )?.targetId ?? null)
-        : null;
-      const sdlcRepo = sdlcRepoId
-        ? await db.repo.findFirst({
-            where: { id: sdlcRepoId },
-            select: {
-              id: true,
-              name: true,
-              canonicalUrl: true,
-              url: true,
-              projectId: true,
-              workspaceId: true,
-            },
-          })
-        : null;
-      if (sdlcRepo) {
-        if (!effectiveResearchContext) {
-          effectiveResearchContext = {
-            type: 'repository',
-            id: sdlcRepo.id,
-            name: sdlcRepo.name,
-          };
-        }
-        const contextLinks = await db.sdlcEntityLink.findMany({
-          where: { channelId: sdlcChannelId, relationType: 'CONTEXT' },
-          orderBy: { createdAt: 'desc' },
-          take: 50,
-          select: { targetType: true, targetId: true },
+      const inaccessibleChannels = effectiveChannelIds.filter(
+        (id: string) => !accessibleChannelIds.includes(id)
+      );
+
+      if (inaccessibleChannels.length > 0) {
+        logger.warn('[XyneAIv2] auth: forbidden channels', {
+          flow: 'xyne-ai-v2',
+          mode,
+          userId,
+          inaccessibleChannels,
         });
-        const selectedCanvas = effectiveCanvasId
-          ? await db.canvas.findFirst({
-              where: { id: effectiveCanvasId, channelId: effectiveChannelIds[0] },
+        throw new ContractError(403, {
+          error: 'Forbidden: You do not have access to some channels',
+          inaccessibleChannels,
+        });
+      }
+    }
+
+    // The client's cookie is forwarded to claw-auth with the run.
+    const clientHeaders = { cookie: input.headers.cookie };
+
+    return stream(async (res) => {
+      try {
+        let sdlcDashboardContext: string | undefined;
+        // Honour the caller's pinned repository; otherwise the hub's oldest membership,
+        // which is exact whenever the hub covers one.
+        const sdlcChannelId = effectiveChannelIds[0];
+        const pinnedRepoId =
+          effectiveResearchContext?.type === 'repository' ? effectiveResearchContext.id : null;
+        const sdlcRepoId = sdlcChannelId
+          ? ((
+              await db.sdlcEntityLink.findFirst({
+                where: {
+                  channelId: sdlcChannelId,
+                  targetType: 'REPOSITORY',
+                  relationType: SDLC_MEMBERSHIP_RELATION,
+                  ...(pinnedRepoId ? { targetId: pinnedRepoId } : {}),
+                },
+                orderBy: { createdAt: 'asc' },
+                select: { targetId: true },
+              })
+            )?.targetId ?? null)
+          : null;
+        const sdlcRepo = sdlcRepoId
+          ? await db.repo.findFirst({
+              where: { id: sdlcRepoId },
               select: {
                 id: true,
-                title: true,
-                sdlcArtifact: { select: { artifactType: true } },
+                name: true,
+                canonicalUrl: true,
+                url: true,
+                projectId: true,
+                workspaceId: true,
               },
             })
-          : undefined;
-        const selectedArtifact = resolveSdlcAskAiSelectedArtifact(
-          selectedCanvas
-            ? {
-                id: selectedCanvas.id,
-                title: selectedCanvas.title,
-                artifactType: selectedCanvas.sdlcArtifact?.artifactType,
-              }
-            : selectedCanvas,
-        );
-        const linkedContext = sdlcRepo.workspaceId
-          ? await resolveAuthorizedSdlcLinkedContext(db, contextLinks, userId, sdlcRepo.workspaceId)
-          : [];
-        // Membership points at the repository through the polymorphic targetId, so
-        // no relation covers it: read the edges, then the repositories they name.
-        const siblingLinks = await db.sdlcEntityLink.findMany({
-          where: {
-            channelId: sdlcChannelId,
-            targetType: 'REPOSITORY',
-            relationType: SDLC_MEMBERSHIP_RELATION,
-            targetId: { not: sdlcRepo.id },
-          },
-          orderBy: { createdAt: 'asc' },
-          select: { targetId: true },
-        });
-        const siblingRepos = siblingLinks.length
-          ? await db.repo.findMany({
-              where: { id: { in: siblingLinks.map((link) => link.targetId) } },
-              select: { id: true, name: true, url: true, canonicalUrl: true },
-            })
-          : [];
-        sdlcDashboardContext = buildSdlcAskAiContext({
-          repo: {
-            id: sdlcRepo.id,
-            name: sdlcRepo.name,
-            url: sdlcRepo.canonicalUrl || sdlcRepo.url,
-          },
-          otherRepos: siblingRepos.map((sibling) => ({
-            id: sibling.id,
-            name: sibling.name,
-            url: sibling.canonicalUrl || sibling.url,
-          })),
-          channelId: effectiveChannelIds[0],
-          linkedContext,
-          ...(selectedArtifact ? { selectedArtifact } : {}),
-        });
-      }
-
-      // Fetch user information for agent context
-      const user = await db.user.findUnique({
-        where: { id: userId },
-        select: { id: true, name: true, email: true },
-      });
-
-      // Track metrics: context channels count
-      getAskAIContextChannels().record(effectiveChannelIds.length);
-
-      const startTime = Date.now();
-      let status = 'success';
-
-      logger.info('[XyneAIv2] stream invoke', {
-        flow: 'xyne-ai-v2',
-        mode,
-        userId,
-        sessionId: effectiveSessionId,
-        conversationId: effectiveConversationId,
-        channelCount: effectiveChannelIds.length,
-        provider,
-        agentSlug,
-      });
-
-      try {
-        const cmdkAnswerContext =
-          agentSlug === CMDK_ANSWER_AGENT_SLUG && req.user?.workspaceId
-            ? await buildCmdkAnswerContext(query, tab ?? 'all', {
-                userId,
-                workspaceId: req.user.workspaceId,
-                ...(req.user.role && { role: req.user.role }),
-                ...(req.user.orgRole && { orgRole: req.user.orgRole }),
-                ...(req.user.memberId && { memberId: req.user.memberId }),
+          : null;
+        if (sdlcRepo) {
+          if (!effectiveResearchContext) {
+            effectiveResearchContext = {
+              type: 'repository',
+              id: sdlcRepo.id,
+              name: sdlcRepo.name,
+            };
+          }
+          const contextLinks = await db.sdlcEntityLink.findMany({
+            where: { channelId: sdlcChannelId, relationType: 'CONTEXT' },
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+            select: { targetType: true, targetId: true },
+          });
+          const selectedCanvas = effectiveCanvasId
+            ? await db.canvas.findFirst({
+                where: { id: effectiveCanvasId, channelId: effectiveChannelIds[0] },
+                select: {
+                  id: true,
+                  title: true,
+                  sdlcArtifact: { select: { artifactType: true } },
+                },
               })
-            : null;
+            : undefined;
+          const selectedArtifact = resolveSdlcAskAiSelectedArtifact(
+            selectedCanvas
+              ? {
+                  id: selectedCanvas.id,
+                  title: selectedCanvas.title,
+                  artifactType: selectedCanvas.sdlcArtifact?.artifactType,
+                }
+              : selectedCanvas,
+          );
+          const linkedContext = sdlcRepo.workspaceId
+            ? await resolveAuthorizedSdlcLinkedContext(db, contextLinks, userId, sdlcRepo.workspaceId)
+            : [];
+          // Membership points at the repository through the polymorphic targetId, so
+          // no relation covers it: read the edges, then the repositories they name.
+          const siblingLinks = await db.sdlcEntityLink.findMany({
+            where: {
+              channelId: sdlcChannelId,
+              targetType: 'REPOSITORY',
+              relationType: SDLC_MEMBERSHIP_RELATION,
+              targetId: { not: sdlcRepo.id },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { targetId: true },
+          });
+          const siblingRepos = siblingLinks.length
+            ? await db.repo.findMany({
+                where: { id: { in: siblingLinks.map((link) => link.targetId) } },
+                select: { id: true, name: true, url: true, canonicalUrl: true },
+              })
+            : [];
+          sdlcDashboardContext = buildSdlcAskAiContext({
+            repo: {
+              id: sdlcRepo.id,
+              name: sdlcRepo.name,
+              url: sdlcRepo.canonicalUrl || sdlcRepo.url,
+            },
+            otherRepos: siblingRepos.map((sibling) => ({
+              id: sibling.id,
+              name: sibling.name,
+              url: sibling.canonicalUrl || sibling.url,
+            })),
+            channelId: effectiveChannelIds[0],
+            linkedContext,
+            ...(selectedArtifact ? { selectedArtifact } : {}),
+          });
+        }
 
-        // Build the ClawRunRequest
-        const runReq: ClawRunRequest = {
+        // Fetch user information for agent context
+        const user = await db.user.findUnique({
+          where: { id: userId },
+          select: { id: true, name: true, email: true },
+        });
+
+        // Track metrics: context channels count
+        getAskAIContextChannels().record(effectiveChannelIds.length);
+
+        const startTime = Date.now();
+        let status = 'success';
+
+        logger.info('[XyneAIv2] stream invoke', {
+          flow: 'xyne-ai-v2',
+          mode,
           userId,
-          spacesWorkspaceId: req.user?.workspaceId,
-          userName: user?.name || 'Unknown',
-          userEmail: user?.email || '',
-          query,
-          agentSlug,
-          provider,
-          // Build the pin here rather than forwarding a caller-supplied
-          // agentConfig: claw-auth merges that over the agent's stored config,
-          // and its platform-key strip covers secrets but NOT `tools` /
-          // `subagents` / `outputFormat`. A bare model id can't reach those.
-          ...(model && { providerOverride: { provider: modelProvider ?? 'litellm', model } }),
-          conversationId: effectiveConversationId || '',
-          channelId: effectiveChannelIds[0] || '',
-          canvasIds: effectiveCanvasIds,
-          ticketIds: effectiveTicketIds,
-          callIds: effectiveCallIds,
-          ...(effectiveCanvasId && { canvasId: effectiveCanvasId }),
-          attachedContext: effectiveAttachedContext ?? [],
-          attachments,
-          messageAttachmentIds,
-          webSearchEnabled,
-          deepResearchEnabled,
-          instant,
-          // cmd+K: claw's answer-context searches for the tab the answer is shown on, run here as the user.
-          ...(cmdkAnswerContext && { answerScope: cmdkAnswerContext.scope, answerContext: cmdkAnswerContext }),
-          ...(thinkingLevel ? { thinkingLevel } : {}),
-          ...(speed ? { speed } : {}),
-          ...(approvedAction ? { approvedAction } : {}),
-          ...(studioMode ? { studioMode } : {}),
-          ...(sandboxMode ? { sandboxMode } : {}),
-          ...(designArtifactAttachmentId ? { designArtifactAttachmentId } : {}),
-          ...(designSelection !== undefined ? { designSelection } : {}),
-          ...(pageSelection !== undefined ? { pageSelection } : {}),
-          ...(openItems !== undefined ? { openItems } : {}),
-          researchContext: effectiveResearchContext,
-          ...(sdlcDashboardContext && { dashboardContext: sdlcDashboardContext }),
-          createCanvasEnabled,
-          // cmd+K shows one answer and takes no reply, so follow-up chips are never drawn.
-          generateFollowUpSuggestions: agentSlug !== CMDK_ANSWER_AGENT_SLUG,
-          // Neither cmd+K nor the compose subject helper puts its thread in the
-          // chat list, so a generated name is a completion nobody can ever see.
-          generateTitle: agentSlug !== CMDK_ANSWER_AGENT_SLUG && !draftMode,
           sessionId: effectiveSessionId,
-          // Branching: forward intent + tree position to claw-auth. The
-          // `parentMessageId` is the JAF/v1-shared name; here it doubles as
-          // `parentUserMessageId` for regenerate (the user msg being
-          // replayed) and as `parentAssistantMessageId` for normal sends
-          // (the tree parent the new user attaches under). Edit-user uses
-          // `editedUserMessageId` separately.
-          isRegenerate: effectiveIsRegenerate,
-          isEditUserMessage: effectiveIsEditUserMessage,
-          ...(effectiveParentMessageId ? { parentMessageId: effectiveParentMessageId } : {}),
-          ...(effectiveParentAssistantMessageId
-            ? { parentAssistantMessageId: effectiveParentAssistantMessageId }
-            : {}),
-          ...(effectiveEditedUserMessageId
-            ? { editedUserMessageId: effectiveEditedUserMessageId }
-            : {}),
-        };
-
-        // Set SSE headers
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-        res.setHeader('X-Accel-Buffering', 'no');
-        res.setHeader('Content-Encoding', 'none');
-        if (res.socket) res.socket.setNoDelay(true);
-        res.flushHeaders();
-
-        // Ping every 20s to prevent idle timeout
-        const pingInterval = setInterval(() => {
-          if (!res.writableEnded) {
-            res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
-            if (typeof (res as any).flush === 'function') (res as any).flush();
-          }
-        }, 20_000);
-
-        // Tear down the upstream claw-auth fetch the moment the dashboard's
-        // SSE connection drops (e.g. tab closed). Without this, claw-auth →
-        // claw keep running, the `done` callback can race past us, and partial
-        // state never reaches the message store. The explicit /cancel endpoint
-        // is the well-behaved path; this is the safety net for raw disconnects.
-        const upstreamAbort = new AbortController();
-        const onClientClose = () => {
-          if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
-        };
-        res.on('close', onClientClose);
+          conversationId: effectiveConversationId,
+          channelCount: effectiveChannelIds.length,
+          provider,
+          agentSlug,
+        });
 
         try {
-          const result = await runClawAgentStream(req, res, runReq, {
-            signal: upstreamAbort.signal,
-          });
-          if (result.error) {
+          const cmdkAnswerContext =
+            agentSlug === CMDK_ANSWER_AGENT_SLUG && reqUser?.workspaceId
+              ? await buildCmdkAnswerContext(query, tab ?? 'all', {
+                  userId,
+                  workspaceId: reqUser.workspaceId,
+                  ...(reqUser.role && { role: reqUser.role }),
+                  ...(reqUser.orgRole && { orgRole: reqUser.orgRole }),
+                  ...(reqUser.memberId && { memberId: reqUser.memberId }),
+                })
+              : null;
+
+          // Build the ClawRunRequest
+          const runReq: ClawRunRequest = {
+            userId,
+            spacesWorkspaceId: reqUser?.workspaceId,
+            userName: user?.name || 'Unknown',
+            userEmail: user?.email || '',
+            query,
+            agentSlug,
+            provider,
+            // Build the pin here rather than forwarding a caller-supplied
+            // agentConfig: claw-auth merges that over the agent's stored config,
+            // and its platform-key strip covers secrets but NOT `tools` /
+            // `subagents` / `outputFormat`. A bare model id can't reach those.
+            ...(model && { providerOverride: { provider: modelProvider ?? 'litellm', model } }),
+            conversationId: effectiveConversationId || '',
+            channelId: effectiveChannelIds[0] || '',
+            canvasIds: effectiveCanvasIds,
+            ticketIds: effectiveTicketIds,
+            callIds: effectiveCallIds,
+            ...(effectiveCanvasId && { canvasId: effectiveCanvasId }),
+            attachedContext: effectiveAttachedContext ?? [],
+            attachments,
+            messageAttachmentIds,
+            webSearchEnabled,
+            deepResearchEnabled,
+            instant,
+            // cmd+K: claw's answer-context searches for the tab the answer is shown on, run here as the user.
+            ...(cmdkAnswerContext && { answerScope: cmdkAnswerContext.scope, answerContext: cmdkAnswerContext }),
+            ...(thinkingLevel ? { thinkingLevel } : {}),
+            ...(speed ? { speed } : {}),
+            ...(approvedAction ? { approvedAction } : {}),
+            ...(studioMode ? { studioMode } : {}),
+            ...(sandboxMode ? { sandboxMode } : {}),
+            ...(designArtifactAttachmentId ? { designArtifactAttachmentId } : {}),
+            ...(designSelection !== undefined ? { designSelection } : {}),
+            ...(pageSelection !== undefined ? { pageSelection } : {}),
+            ...(openItems !== undefined ? { openItems } : {}),
+            researchContext: effectiveResearchContext,
+            ...(sdlcDashboardContext && { dashboardContext: sdlcDashboardContext }),
+            createCanvasEnabled,
+            // cmd+K shows one answer and takes no reply, so follow-up chips are never drawn.
+            generateFollowUpSuggestions: agentSlug !== CMDK_ANSWER_AGENT_SLUG,
+            // Neither cmd+K nor the compose subject helper puts its thread in the
+            // chat list, so a generated name is a completion nobody can ever see.
+            generateTitle: agentSlug !== CMDK_ANSWER_AGENT_SLUG && !draftMode,
+            sessionId: effectiveSessionId,
+            // Branching: forward intent + tree position to claw-auth. The
+            // `parentMessageId` is the JAF/v1-shared name; here it doubles as
+            // `parentUserMessageId` for regenerate (the user msg being
+            // replayed) and as `parentAssistantMessageId` for normal sends
+            // (the tree parent the new user attaches under). Edit-user uses
+            // `editedUserMessageId` separately.
+            isRegenerate: effectiveIsRegenerate,
+            isEditUserMessage: effectiveIsEditUserMessage,
+            ...(effectiveParentMessageId ? { parentMessageId: effectiveParentMessageId } : {}),
+            ...(effectiveParentAssistantMessageId
+              ? { parentAssistantMessageId: effectiveParentAssistantMessageId }
+              : {}),
+            ...(effectiveEditedUserMessageId
+              ? { editedUserMessageId: effectiveEditedUserMessageId }
+              : {}),
+          };
+
+          // Set SSE headers
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('Content-Encoding', 'none');
+          if (res.socket) res.socket.setNoDelay(true);
+          res.flushHeaders();
+
+          // Ping every 20s to prevent idle timeout
+          const pingInterval = setInterval(() => {
+            if (!res.writableEnded) {
+              res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
+              if (typeof (res as any).flush === 'function') (res as any).flush();
+            }
+          }, 20_000);
+
+          // Tear down the upstream claw-auth fetch the moment the dashboard's
+          // SSE connection drops (e.g. tab closed). Without this, claw-auth →
+          // claw keep running, the `done` callback can race past us, and partial
+          // state never reaches the message store. The explicit /cancel endpoint
+          // is the well-behaved path; this is the safety net for raw disconnects.
+          const upstreamAbort = new AbortController();
+          const onClientClose = () => {
+            if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
+          };
+          res.on('close', onClientClose);
+
+          try {
+            const result = await runClawAgentStream({ headers: clientHeaders }, res, runReq, {
+              signal: upstreamAbort.signal,
+            });
+            if (result.error) {
+              status = 'error';
+              res.write(`data: ${JSON.stringify({ type: 'error', error: result.error })}\n\n`);
+            }
+          } catch (streamError) {
             status = 'error';
-            res.write(`data: ${JSON.stringify({ type: 'error', error: result.error })}\n\n`);
+            logger.error('[XyneAIv2] stream failed', {
+              flow: 'xyne-ai-v2',
+              mode,
+              userId,
+              sessionId: effectiveSessionId,
+              conversationId: effectiveConversationId,
+              durationMs: Date.now() - startTime,
+              error: streamError,
+            });
+            const errorMessage =
+              streamError instanceof Error ? streamError.message : String(streamError);
+            res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
+          } finally {
+            res.off('close', onClientClose);
+            clearInterval(pingInterval);
           }
-        } catch (streamError) {
-          status = 'error';
-          logger.error('[XyneAIv2] stream failed', {
-            flow: 'xyne-ai-v2',
-            mode,
-            userId,
-            sessionId: effectiveSessionId,
-            conversationId: effectiveConversationId,
-            durationMs: Date.now() - startTime,
-            error: streamError,
-          });
-          const errorMessage =
-            streamError instanceof Error ? streamError.message : String(streamError);
-          res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
-        } finally {
-          res.off('close', onClientClose);
-          clearInterval(pingInterval);
-        }
 
-        // Always send the end event after all processing (success or handled error)
-        if (!res.writableEnded) {
-          res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
-          if (!res.writableEnded) res.end();
+          // Always send the end event after all processing (success or handled error)
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
+            if (!res.writableEnded) res.end();
+          }
+        } catch (unexpectedError) {
+          status = 'error';
+          logger.error('[XyneAIv2] unexpected error', unexpectedError);
+          if (!res.writableEnded) {
+            const errorMessage =
+              unexpectedError instanceof Error ? unexpectedError.message : 'Unexpected error';
+            res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
+            res.end();
+          }
+        } finally {
+          try {
+            const duration = Date.now() - startTime;
+            getAskAIQueryDuration().record(duration, { status });
+            getAskAIQueriesTotal().add(1, { status });
+            logger.info('[XyneAIv2] query done', {
+              flow: 'xyne-ai-v2',
+              mode,
+              userId,
+              sessionId: effectiveSessionId,
+              conversationId: effectiveConversationId,
+              status,
+              durationMs: duration,
+            });
+          } catch (metricsError) {
+            logger.error('[XyneAIv2] Error recording metrics:', metricsError);
+          }
         }
-      } catch (unexpectedError) {
-        status = 'error';
-        logger.error('[XyneAIv2] unexpected error', unexpectedError);
-        if (!res.writableEnded) {
-          const errorMessage =
-            unexpectedError instanceof Error ? unexpectedError.message : 'Unexpected error';
-          res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
-          res.end();
-        }
-      } finally {
-        try {
-          const duration = Date.now() - startTime;
-          getAskAIQueryDuration().record(duration, { status });
-          getAskAIQueriesTotal().add(1, { status });
-          logger.info('[XyneAIv2] query done', {
-            flow: 'xyne-ai-v2',
-            mode,
-            userId,
-            sessionId: effectiveSessionId,
-            conversationId: effectiveConversationId,
-            status,
-            durationMs: duration,
-          });
-        } catch (metricsError) {
-          logger.error('[XyneAIv2] Error recording metrics:', metricsError);
-        }
+      } catch (error) {
+        this.handleError(res, error, 'xyne-ai v2 query');
       }
-    } catch (error) {
-      this.handleError(res, error, 'xyne-ai v2 query');
-    }
-  };
+    });
+  });
+
+  /** A failure before the stream starts: logged as handleError does, answered 500. */
+  private queryFailure(error: unknown): ContractError {
+    logger.error('Error in xyne-ai v2 query:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    return new ContractError(500, { success: false, error: errorMessage });
+  }
 
   /**
    * POST /api/xyne-ai/v2/cancel/:sessionId
@@ -756,50 +771,50 @@ export class XyneAIControllerV2 {
    * claw-auth's existing callback persists that partial state — so the
    * conversation reload still shows whatever was generated before the stop.
    */
-  cancelRun = async (req: Request, res: Response): Promise<void> => {
+  cancelRun = controller(api.xyneAi.cancel, async (input) => {
     try {
-      const userId = (req as any).user?.id as string | undefined;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'Authentication required' });
-        return;
+        throw new ContractError(401, { error: 'Authentication required' });
       }
-      const sessionId = req.params['sessionId'];
+      const sessionId = input.params.sessionId;
       if (!sessionId) {
-        res.status(400).json({ error: 'sessionId is required' });
-        return;
+        throw new ContractError(400, { error: 'sessionId is required' });
       }
-      const result = await cancelClawAgentRun(req, userId, sessionId, req.user?.workspaceId);
+      const result = await cancelClawAgentRun({ headers: input.headers }, userId, sessionId, input.user?.workspaceId);
       if (!result.success) {
-        res.status(502).json({ success: false, error: result.error ?? 'Cancel failed' });
-        return;
+        throw new ContractError(502, { success: false, error: result.error ?? 'Cancel failed' });
       }
-      res.json({ success: true, sessionId, status: result.status });
+      return { success: true as const, sessionId, status: result.status };
     } catch (error) {
-      this.handleError(res, error, 'xyne-ai v2 cancel');
+      if (error instanceof ContractError) throw error;
+      logger.error('Error in xyne-ai v2 cancel:', error);
+      throw new ContractError(500, {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
+      });
     }
-  };
+  });
 
   /**
    * POST /api/xyne-ai/feedback
    */
-  feedback = async (req: Request, res: Response): Promise<void> => {
-    const parseResult = FeedbackRequestSchema.safeParse(req.body);
+  feedback = controller(api.xyneAi.feedback, async (input) => {
+    const parseResult = FeedbackRequestSchema.safeParse(input.body);
     if (!parseResult.success) {
-      res.status(400).json({
+      throw new ContractError(400, {
         error: 'Invalid input',
         details: parseResult.error.issues.map((e) => ({
           field: e.path.join('.'),
           message: e.message,
         })),
       });
-      return;
     }
 
     const { traceId: jafTraceId, value } = parseResult.data;
-    const userId = (req as any).user?.id;
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
 
     try {
@@ -807,18 +822,16 @@ export class XyneAIControllerV2 {
 
       if (!secretKey || !publicKey) {
         logger.warn('[XyneAIv2] Langfuse credentials not configured');
-        res.status(500).json({ error: 'Langfuse credentials not configured' });
-        return;
+        throw new ContractError(500, { error: 'Langfuse credentials not configured' });
       }
 
       const otelTraceId = getOtelTraceId(jafTraceId);
       if (!otelTraceId) {
         logger.warn(`[XyneAIv2] Could not find OTEL trace ID for JAF traceId: ${jafTraceId}`);
-        res.status(404).json({
+        throw new ContractError(404, {
           error: 'Trace not found',
           details: 'Could not find the corresponding OTEL trace ID. The trace may have expired.',
         });
-        return;
       }
 
       const baseUrl = langfuseBaseUrl || 'https://periscope.breeze.in';
@@ -850,31 +863,30 @@ export class XyneAIControllerV2 {
       if (!response.ok) {
         const errorText = await response.text();
         logger.error(`[XyneAIv2] Failed to submit feedback: ${response.status} ${errorText}`);
-        res.status(response.status).json({ error: 'Failed to submit feedback' });
-        return;
+        throw new ContractError(response.status, { error: 'Failed to submit feedback' });
       }
 
       getAskAIFeedbackTotal().add(1, { value });
       logger.info(`[XyneAIv2] Feedback submitted successfully for traceId: ${otelTraceId}`);
-      res.json({ success: true });
+      return { success: true as const };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[XyneAIv2] Error submitting feedback:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  };
+  });
 
   /**
    * POST /api/xyne-ai/v2/action
    */
-  handleActionApproval = async (req: Request, res: Response): Promise<void> => {
+  handleActionApproval = controller(api.xyneAi.action, async (input) => {
     try {
-      const userId = (req as any).user?.id;
+      const userId = input.user?.id;
       if (!userId) {
-        res.status(401).json({ success: false, error: 'Authentication required' });
-        return;
+        throw new ContractError(401, { success: false, error: 'Authentication required' });
       }
 
-      const { sessionId, actionId, approved, params, serverType, tool, signature } = req.body as {
+      const { sessionId, actionId, approved, params, serverType, tool, signature } = input.body as {
         sessionId?: string;
         actionId?: string;
         approved?: boolean;
@@ -885,12 +897,11 @@ export class XyneAIControllerV2 {
       };
 
       if (!sessionId || !actionId) {
-        res.status(400).json({ success: false, error: 'sessionId and actionId are required' });
-        return;
+        throw new ContractError(400, { success: false, error: 'sessionId and actionId are required' });
       }
 
-      const result = await approveClawAction(
-        { headers: req.headers, userId },
+      return await approveClawAction(
+        { headers: input.headers, userId },
         {
           sessionId,
           actionId,
@@ -901,37 +912,36 @@ export class XyneAIControllerV2 {
           signature,
         }
       );
-
-      res.json(result);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] approve-action error:', error);
-      res.status(500).json({ success: false, error: message });
+      throw new ContractError(500, { success: false, error: message });
     }
-  };
+  });
 
   /**
    * GET /api/xyne-ai/v2/conversations
    * Query: allAgents=1 with agentSlug, q, limit, cursor (paged); without
    * allAgents, agentSlug (defaults to 'ask-ai') for the whole per-agent list.
    */
-  listConversations = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listConversations = controller(api.xyneAi.conversations, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
     // allAgents=1: every agent's chats in pages of 50 (agentSlug filters, q
     // searches titles, cursor continues). Without it: one agent's whole list
     // (ask-ai by default) — the shape older dashboard builds ask for.
+    const query = input.query as Record<string, unknown>;
     const param = (name: string): string | undefined =>
-      typeof req.query[name] === 'string' && req.query[name] ? (req.query[name] as string) : undefined;
-    const allAgents = req.query.allAgents === '1';
+      typeof query[name] === 'string' && query[name] ? (query[name] as string) : undefined;
+    const allAgents = query.allAgents === '1';
 
     try {
-      const result = await listClawConversations(
-        { headers: req.headers, userId },
+      return await listClawConversations(
+        { headers: input.headers, userId },
         allAgents
           ? {
               agentSlug: param('agentSlug'),
@@ -943,39 +953,36 @@ export class XyneAIControllerV2 {
             }
           : { agentSlug: param('agentSlug') ?? 'ask-ai', fullAgentList: true }
       );
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] listConversations error:', error);
       // An unknown ?projectId= is a 404 from claw-auth, not an outage. Without
       // this it would read as "claw-auth is down" and the client would retry.
-      res.status(clawStatusFor(error)).json({ success: false, error: message });
+      throw new ContractError(clawStatusFor(error), { success: false, error: message });
     }
-  };
+  });
 
   /**
    * GET /api/xyne-ai/v2/conversations/:convId/messages
    * Query param: agentSlug (optional, defaults to 'ask-ai')
    */
-  getConversationMessages = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getConversationMessages = controller(api.xyneAi.conversationMessages, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
 
-    const agentSlug = (req.query.agentSlug as string) || 'ask-ai';
-    const scope = req.query.scope === 'conversation' ? 'conversation' : undefined;
+    const agentSlug = input.query.agentSlug || 'ask-ai';
+    const scope = input.query.scope === 'conversation' ? 'conversation' : undefined;
 
     try {
       const result = await getClawConversationMessages(
-        { headers: req.headers, userId },
+        { headers: input.headers, userId },
         convId,
         agentSlug,
         scope
@@ -993,159 +1000,150 @@ export class XyneAIControllerV2 {
           )
         : (result as { data?: unknown }).data;
 
-      res.json({
+      return {
         ...result,
         ...(data !== undefined && { data }),
         ...(result.toolInvocations && { toolInvocations: result.toolInvocations }),
         ...(result.invocationsByMsgId && { invocationsByMsgId: result.invocationsByMsgId }),
         ...(result.runByMsgId && { runByMsgId: result.runByMsgId }),
         ...(result.ratingByMsgId && { ratingByMsgId: result.ratingByMsgId }),
-      });
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] getMessages error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
-  listConversationArtifacts = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listConversationArtifacts = controller(api.xyneAi.conversationArtifacts, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
 
     try {
-      const result = await listClawConversationArtifacts({ headers: req.headers, userId }, convId);
-      res.json(result);
+      return await listClawConversationArtifacts({ headers: input.headers, userId }, convId);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] listConversationArtifacts error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
-  getConversationArtifact = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getConversationArtifact = controller(api.xyneAi.artifact, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { id } = req.params;
+    const { id } = input.params;
     if (!id) {
-      res.status(400).json({ success: false, error: 'id is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'id is required' });
     }
 
     try {
-      const result = await getClawConversationArtifact({ headers: req.headers, userId }, id);
-      res.json(result);
+      return await getClawConversationArtifact({ headers: input.headers, userId }, id);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] getConversationArtifact error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
-  listArtifactComments = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listArtifactComments = controller(api.xyneAi.artifactComments, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { id } = req.params;
+    const { id } = input.params;
     if (!id) {
-      res.status(400).json({ success: false, error: 'id is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'id is required' });
     }
     try {
-      res.json(await clawArtifactComments({ headers: req.headers, userId }, id));
+      return (await clawArtifactComments({ headers: input.headers, userId }, id)) as Record<string, unknown>;
     } catch (error) {
       logger.error('[XyneAIV2] listArtifactComments failed', error);
-      res.status(500).json({ success: false, error: 'Failed to list comments' });
+      throw new ContractError(500, { success: false, error: 'Failed to list comments' });
     }
-  };
+  });
 
-  addArtifactComment = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  addArtifactComment = controller(api.xyneAi.artifactCommentAdd, async (input, reply) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { id } = req.params;
-    const { body, anchor } = req.body as { body?: string; anchor?: unknown };
+    const { id } = input.params;
+    const { body, anchor } = input.body as { body?: string; anchor?: unknown };
     if (!id || !body?.trim()) {
-      res.status(400).json({ success: false, error: 'id and body are required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'id and body are required' });
     }
     try {
       const payload = { body, ...(anchor === undefined ? {} : { anchor }) };
-      res.status(201).json(await addClawArtifactComment({ headers: req.headers, userId }, id, payload));
+      const result = (await addClawArtifactComment({ headers: input.headers, userId }, id, payload)) as Record<
+        string,
+        unknown
+      >;
+      reply.status(201);
+      return result;
     } catch (error) {
       logger.error('[XyneAIV2] addArtifactComment failed', error);
-      res.status(500).json({ success: false, error: 'Failed to add the comment' });
+      throw new ContractError(500, { success: false, error: 'Failed to add the comment' });
     }
-  };
+  });
 
-  resolveArtifactComment = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  resolveArtifactComment = controller(api.xyneAi.artifactCommentResolve, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { id, commentId } = req.params;
+    const { id, commentId } = input.params;
     if (!id || !commentId) {
-      res.status(400).json({ success: false, error: 'id and commentId are required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'id and commentId are required' });
     }
     try {
-      const resolved = (req.body as { resolved?: unknown })?.resolved === true;
-      res.json(await resolveClawArtifactComment({ headers: req.headers, userId }, id, commentId, resolved));
+      const resolved = input.body?.resolved === true;
+      return (await resolveClawArtifactComment(
+        { headers: input.headers, userId },
+        id,
+        commentId,
+        resolved
+      )) as Record<string, unknown>;
     } catch (error) {
       logger.error('[XyneAIV2] resolveArtifactComment failed', error);
-      res.status(500).json({ success: false, error: 'Failed to update the comment' });
+      throw new ContractError(500, { success: false, error: 'Failed to update the comment' });
     }
-  };
+  });
 
-  updateConversationArtifact = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  updateConversationArtifact = controller(api.xyneAi.artifactUpdate, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { id } = req.params;
+    const { id } = input.params;
     if (!id) {
-      res.status(400).json({ success: false, error: 'id is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'id is required' });
     }
 
-    const { title, pinned, status } = req.body as {
-      title?: string;
-      pinned?: boolean;
-      status?: string;
-    };
+    const { title, pinned, status } = input.body;
 
     try {
-      const result = await updateClawConversationArtifact({ headers: req.headers, userId }, id, {
+      return await updateClawConversationArtifact({ headers: input.headers, userId }, id, {
         ...(typeof title === 'string' ? { title } : {}),
         ...(typeof pinned === 'boolean' ? { pinned } : {}),
         ...(typeof status === 'string' ? { status } : {}),
       });
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] updateConversationArtifact error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
   /**
    * POST /api/xyne-ai/v2/messages/:messageId/rate — persist a 👍/👎 (+ optional
@@ -1153,41 +1151,37 @@ export class XyneAIControllerV2 {
    * claw-auth so the rating lands in agent_runs.rating (metrics SentimentPanel
    * + reload state). messageId is the assistant ChatMessage id.
    */
-  rateRun = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  rateRun = controller(api.xyneAi.rateMessage, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { messageId } = req.params;
+    const { messageId } = input.params;
     if (!messageId) {
-      res.status(400).json({ success: false, error: 'messageId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'messageId is required' });
     }
 
-    const { rating, comment } = req.body as { rating?: string; comment?: string | null };
+    const { rating, comment } = input.body;
     if (rating !== 'up' && rating !== 'down') {
-      res.status(400).json({ success: false, error: "rating must be 'up' or 'down'" });
-      return;
+      throw new ContractError(400, { success: false, error: "rating must be 'up' or 'down'" });
     }
     // Clamp the optional comment to 500 chars (matches the UI limit).
     const clampedComment = typeof comment === 'string' ? comment.slice(0, 500) : null;
 
     try {
-      const result = await rateClawRun(
-        { headers: req.headers, userId },
+      return await rateClawRun(
+        { headers: input.headers, userId },
         messageId,
         rating,
         clampedComment
       );
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] rateRun error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
   /**
    * GET /api/xyne-ai/v2/conversations/:convId/live
@@ -1195,161 +1189,147 @@ export class XyneAIControllerV2 {
    * mid-run can re-attach and stream the in-flight answer (snapshot + deltas)
    * instead of waiting for the run to finish. Verbatim frame passthrough.
    */
-  streamConversationLive = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  streamConversationLive = controller(api.xyneAi.conversationLive, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
-    const agentSlug = (req.query.agentSlug as string) || 'ask-ai';
+    const agentSlug = (input.query.agentSlug as string) || 'ask-ai';
+    const scope = input.query.scope;
+    const clientHeaders = { cookie: input.headers.cookie };
 
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.setHeader('Content-Encoding', 'none');
-    if (res.socket) res.socket.setNoDelay(true);
-    res.flushHeaders();
+    return stream(async (res) => {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Content-Encoding', 'none');
+      if (res.socket) res.socket.setNoDelay(true);
+      res.flushHeaders();
 
-    const pingInterval = setInterval(() => {
-      if (!res.writableEnded) {
-        res.write(`: ping\n\n`);
-        if (typeof (res as any).flush === 'function') (res as any).flush();
-      }
-    }, 20_000);
+      const pingInterval = setInterval(() => {
+        if (!res.writableEnded) {
+          res.write(`: ping\n\n`);
+          if (typeof (res as any).flush === 'function') (res as any).flush();
+        }
+      }, 20_000);
 
-    const upstreamAbort = new AbortController();
-    res.on('close', () => {
-      clearInterval(pingInterval);
-      if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
-    });
-
-    try {
-      await streamClawConversationLive({ headers: req.headers, userId }, res, convId, agentSlug, {
-        signal: upstreamAbort.signal,
-        ...(req.query.scope === 'conversation' ? { scope: 'conversation' as const } : {}),
+      const upstreamAbort = new AbortController();
+      res.on('close', () => {
+        clearInterval(pingInterval);
+        if (!upstreamAbort.signal.aborted) upstreamAbort.abort();
       });
-    } catch (error) {
-      logger.error('[XyneAIv2] live proxy error:', error);
-    } finally {
-      clearInterval(pingInterval);
-      if (!res.writableEnded) res.end();
-    }
-  };
+
+      try {
+        await streamClawConversationLive({ headers: clientHeaders, userId }, res, convId, agentSlug, {
+          signal: upstreamAbort.signal,
+          ...(scope === 'conversation' ? { scope: 'conversation' as const } : {}),
+        });
+      } catch (error) {
+        logger.error('[XyneAIv2] live proxy error:', error);
+      } finally {
+        clearInterval(pingInterval);
+        if (!res.writableEnded) res.end();
+      }
+    });
+  });
 
   /**
    * POST /api/xyne-ai/v2/conversations/:convId/notes
    * Body: { turns: [{ request, reply }], parentId? }. Saves turns Buddy answered on screen
    * into the chat history without a run. 409 while a reply is still running.
    */
-  saveConversationNotes = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  saveConversationNotes = controller(api.xyneAi.conversationNotes, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId?.startsWith('chat-')) {
-      res.status(400).json({ success: false, error: 'convId must be a direct chat' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId must be a direct chat' });
     }
 
-    const parsed = ConversationNotesSchema.safeParse(req.body);
+    const parsed = ConversationNotesSchema.safeParse(input.body);
     if (!parsed.success) {
-      res.status(400).json({ success: false, error: 'turns must be request/reply pairs' });
-      return;
+      throw new ContractError(400, { success: false, error: 'turns must be request/reply pairs' });
     }
 
-    const agentSlug = (req.query.agentSlug as string) || 'ask-ai';
+    const agentSlug = input.query.agentSlug || 'ask-ai';
 
     try {
-      const result = await saveClawConversationNotes(
-        { headers: req.headers, userId },
+      return await saveClawConversationNotes(
+        { headers: input.headers, userId },
         convId,
         parsed.data.turns,
         agentSlug,
         parsed.data.parentId
       );
-      res.json(result);
     } catch (error) {
       const status = error instanceof ClawNotesError && error.status < 500 ? error.status : 503;
       logger.error('[XyneAIv2] saveConversationNotes error:', error);
-      res.status(status).json({ success: false, error: 'Failed to save notes' });
+      throw new ContractError(status, { success: false, error: 'Failed to save notes' });
     }
-  };
+  });
 
   /**
    * DELETE /api/xyne-ai/v2/conversations/:convId
    * Proxies to claw-auth to delete a conversation and all of its messages.
    */
-  deleteConversation = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  deleteConversation = controller(api.xyneAi.conversationDelete, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
 
-    const agentSlug = (req.query.agentSlug as string) || 'ask-ai';
+    const agentSlug = input.query.agentSlug || 'ask-ai';
 
     try {
-      const result = await deleteClawConversation(
-        { headers: req.headers, userId },
+      return await deleteClawConversation(
+        { headers: input.headers, userId },
         convId,
         agentSlug
       );
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] deleteConversation error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
   /**
    * PATCH /api/xyne-ai/v2/conversations/:convId
    * Rename and/or pin a conversation. Ownership is enforced by claw-auth.
    */
-  updateConversation = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  updateConversation = controller(api.xyneAi.conversationUpdate, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
 
-    const { title, pinned, projectId } = (req.body ?? {}) as {
-      title?: unknown;
-      pinned?: unknown;
-      projectId?: unknown;
-    };
+    const { title, pinned, projectId } = input.body;
     if (title === undefined && pinned === undefined && projectId === undefined) {
-      res.status(400).json({ success: false, error: 'title, pinned or projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'title, pinned or projectId is required' });
     }
     if (title !== undefined && (typeof title !== 'string' || !title.trim())) {
-      res.status(400).json({ success: false, error: 'title must be a non-empty string' });
-      return;
+      throw new ContractError(400, { success: false, error: 'title must be a non-empty string' });
     }
     if (pinned !== undefined && typeof pinned !== 'boolean') {
-      res.status(400).json({ success: false, error: 'pinned must be a boolean' });
-      return;
+      throw new ContractError(400, { success: false, error: 'pinned must be a boolean' });
     }
     // null unfiles the chat and is a meaningful value, so it is checked
     // separately from `undefined` (which means "leave membership alone").
@@ -1358,15 +1338,14 @@ export class XyneAIControllerV2 {
       projectId !== null &&
       (typeof projectId !== 'string' || !projectId.trim())
     ) {
-      res.status(400).json({ success: false, error: 'projectId must be a non-empty string or null' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId must be a non-empty string or null' });
     }
 
-    const agentSlug = (req.query.agentSlug as string) || 'ask-ai';
+    const agentSlug = input.query.agentSlug || 'ask-ai';
 
     try {
-      const result = await patchClawConversation(
-        { headers: req.headers, userId },
+      return await patchClawConversation(
+        { headers: input.headers, userId },
         convId,
         {
           ...(typeof title === 'string' ? { title } : {}),
@@ -1375,7 +1354,6 @@ export class XyneAIControllerV2 {
         },
         agentSlug
       );
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] updateConversation error:', error);
@@ -1388,204 +1366,184 @@ export class XyneAIControllerV2 {
           : message === 'Conversation not found'
             ? 404
             : 503;
-      res.status(status).json({ success: false, error: message });
+      throw new ContractError(status, { success: false, error: message });
     }
-  };
+  });
 
-  publishDesignShare = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  publishDesignShare = controller(api.xyneAi.designSharePublish, { rateLimit: designSharesLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const parsed = designShareBodySchema.safeParse(req.body ?? {});
+    const parsed = designShareBodySchema.safeParse(input.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ success: false, error: 'attachmentId and conversationId are required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'attachmentId and conversationId are required' });
     }
     try {
-      res.json(await publishClawDesignShare({ headers: req.headers, userId }, parsed.data));
+      return await publishClawDesignShare({ headers: input.headers, userId }, parsed.data);
     } catch (error) {
-      this.projectFailure(res, 'publishDesignShare', error);
+      throw this.projectFailure('publishDesignShare', error);
     }
-  };
+  });
 
-  getDesignShare = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getDesignShare = controller(api.xyneAi.designShare, { rateLimit: designSharesLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
     try {
-      res.json(await getClawDesignShare({ headers: req.headers, userId }, convId));
+      return await getClawDesignShare({ headers: input.headers, userId }, convId);
     } catch (error) {
-      this.projectFailure(res, 'getDesignShare', error);
+      throw this.projectFailure('getDesignShare', error);
     }
-  };
+  });
 
-  revokeDesignShare = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  revokeDesignShare = controller(api.xyneAi.designShareRevoke, { rateLimit: designSharesLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { shareId } = req.params;
+    const { shareId } = input.params;
     if (!shareId) {
-      res.status(400).json({ success: false, error: 'shareId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'shareId is required' });
     }
     try {
-      res.json(await revokeClawDesignShare({ headers: req.headers, userId }, shareId));
+      return await revokeClawDesignShare({ headers: input.headers, userId }, shareId);
     } catch (error) {
-      this.projectFailure(res, 'revokeDesignShare', error);
+      throw this.projectFailure('revokeDesignShare', error);
     }
-  };
+  });
 
   // --- Chat projects ------------------------------------------------------
   // Thin pass-through to claw-auth. Validation of names, lengths and sources
   // lives there (routes/chat-projects.ts); duplicating it here would only let
   // the two drift. What this layer owns is auth and status mapping.
 
-  private projectFailure(res: Response, label: string, error: unknown): void {
+  private projectFailure(label: string, error: unknown): ContractError {
     const message = error instanceof Error ? error.message : 'Internal server error';
     logger.error(`[XyneAIv2] ${label} error:`, error);
-    res.status(clawStatusFor(error)).json({ success: false, error: message });
+    return new ContractError(clawStatusFor(error), { success: false, error: message });
   }
 
-  listChatProjects = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listChatProjects = controller(api.xyneAi.chatProjects, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
     try {
-      res.json(await listClawChatProjects({ headers: req.headers, userId }));
+      return await listClawChatProjects({ headers: input.headers, userId });
     } catch (error) {
-      this.projectFailure(res, 'listChatProjects', error);
+      throw this.projectFailure('listChatProjects', error);
     }
-  };
+  });
 
-  createChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  createChatProject = controller(api.xyneAi.chatProjectCreate, { rateLimit: chatProjectsLimiter }, async (input, reply) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
     try {
       const created = await createClawChatProject(
-        { headers: req.headers, userId },
-        (req.body ?? {}) as ClawChatProjectInput
+        { headers: input.headers, userId },
+        (input.body ?? {}) as ClawChatProjectInput
       );
-      res.status(201).json(created);
+      reply.status(201);
+      return created;
     } catch (error) {
-      this.projectFailure(res, 'createChatProject', error);
+      throw this.projectFailure('createChatProject', error);
     }
-  };
+  });
 
-  getChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getChatProject = controller(api.xyneAi.chatProject, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectId } = req.params;
+    const { projectId } = input.params;
     if (!projectId) {
-      res.status(400).json({ success: false, error: 'projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId is required' });
     }
     try {
-      res.json(await getClawChatProject({ headers: req.headers, userId }, projectId));
+      return await getClawChatProject({ headers: input.headers, userId }, projectId);
     } catch (error) {
-      this.projectFailure(res, 'getChatProject', error);
+      throw this.projectFailure('getChatProject', error);
     }
-  };
+  });
 
-  updateChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  updateChatProject = controller(api.xyneAi.chatProjectUpdate, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectId } = req.params;
+    const { projectId } = input.params;
     if (!projectId) {
-      res.status(400).json({ success: false, error: 'projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId is required' });
     }
     try {
-      res.json(
-        await updateClawChatProject(
-          { headers: req.headers, userId },
-          projectId,
-          (req.body ?? {}) as ClawChatProjectInput
-        )
+      return await updateClawChatProject(
+        { headers: input.headers, userId },
+        projectId,
+        (input.body ?? {}) as ClawChatProjectInput
       );
     } catch (error) {
-      this.projectFailure(res, 'updateChatProject', error);
+      throw this.projectFailure('updateChatProject', error);
     }
-  };
+  });
 
-  deleteChatProject = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  deleteChatProject = controller(api.xyneAi.chatProjectDelete, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectId } = req.params;
+    const { projectId } = input.params;
     if (!projectId) {
-      res.status(400).json({ success: false, error: 'projectId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'projectId is required' });
     }
     try {
-      res.json(await deleteClawChatProject({ headers: req.headers, userId }, projectId));
+      return await deleteClawChatProject({ headers: input.headers, userId }, projectId);
     } catch (error) {
-      this.projectFailure(res, 'deleteChatProject', error);
+      throw this.projectFailure('deleteChatProject', error);
     }
-  };
+  });
 
-  reorderChatProjects = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  reorderChatProjects = controller(api.xyneAi.chatProjectsReorder, { rateLimit: chatProjectsLimiter }, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { projectIds } = (req.body ?? {}) as { projectIds?: unknown };
+    const { projectIds } = (input.body ?? {}) as { projectIds?: unknown };
     if (!Array.isArray(projectIds) || projectIds.some(id => typeof id !== 'string' || !id.trim())) {
-      res
-        .status(400)
-        .json({ success: false, error: 'projectIds must be an array of non-empty strings' });
-      return;
+      throw new ContractError(400, {
+        success: false,
+        error: 'projectIds must be an array of non-empty strings',
+      });
     }
     try {
-      res.json(
-        await reorderClawChatProjects({ headers: req.headers, userId }, projectIds as string[])
-      );
+      return await reorderClawChatProjects({ headers: input.headers, userId }, projectIds as string[]);
     } catch (error) {
-      this.projectFailure(res, 'reorderChatProjects', error);
+      throw this.projectFailure('reorderChatProjects', error);
     }
-  };
+  });
 
-  getConversationDebug = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  getConversationDebug = controller(api.xyneAi.conversationDebug, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
-    const { convId } = req.params;
+    const { convId } = input.params;
     if (!convId) {
-      res.status(400).json({ success: false, error: 'convId is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'convId is required' });
     }
     // Run-page cursor. claw caps the page (default 25) and pages it with a
     // `before` runId; validated here rather than forwarded raw because both
     // values end up in a downstream URL. Anything malformed is dropped, which
     // just means "first page" — claw also warns about a cursor it ignored.
-    const rawLimit = req.query.limit;
-    const rawBefore = req.query.before;
+    const rawLimit = input.query.limit;
+    const rawBefore = input.query.before;
     const paging = {
       ...(typeof rawLimit === 'string' && /^\d+$/.test(rawLimit) ? { limit: rawLimit } : {}),
       ...(typeof rawBefore === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(rawBefore)
@@ -1598,76 +1556,77 @@ export class XyneAIControllerV2 {
       // owned by xyne-claw's materializer; whitelisting fields here would blank
       // debugger panels the next time that format grows one.
       const result = await getClawDebugArtifacts(
-        { headers: req.headers, userId },
+        { headers: input.headers, userId },
         convId,
-        (req.query.agentSlug as string) || 'ask-ai',
+        input.query.agentSlug || 'ask-ai',
         paging
       );
-      res.json(result);
+      return result as unknown as { success: boolean; data: Record<string, unknown> };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
-      res
-        .status(message === 'Debug artifacts not found' ? 404 : 503)
-        .json({ success: false, error: message });
+      throw new ContractError(message === 'Debug artifacts not found' ? 404 : 503, {
+        success: false,
+        error: message,
+      });
     }
-  };
+  });
 
   /**
    * GET /api/xyne-ai/v2/attachments/:attachmentId/download
    */
-  downloadAttachment = async (req: Request, res: Response): Promise<void> => {
-    const { attachmentId } = req.params;
-    const userId = (req as any).user?.id;
+  downloadAttachment = controller(api.xyneAi.attachmentDownload, async (input, reply) => {
+    const { attachmentId } = input.params;
+    const userId = input.user?.id;
 
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
 
     if (!attachmentId) {
-      res.status(400).json({ error: 'attachmentId is required' });
-      return;
+      throw new ContractError(400, { error: 'attachmentId is required' });
     }
 
     try {
-      const result = await downloadClawAttachment({ headers: req.headers, userId }, attachmentId);
-      res.setHeader('Content-Type', result.contentType);
+      const result = await downloadClawAttachment({ headers: input.headers, userId }, attachmentId);
+      reply.header('Content-Type', result.contentType);
       if (result.contentDisposition) {
-        res.setHeader('Content-Disposition', result.contentDisposition);
+        reply.header('Content-Disposition', result.contentDisposition);
       }
       if (result.contentLength) {
-        res.setHeader('Content-Length', result.contentLength);
+        reply.header('Content-Length', result.contentLength);
       }
-      res.end(result.buffer);
+      return file(result.buffer);
     } catch (error) {
-      this.handleError(res, error, 'download attachment');
+      logger.error('Error in download attachment:', error);
+      throw new ContractError(500, {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
+      });
     }
-  };
+  });
 
   /**
    * GET /api/xyne-ai/agents
    * List all claw agents accessible to the current user.
    */
-  listAccessibleAgents = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listAccessibleAgents = controller(api.xyneAi.agents, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
 
     try {
-      const result = await listAccessibleClawAgents({
-        headers: req.headers,
+      return await listAccessibleClawAgents({
+        headers: input.headers,
         userId,
-        workspaceId: (req as any).user?.workspaceId,
+        workspaceId: input.user?.workspaceId,
       });
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] listAccessibleAgents error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
   /**
    * GET /api/xyne-ai/agents/:slug/models
@@ -1676,38 +1635,37 @@ export class XyneAIControllerV2 {
    * key, so the picker can't offer a model the run would reject. Agents with no
    * litellm credential return `[]` and the picker hides.
    */
-  listAgentModels = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  listAgentModels = controller(api.xyneAi.agentModels, async (input) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
 
     try {
-      const result = await listClawAgentModels(
-        { headers: req.headers, userId },
-        req.params['slug'],
-        (req as any).user?.workspaceId
+      return await listClawAgentModels(
+        { headers: input.headers, userId },
+        input.params.slug,
+        input.user?.workspaceId
       );
-      res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       logger.error('[XyneAIv2] listAgentModels error:', error);
-      res.status(503).json({ success: false, error: message });
+      throw new ContractError(503, { success: false, error: message });
     }
-  };
+  });
 
-  warmAgent = async (req: Request, res: Response): Promise<void> => {
-    const userId = (req as any).user?.id;
+  /** POST /api/xyne-ai/agents/:slug/warm: answers 202 at once; the warm-up runs after. */
+  warmAgent = controller(api.xyneAi.agentWarm, async (input, reply) => {
+    const userId = input.user?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+      throw new ContractError(401, { error: 'Authentication required' });
     }
-    res.status(202).json({ success: true });
-    await warmClawAgent({ headers: req.headers, userId }, req.params['slug'] ?? 'ask-ai').catch((error) =>
+    void warmClawAgent({ headers: input.headers, userId }, input.params.slug || 'ask-ai').catch((error) =>
       logger.warn('[XyneAIv2] warmAgent failed:', error)
     );
-  };
+    reply.status(202);
+    return { success: true as const };
+  });
 
   private handleError(res: Response, error: unknown, operation: string): void {
     logger.error(`Error in ${operation}:`, error);

@@ -68,7 +68,6 @@ router.get('/:ticketId/latest-email-tags', ticketController.getLatestEmailTags);
 router.post('/:ticketId/attachments/from-conversation', ticketController.addAttachmentsFromConversation);
 
 // Ozonetel call recording → transcript attachment (manual trigger from the call thread)
-router.post('/:ticketId/emails/:emailId/transcribe', ticketController.transcribeCallRecording);
 // Disabled (LLM)
 // router.post('/:ticketId/emails/:emailId/summarize', ticketController.summarizeCallTranscript);
 

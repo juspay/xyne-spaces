@@ -213,6 +213,10 @@ async function assertDocAttachmentBound(
   }
 }
 
+/** The value createV3 / updateV2 were given: textValue for a STRING field, else newValue. */
+export const newValueOf = (args: { newValue: string[]; textValue?: string | null | undefined }): string[] =>
+  args.textValue === undefined ? args.newValue : args.textValue ? [args.textValue] : [];
+
 export type CreateFormEntityValueInput = {
   workspaceId: string;
   id: string;

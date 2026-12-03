@@ -1,0 +1,13 @@
+import { api } from '@xyne/shared';
+import { invalidScheduleRequest, scheduleCallController } from '@/controllers/scheduleCallController';
+import { controller } from '@/framework/api';
+
+// ─── Scheduling a call (/calls/schedule) ────────────────────────────────────────
+// The bot route POST /apps/calls/schedule runs the same ScheduleCallController.schedule.
+
+/** POST /calls/schedule: schedule a call for a future time. */
+export const scheduleCall = controller(
+  api.calls.schedule.create,
+  { invalidRequest: invalidScheduleRequest },
+  ({ body, user }) => scheduleCallController.schedule(user!, body),
+);

@@ -13,9 +13,7 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: close-stale-prs
@@ -23,11 +21,15 @@ concurrency:
 
 jobs:
   close-stale-prs:
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ${{ vars.USE_SELF_HOSTED_CI == 'true' && 'ci-cluster-github-runners-mini' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           sparse-checkout: .github/scripts
+          persist-credentials: false
 
       - name: Close stale PRs
         env:

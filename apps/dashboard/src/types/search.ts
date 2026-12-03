@@ -119,6 +119,7 @@ export interface VespaSearchFilters {
   limit?: number;
   apps?: string; // 'slack,ticket,user'
   rankProfile?: string;
+  alpha?: number; // Vector share of the hybrid score, 0..1; 1 = vector-only
   includeDebugInfo?: boolean; // Include matchfeatures and rankfeatures
   // Additional filters
   projectId?: string;

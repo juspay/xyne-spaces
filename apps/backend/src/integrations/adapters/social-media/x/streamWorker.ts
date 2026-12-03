@@ -54,6 +54,8 @@ export interface XAppGroup {
   app: XAppCredentials;
   /** X user id → ExternalSource id. */
   accounts: Map<string, string>;
+  /** ExternalSource id → desk (channel) id. */
+  desks: Map<string, string>;
 }
 
 export interface XStreamDeps {
@@ -78,7 +80,7 @@ export const xAppFingerprint = (app: XAppCredentials) =>
 export async function loadXAppGroups(): Promise<XAppGroup[]> {
   const sources = await db.externalSource.findMany({
     where: { sourceType: ExternalSourcePlatform.X, isActive: true },
-    select: { id: true, credentials: true },
+    select: { id: true, credentials: true, channelId: true },
     orderBy: { createdAt: 'asc' },
   });
   const groups = new Map<string, XAppGroup>();
@@ -90,8 +92,15 @@ export async function loadXAppGroups(): Promise<XAppGroup[]> {
       continue; // disconnected / malformed — nothing to stream for
     }
     const appKey = xAppKey(creds.app);
-    const group = groups.get(appKey) ?? { appKey, fingerprint: xAppFingerprint(creds.app), app: creds.app, accounts: new Map() };
+    const group = groups.get(appKey) ?? {
+      appKey,
+      fingerprint: xAppFingerprint(creds.app),
+      app: creds.app,
+      accounts: new Map(),
+      desks: new Map(),
+    };
     group.accounts.set(creds.xUserId, source.id);
+    if (source.channelId) group.desks.set(source.id, source.channelId);
     groups.set(appKey, group);
   }
   return [...groups.values()];
@@ -124,7 +133,7 @@ export class XAppStream {
   private streamOpen = false;
   private lastHealthyAt: number | undefined;
   private attempts: Record<XStreamFailure, number> = { network: 0, http: 0, rate_limited: 0, credits: 0 };
-  /** Per account: its single ingest queue (one writer per account; accounts do not wait on each other). */
+  /** Per desk: its single ingest queue (one writer per desk; desks do not wait on each other). */
   private readonly chains = new Map<string, Promise<unknown>>();
   private timers: NodeJS.Timeout[] = [];
   readonly done: Promise<void>;
@@ -292,7 +301,7 @@ export class XAppStream {
   }
 
   /**
-   * The account's single ingest queue: streamed events and gap-repair items run strictly one after
+   * The desk's single ingest queue: streamed events and gap-repair items run strictly one after
    * another, so core ingest's check-then-create never sees two copies of a message, or two new
    * messages of one new thread, at the same moment. A missed message that lands after a newer
    * live one backdates its ticket (XPostprocessor).
@@ -301,14 +310,20 @@ export class XAppStream {
     // A stopped stream (e.g. it lost its lease) must not keep writing: another worker owns the
     // account now and catches up itself.
     if (this.stopped) return Promise.resolve('stopped');
-    const done = (this.chains.get(sourceId) ?? Promise.resolve()).then(() => this.ingestOne(sourceId, item, origin));
-    this.chains.set(sourceId, done);
+    const queue = this.queueOf(sourceId);
+    const done = (this.chains.get(queue) ?? Promise.resolve()).then(() => this.ingestOne(sourceId, item, origin));
+    this.chains.set(queue, done);
     return done;
   }
 
-  /** Runs `task` on the account's queue, after everything queued before it. */
+  private queueOf(sourceId: string): string {
+    return this.group.desks.get(sourceId) ?? sourceId;
+  }
+
+  /** Runs `task` on the account's desk queue, after everything queued before it. */
   private afterQueued(sourceId: string, task: () => Promise<void>): void {
-    this.chains.set(sourceId, (this.chains.get(sourceId) ?? Promise.resolve()).then(task));
+    const queue = this.queueOf(sourceId);
+    this.chains.set(queue, (this.chains.get(queue) ?? Promise.resolve()).then(task));
   }
 
   /** An account joined the running stream: read what it missed since its own cursor. */

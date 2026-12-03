@@ -7,7 +7,9 @@
  * MissingDeviceKeyError; callers answer it with `respondDeviceKeyRequired`.
  */
 
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
+import type { CookieWriter } from '@/framework/api';
+import type { CookieRequest } from '@/utils/publicUrls';
 import { AuthProvider, Platform } from '@xyne/shared';
 import {
   authSessionService,
@@ -66,7 +68,7 @@ export const toActivityPlatform = (platform: DevicePlatform): Platform => {
   return Platform.WEB;
 };
 
-export async function completeLogin(req: Request, res: Response, input: CompleteLoginInput): Promise<CompletedLogin> {
+export async function completeLogin(req: CookieRequest, res: CookieWriter, input: CompleteLoginInput): Promise<CompletedLogin> {
   const { user } = input;
 
   const issued = await authSessionService.issueOnLogin(req, res, {
@@ -108,7 +110,7 @@ export async function completeLogin(req: Request, res: Response, input: Complete
 }
 
 /** Log the AUTH/LOGOUT event for a session the caller is ending. Fire-and-forget. */
-export function trackLogout(req: Request, userId: string, sessionId: string, reason: LogoutReason): void {
+export function trackLogout(req: CookieRequest, userId: string, sessionId: string, reason: LogoutReason): void {
   void userActivityTrackingService.trackLogout(userId, {
     sessionId,
     reason,
@@ -121,12 +123,18 @@ export function trackLogout(req: Request, userId: string, sessionId: string, rea
  * sends nothing) for any other error so the caller's own error handling runs.
  */
 export function respondDeviceKeyRequired(res: Response, error: unknown): boolean {
-  if (!(error instanceof MissingDeviceKeyError)) return false;
-  logger.warn('[LOGIN] Rejected: x-device-id header missing');
-  res.status(400).json({
-    error: 'Device id required',
-    code: error.code,
-    message: error.message,
-  });
+  const answer = deviceKeyRequiredAnswer(error);
+  if (!answer) return false;
+  res.status(answer.status).json(answer.body);
   return true;
+}
+
+/**
+ * The 400 for a login that failed for want of `x-device-id` (a typed route throws it as a
+ * ContractError); undefined for any other error, so the caller's own error handling runs.
+ */
+export function deviceKeyRequiredAnswer(error: unknown): { status: 400; body: { error: string; code: string; message: string } } | undefined {
+  if (!(error instanceof MissingDeviceKeyError)) return undefined;
+  logger.warn('[LOGIN] Rejected: x-device-id header missing');
+  return { status: 400, body: { error: 'Device id required', code: error.code, message: error.message } };
 }

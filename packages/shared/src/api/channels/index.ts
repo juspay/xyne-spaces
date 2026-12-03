@@ -1,10 +1,13 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { tagsConfig } from './tags-config/index.js';
+import { desk } from './desk/index.js';
+import { metrics } from './metrics/index.js';
 
 // ─── Channel lookups and checks (/channels/...): dashboard login. ───────────────────────
-// Names, ids, member lists and settings. No message content, nothing encrypted. Creating a
-// channel, DMs and conversations are not here.
+// Creating a channel; names, ids, member lists and settings; starting a conversation (its
+// first message, plain text today, and attachments). Nothing
+// encrypted. DMs are not here.
 
 const channelId = z.object({ channelId: z.string().min(1, 'channelId is required') });
 const deskApp = z.object({
@@ -29,6 +32,34 @@ const mentionResult = z.union([
 
 /** `/channels`: channel lookups and checks, and a channel's tags config. Key order is the mount order. */
 export const channels = route('/channels', {
+  /**
+   * Creates a channel, desk or DM: 201 with the channel, or 200 when the DM already exists. The
+   * handler checks every field itself (its own 400s, with the old messages).
+   */
+  create: {
+    method: 'POST',
+    path: '',
+    body: z.object({
+      scopeType: z.unknown().optional(),
+      scopeId: z.unknown().optional(),
+      name: z.unknown().optional(),
+      description: z.unknown().optional(),
+      visibility: z.unknown().optional(),
+      projectId: z.unknown().optional(),
+      participants: z.unknown().optional(),
+      type: z.unknown().optional(),
+      assigneeUserGroupId: z.unknown().optional(),
+      deskType: z.unknown().optional(),
+      dlEmail: z.unknown().optional(),
+      slackChannelId: z.unknown().optional(),
+      installedAppId: z.unknown().optional(),
+      boardId: z.unknown().optional(),
+      callConnectionId: z.unknown().optional(),
+      callRoutingKeys: z.unknown().optional(),
+      callIsDefault: z.unknown().optional(),
+    }),
+    response: z.record(z.string(), z.unknown()),
+  },
   checkDuplicate: {
     method: 'POST',
     path: '/check-duplicate',
@@ -131,5 +162,45 @@ export const channels = route('/channels', {
       channelScopeType: z.string(),
     }),
   },
+  /** Shares an agent conversation into the channel: 201 with the share result. The handler checks agentSlug/sourceConversationId itself (its own 400). */
+  shareAgentConversation: {
+    method: 'POST',
+    path: '/:channelId/share-agent-conversation',
+    params: channelId,
+    body: z.object({
+      agentSlug: z.unknown().optional(),
+      sourceConversationId: z.unknown().optional(),
+      addAgentConfirmed: z.unknown().optional(),
+      reShareConfirmed: z.unknown().optional(),
+      shareOperationId: z.unknown().optional(),
+      note: z.unknown().optional(),
+    }),
+    response: z.object({
+      conversationId: z.string(),
+      messageId: z.string(),
+      sharedMessageCount: z.number(),
+      agentAdded: z.boolean(),
+      reusedExisting: z.boolean(),
+    }),
+  },
+  /**
+   * Starts a conversation (thread) in the channel, with optional attachments (multipart: `files`,
+   * `thumbnails`). 201 with the conversation; a bot command answers 201 with the bot execution or
+   * 400 with the parse error. The handler checks the fields itself (its own 400s).
+   */
+  createConversation: {
+    method: 'POST',
+    path: '/:channelId/conversations',
+    params: z.object({ channelId: z.string() }),
+    body: z.object({
+      content: z.unknown().optional(),
+      msgType: z.unknown().optional(),
+      visibleTo: z.unknown().optional(),
+      fileMetadata: z.unknown().optional(),
+    }),
+    response: z.record(z.string(), z.unknown()),
+  },
   tagsConfig,
+  desk,
+  metrics,
 });

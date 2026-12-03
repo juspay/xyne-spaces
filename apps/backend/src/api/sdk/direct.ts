@@ -22,19 +22,14 @@ import { AccessType, api, BoardType, MAX_RULES, NotificationStatus, type AnyRout
 import { searchQuerySchema, searchSchemaQuerySchema } from './schemas/search';
 import { db } from '@/database/client';
 import type { AuthData } from '@/zero/mutators';
-import { ChannelController } from '@/controllers/channelController';
 import { ConversationController } from '@/controllers/conversationController';
 import { TicketController } from '@/controllers/ticketController';
 import { AttachmentController } from '@/controllers/attachmentController';
 import { DraftAttachmentController } from '@/controllers/draftAttachmentController';
 import { callController as callsController } from '@/controllers/callController';
-import { affinityController } from '@/controllers/affinityController';
-import { userManagementController } from '@/controllers/userManagementController';
-import * as dailyBriefController from '@/controllers/dailyBriefController';
 import { callTyped, ContractError, type TypedAnswer } from '@/framework/api';
 import { customEmojiController } from '@/controllers/customEmojiController';
 import { CanvasController } from '@/controllers/canvasController';
-import { deskMetricsController } from '@/controllers/deskMetricsController';
 // Disabled (LLM)
 // import { deskReportPanelController } from '@/controllers/deskReportPanelController';
 import { workspaceScopedRoute } from '@/database/tenant/context';
@@ -74,7 +69,6 @@ import { config } from '@/config/env';
 import { SdkApiError } from './errors';
 import { handle } from './handler';
 
-const channelController = new ChannelController();
 const conversationController = new ConversationController();
 const ticketController = new TicketController();
 const attachmentController = new AttachmentController();
@@ -297,15 +291,20 @@ const notificationListQuery = z.object({
   status: z.nativeEnum(NotificationStatus).optional(),
 });
 
+// Kept as a string: the typed route's contract reads `limit` as a query string.
 const dailyBriefLimitQuery = z.object({
-  limit: z.coerce.number().int().min(1).optional(),
+  limit: z
+    .string()
+    .regex(/^\d+$/)
+    .refine((v) => Number(v) >= 1, 'Must be at least 1.')
+    .optional(),
 });
 
 const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/channels',
-    controller: channelController.createChannel,
+    typed: { contract: api.channels.create },
   },
   {
     method: 'post',
@@ -530,28 +529,33 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/me/affinity',
-    controller: affinityController.getAffinity,
+    typed: { contract: api.users.myAffinity },
   },
   {
     method: 'get',
     path: '/users/search',
-    controller: userManagementController.searchUsers,
+    // Kept as strings: the typed route's contract reads limit and offset as query strings.
     query: z.object({
       q: z.string().min(1),
-      limit: z.coerce.number().int().min(1).max(100).optional(),
-      offset: z.coerce.number().int().min(0).optional(),
+      limit: z
+        .string()
+        .regex(/^\d+$/)
+        .refine((v) => Number(v) >= 1 && Number(v) <= 100, 'Must be between 1 and 100.')
+        .optional(),
+      offset: z.string().regex(/^\d+$/).optional(),
     }),
+    typed: { contract: api.users.search },
     unwrap: unwrapUserSearch,
   },
   {
     method: 'get',
     path: '/me/dms',
-    controller: channelController.getUserDMs,
+    typed: { contract: api.users.dms },
   },
   {
     method: 'post',
     path: '/me/dms',
-    controller: channelController.createNewDM,
+    typed: { contract: api.users.createDm },
     body: z.object({
       participantIds: z.array(z.string().min(1)).min(1),
       message: z.string().optional(),
@@ -637,25 +641,25 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/daily-brief/latest',
-    controller: dailyBriefController.getLatest,
+    typed: { contract: api.dailyBrief.latest },
   },
   {
     method: 'get',
     path: '/daily-brief/history',
-    controller: dailyBriefController.getHistory,
     query: dailyBriefLimitQuery,
+    typed: { contract: api.dailyBrief.history },
   },
   {
     method: 'get',
     path: '/daily-brief/dates',
-    controller: dailyBriefController.getDates,
     query: dailyBriefLimitQuery,
+    typed: { contract: api.dailyBrief.dates },
   },
   {
     method: 'get',
     path: '/daily-brief/by-date/:date',
-    controller: dailyBriefController.getByDate,
     guards: [briefDateGuard],
+    typed: { contract: api.dailyBrief.byDate },
   },
   {
     method: 'get',
@@ -795,18 +799,18 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/conversations/threads',
-    // Pagination is validated by the controller, which also decodes the cursor.
-    controller: conversationController.getUserThreads,
+    // Pagination is validated by the typed route, whose controller also decodes the cursor.
+    typed: { contract: api.conversations.threads },
   },
   {
     method: 'get',
     path: '/conversations/recent-visited',
-    controller: conversationController.getRecentVisitedConversations,
+    typed: { contract: api.conversations.recentVisited },
   },
   {
     method: 'get',
     path: '/conversations/by-message/:messageId',
-    controller: conversationController.getConversationByMessageId,
+    typed: { contract: api.conversations.byMessage },
     guards: [messageAccessGuard],
   },
 
@@ -886,13 +890,13 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/canvases/labels',
-    controller: canvasController.getCanvasLabels,
+    typed: { contract: api.canvas.labels },
     query: z.object({ canvasIds: z.string().min(1) }),
   },
   {
     method: 'get',
     path: '/canvases/labels/suggestions',
-    controller: canvasController.getCanvasLabelSuggestions,
+    typed: { contract: api.canvas.labelSuggestions },
     query: z.object({
       query: z.string().optional(),
       offset: z.string().regex(/^\d+$/).optional(),
@@ -902,7 +906,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/canvases/:canvasId/labels',
-    controller: canvasController.addCanvasLabel,
+    typed: { contract: api.canvas.addLabels },
     body: z.object({ names: z.array(z.string()).min(1) }),
   },
   {
@@ -910,7 +914,7 @@ const ROUTES: readonly DirectRoute[] = [
     // not every HTTP client will send on a DELETE.
     method: 'post',
     path: '/canvases/:canvasId/labels/remove',
-    controller: canvasController.removeCanvasLabel,
+    typed: { contract: api.canvas.removeLabels },
     body: z.object({ labelIds: z.array(z.string()).min(1) }),
     unwrap: unwrapEnvelope,
   },
@@ -965,19 +969,19 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'get',
     path: '/channels/:channelId/metrics',
-    controller: deskMetricsController.getMetrics,
     query: deskMetricsQuery,
+    typed: { contract: api.channels.metrics.get },
   },
   {
     method: 'get',
     path: '/desk-metrics/aggregate',
-    controller: deskMetricsController.getAggregateMetrics,
     query: deskMetricsQuery.extend({ channelIds: z.string().min(1) }),
+    typed: { contract: api.deskMetrics.aggregate },
   },
   {
     method: 'get',
     path: '/desk-metrics/desks',
-    controller: deskMetricsController.listDesks,
+    typed: { contract: api.deskMetrics.desks },
   },
   // Disabled (LLM)
   // {
@@ -1004,19 +1008,19 @@ const ROUTES: readonly DirectRoute[] = [
   // },
 
   /*
-   * The agent-facing desk metrics surface (the product's
-   * /api/desk-metrics/claw mount). The query body is validated by the
-   * controller's own strict schema, whose 400s name the offending field.
+   * The agent-facing desk metrics surface: the product's typed
+   * /api/desk-metrics/claw routes. The query body is checked by the
+   * contract's strict schema, whose 400s name the offending field.
    */
   {
     method: 'get',
     path: '/claw/desk-metrics/desks',
-    controller: deskMetricsController.listDesks,
+    typed: { contract: api.deskMetrics.claw.desks },
   },
   {
     method: 'post',
     path: '/claw/desk-metrics/query',
-    controller: deskMetricsController.queryMetrics,
+    typed: { contract: api.deskMetrics.claw.query },
   },
 ];
 
@@ -1094,7 +1098,11 @@ export function createDirectRouter(): Router {
  * Run a route backed by a typed handler: validate with the route's own schemas first (then the
  * contract's), call the handler with the checked request, and answer in the SDK shape.
  */
-async function runTyped(route: DirectRoute & { typed: TypedHandler }, req: Request): Promise<TypedAnswer> {
+/** The typed handler's answer: its `withStatus` status and headers when it gave them, else the route's success status. */
+async function runTyped(
+  route: DirectRoute & { typed: TypedHandler },
+  req: Request,
+): Promise<{ status: number; body: unknown; headers?: Record<string, string> }> {
   if (!req.user) throw new SdkApiError('unauthenticated', 'Missing authenticated principal.');
   // The SDK's own checks first (its query coercions, its body shape), then the typed route's.
   const query = route.query ? (route.query.parse(req.query) as Record<string, unknown>) : req.query;
@@ -1107,7 +1115,7 @@ async function runTyped(route: DirectRoute & { typed: TypedHandler }, req: Reque
     if (error instanceof ContractError) throw controllerError(error.status, error.body);
     throw error;
   }
-  return { ...answer, body: route.unwrap ? route.unwrap(answer.body) : answer.body };
+  return { status: answer.status, body: route.unwrap ? route.unwrap(answer.body) : answer.body, headers: answer.headers };
 }
 
 interface ControllerResult {

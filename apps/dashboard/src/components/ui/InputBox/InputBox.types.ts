@@ -69,6 +69,7 @@ export interface InputBoxProps {
   showSchedulePresets?: boolean;
   hasTicket?: boolean;
   disableEnterToSend?: boolean;
+  enterHintInFlow?: boolean;
   hideSendButton?: boolean;
   hideComposerTools?: boolean;
   hideVoiceInput?: boolean;

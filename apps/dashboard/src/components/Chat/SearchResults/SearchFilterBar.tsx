@@ -126,12 +126,14 @@ const RANK_PROFILE_OPTIONS_BY_TYPE: Partial<
     { value: 'personalized', label: 'personalized' },
     { value: 'default_fuzzy', label: 'default_fuzzy' },
     { value: 'unified', label: 'unified' },
+    { value: 'tunable', label: 'tunable' },
   ],
   messages: [
     { value: 'default_native', label: 'default_native' },
     { value: 'personalized', label: 'personalized' },
     { value: 'default_random', label: 'default_random' },
     { value: 'default_fuzzy', label: 'default_fuzzy' },
+    { value: 'tunable', label: 'tunable' },
     ...Array.from({ length: 23 }, (_, i) => ({
       value: `default_native_${i}`,
       label: `default_native_${i}`,
@@ -141,12 +143,14 @@ const RANK_PROFILE_OPTIONS_BY_TYPE: Partial<
     { value: 'default_native', label: 'default_native' },
     { value: 'personalized', label: 'personalized' },
     { value: 'default_fuzzy', label: 'default_fuzzy' },
+    { value: 'tunable', label: 'tunable' },
   ],
   tickets: [
     { value: 'default_native', label: 'default_native' },
     { value: 'personalized', label: 'personalized' },
     { value: 'default_fuzzy', label: 'default_fuzzy' },
     { value: 'semantic_ranking', label: 'semantic_ranking' },
+    { value: 'tunable', label: 'tunable' },
   ],
   desk: [
     { value: 'default_native', label: 'default_native' },
@@ -155,6 +159,7 @@ const RANK_PROFILE_OPTIONS_BY_TYPE: Partial<
     { value: 'global_sorted', label: 'global_sorted' },
     { value: 'default_bm25', label: 'default_bm25' },
     { value: 'default_ai', label: 'default_ai' },
+    { value: 'tunable', label: 'tunable' },
   ],
 };
 
@@ -166,11 +171,22 @@ function applyDocTypeChange(
   filters: SearchResultsFilters,
   docType: SearchResultsFilters['docType'],
 ): SearchResultsFilters {
-  const next = { ...filters, docType, rankProfile: '' };
+  const next = { ...filters, docType, rankProfile: '', alpha: '' };
   // Each registry entry declares which types can express it; the ones this type can't are
   // cleared, so the bar never shows an active filter the query won't apply.
   return { ...next, ...clearInapplicable(next) };
 }
+
+// Vector share of the hybrid score (query(alpha)). '' => backend default. 1 also drops the
+// lexical clause server-side, so only vector neighbours match.
+const ALPHA_OPTIONS: RankProfileOption[] = [
+  { value: '', label: 'Default' },
+  { value: '0', label: '0 (lexical only)' },
+  { value: '0.25', label: '0.25' },
+  { value: '0.5', label: '0.5' },
+  { value: '0.75', label: '0.75' },
+  { value: '1', label: '1 (vector only)' },
+];
 
 function getRankProfileOptions(
   docType: SearchResultsFilters['docType'],
@@ -271,6 +287,7 @@ export function SearchFilterBar({
   const [inOpen, setInOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const [rankOpen, setRankOpen] = useState(false);
+  const [alphaOpen, setAlphaOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [fromQuery, setFromQuery] = useState('');
@@ -424,10 +441,25 @@ export function SearchFilterBar({
     i => {
       const opt = rankProfileOptions[i];
       if (!opt) return;
-      onFiltersChange({ ...filters, rankProfile: opt.value });
+      onFiltersChange({
+        ...filters,
+        rankProfile: opt.value,
+        alpha: opt.value === 'tunable' ? filters.alpha : '',
+      });
       setRankOpen(false);
     },
     () => setRankOpen(false),
+  );
+
+  const alphaNav = useListKeyNav(
+    ALPHA_OPTIONS.length,
+    i => {
+      const opt = ALPHA_OPTIONS[i];
+      if (!opt) return;
+      onFiltersChange({ ...filters, alpha: opt.value });
+      setAlphaOpen(false);
+    },
+    () => setAlphaOpen(false),
   );
 
   return (
@@ -754,7 +786,11 @@ export function SearchFilterBar({
                   key={opt.value || 'default'}
                   data-list-item
                   onClick={() => {
-                    onFiltersChange({ ...filters, rankProfile: opt.value });
+                    onFiltersChange({
+                      ...filters,
+                      rankProfile: opt.value,
+                      alpha: opt.value === 'tunable' ? filters.alpha : '',
+                    });
                     setRankOpen(false);
                   }}
                   onMouseEnter={() => rankNav.setActiveIndex(i)}
@@ -771,6 +807,64 @@ export function SearchFilterBar({
                         (opt.value === '' && filters.rankProfile === resolvedDefaultRankProfile)
                         ? 'opacity-100'
                         : 'opacity-0',
+                    )}
+                  />
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </Popover.Content>
+        </Popover.Root>
+      )}
+
+      {/* Vector weight (alpha) chip — only the tunable profile reads it */}
+      {showRankProfile && filters.rankProfile === 'tunable' && (
+        <Popover.Root
+          open={alphaOpen}
+          onOpenChange={open => {
+            setAlphaOpen(open);
+            if (open) alphaNav.setActiveIndex(-1);
+          }}
+        >
+          <Popover.Trigger asChild>
+            <Button
+              variant='outline'
+              size='sm'
+              className={cn(CHIP_BASE, filters.alpha !== '' && CHIP_ACTIVE)}
+              onKeyDown={openOnArrowDown(alphaOpen, setAlphaOpen)}
+            >
+              <SlidersHorizontal className='size-3' />
+              {`Vector: ${filters.alpha || 'default'}`}
+              <ChevronDown
+                className={cn('size-3 transition-transform', alphaOpen && 'rotate-180')}
+              />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Content
+            side='bottom'
+            align='end'
+            sideOffset={6}
+            className={cn(POPOVER_CONTENT, 'min-w-[160px] p-1')}
+            onKeyDown={alphaNav.handleKeyDown}
+          >
+            <div ref={alphaNav.listRef}>
+              {ALPHA_OPTIONS.map((opt, i) => (
+                <button
+                  key={opt.value || 'default'}
+                  data-list-item
+                  onClick={() => {
+                    onFiltersChange({ ...filters, alpha: opt.value });
+                    setAlphaOpen(false);
+                  }}
+                  onMouseEnter={() => alphaNav.setActiveIndex(i)}
+                  className={cn(MENU_ITEM, alphaNav.activeIndex === i && 'bg-muted')}
+                  data-track-category='SEARCH_FILTERS'
+                  data-track-name={`SET_ALPHA_${opt.value || 'DEFAULT'}`}
+                >
+                  <Check
+                    className={cn(
+                      'size-3.5 shrink-0',
+                      filters.alpha === opt.value ? 'opacity-100' : 'opacity-0',
                     )}
                   />
                   {opt.label}

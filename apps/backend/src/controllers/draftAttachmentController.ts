@@ -5,8 +5,29 @@ import { ChannelRepository } from '../database/repositories/channelRepository';
 import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { logger } from '../utils/logger';
 import { Prisma } from '@prisma/client';
-import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { api, AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { config } from '@/config/env';
+import { ContractError, controller } from '@/framework/api';
+import { uploadMultiple } from '@/middleware/upload';
+import type { AuthenticatedUser } from '@/types/express';
+
+/** One file's outcome in a draft upload. */
+type DraftUploadResult = { attachmentId: string; fileUrl?: string; success: boolean; error?: string };
+
+/** What a draft attachment upload answers (with a 500 when any file failed). */
+type DraftUploadAnswer = {
+  success: boolean;
+  uploadedAttachments: DraftUploadResult[];
+  totalCount: number;
+  successCount: number;
+  failureCount: number;
+};
+
+/** The uploaded files of one multipart field, as multer's `.fields()` gives them (absent when none). */
+function filesOf(files: Express.Multer.File[] | undefined, field: string): Express.Multer.File[] | undefined {
+  const ofField = files?.filter(f => f.fieldname === field);
+  return ofField && ofField.length > 0 ? ofField : undefined;
+}
 
 export class DraftAttachmentController {
   private db = DatabaseClient.getInstance();
@@ -19,31 +40,57 @@ export class DraftAttachmentController {
   }
 
   /**
-   * POST /api/drafts/attachments/upload
-   * Upload multiple file attachments for a draft message
+   * POST /drafts/attachments/upload (typed): files (multipart `files`, optional `thumbnails`)
+   * for a draft message.
    */
+  upload = controller(api.drafts.attachmentsUpload, { upload: uploadMultiple }, async ({ user, body, files }) =>
+    this.uploadForDraft(user, body, filesOf(files, 'files'), filesOf(files, 'thumbnails')),
+  );
+
+  /** The SDK's draft attachment upload (Express): the typed route's step, answered on Express. */
   uploadDraftAttachment = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+      res.status(200).json(await this.uploadForDraft(req.user, req.body ?? {}, reqFiles?.['files'], reqFiles?.['thumbnails']));
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      res.status(error.status).json(error.body);
+    }
+  };
+
+  /**
+   * The draft attachment upload: the stored files written to the draft's attachment rows. Each
+   * refusal is a ContractError; when any file failed, the answer's body goes with a 500.
+   */
+  private uploadForDraft = async (
+    user: AuthenticatedUser | undefined,
+    body: Record<string, unknown>,
+    files: Express.Multer.File[] | undefined,
+    thumbnails: Express.Multer.File[] | undefined,
+  ): Promise<DraftUploadAnswer> => {
     let attachmentIdsArray: string[] = [];
     try {
-      const { attachmentIds, channelId, conversationId, draftMessageId, width, height, fileMetadata: fileMetadataJson } = req.body;
-      const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] };
-      const files = reqFiles?.['files'];
-      const thumbnails = reqFiles?.['thumbnails'];
+      const { attachmentIds, channelId, conversationId, draftMessageId, width, height, fileMetadata: fileMetadataJson } = body as {
+        attachmentIds?: unknown;
+        channelId?: string;
+        conversationId?: string;
+        draftMessageId?: string;
+        width?: string;
+        height?: string;
+        fileMetadata?: string;
+      };
 
       // Validate required parameters
       if (!channelId) {
-        res.status(400).json({ error: 'channelId is required' });
-        return;
+        throw new ContractError(400, { error: 'channelId is required' });
       }
 
       if (!draftMessageId) {
-        res.status(400).json({ error: 'draftMessageId is required' });
-        return;
+        throw new ContractError(400, { error: 'draftMessageId is required' });
       }
 
       if (!files || files.length === 0) {
-        res.status(400).json({ error: 'Files are required' });
-        return;
+        throw new ContractError(400, { error: 'Files are required' });
       }
 
       // Parse attachmentIds - support both string and array formats
@@ -62,12 +109,11 @@ export class DraftAttachmentController {
 
       // Ensure we have matching number of attachment IDs
       if (attachmentIdsArray.length !== files.length) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'attachmentIds length must match files length',
           expected: files.length,
           received: attachmentIdsArray.length
         });
-        return;
       }
 
       // Parse width and height if provided (for backward compatibility with single file)
@@ -85,11 +131,10 @@ export class DraftAttachmentController {
         }
       }
 
-      const userId = req.user?.id;
+      const userId = user?.id;
 
       if (!userId) {
-        res.status(401).json({ error: 'Unauthorized - user not authenticated' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized - user not authenticated' });
       }
 
       // Verify user has access to this channel
@@ -100,11 +145,10 @@ export class DraftAttachmentController {
 
       if (!isParticipant) {
         logger.warn(`Unauthorized upload attempt: User ${userId} tried to upload to draft in channel ${channelId}`);
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'Forbidden',
           message: 'You do not have permission to upload to this draft'
         });
-        return;
       }
 
       // The attachmentIds are client-supplied and the upsert below keys on them
@@ -123,11 +167,10 @@ export class DraftAttachmentController {
           logger.warn(
             `Unauthorized draft attachment reuse: user ${userId} referenced attachment ${foreign.id} they do not own`,
           );
-          res.status(403).json({
+          throw new ContractError(403, {
             error: 'Forbidden',
             message: 'One or more attachment ids reference a resource you do not own',
           });
-          return;
         }
       }
 
@@ -152,7 +195,7 @@ export class DraftAttachmentController {
               channelId,
               conversationId: conversationId || null,
               userId,
-              workspaceId: req.user!.workspaceId!,
+              workspaceId: user!.workspaceId!,
               content: '',
               hasAttachment: true,
               createdAt: now,
@@ -191,7 +234,7 @@ export class DraftAttachmentController {
       );
 
       // Process each file individually and create/update MessageAttachment records
-      const results = [];
+      const results: DraftUploadResult[] = [];
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -292,18 +335,22 @@ export class DraftAttachmentController {
 
       const failureCount = results.filter(r => !r.success).length;
 
-      res.status(failureCount > 0 ? 500 : 200).json({
+      const answer: DraftUploadAnswer = {
         success: failureCount === 0,
         uploadedAttachments: results,
         totalCount: results.length,
         successCount: results.filter(r => r.success).length,
         failureCount,
-      });
+      };
+      // Some files failed: the same body, with a 500.
+      if (failureCount > 0) throw new ContractError(500, answer as unknown as ContractError['body']);
+      return answer;
 
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error uploading draft attachments:', error);
       await this.markAttachmentsFailed(attachmentIdsArray);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to upload attachments',
         message: error instanceof Error ? error.message : 'Unknown error'
       });
@@ -327,3 +374,6 @@ export class DraftAttachmentController {
     }
   };
 }
+
+/** The instance whose typed upload the API routes file places. */
+export const draftAttachmentController = new DraftAttachmentController();

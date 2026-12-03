@@ -3,6 +3,7 @@ import GridLayout, { getCompactor, type Layout, type ResizeHandleAxis } from 're
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import { apiInstance } from '../../services/clients/apiClient';
+import { getApiErrorMessage } from '../../utils/apiError';
 import { Trash2, RefreshCw, Edit, GripVertical, Maximize2, X } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import type { Query as QueryType, Dashboard } from '@xyne/shared';
@@ -198,13 +199,10 @@ const QueryResults: React.FC<QueryResultsProps> = ({
               : r,
           ),
         );
-      } catch {
+      } catch (error: unknown) {
+        const message = getApiErrorMessage(error, 'Failed to execute query');
         setResults(prev =>
-          prev.map(r =>
-            r.queryId === queryId
-              ? { ...r, isLoading: false, error: 'Failed to execute query' }
-              : r,
-          ),
+          prev.map(r => (r.queryId === queryId ? { ...r, isLoading: false, error: message } : r)),
         );
       }
     },

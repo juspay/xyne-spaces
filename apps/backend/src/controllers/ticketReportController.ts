@@ -1,5 +1,4 @@
-import { Request, Response } from 'express';
-import { WorkspaceRole } from '@xyne/shared';
+import { api, WorkspaceRole } from '@xyne/shared';
 import { z } from 'zod';
 import {
   downloadTicketExportRequestSchema,
@@ -7,47 +6,54 @@ import {
 } from '@/services/ticketReportService';
 import { AppError } from '@/middleware/errorHandler';
 import { logger } from '@/utils/logger';
+import { routeAcl } from '@/framework/dashboardAccess';
+import { ContractError, controller, file } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 
-function toExportUser(req: Request) {
-  const user = req.user!;
+function toExportUser(user: AuthenticatedUser | undefined) {
+  const u = user!;
   return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    workspaceId: user.workspaceId,
-    role: user.role as WorkspaceRole,
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    workspaceId: u.workspaceId,
+    role: u.role as WorkspaceRole,
   };
 }
 
 export class TicketReportController {
-  async downloadExport(req: Request, res: Response): Promise<void> {
+  /** POST /api/ticket-reports/exports/download: the export as an .xlsx file. */
+  downloadExport = controller(api.ticketReports.downloadExport, { checks: { acl: routeAcl() } }, async (input, reply) => {
     try {
-      const body = downloadTicketExportRequestSchema.parse(req.body);
+      const body = downloadTicketExportRequestSchema.parse(input.body);
       const { buffer, fileName } = await ticketReportService.downloadExport(
         body,
-        toExportUser(req),
+        toExportUser(input.user),
       );
 
-      res.setHeader(
+      reply.header(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.setHeader('Content-Length', buffer.length.toString());
-      res.send(buffer);
+      reply.header('Content-Disposition', `attachment; filename="${fileName}"`);
+      reply.header('Content-Length', buffer.length.toString());
+      return file(buffer);
     } catch (error) {
       logger.error('[TicketReportController] downloadExport failed', error);
       const statusCode =
         error instanceof z.ZodError ? 400 : error instanceof AppError ? error.statusCode : 500;
-      res.status(statusCode).json({
+      throw new ContractError(statusCode, {
         success: false,
         error:
           error instanceof z.ZodError
-            ? error.issues
+            ? (error.issues as unknown as Record<string, unknown>)
             : error instanceof AppError
               ? error.message
               : 'Failed to download export',
       });
     }
-  }
+  });
 }
+
+/** The instance whose typed controller the API routes file places. */
+export const ticketReportController = new TicketReportController();

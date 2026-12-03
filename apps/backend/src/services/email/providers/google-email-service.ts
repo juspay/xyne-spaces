@@ -1,19 +1,27 @@
-import nodemailer from 'nodemailer';
-import { Transporter } from 'nodemailer';
+import { google, gmail_v1 } from 'googleapis';
+import MailComposer from 'nodemailer/lib/mail-composer';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { BaseEmailService, EmailResult, SendEmailParams } from '../base-email-service';
 
+// Timeout for token refresh and send, so failures don't hang the request.
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Sends mail via the Gmail API instead of SMTP. SMTP requires the full-mailbox
+ * scope (mail.google.com); the API works with the send-only gmail.send scope.
+ */
 export class GoogleEmailService extends BaseEmailService {
-  private transporter: Transporter | null = null;
+  private oauth2Client: InstanceType<typeof google.auth.OAuth2> | null = null;
+  private gmail: gmail_v1.Gmail | null = null;
   private isConfigured: boolean = false;
 
   constructor() {
     super();
-    this.initializeTransporter();
+    this.initializeClient();
   }
 
-  private initializeTransporter(): void {
+  private initializeClient(): void {
     const { clientId, clientSecret, refreshToken, fromEmail, proxyUrl } = config.email;
 
     if (!clientId || !clientSecret || !refreshToken || !fromEmail) {
@@ -27,36 +35,39 @@ export class GoogleEmailService extends BaseEmailService {
     }
 
     try {
-      this.transporter = nodemailer.createTransport({
-        service: 'gmail',
-        auth: {
-          type: 'OAuth2',
-          user: fromEmail,
-          clientId,
-          clientSecret,
-          refreshToken,
-        },
-        // SMTP over an HTTP CONNECT tunnel when EMAIL_PROXY_URL is set; TLS is
-        // still end-to-end with smtp.gmail.com, the proxy only sees host:port.
+      // Applied to both token refresh and send.
+      const httpOptions = {
+        timeout: REQUEST_TIMEOUT_MS,
         ...(proxyUrl ? { proxy: proxyUrl } : {}),
+      };
+
+      this.oauth2Client = new google.auth.OAuth2({
+        clientId,
+        clientSecret,
+        transporterOptions: httpOptions,
       });
+      this.oauth2Client.setCredentials({ refresh_token: refreshToken });
+
+      this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client, ...httpOptions });
 
       this.isConfigured = true;
       logger.info(
-        `[GoogleEmailService] Configured to send from: ${fromEmail}${proxyUrl ? ' (via SMTP proxy)' : ''}`,
+        `[GoogleEmailService] Configured to send via Gmail API from: ${fromEmail}${proxyUrl ? ' (via proxy)' : ''}`,
       );
     } catch (error) {
-      logger.error('[GoogleEmailService] Failed to initialize transporter:', error);
+      logger.error('[GoogleEmailService] Failed to initialize Gmail client:', error);
       this.isConfigured = false;
     }
   }
 
+  /** Checks the refresh token still works (gmail.send can't call read endpoints like getProfile). */
   async verifyConnection(): Promise<boolean> {
-    if (!this.transporter || !this.isConfigured) {
+    if (!this.oauth2Client || !this.isConfigured) {
       return false;
     }
     try {
-      await this.transporter.verify();
+      const { token } = await this.oauth2Client.getAccessToken();
+      if (!token) throw new Error('No access token returned');
       logger.info('[GoogleEmailService] Connection verified');
       return true;
     } catch (error) {
@@ -70,33 +81,80 @@ export class GoogleEmailService extends BaseEmailService {
     const fromEmail = config.email.fromEmail;
     const fromName = config.email.fromName || 'Xyne Spaces';
     const from = `"${fromName}" <${fromEmail}>`;
+    const toHeader = Array.isArray(to) ? to.join(', ') : to;
 
-    if (!this.isConfigured || !this.transporter) {
+    if (!this.isConfigured || !this.gmail) {
       logger.info('[GoogleEmailService] ==================== EMAIL (NOT SENT - NOT CONFIGURED) ====================');
-      logger.info(`[GoogleEmailService] To: ${Array.isArray(to) ? to.join(', ') : to}`);
+      logger.info(`[GoogleEmailService] To: ${toHeader}`);
       logger.info('[GoogleEmailService] =====================================================================================');
       return { success: false, error: 'Email service not configured' };
     }
 
     try {
-      const result = await this.transporter.sendMail({
-        from,
-        to: Array.isArray(to) ? to.join(', ') : to,
-        subject,
-        html,
-        text,
-        replyTo,
-        attachments,
+      const mime = await buildMimeMessage({ from, to: toHeader, subject, html, text, replyTo, attachments });
+
+      const response = await this.gmail.users.messages.send({
+        userId: 'me',
+        requestBody: { raw: base64UrlEncode(mime) },
       });
 
-      logger.info(`[GoogleEmailService] Email sent: ${result.messageId}`);
-      return { success: true, messageId: result.messageId };
+      const messageId = response.data.id || '';
+      logger.info(`[GoogleEmailService] Email sent: ${messageId}`);
+      return { success: true, messageId };
     } catch (error) {
-      logger.error('[GoogleEmailService] Failed to send email:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      };
+      const message = describeGoogleError(error);
+      logger.error(`[GoogleEmailService] Failed to send email: ${message}`, error);
+      return { success: false, error: message };
     }
   }
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+interface MimeParams {
+  from: string;
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  replyTo?: string;
+  attachments?: SendEmailParams['attachments'];
+}
+
+/** Builds the raw RFC 822 message the Gmail API expects. */
+function buildMimeMessage(params: MimeParams): Promise<Buffer> {
+  return new MailComposer({
+    from: params.from,
+    to: params.to,
+    subject: params.subject,
+    html: params.html,
+    ...(params.text && { text: params.text }),
+    ...(params.replyTo && { replyTo: params.replyTo }),
+    ...(params.attachments?.length && { attachments: params.attachments }),
+  })
+    .compile()
+    .build();
+}
+
+function base64UrlEncode(value: Buffer): string {
+  return value.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Extracts Google's error detail, e.g. "403 Request had insufficient authentication scopes." */
+function describeGoogleError(error: unknown): string {
+  const err = error as {
+    message?: string;
+    response?: { status?: number; data?: { error?: string | { message?: string }; error_description?: string } };
+  };
+  const data = err?.response?.data;
+  const status = err?.response?.status;
+  if (data) {
+    if (typeof data.error === 'string') {
+      return `${data.error}${data.error_description ? `: ${data.error_description}` : ''}`;
+    }
+    if (data.error?.message) {
+      return `${status ?? ''} ${data.error.message}`.trim();
+    }
+  }
+  return err?.message || 'Unknown error';
 }

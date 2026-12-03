@@ -12,11 +12,13 @@
  * (Filename kept as `zohoUploadController` for route-import stability.)
  */
 
-import { Request, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import axios from 'axios';
 import FormData from 'form-data';
+import multer from 'multer';
 import { ExternalSource } from '@prisma/client';
-import { AttachmentEntityType } from '@xyne/shared';
+import { api, AttachmentEntityType } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
@@ -30,6 +32,48 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 
 const PENDING_ENTITY_PREFIX = 'pending-email:';
 const PENDING_COMPOSE_ENTITY_PREFIX = 'pending-compose:';
+
+// Email attachment limits — match Gmail's 25MB per-message ceiling.
+// (Moved from routes/email.ts with the upload routes.)
+const MAX_ATTACHMENT_FILES = 10;
+const MAX_ATTACHMENT_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25MB per file
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_ATTACHMENT_FILE_SIZE_BYTES,
+    files: MAX_ATTACHMENT_FILES,
+  },
+});
+
+// Translate Multer's limit errors into actionable 400s the frontend can toast.
+const handleAttachmentUploadErrors = (
+  err: unknown,
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({
+        error: `Attachment exceeds the ${MAX_ATTACHMENT_FILE_SIZE_BYTES / (1024 * 1024)}MB per-file limit.`,
+      });
+    }
+    if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') {
+      return res.status(400).json({
+        error: `You can attach at most ${MAX_ATTACHMENT_FILES} files per email.`,
+      });
+    }
+    return res.status(400).json({ error: err.message });
+  }
+  return next(err);
+};
+
+/** The email upload routes' upload step: up to 10 `files`, 25MB each, limit errors as 400s. */
+const emailAttachmentUpload: RequestHandler = (req, res, next) =>
+  upload.array('files', MAX_ATTACHMENT_FILES)(req, res, err =>
+    handleAttachmentUploadErrors(err, req, res, next),
+  );
 
 interface UploadContext {
   files: Express.Multer.File[];
@@ -63,23 +107,23 @@ export class ZohoUploadController {
     [ExternalSourcePlatform.APP_DESK]: this.uploadToGcsAndStage.bind(this),
   };
 
-  uploadAttachments = async (req: Request, res: Response) => {
+  uploadAttachments = controller(api.email.uploadAttachments, { upload: emailAttachmentUpload }, async (input) => {
     try {
-      const { conversationId } = req.params;
-      const files = req.files as Express.Multer.File[] | undefined;
+      const { conversationId } = input.params;
+      const files = input.files;
 
       if (!files || files.length === 0) {
-        return res.status(400).json({ error: 'No files uploaded' });
+        throw new ContractError(400, { error: 'No files uploaded' });
       }
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
 
       const conversation = await this.conversationRepo.findById(conversationId);
-      if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+      if (!conversation) throw new ContractError(404, { error: 'Conversation not found' });
 
       const channel = await this.channelRepo.findById(conversation.channelId);
-      if (!channel) return res.status(404).json({ error: 'Channel not found' });
+      if (!channel) throw new ContractError(404, { error: 'Channel not found' });
 
       // Membership gate: only participants of the conversation's channel may
       // stage attachments into it. Mirrors the reply/compose ACL in
@@ -92,17 +136,15 @@ export class ZohoUploadController {
           channelId: channel.id,
           conversationId,
         });
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
-      if (!externalSource) return res.status(404).json({ error: 'External source not found' });
+      if (!externalSource) throw new ContractError(404, { error: 'External source not found' });
 
       const uploader = this.uploaders[externalSource.sourceType];
       if (!uploader) {
-        return res
-          .status(400)
-          .json({ error: `Unsupported source type: ${externalSource.sourceType}` });
+        throw new ContractError(400, { error: `Unsupported source type: ${externalSource.sourceType}` });
       }
 
       const { ids: attachmentIds, failures } = await uploader({
@@ -114,34 +156,35 @@ export class ZohoUploadController {
         workspaceId: channel.workspaceId,
       });
 
-      return res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         attachmentIds,
         ...(failures.length > 0 && { failures }),
-      });
+      };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[emailUpload] Failed to upload attachments:', error);
-      return res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to upload attachments',
         message: error?.message ?? 'unknown',
       });
     }
-  };
+  });
 
-  uploadComposeAttachments = async (req: Request, res: Response) => {
+  uploadComposeAttachments = controller(api.email.uploadComposeAttachments, { upload: emailAttachmentUpload }, async (input) => {
     try {
-      const { channelId } = req.params;
-      const files = req.files as Express.Multer.File[] | undefined;
+      const { channelId } = input.params;
+      const files = input.files;
 
       if (!files || files.length === 0) {
-        return res.status(400).json({ error: 'No files uploaded' });
+        throw new ContractError(400, { error: 'No files uploaded' });
       }
 
-      const userId = req.user?.id;
-      if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
+      const userId = input.user?.id;
+      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
 
       const channel = await this.channelRepo.findById(channelId);
-      if (!channel) return res.status(404).json({ error: 'Channel not found' });
+      if (!channel) throw new ContractError(404, { error: 'Channel not found' });
 
       // Membership gate: only participants of the channel may stage compose
       // attachments into it (prevents cross-channel / cross-tenant planting).
@@ -151,17 +194,15 @@ export class ZohoUploadController {
           userId,
           channelId: channel.id,
         });
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
-      if (!externalSource) return res.status(404).json({ error: 'External source not found' });
+      if (!externalSource) throw new ContractError(404, { error: 'External source not found' });
 
       const uploader = this.uploaders[externalSource.sourceType];
       if (!uploader) {
-        return res
-          .status(400)
-          .json({ error: `Unsupported source type: ${externalSource.sourceType}` });
+        throw new ContractError(400, { error: `Unsupported source type: ${externalSource.sourceType}` });
       }
 
       const { ids: attachmentIds, failures } = await uploader({
@@ -172,19 +213,20 @@ export class ZohoUploadController {
         workspaceId: channel.workspaceId,
       });
 
-      return res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         attachmentIds,
         ...(failures.length > 0 && { failures }),
-      });
+      };
     } catch (error: any) {
+      if (error instanceof ContractError) throw error;
       logger.error('[emailUpload] Failed to upload compose attachments:', error);
-      return res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to upload attachments',
         message: error?.message ?? 'unknown',
       });
     }
-  };
+  });
 
   // ─── Zoho strategy (unchanged behavior) ────────────────────────────────────
 
@@ -317,3 +359,7 @@ export class ZohoUploadController {
     return { ids, failures };
   }
 }
+
+
+/** The instance whose typed controllers (the two email upload routes) the API routes file places. */
+export const zohoUploadController = new ZohoUploadController();

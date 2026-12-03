@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { WebhookReceiver, WebhookEvent } from 'livekit-server-sdk';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
@@ -74,41 +73,47 @@ export class LiveKitWebhookController {
    * 
    * LiveKit sends cryptographically signed webhooks for room events.
    * This is the authoritative source for room lifecycle events.
+   *
+   * `body` is the request body as `express.raw({ type: 'application/webhook+json' })` leaves it
+   * (the exact bytes, else undefined); `contentType` and `authorization` are the request's
+   * headers. The answer's status and JSON body.
    */
-  handleWebhook = async (req: Request, res: Response): Promise<void> => {
+  processWebhook = async (
+    body: unknown,
+    contentType: string | undefined,
+    authorization: string | undefined,
+  ): Promise<{ status: number; body: { success: true } | { error: string } }> => {
     // Verify the body was parsed as a raw Buffer by express.raw().
     // If the content-type didn't match 'application/webhook+json', express skips the
     // raw parser and req.body may be an empty object — signature verification would
     // then silently fail on garbage input rather than giving a useful error.
-    if (!Buffer.isBuffer(req.body)) {
+    if (!Buffer.isBuffer(body)) {
       logger.error('[LiveKit Webhook] webhook_body_not_buffer', {
-        content_type: req.get('content-type'),
-        body_type: typeof req.body,
+        content_type: contentType,
+        body_type: typeof body,
         action: 'returning_400',
         likely_cause: 'content_type_mismatch_or_missing_raw_middleware',
       });
-      res.status(400).json({ error: 'Invalid webhook body — expected raw buffer' });
-      return;
+      return { status: 400, body: { error: 'Invalid webhook body — expected raw buffer' } };
     }
 
-    logger.info('[LiveKit Webhook] webhook_received', { body_bytes: req.body.length });
+    logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
     // Separate the signature verification from handler errors so auth failures
     // are distinguishable from processing errors in logs.
     let event: WebhookEvent;
     try {
       event = await this.receiver.receive(
-        req.body.toString('utf8'),
-        req.get('Authorization')
+        body.toString('utf8'),
+        authorization
       );
     } catch (authError) {
       logger.error('[LiveKit Webhook] webhook_auth_failed', {
-        content_type: req.get('content-type'),
+        content_type: contentType,
         error: authError,
         likely_cause: 'wrong_api_secret_or_tampered_body',
       });
-      res.status(400).json({ error: 'Webhook signature verification failed' });
-      return;
+      return { status: 400, body: { error: 'Webhook signature verification failed' } };
     }
 
     logger.info('[LiveKit Webhook] webhook_parsed', { event: event.event, room: event.room?.name ?? 'none' });
@@ -120,8 +125,7 @@ export class LiveKitWebhookController {
       const isEgressEvent = event.event === 'egress_started' || event.event === 'egress_ended';
       if (!isEgressEvent && (await this.isNoteTakerRoom(event))) {
         await noteTakerWebhookController.handleEvent(event);
-        res.status(200).json({ success: true });
-        return;
+        return { status: 200, body: { success: true } };
       }
 
       // Handle different event types
@@ -158,10 +162,10 @@ export class LiveKitWebhookController {
           logger.info(`[LiveKit Webhook] Unhandled event type: ${event.event}`);
       }
 
-      res.status(200).json({ success: true });
+      return { status: 200, body: { success: true } };
     } catch (error) {
       logger.error('[LiveKit Webhook] Error processing webhook:', error);
-      res.status(500).json({ error: 'Failed to process webhook' });
+      return { status: 500, body: { error: 'Failed to process webhook' } };
     }
   };
 

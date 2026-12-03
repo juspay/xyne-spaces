@@ -21,6 +21,11 @@ const externalMessageRepo = new ExternalMessageRepository();
 export class GoogleFlow extends BaseFlow {
   async preprocess(rawPayload: any, source?: ExternalSource): Promise<any> {
     try {
+      // A watch from before the switch to poll can publish for up to 7 days; the poller owns the cursor.
+      if (config.google.pubsubDeliveryMode === 'poll') {
+        return [{ __skipIngestion: true, __skipReason: 'gmail-poll-mode' }];
+      }
+
       const pubsubData = this.decodePubSub(rawPayload);
       if (!pubsubData) {
         logger.error(`${TAG} Undecodable Pub/Sub payload`);

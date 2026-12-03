@@ -5,7 +5,8 @@ import { logger } from '@/utils/logger';
 import { UserManagementService } from '@/services/userManagementService';
 
 const AppIdParamsSchema = z.object({
-  appId: z.string().min(1, 'App ID is required').trim() });
+  appId: z.string().min(1, 'App ID is required').trim(),
+});
 
 export class AppController {
 

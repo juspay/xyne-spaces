@@ -4,15 +4,19 @@ import { validate, validateQuery, validateSearchFilters } from '../middleware/va
 import { discussionTitleLimiter, relatedContextLimiter } from '../middleware/rateLimiters';
 import {
   vespaSearchQuerySchema,
-  vespaSchemaQuerySchema,
   queryIntentQuerySchema,
   relatedContextBodySchema,
 } from '../validators/vespaSearchValidator';
-import { schemaHandler } from '../services/vespaSearch/schemaHandler';
 import { queryIntentHandler } from '../services/queryIntent/handler';
 import { relatedContextHandler } from '../services/relatedContext/handler';
 import { discussionTitleHandler } from '../services/discussionTitle/handler';
 
+/**
+ * Mounted at /api/vespaSearch (user login) and /api/vespaSearch/claw (user or app). For the user
+ * mount, GET / and GET /intent are typed routes now (api.vespaSearch, mounted first), so these
+ * two serve only the /claw mount (and the trailing-slash address). GET /schema is a typed route
+ * (api.vespaSearch.schema), for the user mount only.
+ */
 const router = Router();
 /**
  * The composer's lookup, apart from `router`: that one is also mounted under
@@ -55,16 +59,6 @@ export const discussionTitleRouter = Router();
  * @param {string} presentationSummary - Vespa presentation.summary profile, e.g. "lean" (optional, defaults to "lean")
  */
 router.get('/', validateQuery(vespaSearchQuerySchema), validateSearchFilters(), searchHandler);
-
-/**
- * @route GET /api/vespaSearch/schema
- * @desc Returns the raw Vespa .sd schema definition for the requested schema.
- *       Used by the AI agent to discover available fields before building YQL queries.
- * @access Private
- * @param {string} schema - Required. One of: chat_message, chat_attachment, chat_container,
- *                          ticket, user, file, sam_transcript, mail, mail_attachment, project, memory
- */
-router.get('/schema', validateQuery(vespaSchemaQuerySchema), schemaHandler);
 
 /**
  * @route GET /api/vespaSearch/intent

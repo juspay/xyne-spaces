@@ -1506,10 +1506,39 @@ export const mutatorContracts = {
     }),
   }),
 
+  /** A STRING field's text (null clears it) is encrypted, so it is in textValue; every other type is in newValue. */
+  'formEntityValue.createV3': defineRequestContract({
+    sourceToDerived: { textValue: { textHash: derive.textHash } },
+    schema: z.object({
+      id: z.string(),
+      entityId: z.string(),
+      entityType: z.nativeEnum(FormEntityType),
+      fieldId: z.string(),
+      formId: z.string(),
+      newValue: z.array(z.string()),
+      textValue: unreadableString().nullable().optional(),
+      timestamp: z.number(),
+      contextId: z.string().optional(),
+      version: z.number().optional(),
+    }),
+  }),
+
   'formEntityValue.update': defineRequestContract({
     schema: z.object({
       formEntityValueId: z.string(),
       newValue: z.array(z.string()),
+      updatedAt: z.number(),
+      expectedValueUpdatedAt: z.number().nullable().optional(),
+    }),
+  }),
+
+  /** Values as in createV3. */
+  'formEntityValue.updateV2': defineRequestContract({
+    sourceToDerived: { textValue: { textHash: derive.textHash } },
+    schema: z.object({
+      formEntityValueId: z.string(),
+      newValue: z.array(z.string()),
+      textValue: unreadableString().nullable().optional(),
       updatedAt: z.number(),
       expectedValueUpdatedAt: z.number().nullable().optional(),
     }),

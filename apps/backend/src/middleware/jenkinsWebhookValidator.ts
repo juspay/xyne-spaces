@@ -1,7 +1,7 @@
-import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { logger } from '../utils/logger';
 import { config } from '@/config/env';
+import { refuseWebhook, type WebhookVerdict } from './webhookVerdict';
 
 class JenkinsWebhookMiddleware {
   private readonly webhookSecret: string;
@@ -16,47 +16,39 @@ class JenkinsWebhookMiddleware {
     }
   }
 
-  verify = (req: Request, res: Response, next: NextFunction): void => {
+  /**
+   * Checks a webhook: `signature` is the X-Jenkins-Signature header, `body` the request body as the raw
+   * parser left it (the exact bytes for a JSON request, else undefined). On success, the parsed
+   * JSON payload.
+   */
+  check = (signature: string | string[] | undefined, body: unknown): WebhookVerdict => {
     try {
       if (!this.webhookSecretConfigured) {
         logger.error('[Jenkins-Webhook-Validator] Rejecting webhook because JENKINS_WEBHOOK_SECRET is empty');
-        res.status(503).json({
-          error: 'Service Unavailable',
-          message: 'Webhook secret is not configured'
-        });
-        return;
+        return refuseWebhook(503, 'Service Unavailable', 'Webhook secret is not configured');
       }
 
-      const signature = req.headers['x-jenkins-signature'];
       // Never log the signature or body before verification: both are attacker-supplied, and a
       // logged signature over a known body prefix helps replay.
       logger.debug('[Webhook-Validator] Jenkins webhook received', {
-        bodyBytes: req.body instanceof Buffer ? req.body.length : undefined,
+        bodyBytes: body instanceof Buffer ? body.length : undefined,
       });
 
       if (!signature || typeof signature !== 'string') {
         logger.warn('Missing Jenkins webhook signature');
-        res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Missing webhook signature'
-        });
-        return;
+        return refuseWebhook(401, 'Unauthorized', 'Missing webhook signature');
       }
 
       // Handle both raw buffer and parsed JSON body
       let rawBody: Buffer;
-      if (req.body instanceof Buffer) {
-        rawBody = req.body;
-      } else if (typeof req.body === 'object') {
+      if (body instanceof Buffer) {
+        rawBody = body;
+      } else if (typeof body === 'object') {
         // Body was parsed by express.json(), stringify it
-        rawBody = Buffer.from(JSON.stringify(req.body));
+        rawBody = Buffer.from(JSON.stringify(body));
       } else {
         logger.error('Webhook payload is not valid');
-        res.status(400).json({
-          error: 'Bad Request',
-          message: 'Invalid webhook payload'
-        });
-        return;
+        return refuseWebhook(400, 'Bad Request', 'Invalid webhook payload');
       }
 
       const expectedSignature = crypto
@@ -69,32 +61,21 @@ class JenkinsWebhookMiddleware {
         Buffer.from(expectedSignature)
       )) {
         logger.warn('Invalid Jenkins webhook signature');
-        res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Invalid webhook signature'
-        });
-        return;
+        return refuseWebhook(401, 'Unauthorized', 'Invalid webhook signature');
       }
 
+      let payload: unknown;
       try {
-        req.body = JSON.parse(req.body.toString('utf8'));
+        payload = JSON.parse((body as { toString(encoding: string): string }).toString('utf8'));
       } catch (parseError) {
         logger.error('Failed to parse webhook JSON', parseError);
-        res.status(400).json({
-          error: 'Bad Request',
-          message: 'Invalid JSON payload'
-        });
-        return;
+        return refuseWebhook(400, 'Bad Request', 'Invalid JSON payload');
       }
 
-      next();
+      return { ok: true, payload };
     } catch (error) {
       logger.error('Jenkins webhook verification failed', error);
-      res.status(401).json({
-        error: 'Unauthorized',
-        message: 'Webhook verification failed'
-      });
-      return;
+      return refuseWebhook(401, 'Unauthorized', 'Webhook verification failed');
     }
   };
 }
