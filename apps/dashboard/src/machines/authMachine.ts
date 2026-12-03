@@ -540,10 +540,17 @@ export const authMachine = createMachine(
               'trackLoginSuccess',
             ],
           },
-          onError: {
-            target: 'creatingOrg',
-            actions: 'setError',
-          },
+          onError: [
+            {
+              target: 'unauthenticated',
+              guard: 'isPendingAuthExpired',
+              actions: 'setError',
+            },
+            {
+              target: 'creatingOrg',
+              actions: 'setError',
+            },
+          ],
         },
       },
       validatingSession: {
@@ -920,6 +927,9 @@ export const authMachine = createMachine(
       hasPendingSdkSso: () => {
         return !!getPendingSdkSso();
       },
+      isPendingAuthExpired: ({ event }) => {
+        return (event as { error?: { code?: string } }).error?.code === 'PENDING_AUTH_EXPIRED';
+      },
     },
     actions: {
       clearSessionCookies: () => {
@@ -1255,7 +1265,19 @@ export const authMachine = createMachine(
             throw new Error('Create org failed: No user data');
           } catch (error) {
             if (axios.isAxiosError(error)) {
-              const errorData = error.response?.data as { error?: string; message?: string };
+              const errorData = error.response?.data as {
+                error?: string;
+                message?: string;
+                code?: string;
+              };
+              if (errorData?.code === 'PENDING_AUTH_EXPIRED') {
+                throw Object.assign(
+                  new Error(
+                    'Your sign-in expired. Please sign in again to create your organization.',
+                  ),
+                  { code: errorData.code },
+                );
+              }
               throw new Error(
                 errorData?.message || errorData?.error || 'Failed to create organization',
               );
