@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { GlassView } from 'expo-glass-effect';
 
 import { SUPPORTS_LIQUID_GLASS } from '@/src/utils/platform';
@@ -59,7 +59,7 @@ export function GlassPanel({
   return (
     <View style={[styles.shadow, style]} {...outerProps}>
       <View style={[StyleSheet.absoluteFill, styles.clip, clipShape]}>
-        <BlurView
+        <EffectBlurView
           intensity={intensity}
           tint='dark'
           blurMethod='dimezisBlurView'

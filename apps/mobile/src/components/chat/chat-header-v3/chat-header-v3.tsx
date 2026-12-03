@@ -1,7 +1,7 @@
 import { GroupCallConfirmationSheet } from '@/src/components/call/GroupCallConfirmationSheet';
 import React, { useCallback } from 'react';
 import { InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { useUniwind } from 'uniwind';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -167,7 +167,7 @@ const ChatHeaderV3: React.FC<ChatHeaderV3Props> = ({
           only ever compositing a flat fill. Older iOS and Android keep it.
         */}
         {SUPPORTS_LIQUID_GLASS ? null : (
-          <BlurView
+          <EffectBlurView
             intensity={GLASS_INTENSITY}
             tint={blurTint}
             blurMethod='dimezisBlurView'

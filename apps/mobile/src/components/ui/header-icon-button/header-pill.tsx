@@ -1,10 +1,8 @@
 import { type ReactElement, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView, useVisualEffects } from '@/src/ui/chrome-blur';
 import { GlassView } from 'expo-glass-effect';
 import { useUniwind } from 'uniwind';
-
-import { SUPPORTS_LIQUID_GLASS } from '@/src/utils/platform';
 
 import { HEADER_ICON_BUTTON_SIZE } from './header-icon-button';
 
@@ -61,7 +59,7 @@ const BlurHeaderPill = ({ children }: PillVariantProps): ReactElement => {
       className='flex-1 overflow-hidden rounded-full border border-foreground/15'
       style={{ height: HEADER_ICON_BUTTON_SIZE, borderCurve: 'continuous' }}
     >
-      <BlurView
+      <EffectBlurView
         intensity={GLASS_INTENSITY}
         tint={blurTint}
         blurMethod='dimezisBlurView'
@@ -76,13 +74,15 @@ const BlurHeaderPill = ({ children }: PillVariantProps): ReactElement => {
   );
 };
 
-/** Hook-free selector — see the note on HeaderIconButton. */
-export const HeaderPill = ({ liquidGlass = false, ...props }: HeaderPillProps): ReactElement =>
-  liquidGlass && SUPPORTS_LIQUID_GLASS ? (
+/** Glass on the same terms as HeaderIconButton — see its note. */
+export const HeaderPill = ({ liquidGlass = false, ...props }: HeaderPillProps): ReactElement => {
+  const { systemGlass } = useVisualEffects();
+  return liquidGlass && systemGlass ? (
     <LiquidGlassHeaderPill {...props} />
   ) : (
     <BlurHeaderPill {...props} />
   );
+};
 
 const styles = StyleSheet.create({
   glassPill: {

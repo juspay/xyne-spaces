@@ -1,4 +1,4 @@
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, type ViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -69,7 +69,7 @@ export const ProfileSheetBackdrop = memo(function ProfileSheetBackdrop({
         style={[StyleSheet.absoluteFill, style, containerAnimatedStyle]}
       >
         {Platform.OS === 'ios' ? (
-          <BlurView
+          <EffectBlurView
             intensity={BACKDROP_BLUR_INTENSITY}
             tint='dark'
             style={StyleSheet.absoluteFill}

@@ -1,13 +1,12 @@
 import { type ReactElement, type ReactNode, useCallback } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView, useVisualEffects } from '@/src/ui/chrome-blur';
 import { GlassView } from 'expo-glass-effect';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
 import { ChevronLeftIcon } from '@/src/components/icons';
 import { haptics } from '@/src/utils/haptics';
-import { SUPPORTS_LIQUID_GLASS } from '@/src/utils/platform';
 
 /**
  * The circular "glass" header button used by the conversation screen. Extracted
@@ -130,7 +129,7 @@ const BlurIconButton = ({
         className='items-center justify-center overflow-hidden rounded-full border border-foreground/15'
         style={{ width: HEADER_ICON_BUTTON_SIZE, height: HEADER_ICON_BUTTON_SIZE }}
       >
-        <BlurView
+        <EffectBlurView
           intensity={GLASS_INTENSITY}
           tint={blurTint}
           blurMethod='dimezisBlurView'
@@ -144,19 +143,21 @@ const BlurIconButton = ({
 };
 
 /**
- * Hook-free selector. Both operands are constant for the lifetime of the
- * process (a module const and a literal at each call site), so the element
- * type never switches and nothing ever remounts.
+ * Glass where the call site opts in, the OS can draw it, and the user has
+ * liquid glass on in Settings → Power saving. The element type switches only
+ * when that setting does, so a button remounts at most then.
  */
 export const HeaderIconButton = ({
   liquidGlass = false,
   ...props
-}: HeaderIconButtonProps): ReactElement =>
-  liquidGlass && SUPPORTS_LIQUID_GLASS ? (
+}: HeaderIconButtonProps): ReactElement => {
+  const { systemGlass } = useVisualEffects();
+  return liquidGlass && systemGlass ? (
     <LiquidGlassIconButton {...props} />
   ) : (
     <BlurIconButton {...props} />
   );
+};
 
 type HeaderBackButtonProps = {
   onPress: () => void;
