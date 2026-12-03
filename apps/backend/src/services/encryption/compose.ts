@@ -1,4 +1,5 @@
 import {
+  COMPOSE_TEMPLATES,
   UnreadableString,
   isCiphertextValue,
   reveal,
@@ -7,6 +8,7 @@ import {
   type ComposeResult,
   type ComposeTemplate,
 } from '@xyne/shared';
+import { INDEXING_COMPOSE_TEMPLATES } from '@xyne/shared/indexing';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';
@@ -14,6 +16,12 @@ import { recordComposeError, recordComposed, type MetricSource } from '@/zero/ze
 
 /** Entity type of the keys stored values are encrypted under. */
 const WORKSPACE_ENTITY_TYPE = 'WORKSPACE';
+
+/** Every template the transformer runs: the stored-value ones and the indexing ones. */
+export const TRANSFORMER_COMPOSE_TEMPLATES: Readonly<Record<string, ComposeTemplate>> = {
+  ...COMPOSE_TEMPLATES,
+  ...INDEXING_COMPOSE_TEMPLATES,
+};
 
 /** One value to compose: a template, its inputs as the caller holds them, and the stored value it would replace. */
 export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
@@ -79,6 +87,24 @@ export async function composeSafe<T extends ComposeTemplate>(
 }
 
 /**
+ * Values for a search document, built by the indexing templates in one encryption-service call, each as it is written
+ * to the index: with client encryption on, the encryption service's ciphertext, which the Vespa gateway opens; with it
+ * off, the plaintext the template built here. One string per request, in order. The indexer passes the result on
+ * without reading it.
+ */
+export async function composeIndexValues(
+  requests: readonly Omit<ComposeRequest, 'current'>[],
+  options: { workspaceId: string },
+): Promise<string[]> {
+  const results = await composeBatch(requests, options);
+  return results.map(result => {
+    // Without a `current` to compare with, a result is never `unchanged`.
+    if (result.unchanged) throw new Error('composeIndexValues: a result came back unchanged');
+    return reveal(result.value);
+  });
+}
+
+/**
  * `inputs` as they go to the encryption service: each of the template's unreadable fields as
  * the value it holds (stored ciphertext, or plaintext), the rest as they are. An
  * `UnreadableString` in any other field is refused: it would go out as "<redacted>".
@@ -105,6 +131,6 @@ function composeLocally(item: { template: string; inputs: Record<string, unknown
       throw new Error(`compose ${item.template}: ${field} is ciphertext and client encryption is off`);
     }
   }
-  const value = runComposeTemplate(item.template, item.inputs);
+  const value = runComposeTemplate(item.template, item.inputs, TRANSFORMER_COMPOSE_TEMPLATES);
   return item.current === value ? { unchanged: true } : { unchanged: false, value };
 }

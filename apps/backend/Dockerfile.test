@@ -30,6 +30,7 @@ COPY packages/shared/package.json           packages/shared/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
 COPY packages/secrets-vault/package.json    packages/secrets-vault/
+COPY packages/orchestrator/package.json     packages/orchestrator/
 COPY apps/backend/package.json              apps/backend/
 COPY apps/backend/eslint-rules/package.json apps/backend/eslint-rules/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
@@ -42,7 +43,8 @@ COPY packages/shared        packages/shared
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
 COPY packages/secrets-vault packages/secrets-vault
-RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/secrets-vault run build
+COPY packages/orchestrator  packages/orchestrator
+RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/secrets-vault --filter @xyne/orchestrator run build
 COPY apps/backend apps/backend
 RUN ln -s /repo/apps/backend /app
 WORKDIR /repo/apps/backend

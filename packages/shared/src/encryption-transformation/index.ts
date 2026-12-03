@@ -1,6 +1,6 @@
 import { EXTRACTORS } from '../enc-contracts/extractors.js';
 import type { DerivedFacts, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts } from '../enc-contracts/extractors.js';
-import { extractMentions } from './mentions.js';
+import { extractChannelMentionIds, extractMentions, extractMentionUsernames } from './mentions.js';
 import { extractLinks } from './links.js';
 import { extractCommand } from './command.js';
 import { extractText } from './text.js';
@@ -97,6 +97,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
     const parent = parseParentMessageMd(g.raw);
     return parent ? resolveConversationAnchorType(parent) : null;
   },
+  channelMentionIds: g => extractChannelMentionIds(g.raw),
+  mentionUsernames: g => extractMentionUsernames(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */

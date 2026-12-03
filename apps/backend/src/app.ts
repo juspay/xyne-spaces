@@ -9,6 +9,9 @@ import morgan from 'morgan';
 
 import { config } from '@/config/env';
 import { logger, stream } from '@/utils/logger';
+import { FileProcessor } from '@/services/fileProcessor';
+import { TextStrategy } from '@/zero/vespa-injection/strategies/TextStrategy';
+import { canvasChunksFromUpdate } from '@/services/indexing/canvasChunks';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { requestLogger } from '@/middleware/requestLogger';
 import { tenantScopeMiddleware, workspaceScopedRoute } from '@/database/tenant/context';
@@ -250,7 +253,8 @@ import { RETIRED_SDK_VERSIONS, createSdkRetiredRouter } from '@/api/sdk/retired'
 import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
 import sdkSsoRoutes from '@/routes/sdk-sso';
 import { authenticateSdk } from '@/middleware/sdkAuth';
-import { EXTRACTORS, isComposeTemplateName, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
+import { EXTRACTORS, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
+import { TRANSFORMER_COMPOSE_TEMPLATES } from '@/services/encryption/compose';
 import type { ZodError } from 'zod';
 import channelsDeskRoutes from '@/routes/channelsDesks';
 import proactivityRoutes from '@/routes/proactivity';
@@ -660,12 +664,12 @@ export class App {
       const results: string[] = [];
       for (const [index, item] of items.entries()) {
         const { template, inputs } = (item ?? {}) as { template?: unknown; inputs?: unknown };
-        if (!isComposeTemplateName(template)) {
+        if (typeof template !== 'string' || !Object.prototype.hasOwnProperty.call(TRANSFORMER_COMPOSE_TEMPLATES, template)) {
           res.status(400).json({ error: 'Bad request', message: `items[${index}]: unknown compose template`, index });
           return;
         }
         try {
-          results.push(runComposeTemplate(template, inputs));
+          results.push(runComposeTemplate(template, inputs, TRANSFORMER_COMPOSE_TEMPLATES));
         } catch (error) {
           // The input paths of a shape mismatch; otherwise the template refused inputs of the
           // right shape (a forward edit of content that is not a forward). Never the error's own
@@ -681,6 +685,36 @@ export class App {
       }
       res.json({ results });
     });
+    // Transformer route for the encryption service's file extraction: a stored file's plaintext
+    // bytes (the body) → its text chunks, as the file mappers extract them (`FileProcessor`). The
+    // name comes base64 in `x-file-name`, the type in `x-mime-type`; `x-extract-profile: text` chunks
+    // it as plain text (TextStrategy), as transcripts are indexed, and `canvas` takes it as a canvas's
+    // Y-Sweet state (markdown, then plain-text chunks, as canvases are indexed). The chunks go back to the
+    // encryption service to be encrypted. Errors never carry the file's text or name.
+    this.app.post(
+      '/api/internal/content/extract-file',
+      validateS2SKey,
+      express.raw({ type: 'application/octet-stream', limit: '128mb' }),
+      async (req: Request, res: Response) => {
+        if (!Buffer.isBuffer(req.body)) {
+          res.status(400).json({ error: 'Bad request', message: 'body must be application/octet-stream' });
+          return;
+        }
+        const name = Buffer.from(String(req.header('x-file-name') ?? ''), 'base64').toString('utf8') || 'file';
+        try {
+          const profile = req.header('x-extract-profile');
+          const result = profile === 'canvas'
+            ? { chunks: await canvasChunksFromUpdate(new Uint8Array(req.body), 'extract-file') }
+            : profile === 'text'
+              ? await new TextStrategy().parse(req.body, 'extract-file')
+              : await FileProcessor.processBufferWithFallback(req.body, 'extract-file', name, String(req.header('x-mime-type') ?? ''));
+          res.json(result);
+        } catch (error) {
+          logger.warn('[extract-file] extraction failed', { error: error instanceof Error ? error.name : 'unknown', bytes: req.body.length });
+          res.status(400).json({ error: 'Bad request', message: 'the file could not be extracted' });
+        }
+      },
+    );
     this.app.post('/api/internal/getOrCreateDm', validateS2SKey, async (req: Request, res: Response) => {
       try {
         const { userId, targetUserId, workspaceId } = (req.body ?? {}) as {

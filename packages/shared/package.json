@@ -87,6 +87,11 @@
       "import": "./dist/utils/index.js",
       "default": "./dist/utils/index.js"
     },
+    "./indexing": {
+      "types": "./dist/indexing/index.d.ts",
+      "import": "./dist/indexing/index.js",
+      "default": "./dist/indexing/index.js"
+    },
     "./automations/variable-ref": {
       "types": "./dist/automations/variable-ref.d.ts",
       "import": "./dist/automations/variable-ref.js",
@@ -108,6 +113,8 @@
     "@standard-schema/spec": "1.1.0",
     "fast-xml-parser": "5.10.1",
     "fuse.js": "7.5.0",
+    "html-to-text": "9.0.5",
+    "node-html-parser": "6.1.13",
     "uuid": "11.1.1",
     "xstate": "5.32.5",
     "zod": "4.6.6"
@@ -132,6 +139,7 @@
     "@typescript-eslint/eslint-plugin": "7.18.0",
     "@typescript-eslint/parser": "7.18.0",
     "@tanstack/react-query": "5.101.4",
+    "@types/html-to-text": "9.0.4",
     "@types/node": "22.20.1",
     "@types/react": "19.2.17",
     "@types/uuid": "8.3.4",

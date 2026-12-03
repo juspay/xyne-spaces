@@ -25,6 +25,7 @@ COPY packages/shared/package.json           packages/shared/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
 COPY packages/secrets-vault/package.json    packages/secrets-vault/
+COPY packages/orchestrator/package.json     packages/orchestrator/
 COPY apps/backend/package.json              apps/backend/
 COPY apps/backend/eslint-rules/package.json apps/backend/eslint-rules/
 
@@ -43,11 +44,12 @@ COPY packages/shared        packages/shared
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
 COPY packages/secrets-vault packages/secrets-vault
+COPY packages/orchestrator  packages/orchestrator
 COPY apps/backend           apps/backend
 COPY scripts                scripts
 
 # backend consumes both from their built dist/
-RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/secrets-vault run build
+RUN pnpm --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/secrets-vault --filter @xyne/orchestrator run build
 
 # Cache-busting argument to ensure db:generate always runs
 ARG CACHEBUST=1

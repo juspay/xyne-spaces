@@ -573,6 +573,17 @@ const envSchema = Joi.object({
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
   VESPA_FEED_TOKEN: Joi.string().min(32).allow('').default(''),
+  // The Vespa encryption gateway as a transform only: it hashes documents and rewrites searches, and this process sends
+  // them to Vespa itself (VESPA_FEED_URL / VESPA_QUERY_URL then point at Vespa, with no tokens). Unset: the gateway, if
+  // any, sits in front of Vespa at those URLs.
+  VESPA_GATEWAY_URL: Joi.string().uri().empty(''),
+  VESPA_GATEWAY_TOKEN: Joi.string().min(32).allow('').default(''),
+  // Searches through the orchestrator: an orchestrator pod serves them on ORCHESTRATOR_SEARCH_PORT, and a process with
+  // ORCHESTRATOR_SEARCH_URL (the backend API) sends its searches there instead of to Vespa. Both sides share
+  // ORCHESTRATOR_SEARCH_TOKEN.
+  ORCHESTRATOR_SEARCH_PORT: Joi.number().port().empty(''),
+  ORCHESTRATOR_SEARCH_URL: Joi.string().uri().empty(''),
+  ORCHESTRATOR_SEARCH_TOKEN: Joi.string().min(32).allow('').default(''),
   VESPA_CONFIG_SERVER_URL: Joi.string().uri().default('http://127.0.0.1:19071'),
   // When Vespa holds hashed values (encryption gateway), search hits are refilled from Postgres before they are shown.
   VESPA_HYDRATE_RESULTS_FROM_DB: Joi.boolean().default(true),
@@ -827,6 +838,24 @@ const envSchema = Joi.object({
   VESPA_BACKFILL_QUEUE_NAMES: Joi.string().empty('').default('vespa-backfill-normal,vespa-backfill-file'),
   VESPA_BACKFILL_FILE_QUEUE_NAME: Joi.string().empty('').default('vespa-backfill-file'),
   VESPA_FILE_WORKER_CONCURRENCY: Joi.number().integer().min(1).empty('').default(1),
+  // The indexing orchestrator (packages/orchestrator) indexes messages instead of the Vespa worker's mapper: the
+  // worker hands each message job to it, and this process also runs its lane for the worker's queue (live or backfill).
+  ORCHESTRATOR_ENABLED: Joi.boolean().empty('').default(false),
+  // The orchestrator lanes this process serves, comma separated (live, live-files, backfill, backfill-files), or `none`
+  // for a Vespa worker that only hands its jobs off; an orchestrator-only pod runs no Vespa worker and names its lanes.
+  // Unset: the lanes of the Vespa workers this process runs.
+  ORCHESTRATOR_LANES: Joi.string()
+    .pattern(/^(none|(live|live-files|backfill|backfill-files)(,(live|live-files|backfill|backfill-files))*)$/)
+    .empty(''),
+  // Jobs each orchestrator lane runs at once in this process: one number for every lane (e.g. 4), or per lane
+  // (e.g. live=4,live-files=2; a lane left out runs 1). Default 1, which keeps one document's jobs in order.
+  ORCHESTRATOR_CONCURRENCY: Joi.string()
+    .pattern(/^([1-9]\d*|(live|live-files|backfill|backfill-files)=[1-9]\d*(,(live|live-files|backfill|backfill-files)=[1-9]\d*)*)$/)
+    .empty(''),
+  // The Vespa encryption gateway's pinned transit key version at the encryption service (its
+  // PROXY_VESPA_GATEWAY_CLIENT_KEYS): documents carrying storage ciphertext are re-encrypted to it before they are
+  // written. Unset, such a document is not written.
+  VESPA_GATEWAY_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
   // Jobs one Vespa worker runs at once; raise it on the backfill worker.
   VESPA_WORKER_CONCURRENCY: Joi.number().integer().min(1).empty('').default(1),
   // Backfill worker only: just the thread's newest message fans thread fields out to the rest.
@@ -1743,6 +1772,11 @@ export const config = {
     queryUrl: envVars.VESPA_QUERY_URL as string,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
+    gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,
+    gatewayToken: envVars.VESPA_GATEWAY_TOKEN as string,
+    orchestratorSearchPort: envVars.ORCHESTRATOR_SEARCH_PORT as number | undefined,
+    orchestratorSearchUrl: envVars.ORCHESTRATOR_SEARCH_URL as string | undefined,
+    orchestratorSearchToken: envVars.ORCHESTRATOR_SEARCH_TOKEN as string,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,
     hydrateResultsFromDb: envVars.VESPA_HYDRATE_RESULTS_FROM_DB as boolean,
     queueNames: envVars.VESPA_QUEUE_NAMES as string,
@@ -1753,6 +1787,10 @@ export const config = {
     fileWorkerConcurrency: envVars.VESPA_FILE_WORKER_CONCURRENCY as number,
     workerConcurrency: envVars.VESPA_WORKER_CONCURRENCY as number,
     backfillWorkerFanoutLastMessageOnly: envVars.VESPA_BACKFILL_WORKER_FANOUT_LAST_MESSAGE_ONLY as boolean,
+    orchestratorEnabled: envVars.ORCHESTRATOR_ENABLED as boolean,
+    orchestratorLanes: envVars.ORCHESTRATOR_LANES as string | undefined,
+    orchestratorConcurrency: envVars.ORCHESTRATOR_CONCURRENCY as string | undefined,
+    gatewayTransitKeyVersion: envVars.VESPA_GATEWAY_TRANSIT_KEY_VERSION as number | undefined,
   },
   zero: {
     upstreamDb: envVars.ZERO_UPSTREAM_DB as string,

@@ -1,10 +1,10 @@
 import Bull from 'bull';
 import { IngestionStatus } from '@xyne/shared';
 import vespaClient from '@/vespa/client';
+import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { logger } from '@/utils/logger';
 import { InsertDocument, fileSchema, VespaSchema } from '@/vespa/src/types';
 import { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
-import { db } from '@/database/client';
 import { fetchAndMapBySchema, fetchDataBySchema, mapBySchema, computeCanvasPermissions } from '@/zero/vespa-injection/core/mapper';
 import { vespaPostIngestHooks } from './vespaPostIngestHooks';
 // Disabled (LLM)
@@ -12,7 +12,8 @@ import { vespaPostIngestHooks } from './vespaPostIngestHooks';
 import { config } from '@/config/env';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
 import { SubApp } from '@/vespa/src/types';
-import { maybeNotifyCollectionIngestionComplete } from '@/services/collectionIngestionNotifier';
+import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
+import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexing/orchestratorHost';
 
 export class VespaFileWorker {
 	private queue: Bull.Queue<VespaJob> | null = null;
@@ -125,33 +126,9 @@ export class VespaFileWorker {
 		});
 	}
 
-	/**
-	 * Update ingestionStatus for a collection item identified by fileId.
-	 * No-op for non-collection file jobs.
-	 */
+	/** Update ingestionStatus for a collection item identified by fileId. No-op for non-collection file jobs. */
 	private async updateCollectionItemStatus(fileId: string, app: SubApp | undefined, status: IngestionStatus): Promise<void> {
-		if (app !== SubApp.COLLECTIONS) return;
-		try {
-			const item = await db.collectionItem.findFirst({
-				where: { fileId, isLatest: true },
-				select: { id: true },
-			});
-			if (item) {
-				await db.collectionItem.update({
-					where: { id: item.id },
-					data: { ingestionStatus: status },
-				});
-				// When a file reaches a terminal state, check whether the whole
-				// collection is now done and, if so, notify the owner (fire-and-forget).
-				if (status === IngestionStatus.COMPLETED || status === IngestionStatus.FAILED) {
-					void maybeNotifyCollectionIngestionComplete(fileId).catch(() => {});
-				}
-			}
-		} catch (err) {
-			logger.warn(`[VESPA_FILE_WORKER] Failed to update ingestionStatus for ${fileId}`, {
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
+		await updateCollectionItemStatus(fileId, app, status);
 	}
 
 	/**
@@ -210,13 +187,19 @@ export class VespaFileWorker {
 			// }
 
 			// Check if file indexing is enabled
-			if (jobType === 'feed' && schema === fileSchema) {
-				if (!config.enableFileIndexing) {
-					await job.discard();
-					throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
-				}
+			if (jobType === 'feed' && schema === fileSchema && !config.enableFileIndexing) {
+				await job.discard();
+				throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
+			}
 
-				// Mark as processing
+			// With ORCHESTRATOR_ENABLED the orchestrator indexes the file, statuses included.
+			if (handledByOrchestrator(job.data)) {
+				logger.info(`[VESPA_FILE_WORKER] Handing ${jobType} ${schema}/${docId} to the indexing orchestrator (Job ID: ${job.id})`);
+				return handOffToOrchestrator(job);
+			}
+
+			// Mark as processing
+			if (jobType === 'feed' && schema === fileSchema) {
 				await this.updateCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
 			}
 
@@ -264,6 +247,10 @@ export class VespaFileWorker {
 					job.data.nameOnly,
 				);
 			}
+
+			// With client encryption on, extracted file chunks are the encryption service's ciphertext:
+			// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
+			if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { required: false });
 
 			const handlers: Record<VespaJobType, () => Promise<void>> = {
 				feed: () => this.handleFeed(schema, mappedData as InsertDocument),

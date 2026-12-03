@@ -420,10 +420,25 @@ export async function readFromYSweetStrict(
   canvasId: string,
   userId: string
 ): Promise<BlockNoteBlock[]> {
+  const existingUpdate = await readYSweetUpdate(canvasId, userId);
+  const blocks = existingUpdate ? blocksFromYSweetUpdate(existingUpdate) : [];
+  if (existingUpdate) {
+    logger.info(
+      `[YSweetUtils] Successfully read ${blocks.length} blocks from Y-Sweet for canvas ${canvasId}`
+    );
+  }
+  return blocks;
+}
+
+/**
+ * The canvas's state as Y-Sweet hands it over (`as-update`), or null when it has none (or no Y-Sweet URL is set). A
+ * failed read throws, as in readFromYSweetStrict.
+ */
+export async function readYSweetUpdate(canvasId: string, userId: string): Promise<Uint8Array | null> {
   const ysweetUrl = config.ysweet.url;
   if (!ysweetUrl) {
     logger.warn('[YSweetUtils] Y-Sweet URL not configured, returning empty content');
-    return [];
+    return null;
   }
 
   // Get a client token with read-only authorization
@@ -440,21 +455,37 @@ export async function readFromYSweetStrict(
 
   if (!existingUpdate || existingUpdate.length === 0) {
     logger.debug(`[YSweetUtils] No existing Y-Sweet state for canvas ${canvasId}`);
-    return [];
+    return null;
   }
+  return existingUpdate;
+}
 
+/** A canvas's BlockNote blocks from its Y-Sweet state (a plain Yjs update). Pure: no I/O. */
+export function blocksFromYSweetUpdate(update: Uint8Array): BlockNoteBlock[] {
   // Create a new Y.Doc and apply the existing state
   const ydoc = new Y.Doc();
-  Y.applyUpdate(ydoc, existingUpdate);
+  Y.applyUpdate(ydoc, update);
 
   // Convert Y.Doc back to BlockNote blocks using ServerBlockNoteEditor
   const editor = getServerEditor();
   const blocks = editor.yDocToBlocks(ydoc, YSWEET_XML_FRAGMENT);
-
-  logger.info(
-    `[YSweetUtils] Successfully read ${blocks.length} blocks from Y-Sweet for canvas ${canvasId}`
-  );
   return blocks as BlockNoteBlock[];
+}
+
+/**
+ * Prefix of a canvas state Y-Sweet hands over encrypted (it holds the canvas encrypted, so only the encryption service
+ * opens it). Assumed to be the doc encryption's own "XYD1" (ysweet/crates/xyne-doc-crypto); align with the Y-Sweet
+ * change that serves encrypted state.
+ */
+const ENCRYPTED_CANVAS_MAGIC = Buffer.from('XYD1');
+
+/** Whether Y-Sweet handed the canvas over encrypted. */
+export function isEncryptedYSweetUpdate(update: Uint8Array): boolean {
+  if (update.length < ENCRYPTED_CANVAS_MAGIC.length) {
+    return false;
+  }
+  const prefix = Buffer.from(update.subarray(0, ENCRYPTED_CANVAS_MAGIC.length));
+  return ENCRYPTED_CANVAS_MAGIC.equals(prefix);
 }
 
 /** The same read, with a failure reported as an empty canvas. */

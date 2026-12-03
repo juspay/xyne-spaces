@@ -23,6 +23,52 @@ const documentPathSegment = (name: string, value: string | undefined): string =>
 const documentPath = (namespace: string | undefined, schema: string | undefined, docId: string | undefined): string =>
   `/document/v1/${documentPathSegment('namespace', namespace)}/${documentPathSegment('schema', schema)}/docid/${documentPathSegment('docId', docId)}`;
 
+/** A document operation the gateway built for Vespa: its type and id there, and the fields to send. */
+type GatewayDocument = { doctype: string; docid: string; fields?: Record<string, unknown>; encSummaries?: boolean };
+type GatewayOperation = 'put' | 'update' | 'get' | 'remove';
+
+const GATEWAY_DOCUMENT_PATH = '/v1/xyne/document';
+const GATEWAY_SEARCH_REQUEST_PATH = '/v1/xyne/search-request';
+const ORCHESTRATOR_SEARCH_PATH = '/search';
+/** Suffix of a field's encrypted twin in Vespa. */
+const TWIN_SUFFIX = '_enc';
+/** How much of an orchestrator search error body is kept in the error message. */
+const SEARCH_ERROR_BODY_CHARS = 200;
+
+/**
+ * `_enc` twins in Vespa's answer, as the gateway handled them when it fronted Vespa (EncSummaries): with encSummaries
+ * each twin replaces its field (ciphertext, opened by whoever reads it), else the twins are dropped.
+ */
+function applyEncSummaries(fieldsets: Record<string, unknown>[], encSummaries: boolean): void {
+  for (const fields of fieldsets) {
+    const twinNames = Object.keys(fields).filter(name => name.endsWith(TWIN_SUFFIX));
+    for (const twinName of twinNames) {
+      if (encSummaries) {
+        const fieldName = twinName.slice(0, -TWIN_SUFFIX.length);
+        fields[fieldName] = fields[twinName];
+      }
+      delete fields[twinName];
+    }
+  }
+}
+
+/** Every hit's fields in a search answer, grouping lists included. */
+function hitFields(node: unknown, out: Record<string, unknown>[] = []): Record<string, unknown>[] {
+  if (!node || typeof node !== 'object') {
+    return out;
+  }
+  const { fields, children } = node as { fields?: unknown; children?: unknown };
+  if (fields && typeof fields === 'object') {
+    out.push(fields as Record<string, unknown>);
+  }
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      hitFields(child, out);
+    }
+  }
+  return out;
+}
+
 export interface BatchResult {
   docId: string;
   success: boolean;
@@ -38,6 +84,12 @@ class VespaClient {
   // Bearer tokens for an encryption gateway in front of Vespa (empty: none sent). Never logged.
   private queryToken: string;
   private feedToken: string;
+  // The gateway as a transform only (VESPA_GATEWAY_URL): it builds each request, this client sends it to Vespa.
+  private gatewayUrl: string;
+  private gatewayToken: string;
+  // Searches go to the orchestrator's search pods (ORCHESTRATOR_SEARCH_URL) instead of to Vespa.
+  private searchServiceUrl: string;
+  private searchServiceToken: string;
   private logger: ILogger;
   private feedDispatcher: Agent;
   private queryDispatcher: Agent;
@@ -56,6 +108,10 @@ class VespaClient {
       feedTimeoutMs?: number;
       queryToken?: string;
       feedToken?: string;
+      gatewayUrl?: string;
+      gatewayToken?: string;
+      searchServiceUrl?: string;
+      searchServiceToken?: string;
     },
   ) {
     this.logger = logger || consoleLogger;
@@ -68,6 +124,10 @@ class VespaClient {
     this.queryEndpoint = config?.queryEndpoint || `http://localhost:8081`;
     this.queryToken = config?.queryToken ?? appConfig.vespa.queryToken ?? '';
     this.feedToken = config?.feedToken ?? appConfig.vespa.feedToken ?? '';
+    this.gatewayUrl = (config?.gatewayUrl ?? appConfig.vespa.gatewayUrl ?? '').replace(/\/+$/, '');
+    this.gatewayToken = config?.gatewayToken ?? appConfig.vespa.gatewayToken ?? '';
+    this.searchServiceUrl = (config?.searchServiceUrl ?? appConfig.vespa.orchestratorSearchUrl ?? '').replace(/\/+$/, '');
+    this.searchServiceToken = config?.searchServiceToken ?? appConfig.vespa.orchestratorSearchToken ?? '';
 
     const maxConnections = config?.maxConnections || 16;
     const agentOptions = {
@@ -96,6 +156,87 @@ class VespaClient {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /**
+   * POST to the transform-only gateway (VESPA_GATEWAY_URL). Its refusals name the operation and the field, never a value,
+   * so they are passed on.
+   */
+  private async gateway<T>(path: string, body: unknown, workspaceId?: string): Promise<T> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (workspaceId) {
+      headers['X-Workspace-Id'] = workspaceId;
+    }
+    const url = `${this.gatewayUrl}${path}`;
+    const response = await this.fetchWithRetry(url, { method: 'POST', headers, body: JSON.stringify(body) }, 0, this.feedTimeoutMs);
+    if (!response.ok) {
+      const reason = await response.text();
+      throw new Error(`Vespa gateway ${path} refused: ${response.status} ${reason}`);
+    }
+    return (await response.json()) as T;
+  }
+
+  /** The document operation as the gateway builds it for Vespa (hashed id and fields, twins), and its URL there. */
+  private async gatewayDocument(
+    operation: GatewayOperation,
+    options: VespaConfigValues & { docId: string; workspaceId?: string },
+    fields?: Record<string, unknown>,
+  ): Promise<GatewayDocument & { url: string }> {
+    const body: { operation: GatewayOperation; schema?: string; docid: string; fields?: Record<string, unknown> } = {
+      operation,
+      schema: options.schema,
+      docid: options.docId,
+    };
+    if (fields) {
+      body.fields = fields;
+    }
+    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, options.workspaceId);
+    const url = `${this.feedEndpoint}${documentPath(options.namespace, built.doctype, built.docid)}`;
+    return { ...built, url };
+  }
+
+  /** The operation built by the gateway when this client goes through one (VESPA_GATEWAY_URL); undefined otherwise. */
+  private async builtByGateway(
+    operation: GatewayOperation,
+    options: VespaConfigValues & { docId: string; workspaceId?: string },
+    fields?: Record<string, unknown>,
+  ): Promise<(GatewayDocument & { url: string }) | undefined> {
+    if (!this.gatewayUrl) {
+      return undefined;
+    }
+    return this.gatewayDocument(operation, options, fields);
+  }
+
+  private isGatewayUrl(url: string): boolean {
+    return this.gatewayUrl !== '' && url.startsWith(this.gatewayUrl);
+  }
+
+  private isSearchServiceUrl(url: string): boolean {
+    return this.searchServiceUrl !== '' && url.startsWith(this.searchServiceUrl);
+  }
+
+  /** Searches (to Vespa or the orchestrator) use the query connection pool; everything else the feed pool. */
+  private isQueryUrl(url: string): boolean {
+    if (this.isSearchServiceUrl(url)) {
+      return true;
+    }
+    if (this.isGatewayUrl(url)) {
+      return false;
+    }
+    return url.startsWith(this.queryEndpoint);
+  }
+
+  private tokenFor(url: string): string {
+    if (this.isGatewayUrl(url)) {
+      return this.gatewayToken;
+    }
+    if (this.isSearchServiceUrl(url)) {
+      return this.searchServiceToken;
+    }
+    if (this.isQueryUrl(url)) {
+      return this.queryToken;
+    }
+    return this.feedToken;
+  }
+
   private async fetchWithRetry(
     url: string,
     options: RequestInit,
@@ -104,9 +245,8 @@ class VespaClient {
   ): Promise<Response> {
     // 401/403: a missing or wrong gateway token does not get better on retry
     const nonRetryableStatusCodes = [401, 403, 404];
-    const isQuery = url.startsWith(this.queryEndpoint);
-    const dispatcher = isQuery ? this.queryDispatcher : this.feedDispatcher;
-    const token = isQuery ? this.queryToken : this.feedToken;
+    const dispatcher = this.isQueryUrl(url) ? this.queryDispatcher : this.feedDispatcher;
+    const token = this.tokenFor(url);
     if (token) {
       options = { ...options, headers: { ...(options.headers as Record<string, string>), Authorization: `Bearer ${token}` } };
     }
@@ -144,11 +284,48 @@ class VespaClient {
     }
   }
 
-  /** `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged. */
-  async search<T>(payload: object, { privateQuery = false }: { privateQuery?: boolean } = {}): Promise<T> {
+  /**
+   * `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged. With
+   * ORCHESTRATOR_SEARCH_URL the search goes to the orchestrator's search pods, which run it (searchDirect).
+   */
+  async search<T>(payload: object, options: { privateQuery?: boolean } = {}): Promise<T> {
+    if (!this.searchServiceUrl) {
+      return this.searchDirect<T>(payload, options);
+    }
+    return this.searchThroughOrchestrator<T>(payload);
+  }
+
+  private async searchThroughOrchestrator<T>(payload: object): Promise<T> {
+    const url = `${this.searchServiceUrl}${ORCHESTRATOR_SEARCH_PATH}`;
+    try {
+      const response = await this.fetchWithRetry(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept-Encoding': 'identity' },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        // the search pods answer errors with a status and a fixed message, never the query
+        const reason = (await response.text()).slice(0, SEARCH_ERROR_BODY_CHARS);
+        throw new Error(`Failed to search: ${response.status} ${reason}`);
+      }
+      return (await response.json()) as T;
+    } catch (error: any) {
+      this.logger.error(`VespaClient.search (orchestrator) error: ${error.message}`);
+      throw new Error(`Vespa search error: ${error.message}`);
+    }
+  }
+
+  /** The search run on Vespa from this process (through the transform-only gateway when configured). */
+  async searchDirect<T>(payload: object, { privateQuery = false }: { privateQuery?: boolean } = {}): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
     try {
+      // Through the transform-only gateway: it rewrites the request, this client runs it on Vespa.
+      let rewritten: { request: object; encSummaries: boolean } | undefined;
+      if (this.gatewayUrl) {
+        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload);
+      }
+      const request = rewritten?.request ?? payload;
       const response = await this.fetchWithRetry(url, {
         method: 'POST',
         headers: {
@@ -160,7 +337,7 @@ class VespaClient {
           // response.json() chokes on raw 1f 8b... gzip bytes.
           'Accept-Encoding': 'identity',
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(request),
       });
 
       if (!response.ok) {
@@ -174,6 +351,10 @@ class VespaClient {
       }
 
       const result = await response.json();
+      if (rewritten) {
+        const hits = hitFields((result as { root?: unknown }).root);
+        applyEncSummaries(hits, rewritten.encSummaries);
+      }
       return result as T;
     } catch (error: any) {
       this.logger.error(`VespaClient.search error: ${error.message}`, error);
@@ -186,16 +367,17 @@ class VespaClient {
       // Clean document fields to remove Unicode replacement characters before insertion
       const cleanedDocument = cleanDocumentFields(document);
 
-      const url = `${this.feedEndpoint}${documentPath(options.namespace, options.schema, document.docId)}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          // the encryption gateway encrypts under this workspace instead of reading Vespa to find it
-          ...(options.workspaceId ? { 'X-Workspace-Id': options.workspaceId } : {}),
-        },
-        body: JSON.stringify({ fields: cleanedDocument }),
-      }, 0, this.feedTimeoutMs);
+      const fields = cleanedDocument as unknown as Record<string, unknown>;
+      const built = await this.builtByGateway('put', { ...options, docId: document.docId }, fields);
+      const url = built?.url ?? `${this.feedEndpoint}${documentPath(options.namespace, options.schema, document.docId)}`;
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      // the encryption gateway in front of Vespa encrypts under this workspace instead of reading Vespa to find it
+      if (!built && options.workspaceId) {
+        headers['X-Workspace-Id'] = options.workspaceId;
+      }
+      const body = JSON.stringify({ fields: built?.fields ?? cleanedDocument });
+      const response = await this.fetchWithRetry(url, { method: 'POST', headers, body }, 0, this.feedTimeoutMs);
 
       if (!response.ok) {
         const errorText = response.statusText;
@@ -216,8 +398,9 @@ class VespaClient {
 
   async getDocument(options: VespaConfigValues & { docId: string }): Promise<any> {
     const { docId, namespace, schema } = options;
-    const url = `${this.feedEndpoint}${documentPath(namespace, schema, docId)}`;
     try {
+      const built = await this.builtByGateway('get', options);
+      const url = built?.url ?? `${this.feedEndpoint}${documentPath(namespace, schema, docId)}`;
       const response = await this.fetchWithRetry(url, {
         method: 'GET',
         headers: {
@@ -235,7 +418,10 @@ class VespaClient {
         throw new Error(`Failed to fetch document: ${response.status} ${errorText} - ${errorBody}`);
       }
 
-      const document = await response.json();
+      const document = (await response.json()) as { fields?: Record<string, unknown> };
+      if (built && document?.fields) {
+        applyEncSummaries([document.fields], built.encSummaries ?? false);
+      }
       return document;
     } catch (error) {
       const errMessage = getErrorMessage(error);
@@ -253,9 +439,7 @@ class VespaClient {
     const { docId, namespace, schema, create, workspaceId } = options;
     // create=true upserts: Vespa builds the doc from these assign ops when it
     // doesn't exist yet, instead of silently no-oping the partial update.
-    const url = `${this.feedEndpoint}${documentPath(namespace, schema, docId)}${
-      create ? '?create=true' : ''
-    }`;
+    const query = create ? '?create=true' : '';
 
     try {
       // Clean updated fields to remove Unicode replacement characters
@@ -269,18 +453,19 @@ class VespaClient {
         {} as Record<string, any>,
       );
 
+      const built = await this.builtByGateway('update', options, updateObject);
+      const documentUrl = built?.url ?? `${this.feedEndpoint}${documentPath(namespace, schema, docId)}`;
+      const url = `${documentUrl}${query}`;
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      // the encryption gateway in front of Vespa encrypts under this workspace instead of reading Vespa to find it
+      if (!built && workspaceId) {
+        headers['X-Workspace-Id'] = workspaceId;
+      }
+      const body = JSON.stringify({ fields: built?.fields ?? updateObject });
       // An upsert stands in for a put (CRUDService.insert), so it gets the feed timeout too.
-      const response = await this.fetchWithRetry(url, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          // the encryption gateway encrypts under this workspace instead of reading Vespa to find it
-          ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}),
-        },
-        body: JSON.stringify({
-          fields: updateObject,
-        }),
-      }, 0, create ? this.feedTimeoutMs : undefined);
+      const timeoutMs = create ? this.feedTimeoutMs : undefined;
+      const response = await this.fetchWithRetry(url, { method: 'PUT', headers, body }, 0, timeoutMs);
 
       if (!response.ok) {
         const errorText = response.statusText;
@@ -301,9 +486,10 @@ class VespaClient {
 
   async deleteDocument(options: VespaConfigValues & { docId: string }): Promise<void> {
     const { docId, namespace, schema } = options;
-    const url = `${this.feedEndpoint}${documentPath(namespace, schema, docId)}`;
 
     try {
+      const built = await this.builtByGateway('remove', options);
+      const url = built?.url ?? `${this.feedEndpoint}${documentPath(namespace, schema, docId)}`;
       const response = await this.fetchWithRetry(url, {
         method: 'DELETE',
       });

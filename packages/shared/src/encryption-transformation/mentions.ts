@@ -4,6 +4,53 @@ import { stripCodeRegions } from '../utils/mentionParser.js';
 const ZWSP = '\u200B';
 
 /**
+ * The names of the users mentioned, one per user in the order extractMentions finds them: a `<userid:…>` token's id
+ * (it carries no name) and a span's `data-username`. Copied from the backend's extractMentionsFromContent
+ * (apps/backend/src/utils/mentionUtils.ts), whose `username`s a ticket indexes as `ticketMentions`; its legacy ZWSP
+ * `@name` handles are left out, as they need a user lookup.
+ */
+export function extractMentionUsernames(text: string): string[] {
+  const content = stripCodeRegions(text);
+  const seenUserIds = new Set<string>();
+  const usernames: string[] = [];
+
+  for (const match of content.matchAll(/<userid:([\w-]+)>/g)) {
+    const userId = match[1]!;
+    if (seenUserIds.has(userId)) continue;
+    seenUserIds.add(userId);
+    usernames.push(userId);
+  }
+
+  for (const match of content.matchAll(/<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
+    const spanTag = match[0];
+    const userId = spanTag.match(/data-user-id=["']([^"']+)["']/i)?.[1];
+    const username = spanTag.match(/data-username=["']([^"']+)["']/i)?.[1];
+    if (!userId || !username || seenUserIds.has(userId)) continue;
+    seenUserIds.add(userId);
+    usernames.push(username);
+  }
+
+  return usernames;
+}
+
+/**
+ * Channel ids from `#channel` reference spans (data-channel-mention -> data-channel-id), excluding
+ * the id-less `@channel` keyword. Copied from the backend's extractChannelMentions
+ * (apps/backend/src/utils/mentionParser.ts); keep the two in step.
+ */
+export function extractChannelMentionIds(htmlContent: string): string[] {
+  const channelMentionRegex = /<span[^>]*data-channel-mention[^>]*>/g;
+  // Accept either quote style: Slack blocks/attachments emit single-quoted spans (isStringified).
+  const channelIdRegex = /data-channel-id=(["'])([^"']+)\1/;
+
+  const channelIds = [...htmlContent.matchAll(channelMentionRegex)]
+    .map(spanMatch => spanMatch[0].match(channelIdRegex)?.[2] ?? null)
+    .filter((id): id is string => id !== null);
+
+  return [...new Set(channelIds)];
+}
+
+/**
  * Parsing half of the backend's extractAllUsersForNotification (utils/mentionUtils.ts):
  * the same token formats, with every DB/Redis lookup left to the caller. `handles` are
  * the ZWSP `@name` tokens, which the backend resolves as user names and group

@@ -37,6 +37,8 @@ export const EXTRACTORS = [
   'forwardedHasOptionalText',
   'rawLength',
   'parentAnchorType',
+  'channelMentionIds',
+  'mentionUsernames',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -124,6 +126,10 @@ export interface ExtractorOutput {
   forwardedOptionalTextLength: number;
   /** Forwarded message: it carries optional text. */
   forwardedHasOptionalText: boolean;
+  /** Channels referenced as `#channel` spans (`data-channel-mention` with `data-channel-id`), deduplicated; not `@channel`. */
+  channelMentionIds: string[];
+  /** Names of the users mentioned, one per user: a span's `data-username`, a `<userid:…>` token's id (no name to read). */
+  mentionUsernames: string[];
 }
 
 /**
@@ -194,6 +200,8 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   forwardedOptionalTextGroupIds: z.array(z.string()).optional(),
   forwardedOptionalTextLength: z.number().optional(),
   forwardedHasOptionalText: z.boolean().optional(),
+  channelMentionIds: z.array(z.string()).optional(),
+  mentionUsernames: z.array(z.string()).optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

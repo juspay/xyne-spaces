@@ -24,6 +24,7 @@ packages:
   - packages/kata-sdk
   - packages/litellm-client
   - packages/cache
+  - packages/orchestrator
   - packages/xyne-claw-shared
   - packages/xyne-claw-mcp
   - packages/xyne-claw-pi-plugin

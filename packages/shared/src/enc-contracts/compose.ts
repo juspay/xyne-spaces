@@ -196,11 +196,17 @@ export function isComposeTemplateName(name: unknown): name is ComposeTemplateNam
  * Runs template `name` on `inputs` as they arrive over the wire (unreadable fields as plain
  * strings): validated against the template's shape, then built. The transformer's one entry
  * point; the backend runs it too, on the values it holds, when database encryption is off.
+ * `templates` widens the set beyond COMPOSE_TEMPLATES (the indexing ones live in
+ * `@xyne/shared/indexing`, apart from what the dashboard bundles).
  * Throws on an unknown template or inputs that do not match.
  */
-export function runComposeTemplate(name: string, inputs: unknown): string {
-  if (!isComposeTemplateName(name)) throw new Error(`unknown compose template "${name}"`);
-  const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
+export function runComposeTemplate(
+  name: string,
+  inputs: unknown,
+  templates: Readonly<Record<string, ComposeTemplate>> = COMPOSE_TEMPLATES,
+): string {
+  const template = Object.prototype.hasOwnProperty.call(templates, name) ? templates[name] : undefined;
+  if (!template) throw new Error(`unknown compose template "${name}"`);
   const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
   const plain: Record<string, unknown> = { ...parsed };
   for (const field of template.unreadableFields) {

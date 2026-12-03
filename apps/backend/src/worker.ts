@@ -7,6 +7,7 @@ import { DatabaseClient } from '@/database/client'
 import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
 import { vespaWorker } from './workers/vespaWorker'
+import { startIndexingOrchestrator, startOrchestratorSearch, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
 // import {
 //   startDriveImportWorker,
@@ -111,6 +112,11 @@ class WorkerService {
       // Disabled (LLM)
       // const messageClassificationEnabled = appConfig.messageClassificationEnabled
       const enableNotificationProducer = appConfig.notificationProducerEnabled;
+
+      // Before the Vespa workers, so the first job they take can be handed off. An orchestrator-only pod
+      // (ORCHESTRATOR_LANES, no Vespa worker) serves its lanes from here.
+      startIndexingOrchestrator()
+      startOrchestratorSearch()
 
       if (vespaEnabled) {
         await vespaWorker.start()
@@ -497,6 +503,8 @@ class WorkerService {
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.shutdown()
       }
+      // After both Vespa workers, so neither hands a job off to a stopped orchestrator.
+      await stopIndexingOrchestrator()
       // if (appConfig.enableDriveImportWorker) {
       //   await closeDriveImportQueue()
       // }

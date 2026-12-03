@@ -1,5 +1,6 @@
 import Bull from 'bull';
 import vespaClient from '@/vespa/client';
+import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { logger } from '@/utils/logger';
 import { InsertDocument, samTranscriptSchema, VespaSchema } from '@/vespa/src/types';
 import { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
@@ -7,6 +8,7 @@ import { fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapp
 import { vespaPostIngestHooks } from './vespaPostIngestHooks';
 import { config } from '@/config/env';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
+import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexing/orchestratorHost';
 
 /**
  * The workspace a document's encrypted twins go under: the mapped document's own workspaceId, else its source row's
@@ -172,6 +174,11 @@ export class VespaWorker {
 
 		const { schema, docId, jobType, app } = job.data;
 
+		if (handledByOrchestrator(job.data)) {
+			logger.info(`[VESPA_WORKER] Handing ${jobType} ${schema}/${docId} to the indexing orchestrator (Job ID: ${job.id})`);
+			return handOffToOrchestrator(job);
+		}
+
 		logger.info(
 			`[VESPA_WORKER] Processing ${jobType} job for ${schema}/${docId} (Job ID: ${job.id}, Job Name: ${job.name})`
 		);
@@ -229,6 +236,10 @@ export class VespaWorker {
 					mapped: this.summarizeMappedDoc(mappedData as Record<string, unknown>),
 				});
 			}
+
+			// With client encryption on, extracted file chunks are the encryption service's ciphertext:
+			// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
+			if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { required: false });
 
 			const handlers: Record<VespaJobType, () => Promise<void>> = {
 				feed: () => this.handleFeed(schema, mappedData as InsertDocument, writeWorkspaceId),

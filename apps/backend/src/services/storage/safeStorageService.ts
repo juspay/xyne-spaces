@@ -113,6 +113,16 @@ export class SafeStorageService implements StorageService {
     return { ...result, size: await sealed.plaintextBytes };
   }
 
+  /**
+   * The object's bytes for the encryption service to open (`extractFile`): a container as stored,
+   * which only that service can read; anything else as `getFileBuffer` reads it.
+   */
+  async getStoredBuffer(path: string): Promise<Buffer> {
+    const stored = await this.storedAs(path);
+    if (stored.kind === 'container') return this.inner.getFileBuffer(path);
+    return this.inner.getFileBuffer(path, undefined, csekKey(stored));
+  }
+
   async getFileBuffer(path: string, maxRetries?: number): Promise<Buffer> {
     const stored = await this.storedAs(path);
     if (stored.kind === 'container') return collect(await this.openContainer(path));
