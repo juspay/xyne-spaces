@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
    import {
      VespaSearchHit,
      VespaChatMessageDocument,
@@ -15,7 +14,8 @@ import { PrismaClient } from '@prisma/client';
      VespaCallDocument
    } from '@/vespa/src/types';
    import { logger } from '@/utils/logger';
-   
+import type { Db } from '@/database/db';
+
    // Frontend-compatible result type (matches DisplaySearchResult from dashboard/src/types/search.ts)
    
    
@@ -145,7 +145,7 @@ import { PrismaClient } from '@prisma/client';
     */
    export async function transformVespaResults(
      hits: VespaSearchHit[],
-     prisma: PrismaClient,
+     prisma: Db,
      includeDebugInfo = false,
      // When true, drop results resolving to an archived ticket (cmd+k always; full-page Desk
      // unless "Show archived" is on). Default false keeps every other caller unchanged.

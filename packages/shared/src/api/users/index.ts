@@ -1,4 +1,5 @@
 import { route } from '../../enc-contracts/api-route.js';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 import { CalendarVisibility } from '../../zero/types.js';
 
@@ -30,8 +31,9 @@ const historyPreviewEntry = z.object({
   conversationId: z.string(),
   /** Epoch milliseconds. */
   createdAt: z.number(),
-  initialMessage: z.object({ senderId: z.string(), content: z.string(), senderName: z.string() }).nullable(),
-  attachments: z.array(z.object({ id: z.string(), originalFilename: z.string() })),
+  // Message.content and MessageAttachment.originalFilename are sealed.
+  initialMessage: z.object({ senderId: z.string(), content: unreadableString(), senderName: z.string() }).nullable(),
+  attachments: z.array(z.object({ id: z.string(), originalFilename: unreadableString() })),
 });
 
 export const users = route('/users', {
@@ -87,7 +89,7 @@ export const users = route('/users', {
           orgMemberId: z.string(),
           leftAt: dateish.nullable(),
           statusEmoji: z.string().nullable(),
-          statusContent: z.string().nullable(),
+          statusContent: unreadableString().nullable(),
           statusExpiryAt: dateish.nullable(),
           lastActiveAt: dateish.nullable(),
           notificationsPausedUntil: dateish.nullable(),
@@ -119,7 +121,8 @@ export const users = route('/users', {
               id: z.string(),
               accessibleEntityId: z.string(),
               accessibleEntityType: z.string(),
-              entityName: z.string(),
+              // A canvas title is sealed, so every entity name goes out as one (composed on the server).
+              entityName: unreadableString(),
               createdAt: dateish,
               invitedBy: z.string(),
               invitedByName: z.string().nullable(),

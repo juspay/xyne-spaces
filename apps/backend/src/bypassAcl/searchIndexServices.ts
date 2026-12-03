@@ -1,5 +1,5 @@
-import type { Prisma } from '@prisma/client';
 import { rawQuery } from './base';
+import type { DbTx } from '@/database/db';
 
 /**
  * Relocated from apps/core/conversationUtils's message delete path. `message_search` is a
@@ -7,7 +7,7 @@ import { rawQuery } from './base';
  * parameter unchanged.
  */
 export function deleteMessageSearchRow(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   messageId: string,
 ): Promise<number> {
   return rawQuery(

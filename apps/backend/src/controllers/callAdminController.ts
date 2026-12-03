@@ -1,4 +1,3 @@
-import type { Call } from '@prisma/client';
 import { ZodError } from 'zod';
 import { WorkspaceRole, api } from '@xyne/shared';
 import { logger } from '@/utils/logger';
@@ -16,6 +15,7 @@ import {
   CallAdminListCallsQuerySchema,
   CallAdminListSeriesQuerySchema,
 } from '@/validators/callValidator';
+import type { DbCall } from '@/database/db';
 
 /** `audit` is appended to the action's log line, for details the action/actor pair can't show. */
 type CallActionResult<B extends Record<string, unknown>> = { status?: number; body?: B; audit?: string } | void;
@@ -100,7 +100,7 @@ export class CallAdminController {
     reply: Reply,
     action: CallAdminAction,
     failureMessage: string,
-    run: (call: Call, actor: CallAdminActor) => Promise<CallActionResult<B>>,
+    run: (call: DbCall, actor: CallAdminActor) => Promise<CallActionResult<B>>,
   ): Promise<{ success: true } & B> {
     // Hoisted so a refusal can still name who was asking.
     let actor: CallAdminActor | null = null;

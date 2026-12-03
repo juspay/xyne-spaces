@@ -1,11 +1,11 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import {
   SDLC_MEMBERSHIP_RELATION,
   SDLC_TRACK_MEMBERSHIP_RELATION,
 } from '@xyne/shared/sdlc';
 import { AppError } from '@/middleware/errorHandler';
+import type { DbOrTx } from '@/database/db';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+type Db = DbOrTx;
 
 /**
  * The hub a repository belongs to, oldest membership first. Returns null when it

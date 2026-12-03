@@ -1,8 +1,8 @@
-import { Prisma } from '@prisma/client';
 import { MailboxState } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import type { DbTx } from '@/database/db';
 
 export interface ApplyConversationLabelInput {
   conversationId: string;
@@ -29,7 +29,7 @@ interface ArchiveConversationMailboxInput {
   userId: string;
 }
 
-type LabelDatabaseClient = typeof db | Prisma.TransactionClient;
+type LabelDatabaseClient = typeof db | DbTx;
 
 /**
  * Failures that mean "this thread is no longer labelable" rather than "the apply

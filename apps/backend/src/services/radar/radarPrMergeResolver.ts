@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/shared';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -67,7 +68,7 @@ interface LinkMessage {
   messageId: string;
   conversationId: string;
   senderId: string;
-  content: string;
+  content: UnreadableString;
   createdAt: Date;
 }
 

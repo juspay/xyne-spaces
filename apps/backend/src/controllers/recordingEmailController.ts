@@ -331,7 +331,7 @@ export class RecordingEmailController {
     if (!canvasId) return null;
     const canvas = await db.canvas.findFirst({
       where: { id: canvasId, workspaceId },
-      select: { id: true, title: true },
+      select: { id: true },
     });
     if (!canvas) return null;
 
@@ -339,7 +339,8 @@ export class RecordingEmailController {
     return {
       kind,
       label: isNotes ? 'My notes' : 'Detailed summary',
-      filename: `${filenameStem(canvas.title, isNotes ? 'my-notes' : 'detailed-summary')}.md`,
+      // The canvas title is sealed, so the listed name is the generic one.
+      filename: `${isNotes ? 'my-notes' : 'detailed-summary'}.md`,
       mimeType: 'text/markdown',
       detail: 'Markdown',
     };

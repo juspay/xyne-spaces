@@ -1,8 +1,8 @@
-import type { Call } from '@prisma/client';
 import { logger } from '@/utils/logger';
 import { tagService, TagServiceError } from '@/tags/service';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { normalizeTagName, TAG_FORMAT_REGEX, TagMethod } from '@xyne/shared';
+import type { DbCall } from '@/database/db';
 
 // Generic Tag framework sourceType/category for call labels. No configKey is
 // used, so tagService.createTag skips the "category must be configured" check
@@ -27,7 +27,7 @@ class CallLabelService {
   }
 
   /** Reuses this call's existing tag for `slug`, else creates one. */
-  async getOrCreateLabelTag(call: Call, slug: string, method: TagMethod): Promise<string | null> {
+  async getOrCreateLabelTag(call: DbCall, slug: string, method: TagMethod): Promise<string | null> {
     const existing = await tagRepository.findActiveTag(call.id, CALL_TAG_SOURCE_TYPE, CALL_LABEL_CATEGORY, slug);
     if (existing) {
       // Typing a label an LLM/automated pass only suggested asserts it just as the tick button does.
@@ -59,7 +59,7 @@ class CallLabelService {
 
   /** Persists generated label text as Tag rows of `method`, returning ids for Call.labels. */
   async persistGeneratedLabels(
-    call: Call,
+    call: DbCall,
     rawLabels: string[],
     method: TagMethod = TagMethod.LLM,
     logPath?: string,

@@ -28,6 +28,7 @@ import {
 } from '../queue/desk-label-backfill.queue';
 import { createRuleTx2 } from '@/bypassAcl/transactions/deskLabelRulesService';
 import { archivePersonalTx } from '@/bypassAcl/transactions/deskLabelRulesService';
+import type { DbTx } from '@/database/db';
 
 export const DeskLabelRulesPayloadSchema = z.object({
   channelId: z.string().min(1),
@@ -67,7 +68,7 @@ export interface DeskLabelRulesCreateResult {
   backfill: DeskLabelBackfillOutcome | null;
 }
 
-type DeskRulesDbClient = typeof db | Prisma.TransactionClient;
+type DeskRulesDbClient = typeof db | DbTx;
 
 interface DeskRuleCursor {
   id: string;

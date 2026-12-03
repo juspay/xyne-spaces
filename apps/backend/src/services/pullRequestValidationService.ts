@@ -13,7 +13,7 @@ import {
   REQUIRED_SPEC_SECTIONS,
   validateSpecSections,
 } from '@/utils/specValidation';
-import { sanitizeProjectCode, isValidProjectCode, VCSProviderType } from '@xyne/shared';
+import { sanitizeProjectCode, isValidProjectCode, VCSProviderType, type UnreadableString } from '@xyne/shared';
 import { config as appConfig } from '@/config/env';
 
 // PR validation constants (shared by the Bitbucket and GitHub webhook paths)
@@ -63,7 +63,7 @@ interface ValidationResult {
   /** Set when validation failed on infrastructure, not on the PR itself. */
   failureKind?: 'internal-error';
   xyneId?: string;
-  ticketDescription?: string | null;
+  ticketDescription?: UnreadableString | null;
 }
 
 /**

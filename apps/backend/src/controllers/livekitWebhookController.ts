@@ -1,7 +1,6 @@
 import { WebhookReceiver, WebhookEvent } from 'livekit-server-sdk';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { type Call } from '@prisma/client';
 import { CallOrigin, CallStatus, CallType, InvitationResponse } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -24,6 +23,7 @@ import { emitCallEnded } from '@/automations/triggers/call.trigger';
 import { noteTakerWebhookController } from '@/controllers/noteTakerWebhookController';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
 import { handleParticipantJoinedTx } from '@/bypassAcl/transactions/livekitWebhookController';
+import type { DbCall } from '@/database/db';
 
 export class LiveKitWebhookController {
   private receiver: WebhookReceiver;
@@ -33,7 +33,7 @@ export class LiveKitWebhookController {
   }
 
   private async emitCallEndedAutomation(
-    call: Call,
+    call: DbCall,
     endedAt: Date,
     source: 'room_finished' | 'participant_left',
   ): Promise<void> {
@@ -43,11 +43,11 @@ export class LiveKitWebhookController {
         id: call.id,
         externalId: call.externalId,
         channelId: call.channelId,
-        title: call.title,
+        // Title and summary are sealed: automation payloads carry ids, and a consumer re-reads the call by id.
+        title: null,
         callType: call.callType as CallType,
         startedAt: call.startedAt,
         endedAt,
-        aiSummary: call.aiSummary,
         transcript: call.transcript,
         conversationId: metadata?.conversationId ?? null,
       });

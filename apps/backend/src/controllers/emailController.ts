@@ -17,7 +17,7 @@ import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { Prisma } from '@prisma/client';
-import { api, EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
+import { api, EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType, type UnreadableString } from '@xyne/shared';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
@@ -649,7 +649,7 @@ export class EmailController {
       let storedAttachments: Array<{
         id: string;
         url: string;
-        originalFilename: string;
+        originalFilename: UnreadableString;
         size: number;
         mimetype: string;
       }> = [];

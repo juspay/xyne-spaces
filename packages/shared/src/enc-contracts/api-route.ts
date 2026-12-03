@@ -159,29 +159,50 @@ function unreadableFieldsOf(body: unknown): string[] {
   return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
 }
 
-/** A field of an answer: object keys, and `[]` for every element of an array (`items`, `[]`, `text`). */
+/**
+ * A field of an answer: object keys, and `[]` for every element of an array (`items`, `[]`,
+ * `text`). A path ending in `@repeat:<n>` marks a recursive schema (`z.lazy`, e.g. a folder's
+ * `children` of the same shape): at that point every field found under the first `n` segments
+ * applies again, as deep as the answer goes.
+ */
 export type ResponseFieldPath = readonly string[];
+
+/** The segment that marks a recursive schema; `<n>` is the length of the path it repeats from. */
+export const REPEAT_SEGMENT_PREFIX = '@repeat:';
 
 const responsePaths = new WeakMap<object, ResponseFieldPath[]>();
 
-function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPath[]): void {
+function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPath[], ancestors: Map<unknown, number> = new Map()): void {
   if (isUnreadableSchema(schema)) {
     out.push(path);
     return;
   }
-  const def = (schema as { def?: { type?: string; innerType?: unknown; shape?: Record<string, unknown>; element?: unknown } } | undefined)?.def;
+  const def = (schema as { def?: { type?: string; innerType?: unknown; shape?: Record<string, unknown>; element?: unknown; getter?: () => unknown } } | undefined)?.def;
   switch (def?.type) {
+    case 'lazy': {
+      const inner = def.getter?.();
+      const repeatFrom = ancestors.get(inner);
+      // Already inside this schema: repeat its fields here instead of walking it again forever.
+      if (repeatFrom !== undefined) {
+        out.push([...path, `${REPEAT_SEGMENT_PREFIX}${repeatFrom}`]);
+        return;
+      }
+      collectUnreadable(inner, path, out, ancestors);
+      return;
+    }
     case 'optional':
     case 'nullable':
     case 'default':
     case 'readonly':
-      collectUnreadable(def.innerType, path, out);
+      collectUnreadable(def.innerType, path, out, ancestors);
       return;
-    case 'object':
-      for (const [key, field] of Object.entries(def.shape ?? {})) collectUnreadable(field, [...path, key], out);
+    case 'object': {
+      const inside = new Map(ancestors).set(schema, path.length);
+      for (const [key, field] of Object.entries(def.shape ?? {})) collectUnreadable(field, [...path, key], out, inside);
       return;
+    }
     case 'array':
-      collectUnreadable(def.element, [...path, '[]'], out);
+      collectUnreadable(def.element, [...path, '[]'], out, ancestors);
       return;
     default:
       // Unions, records and the rest are not looked into: an UnreadableString there is not a
@@ -194,7 +215,7 @@ function collectUnreadable(schema: unknown, path: string[], out: ResponseFieldPa
  * The answer's `unreadableString()` fields, at any depth (`message.text`, `items[].text`): the
  * fields a controller hands back as an UnreadableString, which the backend opens only as the
  * answer goes out (framework/unreadableResponse.ts). Looks through objects, arrays,
- * `.optional()`, `.nullable()` and `.default()`.
+ * `.optional()`, `.nullable()`, `.default()` and recursive `z.lazy` schemas (see ResponseFieldPath).
  */
 export function unreadableResponsePaths(contract: { response: unknown }): ResponseFieldPath[] {
   const key = contract as object;

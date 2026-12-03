@@ -1,4 +1,4 @@
-import { isCiphertextValue, reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/shared';
+import { REPEAT_SEGMENT_PREFIX, isCiphertextValue, reveal, UnreadableString, unreadableResponsePaths, type AnyRouteContract, type ResponseFieldPath } from '@xyne/shared';
 
 /**
  * The response boundary, as unreadableTransaction.ts is the database write's: the one place an
@@ -30,7 +30,24 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const fieldName = (path: readonly (string | number)[]) => path.join('.') || '(answer)';
 
 /** `value` with the field at `path` opened (containers copied on the way, the input untouched). */
-function openAt(value: unknown, path: ResponseFieldPath, at: number, where: (string | number)[]): unknown {
+function openAt(value: unknown, path: ResponseFieldPath, at: number, where: (string | number)[], all: readonly ResponseFieldPath[]): unknown {
+  const segment = path[at];
+  if (segment?.startsWith(REPEAT_SEGMENT_PREFIX)) {
+    // A recursive schema: every field under the repeated prefix applies again from here.
+    const from = Number(segment.slice(REPEAT_SEGMENT_PREFIX.length));
+    const prefix = path.slice(0, from);
+    // The repeated fields, re-based to here (a repeat marker inside them moves by `from` too).
+    const relative = all
+      .filter((other) => other.length > from && prefix.every((part, index) => other[index] === part))
+      .map((other) =>
+        other.slice(from).map((part) =>
+          part.startsWith(REPEAT_SEGMENT_PREFIX) ? `${REPEAT_SEGMENT_PREFIX}${Number(part.slice(REPEAT_SEGMENT_PREFIX.length)) - from}` : part,
+        ),
+      );
+    let opened = value;
+    for (const field of relative) opened = openAt(opened, field, 0, where, relative);
+    return opened;
+  }
   if (at === path.length) {
     if (value instanceof UnreadableString) return reveal(value);
     // Ciphertext as it was read (a read replica row): sent as it is, and the answer step
@@ -38,12 +55,11 @@ function openAt(value: unknown, path: ResponseFieldPath, at: number, where: (str
     if (typeof value === 'string' && !isCiphertextValue(value)) throw new UnreadableResponseError(fieldName(where), 'is encrypted in the contract but holds readable text');
     return value; // absent or null: the answer check decides
   }
-  const segment = path[at];
   if (segment === '[]') {
-    return Array.isArray(value) ? value.map((item, index) => openAt(item, path, at + 1, [...where, index])) : value;
+    return Array.isArray(value) ? value.map((item, index) => openAt(item, path, at + 1, [...where, index], all)) : value;
   }
   if (!isPlainObject(value) || !(segment in value)) return value;
-  return { ...value, [segment]: openAt(value[segment], path, at + 1, [...where, segment]) };
+  return { ...value, [segment]: openAt(value[segment], path, at + 1, [...where, segment], all) };
 }
 
 /** The first UnreadableString left in `value` (one no marked field accounts for), else undefined. */
@@ -65,7 +81,8 @@ function strayBox(value: unknown, where: (string | number)[]): string | undefine
 
 function openMarked(contract: AnyRouteContract, answer: unknown): unknown {
   let opened = answer;
-  for (const path of unreadableResponsePaths(contract)) opened = openAt(opened, path, 0, []);
+  const paths = unreadableResponsePaths(contract);
+  for (const path of paths) opened = openAt(opened, path, 0, [], paths);
   const stray = strayBox(opened, []);
   if (stray) throw new UnreadableResponseError(stray, 'holds an UnreadableString but is not encrypted in the contract');
   return opened;

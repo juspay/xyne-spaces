@@ -17,7 +17,8 @@
  * Inserts the pending_split row; the splitter takes over.
  */
 import { db } from '@/database/client';
-import { IngestionStatus, AttachmentEntityType } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
+import { IngestionStatus, AttachmentEntityType, derive } from '@xyne/shared';
 import { routeDoclingIntake } from '@/bypassAcl/doclingIngestServices';
 import { SubApp } from '@/vespa/src/types';
 import { config } from '@/config/env';
@@ -118,7 +119,15 @@ const routeCollection = async (fileId: string): Promise<boolean> => {
 const routeAttachment = async (attachmentId: string, app: SubApp): Promise<boolean> => {
   const att = await db.messageAttachment.findUnique({ where: { id: attachmentId } });
   if (!att?.url) return false;
-  const sourceKey = await resolveSourceKey(att.mimetype, att.originalFilename, att.url);
+  // The stored filename is sealed; only its extension decides the route (and the conversion format).
+  const facts = await readRowFacts(
+    'MessageAttachment',
+    att,
+    { originalFilename: { fileExtension: derive.fileExtension } },
+    att.workspaceId,
+  );
+  const extension = facts.originalFilename?.fileExtension;
+  const sourceKey = await resolveSourceKey(att.mimetype, extension ? `file.${extension}` : null, att.url);
   if (!sourceKey) return false;
 
   const { basePriority } = inferDoclingSourcePriority({ collectionId: '' });

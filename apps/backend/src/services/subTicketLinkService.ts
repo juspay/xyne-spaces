@@ -1,7 +1,7 @@
 import { unlinkSubTicketTx } from '@/bypassAcl/transactions/subTicketLinkService';
 import { linkExistingSubTicketTx } from '@/bypassAcl/transactions/subTicketLinkService';
 import { v4 as uuidv4 } from 'uuid';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import {
   ActivityClassification,
   BoardType,
@@ -17,8 +17,9 @@ import { notificationService } from '@/services/notificationService';
 import { logger } from '@/utils/logger';
 import { getFormFieldUserActors } from '@/utils/ticketActorUtils';
 import { subTicketLinkClosesLoop } from '@/bypassAcl/subTicketServices';
+import type { Db, DbTx } from '@/database/db';
 
-type PrismaTx = Prisma.TransactionClient;
+type PrismaTx = DbTx;
 
 export interface SubTicketLinkActor {
   userId: string;
@@ -80,7 +81,7 @@ function aclFor(
   return ACLFactory.getACL(
     model,
     { userId: actor.userId, workspaceId: actor.workspaceId, role: actor.role },
-    tx as unknown as PrismaClient,
+    tx as unknown as Db,
   );
 }
 

@@ -1,6 +1,6 @@
-import type { PrismaClient, Prisma } from '@prisma/client';
 import { logger } from '@/utils/logger';
 import { asSystem, type TableName } from './base';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Relocated from sdlc/sdlcNavTarget.ts. Keyed on the entity id alone, so every load runs as
@@ -46,7 +46,7 @@ export function memoizeAsSystem<A, T>(
  * cross-workspace parent FK) would otherwise be filtered to null and this would spuriously throw.
  */
 export async function resolveWorkspaceIdFromModel(
-  prisma: PrismaClient | Prisma.TransactionClient,
+  prisma: Db | DbTx,
   model: string,
   where: Record<string, unknown>,
 ): Promise<string> {

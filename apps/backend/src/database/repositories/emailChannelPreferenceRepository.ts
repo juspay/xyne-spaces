@@ -4,8 +4,8 @@
  */
 
 import { DatabaseClient } from '../client';
-import { EmailChannelPreference } from '@prisma/client';
 import { isDeskChannelType, EmailMergeMode, DeskType } from '@xyne/shared';
+import type { DbEmailChannelPreference } from '@/database/db';
 
 export class EmailChannelPreferenceRepository {
   private db = DatabaseClient.getInstance();
@@ -36,7 +36,7 @@ export class EmailChannelPreferenceRepository {
   /**
    * Find preference by channel ID
    */
-  async findByChannelId(channelId: string): Promise<EmailChannelPreference | null> {
+  async findByChannelId(channelId: string): Promise<DbEmailChannelPreference | null> {
     return await this.db.emailChannelPreference.findUnique({
       where: { channelId },
     });

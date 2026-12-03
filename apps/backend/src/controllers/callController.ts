@@ -1451,7 +1451,7 @@ export class CallController {
       }
 
       // 4. Get AI summary if available
-      const summary = call.aiSummary || null;
+      const summary = call.aiSummary ?? null;
 
       // 5. Generate PRD and post to conversation
       const { customPrompt } = z.object({

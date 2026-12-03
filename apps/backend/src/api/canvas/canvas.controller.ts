@@ -1025,7 +1025,8 @@ export async function uploadCanvasFile(
 
     return {
       attachmentId: attachment.id,
-      fileName: attachment.originalFilename,
+      // The stored name is sealed; echo the name this request uploaded (the row was written from it).
+      fileName: file.originalname,
       fileSize: attachment.size,
       mimeType: attachment.mimetype,
       thumbnailUrl: attachment.thumbnailUrl,

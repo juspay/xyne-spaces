@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UnreadableString, isUnreadableSchema, reveal, unreadableString } from './unreadable-string.js';
+import { UnreadableString, holdsUnreadableSchema, reveal, unreadableString } from './unreadable-string.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from '../forwardedMessage.js';
 import {
   addReplyToData,
@@ -7,8 +7,9 @@ import {
   parseRepliesMd,
   serializeParentMessageMd,
   serializeRepliesMd,
+  serializeTicketMd,
 } from '../utils/activityMetadataParser.js';
-import type { ConversationAnchorType } from '../utils/activityMetadataParser.js';
+import type { ConversationAnchorType, TicketCardSummary } from '../utils/activityMetadataParser.js';
 import type { MessageType } from '../zero/schema.js';
 import { SlackBlockKitParser } from '../slack/blockKitParser.js';
 import { applySlackHandleMentions, applySlackMentions, type SlackMentionTargets } from '../slack/mentions.js';
@@ -35,7 +36,7 @@ import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js'
 export interface ComposeTemplate<S extends z.ZodObject = z.ZodObject> {
   name: string;
   inputs: S;
-  /** The fields `inputs` marks `unreadableString()`. */
+  /** The fields `inputs` marks `unreadableString()`, or that hold one (in an array or object). */
   unreadableFields: readonly string[];
   build: (inputs: z.input<S>) => string;
 }
@@ -48,7 +49,7 @@ export function defineComposeTemplate<S extends z.ZodObject>(template: {
   return {
     ...template,
     unreadableFields: Object.entries(template.inputs.shape)
-      .filter(([, field]) => isUnreadableSchema(field))
+      .filter(([, field]) => holdsUnreadableSchema(field))
       .map(([name]) => name),
   };
 }
@@ -367,6 +368,106 @@ export const markdownContentTemplate = defineComposeTemplate({
   build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
+/** One part of a joinText value: plain text, or a sealed value with the steps applied to it. */
+const joinTextPartSchema = z.union([
+  z.string(),
+  z.object({
+    sealed: unreadableString().nullable(),
+    /** Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml (HTML to plain text). */
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml'])).optional(),
+    /** Cut to this many characters after the steps. */
+    maxLength: z.number().int().positive().optional(),
+    /** Used when the sealed value is null or empty after the steps. */
+    fallback: z.string().optional(),
+  }),
+]);
+
+/**
+ * HTML to plain text, as the backend did for desk tickets and previews: block ends and line breaks
+ * become spaces, tags go, the common entities are decoded, whitespace is collapsed and trimmed.
+ */
+const stripHtmlText = (text: string) =>
+  text
+    .replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const escapeHtmlText = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/**
+ * Text built from plain parts and sealed values, for values the backend builds but must not read:
+ * a recording's file name from the call title, a canvas title ("Detailed Summary - <title>"), a
+ * scheduled message's body, an activity line. Each sealed part can be trimmed, HTML-escaped, cut
+ * and given a fallback; the result is encrypted again, so the text never comes back.
+ */
+export const joinTextTemplate = defineComposeTemplate({
+  name: 'joinText',
+  inputs: z.object({ parts: z.array(joinTextPartSchema), maxLength: z.number().int().positive().optional() }),
+  build: inputs => {
+    const text = inputs.parts
+      .map(part => {
+        if (typeof part === 'string') return part;
+        let value = (part.sealed as unknown as string | null) ?? '';
+        for (const step of part.steps ?? []) value = step === 'trim' ? value.trim() : step === 'stripHtml' ? stripHtmlText(value) : escapeHtmlText(value);
+        if (part.maxLength !== undefined) value = value.slice(0, part.maxLength);
+        return value === '' && part.fallback !== undefined ? part.fallback : value;
+      })
+      .join('');
+    return inputs.maxLength !== undefined ? text.slice(0, inputs.maxLength) : text;
+  },
+});
+
+/**
+ * `conversations.ticket_md`: the ticket card snapshot (serializeTicketMd), sealed because it
+ * carries the ticket's description. Everything else in it is plain ticket data.
+ */
+export const ticketMdTemplate = defineComposeTemplate({
+  name: 'ticketMd',
+  inputs: z.object({
+    id: z.string().min(1),
+    title: z.string().nullable().optional(),
+    description: unreadableString().nullable().optional(),
+    statusV2: z.string().nullable().optional(),
+    priority: z.string().nullable().optional(),
+    assignedTo: z.string().nullable().optional(),
+    createdBy: z.string().nullable().optional(),
+    createdAt: z.number().nullable().optional(),
+    eta: z.number().nullable().optional(),
+    xyneId: z.string().nullable().optional(),
+    stageName: z.string().nullable().optional(),
+    ticketType: z.string().nullable().optional(),
+    channelId: z.string().nullable().optional(),
+    conversationId: z.string().nullable().optional(),
+  }),
+  build: inputs => {
+    const md = serializeTicketMd(inputs as unknown as TicketCardSummary);
+    if (md === null) throw new Error('ticketMd: no ticket id');
+    return md;
+  },
+});
+
+/**
+ * A ticket's DESCRIPTION activity value: `{ field: 'description', oldValue, newValue }` as one
+ * JSON text, built from the sealed descriptions and encrypted once as a whole (TicketActivity.value
+ * on DESCRIPTION rows is sealed; every other activity row is plain JSON).
+ */
+export const descriptionActivityTemplate = defineComposeTemplate({
+  name: 'descriptionActivity',
+  inputs: z.object({
+    oldValue: unreadableString().nullable(),
+    newValue: unreadableString().nullable(),
+  }),
+  build: inputs => JSON.stringify({ field: 'description', oldValue: inputs.oldValue ?? null, newValue: inputs.newValue ?? null }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   forwardedMessage: forwardedMessageTemplate,
@@ -376,6 +477,9 @@ export const COMPOSE_TEMPLATES = {
   repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
+  joinText: joinTextTemplate,
+  ticketMd: ticketMdTemplate,
+  descriptionActivity: descriptionActivityTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;
@@ -395,9 +499,16 @@ export function runComposeTemplate(name: string, inputs: unknown): string {
   const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
   const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
   const plain: Record<string, unknown> = { ...parsed };
-  for (const field of template.unreadableFields) {
-    const value = parsed[field];
-    if (value instanceof UnreadableString) plain[field] = reveal(value);
-  }
+  for (const field of template.unreadableFields) plain[field] = openForTemplate(parsed[field]);
   return template.build(plain as z.input<typeof template.inputs>);
+}
+
+/** A parsed input with every UnreadableString in it (at any depth) as the string it holds. */
+function openForTemplate(value: unknown): unknown {
+  if (value instanceof UnreadableString) return reveal(value);
+  if (Array.isArray(value)) return value.map(openForTemplate);
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, openForTemplate(item)]));
+  }
+  return value;
 }

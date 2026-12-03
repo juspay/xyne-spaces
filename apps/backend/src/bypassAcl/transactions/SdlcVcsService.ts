@@ -7,7 +7,7 @@ import type { StoredSdlcVcsCredential } from '@/sdlc/vcs/SdlcVcsCredentialStore'
 import { PROVIDER_LABEL, SdlcVcsService } from '@/sdlc/vcs/SdlcVcsService';
 import { Prisma } from '@prisma/client';
 import type { RepositoryRow } from '@/sdlc/vcs/SdlcVcsService';
-
+import type { DbTx } from '@/database/db';
 
 export function updateCredentialTx(self: SdlcVcsService, credentialId: string, actor: SdlcActor, input: { name?: string | undefined; token?: string | undefined; }, validation: ValidatedCredential | undefined) {
   return transaction(['ExternalSource', 'Repo'], 'updateCredential: credential save and linked repo capability reset must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
@@ -142,14 +142,14 @@ export function invalidateCredentialTx(self: SdlcVcsService, input: { workspaceI
   });
 }
 
-export async function resetLinkedCapabilities(tx: Prisma.TransactionClient, workspaceId: string, credentialId: string): Promise<void> {
+export async function resetLinkedCapabilities(tx: DbTx, workspaceId: string, credentialId: string): Promise<void> {
     await tx.repo.updateMany({
       where: { workspaceId, vcsCredentialId: credentialId },
       data: { accessCapabilities: [] },
     });
   }
 
-export async function credentialUnchanged(self: SdlcVcsService, tx: Prisma.TransactionClient, repo: RepositoryRow, expectedState: string | null): Promise<boolean> {
+export async function credentialUnchanged(self: SdlcVcsService, tx: DbTx, repo: RepositoryRow, expectedState: string | null): Promise<boolean> {
     if (!repo.workspaceId) return false;
     const current = await tx.repo.findUnique({
       where: { id: repo.id },

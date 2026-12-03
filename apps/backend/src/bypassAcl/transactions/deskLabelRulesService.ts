@@ -8,6 +8,8 @@ import { transaction } from '../base';
 import type { AutomationConfig } from '@/automations/types/automation-config';
 import { Prisma, Workflow } from '@prisma/client';
 import type { DeskLabelRulesPayload } from '@/automations/services/desk-label-rules.service';
+import type { DbTx } from '@/database/db';
+
 export function createRuleTx2(self: DeskLabelRulesService, auth: { userId: string; workspaceId: string; }, payload: { channelId: string; labelName: string; color?: string | undefined; labelId?: string | undefined; name?: string | undefined; emailFilters?: { fromEmails?: string[] | undefined; fromDomains?: string[] | undefined; toEmails?: string[] | undefined; subjectContains?: string[] | undefined; bodyContains?: string[] | undefined; matchCase?: boolean | undefined; excludedFromEmails?: string[] | undefined; excludedFromDomains?: string[] | undefined; excludedToEmails?: string[] | undefined; excludedSubjectContains?: string[] | undefined; excludedBodyContains?: string[] | undefined; onlyNewThreads?: boolean | undefined; hasAttachments?: boolean | undefined; onlyReplies?: boolean | undefined; } | undefined; keepInInbox?: boolean | undefined; applyToExisting?: boolean | undefined; }, label: ResolvedConversationLabel, filterFingerprint: string, name: string, config: AutomationConfig) {
   return transaction(['DeskAutoLabelRuleReference', 'Workflow'], 'createRule: existing desk workflow lookup plus restore must commit atomically; tx is not ACL-wrapped', db, tx =>
     findOrRestoreExistingDeskWorkflow(self, tx, {
@@ -93,7 +95,7 @@ export function createRuleTx(self: DeskLabelRulesService, payload: { channelId: 
   });
 }
 
-export async function findOrRestoreExistingDeskWorkflow(self: DeskLabelRulesService, tx: Prisma.TransactionClient, params: {
+export async function findOrRestoreExistingDeskWorkflow(self: DeskLabelRulesService, tx: DbTx, params: {
       auth: { userId: string; workspaceId: string };
       channelId: string;
       label: ResolvedConversationLabel;
@@ -128,7 +130,7 @@ export async function findOrRestoreExistingDeskWorkflow(self: DeskLabelRulesServ
     return restoreArchivedDeskWorkflow(self, tx, archivedDuplicate, params);
   }
 
-export async function resolveOrCreateLabel(tx: Prisma.TransactionClient, payload: DeskLabelRulesPayload, auth: { userId: string; workspaceId: string }): Promise<ResolvedConversationLabel> {
+export async function resolveOrCreateLabel(tx: DbTx, payload: DeskLabelRulesPayload, auth: { userId: string; workspaceId: string }): Promise<ResolvedConversationLabel> {
     const labelName = payload.labelName.trim();
     const labelId = payload.labelId?.trim();
     const now = new Date();
@@ -192,7 +194,7 @@ export async function resolveOrCreateLabel(tx: Prisma.TransactionClient, payload
     return label;
   }
 
-export async function restoreArchivedDeskWorkflow(self: DeskLabelRulesService, tx: Prisma.TransactionClient, workflow: Workflow, params: {
+export async function restoreArchivedDeskWorkflow(self: DeskLabelRulesService, tx: DbTx, workflow: Workflow, params: {
       name: string;
       config: AutomationConfig;
       auth: { userId: string; workspaceId: string };

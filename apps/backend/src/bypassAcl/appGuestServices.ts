@@ -4,13 +4,14 @@
  * other people's org_members rows, and the guest token check, which runs before any request user
  * exists. apps/core/guestUtils decides what the app may touch; everything else there runs as the bot.
  */
-import type { InstalledApps, OrgMember, Prisma, User } from '@prisma/client';
+import type { InstalledApps, OrgMember, Prisma } from '@prisma/client';
 import { AuthProvider, GuestEntity, OrgRole, UserStatus, WorkspaceRole } from '@xyne/shared';
 import type { GuestTokenClaims } from '@/apps/core/guestToken';
 import type { GuestApp } from '@/apps/core/guestUtils';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { asService, transaction } from './base';
+import type { DbTx, DbUser } from '@/database/db';
 
 /** Whether any org already has this email (org_members.email is unique across orgs). */
 export function isOrgEmailTaken(app: GuestApp, email: string): Promise<boolean> {
@@ -33,10 +34,10 @@ export function findOrgMembers(app: GuestApp, memberIds: string[]): Promise<Pick
  * the signed token names, keyed by its own ids.
  */
 export function loadGuestTokenRows(claims: GuestTokenClaims): Promise<{
-  user: User | null;
+  user: DbUser | null;
   member: OrgMember | null;
   install: InstalledApps | null;
-  bot: User | null;
+  bot: DbUser | null;
   permissions: string[];
 }> {
   return asService(
@@ -62,7 +63,7 @@ export function loadGuestTokenRows(claims: GuestTokenClaims): Promise<{
 // A guest's channel access is two rows (guest_access + channel_participants); the guest ACL
 // passes on either, so they are always added and removed together.
 async function grantChannel(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   args: { workspaceId: string; userId: string; channelId: string; grantedBy: string; seenCutoff: Date | null },
 ): Promise<void> {
   const { workspaceId, userId, channelId, grantedBy } = args;
@@ -88,7 +89,7 @@ async function grantChannel(
 }
 
 async function revokeChannel(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   args: { workspaceId: string; userId: string; channelId: string },
 ): Promise<void> {
   const { workspaceId, userId, channelId } = args;
@@ -112,7 +113,7 @@ export function insertGuest(args: {
   grantedBy: string;
   channelIds: string[];
   seenCutoffs: Map<string, Date | null>;
-}): Promise<User> {
+}): Promise<DbUser> {
   return transaction(
     ['OrgMember', 'User', 'GuestAccess', 'ChannelParticipant', 'ChannelUserStatus', 'ChannelStats'],
     'app creates a guest: user, membership and channel grants must commit together',
@@ -149,13 +150,13 @@ export function insertGuest(args: {
 /** Profile, status and channel changes commit together. */
 export function applyGuestChanges(args: {
   workspaceId: string;
-  user: User;
+  user: DbUser;
   data: Prisma.UserUpdateInput;
   grantedBy: string;
   add: string[];
   remove: string[];
   seenCutoffs: Map<string, Date | null>;
-}): Promise<User> {
+}): Promise<DbUser> {
   return transaction(
     ['User', 'GuestAccess', 'ChannelParticipant', 'ChannelUserStatus', 'ChannelStats'],
     'app updates its guest: profile and channel grants must commit together',

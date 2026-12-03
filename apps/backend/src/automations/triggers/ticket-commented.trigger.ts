@@ -114,10 +114,10 @@ export class TicketCommentedTrigger extends BaseTrigger<typeof TicketCommentedCo
 
 export const ticketCommentedTrigger = new TicketCommentedTrigger();
 
+/** Ids only: the payload carries no message text (it is sealed); the hydrator re-reads the message. */
 interface AddedMessage {
   messageId: string;
   conversationId: string;
-  content?: string | undefined;
   msgType?: MessageType | undefined;
   isBot?: boolean | undefined;
   userId: string;

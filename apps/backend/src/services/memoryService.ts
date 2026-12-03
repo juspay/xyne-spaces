@@ -14,9 +14,9 @@ import {
   VespaSearchHit,
   VespaSchema,
 } from '@/vespa/src/types';
-import { User } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import removeMarkdown from 'remove-markdown';
+import type { DbUser } from '@/database/db';
 
 const MEMORY_SCHEMA = memorySchema;
 
@@ -92,7 +92,7 @@ async function buildMemoryYql(params: {
 
   // get the email of that user
   const prisma = DatabaseClient.getInstance();
-  const user: User | null = await prisma.user.findUnique({
+  const user: DbUser | null = await prisma.user.findUnique({
     where: { id: userId },
   });
 

@@ -1,3 +1,4 @@
+import { extractTextDigest, extractTitleKeyDigest, extractFlowAppId, extractStageMoveTo, extractMarkupFormat } from './digest.js';
 import { EXTRACTORS } from '../enc-contracts/extractors.js';
 import type { DerivedFacts, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts } from '../enc-contracts/extractors.js';
 import { extractMentions } from './mentions.js';
@@ -44,6 +45,7 @@ export { extractForwardedRefs } from './forwarded.js';
 export type { ForwardedRefs } from './forwarded.js';
 export { extractFlowJsonPresent } from './flow.js';
 export { extractFileExtension, extractIsHeic } from './files.js';
+export { sha256Hex, extractTextDigest, extractTitleKeyDigest, extractFlowAppId, extractStageMoveTo, extractMarkupFormat } from './digest.js';
 
 /**
  * The parsers the facts come from, each run at most once per text however many of its facts
@@ -107,6 +109,11 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
   emojiShortcodes: g => collectShortcodeNames(g.raw),
   textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHash(g.raw)),
+  textDigest: g => extractTextDigest(g.raw),
+  titleKeyDigest: g => extractTitleKeyDigest(g.raw),
+  flowAppId: g => extractFlowAppId(g.raw),
+  stageMoveTo: g => extractStageMoveTo(g.raw),
+  markupFormat: g => extractMarkupFormat(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */

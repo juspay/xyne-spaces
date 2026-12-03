@@ -1,13 +1,14 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { connectReachWhere } from '../../connectGroup'
+import type { Db } from '@/database/db';
 
 /** Canvas comment threads are tenant-scoped directly by their denormalized workspaceId. */
 export class CanvasCommentThreadsACL extends BaseQueryACL<
   Prisma.CanvasCommentThreadWhereInput,
   Prisma.CanvasCommentThreadUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

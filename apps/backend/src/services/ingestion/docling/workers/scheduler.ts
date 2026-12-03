@@ -113,7 +113,8 @@ const getSchedulerFileContext = async (file: {
   if (!att) throw new TerminalDoclingSchedulerError(`No message attachment for id=${file.fileId}`);
   return {
     vespaDocId: att.id,
-    fileName: att.originalFilename || att.id,
+    // The attachment's name is sealed; Docling needs only a label for the upload.
+    fileName: att.id,
     mimeType: att.mimetype || 'application/pdf',
   };
 };
@@ -977,7 +978,7 @@ const runWriterWorker = async (id: string, shouldStop: () => boolean) => {
           throw new TerminalDoclingSchedulerError(`No message attachment for id=${file.fileId}`);
         }
         vespaDocId = att.id;
-        fileName = att.originalFilename || att.id;
+        fileName = att.id; // the name is sealed: label by id
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         vespaDoc = await mapFile(att as any, undefined, undefined, override);
       } else {

@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { ACLContext, BaseQueryACL } from '../base-acl';
+import type { Db } from '@/database/db';
 
 /**
  * Prisma-side tenant scoping for channel_published_tabs. Who may publish or
@@ -10,7 +11,7 @@ export class ChannelPublishedTabsACL extends BaseQueryACL<
   Prisma.ChannelPublishedTabWhereInput,
   Prisma.ChannelPublishedTabUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma);
   }
 

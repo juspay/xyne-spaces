@@ -1,9 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
-import { Prisma } from '@prisma/client';
 import { InvitationResponse, MeetingStatus, type CallRingNotification } from '@xyne/shared';
 import { normalizeUserIds } from '@/database/repositories/recurringCallParticipantRepository';
 import type { RecurringCallParticipantRepository } from '@/database/repositories/recurringCallParticipantRepository';
 import { normalizeEmailList } from '@/utils/email';
+import type { DbTx } from '@/database/db';
 
   /**
    * Replace the series' internal participants with `userIds` (the organizer is always kept).
@@ -20,7 +20,7 @@ export async function replaceInternalParticipants(self: RecurringCallParticipant
     userIds: string[];
     workspaceId: string;
     ringNotification?: CallRingNotification | null;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<void> {
     const { recurringSeriesId, organizerId, invitedByUserId, userIds, workspaceId, ringNotification, tx } = params;
     const client = self.client(tx);
@@ -67,7 +67,7 @@ export async function replaceExternalInvitees(self: RecurringCallParticipantRepo
     organizerId: string;
     externalInvitees: string[];
     workspaceId: string;
-    tx?: Prisma.TransactionClient;
+    tx?: DbTx;
   }): Promise<void> {
     const { recurringSeriesId, organizerId, externalInvitees, workspaceId, tx } = params;
     const client = self.client(tx);

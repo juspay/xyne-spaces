@@ -10,6 +10,7 @@ import { createDashboardComponentTx } from '@/bypassAcl/transactions/componentWr
 import { updateDashboardComponentTx } from '@/bypassAcl/transactions/componentWrites';
 import { deleteDashboardComponentTx } from '@/bypassAcl/transactions/componentWrites';
 import { setDashboardMetaTx } from '@/bypassAcl/transactions/componentWrites';
+import type { DbTx } from '@/database/db';
 
 // Transactional dashboard/component writes shared by the browser-facing CRUD
 // routes (DashboardController) and the AI tool endpoints
@@ -20,7 +21,7 @@ export const notFound = (message: string): AppError => new AppError(message, 404
 export const forbidden = (message: string): AppError => new AppError(message, 403);
 const conflict = (message: string): AppError => new AppError(message, 409);
 
-type Tx = Prisma.TransactionClient;
+type Tx = DbTx;
 export type QueryRow = Prisma.DynamicDashboardQueryGetPayload<{}>;
 export type MappingRow = Prisma.DynamicDashboardQueryMappingGetPayload<{}>;
 type DashboardRow = Prisma.DynamicDashboardGetPayload<{}>;

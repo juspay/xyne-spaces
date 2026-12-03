@@ -53,7 +53,7 @@ export const clawReply = controller(
     }
     if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
     reply.status(outcome.status);
-    const answer = outcome.body as Omit<ReplyAnswer, 'content'> & { content: string };
-    return { ...answer, content: UnreadableString.make(answer.content) };
+    // reply() returns the message as db read it: its content is already the sealed value.
+    return outcome.body as ReplyAnswer;
   },
 );

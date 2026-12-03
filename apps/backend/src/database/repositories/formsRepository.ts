@@ -1,7 +1,7 @@
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { assertFormFieldType, FormContextType, FormEntityType, FormFieldType, resolveParentOption } from '@xyne/shared';
 import { BaseRepository } from './base';
-import { Form, FormFields, Prisma, PrismaClient } from '@prisma/client';
+import { Form, FormFields, Prisma } from '@prisma/client';
 import { logger } from '@/utils/logger';
 import {
   
@@ -21,6 +21,7 @@ import {
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
 import { updateWithFieldsTx } from '@/bypassAcl/transactions/formsRepository';
+import type { Db, DbTx } from '@/database/db';
 
 export interface UpsertTicketFormFieldsResult {
   updatedFields: string[];
@@ -299,7 +300,7 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
   }
 
   async resolveMembershipRows(
-    client: Pick<PrismaClient, 'globalField'>,
+    client: Pick<Db, 'globalField'>,
     formId: string,
     membershipRows: FormFields[],
   ): Promise<ResolvedFormField[]> {
@@ -336,7 +337,7 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
       fieldValue?: string;
       value: Prisma.InputJsonValue;
     }>,
-    tx?: Prisma.TransactionClient
+    tx?: DbTx
   ): Promise<{ count: number }> {
     const client = tx || this.db;
     if (data.length === 0) return { count: 0 };

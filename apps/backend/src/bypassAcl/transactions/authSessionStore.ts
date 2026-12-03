@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { transaction } from '../base';
 import { db } from '@/database/client';
 import type { AuthSessionStatus } from '@/services/authSessionService';
+import type { DbTx } from '@/database/db';
 
 export interface ReplaceActiveAuthSessionInput {
   orgMemberId: string;
@@ -91,7 +92,7 @@ export interface RevokeActiveAuthSessionsInput {
 
 /** Revoke every ACTIVE session matching `where` plus its workspace access rows; returns the revoked ids. */
 async function revokeMatchingAuthSessions(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   where: Prisma.AuthSessionWhereInput,
   activeStatus: AuthSessionStatus,
   revokedStatus: AuthSessionStatus,

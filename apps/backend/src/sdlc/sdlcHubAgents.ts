@@ -1,4 +1,3 @@
-import type { PrismaClient } from '@prisma/client';
 import { ChannelAddUserPolicy, ChannelRole } from '@xyne/shared';
 import { SDLC_AGENT_PENDING_RELATION } from '@xyne/shared/sdlc';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
@@ -7,12 +6,13 @@ import { listScopedClawAgents } from '@/services/clawAgentService';
 import { ensureLink } from './entityLinkService';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
+import type { Db } from '@/database/db';
 
 const participants = new ChannelParticipantRepository();
 
 /** An agent got its Spaces bot user: add it to every hub it is pending in and drop those links. */
 export async function promoteRegisteredAgent(
-  db: PrismaClient,
+  db: Db,
   agentId: string,
   botUserId: string
 ): Promise<number> {
@@ -36,7 +36,7 @@ export async function promoteRegisteredAgent(
  * are still waiting for approval. A pending agent that got registered joins the channel on this read.
  */
 export async function listHubAgents(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   channelId: string
 ): Promise<{ memberSlugs: string[]; pendingSlugs: string[] }> {
@@ -94,7 +94,7 @@ export async function listHubAgents(
 }
 
 export async function markHubAgentPending(
-  db: PrismaClient,
+  db: Db,
   actor: SdlcActor,
   channelId: string,
   agentId: string

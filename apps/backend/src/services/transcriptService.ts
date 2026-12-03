@@ -1,7 +1,7 @@
 import { repositories } from '@/database/repositories';
 import { getCanvasUrl } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
-import { Prisma, type Call } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 // import { Agent } from '@framework'; // framework removed
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
@@ -37,6 +37,7 @@ import { RECORDING_TITLE_PROMPT } from '@/services/recordingSummaryTemplates';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { mapWithConcurrency } from '@/utils/concurrency';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService'; // framework removed
+import type { DbCall } from '@/database/db';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
@@ -1356,7 +1357,7 @@ export class TranscriptService {
    * labels. `logPath` names the calling pipeline in the logs.
    */
   async generateAndSaveLabels(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     method: TagMethod = TagMethod.LLM,
     logPath?: string,
@@ -1465,7 +1466,7 @@ export class TranscriptService {
    * suggestions, labels, Pulse and the recording filename) are skipped.
    */
   private async generateSealedCallOutputs(
-    call: Call,
+    call: DbCall,
     formattedTranscript: string,
     titleInput: string,
     conversationId: string,
@@ -1902,7 +1903,7 @@ export class TranscriptService {
    * both the normal tail of processing and the solo-call early exit.
    */
   private async queueTranscriptIndexing(
-    call: Pick<Call, 'id' | 'externalId' | 'channelId' | 'createdByUserId'>,
+    call: Pick<DbCall, 'id' | 'externalId' | 'channelId' | 'createdByUserId'>,
   ): Promise<void> {
     try {
       const callChannel = call.channelId

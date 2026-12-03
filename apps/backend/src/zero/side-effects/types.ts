@@ -1,5 +1,5 @@
 import type { TableName } from '../acl/core/types';
-import type { DerivedFacts } from '@xyne/shared';
+import type { DerivedFacts, UnreadableString } from '@xyne/shared';
 export type SideEffectOperation = 'insert' | 'update' | 'delete' | 'upsert';
 
 export interface ConversationPreviousValue {
@@ -39,7 +39,8 @@ export interface MessagePreviousValue {
   conversationId: string;
   senderId: string;
   msgType: string;
-  content?: string;
+  /** As stored: a sealed value when the caller read the row through `db`. */
+  content?: string | UnreadableString;
   isDeleted?: boolean;
   channelId?: string;
   isThreadReply: boolean;
