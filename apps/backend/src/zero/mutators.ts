@@ -214,7 +214,7 @@ import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
 import { livekitService } from '@/services/liveKitService';
 import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine';
-import { syncUserWorkload } from '@/utils/workloadUtils';
+import { syncUserWorkload, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import { calculateETADeadline, calculateWorkingDurationMs } from '@/utils/etaCalculation';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '@/utils/roleFrameworkUtils';
@@ -7218,15 +7218,16 @@ export function createMutators(
             }
           }
 
-          // Sync workload for statusV2 changes that affect active task count (async, non-blocking)
-          if (params.statusV2 !== undefined && params.statusV2 !== ticket.statusV2 && ticket.assignedTo && ticket.userGroupId && ticket.boardId) {
+          // Sync workload for statusV2 changes that affect active task count (async, non-blocking).
+          // That count moves for the people in the ticket's role slots as well as the assignee.
+          if (params.statusV2 !== undefined && params.statusV2 !== ticket.statusV2 && ticket.userGroupId && ticket.boardId) {
             const ACTIVE_STATUSES = ['TODO', 'STARTED'];
             const wasActive = ACTIVE_STATUSES.includes(ticket.statusV2);
             const isActive = ACTIVE_STATUSES.includes(params.statusV2);
             if (wasActive !== isActive) {
               asyncTasks.push(async () => {
                 try {
-                  await syncUserWorkload(ticket.assignedTo!, ticket.userGroupId!, ticket.boardId!, authData.sub);
+                  await syncWorkloadForTicket(ticket, authData.sub);
                 } catch (error) {
                   logger.error(`[Workload Sync] Failed after status change:`, error);
                 }
@@ -7559,18 +7560,16 @@ export function createMutators(
             updatedBy: authData.sub,
           });
 
-          // Archived tickets no longer count toward workload, so refresh the assignee's count
-          // now rather than leaving it stale until their next assignment evaluation.
-          const { assignedTo, userGroupId, boardId } = ticket;
-          if (assignedTo && userGroupId && boardId) {
-            asyncTasks.push(async () => {
-              try {
-                await syncUserWorkload(assignedTo, userGroupId, boardId, authData.sub);
-              } catch (error) {
-                logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
-              }
-            });
-          }
+          // Archived tickets no longer count toward workload, so refresh the counts of the
+          // assignee and the people in its role slots now rather than leaving them stale until
+          // their next assignment evaluation.
+          asyncTasks.push(async () => {
+            try {
+              await syncWorkloadForTicket(ticket, authData.sub);
+            } catch (error) {
+              logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
+            }
+          });
 
           await tx.mutate.ticket_activities.insert({
             workspaceId: authData.workspaceId,
