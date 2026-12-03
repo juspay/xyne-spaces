@@ -7200,6 +7200,19 @@ export function createMutators(
             updatedBy: authData.sub,
           });
 
+          // Archived tickets no longer count toward workload, so refresh the assignee's count
+          // now rather than leaving it stale until their next assignment evaluation.
+          const { assignedTo, userGroupId, boardId } = ticket;
+          if (assignedTo && userGroupId && boardId) {
+            asyncTasks.push(async () => {
+              try {
+                await syncUserWorkload(assignedTo, userGroupId, boardId, authData.sub);
+              } catch (error) {
+                logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
+              }
+            });
+          }
+
           await tx.mutate.ticket_activities.insert({
             workspaceId: authData.workspaceId,
             id: uuidv4(),

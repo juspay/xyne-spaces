@@ -118,6 +118,11 @@ async function resolveUserRoleIds(
  * of any board in the project. `activeTasks` further restricts to
  * statusV2 IN (TODO, STARTED).
  *
+ * Archived tickets never count. Archiving hides a ticket from the desk without closing
+ * it, after which nobody can work it, close it, or hand it off (the reassignment queue
+ * skips archived tickets too). Counted, an archived open ticket stays on its assignee's
+ * load forever and keeps them scored as busier than they are.
+ *
  * Query count is fixed regardless of pool size, and the directly-assigned counts are
  * aggregated by the database rather than transferred row by row — this runs on the
  * assignment hot path, so the volume it reads must not scale with board history.
@@ -155,7 +160,7 @@ export async function syncWorkloadForUsers(
     resolveUserRoleIds(uniqueUserIds, userRoleIdsByUserId),
     db.ticket.groupBy({
       by: ['assignedTo', 'statusV2'],
-      where: { boardId, userGroupId, assignedTo: { in: uniqueUserIds } },
+      where: { boardId, userGroupId, isArchived: false, assignedTo: { in: uniqueUserIds } },
       _count: { _all: true },
     }),
     withWorkspaceScope(() =>
@@ -189,7 +194,7 @@ export async function syncWorkloadForUsers(
     const roleAssignments = await db.ticketAssignment.findMany({
       where: {
         roleId: { in: projectAssignmentRoleIds },
-        ticket: { boardId, userGroupId },
+        ticket: { boardId, userGroupId, isArchived: false },
       },
       select: { ticketId: true, roleId: true },
     });
