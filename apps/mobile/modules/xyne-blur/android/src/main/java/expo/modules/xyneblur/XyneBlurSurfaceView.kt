@@ -3,9 +3,14 @@ package expo.modules.xyneblur
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import android.util.Log
 import android.util.LongSparseArray
@@ -38,6 +43,13 @@ import kotlin.math.roundToInt
  *
  * Before API 31 there is no `RenderEffect`, and the surface is the solid
  * background colour under the tint.
+ *
+ * [FadeEdge.BOTTOM] turns the surface into a fading header (see
+ * [XyneBlurSpec.Fade]): a lighter blur that fades out towards the bottom edge,
+ * under a tint that fades out on a longer ramp of its own. Only the band the
+ * blur fades over is drawn through an offscreen layer; above it the blur is
+ * drawn as it is. Before API 31 the tint alone fades. A fading surface is
+ * never glass.
  *
  * [Material.GLASS] swaps the frost for liquid glass (see [XyneBlurSpec.Glass]):
  * a sharper capture, refracted through the surface's rounded rim by a shader
@@ -90,7 +102,33 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
       if (glass != null) invalidate()
     }
 
+  enum class FadeEdge { NONE, BOTTOM }
+
+  /** The edge the surface fades out towards, or [FadeEdge.NONE] for a solid surface. */
+  var fadeEdge: FadeEdge = FadeEdge.NONE
+    set(value) {
+      if (field == value) return
+      field = value
+      capture?.release()
+      glass?.release()
+      glass = createGlass()
+      capture = createCapture()
+      fadeShapeHeight = -1
+      invalidate()
+    }
+
   private val density = resources.displayMetrics.density
+
+  /** Keeps what is under it only as far as its gradient is opaque. */
+  private val fadeMaskPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+
+  /** The fading tint: the tint colour on a gradient of its own. */
+  private val fadeTintPaint = Paint()
+
+  /** What the fade gradients were last built for; they depend on all three. */
+  private var fadeShapeHeight = -1
+  private var fadeShapeTint = 0
+  private var fadeShapeFallback = false
 
   /** Set when glass was asked for and the device can draw it; frost otherwise. */
   private var glass: Glass? = createGlass()
@@ -98,7 +136,9 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
 
   private fun createCapture(): Capture? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-    return if (glass != null) {
+    return if (fadeEdge != FadeEdge.NONE) {
+      Capture(XyneBlurSpec.Fade.DOWNSCALE, XyneBlurSpec.Fade.createEffect(density), XyneBlurSpec.Fade.CAPTURE_MARGIN_DP)
+    } else if (glass != null) {
       Capture(XyneBlurSpec.Glass.DOWNSCALE, XyneBlurSpec.Glass.createEffect(density), XyneBlurSpec.Glass.CAPTURE_MARGIN_DP)
     } else {
       Capture(XyneBlurSpec.DOWNSCALE, XyneBlurSpec.createEffect(density), XyneBlurSpec.CAPTURE_MARGIN_DP)
@@ -106,7 +146,8 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   }
 
   private fun createGlass(): Glass? {
-    if (material != Material.GLASS || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+    if (material != Material.GLASS || fadeEdge != FadeEdge.NONE) return null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
     return try {
       Glass()
     } catch (error: IllegalArgumentException) {
@@ -120,7 +161,9 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
   private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
     // Invalidating here does not cost an extra frame: the frame this runs in
     // has not drawn yet, so the redraw joins it.
-    if (isShown && !isTintOpaque() && capture?.update(this) == true) invalidate()
+    // A fading surface shows the content through its band however opaque its tint.
+    val showsContent = fadeEdge != FadeEdge.NONE || !isTintOpaque()
+    if (isShown && showsContent && capture?.update(this) == true) invalidate()
     true
   }
 
@@ -149,6 +192,12 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
 
     val tint = tint()
 
+    if (fadeEdge != FadeEdge.NONE) {
+      drawFade(canvas, tint)
+      canvas.restoreToCount(saved)
+      return
+    }
+
     val capture = capture
     val glass = glass
     if (Color.alpha(tint) == 255) {
@@ -174,6 +223,84 @@ class XyneBlurSurfaceView(context: Context, appContext: AppContext) : ExpoView(c
     }
 
     canvas.restoreToCount(saved)
+  }
+
+  /**
+   * The fading header, bottom edge clear.
+   *
+   * The blur is at full strength down to [XyneBlurSpec.Fade.BLUR_RANGE_DP]
+   * above the bottom edge and fades out below that. That band alone is drawn
+   * into an offscreen layer, which the mask cuts into; the rest is drawn
+   * straight. The tint then goes over the whole surface on its own gradient.
+   */
+  private fun drawFade(canvas: Canvas, tint: Int) {
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val capture = capture
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || capture == null || !canvas.isHardwareAccelerated) {
+      // Nothing to blur with: the tint alone, stronger, keeps the header readable.
+      applyFadeShape(tint, fallback = true)
+      canvas.drawRect(0f, 0f, w, h, fadeTintPaint)
+      return
+    }
+
+    if (!capture.hasContent()) capture.update(this)
+    applyFadeShape(tint, fallback = false)
+
+    val bandTop = (h - XyneBlurSpec.Fade.BLUR_RANGE_DP * density).coerceAtLeast(0f)
+    if (bandTop > 0f) {
+      canvas.save()
+      canvas.clipRect(0f, 0f, w, bandTop)
+      drawBlurred(canvas, capture)
+      canvas.restore()
+    }
+    canvas.saveLayer(0f, bandTop, w, h, null)
+    drawBlurred(canvas, capture)
+    canvas.drawRect(0f, bandTop, w, h, fadeMaskPaint)
+    canvas.restore()
+
+    if (Color.alpha(tint) != 0) canvas.drawRect(0f, 0f, w, h, fadeTintPaint)
+    // A target that had not drawn yet has nothing to show; look again next frame.
+    if (capture.waitingForTarget) postInvalidateOnAnimation()
+  }
+
+  /** The blurred content on the screen's background, where it sits on screen. */
+  @RequiresApi(Build.VERSION_CODES.S)
+  private fun drawBlurred(canvas: Canvas, capture: Capture) {
+    canvas.drawColor(baseColor)
+    canvas.translate(capture.originX.toFloat(), capture.originY.toFloat())
+    canvas.drawRenderNode(capture.node)
+    canvas.translate(-capture.originX.toFloat(), -capture.originY.toFloat())
+  }
+
+  /**
+   * Builds the mask and tint gradients for the current height and tint. They
+   * run up from the bottom edge, so they change only when one of those does.
+   */
+  private fun applyFadeShape(tint: Int, fallback: Boolean) {
+    if (height == fadeShapeHeight && tint == fadeShapeTint && fallback == fadeShapeFallback) return
+    fadeShapeHeight = height
+    fadeShapeTint = tint
+    fadeShapeFallback = fallback
+
+    val bottom = height.toFloat()
+    val spec = XyneBlurSpec.Fade
+    fadeMaskPaint.shader = rampGradient(bottom, spec.BLUR_RANGE_DP * density, Color.BLACK, 1f)
+    fadeTintPaint.shader =
+      if (fallback) {
+        rampGradient(bottom, spec.FALLBACK_RANGE_DP * density, tintColor, Color.alpha(tintColor) / 255f * spec.FALLBACK_ALPHA)
+      } else {
+        rampGradient(bottom, spec.TINT_RANGE_DP * density, tint, Color.alpha(tint) / 255f)
+      }
+  }
+
+  /** [color] at [alpha], clear at [bottom] and reaching full [range] above it, eased. */
+  private fun rampGradient(bottom: Float, range: Float, color: Int, alpha: Float): LinearGradient {
+    val alphas = XyneBlurSpec.Fade.RAMP_ALPHAS
+    val colors = IntArray(alphas.size) {
+      Color.argb((alphas[it] * alpha * 255f).roundToInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+    }
+    return LinearGradient(0f, bottom, 0f, bottom - range, colors, XyneBlurSpec.Fade.RAMP_POSITIONS, Shader.TileMode.CLAMP)
   }
 
   /** [tintColor] at [tintAlpha]: what is laid over the blur. */

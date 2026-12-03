@@ -18,6 +18,13 @@ export type BlurSurfaceProps = Omit<ViewProps, 'children'> & {
   material?: BlurMaterial;
   /** Corner radius of the shape the surface is clipped to. Glass bends light along it. */
   cornerRadius?: number;
+  /**
+   * The edge the surface fades out towards. `bottom` makes it a fading header:
+   * a lighter blur and the tint, each clear at the bottom edge and building up
+   * above it (the blur over 32dp, the tint over 56dp). It overrides `material`:
+   * a fading surface is never glass. Before Android 12 the tint alone fades.
+   */
+  fadeEdge?: 'bottom';
   ref?: Ref<unknown>;
 };
 
