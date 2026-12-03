@@ -7,6 +7,7 @@
 
 import { type GCalEvent, type GCalListResponse } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
+import { sendExternal } from '@/services/encryption/egress';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
 
@@ -143,6 +144,47 @@ export async function insertGoogleEvent(
   }
 
   return (await res.json()) as GCalEvent;
+}
+
+/**
+ * Insert (no `eventId`) or patch an event whose body may hold sealed values (a call's title as
+ * `summary`, a whole JSON value): it leaves through the egress gateway (`google-calendar`) when
+ * that is on, direct otherwise. The answer comes back unencrypted, so only `id` and `htmlLink`
+ * are asked for.
+ */
+export async function writeGoogleEventSealed(params: {
+  accessToken: string;
+  body: Record<string, unknown>;
+  eventId?: string;
+  sendUpdates?: GoogleSendUpdates;
+  workspaceId: string;
+}): Promise<Pick<GCalEvent, 'id' | 'htmlLink'>> {
+  const query = new URLSearchParams({ sendUpdates: params.sendUpdates ?? 'none', fields: 'id,htmlLink' });
+  const path = `/calendar/v3/calendars/primary/events${params.eventId ? `/${encodeURIComponent(params.eventId)}` : ''}?${query.toString()}`;
+  const method = params.eventId ? 'PATCH' : 'POST';
+  const authorization = `Bearer ${params.accessToken}`;
+  const res = await sendExternal({
+    direct: { url: `https://www.googleapis.com${path}`, method, headers: { Authorization: authorization } },
+    body: params.body,
+    workspaceId: params.workspaceId,
+    timeoutMs: 30_000,
+    operation: params.eventId ? 'google-calendar.events.patch' : 'google-calendar.events.insert',
+  });
+  if (params.eventId && (res.status === 404 || res.status === 410)) {
+    throw new GoogleCalendarEventGoneError(params.eventId);
+  }
+  let answer: unknown = res.body;
+  if (typeof answer === 'string') {
+    try {
+      answer = answer ? JSON.parse(answer) : null;
+    } catch {
+      // Not JSON: kept as text for the error below.
+    }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`Google Calendar API ${res.status}: ${typeof answer === 'string' ? answer : JSON.stringify(answer)}`);
+  }
+  return (answer ?? {}) as Pick<GCalEvent, 'id' | 'htmlLink'>;
 }
 
 /**

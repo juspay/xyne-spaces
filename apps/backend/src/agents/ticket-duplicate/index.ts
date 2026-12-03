@@ -3,12 +3,15 @@
  */
 
 import { z } from 'zod';
-import { LLMClient, createUserMessage } from '@/agents/llmClient';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { AgentsConfig } from '../config.js';
 import { logLLMCallStart, logLLMSuccess, logLLMError } from '../agentLogger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
+import { OrgLLMServiceAccountPurpose, UnreadableString, area1QuotedCandidateQuestionTemplate } from '@xyne/shared';
+import { composeSafe } from '@/services/encryption/compose';
+import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { shapedText } from '@/services/llm/sealedPrompt';
 import { logger } from '@/utils/logger';
 import { superpositionClient } from '@/services/superpositionClient';
 import { askDecision } from '@/services/decision/ask';
@@ -33,12 +36,15 @@ export interface TicketDuplicateContext {
   readonly userId: string;
   readonly projectId: string;
   readonly ticketId?: string;
+  /** The ticket's workspace: required when the new ticket's description is sealed. */
+  readonly workspaceId?: string;
 }
 
 export interface TicketDuplicateCandidateInput {
   readonly id: string;
-  readonly title: string;
-  readonly description: string;
+  /** Search hit text: plain, or sealed as the search read it. */
+  readonly title: string | UnreadableString;
+  readonly description: string | UnreadableString;
   readonly status?: string;
 }
 
@@ -55,7 +61,8 @@ export interface TicketDuplicateMatch {
 
 export interface TicketDuplicateInput {
   readonly title: string;
-  readonly description: string;
+  /** Plain when typed into a form; a saved ticket's description is sealed. */
+  readonly description: string | UnreadableString;
   readonly candidates: readonly TicketDuplicateCandidateInput[];
 }
 
@@ -111,30 +118,42 @@ const truncateText = (value: string, maxLength: number): string => {
 const normalizePromptText = (value: string, maxLength: number): string =>
   truncateText(extractPlainTextFromHtml(value), maxLength);
 
-const formatCandidateList = (candidates: readonly TicketDuplicateCandidateInput[]): string =>
-  candidates
-    .map((candidate, index) => {
-      const title = normalizePromptText(candidate.title, MAX_TITLE_LENGTH);
-      const description = normalizePromptText(candidate.description || '', MAX_DESCRIPTION_LENGTH);
-      return [
-        `<candidate index="${index + 1}">`,
-        ` <id>${candidate.id}</id>`,
-        ` <title>${title}</title>`,
-        ` <description>${description}</description>`,
-        candidate.status ? ` <status>${candidate.status}</status>` : undefined,
-        `</candidate>`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-    })
-    .join('\n');
+/** Text as the prompt shows it: HTML to text and cut; a sealed value is shaped in a compose. */
+const promptText = async (
+  value: string | UnreadableString,
+  maxLength: number,
+  workspaceId: string | undefined,
+): Promise<string | UnreadableString> => {
+  if (!(value instanceof UnreadableString)) return normalizePromptText(value, maxLength);
+  if (!workspaceId) throw new Error('Duplicate analysis: the workspace is required for sealed ticket text');
+  // Cut inside the compose; the "..." mark of a cut plain text is not added.
+  return shapedText(value, { workspaceId, steps: ['stripHtml'], maxLength });
+};
 
-const buildPrompt = (input: TicketDuplicateInput): string => {
+const formatCandidateList = async (
+  candidates: readonly TicketDuplicateCandidateInput[],
+  workspaceId: string | undefined,
+): Promise<SealedText> => {
+  const blocks = await Promise.all(
+    candidates.map(async (candidate, index) => {
+      const title = await promptText(candidate.title, MAX_TITLE_LENGTH, workspaceId);
+      const description = await promptText(candidate.description || '', MAX_DESCRIPTION_LENGTH, workspaceId);
+      return sealedText`<candidate index="${String(index + 1)}">
+ <id>${candidate.id}</id>
+ <title>${title}</title>
+ <description>${description}</description>${candidate.status ? `\n <status>${candidate.status}</status>` : ''}
+</candidate>`;
+    }),
+  );
+  return blocks.flatMap((block, index) => (index > 0 ? ['\n', ...block] : [...block]));
+};
+
+const buildPrompt = async (input: TicketDuplicateInput, workspaceId: string | undefined): Promise<SealedText> => {
   const formattedTitle = normalizePromptText(input.title, MAX_TITLE_LENGTH);
-  const formattedDescription = normalizePromptText(input.description, MAX_DESCRIPTION_LENGTH);
-  const candidateList = formatCandidateList(input.candidates);
+  const formattedDescription = await promptText(input.description, MAX_DESCRIPTION_LENGTH, workspaceId);
+  const candidateList = await formatCandidateList(input.candidates, workspaceId);
 
-  return `Analyze the new ticket provided below to determine if it is a duplicate of any of the candidate tickets.
+  return sealedText`Analyze the new ticket provided below to determine if it is a duplicate of any of the candidate tickets.
 
 <new_ticket>
  <title>${formattedTitle}</title>
@@ -228,17 +247,42 @@ const RELATION_CRITERIA: Record<TicketDuplicateRelation, string> = {
 const RELATIONS = new Set<string>(Object.keys(RELATION_CRITERIA));
 const SAME_ISSUE_RELATIONS = new Set<TicketDuplicateRelation>(['duplicate', 'regression']);
 
-const quoteCandidate = (candidate: TicketDuplicateCandidateInput): string => {
-  const text = [
-    `Title: ${normalizePromptText(candidate.title, MAX_TITLE_LENGTH)}`,
-    candidate.status ? `Status: ${candidate.status}` : '',
-    `Description: ${normalizePromptText(candidate.description || '', JEV_CANDIDATE_DESCRIPTION_LENGTH)}`,
-  ]
-    .filter(Boolean)
-    .join('\n')
-    .replace(/"{3,}/g, '"')
-    .replace(/`/g, "'");
-  return `Existing ticket:\n"""\n${text}\n"""`;
+/** A line part for the quoted-candidate compose: plain text cleaned here, sealed cleaned there. */
+const quotedPart = (value: string | UnreadableString, maxLength: number) =>
+  value instanceof UnreadableString ? { sealed: value, maxLength } : normalizePromptText(value, maxLength);
+
+/**
+ * A question about one existing ticket, quoting it first: its title, status and description as
+ * text, runs of quote marks and backticks taken out. With sealed text in the candidate the quote
+ * is built by a compose (area1QuotedCandidateQuestion, the same quoting) and is sealed.
+ */
+const candidateQuestion = async (
+  candidate: TicketDuplicateCandidateInput,
+  question: string,
+  workspaceId: string | undefined,
+): Promise<string | UnreadableString> => {
+  const lines = [
+    ['Title: ', quotedPart(candidate.title, MAX_TITLE_LENGTH)],
+    candidate.status ? [`Status: ${candidate.status}`] : [],
+    ['Description: ', quotedPart(candidate.description || '', JEV_CANDIDATE_DESCRIPTION_LENGTH)],
+  ];
+  const plainLines = lines.map(line => line.filter((part): part is string => typeof part === 'string'));
+  if (plainLines.every((line, index) => line.length === lines[index].length)) {
+    const text = plainLines
+      .map(line => line.join(''))
+      .filter(Boolean)
+      .join('\n')
+      .replace(/"{3,}/g, '"')
+      .replace(/`/g, "'");
+    return `Existing ticket:\n"""\n${text}\n"""\n${question}`;
+  }
+  if (!workspaceId) throw new Error('Duplicate analysis: the workspace is required for sealed ticket text');
+  const result = await composeSafe(
+    { template: area1QuotedCandidateQuestionTemplate, inputs: { header: 'Existing ticket', question, lines } },
+    { workspaceId },
+  );
+  if (result.unchanged) throw new Error('Duplicate analysis: compose returned unchanged without a current value');
+  return result.value;
 };
 
 const tierOf = (
@@ -272,30 +316,37 @@ async function scoreWithJev(
   thresholds: { likely: number; similar: number },
   allowPartial: boolean,
   role: RunRole = 'live',
+  workspaceId?: string,
 ): Promise<TicketDuplicateOutput | null> {
   const candidates = input.candidates.slice(0, JEV_MAX_CANDIDATES);
   const state = {
     new_ticket: {
       title: normalizePromptText(input.title, MAX_TITLE_LENGTH),
-      description: normalizePromptText(input.description, JEV_NEW_TICKET_DESCRIPTION_LENGTH),
+      // A sealed description is one whole value of the state: the egress gateway opens it.
+      description: await promptText(input.description, JEV_NEW_TICKET_DESCRIPTION_LENGTH, workspaceId),
     },
   };
   const questions: Record<string, DecisionQuestion> = {};
-  candidates.forEach((candidate, i) => {
-    const quoted = quoteCandidate(candidate);
-    questions[`same${i}`] = {
-      type: 'noul',
-      instructions: `${quoted}\n${SAME_ISSUE_INSTRUCTIONS}`,
-      criteria: { true: 'same issue (duplicate)', false: 'different issue' },
-    };
-    questions[`relation${i}`] = {
-      type: 'choice',
-      instructions: `${quoted}\nHow does this existing ticket relate to \`new_ticket\`?`,
-      criteria: RELATION_CRITERIA,
-    };
-  });
+  await Promise.all(
+    candidates.map(async (candidate, i) => {
+      questions[`same${i}`] = {
+        type: 'noul',
+        instructions: await candidateQuestion(candidate, SAME_ISSUE_INSTRUCTIONS, workspaceId),
+        criteria: { true: 'same issue (duplicate)', false: 'different issue' },
+      };
+      questions[`relation${i}`] = {
+        type: 'choice',
+        instructions: await candidateQuestion(candidate, 'How does this existing ticket relate to `new_ticket`?', workspaceId),
+        criteria: RELATION_CRITERIA,
+      };
+    }),
+  );
 
-  const answers = await askDecision('ticket_duplicate', state, questions, JEV_TIMEOUT_MS, undefined, { partial: allowPartial, role });
+  const answers = await askDecision('ticket_duplicate', state, questions, JEV_TIMEOUT_MS, undefined, {
+    partial: allowPartial,
+    role,
+    ...(workspaceId ? { workspaceId } : {}),
+  });
   if (!answers) return null;
 
   const scored = candidates.flatMap((candidate, i) => {
@@ -367,7 +418,7 @@ export async function analyzeTicketDuplicates(
     similar: jevConfig.similarThreshold,
   };
   if (cacConfig.ticketDuplicateJevEnabled && isJevAvailable()) {
-    const jevResult = await scoreWithJev(input, thresholds, options.jevOnly === true);
+    const jevResult = await scoreWithJev(input, thresholds, options.jevOnly === true, 'live', context.workspaceId);
     if (jevResult) {
       logger.info(`[${AGENT_NAME}] Verdict`, {
         source: 'jev',
@@ -405,6 +456,71 @@ export async function analyzeTicketDuplicates(
 
   if (!credential) {
     throw new Error('LiteLLM credentials are not configured for this organization');
+  }
+
+  const prompt = await buildPrompt(input, context.workspaceId);
+
+  // Log LLM call start
+  logLLMCallStart(AGENT_NAME, modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
+
+  try {
+    const response = await chatCompletion({
+      credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
+      model: modelName,
+      messages: [
+        { role: 'system', content: SYSTEM_INSTRUCTIONS },
+        { role: 'user', content: prompt },
+      ],
+      ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+      options: { temperature: 0.2, chat_template_kwargs: { enable_thinking: false } },
+      operation: AGENT_NAME,
+    });
+
+    // Log success
+    logLLMSuccess(AGENT_NAME, response.content);
+
+    const parsed = parseAgentOutput(response.content);
+    const isDuplicate =
+      parsed.isDuplicate && Boolean(parsed.duplicateTicketId) && parsed.confidence >= LLM_MIN_CONFIDENCE;
+    const result: TicketDuplicateOutput = {
+      ...parsed,
+      isDuplicate,
+      duplicateTicketId: isDuplicate ? parsed.duplicateTicketId : null,
+      matches: parsed.duplicateTicketId
+        ? [{ id: parsed.duplicateTicketId, tier: isDuplicate ? 'likely' : 'similar', score: parsed.confidence }]
+        : [],
+    };
+    logger.info(`[${AGENT_NAME}] Verdict`, {
+      source: 'llm',
+      model: modelName,
+      ticketId: context.ticketId,
+      isDuplicate,
+      confidence: parsed.confidence,
+      candidateCount: input.candidates.length,
+      candidates: input.candidates.map(candidate => candidate.id),
+      pick: parsed.duplicateTicketId,
+    });
+    if (jevConfig.shadow && !cacConfig.ticketDuplicateJevEnabled && isJevAvailable()) {
+      void scoreWithJev(input, thresholds, false, 'shadow', context.workspaceId).then(shadow => {
+        logger.info(`[${AGENT_NAME}] Shadow`, {
+          ticketId: context.ticketId,
+          model: decisionEngineModel(),
+          thresholds,
+          llmPick: isDuplicate ? parsed.duplicateTicketId : null,
+          jevPick: shadow?.isDuplicate ? shadow.duplicateTicketId : null,
+          agree: (shadow?.isDuplicate ? shadow.duplicateTicketId : null) === (isDuplicate ? parsed.duplicateTicketId : null),
+          answered: shadow !== null,
+          candidates: input.candidates.map(candidate => candidate.id),
+          matches: scoresForLog(shadow),
+        });
+      });
+    }
+    return result;
+  } catch (error) {
+    // Log error
+    logLLMError(AGENT_NAME, error);
+    throw error;
+  }
   }
 
   // Initialize LLM client

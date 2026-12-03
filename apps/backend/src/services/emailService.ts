@@ -25,6 +25,8 @@ import { EmailChannelPreferenceRepository } from '@/database/repositories/emailC
 import { DatabaseClient } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
+import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
+import { plainMailText, type MailText } from '@/services/email/sealedMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
@@ -1991,12 +1993,18 @@ export class EmailService {
   async sendReplyOnConversation(
     params: {
       conversationId: string;
-      body: string;
+      /** HTML sent; may hold sealed parts (a call invite's title). */
+      body: MailText;
+      /**
+       * What the Email row keeps when `body` holds sealed parts: Email.body is not sealed, so it
+       * gets a text without them (empty when not given).
+       */
+      storedBody?: string;
       type: 'REPLY' | 'REPLY_ALL';
       to?: string[];
       cc?: string[];
       bcc?: string[];
-      fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
+      fileAttachments?: OutgoingAttachment[];
     },
     tx?: DbTx,
   ): Promise<{
@@ -2074,7 +2082,7 @@ export class EmailService {
       data: {
         type: params.type === 'REPLY' ? EmailType.REPLY : EmailType.REPLY_ALL,
         subject: `Re: ${initialEmail.subject}`,
-        body: params.body,
+        body: plainMailText(params.body) ?? params.storedBody ?? '',
         to,
         from: fromEmailAddress,
         cc,

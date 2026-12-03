@@ -10,7 +10,7 @@ import type {
   NudgeCandidate,
   NudgeDefinition,
 } from '../types';
-import { buildMessageNudgeContext, runNudgeAgent } from './helpers';
+import { buildMessageNudgeContext, nudgeText, readNudgeMessageText, runNudgeAgent } from './helpers';
 
 const SCHEDULE_CALL_PROMPT_NAME = 'nudge_schedule_call_from_thread';
 const SCHEDULE_CALL_PROMPT_LABEL = 'production';
@@ -189,14 +189,16 @@ export const scheduleCallFromThread: NudgeDefinition<
       return [];
     }
 
+    // Message bodies are sealed: their HTML is stripped inside the compose that builds the input.
     const userMessages = context.threadMessages
       .filter((m) => m.senderId !== 'system')
       .slice(-10)
-      .map((m) => ({ text: m.content }));
+      .map((m) => ({ text: nudgeText(m.content) }));
 
+    const current = await readNudgeMessageText(context.message.messageId);
     const allMessages = [
       ...userMessages,
-      { text: context.message.messageText },
+      { text: current.text },
     ];
 
     let result: z.infer<typeof ScheduleCallResultSchema>;
@@ -205,6 +207,7 @@ export const scheduleCallFromThread: NudgeDefinition<
       result = await runNudgeAgent<z.infer<typeof ScheduleCallResultSchema>>({
         agentName: 'ScheduleCallFromThreadAgent',
         projectId: context.message.projectId,
+        workspaceId: current.workspaceId,
         systemPrompt,
         input: {
           thread_messages: allMessages,

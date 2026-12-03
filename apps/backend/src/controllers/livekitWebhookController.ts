@@ -43,8 +43,6 @@ export class LiveKitWebhookController {
         id: call.id,
         externalId: call.externalId,
         channelId: call.channelId,
-        // Title and summary are sealed: automation payloads carry ids, and a consumer re-reads the call by id.
-        title: null,
         callType: call.callType as CallType,
         startedAt: call.startedAt,
         endedAt,

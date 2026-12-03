@@ -474,7 +474,15 @@ export class PullRequestValidationService {
       return;
     }
 
-    const spec = validateSpecSections(ticketDescription, sections);
+    // The description is sealed and the check reads its headings against the desk's own list
+    // of sections: that needs a parameterised fact (missing sections, spec heading present),
+    // which does not exist yet. Until it does the check is not evaluated, which passes, as any
+    // non-verdict does above.
+    if (ticketDescription !== null) {
+      await this.postBuildStatus(target, commitHash, 'success', PR_VALIDATION_CONFIG.SPEC_MESSAGES.NOT_EVALUATED, specStatus);
+      return;
+    }
+    const spec = validateSpecSections(null, sections);
 
     if (spec.isValid) {
       await this.postBuildStatus(

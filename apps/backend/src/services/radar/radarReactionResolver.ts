@@ -189,6 +189,8 @@ class RadarReactionResolver {
         Object.fromEntries(nameById),
         [],
         { reaction: { by: reactorName, emoji: reaction.emojiName } },
+        undefined,
+        reaction.workspaceId,
       );
 
       run.proposedOps = transitions.operations;

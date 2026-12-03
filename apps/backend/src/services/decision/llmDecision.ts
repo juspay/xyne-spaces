@@ -1,37 +1,39 @@
-// import { LLMClient, createUserMessage } from '@framework'; // framework removed
-// import { config as envConfig } from '@/config/env';
-import type { DecisionAnswer, DecisionQuestion, LlmReply } from './types';
+import { UnreadableString } from '@xyne/shared';
+import { config as envConfig } from '@/config/env';
+import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { chatCompletion } from '@/services/llm/llmTransport';
+import { sealedJson } from '@/services/llm/sealedPrompt';
+import type { DecisionAnswer, DecisionQuestion, DecisionState, LlmReply } from './types';
 
 /** The classification agents' default model, so the classifiers are measured against what they replace. */
 export const LLM_DECISION_MODEL = 'glm-flash-experimental';
 const LLM_DECISION_TIMEOUT_MS = 30_000;
 
-// const SYSTEM_PROMPT = [
-//   'You are given a STATE and QUESTIONS about it. Answer every question using only the STATE. Do not explain.',
-//   'Reply with one JSON object: {"answers": {"<question id>": <answer>}}.',
-//   'A yes/no question: {"noul": p}, where p is the probability from 0 to 1 that the answer is yes.',
-//   'A choice question: {"choice": "<option id>"}, exactly one of the listed ids.',
-//   'A score question: {"level": i}, the index of the level that fits, 0 being the first.',
-// ].join('\n');
-//
-// LLM framework removed; original kept below.
-export const isLlmDecisionConfigured = (): boolean => false;
-// export const isLlmDecisionConfigured = (): boolean =>
-//   Boolean(envConfig.litellm.baseUrl && envConfig.litellm.apiKey);
+const SYSTEM_PROMPT = [
+  'You are given a STATE and QUESTIONS about it. Answer every question using only the STATE. Do not explain.',
+  'Reply with one JSON object: {"answers": {"<question id>": <answer>}}.',
+  'A yes/no question: {"noul": p}, where p is the probability from 0 to 1 that the answer is yes.',
+  'A choice question: {"choice": "<option id>"}, exactly one of the listed ids.',
+  'A score question: {"level": i}, the index of the level that fits, 0 being the first.',
+].join('\n');
 
-// const renderQuestion = (id: string, question: DecisionQuestion): string => {
-//   const head = `- id: ${id}\n  question: ${question.instructions}`;
-//   if (question.type === 'choice') {
-//     const options = Object.entries(question.criteria).map(([key, meaning]) => `    ${key}: ${meaning}`);
-//     return `${head}\n  type: choice\n  options:\n${options.join('\n')}`;
-//   }
-//   if (question.type === 'score') {
-//     const levels = question.criteria.map((level, i) => `    ${i}: ${level}`);
-//     return `${head}\n  type: score\n  levels:\n${levels.join('\n')}`;
-//   }
-//   return `${head}\n  type: yes/no`;
-// };
-//
+export const isLlmDecisionConfigured = (): boolean =>
+  Boolean(envConfig.litellm.baseUrl && envConfig.litellm.apiKey);
+
+/** One question as prompt text; its instructions may be sealed (a desk's own prompt). */
+const renderQuestion = (id: string, question: DecisionQuestion): SealedText => {
+  const head = sealedText`- id: ${id}\n  question: ${question.instructions}`;
+  if (question.type === 'choice') {
+    const options = Object.entries(question.criteria).map(([key, meaning]) => `    ${key}: ${meaning}`);
+    return sealedText`${head}\n  type: choice\n  options:\n${options.join('\n')}`;
+  }
+  if (question.type === 'score') {
+    const levels = question.criteria.map((level, i) => `    ${i}: ${level}`);
+    return sealedText`${head}\n  type: score\n  levels:\n${levels.join('\n')}`;
+  }
+  return sealedText`${head}\n  type: yes/no`;
+};
+
 /** A yes/no as a probability: a number, a boolean, or "yes"/"no". */
 const toProbability = (value: unknown): number => {
   if (typeof value === 'boolean') return value ? 1 : 0;
@@ -82,28 +84,44 @@ export const parseLlmAnswers = (
   return Object.keys(answers).length > 0 ? answers : null;
 };
 
-/** The LLM's answers to the same typed questions the classifiers get, on LITELLM_*. Throws on failure. */
+/**
+ * The LLM's answers to the same typed questions the classifiers get, on LITELLM_*. Throws on
+ * failure. A sealed state or instruction goes out as SealedText parts through chatCompletion;
+ * `workspaceId` names their keys.
+ */
 export async function requestLlmAnswers(
-  _state: string | Record<string, unknown>,
-  _questions: Record<string, DecisionQuestion>,
-  _timeoutMs = LLM_DECISION_TIMEOUT_MS
+  state: DecisionState,
+  questions: Record<string, DecisionQuestion>,
+  timeoutMs = LLM_DECISION_TIMEOUT_MS,
+  workspaceId?: string
 ): Promise<LlmReply<Record<string, DecisionAnswer>>> {
-  // LLM framework removed; original kept below.
-  throw new Error('LLM client is not configured');
-  //   const client = new LLMClient({
-  //     provider: {
-  //       type: 'litellm',
-  //       config: { apiKey: envConfig.litellm.apiKey, baseUrl: envConfig.litellm.baseUrl, timeout: timeoutMs },
-  //     },
-  //     defaultModel: LLM_DECISION_MODEL,
-  //   });
-  //   const stateText = typeof state === 'string' ? state : JSON.stringify(state, null, 2);
-  //   const questionText = Object.entries(questions).map(([id, question]) => renderQuestion(id, question));
-  //   const response = await client.generate({
-  //     messages: [createUserMessage(`STATE:\n${stateText}\n\nQUESTIONS:\n${questionText.join('\n')}`)],
-  //     systemPrompt: SYSTEM_PROMPT,
-  //     parameters: { temperature: 0 },
-  //     extraBody: { chat_template_kwargs: { enable_thinking: false } },
-  //   });
-  //   return { answer: parseLlmAnswers(response.content, questions), model: response.model, usage: response.usage };
-  }
+  const { baseUrl, apiKey } = envConfig.litellm;
+  if (!baseUrl || !apiKey) throw new Error('LLM decision is not configured: set LITELLM_BASE_URL and LITELLM_API_KEY');
+  const stateText =
+    typeof state === 'string' || state instanceof UnreadableString
+      ? state
+      : workspaceId
+        ? await sealedJson(state, { workspaceId, indent: 2 })
+        : JSON.stringify(state, null, 2);
+  const questionText = Object.entries(questions).flatMap(([id, question], index) => [
+    ...(index > 0 ? ['\n'] : []),
+    ...renderQuestion(id, question),
+  ]);
+  const { content, usage } = await chatCompletion({
+    credential: { baseUrl, apiKey },
+    model: LLM_DECISION_MODEL,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: sealedText`STATE:\n${stateText}\n\nQUESTIONS:\n${questionText}` },
+    ],
+    ...(workspaceId ? { workspaceId } : {}),
+    options: { temperature: 0, chat_template_kwargs: { enable_thinking: false } },
+    timeoutMs,
+    operation: 'decision:llm',
+  });
+  return {
+    answer: parseLlmAnswers(content, questions),
+    model: LLM_DECISION_MODEL,
+    ...(usage ? { usage: { promptTokens: usage.prompt_tokens ?? 0, completionTokens: usage.completion_tokens ?? 0 } } : {}),
+  };
+}

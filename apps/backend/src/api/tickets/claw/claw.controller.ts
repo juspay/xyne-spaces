@@ -1,9 +1,8 @@
-import { api, type UnreadableString } from '@xyne/shared';
+import { api } from '@xyne/shared';
 import type { z } from 'zod';
 import { TicketController } from '@/controllers/ticketController';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Tickets for the Claw MCP (/tickets/claw/...) ───────────────────────────────
 // The same logic as the dashboard's /tickets routes (TicketController), with the Claw login.
@@ -26,15 +25,6 @@ export const clawAttachmentsFromConversation = controller(
   async ({ params, body, user }) => tickets.transferConversationAttachments(user, params.ticketId, body),
 );
 
-/**
- * The description as it is stored, opened at the write boundary (unwrapForWrite,
- * tickets.description): workspace-DEK ciphertext when claw's call came through the transit
- * proxy, else plaintext.
- */
-function storedDescription(description: UnreadableString): string {
-  return (unwrapForWrite('tickets', { description }) as { description: string }).description;
-}
-
 /** PATCH /tickets/claw/:ticketId: the dashboard's ticket update (applyTicketUpdate), `description` encrypted. */
 export const clawUpdateTicket = controller(
   api.tickets.claw.update,
@@ -49,7 +39,7 @@ export const clawUpdateTicket = controller(
     try {
       outcome = await tickets.applyTicketUpdate(user, params.ticketId, {
         ...rest,
-        ...(description !== undefined ? { description: storedDescription(description) } : {}),
+        ...(description !== undefined ? { description: description } : {}),
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

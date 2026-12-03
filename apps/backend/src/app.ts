@@ -17,11 +17,9 @@ import ticketRoutes from '@/routes/tickets';
 import userManagementRoutes from '@/routes/userManagement';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
-import conversationRoutes from '@/routes/conversations';
 // Disabled (LLM)
 // import threadTypeVocabularyRoutes from '@/routes/threadTypeVocabulary';
 // Disabled (LLM)
-// import radarExecutionRoutes from '@/routes/radarExecution';
 import invitationRoutes from '@/routes/invitations';
 import { workflowsPublicRouter, workflowsRouter } from '@/workflowsV2/router';
 import { configSyncService } from '@/services/configSyncService';
@@ -274,11 +272,7 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    // Claw MCP route (user + app auth) — must be before /api/conversations
-    this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
-    this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
     // Disabled (LLM)
-    // this.app.use('/api/radar', authMiddleware.authenticate, radarExecutionRoutes);
     this.app.use('/api/invitations', invitationRoutes);
     // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
 
@@ -401,7 +395,6 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
     // Disabled (LLM)
     // this.app.use('/api/thread-type-vocabulary', authMiddleware.authenticate, threadTypeVocabularyRoutes);
 

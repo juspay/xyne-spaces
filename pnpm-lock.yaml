@@ -2125,9 +2125,21 @@ importers:
       isomorphic-dompurify:
         specifier: 2.36.0
         version: 2.36.0(@noble/hashes@1.8.0)
+      js-yaml:
+        specifier: 4.3.2
+        version: 4.3.2
       react:
         specifier: '>=18.0.0'
         version: 19.2.8
+      remark-frontmatter:
+        specifier: 5.0.0
+        version: 5.0.0
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
       uuid:
         specifier: 11.1.1
         version: 11.1.1
@@ -2141,6 +2153,9 @@ importers:
       '@tanstack/react-query':
         specifier: 5.101.4
         version: 5.101.4(react@19.2.8)
+      '@types/js-yaml':
+        specifier: 4.0.9
+        version: 4.0.9
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

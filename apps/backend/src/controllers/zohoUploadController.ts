@@ -347,7 +347,10 @@ export class ZohoUploadController {
     const ids: string[] = [];
     const failures: UploadOutcome['failures'] = [];
     results.forEach((r, i) => {
-      const filename = uploaded[i]?.originalName ?? '<unknown>';
+      // uploadFiles names a request upload with its (plain) request filename; only copies of stored
+      // attachments carry a sealed name, and none reach here.
+      const name = uploaded[i]?.originalName;
+      const filename = typeof name === 'string' ? name : '<unknown>';
       if (r.status === 'fulfilled') {
         ids.push(r.value.id);
       } else {

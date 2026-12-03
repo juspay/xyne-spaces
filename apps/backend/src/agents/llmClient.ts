@@ -224,7 +224,12 @@ export type MessageContentPart =
 
 export type Message = {
   readonly role: 'user' | 'assistant' | 'tool';
-  readonly content: string | readonly MessageContentPart[];
+  /**
+   * A sealed content (a JSON input holding message bodies, built by a compose) is one whole
+   * value. Whatever runtime replaces this one must send it through the egress layer
+   * (chatCompletion), never as text.
+   */
+  readonly content: string | UnreadableString | readonly MessageContentPart[];
   readonly attachments?: readonly Attachment[];
   readonly tool_call_id?: string;
 };
@@ -241,7 +246,8 @@ export type Tool<A, Ctx> = {
     readonly description: string;
     readonly parameters: z.ZodType<A>;
   };
-  readonly execute: (args: A, context: Readonly<Ctx>) => Promise<string>;
+  /** The tool's result for the model; sealed when it holds sealed text (built by a compose). */
+  readonly execute: (args: A, context: Readonly<Ctx>) => Promise<string | UnreadableString>;
 };
 
 export type Agent<Ctx, Out> = {

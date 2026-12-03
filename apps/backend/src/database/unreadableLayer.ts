@@ -31,8 +31,9 @@ type Sealed<V> = UnreadableString | Extract<V, null>;
 type OnRowHooks = {
   [M in keyof typeof SEALED_ON_ROW as Uncapitalize<M>]: {
     [C in (typeof SEALED_ON_ROW)[M]['column']]: {
-      needs: Record<string, true>;
-      compute: (row: Record<string, unknown>) => Scalars<M>[C & keyof Scalars<M>] | UnreadableString;
+      needs: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: true };
+      compute: (row: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: Scalars<M>[K & keyof Scalars<M>] }) =>
+        Scalars<M>[C & keyof Scalars<M>] | UnreadableString;
     };
   };
 };
@@ -46,8 +47,15 @@ type ReadHooks = OnRowHooks & {
   };
 };
 
-function seal(value: string | null): UnreadableString | null {
-  return value === null || value === undefined ? value : UnreadableString.make(value);
+/**
+ * The column's box. A value that is already one is kept: Prisma runs a result extension once per
+ * client it is installed on, and a client extended from an extended client (the ACL layer's
+ * transaction clients) can run it again on the row it already computed. A box inside a box
+ * would not open (reveal gives the inner box), so compose and the response would fail on it.
+ */
+function seal(value: string | UnreadableString | null): UnreadableString | null {
+  if (value === null || value === undefined) return value;
+  return value instanceof UnreadableString ? value : UnreadableString.make(value);
 }
 
 function readHooks(): ReadHooks {

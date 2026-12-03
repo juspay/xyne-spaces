@@ -48,10 +48,15 @@ export interface AppEventAttachment {
     attachmentId: string;
     /** Sealed when read from MessageAttachment.originalFilename. */
     fileName: string | UnreadableString;
+    /** The file name's lowercase extension (a fact of the sealed name); null when it has none. */
+    fileExtension?: string | null;
     fileSize: number;
     mimeType: string;
     fileUrl: string;
 }
+
+/** An attachment read from the database: its name is the sealed column's value. */
+export type StoredAppEventAttachment = AppEventAttachment & { fileName: UnreadableString };
 
 /**
  * Payload type for APP_MENTION events
@@ -280,12 +285,12 @@ export interface ChannelHistoryItem {
     initialMessageId: string;
     conversationId: string;
     content: UnreadableString;
-    /** The content, or "Sent an attachment" when it is blank. */
-    cleanContent: string | UnreadableString;
+    /** The content, or "Sent an attachment" when it is blank: sealed either way (Slack's `text`). */
+    cleanContent: UnreadableString;
     userId: string;
     createdAt: Date;
     ticketId?: string;
-    attachments?: AppEventAttachment[];
+    attachments?: StoredAppEventAttachment[];
 }
 
 /**
@@ -318,12 +323,12 @@ export interface ConversationRepliesItem {
     conversationId: string;
     parentMessageId: string;
     content: UnreadableString;
-    /** The content, or "Sent an attachment" when it is blank. */
-    cleanContent: string | UnreadableString;
+    /** The content, or "Sent an attachment" when it is blank: sealed either way (Slack's `text`). */
+    cleanContent: UnreadableString;
     userId: string;
     createdAt: Date;
     ticketId?: string;
-    attachments?: AppEventAttachment[];
+    attachments?: StoredAppEventAttachment[];
 }
 
 /**

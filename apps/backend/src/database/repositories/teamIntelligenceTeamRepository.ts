@@ -695,7 +695,8 @@ class TeamIntelligenceTeamRepository {
       limit,
       total,
       totalPages,
-      tickets: tickets.map((ticket) => ({
+      // The description is sealed (a box that cannot be sent as JSON): left out of the list.
+      tickets: tickets.map(({ description: _description, ...ticket }) => ({
         ...ticket,
         createdAt: ticket.createdAt.toISOString(),
         updatedAt: ticket.updatedAt.toISOString(),

@@ -1,7 +1,6 @@
 import { db } from '../database/client';
 import { logger } from '../utils/logger';
 import { redisService } from './redisService';
-import { stripHtml } from '../agents/xyne-ai/tools/helpers';
 import {
   summarizeThread,
   type ThreadSummaryInput,
@@ -246,10 +245,12 @@ export class RecapGenerationService {
     // Get channel info
     const channel = await db.channel.findUnique({
       where: { id: channelId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, workspaceId: true },
     });
 
     const channelName = channel?.name || channelId;
+    // The keys the sealed message bodies (and custom prompts) are under.
+    const workspaceId = channel?.workspaceId ?? '';
 
     try {
       // Fetch entities for the channel
@@ -296,6 +297,7 @@ export class RecapGenerationService {
         channelId,
         summarizationType: 'recap',
         modelName: agentsConfig.summariserModelName,
+        workspaceId,
       };
 
       const output = await summarizeThread(input, context);
@@ -305,7 +307,7 @@ export class RecapGenerationService {
       await this.persistRecap(channelId, targetDate, summary);
 
       // Generate custom recaps for users who have a custom prompt for this channel
-      await this.generateCustomRecapsForChannel(channelId, targetDate, input);
+      await this.generateCustomRecapsForChannel(channelId, targetDate, input, workspaceId);
 
       // Broadcast recap generation event to subscribed users for real-time updates
       await this.broadcastRecapGenerated(channelId, targetDate);
@@ -332,7 +334,8 @@ export class RecapGenerationService {
   private async generateCustomRecapsForChannel(
     channelId: string,
     targetDate: Date,
-    input: ThreadSummaryInput
+    input: ThreadSummaryInput,
+    workspaceId: string
   ): Promise<void> {
     const customUsers = await db.channelUserStatus.findMany({
       where: {
@@ -362,6 +365,7 @@ export class RecapGenerationService {
           summarizationType: 'recap',
           customPrompt: customRecapPrompt,
           modelName: agentsConfig.summariserModelName,
+          workspaceId,
         };
         const customOutput = await summarizeThread(input, customContext);
         const customSummary = this.convertToRecapSummary(customOutput);
@@ -566,7 +570,8 @@ export class RecapGenerationService {
       const user = userMap.get(msg.senderId);
       return {
         id: msg.messageId,
-        content: stripHtml(msg.content),
+        // Sealed: the summary prompt template strips its HTML next to the plaintext.
+        content: msg.content,
         authorName: user?.name || user?.email || 'Unknown User',
         createdAt: msg.createdAt,
         hasAttachment: msg.hasAttachment,

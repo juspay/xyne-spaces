@@ -111,23 +111,21 @@ export type SealEventTarget =
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET' }
   /**
-   * An org's LiteLLM (orgLLMCredentialService): its base URL (which the encryption service accepts
-   * only from its allow-list) + `path` (chat completions), with the org's key. The answer is
-   * encrypted for this lane, like call-litellm.
+   * Any request the backend makes: its own https URL, method and headers (keys included). The
+   * encryption service opens the workspace's sealed values inside the seal; `sign` adds
+   * `X-Xyne-Signature` over the body the target receives; `encryptReply` encrypts every string of
+   * the answer for the lane. https only, never trusted: the egress proxy checks the address and
+   * sends it through the outbound proxy's allow-list.
    */
-  | { type: 'litellm'; baseUrl: string; apiKey: string; path: string }
-  /** Google Calendar API v3 (`https://www.googleapis.com/calendar/v3` + `path`). */
-  | { type: 'google-calendar'; path: string; authorization: string; method?: string }
-  /** Microsoft Graph (`https://graph.microsoft.com` + `path`): Outlook mail. */
-  | { type: 'microsoft-graph'; path: string; authorization: string; method?: string }
-  /** Zoho Mail (`https://mail.zoho.<region>` + `path`). */
-  | { type: 'zoho-mail'; region: string; path: string; authorization: string; method?: string }
-  /** Slack Web API (`https://slack.com/api` + `path`). */
-  | { type: 'slack'; path: string; authorization: string; method?: string }
-  /** An external bot's API (https, public address checked like a webhook). */
-  | { type: 'bot-api'; url: string; headers?: Record<string, string> }
-  /** Internal Xyne services, resolved from the encryption service's own config. */
-  | { type: 'claw-spaces' | 'ml-classifier' | 'decision-engine'; path: string; method?: string };
+  | {
+      type: 'request';
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      sign?: { secret: string };
+      encryptReply?: boolean;
+      timeoutSecs?: number;
+    };
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };

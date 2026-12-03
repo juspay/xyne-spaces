@@ -17,9 +17,13 @@ import {
   SUMMARY_MAX_INPUT_CHARS,
   UnreadableString,
   UserType,
+  area1PromptTextTemplate,
+  derive,
   joinTextTemplate,
   type ComposeInputs,
 } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
+import type { SealedText } from '@/services/encryption/egress';
 import { composeSafe } from '@/services/encryption/compose';
 import { logger } from '@/utils/logger';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
@@ -37,6 +41,7 @@ import type {
   BlockNoteInlineContent,
 } from '@/types/blockNoteTypes';
 import {
+  MAX_MEETING_TITLE_CHARS,
   buildSummaryTemplateSelectionPrompt,
   formatSummaryTemplateSections,
   parseSelectedSummaryTemplate,
@@ -102,6 +107,47 @@ async function composeNew(parts: JoinParts, workspaceId: string): Promise<Unread
   const result = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
   if (result.unchanged) throw new Error('compose returned unchanged without a current value');
   return result.value;
+}
+
+/** A sealed value made ready for a prompt (area1PromptText): trimmed, cleaned, cut. */
+async function promptText(
+  text: UnreadableString,
+  workspaceId: string,
+  options: { trim?: boolean; stripControl?: boolean; maxLength?: number; ellipsis?: boolean },
+): Promise<UnreadableString> {
+  const result = await composeSafe({ template: area1PromptTextTemplate, inputs: { text, ...options } }, { workspaceId });
+  if (result.unchanged) throw new Error('compose returned unchanged without a current value');
+  return result.value;
+}
+
+/**
+ * The stored (sealed) call title for the template-selection prompt: trimmed and cut as that
+ * prompt cuts a title, or null when it has no text (a fact), as an empty title was before.
+ */
+async function meetingTitleForPrompt(
+  title: UnreadableString | null,
+  workspaceId: string,
+): Promise<UnreadableString | null> {
+  if (!title) return null;
+  const facts = await readRowFacts('Call', { title }, { title: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+  if (facts.title?.textIsEmpty !== false) return null;
+  return promptText(title, workspaceId, { trim: true, maxLength: MAX_MEETING_TITLE_CHARS, ellipsis: true });
+}
+
+/** `template` with each {key} replaced; a sealed value stays apart (the prompt is SealedText). */
+function renderSealedPromptTemplate(
+  template: string,
+  values: Record<string, string | UnreadableString>,
+): SealedText {
+  const parts: (string | UnreadableString)[] = [];
+  let last = 0;
+  for (const match of template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)) {
+    if (!(match[1] in values)) continue;
+    parts.push(template.slice(last, match.index), values[match[1]]);
+    last = (match.index ?? 0) + match[0].length;
+  }
+  parts.push(template.slice(last));
+  return parts.filter((part) => part !== '');
 }
 
 /** The workspace a canvas belongs to, for composing its sealed title. */
@@ -923,23 +969,42 @@ export class CallDocumentService {
    */
   async generatePRDFromTranscript(
     transcript: string,
-    summary: string | null,
+    /** The call's AI summary: sealed when it is the stored one (then `workspaceId` is required). */
+    summary: string | UnreadableString | null,
     customPrompt?: string,
     callId?: string,
+    workspaceId?: string,
   ): Promise<PRDDocument | null> {
     const logCallId = callId || 'unknown';
 
-    const buildPrompt = () => {
+    // The stored summary is sealed: cleaned and cut like sanitizeInput next to the plaintext,
+    // and whether it has text is a fact.
+    let sanitizedSummary: string | UnreadableString;
+    if (summary instanceof UnreadableString) {
+      if (!workspaceId) throw new Error('generatePRDFromTranscript: a sealed summary needs its workspace');
+      const facts = await readRowFacts('Call', { aiSummary: summary }, { aiSummary: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+      sanitizedSummary =
+        facts.aiSummary?.textIsEmpty === false
+          ? await promptText(summary, workspaceId, { stripControl: true, maxLength: SUMMARY_MAX_INPUT_CHARS })
+          : '';
+    } else {
+      sanitizedSummary = sanitizeInput(summary);
+    }
+
+    const buildPrompt = (): SealedText => {
       const sanitizedTranscript = sanitizeInput(transcript);
-      const sanitizedSummary = sanitizeInput(summary);
       const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
 
-      let prompt = PRD_GENERATION_PROMPT
-        .replace('{transcript}', sanitizedTranscript)
-        .replace('{summary}', sanitizedSummary || 'No summary available');
+      // Each placeholder once, as String.replace did.
+      const prompt: (string | UnreadableString)[] = [
+        ...renderSealedPromptTemplate(PRD_GENERATION_PROMPT.replace('{transcript}', '{__transcript}').replace('{summary}', '{__summary}'), {
+          __transcript: sanitizedTranscript,
+          __summary: sanitizedSummary || 'No summary available',
+        }),
+      ];
 
       if (sanitizedCustomPrompt) {
-        prompt += `\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this PRD. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`;
+        prompt.push(`\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this PRD. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`);
       }
       return prompt;
     };
@@ -1111,14 +1176,16 @@ export class CallDocumentService {
     defaultTemplate: T | null,
     callId: string,
     credentialUserId?: string,
-    meetingTitle?: string | null,
+    /** A sealed one comes from meetingTitleForPrompt, with its workspace. */
+    meetingTitle?: string | UnreadableString | null,
+    workspaceId?: string,
   ): Promise<RecordingSummaryTemplateSelection<T>> {
     if (templates.length === 0) {
       return { template: defaultTemplate, fellBack: true, reason: 'no_templates' };
     }
 
     if ((await AgentsConfig.fetch()).summaryTemplateSelectionXorEnabled) {
-      const xorId = await pickSummaryTemplateWithXor(transcript, templates, meetingTitle);
+      const xorId = await pickSummaryTemplateWithXor(transcript, templates, meetingTitle, workspaceId);
       const template = templates.find(candidate => candidate.id === xorId);
       if (template) {
         logger.info(`[${callId}] recording_summary_template_selected`, {
@@ -1177,8 +1244,9 @@ export class CallDocumentService {
         defaultTemplate,
         callId,
         undefined,
-        // The call title is sealed and this prompt is plain text, so the pick uses the transcript only.
-        null,
+        // The stored title is sealed: it goes into the prompt as a sealed part.
+        await meetingTitleForPrompt(call.title, workspaceId),
+        workspaceId,
       );
       if (selection.fellBack || !selection.template) return null;
       return await summaryTemplateService.ensureGeneratedSystemPrompt(selection.template);
@@ -1266,8 +1334,9 @@ export class CallDocumentService {
         defaultTemplate,
         callId,
         undefined,
-        // The call title is sealed and this prompt is plain text, so the pick uses the transcript only.
-        null,
+        // The stored title is sealed: it goes into the prompt as a sealed part.
+        await meetingTitleForPrompt(call.title, workspaceId),
+        workspaceId,
       );
       return selection.fellBack ? null : selection.template;
     } catch (error) {
@@ -1326,7 +1395,8 @@ export class CallDocumentService {
     callId: string,
     template: SummaryTemplate | null,
     customPrompt: string | undefined,
-    channelSummaryFields: string | undefined,
+    /** The channel's own summary fields (sealed), already checked to have text. */
+    channelSummaryFields: UnreadableString | undefined,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
   ): Promise<string | null> {
     if (!template) {
@@ -1570,7 +1640,8 @@ export class CallDocumentService {
     transcript: string,
     callId: string,
     customPrompt?: string,
-    summaryFields?: string,
+    /** A template's fields, or the channel's own (sealed, checked to have text). */
+    summaryFields?: string | UnreadableString,
     systemPrompt?: string,
     promptTemplate = DETAILED_SUMMARY_PROMPT,
     defaultSummaryFields = DEFAULT_SUMMARY_FIELDS,
@@ -1614,7 +1685,15 @@ export class CallDocumentService {
 
     const sanitizedTranscript = sanitizeInput(transcript);
     const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
-    const sanitizedFields = summaryFields?.trim() ? sanitizeInput(summaryFields) : '';
+    // The channel's fields are sealed: cleaned and cut like sanitizeInput, next to the plaintext.
+    const sanitizedFields: string | UnreadableString =
+      summaryFields instanceof UnreadableString
+        ? call?.workspaceId
+          ? await promptText(summaryFields, call.workspaceId, { stripControl: true, maxLength: SUMMARY_MAX_INPUT_CHARS })
+          : ''
+        : summaryFields?.trim()
+          ? sanitizeInput(summaryFields)
+          : '';
     const sanitizedSystemPrompt = systemPrompt ? sanitizeInput(systemPrompt) : '';
     const effectiveSystemPrompt = sanitizedSystemPrompt
       ? `${sanitizedSystemPrompt}
@@ -1625,19 +1704,21 @@ MANDATORY OUTPUT CONTRACT:
 - Follow the section structure, formatting, citation, and marked-item requirements in the user prompt.`
       : '';
 
-    const buildPrompt = () => {
-      let prompt = renderPromptTemplate(promptTemplate, {
-        fields: sanitizedFields || defaultSummaryFields,
-        participants: participantList || '- No participants found',
-        transcript: sanitizedTranscript,
-      });
+    const buildPrompt = (): SealedText => {
+      const prompt: (string | UnreadableString)[] = [
+        ...renderSealedPromptTemplate(promptTemplate, {
+          fields: sanitizedFields || defaultSummaryFields,
+          participants: participantList || '- No participants found',
+          transcript: sanitizedTranscript,
+        }),
+      ];
 
       if (sanitizedNotes) {
-        prompt += `\n\nPARTICIPANT NOTES:\nNotes written by participants in the shared notes canvas${call?.recurringSeriesId ? ' for this recurring meeting series (may include notes from earlier sessions)' : ''}. Use them as additional context: honour agenda items, decisions, and action items captured here, but treat the transcript as the source of truth for what was said in this session. Do not cite notes as transcript segments.\n"""\n${sanitizedNotes}\n"""\n`;
+        prompt.push(`\n\nPARTICIPANT NOTES:\nNotes written by participants in the shared notes canvas${call?.recurringSeriesId ? ' for this recurring meeting series (may include notes from earlier sessions)' : ''}. Use them as additional context: honour agenda items, decisions, and action items captured here, but treat the transcript as the source of truth for what was said in this session. Do not cite notes as transcript segments.\n"""\n${sanitizedNotes}\n"""\n`);
       }
 
       if (sanitizedCustomPrompt) {
-        prompt += `\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this summary. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`;
+        prompt.push(`\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this summary. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`);
       }
       return prompt;
     };
@@ -2449,7 +2530,7 @@ A comprehensive detailed summary has been generated from this call.
   async generateAndPostPRD(
     callId: string,
     transcript: string,
-    summary: string | null,
+    summary: string | UnreadableString | null,
     createdByUserId: string,
     conversationId: string,
     customPrompt?: string
@@ -2468,7 +2549,7 @@ A comprehensive detailed summary has been generated from this call.
         return { success: false, error: 'Channel workspace not found' };
       }
       // 1. Generate PRD from transcript
-      const prd = await this.generatePRDFromTranscript(transcript, summary, customPrompt, callId);
+      const prd = await this.generatePRDFromTranscript(transcript, summary, customPrompt, callId, channel.workspaceId);
       if (!prd) {
         return { success: false, error: 'Failed to generate PRD from transcript' };
       }
@@ -2607,6 +2688,20 @@ A comprehensive detailed summary has been generated from this call.
       if (!channel?.workspaceId) {
         return { success: false, error: 'Channel workspace not found' };
       }
+      // The channel's summary prompt is sealed: whether it has text is a fact, and it goes into
+      // the summary prompt as a sealed part.
+      const channelPromptFacts = channel.callSummaryPrompt
+        ? await readRowFacts(
+            'Channel',
+            channel,
+            { callSummaryPrompt: { textIsEmpty: derive.textIsEmpty } },
+            channel.workspaceId,
+          )
+        : null;
+      const channelSummaryPrompt =
+        channel.callSummaryPrompt && channelPromptFacts?.callSummaryPrompt?.textIsEmpty === false
+          ? channel.callSummaryPrompt
+          : undefined;
 
       // Number the transcript segments so the LLM can cite them, and build the
       // token→segment map used to turn `[clf-n]` tokens into canvas citation chips.
@@ -2623,7 +2718,7 @@ A comprehensive detailed summary has been generated from this call.
           ? Promise.resolve(null)
           : call.summaryTemplateId
             ? this.resolvePinnedCallSummaryTemplate(call, channel.workspaceId, callId)
-            : channel.callSummaryPrompt
+            : channelSummaryPrompt
               ? Promise.resolve(null)
               : this.selectCallSummaryTemplate(numberedTranscript, call, channel.workspaceId, callId);
       // Best-effort: attach each speaker's participant userId (matched by name) so
@@ -2697,9 +2792,7 @@ A comprehensive detailed summary has been generated from this call.
               callId,
               summaryTemplate,
               customPrompt,
-              // The channel's prompt is sealed and this LLM path sends plain text; it is left out
-              // until the summary prompt is built as SealedText.
-              undefined,
+              channelSummaryPrompt,
               onDelta,
             );
 

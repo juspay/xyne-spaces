@@ -20,8 +20,6 @@ import { getGroupedTagsWithConfig, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } 
 import {
   CreateTicketRequest,
   GetTicketDetailsResponse,
-  TicketDuplicateCheckRequest,
-  TicketDuplicateCheckResponse,
   TicketBoardSuggestionRequest,
   TicketBoardCandidate,
   TicketBoardAnalysis,
@@ -1141,7 +1139,9 @@ export class TicketController {
       const response: GetTicketDetailsResponse = {
         id: ticket.id,
         title: ticket.title,
-        description: ticket.description,
+        // The description as the request sent it (createTicketTx stored exactly this): the row's
+        // value is sealed, and this route is not typed.
+        description,
         status: ticket.statusV2 as TicketStatusV2,
         createdBy: ticket.createdBy,
         updatedBy: ticket.updatedBy,
@@ -1447,40 +1447,6 @@ export class TicketController {
 
     return { status: 200, body: { success: true, updated: updates } };
   }
-
-
-
-
-  checkDuplicateTickets = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { title, description, projectId, limit = 10 } = req.body as TicketDuplicateCheckRequest;
-
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const { candidates, analysis } = await ticketDuplicateService.checkDuplicates({
-        title,
-        description,
-        projectId,
-        userId,
-        limit,
-        jevOnly: true,
-      });
-
-      const response: TicketDuplicateCheckResponse = {
-        candidates,
-        analysis,
-      };
-
-      res.json({ success: true, data: response });
-    } catch (error) {
-      logger.error('Error checking ticket duplicates:', error);
-      res.status(500).json({ error: 'Failed to check ticket duplicates' });
-    }
-  };
 
   /**
    * POST /api/tickets/:ticketId/duplicates/recheck

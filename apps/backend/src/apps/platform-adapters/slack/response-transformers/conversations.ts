@@ -1,5 +1,5 @@
 import type {
-	AppEventAttachment,
+	StoredAppEventAttachment,
 	ChannelHistoryResponse,
 	ChannelListResponse,
 	ChannelsResponse,
@@ -12,18 +12,22 @@ import type {
 	SlackConversationsListResponse,
 	SlackConversationsOpenResponse,
 	SlackConversationsRepliesResponse,
-	SlackFileObject,
-	SlackMessageObject,
+	SlackStoredFileObject,
+	SlackStoredMessageObject,
 	SlackUsersConversationsResponse,
 } from "../types";
 import { deriveFiletype } from "./files";
 
-function transformAttachmentToFile(att: AppEventAttachment): SlackFileObject {
+/**
+ * A stored attachment as a Slack file. Its name is sealed (MessageAttachment.originalFilename):
+ * the type comes from the name's extension fact, else from the MIME type.
+ */
+function transformAttachmentToFile(att: StoredAppEventAttachment): SlackStoredFileObject {
 	return {
 		id: att.attachmentId,
 		name: att.fileName,
 		title: att.fileName,
-		filetype: deriveFiletype(att.fileName, att.mimeType),
+		filetype: att.fileExtension || deriveFiletype(undefined, att.mimeType),
 		size: att.fileSize,
 		mimetype: att.mimeType,
 		url_private: att.fileUrl,
@@ -34,8 +38,8 @@ function transformAttachmentToFile(att: AppEventAttachment): SlackFileObject {
 export function transformHistoryResponse(
 	result: ChannelHistoryResponse,
 ): SlackConversationsHistoryResponse {
-	const messages: SlackMessageObject[] = result.items.map((item) => {
-		const msg: SlackMessageObject = {
+	const messages: SlackStoredMessageObject[] = result.items.map((item) => {
+		const msg: SlackStoredMessageObject = {
 			type: "message",
 			ts: item.initialMessageId,
 			user: item.userId,
@@ -66,8 +70,8 @@ export function transformHistoryResponse(
 export function transformRepliesResponse(
 	result: ConversationRepliesResponse,
 ): SlackConversationsRepliesResponse {
-	const messages: SlackMessageObject[] = result.items.map((item) => {
-		const msg: SlackMessageObject = {
+	const messages: SlackStoredMessageObject[] = result.items.map((item) => {
+		const msg: SlackStoredMessageObject = {
 			type: "message",
 			ts: item.messageId,
 			user: item.userId,

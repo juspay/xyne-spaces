@@ -39,8 +39,14 @@ export interface MessagePreviousValue {
   conversationId: string;
   senderId: string;
   msgType: string;
-  /** As stored: a sealed value when the caller read the row through `db`. */
-  content?: string | UnreadableString;
+  /**
+   * The content, sealed, when the update is handled in the same process (REST paths read the row
+   * through `db`). A queued job (the Zero collector) carries `contentFacts` instead: its payload is
+   * serialized, and must not hold the text.
+   */
+  content?: UnreadableString;
+  /** The facts the handlers decide on, worked out from the content when the job was collected. */
+  contentFacts?: { slashArtifactCommand: string | null; textDigest: string | null };
   isDeleted?: boolean;
   channelId?: string;
   isThreadReply: boolean;

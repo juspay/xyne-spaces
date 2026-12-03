@@ -758,7 +758,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
               <div className='flex items-start gap-2'>
                 <FileText className='mt-0.5 h-4 w-4 text-muted-foreground' />
                 <div className='min-w-0'>
-                  <p className='truncate text-sm font-medium text-foreground'>{item.title}</p>
+                  <ImportedCanvasTitle canvasId={item.canvasId} />
                   <p className='mt-1 text-xs text-muted-foreground'>
                     {item.spaceKey || 'unknown'} · {item.confluencePageId || item.canvasId}
                   </p>
@@ -786,5 +786,15 @@ const MetricCard = ({ label, value }: { label: string; value: string }): ReactEl
     <p className='mt-1 truncate text-sm font-semibold text-foreground'>{value}</p>
   </div>
 );
+
+
+/**
+ * An imported canvas's title. It is sealed, so the history API does not send it: it is read
+ * through Zero, which decrypts it here, as every canvas title is.
+ */
+function ImportedCanvasTitle({ canvasId }: { canvasId: string }): ReactElement {
+  const [canvas] = useCachedQuery(queries.getCanvas({ canvasId }));
+  return <p className='truncate text-sm font-medium text-foreground'>{canvas?.title || 'Untitled'}</p>;
+}
 
 export default ConfluenceMigrationScreen;

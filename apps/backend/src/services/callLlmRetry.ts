@@ -7,6 +7,7 @@ import { repositories } from '@/database/repositories';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForPlaintext } from '@/services/callAi/gatewayLlm';
 import { isDirectLlmConfigured, runLlmDirect } from '@/services/callAi/directLlm';
+import type { SealedText } from '@/services/encryption/egress';
 
 /**
  * Call AI engines, picked by TRANSIT_PROXY_ENABLED:
@@ -45,9 +46,12 @@ export function resolveSummaryModel(modelType: SummaryModelType | undefined): st
     : config.llm.callRecordingFastLitellmModel || DEFAULT_MODEL;
 }
 
+/** A prompt: plain text, or SealedText when it holds sealed values (a channel's prompt, a call title). */
+export type CallPrompt = string | SealedText;
+
 export interface ExecuteStreamingLlmOptions {
-  userPrompt: string;
-  systemPrompt?: string;
+  userPrompt: CallPrompt;
+  systemPrompt?: CallPrompt;
   operation: string;
   callId?: string;
   /**
@@ -96,13 +100,15 @@ function llmUnavailable(operation: string, callId: string | undefined, reason: s
 /** A non-streaming call LLM task on the engine TRANSIT_PROXY_ENABLED picks (see the top of this file). */
 export async function executeCallLlmWithRetry(
   _createAgent: () => unknown,
-  buildPrompt: () => string,
+  buildPrompt: () => CallPrompt,
   operation: string,
   callId: string,
-  buildSystemPrompt?: () => string | undefined,
+  buildSystemPrompt?: () => CallPrompt | undefined,
   options: CallLlmOptions = {},
 ): Promise<ExtractedContent> {
-  const systemPrompt = buildSystemPrompt?.()?.trim() || undefined;
+  const builtSystemPrompt = buildSystemPrompt?.();
+  const systemPrompt =
+    typeof builtSystemPrompt === 'string' ? builtSystemPrompt.trim() || undefined : builtSystemPrompt;
   const userPrompt = buildPrompt();
   if (isGatewayLlmEnabled()) {
     return options.sealed
@@ -115,8 +121,8 @@ export async function executeCallLlmWithRetry(
 async function runSealedOnGateway(
   operation: string,
   callId: string,
-  userPrompt: string,
-  systemPrompt: string | undefined,
+  userPrompt: CallPrompt,
+  systemPrompt: CallPrompt | undefined,
   workspaceId: string,
   modelType: SummaryModelType | undefined,
 ): Promise<ExtractedContent> {
@@ -139,8 +145,8 @@ async function runSealedOnGateway(
 async function runDirect(
   operation: string,
   callId: string | undefined,
-  userPrompt: string,
-  systemPrompt: string | undefined,
+  userPrompt: CallPrompt,
+  systemPrompt: CallPrompt | undefined,
   modelType: SummaryModelType | undefined,
 ): Promise<ExtractedContent> {
   if (!isDirectLlmConfigured()) {
@@ -158,7 +164,7 @@ async function runDirect(
 /** Same as executeCallLlmWithRetry for best-effort extras such as labels and tickets. */
 export async function executeCallLlmOnce(
   _createAgent: () => unknown,
-  prompt: string,
+  prompt: CallPrompt,
   operation: string,
   callId: string | undefined,
 ): Promise<ExtractedContent> {

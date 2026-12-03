@@ -188,14 +188,12 @@ async function buildEventPayload(
           callId: call.id,
           externalId: call.externalId,
           channelId: call.channelId,
-          title: call.title,
           callType: call.callType as CallType,
           startedAt: call.startedAt,
           endedAt: call.endedAt,
           durationSeconds: call.endedAt
             ? Math.round((call.endedAt.getTime() - call.startedAt.getTime()) / 1000)
             : null,
-          aiSummary: call.aiSummary,
           transcript: call.transcript,
           conversationId,
         }

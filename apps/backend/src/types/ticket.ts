@@ -44,8 +44,8 @@ export interface CreateTicketRequest {
 export interface GetTicketDetailsResponse {
   id: string;
   title: string;
-  /** Sealed (Ticket.description). */
-  description: UnreadableString;
+  /** The description the create request sent (the stored Ticket.description is sealed). */
+  description: string;
   status: TicketStatusV2;
   createdBy: string;
   updatedBy: string;
@@ -76,11 +76,12 @@ export interface TicketDuplicateCheckRequest {
 export interface TicketDuplicateCandidate {
   id: string;
   xyneId?: string;
-  title: string;
-  description: string;
+  /** Search hit text: plain, or a sealed column as the search read it (see resultTransform HitText). */
+  title: string | UnreadableString;
+  description: string | UnreadableString;
   boardId?: string;
   status?: string;
-  stage?: string;
+  stage?: string | UnreadableString;
   relevanceScore?: number;
   channelId?: string;
   conversationId?: string;

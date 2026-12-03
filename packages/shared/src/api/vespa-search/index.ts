@@ -1,6 +1,7 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
+import { searchAnswerSchema } from './hits.js';
 
 // ─── Vespa search (/vespaSearch): dashboard login. ────────────────────────────────────────
 // Cmd+K and the pickers' search, and the query-intent classifier. The query is checked by the
@@ -21,8 +22,8 @@ export const vespaSearch = route('/vespaSearch', {
     method: 'GET',
     path: '',
     query: anyQuery,
-    // Always a JSON object, of several shapes; passed through whole.
-    response: z.record(z.string(), z.unknown()),
+    // Always a JSON object, of several shapes; passed through whole, with the hits' sealed text marked.
+    response: searchAnswerSchema,
   },
   /** Whether `q` is a keyword lookup or a question for AI; `data` is null when there is no verdict. */
   intent: {

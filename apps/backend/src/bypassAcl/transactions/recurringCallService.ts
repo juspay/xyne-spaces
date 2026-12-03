@@ -144,7 +144,9 @@ export function scheduleJobsForNextInstanceTx(db: Db, seriesId: string, currentI
       await scheduledCallNotificationService.scheduleCallReminder(
         nextInstance.id,
         nextInstance.externalId,
-        nextInstance.title || series.title,
+        // Bull job data carries no sealed text (Call.title is sealed): the job re-reads the call
+        // by id, and its title field is only logged ('Scheduled Call' stands in).
+        '',
         nextInstance.startsAt!,
         participantUserIds,
       );

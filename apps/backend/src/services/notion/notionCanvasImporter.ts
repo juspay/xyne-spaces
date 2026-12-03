@@ -23,7 +23,8 @@ import fs from 'fs/promises';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import type { Prisma } from '@prisma/client';
-import { AttachmentEntityType, CanvasRole, CanvasVisibility, DocType } from '@xyne/shared';
+import { AttachmentEntityType, CanvasRole, CanvasVisibility, DocType, derive, sha256Hex } from '@xyne/shared';
+import { readFacts } from '@/database/readFacts';
 import { DatabaseClient } from '@/database/client';
 import { newConnectId, resolveCanvasConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
@@ -90,7 +91,7 @@ export interface NotionImportSummary {
   folders: number;
   attachments: number;
   comments: number; // Notion comments imported as canvas comments this run
-  accessRemoved: string[]; // member re-import: canvases this person can no longer see in Notion, so lost access to
+  accessRemoved: string[]; // member re-import: links of the canvases this person can no longer see in Notion, so lost access to (links, not titles: titles are sealed and this summary is kept in Redis)
   warnings: string[];
   failed: Array<Omit<NotionCollectFailure, 'pageId'> & { kept?: boolean }>; // kept = existing canvas left as it was
   unresolvedUsers: Array<{ name: string; email?: string }>;
@@ -448,7 +449,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
           { metadata: { path: ['notionImport', 'notionWorkspaceId'], equals: plan.member.notionWorkspaceId } },
         ],
       },
-      select: { id: true, title: true, createdBy: true, metadata: true },
+      select: { id: true, createdBy: true, metadata: true },
     });
     for (const c of before) {
       const meta = (c.metadata ?? {}) as { notionImport?: StoredNotionMeta };
@@ -461,9 +462,11 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         data: { metadata: toJsonSafeValue({ ...meta, notionImport: { ...meta.notionImport, seenBy: (meta.notionImport?.seenBy ?? []).filter(u => u !== member), granted: (meta.notionImport?.granted ?? []).filter(u => u !== member) } }) as unknown as Prisma.InputJsonValue },
       });
       if (!removed) continue;
-      summary.accessRemoved.push(c.title);
+      // The canvas link, not its title: the title is sealed and the summary is stored in Redis.
+      const canvasUrl = getCanvasUrl(c.id, target.workspaceId);
+      summary.accessRemoved.push(canvasUrl);
       // Without this they'd lose the canvas but could still find it in search.
-      await enqueueCanvasPermissionRefresh(c.id).catch(err => summary.warnings.push(`Search access refresh failed for "${c.title}": ${String(err)}`));
+      await enqueueCanvasPermissionRefresh(c.id).catch(err => summary.warnings.push(`Search access refresh failed for ${canvasUrl}: ${String(err)}`));
     }
   }
   failures.forEach((f, i) => { if (f.pageId && kept.has(f.pageId)) summary.failed[i]!.kept = true; });
@@ -690,13 +693,24 @@ async function importComments(input: {
   };
 
   // A re-run regenerates the canvas with new block ids — move earlier threads onto the new blocks.
+  // The stored anchorText is sealed, so the anchor comes from this run's Notion comments: the
+  // discussion's first comment carries the same text the thread was created with (stored cut to
+  // 200 chars, cut the same way here). A discussion no longer in Notion moves to the first block.
   const earlierThreadIds = Object.values(input.threads);
   if (earlierThreadIds.length) {
-    const earlier = await db.canvasCommentThread.findMany({ where: { id: { in: earlierThreadIds } }, select: { id: true, anchorText: true } });
+    const anchorByThreadId = new Map<string, string | null>();
+    for (const [discussionId, threadId] of Object.entries(input.threads)) {
+      const firstComment = [...input.comments]
+        .filter(c => c.discussionId === discussionId)
+        .sort((a, b) => a.createdTime.localeCompare(b.createdTime))[0];
+      anchorByThreadId.set(threadId, firstComment?.anchorText?.slice(0, 200) ?? null);
+    }
+    const earlier = await db.canvasCommentThread.findMany({ where: { id: { in: earlierThreadIds } }, select: { id: true } });
     for (const th of earlier) {
-      const blockId = anchorFor(th.anchorText);
+      const anchorText = anchorByThreadId.get(th.id) ?? null;
+      const blockId = anchorFor(anchorText);
       await db.canvasCommentThread.update({ where: { id: th.id }, data: { blockId } });
-      markCommentedText(input.blocks, blockId, th.anchorText, th.id);
+      markCommentedText(input.blocks, blockId, anchorText, th.id);
     }
   }
 
@@ -719,13 +733,17 @@ async function importComments(input: {
   const earlierComments = input.comments.filter(c => input.importedIds.has(c.id) && c.text.includes('⟦@u:'));
   if (earlierComments.length && earlierThreadIds.length) {
     const stored = await db.canvasComment.findMany({ where: { threadId: { in: earlierThreadIds } }, select: { id: true, body: true, mentionedUserIds: true } });
+    // body is sealed: rows are matched and "did it change" decided on digests of the text.
+    const storedFacts = await readFacts('CanvasComment', stored, { body: { textDigest: derive.textDigest } }, input.workspaceId);
+    const storedWithDigest = stored.map((r, i) => ({ ...r, bodyDigest: storedFacts[i]?.body?.textDigest }));
     for (const c of earlierComments) {
       const author = input.authorOf(c.authorId);
       const legacy = author ? c.plainText : `${input.nameOf(c.authorId)} (from Notion): ${c.plainText}`;
-      const row = stored.find(r => r.body === legacy);
+      const legacyDigest = sha256Hex(legacy);
+      const row = storedWithDigest.find(r => r.bodyDigest === legacyDigest);
       if (!row) continue;
       const next = renderBody(c, author);
-      if (row.body !== next.body || row.mentionedUserIds !== next.mentionedUserIds) {
+      if (row.bodyDigest !== sha256Hex(next.body) || row.mentionedUserIds !== next.mentionedUserIds) {
         await db.canvasComment.update({ where: { id: row.id }, data: next });
       }
     }

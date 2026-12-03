@@ -1,11 +1,14 @@
 import { DatabaseClient, db } from '@/database/client';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { typingService } from '@/services/typingService';
 import { redisService } from '@/services/redisService';
-import { MessageType, UserType, derive } from '@xyne/shared';
+import { MessageType, UserType, area1ProactivityTextTemplate, derive, type UnreadableString } from '@xyne/shared';
 import { readFacts } from '@/database/readFacts';
+import { composeSafe } from '@/services/encryption/compose';
 import type { ProactivityConfig } from './config';
-import type { ProactivityMode, Snapshot, SnapshotMessage } from './types';
+import type { MessageText, ProactivityMode, Snapshot, SnapshotMessage } from './types';
+
+/** One message's text as XOR reads it (policy MAX_TEXT): longer ones are mostly logs and bot reports. */
+const MAX_TEXT = 1500;
 
 /**
  * Snapshots read from the replica when there is one: replication lag is milliseconds,
@@ -21,7 +24,7 @@ type Row = {
   messageId: string;
   conversationId: string;
   senderId: string;
-  content: string;
+  content: UnreadableString;
   msgType: string;
   createdAt: Date;
 };
@@ -42,13 +45,58 @@ const VISIBLE = {
   msgType: { in: [MessageType.USER, MessageType.BOT, MessageType.FORWARDED] },
 };
 
-async function describe(rows: Row[], prefix: string): Promise<SnapshotMessage[]> {
+/** One form of a message's text, built next to the plaintext (area1ProactivityText). */
+async function shapeText(content: UnreadableString, form: 'clip' | 'clean', workspaceId: string): Promise<UnreadableString> {
+  const result = await composeSafe(
+    { template: area1ProactivityTextTemplate, inputs: { content, form, max: MAX_TEXT } },
+    { workspaceId }
+  );
+  if (result.unchanged) throw new Error('proactivity text: compose returned unchanged without a current value');
+  return result.value;
+}
+
+/**
+ * The rows' texts as the policy reads them: '' when a message has no visible text (a fact,
+ * so it drops out), else its sealed content with its clipped and cleaned forms.
+ */
+async function textsOf(rows: Row[], workspaceId: string): Promise<MessageText[]> {
+  if (rows.length === 0) return [];
+  const facts = await readFacts('Message', rows, { content: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
+  return Promise.all(
+    rows.map(async (row, i): Promise<MessageText> => {
+      if (facts[i]?.content?.textIsEmpty !== false) return '';
+      const [clip, clean] = await Promise.all([
+        shapeText(row.content, 'clip', workspaceId),
+        shapeText(row.content, 'clean', workspaceId),
+      ]);
+      return { empty: false, content: row.content, clip, clean };
+    })
+  );
+}
+
+/** The texts of a waiting burst's messages, in order, for the same-topic check; empty ones left out. */
+export async function burstTexts(messageIds: string[], workspaceId: string): Promise<MessageText[]> {
+  const rows = await reader().message.findMany({
+    where: { messageId: { in: messageIds }, isDeleted: false },
+    select: ROW,
+    orderBy: { createdAt: 'asc' },
+  });
+  return (await textsOf(rows, workspaceId)).filter(Boolean);
+}
+
+async function describe(
+  rows: Row[],
+  prefix: string,
+  workspaceId: string,
+  { withText = true }: { withText?: boolean } = {}
+): Promise<SnapshotMessage[]> {
   const senderIds = [...new Set(rows.map((r) => r.senderId))];
   const users = await reader().user.findMany({
     where: { id: { in: senderIds } },
     select: { id: true, name: true, displayName: true, userType: true },
   });
   const byId = new Map(users.map((u) => [u.id, u]));
+  const texts = withText ? await textsOf(rows, workspaceId) : [];
   return rows.map((row, i) => {
     const user = byId.get(row.senderId);
     return {
@@ -62,13 +110,15 @@ async function describe(rows: Row[], prefix: string): Promise<SnapshotMessage[]>
         user?.userType === UserType.APP ||
         user?.userType === UserType.AGENT ||
         user?.userType === UserType.BOT,
-      text: extractPlainTextFromHtml(row.content).trim(),
+      text: texts[i] ?? '',
       at: row.createdAt.getTime(),
     };
   });
 }
 
 export interface SnapshotInput {
+  /** The workspace the messages' sealed text is under. */
+  workspaceId: string;
   channelId: string;
   channelName: string;
   mode: ProactivityMode;
@@ -90,8 +140,9 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
     select: ROW,
     orderBy: { createdAt: 'asc' },
   });
-  const asked = (await describe(askedRows, 'm')).filter((m) => m.text);
-  const askerName = (await describe(askedRows.slice(0, 1), 'x'))[0]?.senderName ?? 'Someone';
+  const asked = (await describe(askedRows, 'm', input.workspaceId)).filter((m) => m.text);
+  const askerName =
+    (await describe(askedRows.slice(0, 1), 'x', input.workspaceId, { withText: false }))[0]?.senderName ?? 'Someone';
   const since = askedRows[0]?.createdAt ?? new Date();
 
   // Only the question's own threads: other conversations in the channel are other
@@ -125,8 +176,8 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
     askerId: input.askerId,
     askerName,
     asked,
-    before: (await describe(beforeRows, 'b')).filter((m) => m.text),
-    after: (await describe(afterRows, 'r')).filter((m) => m.text),
+    before: (await describe(beforeRows, 'b', input.workspaceId)).filter((m) => m.text),
+    after: (await describe(afterRows, 'r', input.workspaceId)).filter((m) => m.text),
     othersTyping: typing.flat().some((user) => user.userId !== input.askerId),
     agentEngaged,
     now: Date.now(),
@@ -206,6 +257,7 @@ async function threadBefore(conversations: string[], since: Date, input: Snapsho
 /** A thread from its first message, for judging a reply to an agent. */
 export async function threadMessages(
   conversationId: string,
+  workspaceId: string,
   limit = 30
 ): Promise<SnapshotMessage[]> {
   const rows = (
@@ -216,5 +268,5 @@ export async function threadMessages(
       take: limit,
     })
   ).reverse();
-  return (await describe(rows, 't')).filter((m) => m.text);
+  return (await describe(rows, 't', workspaceId)).filter((m) => m.text);
 }

@@ -254,8 +254,6 @@ class CallActivationService {
         id: call.id,
         externalId: call.externalId,
         channelId: call.channelId,
-        // The title is sealed: automation payloads carry ids, and a consumer re-reads the call by id.
-        title: null,
         callType: call.callType as CallType,
         startedAt: call.startedAt,
       }).catch(autoError => {

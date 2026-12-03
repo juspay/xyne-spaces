@@ -5,7 +5,9 @@ import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { type Prisma } from '@prisma/client';
-import { api, CallOrigin, CallStatus, ChannelScopeType, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/shared';
+import { api, CallOrigin, CallStatus, ChannelScopeType, derive, extractTextDigest, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
+import { concatMailText, type MailText } from '@/services/email/sealedMail';
 import { z } from 'zod';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { recurringCallService } from '@/services/recurringCallService';
@@ -126,7 +128,8 @@ export class ScheduleCallController {
       'externalId' | 'callTitle' | 'startsAt' | 'endsAt' | 'timezone' | 'organizerUserId'
     >;
     actorUserId: string;
-    changeLines: string[];
+    /** May hold the call's sealed old title. */
+    changeLines: MailText[];
     previousInternalUserIds: string[];
     next: { externalEmails: string[]; internalUserIds: string[] };
     newlyAddedExternalEmails: string[];
@@ -813,9 +816,14 @@ export class ScheduleCallController {
       const emailEndsAt = updatedCall.endsAt ?? call.endsAt;
       if (emailOnEdit && emailStartsAt && emailEndsAt) {
         const emailTimezone = resolveEmailTimezone(updatedCall.timezone ?? call.timezone);
-        const changeLines: string[] = [];
-        if (title !== undefined && title !== call.title) {
-          changeLines.push(`Title: ${call.title ?? ''} → ${title}`);
+        const changeLines: MailText[] = [];
+        if (title !== undefined) {
+          // The stored title is sealed: whether it changed is decided on digests, and the old
+          // one goes into the mail as it is.
+          const facts = await readRowFacts('Call', call, { title: { textDigest: derive.textDigest } }, call.workspaceId);
+          if (facts.title?.textDigest !== extractTextDigest(title)) {
+            changeLines.push(concatMailText('Title: ', call.title ?? '', ` → ${title}`));
+          }
         }
         if (
           call.startsAt &&
@@ -1275,7 +1283,7 @@ export class ScheduleCallController {
         : null;
       if (emailInstance?.startsAt && emailInstance.endsAt) {
         const seriesTimezone = timezone ?? series.timezone;
-        const changeLines: string[] = [];
+        const changeLines: MailText[] = [];
         if (title !== undefined && title !== series.title) {
           changeLines.push(`Title: ${series.title} → ${title}`);
         }

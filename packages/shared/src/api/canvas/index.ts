@@ -1,6 +1,7 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 
 // ─── Canvases (/canvas/...): dashboard login. ────────────────────────────────────────────
 // A canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
@@ -62,6 +63,24 @@ export const canvas = route('/canvas', {
     body: z.unknown(),
     // `skippedReason`: a direct comment mention of a user who cannot open the canvas (nobody notified).
     response: z.object({ success: z.literal(true), notified: z.number(), skippedReason: z.literal('no_canvas_access').optional() }),
+  },
+  /**
+   * The canvas's content as Markdown, when the caller can view it (the SDK's
+   * GET /canvases/:canvasId/markdown). `title` is sealed (Canvas.title).
+   */
+  markdown: {
+    method: 'GET',
+    path: '/:canvasId/markdown',
+    params: canvasId,
+    response: z.object({ id: z.string(), title: unreadableString(), markdown: z.string(), url: z.string() }),
+  },
+  /** Replaces the canvas's content with `markdown`, when the caller can edit it (the SDK's PATCH). The controller checks the body. */
+  updateMarkdown: {
+    method: 'PATCH',
+    path: '/:canvasId/markdown',
+    params: canvasId,
+    body: z.unknown(),
+    response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
   },
   /** A new canvas from `title` and `markdown`, owned by the caller (201). */
   create: {

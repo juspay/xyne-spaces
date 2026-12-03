@@ -1,11 +1,11 @@
 import { VespaInsertionLogs } from '@prisma/client';
-import { ChannelType, VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
+import { VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import vespaClient from '@/vespa/client';
 import { ticketSchema } from '@/vespa/src/types';
-import { descCleaner } from './index';
+import { descCleanerSealed } from './index';
 import { claimFailedCleanupLogsTx } from '@/bypassAcl/transactions/ticketCleanupWorkerService';
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
@@ -115,7 +115,7 @@ class TicketCleanupWorkerService {
 
       const ticket = await db.ticket.findUnique({
         where: { id: log.entityId },
-        select: { id: true, title: true, description: true, projectId: true },
+        select: { id: true, title: true, description: true, projectId: true, workspaceId: true },
       });
 
       if (!ticket) {
@@ -127,7 +127,9 @@ class TicketCleanupWorkerService {
         return;
       }
 
-      const cleaned = await descCleaner(ticket.description, ticket.title, ChannelType.EMAIL, ticket.projectId);
+      // The description is sealed: it is cleaned by the LLM only (its HTML stripped inside the
+      // compose that builds the prompt).
+      const cleaned = await descCleanerSealed(ticket.description, ticket.title, ticket.projectId, ticket.workspaceId);
       if (!cleaned.usedLlm) {
         const errorMessage = cleaned.llmError || 'llm_cleanup_failed';
         logger.warn('[TicketCleanupWorker] LLM cleanup failed', {
