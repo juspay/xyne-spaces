@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { recordRun, type RunRole } from '@/services/otel/decisionMetrics';
 import { asNoulQuestions, readNouls } from './classifierClient';
 import { askEngine, type AskOptions } from './engines';
@@ -5,9 +6,13 @@ import { compareInBackground } from './evaluation';
 import { configuredEngine, isEngineConfigured } from './targets';
 import type { DecisionAnswer, DecisionQuestion, QuestionFeature, YesNoQuestion } from './types';
 
+const RETRY_DELAY_MS = 1_000;
+
 export interface AskDecisionOptions extends AskOptions {
   /** shadow: asked alongside a live LLM, so the answer is not the one users get. */
   role?: RunRole;
+  /** Tries after the first when the request fails (timeout, network or error status). Default 0. */
+  retries?: number;
 }
 
 /**
@@ -22,12 +27,17 @@ export async function askDecision(
   questions: Record<string, DecisionQuestion>,
   timeoutMs: number,
   signal?: AbortSignal,
-  { role = 'live', ...options }: AskDecisionOptions = {}
+  { role = 'live', retries = 0, ...options }: AskDecisionOptions = {}
 ): Promise<Record<string, DecisionAnswer> | null> {
   const engine = configuredEngine();
   if (!isEngineConfigured(engine)) return null;
 
-  const run = await askEngine(engine, feature, state, questions, timeoutMs, signal, options);
+  let run = await askEngine(engine, feature, state, questions, timeoutMs, signal, options);
+  for (let retry = 1; retry <= retries && run.outcome === 'failed' && !signal?.aborted; retry++) {
+    recordRun(feature, run, role);
+    await sleep(RETRY_DELAY_MS * 2 ** retry); // doubles each retry: 2 s, 4 s, 8 s, ...
+    run = await askEngine(engine, feature, state, questions, timeoutMs, signal, options);
+  }
   // Cancelled by the caller: says nothing about the engine.
   if (signal?.aborted) return run.answer;
 
