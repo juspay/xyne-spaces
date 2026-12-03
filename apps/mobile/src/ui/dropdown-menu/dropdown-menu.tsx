@@ -124,12 +124,29 @@ function DropdownMenuRoot({ children, onOpenChange }: DropdownMenuProps): ReactE
   const [session, setSession] = useState<MenuSession | null>(null);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
   const itemActions = useRef(new Map<string, () => void>());
+  /**
+   * Counts opens and closes. A close's end is reported from the UI thread a
+   * moment after it happens; a tap in that moment reopens the menu, and the
+   * late report must not then tear down the menu it reopened, leaving the
+   * trigger hidden under a menu that is no longer there.
+   */
+  const turn = useRef(0);
+  /** Whether the latest open or close was an open; a menu that measures itself late starts only then. */
+  const isOpening = useRef(false);
 
-  const finishClose = useCallback(() => {
+  const unmount = useCallback(() => {
     setSession(null);
     setPlacement(null);
     setPhase('closed');
   }, []);
+
+  /** The end of the close numbered `closeTurn`, unless something has happened since. */
+  const finishClose = useCallback(
+    (closeTurn: number) => {
+      if (closeTurn === turn.current) unmount();
+    },
+    [unmount],
+  );
 
   const runOpen = useCallback(() => {
     const { clock, opening, from, active, width, height, highlighted } = motion;
@@ -145,6 +162,8 @@ function DropdownMenuRoot({ children, onOpenChange }: DropdownMenuProps): ReactE
 
   const open = useCallback(
     (trigger: Rect, icon: ReactNode) => {
+      turn.current += 1;
+      isOpening.current = true;
       setPhase('open');
       onOpenChange?.(true);
       if (session) {
@@ -162,13 +181,16 @@ function DropdownMenuRoot({ children, onOpenChange }: DropdownMenuProps): ReactE
     (next: MenuPlacement) => {
       motion.endRect.set(next.rect);
       setPlacement(next);
-      runOpen();
+      if (isOpening.current) runOpen();
     },
     [motion, runOpen],
   );
 
   const close = useCallback(() => {
     if (phase !== 'open') return;
+    turn.current += 1;
+    isOpening.current = false;
+    const closeTurn = turn.current;
     setPhase('closing');
     onOpenChange?.(false);
     const { clock, opening, from, active, width, height, highlighted } = motion;
@@ -181,7 +203,7 @@ function DropdownMenuRoot({ children, onOpenChange }: DropdownMenuProps): ReactE
         withTiming(CLOSE_DURATION, CLOSE_CLOCK, finished => {
           if (!finished) return;
           active.set(0);
-          scheduleOnRN(finishClose);
+          scheduleOnRN(finishClose, closeTurn);
         }),
       );
     });
@@ -190,6 +212,8 @@ function DropdownMenuRoot({ children, onOpenChange }: DropdownMenuProps): ReactE
   /** No morph: the screen is going away, and the menu must not float over the next one. */
   const closeNow = useCallback(() => {
     if (!session) return;
+    turn.current += 1;
+    isOpening.current = false;
     const { clock, opening, from, active } = motion;
     scheduleOnUI(() => {
       cancelAnimation(clock);
@@ -198,8 +222,8 @@ function DropdownMenuRoot({ children, onOpenChange }: DropdownMenuProps): ReactE
       active.set(0);
     });
     if (phase === 'open') onOpenChange?.(false);
-    finishClose();
-  }, [finishClose, motion, onOpenChange, phase, session]);
+    unmount();
+  }, [motion, onOpenChange, phase, session, unmount]);
 
   const select = useCallback(
     (id: string) => {
