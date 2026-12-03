@@ -221,7 +221,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
           ...WORKFLOWS_SCOPE,
           workflowId: params.workflowId,
           workflow: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE },
-          createdAt: { gte: params.since, lt: params.until },
+          // `lte` repeats the cursor as a plain range so the index scan starts at it; the OR below only settles ties.
+          createdAt: { gte: params.since, lt: params.until, ...(after ? { lte: after.createdAt } : {}) },
           ...(after
             ? {
                 OR: [
