@@ -1,4 +1,4 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
+import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -203,6 +203,8 @@ export async function runEmitTool(
   tool: EmitTool,
   ctx: ClawContext,
   input: { dataSourceId: string; draftId: string; args: Record<string, unknown> },
+  /** set_dashboard_meta's sealed description: kept out of `args` (its schema takes text) and written as it is. */
+  sealed: { description?: UnreadableString } = {},
 ): Promise<{ text: string; id?: string }> {
   const { dataSourceId, draftId, args } = input;
   await requireDataSource(ctx, dataSourceId);
@@ -250,7 +252,7 @@ export async function runEmitTool(
     // safeParse returns the full union; `tool` is statically excluded from
     // suggest_components, so the narrowing cast is safe.
     const call = parsed.data as Exclude<DashboardToolCall, { tool: 'suggest_components' }>;
-    return await applyToolCall(call, { ...ctx, draftId });
+    return await applyToolCall(call, { ...ctx, draftId }, sealed);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     logger.warn(`[DashboardClaw] ${tool} failed: ${message}`);
@@ -261,10 +263,12 @@ export async function runEmitTool(
 async function applyToolCall(
   call: Exclude<DashboardToolCall, { tool: 'suggest_components' }>,
   ctx: ClawContext & { draftId: string },
+  sealed: { description?: UnreadableString } = {},
 ): Promise<{ text: string; id?: string }> {
   switch (call.tool) {
     case 'set_dashboard_meta': {
-      const { title, description } = call.args;
+      const { title } = call.args;
+      const description = sealed.description ?? call.args.description;
       if (title === undefined && description === undefined) {
         return { text: 'No changes to apply — pass a title and/or description.' };
       }
@@ -360,11 +364,12 @@ export const setMeta = controller(
     if ('description' in body.args) {
       throw dashboardClawRefusal(400, 'Invalid request: args.description: send description at the top level, not in args');
     }
-    const description = body.description === undefined ? undefined : body.description;
-    return runEmitTool('set_dashboard_meta', ctx, {
-      dataSourceId: body.dataSourceId,
-      draftId: body.draftId,
-      args: { ...body.args, ...(description !== undefined ? { description } : {}) },
-    });
+    // The description stays sealed: validated args carry only the title; the box is written as it is.
+    return runEmitTool(
+      'set_dashboard_meta',
+      ctx,
+      { dataSourceId: body.dataSourceId, draftId: body.draftId, args: body.args },
+      body.description === undefined ? {} : { description: body.description },
+    );
   },
 );

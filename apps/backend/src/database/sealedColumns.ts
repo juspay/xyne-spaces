@@ -33,6 +33,8 @@ export const SEALED_COLUMNS = {
   Collection: ['description'],
   Conversation: ['initial_message_md', 'parent_message_md', 'replies_md', 'ticket_md'],
   Dashboard: ['description'],
+  // Claw's set-meta stores it as workspace-key ciphertext (POST /dashboard/claw/set-meta).
+  DynamicDashboard: ['description'],
   DelayedMessage: ['content'],
   DraftMessage: ['content'],
   EmailChannelPreference: ['classificationPrompt', 'priorityClassificationPrompt'],

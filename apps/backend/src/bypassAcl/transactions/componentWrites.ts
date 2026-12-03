@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/shared';
 import { transaction } from '../base';
 import { db } from '@/database/client';
 import { WriteContext, CreateComponentInput, assertDashboardEditAccess, autoPlacePosition, resolveDashboardIdForQuery, UpdateComponentInput, resolveDashboardAccess, notFound, forbidden, assertNoDashboardNameClash } from '@/services/dynamicDashboard/componentWrites';
@@ -56,7 +57,7 @@ export function deleteDashboardComponentTx(queryId: string, ctx: WriteContext) {
     await tx.dynamicDashboardQuery.delete({ where: { id: queryId } });
   });
 }
-export function setDashboardMetaTx(dashboardId: string, ctx: WriteContext, name: string | undefined, visibility: DashboardVisibility | undefined, config: string | undefined, description: string | undefined) {
+export function setDashboardMetaTx(dashboardId: string, ctx: WriteContext, name: string | undefined, visibility: DashboardVisibility | undefined, config: string | undefined, description: string | UnreadableString | undefined) {
   return transaction(['DashboardParticipant', 'DynamicDashboard'], 'setDashboardMeta: dashboard access check, name-clash check and meta update must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const dashboard = await tx.dynamicDashboard.findUnique({ where: { id: dashboardId } });
     if (!dashboard || dashboard.workspaceId !== ctx.workspaceId) {
@@ -80,7 +81,8 @@ export function setDashboardMetaTx(dashboardId: string, ctx: WriteContext, name:
       where: { id: dashboardId },
       data: {
         ...(name !== undefined && { name: name.trim() }),
-        ...(description !== undefined && { description: description.trim() }),
+        // A sealed description (Claw's set-meta) is stored as it is; typed text is trimmed.
+        ...(description !== undefined && { description: typeof description === 'string' ? description.trim() : description }),
         ...(visibility !== undefined && { visibility }),
         ...(config !== undefined && { config }),
       },

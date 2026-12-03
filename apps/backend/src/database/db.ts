@@ -98,6 +98,7 @@ export type DbCOE<A = object> = DbRow<'COE', A>;
 export type DbCollection<A = object> = DbRow<'Collection', A>;
 export type DbConversation<A = object> = DbRow<'Conversation', A>;
 export type DbDashboard<A = object> = DbRow<'Dashboard', A>;
+export type DbDynamicDashboard<A = object> = DbRow<'DynamicDashboard', A>;
 export type DbDelayedMessage<A = object> = DbRow<'DelayedMessage', A>;
 export type DbDraftMessage<A = object> = DbRow<'DraftMessage', A>;
 export type DbEmailChannelPreference<A = object> = DbRow<'EmailChannelPreference', A>;
@@ -123,7 +124,7 @@ export type DbWorkspace<A = object> = DbRow<'Workspace', A>;
 type Named = {
   Call: DbCall; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
-  Conversation: DbConversation; Dashboard: DbDashboard; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
+  Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature;
   Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
   MessageAttachment: DbMessageAttachment; RCA: DbRCA; Role: DbRole; ScheduledMessage: DbScheduledMessage;
