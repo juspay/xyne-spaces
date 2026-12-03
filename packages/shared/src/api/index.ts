@@ -198,6 +198,7 @@ export const auth = defineAuth(api, {
     projectBoards: 'session',
     promote: 'session',
     regenerateJwt: 'session',
+    setWebhook: 'session',
     signingSecret: 'session',
     slack: 'slack-app',
     ticket: 'app',

@@ -2882,6 +2882,31 @@ export function spacesUserAuthHeaders(
 
 // ── Step-by-step Spaces App registration (3 separate buttons) ────────
 
+/** Where Spaces posts an agent app's events. */
+const agentAppWebhookUrl = (spacesAppId: string): string =>
+  `${CONFIG.selfUrl}/claw/api/v1/webhook/app/${spacesAppId}`;
+
+/**
+ * Sets the Spaces app's own webhook. Spaces lets an install use claw's host only when the
+ * app's webhook does, and only the app's creator may set that, so create-app sets it while
+ * the caller is the creator. Best-effort: configure-webhook names the problem if it is missing.
+ */
+async function setSpacesAppWebhook(spacesAppId: string, authHeaders: Record<string, string>, slug: string): Promise<void> {
+  try {
+    const setRes = await fetch(`${CONFIG.spacesInternalUrl}/api/apps/set-webhook/${spacesAppId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({ webhookUrl: agentAppWebhookUrl(spacesAppId) }),
+    });
+    // 403: the caller did not create the app; its creator set (or sets) the webhook.
+    if (!setRes.ok && setRes.status !== 403) {
+      log.warn(`[agents] set app webhook for ${slug}: Spaces ${setRes.status} ${(await setRes.text().catch(() => "")).slice(0, 200)}`);
+    }
+  } catch (err) {
+    log.warn(`[agents] set app webhook for ${slug} failed: ${errMsg(err)}`);
+  }
+}
+
 router.post("/:slug/create-app", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userToken = extractUserToken(req);
@@ -2931,6 +2956,7 @@ router.post("/:slug/create-app", requireAgentOwnerOrAdmin, async (req: Request<{
     if (!body.id) { res.status(500).json({ success: false, error: "Spaces did not return app ID" }); return; }
 
     await agentRepository.update(req.params.slug, agent.orgId, { spacesAppId: body.id });
+    await setSpacesAppWebhook(body.id, spacesUserAuthHeaders(userToken, sessionId, workspaceId), req.params.slug);
 
     log.info(`[agents] Created Spaces App ${body.id} for ${req.params.slug}`);
     res.json({ success: true, data: { spacesAppId: body.id } });
@@ -3009,7 +3035,9 @@ router.post("/:slug/configure-webhook", requireAgentOwnerOrAdmin, async (req: Re
     const spacesUrl = CONFIG.spacesInternalUrl;
     const sessionId = extractSessionId(req);
     const workspaceId = extractWorkspaceId(req);
-    const webhookUrl = `${CONFIG.selfUrl}/claw/api/v1/webhook/app/${agent.spacesAppId}`;
+    const webhookUrl = agentAppWebhookUrl(agent.spacesAppId);
+    // Apps created before create-app set this have none yet; their creator fixes it here.
+    await setSpacesAppWebhook(agent.spacesAppId, spacesUserAuthHeaders(userToken, sessionId, workspaceId), req.params.slug);
 
     const configRes = await fetch(`${spacesUrl}/api/apps/configureWebhook/${agent.spacesAppId}`, {
       method: "POST",
