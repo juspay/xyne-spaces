@@ -1,15 +1,11 @@
 import { api, UnreadableString } from '@xyne/shared';
 import type { z } from 'zod';
-import { CanvasController } from '@/controllers/canvasController';
-import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
+import { createCanvasFromMarkdown } from '@/api/canvas/canvas.controller';
 import { ContractError, controller } from '@/framework/api';
-import { logger } from '@/utils/logger';
 import { unwrapForWrite } from '@/zero/unreadableTransaction';
 
 // ─── Canvases for Claw (/canvas/claw/...) ───────────────────────────────────────
-// The logic is CanvasController.createFromMarkdown, shared with the dashboard's POST /canvas/create.
-
-const canvases = new CanvasController(new MessageAttachmentRepository());
+// The logic is createCanvasFromMarkdown, shared with the dashboard's POST /canvas/create.
 
 /** A bad body: the first issue's message. */
 const invalidRequest = (issues: z.core.$ZodIssue[]) =>
@@ -34,17 +30,9 @@ export const clawCreateCanvas = controller(
   async ({ body, user }, reply) => {
     const { title, ...rest } = body;
     const stored = title === undefined ? undefined : storedTitle(title);
-    let outcome: { status: number; body: unknown };
-    try {
-      outcome = await canvases.createFromMarkdown(user, { ...rest, ...(stored !== undefined ? { title: stored } : {}) });
-    } catch (error) {
-      logger.error('[CANVAS-CREATE] Error:', error);
-      throw new ContractError(500, { error: 'Failed to create canvas' });
-    }
-    if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
-    reply.status(outcome.status);
-    const answer = outcome.body as { id: string; url: string; visibility: 'PUBLIC' | 'PRIVATE'; channelId: string | null };
+    const created = await createCanvasFromMarkdown(user, { ...rest, ...(stored !== undefined ? { title: stored } : {}) });
+    reply.status(201);
     // The title as the caller sent it, opened only as the answer goes out.
-    return { ...answer, title: title as UnreadableString };
+    return { ...created, title: title as UnreadableString };
   },
 );

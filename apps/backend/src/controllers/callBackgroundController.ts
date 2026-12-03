@@ -3,7 +3,7 @@ import { Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
 import z from 'zod';
 import { api } from '@xyne/shared';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, stream as streamAnswer } from '@/framework/api';
 import { normalizeMulterError } from '@/middleware/upload';
 import { superpositionClient } from '@/services/superpositionClient';
 import { storageService } from '@/services/storage';
@@ -81,22 +81,30 @@ export const callBackgroundController = {
       res.status(500).json({ success: false, error: 'Failed to load call backgrounds' });
     }
   },
+};
 
-  /**
-   * GET /api/calls/backgrounds/:id/image[?variant=thumb]
-   * Streams a background from storage. Content never changes for an id, so it is
-   * cached as immutable — privately, since the response is cookie-authenticated. Cross-origin readable because the camera pipeline uploads it
-   * into WebGL (the global CORS middleware supplies the allow-origin headers).
-   */
-  image: async (req: Request, res: Response): Promise<void> => {
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) {
-      res.status(404).json({ error: 'Background not found' });
-      return;
-    }
-    const path = imagePath(id.data, req.query.variant === 'thumb' ? 'thumb' : 'full');
+/**
+ * GET /api/calls/backgrounds/:id/image[?variant=thumb]
+ * Streams a background from storage. Content never changes for an id, so it is
+ * cached as immutable — privately, since the response is cookie-authenticated. Cross-origin readable because the camera pipeline uploads it
+ * into WebGL (the global CORS middleware supplies the allow-origin headers).
+ * A stream answer (not a file answer) so a storage error before the first byte still answers 404.
+ */
+export const callBackgroundImage = controller(api.calls.backgroundImage, async (input) => {
+  const id = z.string().uuid().safeParse(input.params.id);
+  if (!id.success) {
+    throw new ContractError(404, { error: 'Background not found' });
+  }
+  const path = imagePath(id.data, input.query.variant === 'thumb' ? 'thumb' : 'full');
+  let stream: NodeJS.ReadableStream;
+  try {
+    stream = await storageService.createReadStream(path);
+  } catch (error) {
+    logger.warn(`[CallBackgrounds] Background not readable ${path}:`, error);
+    throw new ContractError(404, { error: 'Background not found' });
+  }
+  return streamAnswer(async (res) => {
     try {
-      const stream = await storageService.createReadStream(path);
       setSafeInlineImageHeaders(res, 'image/jpeg');
       res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -110,8 +118,8 @@ export const callBackgroundController = {
       logger.warn(`[CallBackgrounds] Background not readable ${path}:`, error);
       if (!res.headersSent) res.status(404).json({ error: 'Background not found' });
     }
-  },
-};
+  });
+});
 
 // Call background images (preset list itself is edited in Superposition).
 const parseBackgroundUpload = multer({

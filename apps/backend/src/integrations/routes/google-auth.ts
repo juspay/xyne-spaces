@@ -3,17 +3,14 @@
  */
 
 import { randomUUID } from 'crypto';
-import { api, WorkspaceRole, AccessType } from '@xyne/shared';
-import express, { Request, Response } from 'express';
+import { api, WorkspaceRole } from '@xyne/shared';
+import express from 'express';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { GoogleService } from '@/services/googleService';
 import { gmailGatewayAdapter } from '@/services/gmailGateway';
 import { ExternalSourcePlatform } from '../core/types';
-import { authMiddleware } from '@/middleware/auth';
-import { authorize } from '@/middleware/authorize';
-import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { db } from '@/database/client';
 import { redisService } from '@/services/redisService';
 import {
@@ -31,9 +28,6 @@ import { ContractError, controller, redirect } from '@/framework/api';
 
 const TAG = '[GoogleAuth]';
 
-// Same ACL the migration/backfill endpoints use — a grantable resource permission
-// rather than a users.role string check.
-const seedCursorsAdminAuth = authorize(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN);
 const router = express.Router();
 router.use(express.json());
 
@@ -1176,63 +1170,6 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
     logger.error(`${TAG} Error in OAuth callback: ${message}`, { stack });
     // The reason is logged above; the app only gets a code to show.
     return redirectCallbackError('google_auth_callback_failed');
-  }
-});
-
-/**
- * POST /api/integrations/google/admin/seed-sync-cursors
- * Give every active Gmail source a starting `lastSyncCursor` from `users.getProfile`.
- * Run before the cursor-resuming ingestion path ships.
- *
- * `?dryRun=true` previews. `?overwrite=true` replaces existing cursors — safe only
- * while nothing reads the column.
- */
-router.post('/admin/seed-sync-cursors', authMiddleware.authenticate, seedCursorsAdminAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const dryRun = req.query.dryRun === 'true' || req.body?.dryRun === true;
-    const overwrite = req.query.overwrite === 'true' || req.body?.overwrite === true;
-
-    const report = await GoogleService.seedSyncCursors({ dryRun, overwrite });
-
-    logger.info(`${TAG} seed-sync-cursors finished`, {
-      dryRun: report.dryRun,
-      overwrite: report.overwrite,
-      seededCount: report.seeded.length,
-      skippedCount: report.skipped.length,
-      requestedBy: req.user?.id,
-    });
-    res.json({ success: true, ...report });
-  } catch (error: any) {
-    logger.error(`${TAG} seed-sync-cursors failed`, error);
-    res.status(500).json({ success: false, error: error?.message ?? 'Unknown error' });
-  }
-});
-
-/**
- * POST /api/integrations/google/admin/migrate-to-shared-sub
- * One-shot migration: create shared subscription if missing, then delete every
- * legacy per-source `gmail-google-<src>-push`. Idempotent. Use `?dryRun=true`
- * (or `{ "dryRun": true }` in body) to preview before destroying anything.
- *
- * Auth: requires a logged-in user. Wrap with an admin role check if your
- * platform has one — this is a destructive operation.
- */
-router.post('/admin/migrate-to-shared-sub', authMiddleware.authenticate, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const dryRun = req.query.dryRun === 'true' || (req.body && req.body.dryRun === true);
-    const report = await GoogleService.migrateToSharedSubscription({ dryRun });
-    logger.info(`${TAG} migration finished`, {
-      dryRun: report.dryRun,
-      shared: report.sharedSubscriptionName,
-      created: report.sharedSubscriptionCreated,
-      deletedCount: report.oldSubscriptionsDeleted.length,
-      skippedCount: report.oldSubscriptionsSkipped.length,
-      requestedBy: req.user?.id,
-    });
-    res.json({ success: true, ...report });
-  } catch (error: any) {
-    logger.error(`${TAG} migration failed`, error);
-    res.status(500).json({ success: false, error: error?.message ?? 'Unknown error' });
   }
 });
 

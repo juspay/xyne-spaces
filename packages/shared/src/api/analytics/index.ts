@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 // ─── Workspace analytics (/analytics/...): counts and time series, dashboard login, ──────
 // ─── then the route ACL and ANALYTICS admin (individual access only) ─────────────────
-// Numbers only: nothing encrypted. Query values are passed through as the controller took
+// Numbers, and the Bitbucket pull-request list (not stored encrypted): nothing encrypted. Query values are passed through as the controller took
 // them (an unknown `groupBy` means "the plain count"; a bad `limit` is not an error).
 
 const analyticsQuery = z.object({
@@ -52,4 +52,25 @@ export const analytics = route('/analytics', {
     'top-users-by-messages',
     z.array(z.object({ userId: z.string(), userName: z.string(), messageCount: z.number() })),
   ),
+  /**
+   * The pull requests of the configured Bitbucket repositories from the last `days` (1 to 30,
+   * default 3; parsed as the controller always did). Each pull request passes through as
+   * Bitbucket's service shapes it.
+   */
+  multiPullRequests: {
+    method: 'GET',
+    path: '/multi-pull-requests',
+    query: z.object({ days: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      data: z.array(z.unknown()),
+      metadata: z.object({
+        count: z.number(),
+        days: z.number(),
+        repositories: z.array(z.string()),
+        dateRange: z.object({ from: z.string(), to: z.string() }),
+      }),
+      timestamp: z.string(),
+    }),
+  },
 });

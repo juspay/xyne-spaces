@@ -1,14 +1,18 @@
-import type { Request, Response } from 'express';
+import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { clearAutoDraftGeneratingFromCallback, persistAutoDraftFromCallback } from '@/bypassAcl/emailFetchServices';
 
+/**
+ * Claw's result for an auto-draft run (POST /api/internal/email/autodraft-callback/:conversationId/:channelId,
+ * api/internal/s2s.controller.ts). Throws ContractError for the 500.
+ */
 export async function handleAutoDraftCallback(
-  req: Request<{ conversationId: string; channelId: string }>,
-  res: Response,
-): Promise<void> {
-  const { conversationId, channelId } = req.params;
-  const payload = (req.body ?? {}) as {
+  params: { conversationId: string; channelId: string },
+  body: unknown,
+): Promise<{ success: true; persisted: boolean }> {
+  const { conversationId, channelId } = params;
+  const payload = (body ?? {}) as {
     sessionId?: string;
     status?: string;
     result?: string;
@@ -55,8 +59,7 @@ export async function handleAutoDraftCallback(
         error,
       });
       await clearAutoDraftGeneratingFromCallback(channel.workspaceId, conversationId);
-      res.json({ success: true, persisted: false });
-      return;
+      return { success: true, persisted: false };
     }
 
     await persistAutoDraftFromCallback(channel.workspaceId, {
@@ -66,7 +69,7 @@ export async function handleAutoDraftCallback(
       sessionId,
     });
 
-    res.json({ success: true, persisted: true });
+    return { success: true, persisted: true };
   } catch (err) {
     logger.error('[AutoDraft] callback failed', {
       mode: 'autodraft',
@@ -75,6 +78,6 @@ export async function handleAutoDraftCallback(
       sessionId,
       error: err,
     });
-    res.status(500).json({ success: false, error: 'failed to persist auto-draft' });
+    throw new ContractError(500, { success: false, error: 'failed to persist auto-draft' });
   }
 }

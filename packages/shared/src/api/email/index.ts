@@ -2,14 +2,16 @@ import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
 // Email channels (dashboard login; channel members): compose, contact lookups, auto-draft,
-// attachment uploads (multipart `files`, up to 10, 25MB each) and demerge. The send bodies are
-// checked by the controller (its messages are shown to the user), so their fields are declared
-// loosely here.
+// attachment uploads (multipart `files`, up to 10, 25MB each), demerge and the reply. The send
+// bodies are checked by the controller (its messages are shown to the user), so their fields are
+// declared loosely here.
 
 const field = z.unknown().optional();
 const conversationId = z.object({ conversationId: z.string().min(1) });
 const channelId = z.object({ channelId: z.string().min(1) });
 const person = z.object({ name: z.string().nullable(), email: z.string(), count: z.number() });
+/** A reply body field the controller checks itself, answering its own 400. */
+const replyField = z.unknown().optional();
 
 /** The ids of the staged files, and the files that failed (only when some did). */
 const uploaded = z.object({
@@ -107,6 +109,36 @@ export const email = route('/email', {
       demergedEmailId: z.string(),
       emailsMoved: z.number(),
       splitThreadId: z.string(),
+    }),
+  },
+  /**
+   * Sends a reply (REPLY or REPLY_ALL) in a conversation, or the first email of a ticket that has
+   * none yet. The body fields are checked by the controller, which answers its own 400s, so they
+   * are not typed here beyond their names.
+   */
+  reply: {
+    method: 'POST',
+    path: '/:conversationId/reply',
+    params: z.object({ conversationId: z.string() }),
+    body: z.object({
+      body: replyField,
+      type: replyField,
+      to: replyField,
+      cc: replyField,
+      bcc: replyField,
+      attachmentIds: replyField,
+      replyToEmailId: replyField,
+      subject: replyField,
+      draftId: replyField,
+      from: replyField,
+    }),
+    response: z.object({
+      success: z.literal(true),
+      emailId: z.string(),
+      threadId: z.string(),
+      attachments: z.array(
+        z.object({ id: z.string(), url: z.string(), originalFilename: z.string(), size: z.number(), mimetype: z.string() }),
+      ),
     }),
   },
 });

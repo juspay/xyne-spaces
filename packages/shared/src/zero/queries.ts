@@ -204,7 +204,7 @@ const supportDynamicFieldFiltersSchema = z
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
 
-// A kanban group without a fieldType matches on actualFieldValue, which every write still fills (dual write).
+// A kanban group without a fieldType matches on actualFieldValue, which writes still fill except createV3 / updateV2 text.
 const toActualFieldValueQueryValue = (
   value: string | number | boolean,
 ): string | number | boolean =>

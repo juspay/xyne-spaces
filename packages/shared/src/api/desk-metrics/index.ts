@@ -87,6 +87,21 @@ export const deskMetricsResponse = z.object({
 export const deskMetrics = route('/desk-metrics', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
   claw,
+  /** The caller's desks: owner, channel admin, or the desk's minimum SUPPORT access. */
+  desks: {
+    method: 'GET',
+    path: '/desks',
+    response: z.object({
+      desks: z.array(
+        z.object({
+          channelId: z.string(),
+          channelName: z.string().nullable(),
+          deskType: z.string(),
+          metricsEnabled: z.boolean(),
+        }),
+      ),
+    }),
+  },
   aggregate: {
     method: 'GET',
     path: '/aggregate',

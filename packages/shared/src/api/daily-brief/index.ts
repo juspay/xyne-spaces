@@ -8,8 +8,7 @@ import { z } from 'zod';
 // so the responses stay open (z.unknown()) on purpose, not for lack of a type here.
 
 // ─── The briefs (latest, history, dates, by date) and the switch beacon: dashboard login. ───
-// Also claw-auth's answers, passed through unwrapped (see above). Regenerating streams (SSE) and
-// stays untyped.
+// Also claw-auth's answers, passed through unwrapped (see above). Regenerating streams (SSE).
 
 const limit = z.object({ limit: z.string().optional() });
 
@@ -58,5 +57,15 @@ export const dailyBrief = route('/daily-brief', {
     path: '/switched',
     body: z.object({ source: z.unknown().optional() }),
     response: z.null(),
+  },
+  /**
+   * Re-runs and overwrites today's brief, streaming its progress as server-sent events (claw-auth's
+   * stream passed through). Its JSON answers are only refusals (401, 500 before the stream starts).
+   */
+  regenerate: {
+    method: 'POST',
+    path: '/regenerate',
+    response: z.never(),
+    stream: true,
   },
 });

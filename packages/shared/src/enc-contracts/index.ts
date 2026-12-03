@@ -13,10 +13,12 @@ export type { ReplyToConversationRequest } from './contracts/conversations.js';
 export { ROUTE_METHODS, defineAuth, defineRoute, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths } from './api-route.js';
 export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteResponse, RouteTable, UnreadableKeys } from './api-route.js';
 export { api, auth } from '../api/index.js';
+export { internalApi, internalAuth } from '../internal-api/index.js';
 
 // The API folders' schemas and types (packages/shared/src/api: one folder per hop; the routes reach clients through `api`).
 export type { AccessibleNode } from '../api/collections/index.js';
 export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageFields, refineAppsChatPostMessage, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from '../api/apps/chat/index.js';
+export { memorySearchBodySchema, memoryUpdateBodySchema, memoryReplaceSessionBodySchema, memoryDeleteSessionsBodySchema } from '../api/memory/index.js';
 export { appsSlackChatDeleteBodySchema, appsSlackChatDeleteResponseSchema, appsSlackChatPostMessageBodySchema, appsSlackChatPostEphemeralBodySchema, appsSlackChatUpdateBodySchema } from '../api/apps/slack/index.js';
 export { activityPayloadSchema } from '../api/activity/index.js';
 export { authUser } from '../api/auth/index.js';

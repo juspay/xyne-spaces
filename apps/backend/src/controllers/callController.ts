@@ -21,7 +21,10 @@ import { userActivityTrackingService } from '@/services/userActivityTrackingServ
 import z from 'zod';
 import { SaveWhiteboardAttachmentSchema } from '@/validators/callValidator';
 import { normalizeStoragePath } from '@xyne/storage';
-import { sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import { api, sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import type { Readable } from 'node:stream';
+import { ContractError, controller, file } from '@/framework/api';
+import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
@@ -56,6 +59,9 @@ import { canvasAuthService } from '@/services/canvasAuthService';
 import { validateOwnerInChannel } from '@/sdlc/entityLinkService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
+
+/** The upload step of POST /api/calls/:callId/save-whiteboard: one `file`, up to 15 MB, streamed to storage. */
+const saveWhiteboardUpload = uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 });
 
 const RegenerateSummarySchema = z.object({
   summaryTemplateId: z.string().trim().min(1),
@@ -1241,51 +1247,41 @@ export class CallController {
     }
   };
 
-  /**
-   * GET /api/calls/:callId/download-transcript
-   * Download call transcript as text file (formatted .txt only)
-   */
-  downloadTranscript = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
+  /** GET /api/calls/:callId/download-transcript: the call's formatted transcript as a .txt download. */
+  downloadTranscriptFile = controller(api.calls.downloadTranscript, async (input, reply) => {
+    const userId = input.user?.id;
+    const { callId } = input.params;
     logger.info(`[${callId}] download_transcript_request_received | user_id=${userId}`);
 
     if (!userId) {
       logger.warn(`[${callId}] download_transcript_unauthorized | user_id=undefined`);
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
     if (!callId) {
       logger.warn(`[${callId}] download_transcript_bad_request | call_id=missing`);
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'Call ID is required' });
     }
 
+    let loaded: Awaited<ReturnType<CallController['loadTranscript']>>;
     try {
-      const loaded = await this.loadTranscript(userId, callId);
-      if (!loaded.ok) {
-        res.status(loaded.status).json(loaded.body);
-        return;
-      }
-      const transcriptBuffer = loaded.buffer;
-
-      const fileName = `call_transcript_${callId}_${new Date().toISOString().split('T')[0]}.txt`;
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.setHeader('Content-Length', transcriptBuffer.length);
-
-      logger.info(`[${callId}] download_transcript_headers_set | filename=${fileName}, content_length=${transcriptBuffer.length}`);
-
-      res.send(transcriptBuffer);
-
-      logger.info(`[${callId}] download_transcript_completed | user_id=${userId}, bytes_sent=${transcriptBuffer.length}`);
+      loaded = await this.loadTranscript(userId, callId);
     } catch (error) {
       logger.error(`[${callId}] download_transcript_failed | user_id=${userId}, error=${error}`);
-      res.status(500).json({ success: false, error: 'Failed to download transcript' });
+      throw new ContractError(500, { success: false, error: 'Failed to download transcript' });
     }
-  };
+    if (!loaded.ok) throw new ContractError(loaded.status, loaded.body);
+    const transcriptBuffer = loaded.buffer;
+
+    const fileName = `call_transcript_${callId}_${new Date().toISOString().split('T')[0]}.txt`;
+    reply.header('Content-Type', 'text/plain; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="${fileName}"`);
+    reply.header('Content-Length', String(transcriptBuffer.length));
+
+    logger.info(`[${callId}] download_transcript_headers_set | filename=${fileName}, content_length=${transcriptBuffer.length}`);
+    logger.info(`[${callId}] download_transcript_completed | user_id=${userId}, bytes_sent=${transcriptBuffer.length}`);
+    return file(transcriptBuffer);
+  });
 
   /**
    * A call's formatted transcript for a user who may read it (GET /calls/:callId/download-transcript,
@@ -1337,56 +1333,52 @@ export class CallController {
    * GET /api/calls/:callId/download-recording
    * Download call recording (redirects to signed GCS URL)
    */
-  downloadRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
+  downloadRecording = controller(api.calls.downloadRecording, async (input, reply) => {
+    const userId = input.user?.id;
+    const { callId } = input.params;
 
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
     if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'Call ID is required' });
     }
 
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       // Single-recording download path (used by the headless recording player and
       // legacy links): resolve the call's most recent UPLOADED recording.
       const latest = await repositories.callRecordings.findLatestUploadedByCallId(call.id);
       if (!latest) {
-        res.status(404).json({ success: false, error: 'No recording available for this call' });
-        return;
+        throw new ContractError(404, { success: false, error: 'No recording available for this call' });
       }
 
       if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
 
       const recording = await callRecordingService.streamRecordingById(latest.id);
       if (!recording) {
         logger.warn(`[${callId}] download_recording_no_file | user_id=${userId}, recordingId=${latest.id}`);
-        res.status(404).json({ success: false, error: 'Recording file not found in storage' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Recording file not found in storage' });
       }
 
       const mimetype = latest.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-      res.setHeader('Content-Type', mimetype);
-      res.setHeader('Content-Disposition', `attachment; filename="${recording.filename}"`);
-      recording.stream.pipe(res);
+      reply.header('Content-Type', mimetype);
+      reply.header('Content-Disposition', `attachment; filename="${recording.filename}"`);
+      // The framework pipes the stream (and ends the response if storage fails mid-stream).
+      return file(recording.stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[${callId}] download_recording_failed | user_id=${userId}, error=${error}`);
-      res.status(500).json({ success: false, error: 'Failed to download recording' });
+      throw new ContractError(500, { success: false, error: 'Failed to download recording' });
     }
-  };
+  });
 
   /**
    * POST /api/calls/:callId/generate-prd
@@ -1690,42 +1682,40 @@ export class CallController {
    * GET /api/calls/:callId/recordings/:recordingId/download
    * Stream a specific recording file. Any call participant or channel member may download.
    */
-  downloadCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId, recordingId } = req.params;
+  downloadCallRecording = controller(api.calls.downloadCallRecording, async (input, reply) => {
+    const userId = input.user?.id;
+    const { callId, recordingId } = input.params;
 
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
     try {
       const call = await repositories.calls.findByExternalId(callId);
       const recording = await repositories.callRecordings.findById(recordingId);
       if (!call || !recording || recording.callId !== call.id) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Recording not found' });
       }
       if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
 
-      const file = await callRecordingService.streamRecordingById(recordingId);
-      if (!file) {
-        res.status(404).json({ success: false, error: 'Recording file not found in storage' });
-        return;
+      const recordingFile = await callRecordingService.streamRecordingById(recordingId);
+      if (!recordingFile) {
+        throw new ContractError(404, { success: false, error: 'Recording file not found in storage' });
       }
 
       const mimetype = recording.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-      res.setHeader('Content-Type', mimetype);
-      res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
-      file.stream.pipe(res);
+      reply.header('Content-Type', mimetype);
+      reply.header('Content-Disposition', `attachment; filename="${recordingFile.filename}"`);
+      // The framework pipes the stream (and ends the response if storage fails mid-stream).
+      return file(recordingFile.stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[CallController] downloadCallRecording failed | callId=${callId}, recordingId=${recordingId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to download recording' });
+      throw new ContractError(500, { success: false, error: 'Failed to download recording' });
     }
-  };
+  });
 
   deleteHeadlessRecordingCascade = async (
     call: { id: string; externalId: string; metadata: Prisma.JsonValue | null; createdByUserId: string },
@@ -1836,9 +1826,9 @@ export class CallController {
    * POST /api/calls/:callId/save-whiteboard
    * Idempotently saves an in-call whiteboard PNG page as a call thread reply.
    */
-  saveWhiteboardAttachment = async (req: Request, res: Response): Promise<void> => {
-    const uploadedFile = req.file as Express.Multer.File | undefined;
-    const rawCallId = typeof req.params.callId === 'string' ? req.params.callId : 'unknown';
+  saveWhiteboardAttachment = controller(api.calls.saveWhiteboard, { upload: saveWhiteboardUpload }, async (input) => {
+    const uploadedFile = input.files?.[0];
+    const rawCallId = typeof input.params.callId === 'string' ? input.params.callId : 'unknown';
 
     const cleanupUploadedFile = async (): Promise<void> => {
       if (!uploadedFile?.path) return;
@@ -1853,21 +1843,20 @@ export class CallController {
     };
 
     const validationResult = SaveWhiteboardAttachmentSchema.safeParse({
-      userId: req.user?.id,
-      requestWorkspaceId: req.user?.workspaceId,
-      callId: req.params.callId,
+      userId: input.user?.id,
+      requestWorkspaceId: input.user?.workspaceId,
+      callId: input.params.callId,
       file: uploadedFile,
-      body: req.body,
+      body: input.body,
     });
     if (!validationResult.success) {
       await cleanupUploadedFile();
       const firstIssue = validationResult.error.issues[0];
       const isUnauthorized = firstIssue?.path[0] === 'userId';
-      res.status(isUnauthorized ? 401 : 400).json({
+      throw new ContractError(isUnauthorized ? 401 : 400, {
         success: false,
         error: firstIssue?.message ?? 'Invalid whiteboard save request',
       });
-      return;
     }
 
     const {
@@ -1886,15 +1875,13 @@ export class CallController {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
         await cleanupUploadedFile();
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       const participant = await repositories.calls.findParticipant(call.id, userId);
       if (!participant) {
         await cleanupUploadedFile();
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
 
       const callMetadata = call.metadata as { conversationId?: string; systemMessageId?: string } | null;
@@ -1902,15 +1889,13 @@ export class CallController {
       const callMessageId = callMetadata?.systemMessageId;
       if (!conversationId || !callMessageId) {
         await cleanupUploadedFile();
-        res.status(404).json({ success: false, error: 'Call message not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call message not found' });
       }
 
       const conversation = await repositories.conversations.findById(conversationId);
       if (!conversation) {
         await cleanupUploadedFile();
-        res.status(404).json({ success: false, error: 'Call conversation not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call conversation not found' });
       }
 
       const workspaceId = conversation.workspaceId;
@@ -1921,8 +1906,7 @@ export class CallController {
           userId,
         });
         await cleanupUploadedFile();
-        res.status(500).json({ success: false, error: 'Call workspace not found' });
-        return;
+        throw new ContractError(500, { success: false, error: 'Call workspace not found' });
       }
       if (requestWorkspaceId && requestWorkspaceId !== workspaceId) {
         logger.warn(`[${callId}] save_whiteboard_workspace_mismatch`, {
@@ -1933,8 +1917,7 @@ export class CallController {
           userId,
         });
         await cleanupUploadedFile();
-        res.status(403).json({ success: false, error: 'Invalid workspace' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Invalid workspace' });
       }
 
       const xyneAutomaticBot = await this.getOrCreateBotUser(workspaceId);
@@ -1960,8 +1943,7 @@ export class CallController {
 
       if (alreadyExists) {
         await cleanupUploadedFile();
-        res.json({ success: true, attachmentId: attachment.id, alreadyExists: true, pageId });
-        return;
+        return { success: true as const, attachmentId: attachment.id, alreadyExists: true as const, pageId };
       }
 
       logger.info(`[${callId}] save_whiteboard_attachment_created`, {
@@ -1972,13 +1954,14 @@ export class CallController {
         botUserId: xyneAutomaticBot.id,
       });
 
-      res.json({ success: true, attachmentId: attachment.id, pageId });
+      return { success: true as const, attachmentId: attachment.id, pageId };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`Failed to save whiteboard attachment for call ${callId}:`, error);
       await cleanupUploadedFile();
-      res.status(500).json({ success: false, error: 'Failed to save whiteboard attachment' });
+      throw new ContractError(500, { success: false, error: 'Failed to save whiteboard attachment' });
     }
-  };
+  });
 
   /**
    * POST /api/calls/:callId/pulse-actionable

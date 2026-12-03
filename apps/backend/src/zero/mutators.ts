@@ -153,6 +153,7 @@ import {
   writeFormEntityValueUpdate,
   deleteFormEntityValue,
   moveFormEntityValue,
+  toFormEntityText,
 } from './formsMutatorHelpers';
 import { v4 as uuidv4 } from 'uuid';
 import { defineContractMutator } from './encryptedMutation';
@@ -201,7 +202,14 @@ import { deleteVideoRenditions, isVideoMimetype } from '@/services/videoRenditio
 import { deliverDraftServerMessage } from '@/services/messageDeliveryService';
 import { organizationDomainService } from '@/services/organizationDomainService';
 // Data-driven visit versioning + ETA reset/continue decision for NON_LINEAR transitions.
-import { decideVisitVersion, foldFormRowsToValues } from '@/services/stageTransition/visitVersioning';
+import {
+  decideVisitVersion,
+  foldFormRowsToValues,
+  hashSubmittedText,
+  keepCaseOnlyEdits,
+  newestDrafts,
+  reconcileDrafts,
+} from '@/services/stageTransition/visitVersioning';
 import {
   executionOrchestrator,
   unifiedDMService,
@@ -12543,6 +12551,26 @@ export function createMutators(
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
+      // createV3 / updateV2 cannot read a STRING field's text (see the contracts).
+      createV3: defineContractMutator('formEntityValue.createV3',
+        async ({ tx, args, facts }) => {
+          const write = await writeFormEntityValueCreate(tx, {
+            ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
+            workspaceId: authData.workspaceId,
+          });
+          await assertFormEntityValueWrites(tx, [write]);
+        },
+      ),
+      updateV2: defineContractMutator('formEntityValue.updateV2',
+        async ({ tx, args, facts }) => {
+          const write = await writeFormEntityValueUpdate(tx, {
+            ...args,
+            text: toFormEntityText(args.textValue, facts.textValue),
+          });
+          await assertFormEntityValueWrites(tx, [write]);
+        },
+      ),
       // Saves a whole form (e.g. a stage form) in one transaction. Use this instead of one
       // createV2/update per field whenever several values change together: branch fields are
       // validated after every value is written, so their order doesn't matter.
@@ -13730,9 +13758,7 @@ export function createMutators(
                   .related('items'),
               );
               // submittedValues = the frontend's guessed submission (version > maxVisitIndex).
-              const guessedRows = allFormValuesForVersioning.filter(
-                r => (r.version ?? 1) > maxVisitIndex,
-              );
+              const guessedRows = newestDrafts(allFormValuesForVersioning, maxVisitIndex);
               const submittedValues = foldFormRowsToValues(guessedRows, fieldIdToName);
               // latestValues = the prior visit's values (version === maxVisitIndex). Empty when
               // there is no prior visit (maxVisitIndex === 0).
@@ -13744,7 +13770,6 @@ export function createMutators(
               const {
                 newVersion: newVisitIndex,
                 existingEtaId,
-                isNewVersion,
                 rebaseEta,
               } = decideVisitVersion({
                 maxVersion: maxVisitIndex,
@@ -13818,38 +13843,12 @@ export function createMutators(
                 // newVisitIndex. Values at version <= maxVisitIndex are real prior visits and
                 // must never be moved or deleted — the old "updatedAt > prevLeftAt" heuristic
                 // could mis-flag them, collapsing two visits onto one version (lost submissions).
-                const staleValues = allFormValues.filter(
-                  fv =>
-                    (fv.version ?? 1) > maxVisitIndex &&
-                    (fv.version ?? 1) !== newVisitIndex,
-                );
-                for (const fv of staleValues) {
-                  const existingAtTarget = allFormValues.find(
-                    other =>
-                      other.id !== fv.id &&
-                      other.fieldId === fv.fieldId &&
-                      (other.version ?? 1) === newVisitIndex,
-                  );
-                  if (existingAtTarget) {
-                    // newVisitIndex is already occupied for this field. NEW version: the
-                    // occupant is a DIFFERENT visit's form — never overwrite it (leave this
-                    // guessed row at its own version). REUSE: the occupant is the identical
-                    // prior-visit row — delete the redundant guess and bump the survivor.
-                    if (!isNewVersion) {
-                      await deleteFormEntityValue(tx, fv.id);
-                      await moveFormEntityValue(tx, {
-                        id: existingAtTarget.id,
-                        updatedAt: now,
-                      });
-                    }
-                    continue;
-                  }
-                  await moveFormEntityValue(tx, {
-                    id: fv.id,
-                    version: newVisitIndex,
-                    updatedAt: now,
-                  });
-                }
+                const { deleteIds, moves } = reconcileDrafts(allFormValues, {
+                  maxVersion: maxVisitIndex,
+                  newVersion: newVisitIndex,
+                });
+                for (const id of deleteIds) await deleteFormEntityValue(tx, id);
+                for (const move of moves) await moveFormEntityValue(tx, { ...move, updatedAt: now });
               };
               // Always run: leftover guessed rows (version > maxVisitIndex) would otherwise
               // orphan at a version above the reused one, violating the unique constraint on
@@ -17303,10 +17302,11 @@ export function createMutators(
                   .sort((a, b) => b.stageEnteredAt - a.stageEnteredAt)[0]?.id ?? null);
 
           // submittedValues is fieldName → value (the UI sends it keyed by fieldName).
-          const submittedValues: Record<string, unknown> = formValues ?? {};
+          let submittedValues: Record<string, unknown> = formValues ?? {};
           // latestValues is the prior visit's stored form at maxVersion, folded to fieldName →
           // value. Empty (no prior visit / no form on this edge) → equality → reuse path.
           let latestValues: Record<string, unknown> = {};
+          let visitFormRows: Parameters<typeof keepCaseOnlyEdits>[0] = [];
           if (maxVersion > 0 && effectiveFormId) {
             const priorFormFields = await tx.run(
               zql.form_fields.where('formId', effectiveFormId).related('globalField'),
@@ -17320,12 +17320,23 @@ export function createMutators(
                 })
                 .filter((entry): entry is readonly [string, string] => entry !== null),
             );
+            submittedValues = hashSubmittedText(
+              submittedValues,
+              new Map(
+                priorFormFields.flatMap(f => {
+                  const name = f.globalField?.fieldName ?? f.fieldName;
+                  const type = f.globalField?.fieldType ?? f.fieldType;
+                  return name && type ? [[name, type] as const] : [];
+                }),
+              ),
+            );
             const priorRows = await tx.run(
               zql.form_entity_values
                 .where('entityId', ticketId)
                 .where('contextId', targetStage.id)
                 .related('items'),
             );
+            visitFormRows = priorRows.filter(r => fieldIdToName.has(r.fieldId));
             const rowsAtMaxVersion = priorRows.filter(r => (r.version ?? 1) === maxVersion);
             latestValues = foldFormRowsToValues(rowsAtMaxVersion, fieldIdToName);
           }
@@ -17333,6 +17344,7 @@ export function createMutators(
           const {
             newVersion: newVisitIndex,
             existingEtaId,
+            isNewVersion,
             rebaseEta,
           } = decideVisitVersion({
             maxVersion,
@@ -17427,6 +17439,27 @@ export function createMutators(
               createdAt: now,
               updatedBy: authData.sub,
             });
+          }
+
+          if (!isNewVersion) {
+            const { deleteIds, moves } = keepCaseOnlyEdits(visitFormRows, maxVersion);
+            // A pending approval for this stage owns the drafts.
+            const pendingRequest =
+              moves.length > 0 &&
+              (await tx.run(
+                zql.ticket_stage_requests
+                  .where('ticketId', ticketId)
+                  .where('stageId', targetStage.id)
+                  .where('status', 'IN', [
+                    TicketStageRequestStatus.DRAFT,
+                    TicketStageRequestStatus.SUBMITTED,
+                  ])
+                  .one(),
+              ));
+            if (!pendingRequest) {
+              for (const id of deleteIds) await deleteFormEntityValue(tx, id);
+              for (const move of moves) await moveFormEntityValue(tx, { ...move, updatedAt: now });
+            }
           }
 
           const etaCtx = await loadZeroEtaContext(tx, {

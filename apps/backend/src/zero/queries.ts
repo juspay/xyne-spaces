@@ -212,7 +212,7 @@ const supportDynamicFieldFiltersSchema = z
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
 
-// Requests without a fieldType match on actualFieldValue, which every write still fills (dual write).
+// Requests without a fieldType match on actualFieldValue, which writes still fill except createV3 / updateV2 text.
 const toActualFieldValueQueryValue = (
   value: string | number | boolean,
 ): string | number | boolean =>

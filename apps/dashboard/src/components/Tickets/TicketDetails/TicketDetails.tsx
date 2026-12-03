@@ -69,6 +69,7 @@ import {
   parseBoardEtaManagement,
   resolveTicketDescription,
   readFormEntityValue,
+  toFormEntityValueArgs,
 } from '@xyne/shared';
 import { useNavigate, Link, useLocation, useNavigationType } from 'react-router-dom';
 import { usePlatform } from '../../../hooks/usePlatform';
@@ -3304,8 +3305,10 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     formEntityValueId: string,
     newValue: string[],
     isPlaceholder: boolean,
+    fieldType: FormFieldType,
     formId?: string,
   ): void => {
+    const valueArgs = toFormEntityValueArgs(fieldType, newValue);
     // Check if this is a placeholder field (no existing record)
     const formFieldId = isPlaceholder
       ? formEntityValueId.replace(/^(placeholder|prefill)-/, '')
@@ -3323,13 +3326,13 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
       // Create a new form entity value record
       fieldMutation = zero.mutate(
-        mutators.formEntityValue.createV2({
+        mutators.formEntityValue.createV3({
           id: uuidv4(),
           entityId: ticketId,
           entityType: FormEntityType.TICKET,
           fieldId: formFieldId,
           formId: resolvedFormId,
-          newValue,
+          ...valueArgs,
           timestamp: Date.now(),
           contextId: ticket.boardId,
         }),
@@ -3337,9 +3340,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     } else {
       // Update existing record
       fieldMutation = zero.mutate(
-        mutators.formEntityValue.update({
+        mutators.formEntityValue.updateV2({
           formEntityValueId,
-          newValue,
+          ...valueArgs,
           updatedAt: Date.now(),
         }),
       );
@@ -4972,6 +4975,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     fieldValue.id,
                     newValue,
                     fieldValue.isPlaceholder,
+                    getFormEntityFieldType(fieldValue),
                     fieldValue.formId,
                   )
                 }

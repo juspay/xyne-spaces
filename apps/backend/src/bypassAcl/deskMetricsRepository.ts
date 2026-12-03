@@ -17,7 +17,7 @@ import {
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
-import { rawQuery } from './base';
+import { asSystem, rawQuery } from './base';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 
@@ -71,6 +71,7 @@ const STAGE_MOVE = Prisma.sql`(
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_BREAKDOWN_VALUES_PER_FIELD = 25;
+const PRISMA_IN_CHUNK = 1000;
 
 const activeTicketFilter = (assigneeIds: string[] = []): Prisma.Sql => {
   const assigneeCondition =
@@ -707,7 +708,8 @@ export class DeskMetricsRepository {
   }
 
   /**
-   * Text form of a custom field value.
+   * Text form of a custom field value. Text values may be ciphertext here (raw SQL skips the
+   * Prisma decryption), so they are never grouped on or returned; Prisma reads them instead.
    */
   private customFieldValueSql(): Prisma.Sql {
     return Prisma.sql`COALESCE(
@@ -719,6 +721,31 @@ export class DeskMetricsRepository {
         WHERE fevi."valueId" = fev.id
       )
     )`;
+  }
+
+  /**
+   * Text of the given form_entity_values rows, read through Prisma on the primary, whose client
+   * decrypts it; the replica's does not. A row missing here is left out by the caller, never
+   * replaced by the raw column, which may be ciphertext.
+   */
+  private async textValuesById(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (ids.length === 0) return out;
+    const db = DatabaseClient.getInstance();
+    await asSystem(
+      ['FormEntityValues'],
+      'desk metrics: text of the custom field rows the desk query picked',
+      async () => {
+        for (let i = 0; i < ids.length; i += PRISMA_IN_CHUNK) {
+          const rows = await db.formEntityValues.findMany({
+            where: { id: { in: ids.slice(i, i + PRISMA_IN_CHUNK) } },
+            select: { id: true, textValue: true },
+          });
+          for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
+        }
+      },
+    );
+    return out;
   }
 
   /**
@@ -737,6 +764,8 @@ export class DeskMetricsRepository {
           EXISTS (
             SELECT 1 FROM "public"."form_entity_value_items" fevi WHERE fevi."valueId" = fev.id
           ) AS multi_value,
+          fev."textHash" AS text_hash,
+          fev."textValue" IS NOT NULL AS is_text,
           ${this.customFieldValueSql()} AS field_value
         FROM "public"."form_entity_values" fev
         LEFT JOIN "public"."global_fields" gf ON gf.id = fev."fieldId"
@@ -752,6 +781,8 @@ export class DeskMetricsRepository {
    * deduped_cf with array fields expanded element-by-element, so "Issues"
    * yields Cab/Auto/Other rather than one row per literal combination. Shared
    * by discovery and breakdown so their value counts can never disagree.
+   * `value_key` is what equal values share: the hash for text, the value itself otherwise.
+   * `text_value_id` is the row a text value is read from, through Prisma.
    */
   private expandedFieldValuesCte(): Prisma.Sql {
     return Prisma.sql`
@@ -760,7 +791,10 @@ export class DeskMetricsRepository {
           d.ticket_id,
           d.field_name,
           d.multi_value,
-          CASE WHEN d.multi_value THEN el.item ELSE d.field_value END AS value
+          CASE WHEN d.multi_value THEN el.item ELSE d.field_value END AS value,
+          CASE WHEN d.multi_value THEN el.item ELSE COALESCE(d.text_hash, d.field_value) END
+            AS value_key,
+          CASE WHEN NOT d.multi_value AND d.is_text THEN d.value_id END AS text_value_id
         FROM deduped_cf d
         LEFT JOIN "public"."form_entity_value_items" el
           ON d.multi_value AND el."valueId" = d.value_id
@@ -789,7 +823,7 @@ export class DeskMetricsRepository {
           bool_or(multi_value) AS multi_value,
           COUNT(DISTINCT ticket_id) FILTER (WHERE value IS NOT NULL AND value <> '')::int
             AS tickets_with_value,
-          COUNT(DISTINCT value)::int AS distinct_values
+          COUNT(DISTINCT value_key)::int AS distinct_values
         FROM expanded_cf
         WHERE field_name IS NOT NULL
         GROUP BY field_name
@@ -814,30 +848,41 @@ export class DeskMetricsRepository {
   ): Promise<DeskMetricsCustomFieldBreakdown[]> {
     if (fields.length === 0) return [];
     const rows = await db.$queryRaw<
-      Array<{ field_name: string; multi_value: boolean; value: string; tickets: number }>
+      Array<{
+        field_name: string;
+        multi_value: boolean;
+        value: string;
+        value_key: string;
+        text_value_id: string | null;
+        tickets: number;
+      }>
     >(
       Prisma.sql`
         WITH ${cohortCte},
         ${this.dedupedFieldValuesCte()},
         ${this.expandedFieldValuesCte()}
-        SELECT field_name, multi_value, value, tickets
+        SELECT field_name, multi_value, value, value_key, text_value_id, tickets
         FROM (
-          SELECT field_name, bool_or(multi_value) AS multi_value, value,
+          SELECT field_name, bool_or(multi_value) AS multi_value, MIN(value) AS value, value_key,
+                 MIN(text_value_id) AS text_value_id,
                  COUNT(DISTINCT ticket_id)::int AS tickets,
                  ROW_NUMBER() OVER (
                    PARTITION BY field_name
-                   ORDER BY COUNT(DISTINCT ticket_id) DESC, value ASC
+                   ORDER BY COUNT(DISTINCT ticket_id) DESC, value_key ASC
                  ) AS rn
           FROM expanded_cf
           WHERE field_name IN (${Prisma.join(fields)})
             AND value IS NOT NULL AND value <> ''
-          GROUP BY field_name, value
+          GROUP BY field_name, value_key
         ) ranked
         WHERE rn <= ${MAX_BREAKDOWN_VALUES_PER_FIELD + 1}
-        ORDER BY field_name ASC, tickets DESC, value ASC
+        ORDER BY field_name ASC, rn ASC
       `
     );
 
+    const texts = await this.textValuesById(
+      rows.flatMap(r => (r.text_value_id ? [r.text_value_id] : [])),
+    );
     const byField = new Map<string, DeskMetricsCustomFieldBreakdown>();
     for (const r of rows) {
       const entry: DeskMetricsCustomFieldBreakdown = byField.get(r.field_name) ?? {
@@ -846,7 +891,8 @@ export class DeskMetricsRepository {
         values: [],
       };
       entry.multiValue = entry.multiValue || r.multi_value;
-      entry.values.push({ value: r.value, tickets: r.tickets });
+      const value = r.text_value_id ? texts.get(r.text_value_id) : r.value;
+      if (value !== undefined) entry.values.push({ value, key: r.value_key, tickets: r.tickets });
       byField.set(r.field_name, entry);
     }
     return [...byField.values()].map(entry =>
@@ -994,29 +1040,23 @@ export class DeskMetricsRepository {
         stage_moves: Array<{ from: string; to: string; at: number; seconds: number | null }> | null;
         csat_value: { rating?: string; score?: number | string | null } | null;
         custom_fields: Record<string, string> | null;
+        text_value_ids: Record<string, string> | null;
         ticket_tags: Array<{ tagCategory: string; tag: string }> | null;
       }>
     >(
       Prisma.sql`
         WITH ${cohortCte},
-        deduped_fev AS (
-          SELECT DISTINCT ON (fev."entityId", COALESCE(gf."fieldName", ff."fieldName"))
-            fev."entityId" AS ticket_id,
-            COALESCE(gf."fieldName", ff."fieldName") AS field_name,
-            ${this.customFieldValueSql()} AS field_value
-          FROM "public"."form_entity_values" fev
-          LEFT JOIN "public"."global_fields" gf ON gf.id = fev."fieldId"
-          LEFT JOIN "public"."form_fields" ff ON ff.id = fev."fieldId"
-          WHERE fev."entityId" IN (SELECT "ticketId" FROM cohort)
-            AND fev."entityType" = 'TICKET'
-          ORDER BY fev."entityId", COALESCE(gf."fieldName", ff."fieldName"), fev."updatedAt" DESC, fev.id DESC
-        ),
+        ${this.dedupedFieldValuesCte()},
         form_vals AS (
           SELECT
             ticket_id,
             jsonb_object_agg(field_name, field_value)
-              FILTER (WHERE field_name IS NOT NULL AND field_value IS NOT NULL) AS custom_fields
-          FROM deduped_fev
+              FILTER (WHERE field_name IS NOT NULL AND field_value IS NOT NULL AND NOT is_text)
+              AS custom_fields,
+            -- Text is read through Prisma by row id, since this column may be ciphertext.
+            jsonb_object_agg(field_name, value_id) FILTER (WHERE field_name IS NOT NULL AND is_text)
+              AS text_value_ids
+          FROM deduped_cf
           GROUP BY ticket_id
         ),
         ticket_tags_agg AS (
@@ -1052,6 +1092,7 @@ export class DeskMetricsRepository {
             WHERE ta."ticketId" = c."ticketId" AND ta."activityType" = 'CSAT_RECEIVED'
             ORDER BY ta."timestamp" DESC LIMIT 1) AS csat_value,
           fv.custom_fields,
+          fv.text_value_ids,
           tta.tags AS ticket_tags
         FROM cohort c
         JOIN "public"."tickets" t ON t.id = c."ticketId"
@@ -1065,6 +1106,15 @@ export class DeskMetricsRepository {
         ORDER BY c.created_at DESC${limitSql}
       `
     );
+    const texts = await this.textValuesById(rows.flatMap(r => Object.values(r.text_value_ids ?? {})));
+    const customFieldsOf = (r: (typeof rows)[number]): Record<string, string> | null => {
+      const fields: Record<string, string> = { ...r.custom_fields };
+      for (const [name, id] of Object.entries(r.text_value_ids ?? {})) {
+        const text = texts.get(id);
+        if (text !== undefined) fields[name] = text;
+      }
+      return Object.keys(fields).length > 0 ? fields : null;
+    };
     return rows.map((r) => {
       const rawScore = r.csat_value?.score;
       const score = typeof rawScore === 'string' ? Number(rawScore) : rawScore;
@@ -1100,7 +1150,7 @@ export class DeskMetricsRepository {
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: r.csat_value?.rating ?? null,
-        customFields: r.custom_fields ?? null,
+        customFields: customFieldsOf(r),
         tags: r.ticket_tags ?? null,
       };
     });

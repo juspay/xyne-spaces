@@ -2,6 +2,7 @@ import './profiling.js';
 import { App } from './app.js';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';
+import { initTextHashKey } from '@/utils/formEntityValueHash';
 
 
 process.on('unhandledRejection', (reason: unknown, _promise: Promise<unknown>) => {
@@ -36,6 +37,7 @@ let app: App;
 async function startServer() {
   try {
     assertJwtSecretConfigured();
+    initTextHashKey();
     app = new App();
     await app.listen();
   } catch (error) {

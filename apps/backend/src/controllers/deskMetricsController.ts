@@ -273,7 +273,8 @@ export class DeskMetricsController {
   }
 
   /**
-   * GET /desk-metrics/desks
+   * GET /desk-metrics/claw/desks (the dashboard's GET /desk-metrics/desks is
+   * typed: api/desk-metrics/desk-metrics.controller.ts, on managedDesks).
    * No exemptions: every caller (agent or human, on either mount) is trimmed
    * to the desks they manage.
    */
