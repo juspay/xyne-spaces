@@ -5,7 +5,9 @@ import { askDecision } from '@/services/decision/ask';
 import type { DecisionAnswer, DecisionQuestion } from '@/services/decision/types';
 import { logger } from '@/utils/logger';
 
-const JEV_TIMEOUT_MS = 10_000;
+const JEV_TIMEOUT_MS = 30_000;
+/** Tries after the first when the Jev call fails (timeout, network or error status). */
+const JEV_RETRIES = 2;
 const QUESTION_KEY = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 // Schemas are built fresh per use: a shared instance becomes a JSON-schema $ref the step form can't follow.
@@ -213,7 +215,10 @@ export class AskJevStep extends BaseActionStep<typeof AskJevConfigSchema, AskJev
     const answers =
       text
         ? // Independent questions: an unusable answer to one must not discard the others.
-          await askDecision('automation_step', text, asked, JEV_TIMEOUT_MS, undefined, { partial: true })
+          await askDecision('automation_step', text, asked, JEV_TIMEOUT_MS, undefined, {
+            partial: true,
+            retries: JEV_RETRIES,
+          })
         : null;
 
     const output: AskJevOutput = {};
