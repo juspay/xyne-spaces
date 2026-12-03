@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Keyboard, Platform, Text, type TextInput } from 'react-native';
-import DateTimePicker, {
-  DateTimePickerAndroid,
-  type DateTimePickerEvent,
-} from '@react-native-community/datetimepicker';
+import { Keyboard, Text, type TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { Cake, Calendar, Hash, LogOut, Mail, MapPin, Phone } from 'lucide-react-native';
@@ -28,6 +24,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { haptics } from '@/src/utils/haptics';
 import { showMessageToast } from '@/src/utils/toast';
 
+import { BirthdayTray } from './birthday-tray';
 import { useUserProfile } from './user-profile-context';
 import { formatDate, formatRelativeYears } from './utils/formatters';
 import {
@@ -67,6 +64,7 @@ export function Account(): ReactElement | null {
   const [isNameFocused, setIsNameFocused] = useState(false);
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isBirthdayOpen, setIsBirthdayOpen] = useState(false);
   const phoneInputRef = useRef<TextInput>(null);
   const isEditingPhone = phoneDraft !== null;
 
@@ -132,15 +130,7 @@ export function Account(): ReactElement | null {
     setError(null);
   };
 
-  const onBirthDateChange = (event: DateTimePickerEvent, date?: Date): void => {
-    if (event.type === 'set' && date) void saveBirthDate(date);
-  };
-
   const birthDate = profile?.dob ? new Date(profile.dob) : null;
-  const pickerBounds = {
-    maximumDate: new Date(),
-    minimumDate: new Date(new Date().getFullYear() - 100, 0, 1),
-  };
 
   const location = employeeLocation?.current_location;
   const landmark = employeeLocation?.current_landmark;
@@ -214,28 +204,7 @@ export function Account(): ReactElement | null {
           leading={<SettingsIconTile icon={Cake} color='blue' />}
           title={birthDate ? formatDate(birthDate.getTime()) : 'Add birthday'}
           subtitle={birthDate ? 'Birthday' : undefined}
-          onPress={
-            Platform.OS === 'android'
-              ? (): void =>
-                  DateTimePickerAndroid.open({
-                    value: birthDate ?? new Date(),
-                    mode: 'date',
-                    onChange: onBirthDateChange,
-                    ...pickerBounds,
-                  })
-              : undefined
-          }
-          trailing={
-            Platform.OS === 'ios' ? (
-              <DateTimePicker
-                value={birthDate ?? new Date()}
-                mode='date'
-                display='compact'
-                onChange={onBirthDateChange}
-                {...pickerBounds}
-              />
-            ) : null
-          }
+          onPress={() => setIsBirthdayOpen(true)}
         />
         {profile?.joinedOn ? (
           <SettingsRow
@@ -283,6 +252,13 @@ export function Account(): ReactElement | null {
           }}
         />
       </SettingsCard>
+
+      <BirthdayTray
+        open={isBirthdayOpen}
+        onOpenChange={setIsBirthdayOpen}
+        value={birthDate}
+        onSave={date => void saveBirthDate(date)}
+      />
     </>
   );
 }

@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  birthYears,
+  birthdayLimits,
+  initialBirthday,
+  shownBirthday,
+} from '@/src/components/user-profile/utils/birthday';
+import {
   WHEEL_HEIGHT,
   WHEEL_ROW_HEIGHT,
   landingFor,
@@ -56,5 +62,38 @@ describe('wheel landing', () => {
   it('starts the fling at the finger speed, within bounds', () => {
     const landing = landingFor(0, 1500, 1000);
     assert.ok(landing.duration >= 250 && landing.duration <= 1400);
+  });
+});
+
+describe('birthday limits', () => {
+  const today = new Date(2026, 11, 3);
+
+  it('runs from 100 years back to a year ago', () => {
+    assert.deepEqual(birthYears(today), { first: 1926, last: 2025 });
+  });
+
+  it('follows the month length and leap years', () => {
+    assert.equal(birthdayLimits(2001, 1, today).lastDay, 28);
+    assert.equal(birthdayLimits(2000, 1, today).lastDay, 29);
+    assert.equal(birthdayLimits(2000, 3, today).lastDay, 30);
+  });
+
+  it('stops the latest year at today', () => {
+    assert.deepEqual(birthdayLimits(2025, 11, today), { lastMonth: 11, lastDay: 3 });
+  });
+
+  it('keeps a picked 31st for when the month allows it', () => {
+    const picked = { day: 31, month: 3, year: 2000 };
+    assert.equal(shownBirthday(picked, today).day, 30);
+    assert.equal(shownBirthday({ ...picked, month: 4 }, today).day, 31);
+  });
+
+  it('starts on the saved birthday, or 25 years back', () => {
+    assert.deepEqual(initialBirthday(new Date(1994, 6, 9), today), {
+      day: 9,
+      month: 6,
+      year: 1994,
+    });
+    assert.equal(initialBirthday(null, today).year, 2001);
   });
 });
