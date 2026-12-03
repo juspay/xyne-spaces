@@ -90,9 +90,9 @@ export class TransitRegistrationBlockedError extends Error {
   }
 }
 
-/** Registration needs a code but none could be sent now: today's limit, or the email failed. */
+/** Registration needs a code but none could be sent now: a code a minute ago, today's limit, or the email failed. */
 export class TransitKeyVerificationError extends Error {
-  constructor(readonly code: 'TRANSIT_KEY_VERIFICATION_LIMIT' | 'TRANSIT_KEY_CODE_EMAIL_FAILED') {
+  constructor(readonly code: 'TRANSIT_KEY_CODE_COOLDOWN' | 'TRANSIT_KEY_VERIFICATION_LIMIT' | 'TRANSIT_KEY_CODE_EMAIL_FAILED') {
     super(`Transit key verification code could not be issued (${code})`);
     this.name = 'TransitKeyVerificationError';
   }
@@ -146,7 +146,11 @@ export async function registerTransitKey(publicKey: string, pop?: string): Promi
     if (!challenge) throw new TransitRegistrationBlockedError();
     return { status: 'verification_required', challenge };
   }
-  if (body?.code === 'TRANSIT_KEY_VERIFICATION_LIMIT' || body?.code === 'TRANSIT_KEY_CODE_EMAIL_FAILED') {
+  if (
+    body?.code === 'TRANSIT_KEY_CODE_COOLDOWN' ||
+    body?.code === 'TRANSIT_KEY_VERIFICATION_LIMIT' ||
+    body?.code === 'TRANSIT_KEY_CODE_EMAIL_FAILED'
+  ) {
     throw new TransitKeyVerificationError(body.code);
   }
   throw new TransitHttpError(`Transit key registration failed with status ${response.status}`, response.status);

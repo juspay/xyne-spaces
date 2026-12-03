@@ -59,7 +59,7 @@ export type RegisterTransitKeyResult =
       /** The code email sealed to the egress transit proxy: post it to `/deliver`, it cannot be read here. */
       sealedEmail?: string;
     }
-  | { status: 'daily_cap' | 'email_failed' };
+  | { status: 'cooldown' | 'daily_cap' | 'email_failed' };
 
 export type VerifyTransitKeyResult =
   | { status: 'verified'; serverKeys: TransitServerKeys }
