@@ -1,11 +1,15 @@
 import type {
   AgentMcpConnectionMeta,
   CredentialField,
+  GatewayRegistration,
+  GatewayRequest,
+  GatewayService,
+  GatewayServiceDetail,
   HealthResult,
   McpServer,
   UserConnection,
 } from './clawMcpTypes';
-import { clawApiRequest } from './clawRequest';
+import { ClawApiError, clawApiRequest } from './clawRequest';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
 
 /** All registered MCP servers/connectors (the catalog). */
@@ -60,6 +64,27 @@ export async function deleteAgentMcpConnection(
   await clawApiRequest(
     `/agents/${encodeURIComponent(slug)}/mcp/connections/${encodeURIComponent(mcpServerType)}/${encodeURIComponent(instanceSlug)}`,
     { method: 'DELETE', userId: requesterId },
+  );
+}
+
+export interface AgentMcpConnectionInput {
+  mcpServerType: string;
+  /** Instance id, `default` for the first; it names the tool prefix at runtime. */
+  instanceSlug: string;
+  credentials: Record<string, string>;
+  /** Omit on a credentials-only update so the saved label survives. */
+  displayName?: string;
+}
+
+/** Creates or replaces one agent-pinned instance; the server verifies the credentials first. */
+export function upsertAgentMcpConnection(
+  slug: string,
+  requesterId: string,
+  { instanceSlug, ...input }: AgentMcpConnectionInput,
+): Promise<AgentMcpConnectionMeta> {
+  return clawApiRequest<AgentMcpConnectionMeta>(
+    `/agents/${encodeURIComponent(slug)}/mcp/connections`,
+    { method: 'POST', body: JSON.stringify({ ...input, slug: instanceSlug }), userId: requesterId },
   );
 }
 
@@ -336,5 +361,40 @@ export function requestMcpPublish(userId: string, serverId: string): Promise<Mcp
   return clawApiRequest<McpServer>(`/servers/${encodeURIComponent(serverId)}/request-publish`, {
     method: 'POST',
     userId,
+  });
+}
+
+/** The gateway answers 400 "not configured" on every route while its env is unset. */
+export const isGatewayUnconfigured = (error: unknown): boolean =>
+  error instanceof ClawApiError && /not configured/i.test(error.message);
+
+const GATEWAY = '/gateway-registry';
+
+export function listGatewayServices(): Promise<GatewayService[]> {
+  return clawApiRequest<GatewayService[]>(GATEWAY);
+}
+
+export function getGatewayService(
+  serviceName: string,
+  backendId: string,
+): Promise<GatewayServiceDetail> {
+  return clawApiRequest<GatewayServiceDetail>(
+    `${GATEWAY}/${encodeURIComponent(serviceName)}?backendId=${encodeURIComponent(backendId)}`,
+  );
+}
+
+export function listMyGatewayRequests(): Promise<GatewayRequest[]> {
+  return clawApiRequest<GatewayRequest[]>(`${GATEWAY}/my-requests`);
+}
+
+/** Queues the registration for admin approval; nothing goes live until then. */
+export async function submitGatewayRegistration(input: GatewayRegistration): Promise<void> {
+  await clawApiRequest<unknown>(GATEWAY, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Admin only. Removes every backend of the service. */
+export async function deregisterGatewayService(serviceName: string): Promise<void> {
+  await clawApiRequest<unknown>(`${GATEWAY}/${encodeURIComponent(serviceName)}`, {
+    method: 'DELETE',
   });
 }

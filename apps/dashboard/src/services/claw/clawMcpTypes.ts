@@ -65,3 +65,45 @@ export interface HealthResult {
   readonly message: string;
   readonly latencyMs: number;
 }
+
+export interface GatewayTool {
+  name: string;
+  description?: string;
+  method?: string;
+  path?: string;
+  requiresApproval?: boolean;
+  isWriteTool?: boolean;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+}
+
+export interface GatewayService {
+  readonly serviceName: string;
+  readonly backendId: string;
+  readonly backendUrl: string;
+  readonly xAuthHeaderName: string | null;
+  readonly tokenEndpointUrl: string | null;
+  readonly toolCount: number;
+}
+
+export interface GatewayServiceDetail extends Omit<GatewayService, 'toolCount'> {
+  readonly tools: GatewayTool[];
+}
+
+export interface GatewayRegistration {
+  serviceName: string;
+  backendId: string;
+  backendUrl: string;
+  tokenEndpointUrl: string;
+  xAuthHeaderName?: string;
+  tools: GatewayTool[];
+}
+
+export interface GatewayRequest extends GatewayService {
+  readonly id: string;
+  readonly status: 'pending' | 'approved' | 'rejected';
+  readonly requestedByUserId: string;
+  readonly reviewedByUserId: string | null;
+  readonly reviewedAt: string | null;
+  readonly createdAt: string;
+}

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useMemo, useState, type ReactElement } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Select,
@@ -64,6 +64,7 @@ export default function AdminV2(): ReactElement {
   );
   const myOrgId = workspace?.orgId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
+  const { workspaceId } = useParams<{ workspaceId?: string }>();
   const [orgFilter, setOrgFilter] = useState<string>(MY_ORG);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null);
@@ -228,6 +229,18 @@ export default function AdminV2(): ReactElement {
             trackPrefix='Admin tab'
           />
           <div ref={setToolbarSlot} className='flex flex-col gap-3 empty:hidden' />
+          <p className='text-xs text-muted-foreground'>
+            Sandbox profiles are managed in{' '}
+            <Link
+              to={`${workspaceId ? `/${workspaceId}` : ''}/ai/environments`}
+              className='text-primary hover:underline'
+              data-track-category='Claw Admin'
+              data-track-name='Open Environments'
+            >
+              Environments
+            </Link>
+            .
+          </p>
         </div>
       </div>
 

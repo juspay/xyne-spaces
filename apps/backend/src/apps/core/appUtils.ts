@@ -144,7 +144,7 @@ export async function installApp(appId: string, workspaceId: string) {
  * @param webhookUrl - The webhook URL to configure
  * @returns The updated installed app entry
  */
-export async function configureWebhook(appId: string, webhookUrl: string, workspaceId: string) {
+export async function configureWebhook(appId: string, webhookUrl: string, workspaceId: string, userId?: string) {
   try {
     if (!isValidUrl(webhookUrl)) {
       throw new Error('Invalid webhook URL format');
@@ -158,7 +158,14 @@ export async function configureWebhook(appId: string, webhookUrl: string, worksp
       throw new Error(`[CONFIGURE-WEBHOOK] Installed app with appId ${appId} not found in workspace ${workspaceId}`);
     }
     if (!(await isInstallWebhookHostAllowed(webhookUrl, installedApp.appId))) {
-      throw new Error('[CONFIGURE-WEBHOOK] This webhook host is reserved for the app it belongs to');
+      // The creator may set the app's own webhook (apps.update), so a creator whose app has
+      // none yet (e.g. a claw agent app) sets it here instead of failing the install.
+      const app = await repositories.apps.findById(appId);
+      if (!userId || app?.createdBy !== userId || app.webhookUrl) {
+        throw new Error('[CONFIGURE-WEBHOOK] This webhook host is reserved for the app it belongs to');
+      }
+      await repositories.apps.update(appId, { webhookUrl });
+      await repositories.apps.bumpVersion(appId);
     }
 
     const updatedInstalledApp = await repositories.installedApps.update(

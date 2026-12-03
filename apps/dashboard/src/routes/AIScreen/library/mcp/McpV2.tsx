@@ -1,5 +1,5 @@
 import { ReactElement, useMemo } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { searchByNameThenDescription } from '../shared/librarySearch';
 import { McpServerIcon } from '@/components/ClawAgents/McpServerIcon';
 import { useClawMcp, useMcpHealth } from '@/hooks/useClawMcp';
@@ -17,6 +17,8 @@ import {
 import { LibraryToolbarPortal } from '../shared/components/LibraryToolbarSlot';
 import { useCategoryFilter } from '../shared/hooks/useCategoryFilter';
 import { Badge } from '@/components/ui/Badge';
+import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
+import { GatewayServicesPanel } from './GatewayServicesPanel';
 
 const SLOW_MS = 2000;
 
@@ -47,6 +49,15 @@ const McpHealthDot = ({ connectionId }: { connectionId: string }): ReactElement 
 };
 
 const McpV2 = ({ query }: { query: string }): ReactElement => {
+  // In the URL so it survives reloads and the Library header can hide "Add connector".
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get('view') === 'gateway' ? 'gateway' : 'connectors';
+  const setView = (next: 'connectors' | 'gateway'): void => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'gateway') params.set('view', 'gateway');
+    else params.delete('view');
+    setSearchParams(params, { replace: true });
+  };
   const { workspaceId } = useParams<{ workspaceId?: string }>();
   const prefixWs = (path: string): string => (workspaceId ? `/${workspaceId}${path}` : path);
   const { data, isLoading, isError, refetch } = useClawMcp();
@@ -104,7 +115,7 @@ const McpV2 = ({ query }: { query: string }): ReactElement => {
           }
         : undefined;
 
-  return (
+  const connectors = (
     <LibraryTabShell
       toolbar={
         <LibraryToolbarPortal>
@@ -157,6 +168,23 @@ const McpV2 = ({ query }: { query: string }): ReactElement => {
         }))}
       />
     </LibraryTabShell>
+  );
+
+  return (
+    <div className='flex flex-col gap-5'>
+      <SegmentedToggle
+        options={[
+          { value: 'connectors', label: 'Connectors' },
+          { value: 'gateway', label: 'Gateway services' },
+        ]}
+        value={view}
+        onChange={setView}
+        className='self-start'
+        trackCategory='Claw Agents'
+        trackPrefix='MCP view'
+      />
+      {view === 'gateway' ? <GatewayServicesPanel query={query} /> : connectors}
+    </div>
   );
 };
 
