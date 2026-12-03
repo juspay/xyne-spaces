@@ -731,8 +731,18 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
+  // A direct route now (POST /analytics-query/queries). The author is the caller and the
+  // mapping id is the server's, so `createdBy` and `mappingId` are dropped; `queryJson` is
+  // the query.
   'dashboards.upsertQuery': (args): V1Parsed => ({
-    args: { ...args, timestamp: now() },
+    args: {
+      ...(args.id !== undefined ? { id: args.id } : {}),
+      title: args.title,
+      visualType: args.visualType,
+      ...(args.position !== undefined ? { position: args.position } : {}),
+      ...(args.dashboardId ? { dashboardId: args.dashboardId } : {}),
+      query: args.queryJson,
+    },
   }),
   'dashboards.reorderQueries': (args): V1Parsed => ({
     args: { orderedMappingIds: args.orderedMappingIds, timestamp: now() },

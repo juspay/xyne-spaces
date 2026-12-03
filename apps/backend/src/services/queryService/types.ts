@@ -1,4 +1,5 @@
 import { FormEntityType } from '@xyne/shared';
+import { Prisma } from '@prisma/client';
 import {
   ANALYTICS_QUERY_COMPARISON_OPERATORS,
   ANALYTICS_QUERY_ENTITY_TYPES,
@@ -20,13 +21,39 @@ export function isSupportedEntityType(entityType: string): entityType is Support
   return (SUPPORTED_ENTITY_TYPES as readonly string[]).includes(entityType);
 }
 
-export const ENTITY_TYPE_TO_PRISMA_MODEL: Record<SupportedEntityType, string> = {
-  [FormEntityType.TICKET]: 'Ticket',
-  USER_WORKLOAD_MAPPING: 'UserWorkloadMapping',
-};
+/**
+ * Each entity the query may read: its Prisma model, and the columns analytics may read on it.
+ * Both are typed by the generated Prisma client, so a renamed or removed column (or model) fails
+ * the build instead of quietly dropping out of the field list.
+ *
+ * Anything not listed (ids of internal records, routing handles, deprecated columns, ticket text)
+ * is not selectable, filterable or groupable. Only plaintext structured columns belong here: a
+ * client-encrypted column (UNREADABLE_COLUMNS in zero/unreadableColumns.ts) holds ciphertext that
+ * filters and groups cannot match. Ticket text (title and description) is left out: the
+ * description is encrypted, and the title is free text that is to be encrypted the same way.
+ */
+export const ANALYTICS_ENTITIES = {
+  [FormEntityType.TICKET]: {
+    model: Prisma.ModelName.Ticket,
+    columns: [
+      'id', 'xyneId', 'status', 'statusV2', 'priority', 'stageName', 'ticketType',
+      'assignedTo', 'createdBy', 'updatedBy', 'closedBy',
+      'projectId', 'boardId', 'channelId', 'userGroupId',
+      'createdAt', 'updatedAt', 'statusUpdatedAt', 'closedAt', 'eta', 'firstRespondedAt', 'lastEmailAt',
+      'isStageOverdue', 'isArchived', 'emailCount',
+      'aiCategory', 'aiSubCategory', 'aiPriority',
+    ] satisfies readonly Prisma.TicketScalarFieldEnum[],
+  },
+  USER_WORKLOAD_MAPPING: {
+    model: Prisma.ModelName.UserWorkloadMapping,
+    columns: [
+      'id', 'userId', 'userGroupId', 'boardId', 'activeTasks', 'totalTasks', 'createdAt', 'updatedAt', 'createdBy',
+    ] satisfies readonly Prisma.UserWorkloadMappingScalarFieldEnum[],
+  },
+} as const satisfies Record<SupportedEntityType, { model: Prisma.ModelName; columns: readonly string[] }>;
 
-export function getPrismaModelName(entityType: SupportedEntityType): string {
-  return ENTITY_TYPE_TO_PRISMA_MODEL[entityType];
+export function getPrismaModelName(entityType: SupportedEntityType): Prisma.ModelName {
+  return ANALYTICS_ENTITIES[entityType].model;
 }
 
 export const LOGICAL_OPERATORS = ANALYTICS_QUERY_LOGICAL_OPERATORS;
@@ -127,8 +154,6 @@ export interface FieldInfo {
   filterable: boolean;
   aggregatable: boolean;
   description?: string;
-  enumType?: string;
-  enumValues?: string[];
 }
 
 export interface AvailableFields {

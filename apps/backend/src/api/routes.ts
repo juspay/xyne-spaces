@@ -24,7 +24,7 @@ import {
   allHeaderOverrides,
   analyticsQueryFields,
   analyticsQueryRun,
-  analyticsQueryValidate,
+  analyticsQuerySave,
   appGuestToken,
   approve,
   approveInvitation,
@@ -814,7 +814,7 @@ export const routes = implement(api, {
   },
   analyticsQuery: {
     fields: analyticsQueryFields,
-    validate: analyticsQueryValidate,
+    save: analyticsQuerySave,
     run: analyticsQueryRun,
   },
   notifications: {

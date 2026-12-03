@@ -99,8 +99,6 @@ import { autoDraftQueue } from '@/queues/autoDraftQueue';
 // Disabled (LLM)
 // import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
 import { initStorage } from '@/services/storage';
-
-import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
 import { appManagementRoutes, appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
@@ -475,10 +473,6 @@ export class App {
 
       logger.info('[TEST MODE] Core services initialized (DB, Redis, Storage)');
 
-      // Group 2: DB-dependent operations (run after DB is ready)
-      logger.info('Initializing query service schema cache...');
-      await GenericFieldRegistry.initialize();
-
       // Group 3: Parallelize all Redis-dependent queue initializations
       logger.info('[TEST MODE] Initializing queues in parallel...');
       await Promise.all([
@@ -534,9 +528,6 @@ export class App {
     } else {
       // Production/Dev: Keep sequential initialization (proven stable)
       await this.initializeDatabase();
-
-      logger.info('Initializing query service schema cache...');
-      await GenericFieldRegistry.initialize();
 
       logger.info('Initializing Redis connection...');
       await redisService.connect();

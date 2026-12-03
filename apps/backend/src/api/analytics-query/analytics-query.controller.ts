@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import { api, type AnalyticsQuery } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { analyticsAdmin } from '@/api/analytics/analytics.access';
@@ -9,7 +11,7 @@ import { logger } from '@/utils/logger';
  * The analytics query API on the typed framework (a controller per route). The request has been
  * checked against its contract (limits included) and its access checks have run (a workspace, and
  * ANALYTICS admin; no route ACL: it would look for an ANALYTICS-QUERY resource, which does not
- * exist), so a controller only checks the query against the entity's fields and runs it.
+ * exist), so a controller only checks the query against the entity's fields, then runs or saves it.
  */
 
 /** Its own read-only client (writes and raw SQL refused), on the read replica when one is configured. */
@@ -37,11 +39,55 @@ export const analyticsQueryFields = controller(api.analyticsQuery.fields, { chec
   orInternalError(async () => ({ success: true as const, data: await queryService.getAvailableFields(query.entityType) })),
 );
 
-/** POST /analytics-query/validate */
-export const analyticsQueryValidate = controller(api.analyticsQuery.validate, { checks: analyticsAdmin }, ({ body }) =>
+/**
+ * POST /analytics-query/queries: saves a dashboard widget. Writes go through the main client (the
+ * analytics client is read-only), whose ACL keeps them in the caller's workspace: an `id` or
+ * `dashboardId` of another workspace is refused.
+ */
+export const analyticsQuerySave = controller(api.analyticsQuery.save, { checks: analyticsAdmin }, ({ body, user }) =>
   orInternalError(async () => {
-    await checkAgainstFields(body);
-    return { success: true as const, valid: true as const };
+    if (!user) throw new ContractError(401, { error: 'Unauthorized', code: 'UNAUTHORIZED' });
+    const { query, title, visualType, position, dashboardId } = body;
+    await checkAgainstFields(query);
+
+    const prisma = DatabaseClient.getInstance();
+    if (dashboardId) {
+      const dashboard = await prisma.dashboard.findFirst({ where: { id: dashboardId }, select: { id: true } });
+      if (!dashboard) throw new ContractError(404, { error: 'Dashboard not found', code: 'NOT_FOUND' });
+    }
+
+    const id = body.id ?? randomUUID();
+    const fields = {
+      title,
+      // visualizationType is kept in the JSON too: the query builder reads it back when editing.
+      // The checked query is plain JSON; its optional keys are typed `| undefined`, which Prisma
+      // leaves out when it writes the column.
+      queryJson: { ...query, visualizationType: visualType } as unknown as Prisma.InputJsonValue,
+      targetEntity: query.entityType,
+      visualType,
+      ...(position !== undefined && { position }),
+    };
+    const saveQuery = prisma.query.upsert({
+      where: { id },
+      create: { id, workspaceId: user.workspaceId, createdBy: user.id, ...fields },
+      update: fields,
+    });
+
+    const mapped =
+      !dashboardId ||
+      (await prisma.dashboardQueryMapping.findFirst({ where: { dashboardId, queryId: id }, select: { id: true } }));
+    if (mapped) {
+      await saveQuery;
+    } else {
+      const sequence = await prisma.dashboardQueryMapping.count({ where: { dashboardId } });
+      await prisma.$transaction([
+        saveQuery,
+        prisma.dashboardQueryMapping.create({
+          data: { id: randomUUID(), workspaceId: user.workspaceId, dashboardId, queryId: id, sequence },
+        }),
+      ]);
+    }
+    return { success: true as const, id };
   }),
 );
 
