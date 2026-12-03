@@ -506,7 +506,9 @@ export function AgentPeopleTabV2({
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end'>
                             <DropdownMenuItem
-                              onSelect={() => setTransferTarget({ userId: row.userId, name: row.name })}
+                              onSelect={() =>
+                                setTransferTarget({ userId: row.userId, name: row.name })
+                              }
                               data-track-category='Claw Agents'
                               data-track-name='Agent detail v2: make owner'
                             >
@@ -615,7 +617,9 @@ export function AgentPeopleTabV2({
         }}
         title='Make owner'
         description={`${transferTarget?.name ?? ''} becomes the owner. ${
-          isOwner ? 'You become' : `${agent.owner?.name || agent.owner?.email || 'The current owner'} becomes`
+          isOwner
+            ? 'You become'
+            : `${agent.owner?.name || agent.owner?.email || 'The current owner'} becomes`
         } an editor. This takes effect now.`}
         confirmLabel='Make owner'
         loading={transferring}

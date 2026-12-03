@@ -1,5 +1,10 @@
 import { clawApiRequest, clawRequest } from './clawRequest';
-import type { AgentRun, AgentRunHealth, AgentRunMonitorDetail, AgentRunStatus } from './clawRunsTypes';
+import type {
+  AgentRun,
+  AgentRunHealth,
+  AgentRunMonitorDetail,
+  AgentRunStatus,
+} from './clawRunsTypes';
 
 export interface ListAgentRunsOptions {
   status?: AgentRunStatus;
@@ -90,8 +95,17 @@ export function closeLostAgentRuns(
 }
 
 /** The user's own recent failed runs, across agents. */
-export async function listOwnFailedRuns(userId: string, since: string, limit = 50): Promise<AgentRun[]> {
-  const params = new URLSearchParams({ status: 'failed', from: since, limit: String(limit), offset: '0' });
+export async function listOwnFailedRuns(
+  userId: string,
+  since: string,
+  limit = 50,
+): Promise<AgentRun[]> {
+  const params = new URLSearchParams({
+    status: 'failed',
+    from: since,
+    limit: String(limit),
+    offset: '0',
+  });
   const body = await clawRequest<{ data: AgentRun[] }>(`/api/v1/runs/paged?${params.toString()}`, {
     headers: { 'x-user-id': userId },
   });

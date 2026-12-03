@@ -455,7 +455,9 @@ function writeView(v: ControlPanelView): URLSearchParams {
 /** Table paging/sort/search belongs to one table, so it resets whenever the table changes. */
 const TABLE_RESET = { sort: null, dir: null, q: '', page: 1 } as const;
 const resetsTable = (patch: Partial<ControlPanelView>): boolean =>
-  ['tab', 'groupBy', ...FILTER_KEYS, 'from', 'to', 'runStatus', 'runAgent', 'runUser', 'size'].some(k => k in patch);
+  ['tab', 'groupBy', ...FILTER_KEYS, 'from', 'to', 'runStatus', 'runAgent', 'runUser', 'size'].some(
+    k => k in patch,
+  );
 
 export const defaultRange = (): { from: string; to: string } => {
   const end = new Date();

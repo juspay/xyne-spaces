@@ -211,119 +211,121 @@ export function MemoryManageDialog({
 
       {activeTab === 'memories' && (
         <>
-      <DetailCard>
-        <BehaviourRow
-          title='Memory enabled'
-          hint='Enrols this agent in the memory pipeline from its next session onwards.'
-        >
-          <BehaviourToggle
-            checked={enabled}
-            editable={canEdit}
-            disabled={busy}
-            label='Memory enabled'
-            trackName='Agent detail v2: toggle memory'
-            onChange={next => void toggleEnabled(next)}
-          />
-        </BehaviourRow>
-
-        <BehaviourRow title='Approval' hint='How a curated memory gets accepted into the bank.'>
-          <span className='text-sm font-normal leading-5 text-foreground'>
-            {APPROVAL_LABELS[status?.memoryApprovalStrategy ?? 'HUMAN_ONLY']}
-          </span>
-        </BehaviourRow>
-
-        <BehaviourRow
-          title='Shared memory'
-          hint='Whether a memory learned from one user is visible to everyone who runs this agent.'
-          last
-        >
-          <span className='text-sm font-normal leading-5 text-foreground'>
-            {status?.memorySharedAllowed ? 'Allowed across users' : 'Private to the running user'}
-          </span>
-        </BehaviourRow>
-      </DetailCard>
-
-      <section className='flex w-full flex-col gap-3'>
-        <span className='text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground'>
-          Stored memories
-        </span>
-
-        <div className='relative'>
-          <SearchDefault className='pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-          <input
-            type='text'
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            data-track-category='Claw Agents'
-            data-track-name='Agent detail v2: search memories'
-            placeholder='Search memories…'
-            className='h-9 w-full rounded-[10px] border border-border bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
-          />
-        </div>
-
-        <DetailListCard
-          items={memoryItems}
-          loading={memories.isLoading}
-          emptyLabel={search ? 'No matching memories' : 'Approved memories will appear here.'}
-          canEdit={canEdit}
-          removeLabel={() => 'Delete memory'}
-          onRemove={item => {
-            const memory = filtered.find(m => m.id === item.key);
-            if (
-              memory &&
-              window.confirm('Delete this memory permanently? Recall history is kept.')
-            ) {
-              deleteOne.mutate(memory);
-            }
-          }}
-        />
-      </section>
-
-      {canEdit && (
-        <section className='flex w-full flex-col gap-3'>
-          <span className='text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground'>
-            Clear memories
-          </span>
-          <p className='text-sm font-normal leading-5 text-muted-foreground'>
-            Deletes all {memoryCount} stored {memoryCount === 1 ? 'memory' : 'memories'} for this
-            agent. This can&apos;t be undone.
-          </p>
-          {confirmClear ? (
-            <div className='flex items-center gap-3'>
-              <Button
-                variant='ghost'
-                onClick={() => setConfirmClear(false)}
-                disabled={busy}
-                className='h-auto rounded-xl px-3 py-2 text-sm'
-                data-track-category='Claw Agents'
-                data-track-name='Agent detail v2: cancel clear memories'
-              >
-                Cancel
-              </Button>
-              <Button
-                onClick={() => void clearAll()}
-                loading={busy}
-                className='h-auto rounded-xl bg-destructive px-3 py-2 text-sm text-destructive-foreground hover:bg-destructive/90'
-                data-track-category='Claw Agents'
-                data-track-name='Agent detail v2: confirm clear memories'
-              >
-                Yes, clear everything
-              </Button>
-            </div>
-          ) : (
-            <Button
-              variant='ghost'
-              onClick={() => setConfirmClear(true)}
-              disabled={busy || memoryCount === 0}
-              className='h-auto w-fit rounded-xl px-3 py-2 text-sm text-destructive hover:bg-destructive/10'
-              data-track-category='Claw Agents'
-              data-track-name='Agent detail v2: clear memories'
+          <DetailCard>
+            <BehaviourRow
+              title='Memory enabled'
+              hint='Enrols this agent in the memory pipeline from its next session onwards.'
             >
-              Clear all memories
-            </Button>
+              <BehaviourToggle
+                checked={enabled}
+                editable={canEdit}
+                disabled={busy}
+                label='Memory enabled'
+                trackName='Agent detail v2: toggle memory'
+                onChange={next => void toggleEnabled(next)}
+              />
+            </BehaviourRow>
+
+            <BehaviourRow title='Approval' hint='How a curated memory gets accepted into the bank.'>
+              <span className='text-sm font-normal leading-5 text-foreground'>
+                {APPROVAL_LABELS[status?.memoryApprovalStrategy ?? 'HUMAN_ONLY']}
+              </span>
+            </BehaviourRow>
+
+            <BehaviourRow
+              title='Shared memory'
+              hint='Whether a memory learned from one user is visible to everyone who runs this agent.'
+              last
+            >
+              <span className='text-sm font-normal leading-5 text-foreground'>
+                {status?.memorySharedAllowed
+                  ? 'Allowed across users'
+                  : 'Private to the running user'}
+              </span>
+            </BehaviourRow>
+          </DetailCard>
+
+          <section className='flex w-full flex-col gap-3'>
+            <span className='text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground'>
+              Stored memories
+            </span>
+
+            <div className='relative'>
+              <SearchDefault className='pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
+              <input
+                type='text'
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                data-track-category='Claw Agents'
+                data-track-name='Agent detail v2: search memories'
+                placeholder='Search memories…'
+                className='h-9 w-full rounded-[10px] border border-border bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
+              />
+            </div>
+
+            <DetailListCard
+              items={memoryItems}
+              loading={memories.isLoading}
+              emptyLabel={search ? 'No matching memories' : 'Approved memories will appear here.'}
+              canEdit={canEdit}
+              removeLabel={() => 'Delete memory'}
+              onRemove={item => {
+                const memory = filtered.find(m => m.id === item.key);
+                if (
+                  memory &&
+                  window.confirm('Delete this memory permanently? Recall history is kept.')
+                ) {
+                  deleteOne.mutate(memory);
+                }
+              }}
+            />
+          </section>
+
+          {canEdit && (
+            <section className='flex w-full flex-col gap-3'>
+              <span className='text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground'>
+                Clear memories
+              </span>
+              <p className='text-sm font-normal leading-5 text-muted-foreground'>
+                Deletes all {memoryCount} stored {memoryCount === 1 ? 'memory' : 'memories'} for
+                this agent. This can&apos;t be undone.
+              </p>
+              {confirmClear ? (
+                <div className='flex items-center gap-3'>
+                  <Button
+                    variant='ghost'
+                    onClick={() => setConfirmClear(false)}
+                    disabled={busy}
+                    className='h-auto rounded-xl px-3 py-2 text-sm'
+                    data-track-category='Claw Agents'
+                    data-track-name='Agent detail v2: cancel clear memories'
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => void clearAll()}
+                    loading={busy}
+                    className='h-auto rounded-xl bg-destructive px-3 py-2 text-sm text-destructive-foreground hover:bg-destructive/90'
+                    data-track-category='Claw Agents'
+                    data-track-name='Agent detail v2: confirm clear memories'
+                  >
+                    Yes, clear everything
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  variant='ghost'
+                  onClick={() => setConfirmClear(true)}
+                  disabled={busy || memoryCount === 0}
+                  className='h-auto w-fit rounded-xl px-3 py-2 text-sm text-destructive hover:bg-destructive/10'
+                  data-track-category='Claw Agents'
+                  data-track-name='Agent detail v2: clear memories'
+                >
+                  Clear all memories
+                </Button>
+              )}
+            </section>
           )}
-        </section>
-      )}
         </>
       )}
     </V2Dialog>

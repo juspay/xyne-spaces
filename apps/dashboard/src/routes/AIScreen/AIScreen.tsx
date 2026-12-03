@@ -502,7 +502,8 @@ const AIScreen = (): ReactElement => {
   // The ref guards StrictMode's double effect; clearing the state stops a reload resending.
   const retryHandledRef = useRef(false);
   useEffect(() => {
-    const retry = (location.state as { retry?: { agentSlug?: string; task?: string } } | null)?.retry;
+    const retry = (location.state as { retry?: { agentSlug?: string; task?: string } } | null)
+      ?.retry;
     if (!retry?.task) {
       retryHandledRef.current = false;
       return;

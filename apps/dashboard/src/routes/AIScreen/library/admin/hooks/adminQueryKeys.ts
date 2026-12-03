@@ -47,7 +47,7 @@ export const workflowRequestsKey = (scope: AdminOrgScope): unknown[] => [
 
 export const platformAdminsKey = (): unknown[] => ['claw-admin-platform-admins'];
 
-export const globalMcpKey =(): unknown[] => ['claw-admin-global-mcp'];
+export const globalMcpKey = (): unknown[] => ['claw-admin-global-mcp'];
 
 export const credentialFieldsKey = (): unknown[] => ['claw-admin-credential-fields'];
 

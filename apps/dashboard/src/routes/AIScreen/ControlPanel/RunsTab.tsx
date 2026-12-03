@@ -173,7 +173,18 @@ export default function RunsTab({
   }, [from, to]);
 
   const runs = useQuery({
-    queryKey: [CLAW_USAGE_KEY, 'runs', user?.id, isAdmin, view.runAgent, view.runStatus, view.runUser, range, view.page, view.size],
+    queryKey: [
+      CLAW_USAGE_KEY,
+      'runs',
+      user?.id,
+      isAdmin,
+      view.runAgent,
+      view.runStatus,
+      view.runUser,
+      range,
+      view.page,
+      view.size,
+    ],
     queryFn: () =>
       listAgentRuns(user!.id, view.runAgent || undefined, {
         ...(view.runStatus ? { status: view.runStatus as AgentRunStatus } : {}),
@@ -208,7 +219,10 @@ export default function RunsTab({
   ];
   const userOptions = [
     { value: ANY, label: 'All users' },
-    ...(runs.data?.users ?? []).map(u => ({ value: u.userId, label: u.name || u.email || u.userId })),
+    ...(runs.data?.users ?? []).map(u => ({
+      value: u.userId,
+      label: u.name || u.email || u.userId,
+    })),
   ];
   const statusOptions = [
     { value: ANY, label: 'All statuses' },
@@ -241,9 +255,7 @@ export default function RunsTab({
             trackName='runs-filter-user'
           />
         )}
-        {!isAdmin && (
-          <span className='text-xs text-muted-foreground'>Showing your own runs</span>
-        )}
+        {!isAdmin && <span className='text-xs text-muted-foreground'>Showing your own runs</span>}
       </div>
       <div className={runs.isPlaceholderData ? 'opacity-60' : undefined}>
         <Table<Row>

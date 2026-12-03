@@ -66,7 +66,10 @@ export function clearAgentMemories(slug: string): Promise<unknown> {
 }
 
 // Reading batches needs any user; /reviews and every decision need CLAW_ADMIN.
-export const pendingBatchesKey = (slug: string): readonly unknown[] => ['claw-memory-batches', slug];
+export const pendingBatchesKey = (slug: string): readonly unknown[] => [
+  'claw-memory-batches',
+  slug,
+];
 export const pendingCandidatesKey = (slug: string): readonly unknown[] => [
   'claw-memory-candidates',
   slug,

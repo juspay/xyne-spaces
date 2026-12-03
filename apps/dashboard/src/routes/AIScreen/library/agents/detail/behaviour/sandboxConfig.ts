@@ -68,7 +68,9 @@ export function readSandboxDraft(config: Record<string, unknown> | undefined): S
   return {
     sandboxRepo: str(c.sandboxRepo),
     forceReadOnlySandbox: c.forceReadOnlySandbox === true,
-    sbxGitRepos: Array.isArray(c.sbxGitRepos) ? c.sbxGitRepos.filter(k => typeof k === 'string') : [],
+    sbxGitRepos: Array.isArray(c.sbxGitRepos)
+      ? c.sbxGitRepos.filter(k => typeof k === 'string')
+      : [],
     allowWriteInReadOnlyJob: c.allowWriteInReadOnlyJob === true,
     hideLivePreview: c.hideLivePreview === true,
     researchProductId: str(c.product_id),

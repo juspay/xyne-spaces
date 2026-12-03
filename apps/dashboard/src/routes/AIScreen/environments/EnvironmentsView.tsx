@@ -798,7 +798,9 @@ export function EnvironmentsView({
                         variant='outline'
                         size='sm'
                         className='mt-4'
-                        onClick={() => void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)}
+                        onClick={() =>
+                          void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)
+                        }
                         data-track-category='Environments'
                         data-track-name='Open SDLC hubs'
                       >

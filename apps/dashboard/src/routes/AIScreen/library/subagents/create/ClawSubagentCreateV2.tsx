@@ -117,7 +117,10 @@ const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactEleme
       )}
       {picked && (
         <div className='flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3'>
-          <label htmlFor='subagent-template-name' className='text-xs leading-4 text-muted-foreground'>
+          <label
+            htmlFor='subagent-template-name'
+            className='text-xs leading-4 text-muted-foreground'
+          >
             Name for the new subagent
           </label>
           <div className='flex items-center gap-2'>

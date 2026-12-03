@@ -194,15 +194,23 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
               </div>
               {row.key === 'failed' &&
                 recentFailed.map(run => (
-                  <div key={run.sessionId} className='flex items-center gap-3 text-xs text-muted-foreground'>
-                    <span className='shrink-0 font-medium text-foreground'>{agentName(run.agentSlug)}</span>
+                  <div
+                    key={run.sessionId}
+                    className='flex items-center gap-3 text-xs text-muted-foreground'
+                  >
+                    <span className='shrink-0 font-medium text-foreground'>
+                      {agentName(run.agentSlug)}
+                    </span>
                     <span className='min-w-0 flex-1 truncate'>{run.task}</span>
                     <span className='shrink-0'>
                       {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
                     </span>
                     <Link
                       to={prefixWs('/ai/chat/new')}
-                      state={{ retry: { agentSlug: run.agentSlug, task: run.task }, trackSource: 'needs_attention_retry' }}
+                      state={{
+                        retry: { agentSlug: run.agentSlug, task: run.task },
+                        trackSource: 'needs_attention_retry',
+                      }}
                       data-track-category='AI Library'
                       data-track-name='Needs attention: retry run'
                       className='font-medium hover:text-foreground'
@@ -210,7 +218,9 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
                       Retry
                     </Link>
                     <Link
-                      to={prefixWs(`/ai/library/agent/${encodeURIComponent(run.agentSlug)}?tab=activity`)}
+                      to={prefixWs(
+                        `/ai/library/agent/${encodeURIComponent(run.agentSlug)}?tab=activity`,
+                      )}
                       data-track-category='AI Library'
                       data-track-name='Needs attention: open run'
                       className='font-medium hover:text-foreground'

@@ -205,7 +205,11 @@ const DigitalTwinSettingsTab = (): ReactElement => {
           description='Permanently removes what your Twin has learned about you. This cannot be undone.'
         />
         <div className='flex flex-col gap-4 p-4'>
-          <RadioGroup value={delScope} onChange={v => setDelScope(v as 'all' | 'range')} disabled={deleting}>
+          <RadioGroup
+            value={delScope}
+            onChange={v => setDelScope(v as 'all' | 'range')}
+            disabled={deleting}
+          >
             <Radio
               value='all'
               subtext='Every saved memory and pending suggestion.'

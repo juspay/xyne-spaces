@@ -7,7 +7,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { useClawAgentRuns, type AgentRunStatusFilter } from '@/hooks/useClawAgentRuns';
 import { useClawScheduledJobMutations, useClawScheduledJobs } from '@/hooks/useClawScheduledJobs';
 import { clawErrorText } from '@/services/claw/clawRequest';
-import { closeLostAgentRuns, getAgentRun, getAgentRunHealth } from '@/services/claw/clawRunsService';
+import {
+  closeLostAgentRuns,
+  getAgentRun,
+  getAgentRunHealth,
+} from '@/services/claw/clawRunsService';
 import type { AgentRunHealth } from '@/services/claw/clawRunsTypes';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -78,7 +82,13 @@ const SCHEDULE_TONE: Record<string, 'success' | 'warning' | 'neutral'> = {
 };
 
 const formatDuration = (ms: number | null): string =>
-  ms === null ? '-' : ms < 1000 ? `${ms}ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60000)}m`;
+  ms === null
+    ? '-'
+    : ms < 1000
+      ? `${ms}ms`
+      : ms < 60000
+        ? `${(ms / 1000).toFixed(1)}s`
+        : `${Math.round(ms / 60000)}m`;
 
 // Viewers who can't open the monitor endpoint (owner/admin only) never mount this.
 function AgentHealthStrip({
@@ -135,7 +145,13 @@ function AgentHealthStrip({
   const success = finished ? Math.round(((all?.completed ?? 0) / finished) * 100) : null;
   const failures = all?.failed ?? 0;
   // Tint only the worst metric: lost runs outrank failures, failures outrank a weak success rate.
-  const worst = lostIds.length ? 'lost' : failures ? 'failures' : success !== null && success < 90 ? 'success' : '';
+  const worst = lostIds.length
+    ? 'lost'
+    : failures
+      ? 'failures'
+      : success !== null && success < 90
+        ? 'success'
+        : '';
   const tint = (id: string): string =>
     worst !== id ? 'text-muted-foreground' : id === 'success' ? 'text-warning' : 'text-destructive';
   const stats: Array<{ id: string; label: string; value: string }> = [
@@ -151,10 +167,17 @@ function AgentHealthStrip({
     try {
       const result = await closeLostAgentRuns(user.id, agentSlug, lostIds);
       // Optimistic: drop the closed runs now, then reconcile with the server.
-      queryClient.setQueryData<AgentRunHealth>(key, old =>
-        old && { ...old, inflight: old.inflight.filter(r => !result.closed.includes(r.sessionId)) },
+      queryClient.setQueryData<AgentRunHealth>(
+        key,
+        old =>
+          old && {
+            ...old,
+            inflight: old.inflight.filter(r => !result.closed.includes(r.sessionId)),
+          },
       );
-      toast.success(`Closed ${result.closed.length} lost run${result.closed.length === 1 ? '' : 's'}`);
+      toast.success(
+        `Closed ${result.closed.length} lost run${result.closed.length === 1 ? '' : 's'}`,
+      );
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['claw-agent-health', agentSlug] });
       void queryClient.invalidateQueries({ queryKey: ['claw-agent-runs', agentSlug] });
@@ -266,7 +289,10 @@ export function AgentActivityTabV2({
   const userOptions = useMemo(
     () => [
       { value: ALL_USERS, label: 'All users' },
-      ...(runs.data?.users ?? []).map(u => ({ value: u.userId, label: u.name || u.email || u.userId })),
+      ...(runs.data?.users ?? []).map(u => ({
+        value: u.userId,
+        label: u.name || u.email || u.userId,
+      })),
     ],
     [runs.data?.users],
   );
@@ -352,7 +378,9 @@ export function AgentActivityTabV2({
     );
   }, [runs.data, runQuery]);
 
-  const listedRun = openRunId ? runs.data?.rows.find(run => run.sessionId === openRunId) : undefined;
+  const listedRun = openRunId
+    ? runs.data?.rows.find(run => run.sessionId === openRunId)
+    : undefined;
   // List rows are the light shape; the dialog needs the full run (tokens, tool calls).
   const fullRun = useQuery({
     queryKey: ['claw-agent-run', openRunId, user?.id],

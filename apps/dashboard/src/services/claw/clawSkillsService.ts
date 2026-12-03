@@ -103,7 +103,10 @@ export interface SkillShareRequest {
 }
 
 /** The owner's latest share request for a skill, or null when none was made. */
-export function getSkillShareRequest(slug: string, userId: string): Promise<SkillShareRequest | null> {
+export function getSkillShareRequest(
+  slug: string,
+  userId: string,
+): Promise<SkillShareRequest | null> {
   return clawApiRequest<SkillShareRequest | null>(`/skills/${encodeURIComponent(slug)}/request`, {
     userId,
   });

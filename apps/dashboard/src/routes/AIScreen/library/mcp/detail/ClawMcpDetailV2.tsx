@@ -111,7 +111,10 @@ const ClawMcpDetailV2 = (): ReactElement => {
   const meta = server ? mcpConnectorMeta(server) : {};
   const isPersonal = entry?.scope === 'personal';
   const canRequestPublish =
-    isPersonal && !!clawUserId && meta.ownerUserId === clawUserId && meta.publishStatus !== 'pending';
+    isPersonal &&
+    !!clawUserId &&
+    meta.ownerUserId === clawUserId &&
+    meta.publishStatus !== 'pending';
 
   const handleRequestPublish = async (): Promise<void> => {
     if (!server || !user?.id) return;
@@ -468,7 +471,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   <Tools className='size-[11px] shrink-0 text-muted-foreground' aria-hidden />
                   <span className='text-xs font-medium uppercase tracking-[0.06em] text-muted-foreground'>
                     Tools ({entry.tools.length})
-                    {connection && ` · Connected ${format(new Date(connection.createdAt), 'd MMM yyyy')}`}
+                    {connection &&
+                      ` · Connected ${format(new Date(connection.createdAt), 'd MMM yyyy')}`}
                   </span>
                 </div>
                 <div className='flex flex-wrap gap-1.5'>

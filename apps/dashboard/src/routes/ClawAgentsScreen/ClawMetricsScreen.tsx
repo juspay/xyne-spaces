@@ -37,7 +37,8 @@ const ClawMetricsScreen = (): ReactElement => {
   const [allOrgs, setAllOrgs] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const drillParam = searchParams.get('drill');
-  const drill: DrillKind | null = drillParam === 'failed' || drillParam === 'slow' ? drillParam : null;
+  const drill: DrillKind | null =
+    drillParam === 'failed' || drillParam === 'slow' ? drillParam : null;
   // push (not replace) so Back closes the drawer
   const openDrill = (kind: DrillKind | null): void =>
     setSearchParams(

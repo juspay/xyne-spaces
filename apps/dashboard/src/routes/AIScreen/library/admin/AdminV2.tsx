@@ -40,7 +40,15 @@ import {
 import { useAgentRegistration } from './hooks/useAgentRegistration';
 import { orgLabel } from './orgLabel';
 
-const ADMIN_TABS = ['agents', 'requests', 'audit', 'usage', 'scheduled', 'global-mcp', 'people'] as const;
+const ADMIN_TABS = [
+  'agents',
+  'requests',
+  'audit',
+  'usage',
+  'scheduled',
+  'global-mcp',
+  'people',
+] as const;
 type TabKey = (typeof ADMIN_TABS)[number];
 
 const TAB_SCOPED_PARAMS = ['q', 'status'];

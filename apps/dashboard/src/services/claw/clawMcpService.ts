@@ -294,7 +294,10 @@ export function mcpTypeFromName(name: string): string {
  */
 export function createMcpConnector(userId: string, draft: McpConnectorDraft): Promise<McpServer> {
   const fields = draft.headers.map(header => ({
-    name: header.name.replace(/[^a-zA-Z0-9]+(.)?/g, (_m, c: string | undefined) => c?.toUpperCase() ?? ''),
+    name: header.name.replace(
+      /[^a-zA-Z0-9]+(.)?/g,
+      (_m, c: string | undefined) => c?.toUpperCase() ?? '',
+    ),
     label: header.name,
     type: header.secret ? 'password' : 'text',
     placeholder: '',

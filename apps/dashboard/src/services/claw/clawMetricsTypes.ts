@@ -187,7 +187,7 @@ export interface MetricSessionsPage {
   total: { value: number; capped: boolean } | null;
 }
 
-export type ImprovementBucket ='agent_unable_to_do_work' | 'failure' | 'user_frustrated';
+export type ImprovementBucket = 'agent_unable_to_do_work' | 'failure' | 'user_frustrated';
 
 export type ImprovementRootCause =
   | 'need-memory'

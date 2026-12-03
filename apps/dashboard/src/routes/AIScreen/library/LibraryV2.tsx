@@ -205,8 +205,7 @@ const LibraryV2 = ({
                 if ('dialog' in create) {
                   if (create.dialog === 'mcp') setCreateMcpOpen(true);
                   else setCreateAppOpen(true);
-                }
-                else if (activeTab.id === 'agents') setCreateAgentOpen(true);
+                } else if (activeTab.id === 'agents') setCreateAgentOpen(true);
                 else void navigate(prefixWs(createPath(create.path)));
               }}
               data-track-category='Claw Agents'

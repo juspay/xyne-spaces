@@ -653,7 +653,8 @@ export function RequestsTab({
         title: request.mcpServer.name,
         requesterId: request.proposedByUserId,
         requesterName:
-          proposers.data?.find(u => u?.id === request.proposedByUserId)?.name ?? 'Unknown requester',
+          proposers.data?.find(u => u?.id === request.proposedByUserId)?.name ??
+          'Unknown requester',
         occurredAt: request.createdAt,
         detail: <McpEditDetail request={request} live={live} />,
         approveLabel: 'Approve',

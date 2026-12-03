@@ -176,7 +176,9 @@ export function useSkillDetailActions(
     canRequestGlobal,
     requested: requested || shareRequest?.status === 'pending',
     declined:
-      !requested && shareRequest?.status === 'rejected' ? { note: shareRequest.note ?? null } : null,
+      !requested && shareRequest?.status === 'rejected'
+        ? { note: shareRequest.note ?? null }
+        : null,
     busy: { toggling, deleting, uploading, requesting },
     libraryPath,
     toggleEnabled,

@@ -276,7 +276,13 @@ export const McpDefinitionDialog = ({
               data-track-category='Claw MCP'
               data-track-name='EditMcpTypeKey'
             />
-            <p className={shown('type') ? 'text-xs leading-4 text-destructive' : 'text-xs leading-4 text-muted-foreground'}>
+            <p
+              className={
+                shown('type')
+                  ? 'text-xs leading-4 text-destructive'
+                  : 'text-xs leading-4 text-muted-foreground'
+              }
+            >
               {shown('type') ?? 'Unique id for this connector. It cannot be changed later.'}
             </p>
           </div>
@@ -295,7 +301,9 @@ export const McpDefinitionDialog = ({
                   placeholder='Authorization'
                   aria-label='Header name'
                   onChange={(e): void =>
-                    setHeaders(prev => prev.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)))
+                    setHeaders(prev =>
+                      prev.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)),
+                    )
                   }
                   className={INPUT_CLASS}
                   data-track-category='Claw MCP'
@@ -321,7 +329,9 @@ export const McpDefinitionDialog = ({
                 </Button>
               </div>
             ))}
-            {shown('headers') && <p className='text-xs leading-4 text-destructive'>{shown('headers')}</p>}
+            {shown('headers') && (
+              <p className='text-xs leading-4 text-destructive'>{shown('headers')}</p>
+            )}
             <Button
               size='sm'
               variant='ghost'
@@ -345,7 +355,10 @@ export const McpDefinitionDialog = ({
             </summary>
             <div className='mt-3 flex flex-col gap-4'>
               <div className='flex flex-col gap-2'>
-                <label htmlFor='mcp-def-health' className='text-sm font-medium leading-5 text-foreground'>
+                <label
+                  htmlFor='mcp-def-health'
+                  className='text-sm font-medium leading-5 text-foreground'
+                >
                   Health-check tool
                 </label>
                 <input
@@ -360,7 +373,10 @@ export const McpDefinitionDialog = ({
                 />
               </div>
               <div className='flex flex-col gap-2'>
-                <label htmlFor='mcp-def-write' className='text-sm font-medium leading-5 text-foreground'>
+                <label
+                  htmlFor='mcp-def-write'
+                  className='text-sm font-medium leading-5 text-foreground'
+                >
                   Write tools
                 </label>
                 <input

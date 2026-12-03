@@ -88,6 +88,9 @@ export interface AgentRunHealth {
     readonly lost: number;
     readonly p50Ms: number | null;
   }>;
-  readonly inflight: ReadonlyArray<{ readonly sessionId: string; readonly state: AgentRunInflightState }>;
+  readonly inflight: ReadonlyArray<{
+    readonly sessionId: string;
+    readonly state: AgentRunInflightState;
+  }>;
   readonly reasons: ReadonlyArray<{ readonly error: string; readonly count: number }>;
 }

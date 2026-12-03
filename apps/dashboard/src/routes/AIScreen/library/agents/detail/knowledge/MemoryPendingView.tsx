@@ -196,7 +196,8 @@ export function PendingView({
     queryClient.setQueryData<T[]>(key, old => old?.filter(row => row.id !== id));
     try {
       await call();
-      if (action === 'approve') void queryClient.invalidateQueries({ queryKey: agentMemoryKey(slug) });
+      if (action === 'approve')
+        void queryClient.invalidateQueries({ queryKey: agentMemoryKey(slug) });
     } catch (err) {
       queryClient.setQueryData(key, previous);
       toast.error(clawErrorText(err, `Could not ${action} this memory`));
@@ -210,7 +211,8 @@ export function PendingView({
     queryClient.setQueryData<MemoryCandidate[]>(key, []);
     try {
       await reviewAllCandidates(slug, action);
-      if (action === 'approve') void queryClient.invalidateQueries({ queryKey: agentMemoryKey(slug) });
+      if (action === 'approve')
+        void queryClient.invalidateQueries({ queryKey: agentMemoryKey(slug) });
       // Approve-all is capped server-side, so re-read whatever is left.
       void queryClient.invalidateQueries({ queryKey: key });
     } catch (err) {
@@ -263,7 +265,10 @@ export function PendingView({
       {batchRows.length > 0 && (
         <PendingSection title='Session batches'>
           {batchRows.map(batch => (
-            <div key={batch.id} className='flex items-center gap-3 rounded-xl border border-border p-3'>
+            <div
+              key={batch.id}
+              className='flex items-center gap-3 rounded-xl border border-border p-3'
+            >
               <div className='min-w-0 flex-1'>
                 <p className='text-sm leading-5 text-foreground'>{batch.reviewDate}</p>
                 <p className='text-sm leading-5 text-muted-foreground'>
@@ -312,9 +317,14 @@ export function PendingView({
           }
         >
           {candidateRows.map(candidate => (
-            <div key={candidate.id} className='flex items-start gap-3 rounded-xl border border-border p-3'>
+            <div
+              key={candidate.id}
+              className='flex items-start gap-3 rounded-xl border border-border p-3'
+            >
               <div className='min-w-0 flex-1'>
-                <p className='line-clamp-3 text-sm leading-5 text-foreground'>{candidate.content}</p>
+                <p className='line-clamp-3 text-sm leading-5 text-foreground'>
+                  {candidate.content}
+                </p>
                 <p className='mt-1 text-sm leading-5 text-muted-foreground'>
                   {[
                     candidate.category ?? candidate.subsystem,
