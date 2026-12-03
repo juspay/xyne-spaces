@@ -11,6 +11,7 @@ import { stateMachineActor } from '../machines/stateMachine';
 import { useEncryptionBootstrap } from '@xyne/shared/hooks';
 import { isElectronApp } from '../utils/electronApp';
 import { EncryptionSetupError } from '../components/EncryptionSetupError';
+import { TransitKeyVerification } from '../components/TransitKeyVerification';
 
 interface ZeroProviderProps {
   children: ReactNode;
@@ -23,6 +24,7 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
     keyring,
     config: encryptionConfig,
     error: encryptionError,
+    verification: encryptionVerification,
     reset: retryEncryption,
   } = useEncryptionBootstrap();
   const isRefreshing = useRef(false);
@@ -124,9 +126,11 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
 
   if (!zero) {
     // A failed setup keeps Zero closed; without this the app would sit blank.
-    return encryptionError ? (
-      <EncryptionSetupError error={encryptionError} onRetry={retryEncryption} />
-    ) : null;
+    if (encryptionError) {
+      return <EncryptionSetupError error={encryptionError} onRetry={retryEncryption} />;
+    }
+    // So does a device key waiting for the emailed code.
+    return encryptionVerification ? <TransitKeyVerification /> : null;
   }
 
   return <ZeroReactProvider zero={zero}>{children}</ZeroReactProvider>;

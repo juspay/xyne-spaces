@@ -7,10 +7,22 @@ export { getCryptoLogger, setCryptoLogger } from './crypto-logger.js';
 export {
   fetchEncryptionConfig,
   registerTransitKey,
+  verifyTransitKey,
+  resendTransitKeyCode,
   fetchTransitServerKeys,
+  fetchTransitProofInputs,
   TransitHttpError,
+  TransitRegistrationBlockedError,
+  TransitKeyVerificationError,
 } from './transit.js';
-export type { EncryptionConfig } from './transit.js';
+export type {
+  EncryptionConfig,
+  TransitProofInputs,
+  TransitKeyChallenge,
+  TransitKeyRegistration,
+  TransitKeyVerification,
+  TransitKeyResend,
+} from './transit.js';
 export {
   TransitKeyring,
   TransitKeyUnavailableError,
@@ -21,7 +33,9 @@ export {
   parseTransitKeyId,
   toBase64,
   fromBase64,
+  deriveLabeledKey,
 } from './keyring.js';
+export { buildTransitKeyPop, sealTransitKeyCode, transitKeyFingerprint } from './transit-proof.js';
 export type { TransitKeyPair, TransitKeyStore, TransitServerKey, TransitServerKeys } from './keyring.js';
 export { indexedDbTransitKeyStore } from './transit-key-stores.js';
 export {
