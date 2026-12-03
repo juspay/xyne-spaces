@@ -1,14 +1,8 @@
 import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { cn } from '@/utils/classNames';
 import { searchByNameThenDescription } from '../../librarySearch';
-import {
-  BROWSE_CARD,
-  BROWSE_CARD_CHEVRON,
-  BROWSE_CARD_IDLE,
-  BROWSE_CARD_SELECTED,
-  BROWSE_CARD_TOGGLE,
-} from '../../primitives/browseCard';
-import { ChevronRight, MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
+import { BROWSE_CARD, BROWSE_CARD_IDLE, BROWSE_CARD_SELECTED } from '../../primitives/browseCard';
+import { MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import { AGENT_CATEGORIES } from '@/services/claw/agentCategory';
 import {
   BrowseDialog,
@@ -91,7 +85,7 @@ const McpCard = ({
       data-track-name='Create agent v2: open MCP detail'
       className={cn(BROWSE_CARD, state.enabled ? BROWSE_CARD_SELECTED : BROWSE_CARD_IDLE)}
     >
-      <span className={cn('flex w-full items-center gap-2', entry.selectable ? 'pr-14' : 'pr-6')}>
+      <span className={cn('flex w-full items-center gap-2', entry.selectable && 'pr-7')}>
         <McpIdentity
           label={entry.label}
           iconType={entry.iconType}
@@ -113,7 +107,6 @@ const McpCard = ({
         {entrySummary(entry, state)}
       </span>
     </button>
-    <ChevronRight className={BROWSE_CARD_CHEVRON} aria-hidden />
 
     {entry.selectable && (
       <button
@@ -123,7 +116,7 @@ const McpCard = ({
         title={state.enabled ? `Remove ${entry.label}` : `Add all ${entry.label} tools`}
         data-track-category='Claw Agents'
         data-track-name='Create agent v2: quick toggle MCP'
-        className={BROWSE_CARD_TOGGLE}
+        className='absolute right-4 top-4 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100'
       >
         {state.enabled ? (
           <MultipleCrossCancelDefault className='size-4' aria-hidden />

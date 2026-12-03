@@ -31,7 +31,6 @@ import AgentsScreen from './AgentsScreen/AgentScreen';
 // /claw-agents module that used to own them is gone.
 import ClawSettingsScreen from './ClawAgentsScreen/ClawSettingsScreen';
 import { RequireClawAdmin } from './AIScreen/screens/RequireClawAdmin';
-import { RequireOrgManager } from './AIScreen/screens/RequireOrgManager';
 import { KnowledgeBaseV2Layout } from '../components/knowledgeBaseV2/KnowledgeBaseV2Layout';
 import KnowledgeBaseV2Screen from '../components/knowledgeBaseV2/KnowledgeBaseV2Screen';
 import { LegacyKbRedirect } from '../components/knowledgeBaseV2/LegacyKbRedirect';
@@ -238,7 +237,6 @@ import AIMcpDetailScreen from './AIScreen/screens/AIMcpDetailScreen';
 import AIDeveloperToolDetailScreen from './AIScreen/screens/AIDeveloperToolDetailScreen';
 import AIAgentEditScreen from './AIScreen/screens/AIAgentEditScreen';
 import AIKnowledgeScreen from './AIScreen/screens/AIKnowledgeScreen';
-import AIOrganizationScreen from './AIScreen/screens/AIOrganizationScreen';
 import AIDigitalTwinScreen from './AIScreen/screens/AIDigitalTwinScreen';
 import AISectionLayout from './AIScreen/AISectionLayout';
 import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapProvider';
@@ -1164,13 +1162,10 @@ export const router = createBrowserRouter([
                       },
                     ],
                   },
+                  // Organization now lives in Settings; keep old links working.
                   {
                     path: 'organization',
-                    element: (
-                      <RequireOrgManager>
-                        <AIOrganizationScreen />
-                      </RequireOrgManager>
-                    ),
+                    element: <Navigate to='../settings?tab=organization' replace />,
                   },
                   { path: 'digital-twin', element: <AIDigitalTwinScreen /> },
                   {

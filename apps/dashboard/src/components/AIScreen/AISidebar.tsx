@@ -8,7 +8,6 @@ import {
 } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import {
-  BuildingApartmentTwo,
   ChatPlus,
   ChevronBigDown,
   DeleteDustbin01,
@@ -31,7 +30,6 @@ import {
 import { Download, X } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useClawAdminAccessQuery } from '../../hooks/useClawAdminAccess';
-import { useClawOrgManageAccess } from '../../hooks/useClawOrganization';
 import { useAuth } from '../../hooks/useAuth';
 import { useDailyBriefEnabled } from '../../hooks/useDailyBriefEnabled';
 import { toast } from 'sonner';
@@ -112,7 +110,6 @@ export interface AINavItem {
   /** Analytics name; emitted as data-track-* on the nav link when set. */
   trackName?: string;
   adminOnly?: boolean;
-  orgManagerOnly?: boolean;
   /** Hidden unless the user has the scheduled morning brief switched on. */
   dailyBriefOnly?: boolean;
 }
@@ -120,12 +117,10 @@ export interface AINavItem {
 export function useVisibleAINavItems(onDailyBriefRoute = false): AINavItem[] {
   const { user } = useAuth();
   const { isAdmin } = useClawAdminAccessQuery(user?.id);
-  const { canManage: canManageOrg } = useClawOrgManageAccess();
   const { enabled: dailyBriefEnabled } = useDailyBriefEnabled();
   return NAV_ITEMS.filter(
     item =>
       (!item.adminOnly || isAdmin) &&
-      (!item.orgManagerOnly || canManageOrg) &&
       (!item.dailyBriefOnly || dailyBriefEnabled === true || onDailyBriefRoute),
   );
 }
@@ -151,14 +146,6 @@ export const NAV_ITEMS: AINavItem[] = [
     description: 'Your AI double and what it remembers',
     icon: UserTwo as NavIcon,
     to: '/ai/digital-twin',
-  },
-  {
-    key: 'organization',
-    label: 'Organization',
-    description: 'AI setup for the whole organization',
-    icon: BuildingApartmentTwo as NavIcon,
-    to: '/ai/organization',
-    orgManagerOnly: true,
   },
   {
     key: 'metrics',

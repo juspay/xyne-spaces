@@ -1,5 +1,6 @@
 import { ReactElement, useEffect, useId, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   AlertCircle,
@@ -27,7 +28,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/Select';
+import { Tabs } from '@/components/ui/Tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { useClawOrgManageAccess } from '@/hooks/useClawOrganization';
+import OrganizationV2 from '@/routes/AIScreen/organization/OrganizationV2';
 import { invalidateClawSettings, useClawSettings } from '@/hooks/useClawSettings';
 import {
   deleteProviderCredential,
@@ -1165,8 +1169,22 @@ async function listProviderCredentialsForDialog(
   return credentials.find(credential => credential.provider === provider);
 }
 
+const SETTINGS_TABS = [
+  { id: 'personal', label: 'Personal' },
+  { id: 'organization', label: 'Organization' },
+];
+
 const ClawSettingsScreen = (): ReactElement => {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Organization is for its owners and admins, as the sidebar entry it replaced was.
+  const { canManage: canManageOrg } = useClawOrgManageAccess();
+  const tab =
+    canManageOrg && searchParams.get('tab') === 'organization' ? 'organization' : 'personal';
+  const setTab = (next: string): void => {
+    // The organization view's own params (`view`, `q`) don't carry over.
+    setSearchParams(next === 'organization' ? { tab: next } : {}, { replace: true });
+  };
   const userId = user?.id ?? '';
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error } = useClawSettings();
@@ -1188,30 +1206,47 @@ const ClawSettingsScreen = (): ReactElement => {
 
   return (
     <div className='mx-auto w-full max-w-5xl px-6 pt-4 pb-16'>
-      <div className='mb-6 flex flex-col gap-1'>
+      <div className='mb-6 flex flex-col gap-3'>
         <h1 className='text-lg font-semibold text-foreground'>Settings</h1>
-        <p className='text-sm text-muted-foreground'>
-          Your own AI setup. It applies only to runs you start; an agent&apos;s shared keys are on
-          its Model card.
-        </p>
+        {canManageOrg && (
+          <Tabs
+            items={SETTINGS_TABS}
+            activeId={tab}
+            onSelect={setTab}
+            trackCategory='Claw Settings'
+            trackPrefix='Settings tab'
+          />
+        )}
+        {tab === 'personal' && (
+          <p className='text-sm text-muted-foreground'>
+            Your own AI setup. It applies only to runs you start; an agent&apos;s shared keys are on
+            its Model card.
+          </p>
+        )}
       </div>
 
-      {isError && (
-        <div className='mb-6 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive'>
-          {error?.message ?? 'Failed to load settings'}
-        </div>
+      {tab === 'organization' ? (
+        <OrganizationV2 />
+      ) : (
+        <>
+          {isError && (
+            <div className='mb-6 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive'>
+              {error?.message ?? 'Failed to load settings'}
+            </div>
+          )}
+
+          <div className='space-y-8'>
+            <LocalHarnessSection />
+            <AIProvidersSection
+              credentials={credentials}
+              defaultProvider={defaultProvider}
+              loading={isLoading}
+              userId={userId}
+              onMutate={invalidateSettings}
+            />
+          </div>
+        </>
       )}
-
-      <div className='space-y-8'>
-        <LocalHarnessSection />
-        <AIProvidersSection
-          credentials={credentials}
-          defaultProvider={defaultProvider}
-          loading={isLoading}
-          userId={userId}
-          onMutate={invalidateSettings}
-        />
-      </div>
     </div>
   );
 };
