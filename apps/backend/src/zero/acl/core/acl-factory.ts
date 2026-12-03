@@ -140,6 +140,8 @@ import { WorkspacesACL } from '../tables/workspaces-acl';
 const GUEST_MUTATION_ALLOWLIST: readonly TableName[] = [
   'messages',
   'reactions',
+  // Written alongside `reactions` by messages.react; ReactionCountsACL scopes guests to their channels.
+  'reaction_counts',
   'message_attachments',
   'activities',
   'channel_user_status',
