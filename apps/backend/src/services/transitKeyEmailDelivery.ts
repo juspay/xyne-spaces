@@ -1,6 +1,9 @@
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 
+/** Longer than the 10 s the seal gives Gmail (SEND_TIMEOUT_SECS), so the proxy always answers first. */
+const DELIVER_TIMEOUT_MS = 20_000;
+
 /**
  * Delivers a transit key code email the encryption service sealed to the egress transit proxy:
  * `POST <egress>/deliver { sealed }`. The seal holds the whole Gmail request (address, text with
@@ -22,7 +25,7 @@ export async function deliverSealedEmail(sealed: string | undefined): Promise<'s
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sealed }),
       redirect: 'manual',
-      signal: AbortSignal.timeout(config.internal.transitProxyEgressTimeoutMs),
+      signal: AbortSignal.timeout(DELIVER_TIMEOUT_MS),
     });
     if (!response.ok) {
       // The proxy's own errors are short reasons, never the request.
