@@ -201,8 +201,14 @@ export async function resendTransitKeyCode(challengeId: string): Promise<Transit
   throw new TransitHttpError(`Transit key resend failed with status ${response.status}`, response.status);
 }
 
-/** The server's current public keys, for a key id the keyring has not seen (a rotated key). */
-export async function fetchTransitServerKeys(): Promise<TransitServerKeys> {
+/** The server's keys and, with the code mode on, a nonce for the proof of possession. */
+export interface TransitProofInputs {
+  serverKeys: TransitServerKeys;
+  popNonce?: string;
+}
+
+/** Server keys plus a fresh proof nonce; fetched right before each register, as the nonce lasts minutes. */
+export async function fetchTransitProofInputs(): Promise<TransitProofInputs> {
   const response = await getTransitPlatform().http.request('/transit/server-keys');
   if (!response.ok) {
     throw new TransitHttpError(
@@ -210,5 +216,12 @@ export async function fetchTransitServerKeys(): Promise<TransitServerKeys> {
       response.status,
     );
   }
-  return parseServerKeys(await response.json());
+  const body: unknown = await response.json();
+  const popNonce = (body as { popNonce?: unknown } | null)?.popNonce;
+  return { serverKeys: parseServerKeys(body), ...(typeof popNonce === 'string' && { popNonce }) };
+}
+
+/** The server's current public keys, for a key id the keyring has not seen (a rotated key). */
+export async function fetchTransitServerKeys(): Promise<TransitServerKeys> {
+  return (await fetchTransitProofInputs()).serverKeys;
 }

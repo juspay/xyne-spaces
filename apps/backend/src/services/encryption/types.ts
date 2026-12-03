@@ -22,6 +22,8 @@ export type TransitServerKey = {
 export type TransitServerKeys = {
   current: number;
   keys: TransitServerKey[];
+  /** From `server-keys` with the code mode on: the client seals it into its proof of possession. */
+  popNonce?: string;
 };
 
 /**

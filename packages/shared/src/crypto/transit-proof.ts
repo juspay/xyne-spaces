@@ -31,9 +31,9 @@ async function sealForServer(
   return `ENC:v1|${transitKeyId(server.version)}|${toBase64(combined)}`;
 }
 
-/** The proof of possession sent with `POST /api/transit/register`; valid for a few minutes. */
-export function buildTransitKeyPop(pair: TransitKeyPair, serverKeys: TransitServerKeys): Promise<string> {
-  return sealForServer(pair, serverKeys, POP_INFO, JSON.stringify({ publicKey: pair.publicKey, ts: Date.now() }));
+/** The proof of possession sent with `POST /api/transit/register`; `popNonce` (server time) makes it expire. */
+export function buildTransitKeyPop(pair: TransitKeyPair, serverKeys: TransitServerKeys, popNonce?: string): Promise<string> {
+  return sealForServer(pair, serverKeys, POP_INFO, JSON.stringify({ publicKey: pair.publicKey, nonce: popNonce }));
 }
 
 /** The emailed code for `challengeId`, sealed so it approves only this key. */

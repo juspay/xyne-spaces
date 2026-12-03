@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   fetchEncryptionConfig,
+  fetchTransitProofInputs,
   fetchTransitServerKeys,
   registerTransitKey,
   resendTransitKeyCode,
@@ -215,13 +216,13 @@ async function waitForCode(
   };
 }
 
-/** Registers `pair` with a fresh proof of possession made from `serverKeys`. */
+/** Registers `pair` with a proof over freshly fetched server keys and nonce (a saved nonce may have expired). */
 async function registerWithProof(
   pair: TransitKeyPair,
-  serverKeys: TransitServerKeys,
-): Promise<TransitKeyRegistration> {
-  const pop = await buildTransitKeyPop(pair, serverKeys);
-  return registerTransitKey(pair.publicKey, pop);
+): Promise<{ registration: TransitKeyRegistration; serverKeys: TransitServerKeys }> {
+  const { serverKeys, popNonce } = await fetchTransitProofInputs();
+  const pop = await buildTransitKeyPop(pair, serverKeys, popNonce);
+  return { registration: await registerTransitKey(pair.publicKey, pop), serverKeys };
 }
 
 async function bootstrapOnline(keyStore: TransitKeyStore): Promise<OnlineOutcome> {
@@ -246,8 +247,7 @@ async function bootstrapOnline(keyStore: TransitKeyStore): Promise<OnlineOutcome
   // API client encryption on, the manifest arrives encrypted for that key, so bootstrap is not
   // ready until both are in place. A key that is not yet the session's waits for the emailed code.
   const pair = await keyStore.getOrCreate();
-  const serverKeys = await fetchTransitServerKeys();
-  const registration = await registerWithProof(pair, serverKeys);
+  const { registration, serverKeys } = await registerWithProof(pair);
   if (registration.status === 'verification_required') {
     return waitForCode(config, pair, serverKeys, registration.challenge);
   }
@@ -523,7 +523,7 @@ export function useEncryptionBootstrapInit(
     async (active: ActivePending): Promise<void> => {
       let registration: TransitKeyRegistration;
       try {
-        registration = await registerWithProof(active.pair, active.serverKeys);
+        ({ registration } = await registerWithProof(active.pair));
       } catch (err) {
         // Only a hint from another tab: this one keeps its challenge.
         logger.current.warn(Event.ENCRYPTION_KEY_REGISTRATION_FAILED, {

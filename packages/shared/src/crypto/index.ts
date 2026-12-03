@@ -10,12 +10,14 @@ export {
   verifyTransitKey,
   resendTransitKeyCode,
   fetchTransitServerKeys,
+  fetchTransitProofInputs,
   TransitHttpError,
   TransitRegistrationBlockedError,
   TransitKeyVerificationError,
 } from './transit.js';
 export type {
   EncryptionConfig,
+  TransitProofInputs,
   TransitKeyChallenge,
   TransitKeyRegistration,
   TransitKeyVerification,

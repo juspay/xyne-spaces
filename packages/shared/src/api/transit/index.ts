@@ -10,6 +10,8 @@ const serverKeys = z
   .object({
     current: z.number(),
     keys: z.array(z.object({ version: z.number(), publicKey: z.string() }).loose()),
+    /** Sealed into the proof of possession, so the proof's age is read off the server's clock. */
+    popNonce: z.string().optional(),
   })
   .loose();
 
@@ -28,7 +30,7 @@ export const transit = route('/transit', {
       })
       .loose(),
   },
-  /** For a client that meets a key id it has not derived yet (a server key added by rotation). */
+  /** Before registering (with the proof's nonce), and for a key id the client has not derived yet. */
   serverKeys: {
     method: 'GET',
     path: '/server-keys',
