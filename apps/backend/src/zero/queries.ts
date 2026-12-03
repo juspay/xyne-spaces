@@ -3366,6 +3366,9 @@ export const queries: AnyQueryRegistry = defineQueries({
       // (optionally a specific createdByUserId).
       creatorFilter: z.enum(['me', 'others']).optional(),
       createdByUserId: z.string().optional(),
+      // The "Add existing canvas" picker: bring each canvas's folder and channel, to show
+      // where it lives.
+      withLocation: z.boolean().optional(),
     }),
     ({ ctx, args }) => {
       const isBackward = args.direction === 'backward';
@@ -3398,10 +3401,9 @@ export const queries: AnyQueryRegistry = defineQueries({
         );
       }
 
+      const rows = query.limit(args.limit).related('participants');
       return includeCurrentUserCanvasStatus(
-        query
-          .limit(args.limit)
-          .related('participants'),
+        args.withLocation ? rows.related('folder').related('channel') : rows,
         ctx.userID,
       );
     }
@@ -4465,41 +4467,6 @@ export const queries: AnyQueryRegistry = defineQueries({
       return useConnect
         ? zql.canvas_participants.where('canvasConnectId', connectId as string).related('canvas')
         : zql.canvas_participants.where('canvasId', canvasId).related('canvas');
-    },
-  ),
-
-  // "Add existing canvas" picker in a channel folder: canvases the viewer created or that
-  // are shared with them (directly, through a group or a channel), newest first, with an
-  // optional title search. Workspace-public canvases nobody shared with them are left out.
-  canvasPickerCanvases: defineQuery(
-    z.object({
-      search: z.string().max(200),
-      creator: z.enum(['all', 'me', 'others']),
-      limit: z.number().int().min(1).max(100),
-    }),
-    ({ ctx, args: { search, creator, limit } }) => {
-      let query =
-        creator === 'me'
-          ? zql.canvases.where('createdBy', ctx.userID)
-          : applyPrivateCanvasVisibilityQueryFilter(zql.canvases, ctx.userID);
-      if (creator === 'others') {
-        query = query.where('createdBy', '!=', ctx.userID);
-      }
-      query = query
-        .where('docType', DocType.Canvas)
-        .where('isArchived', false)
-        .where('isTemplate', false);
-      const term = search.trim();
-      if (term) {
-        query = query.where('title', 'ILIKE', `%${term}%`);
-      }
-      return query
-        .orderBy('updatedAt', 'desc')
-        .orderBy('id', 'desc')
-        .limit(limit)
-        .related('participants')
-        .related('folder')
-        .related('channel');
     },
   ),
 

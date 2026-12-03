@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, FolderInput, FileText, Globe, Loader2, Lock, Plus, Search } from 'lucide-react';
 import { CanvasRole, CanvasVisibility } from '@xyne/shared';
 import type { CanvasFolder } from '../Canvas.types';
@@ -31,6 +31,12 @@ import {
 
 /** Most recent canvases listed before the user searches. */
 const PICKER_LIMIT = 50;
+/**
+ * How many more canvases a search loads at a time. Titles are encrypted in the database, so
+ * a search can't run in the query: the picker raises the query's limit by this much until
+ * every canvas is loaded, and matches the (decrypted) titles here, as the Canvases page does.
+ */
+const PICKER_SEARCH_PAGE = 200;
 /** Picker height bounds (px) and the gap kept from the window edge. */
 const PICKER_MAX_HEIGHT = 560;
 const PICKER_MIN_HEIGHT = 280;
@@ -51,7 +57,7 @@ interface PickerParticipant {
   role: CanvasRole;
 }
 
-/** A row of the canvasPickerCanvases query. */
+/** A row of the userCanvasesPaginated query with withLocation. */
 export interface PickerCanvas {
   id: string;
   title: string;
@@ -83,9 +89,9 @@ interface AddExistingCanvasPickerProps {
 
 /**
  * Picks canvases to add to a channel folder. Adding moves the canvas into this channel
- * (a canvas belongs to one channel), so it lists canvases the user can edit that are
- * personal or already in this channel; canvases in another channel are shown but can't
- * be picked. The server checks the same rules (canvas.update).
+ * and folder (a canvas belongs to one channel and one folder), so a canvas from another
+ * channel leaves it: those are labelled "Moves from #x" and Add asks to confirm first.
+ * The server checks the same rules (canvas.update).
  */
 const AddExistingCanvasPicker = ({
   folder,
@@ -107,12 +113,44 @@ const AddExistingCanvasPicker = ({
   const debouncedSearch = useDebouncedValue(search.trim(), 200);
   const [selected, setSelected] = useState<Map<string, PickerCanvas>>(new Map());
   const [isAdding, setIsAdding] = useState(false);
+  // Set when Add was pressed with canvases from other channels picked: the footer asks to
+  // confirm the move before anything is sent.
+  const [isConfirmingMove, setIsConfirmingMove] = useState(false);
+
+  // Searching starts at one batch and grows while full batches come back; a new tab starts over.
+  const isSearching = debouncedSearch.length > 0;
+  const [searchLimit, setSearchLimit] = useState({ tab, limit: PICKER_SEARCH_PAGE });
+  if (searchLimit.tab !== tab) setSearchLimit({ tab, limit: PICKER_SEARCH_PAGE });
+  const limit = isSearching ? searchLimit.limit : PICKER_LIMIT;
 
   const [rows, details] = useCachedQuery(
-    queries.canvasPickerCanvases({ search: debouncedSearch, creator: tab, limit: PICKER_LIMIT }),
+    queries.userCanvasesPaginated({
+      limit,
+      start: null,
+      ...(tab === 'all' ? {} : { creatorFilter: tab }),
+      withLocation: true,
+    }),
   );
-  const canvases = (rows ?? []) as unknown as PickerCanvas[];
-  const isLoading = details.type !== 'complete' && canvases.length === 0;
+  const loaded = (rows ?? []) as unknown as PickerCanvas[];
+  const isComplete = details.type === 'complete';
+  // A full batch came back, so there may be older canvases beyond it.
+  const mayHaveMore = loaded.length >= limit;
+  const searchTerm = debouncedSearch.toLowerCase();
+  const canvases = searchTerm
+    ? loaded.filter(canvas =>
+        (canvas.title || 'Untitled Canvas').toLowerCase().includes(searchTerm),
+      )
+    : loaded;
+  const isScanning = isSearching && (!isComplete || mayHaveMore);
+  useEffect(() => {
+    if (!isSearching || !isComplete || !mayHaveMore) return;
+    setSearchLimit(previous =>
+      previous.limit === limit
+        ? { ...previous, limit: previous.limit + PICKER_SEARCH_PAGE }
+        : previous,
+    );
+  }, [isComplete, isSearching, limit, mayHaveMore]);
+  const isLoading = !isComplete && loaded.length === 0;
 
   // Same rule as the server's move check (canvas.update): the creator or a direct Editor
   // or Owner. Access through a group or a channel doesn't count there.
@@ -124,19 +162,19 @@ const AddExistingCanvasPicker = ({
         (participant.role === CanvasRole.EDITOR || participant.role === CanvasRole.OWNER),
     );
 
+  const isFromOtherChannel = (canvas: PickerCanvas): boolean =>
+    !!canvas.channelId && canvas.channelId !== channelId;
+  const otherChannelName = (canvas: PickerCanvas): string =>
+    canvas.channel?.name ? `#${canvas.channel.name}` : 'another channel';
+
   const rowState = (canvas: PickerCanvas): RowState => {
     if (canvas.folderId === folder.id) {
       return { selectable: false, pill: 'In this folder', reason: 'Already in this folder' };
     }
-    if (canvas.channelId && canvas.channelId !== channelId) {
-      return {
-        selectable: false,
-        pill: canvas.channel?.name ? `In #${canvas.channel.name}` : 'In another channel',
-        reason: 'This canvas belongs to another channel. Move it from there.',
-      };
-    }
-    const pill =
-      canvas.channelId === channelId
+    const fromOtherChannel = isFromOtherChannel(canvas);
+    const pill = fromOtherChannel
+      ? `${canEdit(canvas) ? 'Moves from' : 'In'} ${otherChannelName(canvas)}`
+      : canvas.channelId === channelId
         ? canvas.folder && canvas.folder.channelId === channelId
           ? `In ${canvas.folder.name}`
           : 'In this channel'
@@ -148,6 +186,7 @@ const AddExistingCanvasPicker = ({
   };
 
   const toggle = (canvas: PickerCanvas): void => {
+    setIsConfirmingMove(false);
     setSelected(previous => {
       const next = new Map(previous);
       if (next.has(canvas.id)) next.delete(canvas.id);
@@ -156,8 +195,15 @@ const AddExistingCanvasPicker = ({
     });
   };
 
+  const movingFromOtherChannels = Array.from(selected.values()).filter(isFromOtherChannel);
+  const movingFromNames = Array.from(new Set(movingFromOtherChannels.map(otherChannelName)));
+
   const handleAdd = async (): Promise<void> => {
     if (selected.size === 0 || isAdding) return;
+    if (movingFromOtherChannels.length > 0 && !isConfirmingMove) {
+      setIsConfirmingMove(true);
+      return;
+    }
     setIsAdding(true);
     try {
       await onAdd(Array.from(selected.values()));
@@ -228,7 +274,10 @@ const AddExistingCanvasPicker = ({
         {isLoading ? (
           <DelayedSpinner className='flex h-40 items-center justify-center' />
         ) : canvases.length === 0 ? (
-          <p className='px-3 py-10 text-center text-sm text-muted-foreground'>{emptyText}</p>
+          // Still looking through older pages: the status line below says so.
+          isScanning ? null : (
+            <p className='px-3 py-10 text-center text-sm text-muted-foreground'>{emptyText}</p>
+          )
         ) : (
           <>
             {canvases.map(canvas => {
@@ -323,23 +372,56 @@ const AddExistingCanvasPicker = ({
                 </React.Fragment>
               );
             })}
-            {canvases.length >= PICKER_LIMIT && (
+            {!isSearching && mayHaveMore && (
               <p className='px-2 py-2 text-xs text-muted-foreground'>
                 Showing the {PICKER_LIMIT} most recent. Search to find others.
               </p>
             )}
           </>
         )}
+        {isScanning && !isLoading && (
+          <p
+            className='flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground'
+            data-testid='add-existing-canvas-searching-older'
+          >
+            <Loader2 className='size-3 animate-spin' />
+            Searching older canvases…
+          </p>
+        )}
       </div>
 
-      <div className='flex items-center justify-end gap-2 border-t border-border p-3'>
-        {selected.size > 0 && (
+      {isConfirmingMove && (
+        <p
+          className='border-t border-border px-3 pt-3 text-xs text-foreground'
+          role='status'
+          data-testid='add-existing-canvas-move-notice'
+        >
+          {movingFromOtherChannels.length === 1
+            ? '1 canvas'
+            : `${movingFromOtherChannels.length} canvases`}{' '}
+          will move out of {movingFromNames.join(', ')} into this channel and leave{' '}
+          {movingFromNames.length === 1 ? 'its' : 'their'} Canvas tab. Who has access doesn&apos;t
+          change.
+        </p>
+      )}
+      <div
+        className={cn(
+          'flex items-center justify-end gap-2 p-3',
+          !isConfirmingMove && 'border-t border-border',
+        )}
+      >
+        {selected.size > 0 && !isConfirmingMove && (
           <span className='mr-auto text-xs text-muted-foreground' aria-live='polite'>
             {selected.size} selected
           </span>
         )}
-        <Button variant='ghost' size='sm' onClick={onClose} disabled={isAdding}>
-          Cancel
+        <Button
+          variant='ghost'
+          size='sm'
+          onClick={isConfirmingMove ? (): void => setIsConfirmingMove(false) : onClose}
+          disabled={isAdding}
+        >
+          {isConfirmingMove ? 'Back' : 'Cancel'}
         </Button>
         <Button
           size='sm'
@@ -351,7 +433,7 @@ const AddExistingCanvasPicker = ({
           data-track-name='Add_Existing_Canvas_To_Folder'
         >
           {isAdding && <Loader2 className='size-4 animate-spin' />}
-          Add
+          {isConfirmingMove ? 'Move and add' : 'Add'}
         </Button>
       </div>
     </div>
