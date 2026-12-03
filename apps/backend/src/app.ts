@@ -32,7 +32,6 @@ import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel'
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
 import notionMigrationRoutes from '@/routes/notionMigration';
-import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
@@ -166,13 +165,6 @@ export class App {
     // per-route via the desk-owner check inside each handler.
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
     this.app.use('/api/notion-migration', notionMigrationRoutes);
-
-    // The Slack migration bot's callbacks (body parsing in the route file); every other migration
-    // API is a typed route. Only mounted when MIGRATION_ROUTES_ENABLED=true (the migration server).
-    if (config.migrationRoutes.enabled) {
-      this.app.use('/api/migration', migrationRoutes);
-      logger.info('Migration routes mounted at /api/migration');
-    }
 
     // Google Calendar webhook route (Microsoft's is a typed route)
 

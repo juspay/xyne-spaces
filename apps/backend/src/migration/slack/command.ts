@@ -3,11 +3,9 @@
  * Handles multiple slash commands: /sync, and others
  */
 
-import { Router, Request, Response } from 'express';
 import { WebClient } from '@slack/web-api';
 import { logger } from '../../utils/logger';
 import { getSyncModal, getSyncJiraffeModal } from './utils/blockKit';
-import { verifySlackRequest } from './middleware/verifySlackRequest';
 import { handleSyncParticipantsCommand } from './syncParticipants';
 import { config } from '../../config/env';
 import { getBotConfigByTeamId } from './slackMigrationBotConfig';
@@ -17,10 +15,23 @@ import { UserGroupMappingRepository } from '../../database/repositories/userGrou
 import { handleSyncPinnedMessagesCommand } from './syncPinnedMessagesService';
 import { handleSyncDmCommand } from './syncDmService';
 
-const router = Router();
+/** A slash command's form fields, as Slack sends them (`command`, `team_id`, `user_id`, …). */
+export type SlackCommandForm = Record<string, string>;
+
+/** What a slash command answers Slack: an ephemeral message to the caller, or nothing (a modal opened). */
+export type SlackCommandAnswer = { response_type: 'ephemeral'; text: string } | undefined;
+
+/** The Slack user is a member of the workspace's migration admin group (by their Xyne account). */
+async function isMigrationAdminGroupMember(slackUserId: string, adminGroupId: string): Promise<boolean> {
+  const user = await new UserRepository().findByMetadataField('slackId', slackUserId);
+  const userGroup = await new UserGroupRepository().findById(adminGroupId);
+  if (!user || !userGroup) return false;
+  return new UserGroupMappingRepository().exists(adminGroupId, user.id);
+}
 
 /**
- * Check if user is authorized to run migration commands
+ * Check if user is authorized to run migration commands: an approved Slack user, or a member of
+ * the migration admin group. With neither configured, nobody is.
  */
 export async function checkUserAuthorization(
   user_id: string,
@@ -28,79 +39,60 @@ export async function checkUserAuthorization(
 ): Promise<{ authorized: boolean; message?: string }> {
   const botConfig = teamId ? getBotConfigByTeamId(teamId) : null;
   const approvedUsers = botConfig?.migrationApprovals ?? config.slackMigrationApprovals;
+  const adminGroupId = botConfig?.migrationAdminGroupId ?? config.slackMigrationAdminGroupId;
 
-  if (approvedUsers.length > 0) {
-    if (!user_id) {
-      return {
-        authorized: false,
-        message: '❌ User ID is required for authorization.',
-      };
-    }
-
-    if (!approvedUsers.includes(user_id)) {
-      let messageText = ':sadblob: You are not authorized to perform this action.\n\n';
-      messageText += 'Approved users:\n';
-      messageText += approvedUsers.map((userId: string) => `<@${userId}>`).join(',');
-      messageText += '\n\nPlease contact them to run this migration.';
-
-      const userRepo = new UserRepository();
-      const userGroupRepo = new UserGroupRepository();
-      const userGroupMappingRepo = new UserGroupMappingRepository();
-      const userGroupId = 'cml9ekof80268qqgsz9de3m6d'; // User Group ID for Slack Migration Admins
-
-      const user = await userRepo.findByMetadataField('slackId', user_id);
-      const userGroup = await userGroupRepo.findById(userGroupId);
-
-      if (!user || !userGroup) {
-        return {
-          authorized: false,
-          message: messageText,
-        };
-      }
-
-      const userGroupMapping = await userGroupMappingRepo.exists(userGroupId, user.id);
-
-      if (!userGroupMapping) {
-        return {
-          authorized: false,
-          message: messageText,
-        };
-      }
-    }
+  if (!user_id) {
+    return {
+      authorized: false,
+      message: '❌ User ID is required for authorization.',
+    };
   }
 
-  return { authorized: true };
+  if (approvedUsers.includes(user_id)) return { authorized: true };
+  if (adminGroupId && (await isMigrationAdminGroupMember(user_id, adminGroupId))) return { authorized: true };
+
+  if (approvedUsers.length === 0) {
+    if (!adminGroupId) logger.warn('[Migration] No approved users or admin group configured; command refused', { teamId });
+    return {
+      authorized: false,
+      message: ':sadblob: You are not authorized to perform this action.\n\nNo approved users are set up for this workspace yet. Please contact your Xyne admin.',
+    };
+  }
+
+  let messageText = ':sadblob: You are not authorized to perform this action.\n\n';
+  messageText += 'Approved users:\n';
+  messageText += approvedUsers.map((userId: string) => `<@${userId}>`).join(',');
+  messageText += '\n\nPlease contact them to run this migration.';
+  return {
+    authorized: false,
+    message: messageText,
+  };
 }
 
 /**
  * Handle /sync command - opens sync modal
  */
-async function handleSyncCommand(req: Request, res: Response): Promise<Response> {
+async function handleSyncCommand(form: SlackCommandForm): Promise<SlackCommandAnswer> {
   try {
-    const { trigger_id, channel_id, user_id, team_id } = req.body as {
-      trigger_id: string;
-      channel_id: string;
-      user_id: string;
-      team_id: string;
-    };
+    const { trigger_id, channel_id, user_id, team_id } = form;
 
     const token = getBotConfigByTeamId(team_id).slackBotToken;
     if (!token) {
       logger.error('[Migration] slackBotToken is not set for team', { team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: 'Slack integration is not configured.',
-      });
+      };
     }
 
     // Check authorization
     const authResult = await checkUserAuthorization(user_id, team_id);
     if (!authResult.authorized) {
       logger.warn('[Migration] Unauthorized user attempted /sync command', { user_id, team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: authResult.message || 'You are not authorized to perform this action.',
-      });
+      };
     }
 
     const client = new WebClient(token);
@@ -108,50 +100,45 @@ async function handleSyncCommand(req: Request, res: Response): Promise<Response>
 
     await client.views.open({
       trigger_id,
-      view: modalView as any,
+      view: modalView,
     });
 
-    return res.status(200).send();
+    return undefined;
   } catch (error) {
     logger.error('[Migration] Error handling /sync command', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({
+    return {
       response_type: 'ephemeral',
       text: 'Failed to open modal. Please try again.',
-    });
+    };
   }
 }
 
 /**
  * Handle /sync-jiraffe command - opens sync jiraffe modal
  */
-async function handleSyncJiraffeCommand(req: Request, res: Response): Promise<Response> {
+async function handleSyncJiraffeCommand(form: SlackCommandForm): Promise<SlackCommandAnswer> {
   try {
-    const { trigger_id, channel_id, user_id, team_id } = req.body as {
-      trigger_id: string;
-      channel_id: string;
-      user_id: string;
-      team_id: string;
-    };
+    const { trigger_id, channel_id, user_id, team_id } = form;
 
     const token = getBotConfigByTeamId(team_id).slackBotToken;
     if (!token) {
       logger.error('[Migration] slackBotToken is not set for team', { team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: 'Slack integration is not configured.',
-      });
+      };
     }
 
     // Check authorization
     const authResult = await checkUserAuthorization(user_id, team_id);
     if (!authResult.authorized) {
       logger.warn('[Migration] Unauthorized user attempted /sync-jiraffe command', { user_id, team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: authResult.message || 'You are not authorized to perform this action.',
-      });
+      };
     }
 
     const client = new WebClient(token);
@@ -159,70 +146,68 @@ async function handleSyncJiraffeCommand(req: Request, res: Response): Promise<Re
 
     await client.views.open({
       trigger_id,
-      view: modalView as any,
+      view: modalView,
     });
 
-    return res.status(200).send();
+    return undefined;
   } catch (error) {
     logger.error('[Migration] Error handling /sync-jiraffe command', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({
+    return {
       response_type: 'ephemeral',
       text: 'Failed to open modal. Please try again.',
-    });
+    };
   }
 }
 
-
 /**
- * Main command router - routes to appropriate handler based on command name
+ * A slash command, routed by its name (`/sync`, `/sync-jiraffe`, …). Every outcome answers 200,
+ * as Slack expects; a failure is an ephemeral message to the caller.
  */
-router.post('/command', verifySlackRequest, async (req: Request, res: Response) => {
+export async function handleSlackCommand(form: SlackCommandForm): Promise<SlackCommandAnswer> {
   try {
-    const { command } = req.body;
+    const { command } = form;
 
     if (!command) {
       logger.warn('[Migration] No command specified in request');
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: '❌ No command specified.',
-      });
+      };
     }
 
     // Route to appropriate handler based on command
     switch (command) {
       case '/sync':
-        return await handleSyncCommand(req, res);
-      
+        return await handleSyncCommand(form);
+
       case '/sync-jiraffe':
-        return await handleSyncJiraffeCommand(req, res);
+        return await handleSyncJiraffeCommand(form);
 
       case '/sync-participants':
-        return await handleSyncParticipantsCommand(req, res);
-      
+        return await handleSyncParticipantsCommand(form);
+
       case '/sync-pinned-messages':
-        return await handleSyncPinnedMessagesCommand(req, res);
+        return await handleSyncPinnedMessagesCommand(form);
 
       case '/sync-dm':
-        return await handleSyncDmCommand(req, res);
+        return await handleSyncDmCommand(form);
 
       default:
         logger.warn('[Migration] Unknown command received', { command });
-        return res.status(200).json({
+        return {
           response_type: 'ephemeral',
           text: `❌ Unknown command: ${command}\n\nAvailable commands: /sync, /sync-jiraffe, /sync-pinned-messages, /sync-participants, /sync-dm`,
-        });
+        };
     }
   } catch (error) {
     logger.error('[Migration] Error routing command', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({
+    return {
       response_type: 'ephemeral',
       text: 'Failed to process command. Please try again.',
-    });
+    };
   }
-});
-
-export default router;
+}

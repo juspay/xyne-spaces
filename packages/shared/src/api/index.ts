@@ -616,5 +616,21 @@ export const auth = defineAuth(api, {
     deskReportCallback: 'public',
     deskCanvasCallback: 'public',
   },
-  migration: 'session',
+  migration: {
+    admin: 'session',
+    cleanup: 'session',
+    confluence: 'session',
+    jira: 'session',
+    whatsapp: 'session',
+    slackMigration: 'session',
+    // Slack's own calls: each is checked against Slack's signature.
+    slackBot: {
+      command: 'public',
+      interactive: 'public',
+    },
+    roleFrameworkBackfill: 'session',
+    vespaWorkspaceBackfill: 'session',
+    userActivation: 'session',
+    usersDataMigration: 'session',
+  },
 });

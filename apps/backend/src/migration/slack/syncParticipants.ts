@@ -3,54 +3,53 @@
  * Opens a modal to collect the Xyne Space channel ID, then syncs participants.
  */
 
-import { Request, Response } from 'express';
 import { WebClient } from '@slack/web-api';
 import { logger } from '../../utils/logger';
 import { postMessage } from './utils/postMessage';
 import { addChannelParticipantsBeforeMigration } from './slackConversationService';
-import { checkUserAuthorization } from './command';
+import { checkUserAuthorization, type SlackCommandAnswer, type SlackCommandForm } from './command';
 import { getSyncParticipantsModal } from './utils/blockKit';
 import { ChannelRepository } from '../../database/repositories/channelRepository';
 import { getBotConfigByTeamId, getBotConfigByWorkspaceId } from './slackMigrationBotConfig';
 import { config } from '../../config/env';
 
-export async function handleSyncParticipantsCommand(req: Request, res: Response): Promise<Response> {
+export async function handleSyncParticipantsCommand(form: SlackCommandForm): Promise<SlackCommandAnswer> {
   try {
-    const { trigger_id, channel_id, user_id, team_id } = req.body;
+    const { trigger_id, channel_id, user_id, team_id } = form;
 
     const token = getBotConfigByTeamId(team_id).slackBotToken;
     if (!token) {
       logger.error('[Migration] slackBotToken is not set for team', { team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: 'Slack integration is not configured.',
-      });
+      };
     }
 
     const authResult = await checkUserAuthorization(user_id, team_id);
     if (!authResult.authorized) {
       logger.warn('[Migration] Unauthorized user attempted /sync-participants command', { user_id, team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: authResult.message || 'You are not authorized to perform this action.',
-      });
+      };
     }
 
     const client = new WebClient(token);
     await client.views.open({
       trigger_id,
-      view: getSyncParticipantsModal(channel_id) as any,
+      view: getSyncParticipantsModal(channel_id),
     });
 
-    return res.status(200).send();
+    return undefined;
   } catch (error) {
     logger.error('[Migration] Error handling /sync-participants command', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({
+    return {
       response_type: 'ephemeral',
       text: 'Failed to open modal. Please try again.',
-    });
+    };
   }
 }
 

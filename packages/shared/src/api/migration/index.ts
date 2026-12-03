@@ -4,6 +4,7 @@ import { cleanup } from './cleanup/index.js';
 import { confluence } from './confluence/index.js';
 import { jira } from './jira/index.js';
 import { roleFrameworkBackfill } from './role-framework-backfill/index.js';
+import { slackBot } from './slack-bot/index.js';
 import { slackMigration } from './slack-migration/index.js';
 import { userActivation } from './user-activation/index.js';
 import { usersDataMigration } from './users-data-migration/index.js';
@@ -14,9 +15,9 @@ import { whatsapp } from './whatsapp/index.js';
 // ─── on (the migration server, MIGRATION_ROUTES_ENABLED). Each area's own admin grant.
 // Imports read their source (Jira, Confluence, Slack with the server's credentials, or an
 // uploaded WhatsApp archive) as plain text and store it encrypted at rest, as the Notion
-// migration does. Still on Express (migration/index.ts): the Slack migration bot's callbacks,
-// which verify Slack's signature over the raw body and answer in Slack's formats, and the
-// unknown-group backfill, which reads and rewrites stored message text.
+// migration does. The Slack migration bot's callbacks (slackBot) are called by Slack, without
+// a login. Stored text is never read: the unknown-group backfill finds and rewrites it through
+// the encryption service (a fact and a compose template).
 
 /** `/migration`. Key order is the mount order. */
 export const migration = route('/migration', {
@@ -26,6 +27,7 @@ export const migration = route('/migration', {
   jira,
   whatsapp,
   slackMigration,
+  slackBot,
   roleFrameworkBackfill,
   vespaWorkspaceBackfill,
   userActivation,

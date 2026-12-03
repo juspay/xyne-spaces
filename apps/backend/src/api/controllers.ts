@@ -145,10 +145,12 @@ export {
   submitChannelMigration,
   submitDmMigration,
 } from '@/api/migration/slack-migration.controller';
+export { slackBotCommand, slackBotInteraction } from '@/api/migration/slack-bot.controller';
 export { backfillPresenceStatus } from '@/api/migration/users-data-migration.controller';
 export { confluenceMigrationController } from '@/controllers/confluenceMigrationController';
 export { jiraMigrationController } from '@/controllers/jiraMigrationController';
 export { MigrationCleanupController } from '@/controllers/migrationCleanupController';
+export { UnknownGroupBackfillController } from '@/controllers/unknownGroupBackfillController';
 export { RoleFrameworkBackfillController } from '@/controllers/roleFrameworkBackfillController';
 export { whatsappBulkMigrationController } from '@/controllers/whatsappBulkMigrationController';
 export { whatsappMigrationController } from '@/controllers/whatsappMigrationController';

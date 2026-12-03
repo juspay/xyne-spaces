@@ -12,6 +12,7 @@
  *     "syncDmLogChannelId": "C0BCN9BDQMN",
  *     "notificationsEnabled": true,
  *     "migrationApprovals": ["U123", "U456"],
+ *     "migrationAdminGroupId": "<xyne-user-group-id>",
  *     "migrationFinalMessage": "<base64-encoded-string>"
  *   }
  * }'
@@ -32,6 +33,8 @@ export interface SlackMigrationBotConfig {
   syncDmLogChannelId: string;
   notificationsEnabled: boolean;
   migrationApprovals: string[];
+  /** Xyne user group whose members may also run the migration commands; '' when none. */
+  migrationAdminGroupId: string;
   migrationFinalMessage: string;
 }
 
@@ -69,6 +72,10 @@ function getParsedConfigs(): BotConfigMap {
       if (!Array.isArray(entry.migrationApprovals)) {
         entry.migrationApprovals = [];
       }
+      // A workspace without its own admin group uses the deployment's (SLACK_MIGRATION_ADMIN_GROUP_ID)
+      if (typeof entry.migrationAdminGroupId !== 'string') {
+        entry.migrationAdminGroupId = config.slackMigrationAdminGroupId;
+      }
     }
 
     _parsed = parsed;
@@ -88,6 +95,7 @@ function getDefaultConfig(): SlackMigrationBotConfig {
     syncDmLogChannelId: config.syncDm.logChannelId,
     notificationsEnabled: config.slackMigrationNotificationsEnabled,
     migrationApprovals: config.slackMigrationApprovals,
+    migrationAdminGroupId: config.slackMigrationAdminGroupId,
     migrationFinalMessage: config.slackMigrationFinalMessage,
   };
 }

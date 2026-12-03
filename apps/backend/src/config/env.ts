@@ -202,6 +202,7 @@ const envSchema = Joi.object({
   ENABLE_INSTAGRAM_TOKEN_REFRESH_WORKER: Joi.boolean().default(false),
   SLACK_SIGNING_SECRET: Joi.string().allow('').default(''), // Slack signing secret for request verification
   SLACK_MIGRATION_APPROVALS: Joi.string().allow('').default(''), // Comma-separated list of approved Slack user IDs
+  SLACK_MIGRATION_ADMIN_GROUP_ID: Joi.string().allow('').default('cml9ekof80268qqgsz9de3m6d'), // Xyne user group whose members may also run the Slack migration commands (default: production's "Slack Migration Admins"; '' for none)
   SLACK_IGNORED_BOT_IDS: Joi.string().allow('').default(''), // Comma-separated list of bot IDs to exclude from migration
   SLACK_MIGRATION_FINAL_MESSAGE: Joi.string().allow('').default(''), // Custom message appended to the final migration notification
   SLACK_MIGRATION_LOG_CHANNEL_ID: Joi.string().allow('').default(''), // Slack channel ID for migration progress/error logs (defaults to #slack-migration-update)
@@ -1189,6 +1190,7 @@ export const config = {
         .map((id: string) => id.trim())
         .filter(Boolean)
     : [],
+  slackMigrationAdminGroupId: envVars.SLACK_MIGRATION_ADMIN_GROUP_ID as string,
   slackIgnoredBotIds: envVars.SLACK_IGNORED_BOT_IDS
     ? envVars.SLACK_IGNORED_BOT_IDS.split(',')
         .map((id: string) => id.trim())

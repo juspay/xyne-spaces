@@ -43,6 +43,7 @@ export const EXTRACTORS = [
   'emojiShortcodes',
   'textHash',
   'ticketStageMoveTo',
+  'unknownGroupMention',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -156,6 +157,11 @@ export interface ExtractorOutput {
    * ticket mutators write it): the stage it moved to; null when the text is not one.
    */
   ticketStageMoveTo: string | null;
+  /**
+   * The text holds a user-group mention the Slack importer could not resolve (its
+   * `<span>@unknown group</span>` placeholder): what the unknown-group backfill looks for.
+   */
+  unknownGroupMention: boolean;
 }
 
 /**
@@ -232,6 +238,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   emojiShortcodes: z.array(z.string()).optional(),
   textHash: z.string().nullable().optional(),
   ticketStageMoveTo: z.string().nullable().optional(),
+  unknownGroupMention: z.boolean().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

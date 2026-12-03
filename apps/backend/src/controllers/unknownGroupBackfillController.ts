@@ -1,50 +1,34 @@
-import { Request, Response } from 'express';
-import { db } from '@/database/client';
-import { logger } from '@/utils/logger';
-import { ApiResponse } from '@/types/express';
-import { extractAllSlackIds, resolveApiGroup } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
+import { api, derive, UnreadableString, unknownGroupMentionsTemplate, type ComposeInputs } from '@xyne/shared';
 import { WebClient } from '@slack/web-api';
+import { db } from '@/database/client';
+import { ContractError, controller } from '@/framework/api';
+import { logger } from '@/utils/logger';
+import { extractAllSlackIds, resolveApiGroup } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
 import { getBotConfigByWorkspaceId } from '@/migration/slack/slackMigrationBotConfig';
+import { runWithDekPassthrough } from '@/services/encryption';
+import { composeSafe } from '@/services/encryption/compose';
+import { deriveRowFacts, unwrapForWrite } from '@/zero/unreadableTransaction';
 
 const TAG = '[UnknownGroupBackfill]';
 
+/** Values per facts call: a batch's conversations can hold long threads. */
+const FACTS_CHUNK = 200;
+
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-function escapeHtml(text: string): string {
-  const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return text.replace(/[&<>"']/g, (c) => map[c]);
-}
-
-function buildGroupMentionSpan(group: { id: string; name: string; alias?: string | null; description?: string | null }): string {
-  const display = group.alias || group.name;
-  const attrs = [
-    'data-mention',
-    'data-mention-type="group"',
-    `data-group-id="${escapeHtml(group.id)}"`,
-    `data-group-name="${escapeHtml(group.name)}"`,
-  ];
-  if (group.description) attrs.push(`data-description="${escapeHtml(group.description)}"`);
-  if (group.alias) attrs.push(`data-group-alias="${escapeHtml(group.alias)}"`);
-  return `<span ${attrs.join(' ')}>@${escapeHtml(display)}</span>`;
-}
+/** What replaces a value's placeholders: the groups the original Slack text mentions, in order. */
+type GroupReplacements = ComposeInputs<typeof unknownGroupMentionsTemplate>['groups'];
 
 /**
- * Replace <span>@unknown group</span> instances in storedHtml with proper group spans.
- *
- * Groups whose Xyne ID already appears as data-group-id in the stored HTML were resolved
- * correctly. The remaining ones (in order of first appearance in originalSlackText) map
- * one-to-one to the @unknown group spans and are replaced in that order.
+ * The groups the original Slack text mentions (`<!subteam^…>`), in the order they first appear,
+ * each with how many times it does. Each is found by its Slack id (a group's `slackGroupId`
+ * metadata), else resolved through Slack and created; one that cannot be is left out, so its
+ * placeholders stay.
  */
-async function resolveUnknownGroupsInContent(
-  storedHtml: string,
-  originalSlackText: string,
-  botToken: string,
-  workspaceId: string,
-): Promise<string> {
+async function replacementGroups(originalSlackText: string, botToken: string, workspaceId: string): Promise<GroupReplacements> {
   const uniqueGroupIds = extractAllSlackIds(originalSlackText, false);
-  if (uniqueGroupIds.length === 0) return storedHtml;
+  if (uniqueGroupIds.length === 0) return [];
 
-  // Resolve every group — DB lookup by slackGroupId metadata first, then Slack API / create
   const groupById = new Map<string, { id: string; name: string; alias: string | null; description: string | null } | null>();
   for (const slackGroupId of uniqueGroupIds) {
     const existing = await db.userGroup.findFirst({
@@ -70,39 +54,67 @@ async function resolveUnknownGroupsInContent(
     }
   }
 
-  // Which Xyne group IDs are already correctly resolved in the stored HTML
-  const resolvedXyneIds = new Set(
-    [...storedHtml.matchAll(/data-group-id="([^"]+)"/g)].map(m => m[1]),
-  );
-
-  // Count per-group occurrences in original text to handle duplicate mentions
+  // Per-group occurrences in the original text, for repeated mentions of one group
   const allGroupIds = (
     originalSlackText.match(/<!subteam\^([^>|]+)(?:\|[^>]*)?>/g) ?? []
   ).map(s => s.match(/<!subteam\^([^>|]+)/)?.[1]).filter(Boolean) as string[];
-
   const countBySlackId = new Map<string, number>();
   for (const gid of allGroupIds) {
     countBySlackId.set(gid, (countBySlackId.get(gid) ?? 0) + 1);
   }
 
-  // Replace @unknown group spans in the order group IDs appear in the original text
-  let content = storedHtml;
-  for (const slackGroupId of uniqueGroupIds) {
+  return uniqueGroupIds.flatMap(slackGroupId => {
     const group = groupById.get(slackGroupId);
-    if (!group) continue;
-    if (resolvedXyneIds.has(group.id)) continue;
+    return group ? [{ group, count: countBySlackId.get(slackGroupId) ?? 1 }] : [];
+  });
+}
 
-    const count = countBySlackId.get(slackGroupId) ?? 1;
-    const replacement = buildGroupMentionSpan(group);
-    let replaced = 0;
-    content = content.replace(/<span>@unknown group<\/span>/g, (match) => {
-      if (replaced < count) { replaced++; return replacement; }
-      return match;
-    });
-    resolvedXyneIds.add(group.id);
+/**
+ * Which of `rows` hold an `@unknown group` placeholder in `column`: the unknownGroupMention fact,
+ * derived by the encryption service from the stored ciphertext (from the plaintext when client
+ * encryption is off). The text never comes back.
+ */
+async function unknownGroupFlags(
+  table: 'messages' | 'conversations',
+  column: 'content' | 'initial_message_md',
+  rows: readonly object[],
+  workspaceId: string,
+): Promise<boolean[]> {
+  const spec = { [column]: { unknownGroupMention: derive.unknownGroupMention } };
+  const flags: boolean[] = [];
+  for (let start = 0; start < rows.length; start += FACTS_CHUNK) {
+    const facts = await deriveRowFacts(table, rows.slice(start, start + FACTS_CHUNK), spec, workspaceId);
+    flags.push(...facts.map(fact => fact[column]?.unknownGroupMention === true));
   }
+  return flags;
+}
 
-  return content;
+/**
+ * `stored` (a value as read, ciphertext) with its placeholders replaced: composed by the
+ * encryption service, which alone reads the text (unknownGroupMentions). Null when nothing changes.
+ */
+async function composeReplaced(stored: string, groups: GroupReplacements, workspaceId: string): Promise<UnreadableString | null> {
+  const html = UnreadableString.make(stored);
+  const result = await composeSafe(
+    { template: unknownGroupMentionsTemplate, inputs: { html, groups }, current: html },
+    { workspaceId },
+  );
+  return result.unchanged ? null : result.value;
+}
+
+// Reads and writes of stored text run with DEK passthrough: the database layer neither opens what
+// it reads nor the row an update returns. Awaited inside the scope: a Prisma query runs when awaited.
+
+async function writeMessageContent(messageId: string, content: UnreadableString): Promise<void> {
+  const data = unwrapForWrite('messages', { content }) as { content: string };
+  await runWithDekPassthrough(async () => await db.message.update({ where: { messageId }, data, select: { messageId: true } }));
+}
+
+async function writeInitialMessageMd(conversationId: string, md: UnreadableString): Promise<void> {
+  const data = unwrapForWrite('conversations', { initial_message_md: md }) as { initial_message_md: string };
+  await runWithDekPassthrough(
+    async () => await db.conversation.update({ where: { conversationId }, data, select: { conversationId: true } }),
+  );
 }
 
 /**
@@ -132,82 +144,54 @@ async function fetchThreadIntoCache(
 
 export class UnknownGroupBackfillController {
   /**
-   * POST /api/migration/cleanup/unknown-group-backfill
-   * Body: {
-   *   // Option A — single channel
-   *   slackChannelId?: string,
-   *   xynespacesChannelId?: string,
+   * POST /api/migration/cleanup/unknown-group-backfill: replaces the `@unknown group`
+   * placeholders the Slack importer left in a channel's messages (and their conversations'
+   * `initial_message_md`) with the groups the original Slack messages mention. One channel
+   * (`slackChannelId` + `xynespacesChannelId`) or many (`channels`), one after another; a dry run
+   * (the default) only logs. Answers at once; the run continues in the background.
    *
-   *   // Option B — multiple channels (processed sequentially)
-   *   channels?: Record<string, string>,  // { "<slackChannelId>": "<xynespacesChannelId>", ... }
+   * The stored text is encrypted, so the backend never reads it: the unknownGroupMention fact
+   * finds the values with a placeholder, and the unknownGroupMentions template (composed by the
+   * encryption service) rewrites them. The backend handles only ids, the original Slack text
+   * (fetched with the bot token, as the importer does) and the groups.
    *
-   *   dryRun?: boolean,    // default true — log only, no DB writes
-   *   batchSize?: number,  // conversations per batch (default 20)
-   *   delayMs?: number     // ms between batches (default 2000)
-   * }
-   *
-   * Memory model: only conversation IDs are held across the full run.
-   * All message contents, ExternalMessage records, and Slack thread texts are fetched
-   * and discarded within each batch — memory stays O(batchSize) throughout.
+   * Memory model: only conversation IDs are held across the full run. All stored values,
+   * ExternalMessage records, and Slack thread texts are fetched and discarded within each batch.
    */
-  static async triggerBackfill(req: Request, res: Response<ApiResponse>): Promise<void> {
-    try {
-      const {
-        slackChannelId,
-        xynespacesChannelId,
-        channels,
-        dryRun = true,
-        batchSize = 20,
-        delayMs = 2_000,
-      } = req.body as {
-        slackChannelId?: string;
-        xynespacesChannelId?: string;
-        channels?: Record<string, string>;
-        dryRun?: boolean;
-        batchSize?: number;
-        delayMs?: number;
-      };
+  static triggerBackfill = controller(api.migration.cleanup.unknownGroupBackfill, async ({ body }) => {
+    const { slackChannelId, xynespacesChannelId, channels, dryRun = true, batchSize = 20, delayMs = 2_000 } = body;
 
-      // Build a normalised map of slackChannelId → xynespacesChannelId
-      const channelMap: Record<string, string> = {};
+    // Build a normalised map of slackChannelId → xynespacesChannelId
+    const channelMap: Record<string, string> = { ...(channels ?? {}) };
+    if (slackChannelId && xynespacesChannelId) {
+      channelMap[slackChannelId] = xynespacesChannelId;
+    }
 
-      if (channels && typeof channels === 'object' && !Array.isArray(channels)) {
-        Object.assign(channelMap, channels);
-      }
-      if (slackChannelId && xynespacesChannelId) {
-        channelMap[slackChannelId] = xynespacesChannelId;
-      }
-
-      const entries = Object.entries(channelMap);
-      if (entries.length === 0) {
-        res.status(400).json({
-          success: false,
-          error: 'Provide either channels map or slackChannelId + xynespacesChannelId',
-          timestamp: new Date().toISOString(),
-        });
-        return;
-      }
-
-      res.json({
-        success: true,
-        message: `Backfill ${dryRun ? '(dry run) ' : ''}started for ${entries.length} channel(s). batchSize=${batchSize} delayMs=${delayMs}. Check logs for progress.`,
-        data: { channels: channelMap, dryRun, batchSize, delayMs },
+    const entries = Object.entries(channelMap);
+    if (entries.length === 0) {
+      throw new ContractError(400, {
+        success: false,
+        error: 'Provide either channels map or slackChannelId + xynespacesChannelId',
         timestamp: new Date().toISOString(),
       });
-
-      (async () => {
-        for (let i = 0; i < entries.length; i++) {
-          const [slackId, xyneId] = entries[i];
-          logger.info(`${TAG} ===== Channel ${i + 1}/${entries.length}: slack=${slackId} xyne=${xyneId} =====`);
-          await UnknownGroupBackfillController.runBackfill(slackId, xyneId, dryRun, batchSize, delayMs);
-        }
-        logger.info(`${TAG} ===== ALL ${entries.length} CHANNEL(S) COMPLETE =====`);
-      })().catch(err => logger.error(`${TAG} Background job crashed:`, err));
-    } catch (error) {
-      logger.error(`${TAG} Failed to start backfill:`, error);
-      res.status(500).json({ success: false, error: 'Failed to start unknown group backfill', timestamp: new Date().toISOString() });
     }
-  }
+
+    void (async () => {
+      for (let i = 0; i < entries.length; i++) {
+        const [slackId, xyneId] = entries[i];
+        logger.info(`${TAG} ===== Channel ${i + 1}/${entries.length}: slack=${slackId} xyne=${xyneId} =====`);
+        await UnknownGroupBackfillController.runBackfill(slackId, xyneId, dryRun, batchSize, delayMs);
+      }
+      logger.info(`${TAG} ===== ALL ${entries.length} CHANNEL(S) COMPLETE =====`);
+    })().catch(err => logger.error(`${TAG} Background job crashed:`, err));
+
+    return {
+      success: true as const,
+      message: `Backfill ${dryRun ? '(dry run) ' : ''}started for ${entries.length} channel(s). batchSize=${batchSize} delayMs=${delayMs}. Check logs for progress.`,
+      data: { channels: channelMap, dryRun, batchSize, delayMs },
+      timestamp: new Date().toISOString(),
+    };
+  });
 
   private static async runBackfill(
     slackChannelId: string,
@@ -227,34 +211,31 @@ export class UnknownGroupBackfillController {
       logger.error(`${TAG} Channel not found: ${xynespacesChannelId}`);
       return;
     }
+    const { workspaceId } = channel;
 
-    const botConfig = getBotConfigByWorkspaceId(channel.workspaceId);
+    const botConfig = getBotConfigByWorkspaceId(workspaceId);
     if (!botConfig?.slackBotToken) {
-      logger.error(`${TAG} No bot token for workspace ${channel.workspaceId}`);
+      logger.error(`${TAG} No bot token for workspace ${workspaceId}`);
       return;
     }
 
     const slackClient = new WebClient(botConfig.slackBotToken);
 
     // ── 2. Fetch only conversation IDs — the ONLY data held across the full run ─
+    // Every conversation of the channel: which hold a placeholder is a fact of their stored text,
+    // derived per batch below (the text cannot be searched).
     const allConvIds: string[] = (
       await db.conversation.findMany({
-        where: {
-          channelId: xynespacesChannelId,
-          OR: [
-            { initial_message_md: { contains: '<span>@unknown group</span>' } },
-            { messages: { some: { content: { contains: '@unknown group' } } } },
-          ],
-        },
+        where: { channelId: xynespacesChannelId },
         select: { conversationId: true },
       })
     ).map(c => c.conversationId);
 
-    logger.info(`${TAG} Found ${allConvIds.length} conversations with @unknown group`);
+    logger.info(`${TAG} Checking ${allConvIds.length} conversations for @unknown group`);
     if (allConvIds.length === 0) return;
 
     const totalBatches = Math.ceil(allConvIds.length / batchSize);
-    let totalProcessed = 0, totalUpdated = 0, totalSkipped = 0, totalErrors = 0;
+    let totalFound = 0, totalProcessed = 0, totalUpdated = 0, totalSkipped = 0, totalErrors = 0;
 
     // ── 3. Process strictly in batches — all data is batch-scoped → GC'd after each batch ──
     for (let batchStart = 0; batchStart < allConvIds.length; batchStart += batchSize) {
@@ -263,39 +244,60 @@ export class UnknownGroupBackfillController {
 
       logger.info(`${TAG} Batch ${batchNum}/${totalBatches} — loading data for ${batchIds.length} conversations`);
 
-      // Fetch full conversation rows for this batch only
-      const conversations = await db.conversation.findMany({
+      // Stored values as stored (ciphertext): only the facts and the compose read them.
+      const conversations = await runWithDekPassthrough(async () => await db.conversation.findMany({
         where: { conversationId: { in: batchIds } },
         select: { conversationId: true, initialMessageId: true, initial_message_md: true },
-      });
-
-      // Fetch messages with @unknown for this batch only
-      const messagesWithUnknown = await db.message.findMany({
-        where: {
-          conversationId: { in: batchIds },
-          content: { contains: '@unknown group' },
-        },
+      }));
+      const batchMessages = await runWithDekPassthrough(async () => await db.message.findMany({
+        where: { conversationId: { in: batchIds } },
         select: { messageId: true, content: true, conversationId: true },
-      });
+      }));
 
-      const msgMap = new Map(messagesWithUnknown.map(m => [m.messageId, { ...m }]));
+      const mdFlags = await unknownGroupFlags('conversations', 'initial_message_md', conversations, workspaceId);
+      const initialMdWithUnknown = new Set(conversations.filter((_, index) => mdFlags[index]).map(c => c.conversationId));
 
-      // Fetch initial messages whose content may not have @unknown (preview-only edge case)
+      const msgMap = new Map(batchMessages.map(m => [m.messageId, m]));
+      const contentFlags = await unknownGroupFlags('messages', 'content', batchMessages, workspaceId);
+      const messagesWithUnknown = batchMessages.filter((_, index) => contentFlags[index]);
+      const contentWithUnknown = new Set(messagesWithUnknown.map(m => m.messageId));
+
+      // Initial messages not among the batch's messages (preview-only edge case)
       const initialIdsNotInMap = conversations
-        .filter(c => c.initial_message_md?.includes('@unknown group') && c.initialMessageId && !msgMap.has(c.initialMessageId!))
+        .filter(c => initialMdWithUnknown.has(c.conversationId) && c.initialMessageId && !msgMap.has(c.initialMessageId))
         .map(c => c.initialMessageId!);
 
       if (initialIdsNotInMap.length > 0) {
-        const extra = await db.message.findMany({
+        const extra = await runWithDekPassthrough(async () => await db.message.findMany({
           where: { messageId: { in: initialIdsNotInMap } },
           select: { messageId: true, content: true, conversationId: true },
+        }));
+        const extraFlags = await unknownGroupFlags('messages', 'content', extra, workspaceId);
+        extra.forEach((m, index) => {
+          msgMap.set(m.messageId, m);
+          if (extraFlags[index]) contentWithUnknown.add(m.messageId);
         });
-        for (const m of extra) msgMap.set(m.messageId, { ...m });
       }
 
-      // Fetch ExternalMessage records for this batch only
+      // The conversations with a placeholder in their preview or in any of their messages
+      const withUnknown = conversations.filter(
+        c => initialMdWithUnknown.has(c.conversationId) || messagesWithUnknown.some(m => m.conversationId === c.conversationId),
+      );
+      totalFound += withUnknown.length;
+
+      if (withUnknown.length === 0) {
+        logger.info(`${TAG} Batch ${batchNum}/${totalBatches} — no @unknown group`);
+        if (batchStart + batchSize < allConvIds.length) await sleep(delayMs);
+        continue;
+      }
+
+      // Fetch ExternalMessage records for the messages that may need fixing
+      const idsToFetch = new Set([
+        ...contentWithUnknown,
+        ...withUnknown.flatMap(c => (initialMdWithUnknown.has(c.conversationId) && c.initialMessageId ? [c.initialMessageId] : [])),
+      ]);
       const externalMsgs = await db.externalMessage.findMany({
-        where: { messageId: { in: [...msgMap.keys()] } },
+        where: { messageId: { in: [...idsToFetch] } },
         select: { messageId: true, externalId: true, externalThreadId: true },
       });
       const extByMessageId = new Map(externalMsgs.map(e => [e.messageId, e]));
@@ -308,7 +310,7 @@ export class UnknownGroupBackfillController {
         uniqueThreadTs.add(ext.externalThreadId ?? ext.externalId);
       }
 
-      logger.info(`${TAG} Batch ${batchNum}/${totalBatches} — fetching ${uniqueThreadTs.size} Slack threads`);
+      logger.info(`${TAG} Batch ${batchNum}/${totalBatches} — ${withUnknown.length} conversations with @unknown group, fetching ${uniqueThreadTs.size} Slack threads`);
 
       // Batch-scoped Slack text cache: ts → original text (freed when batch ends)
       const slackTextByTs = new Map<string, string>();
@@ -328,11 +330,11 @@ export class UnknownGroupBackfillController {
       logger.info(`${TAG} Batch ${batchNum}/${totalBatches} — cached ${slackTextByTs.size} Slack messages, processing`);
 
       // ── Process conversations in this batch ─────────────────────────────────
-      for (const conv of conversations) {
+      for (const conv of withUnknown) {
         try {
           totalProcessed++;
 
-          const hasInitialUnknown = conv.initial_message_md?.includes('@unknown group') ?? false;
+          const hasInitialUnknown = initialMdWithUnknown.has(conv.conversationId);
 
           const messageIdsToFix = new Set<string>(
             messagesWithUnknown
@@ -346,10 +348,11 @@ export class UnknownGroupBackfillController {
           if (messageIdsToFix.size === 0) { totalSkipped++; continue; }
 
           let conversationUpdated = false;
+          let initialMdComposed = false;
 
           for (const messageId of messageIdsToFix) {
             const msgData = msgMap.get(messageId);
-            if (!msgData?.content?.includes('@unknown group')) continue;
+            if (!msgData?.content || !contentWithUnknown.has(messageId)) continue;
 
             const ext = extByMessageId.get(messageId);
             if (!ext) {
@@ -369,55 +372,35 @@ export class UnknownGroupBackfillController {
               continue;
             }
 
-            const updatedContent = await resolveUnknownGroupsInContent(
-              msgData.content,
-              originalText,
-              botConfig.slackBotToken,
-              channel.workspaceId,
-            );
+            const groups = await replacementGroups(originalText, botConfig.slackBotToken, workspaceId);
+            const updatedContent = await composeReplaced(msgData.content, groups, workspaceId);
+            if (!updatedContent) continue;
 
-            if (updatedContent === msgData.content) continue;
-
-            await db.message.update({ where: { messageId }, data: { content: updatedContent } });
-            msgData.content = updatedContent;
+            await writeMessageContent(messageId, updatedContent);
             logger.info(`${TAG} Updated message ${messageId}`);
             conversationUpdated = true;
 
             // Sync initial_message_md when this message is the initial message
-            if (messageId === conv.initialMessageId && conv.initial_message_md?.includes('@unknown group')) {
-              const updatedInitialMd = await resolveUnknownGroupsInContent(
-                conv.initial_message_md,
-                originalText,
-                botConfig.slackBotToken,
-                channel.workspaceId,
-              );
-              await db.conversation.update({
-                where: { conversationId: conv.conversationId },
-                data: { initial_message_md: updatedInitialMd },
-              });
-              conv.initial_message_md = updatedInitialMd;
-              logger.info(`${TAG} Updated initial_message_md for conversation ${conv.conversationId}`);
+            if (messageId === conv.initialMessageId && hasInitialUnknown && conv.initial_message_md) {
+              const updatedInitialMd = await composeReplaced(conv.initial_message_md, groups, workspaceId);
+              if (updatedInitialMd) {
+                await writeInitialMessageMd(conv.conversationId, updatedInitialMd);
+                logger.info(`${TAG} Updated initial_message_md for conversation ${conv.conversationId}`);
+              }
+              initialMdComposed = true;
             }
           }
 
           // Edge case: @unknown only in initial_message_md (message content already fixed)
-          if (!dryRun && conv.initial_message_md?.includes('@unknown group') && conv.initialMessageId) {
+          if (!dryRun && hasInitialUnknown && !initialMdComposed && conv.initial_message_md && conv.initialMessageId) {
             const ext = extByMessageId.get(conv.initialMessageId);
             if (ext) {
               const originalText = slackTextByTs.get(ext.externalId) ?? '';
               if (originalText) {
-                const updatedInitialMd = await resolveUnknownGroupsInContent(
-                  conv.initial_message_md,
-                  originalText,
-                  botConfig.slackBotToken,
-                  channel.workspaceId,
-                );
-                if (updatedInitialMd !== conv.initial_message_md) {
-                  await db.conversation.update({
-                    where: { conversationId: conv.conversationId },
-                    data: { initial_message_md: updatedInitialMd },
-                  });
-                  conv.initial_message_md = updatedInitialMd;
+                const groups = await replacementGroups(originalText, botConfig.slackBotToken, workspaceId);
+                const updatedInitialMd = await composeReplaced(conv.initial_message_md, groups, workspaceId);
+                if (updatedInitialMd) {
+                  await writeInitialMessageMd(conv.conversationId, updatedInitialMd);
                   conversationUpdated = true;
                   logger.info(`${TAG} Updated initial_message_md (standalone) for conversation ${conv.conversationId}`);
                 }
@@ -433,14 +416,13 @@ export class UnknownGroupBackfillController {
         }
       }
 
-      // conversations, messagesWithUnknown, msgMap, externalMsgs, slackTextByTs
+      // conversations, batchMessages, msgMap, externalMsgs, slackTextByTs
       // all go out of scope here → GC'd before next batch
-      logger.info(`${TAG} Batch ${batchNum}/${totalBatches} done — processed=${totalProcessed} updated=${totalUpdated} skipped=${totalSkipped} errors=${totalErrors}`);
+      logger.info(`${TAG} Batch ${batchNum}/${totalBatches} done — found=${totalFound} processed=${totalProcessed} updated=${totalUpdated} skipped=${totalSkipped} errors=${totalErrors}`);
 
       if (batchStart + batchSize < allConvIds.length) await sleep(delayMs);
     }
 
-    logger.info(`${TAG} BACKFILL COMPLETE`, { totalProcessed, totalUpdated, totalSkipped, totalErrors, dryRun });
-
+    logger.info(`${TAG} BACKFILL COMPLETE`, { totalFound, totalProcessed, totalUpdated, totalSkipped, totalErrors, dryRun });
   }
 }

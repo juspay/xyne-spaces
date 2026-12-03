@@ -515,6 +515,8 @@ import {
   shareAgentStatus,
   slackAuthTestGet,
   slackAuthTestPost,
+  slackBotCommand,
+  slackBotInteraction,
   slackChatDelete,
   slackChatPostEphemeral,
   slackChatPostMessage,
@@ -577,6 +579,7 @@ import {
   ttsSynthesize,
   ttsVoices,
   triggerVespaWorkspaceBackfill,
+  UnknownGroupBackfillController,
   unlinkSubTicketHandler,
   unreadCount,
   unregisterMobilePushToken,
@@ -1777,6 +1780,7 @@ export const routes = implement(api, {
     cleanup: group({ checks: { ticketMigration: resourceAccess('TICKET-MIGRATION', AccessType.ADMIN) }, workspaceScoped: true }, {
       orphanConversations: MigrationCleanupController.cleanupOrphanConversations,
       deactivatedUserGroupMemberships: MigrationCleanupController.cleanupDeactivatedUserGroupMemberships,
+      unknownGroupBackfill: UnknownGroupBackfillController.triggerBackfill,
       workspaceIdBackfill: WorkspaceIdBackfillController.triggerBackfill,
     }),
     confluence: group(
@@ -1837,6 +1841,11 @@ export const routes = implement(api, {
       deleteJob: deleteMigrationJob,
       pauseQueue: pauseMigrationQueue,
       resumeQueue: resumeMigrationQueue,
+    }),
+    // Slack's own calls (no login): each checks Slack's signature.
+    slackBot: group({ workspaceScoped: true }, {
+      command: slackBotCommand,
+      interactive: slackBotInteraction,
     }),
     roleFrameworkBackfill: group(
       { checks: { ticketMigration: resourceAccess('TICKET-MIGRATION', AccessType.ADMIN) }, workspaceScoped: true },
