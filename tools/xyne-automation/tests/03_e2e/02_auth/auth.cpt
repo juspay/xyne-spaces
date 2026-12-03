@@ -21,9 +21,5 @@
 * Switching to main browser
 
 # Skipping user onboarding
-* verifying user is redirected to "/onboarding"
-* typing "Test Onboarding User" in "input[placeholder='Enter your full name']"
-* typing "QA Engineer" in "input[placeholder='Ex: Product Manager']"
-* clicking button with text "Next"
 * verifying user is redirected to "/chat/dir/*"
 * skipping xyne-ai-onboarding overlay
