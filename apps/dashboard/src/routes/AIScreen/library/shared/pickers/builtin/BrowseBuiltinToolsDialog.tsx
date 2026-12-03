@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { cn } from '@/utils/classNames';
 import { searchByNameThenDescription } from '../../librarySearch';
-import { BROWSE_CARD, BROWSE_CARD_IDLE, BROWSE_CARD_SELECTED } from '../../primitives/browseCard';
-import { MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
+import {
+  BROWSE_CARD,
+  BROWSE_CARD_CHEVRON,
+  BROWSE_CARD_IDLE,
+  BROWSE_CARD_SELECTED,
+  BROWSE_CARD_TOGGLE,
+} from '../../primitives/browseCard';
+import { ChevronRight, MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import {
   BrowseDialog,
   handleBrowseDialogOpenChange,
@@ -59,7 +65,7 @@ const BuiltinCard = ({
       data-track-name='Create agent v2: open built-in detail'
       className={cn(BROWSE_CARD, enabled ? BROWSE_CARD_SELECTED : BROWSE_CARD_IDLE)}
     >
-      <span className='flex w-full items-center gap-2'>
+      <span className='flex w-full items-center gap-2 pr-14'>
         <span className='flex min-w-0 items-center gap-2'>
           <span className='truncate text-sm font-medium leading-5 text-foreground'>
             {entry.label}
@@ -75,6 +81,7 @@ const BuiltinCard = ({
           : `${entry.tools.length} tools available`}
       </span>
     </button>
+    <ChevronRight className={BROWSE_CARD_CHEVRON} aria-hidden />
 
     <button
       type='button'
@@ -83,7 +90,7 @@ const BuiltinCard = ({
       title={enabled ? `Remove ${entry.label}` : `Add all ${entry.label} tools`}
       data-track-category='Claw Agents'
       data-track-name='Create agent v2: quick toggle built-in group'
-      className='absolute right-4 top-4 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100'
+      className={BROWSE_CARD_TOGGLE}
     >
       {enabled ? (
         <MultipleCrossCancelDefault className='size-4' aria-hidden />

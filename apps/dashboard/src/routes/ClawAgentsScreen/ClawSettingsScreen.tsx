@@ -259,7 +259,7 @@ const AIProvidersSection = ({
       <SectionHeader
         icon={Sparkles}
         title='AI Providers'
-        description='Connect AI services your agents can use.'
+        description='Your own keys and logins, used on Xyne’s servers. When an agent you run uses one of these providers, your key replaces the agent’s and the cost goes to you. Leave a provider empty to use the agent’s own key.'
       />
 
       {loading ? (
@@ -1191,7 +1191,8 @@ const ClawSettingsScreen = (): ReactElement => {
       <div className='mb-6 flex flex-col gap-1'>
         <h1 className='text-lg font-semibold text-foreground'>Settings</h1>
         <p className='text-sm text-muted-foreground'>
-          Connect this machine and configure AI providers.
+          Your own AI setup. It applies only to runs you start; an agent&apos;s shared keys are on
+          its Model card.
         </p>
       </div>
 

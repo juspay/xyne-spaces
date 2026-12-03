@@ -258,8 +258,9 @@ const LocalHarnessSection = (): ReactElement | null => {
         <h2 className='text-sm font-semibold text-foreground'>Local harness</h2>
       </div>
       <p className='mt-0.5 text-sm text-muted-foreground'>
-        Connect the coding CLIs installed on this machine and run agents on your own login. Tools,
-        permissions and approvals still run on Xyne’s servers — only the model runs here.
+        Run your agents with the Claude Code or Codex CLI on this computer, signed in as you. Only
+        the model runs here, so keep this app open; tools, permissions and approvals still run on
+        Xyne’s servers.
       </p>
     </div>
   );

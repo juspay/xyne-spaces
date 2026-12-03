@@ -177,7 +177,7 @@ export const NAV_ITEMS: AINavItem[] = [
   {
     key: 'settings',
     label: 'Settings',
-    description: 'AI preferences and custom instructions',
+    description: 'Your AI keys and this computer',
     icon: Settings01 as NavIcon,
     to: '/ai/settings',
   },
