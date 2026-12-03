@@ -76,7 +76,6 @@ import {
   ELECTRON_UPDATE_NUDGE_ENABLED,
 } from '../components/ElectronUpdateNudge/ElectronUpdateNudge';
 import { SosAlertBanner } from '../components/SosAlert/SosAlertBanner';
-import { SlashCommandArtifactBanner } from '../components/Chat/SlashCommandArtifactBanner';
 import { SlashCommandArtifactSideEffectProvider } from '../components/Chat/SlashCommandArtifactSideEffects';
 import { CallFromRecentsHandler } from '../components/CallFromRecentsHandler/CallFromRecentsHandler';
 import { CloudAgentFloatingHost } from '../components/xyne-desk/CloudAgentDock/CloudAgentDock';
@@ -751,7 +750,6 @@ const AppRoot = (): ReactElement => {
                 <AssistantPanelTrigger />
                 <AIOnboardingOverlay />
                 <SlashCommandArtifactSideEffectProvider>
-                  {!isInPanelWebview && <SlashCommandArtifactBanner />}
                   <EditProvider>
                     {shouldShowMobileHeader && externalId && (
                       <MobileCallHeader
