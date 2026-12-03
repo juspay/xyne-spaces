@@ -35,7 +35,7 @@ export async function askDecision(
   let run = await askEngine(engine, feature, state, questions, timeoutMs, signal, options);
   for (let retry = 1; retry <= retries && run.outcome === 'failed' && !signal?.aborted; retry++) {
     recordRun(feature, run, role);
-    await sleep(RETRY_DELAY_MS * retry);
+    await sleep(RETRY_DELAY_MS * 2 ** retry); // doubles each retry: 2 s, 4 s, 8 s, ...
     run = await askEngine(engine, feature, state, questions, timeoutMs, signal, options);
   }
   // Cancelled by the caller: says nothing about the engine.

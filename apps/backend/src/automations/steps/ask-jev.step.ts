@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger';
 
 const JEV_TIMEOUT_MS = 30_000;
 /** Tries after the first when the Jev call fails (timeout, network or error status). */
-const JEV_RETRIES = 2;
+const JEV_RETRIES = 3;
 const QUESTION_KEY = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 // Schemas are built fresh per use: a shared instance becomes a JSON-schema $ref the step form can't follow.
