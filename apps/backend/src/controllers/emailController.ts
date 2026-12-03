@@ -49,6 +49,7 @@ import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService
 import { v4 as uuidv4 } from 'uuid';
 import { escapeYqlString } from '@/utils/yqlEscape';
 import { ContractError, controller } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 
 interface ReplyEmailRequest {
   body: string;
@@ -61,6 +62,12 @@ interface ReplyEmailRequest {
   subject?: string;
   draftId?: string;
   from?: string;
+}
+
+/** What a reply answers: the status and the JSON body (the success, or the refusal). */
+export interface ReplyOutcome {
+  status: number;
+  body: Record<string, unknown>;
 }
 
 export class EmailController {
@@ -81,27 +88,41 @@ export class EmailController {
    *
    * Allows attachment-only sends (empty body) when at least one
    * `attachmentIds` entry is provided.
+   *
+   * The dashboard's route is typed (api/email/email.controller.ts); this
+   * Express handler serves the Xyne Apps mount (apps/routes/email.ts). Both
+   * answer what sendReply returns.
    */
   replyToEmail = async (req: Request, res: Response) => {
+    const { status, body } = await this.sendReply(req.params.conversationId, req.body, req.user);
+    return res.status(status).json(body);
+  };
+
+  /** The reply itself: the status and JSON body to answer with. */
+  sendReply = async (
+    conversationId: string,
+    reqBody: ReplyEmailRequest,
+    user: AuthenticatedUser | undefined,
+  ): Promise<ReplyOutcome> => {
+    const out = (status: number, body: ReplyOutcome['body']): ReplyOutcome => ({ status, body });
     try {
-      const { conversationId } = req.params;
       const { body, type, to: customTo, cc: customCc, bcc: customBcc, replyToEmailId, subject: requestSubject } =
-        req.body as ReplyEmailRequest;
+        reqBody;
       const {
         draftId,
-      } = req.body as ReplyEmailRequest;
-      const attachmentIds: string[] = Array.isArray(req.body.attachmentIds) ? req.body.attachmentIds : [];
+      } = reqBody;
+      const attachmentIds: string[] = Array.isArray(reqBody.attachmentIds) ? reqBody.attachmentIds : [];
 
       // Validate input — body OR at least one attachment is required.
       if ((typeof body !== 'string' || body.trim().length === 0) && attachmentIds.length === 0) {
-        return res.status(400).json({ error: 'Body or at least one attachment is required' });
+        return out(400, { error: 'Body or at least one attachment is required' });
       }
       if (typeof body !== 'undefined' && typeof body !== 'string') {
-        return res.status(400).json({ error: 'Body must be a string' });
+        return out(400, { error: 'Body must be a string' });
       }
 
       if (!type || !['REPLY', 'REPLY_ALL'].includes(type)) {
-        return res.status(400).json({ error: 'Type must be REPLY or REPLY_ALL' });
+        return out(400, { error: 'Type must be REPLY or REPLY_ALL' });
       }
 
       const safeBody = typeof body === 'string' ? body : '';
@@ -109,15 +130,15 @@ export class EmailController {
       // 1. Fetch conversation
       const conversation = await this.conversationRepo.findById(conversationId);
       if (!conversation) {
-        return res.status(404).json({ error: 'Conversation not found' });
+        return out(404, { error: 'Conversation not found' });
       }
 
       // 1a. Channel membership gate: only participants of the conversation's
       // channel may send replies. Mirrors the Zero ACL enforcement on the read
       // side so the write path can't be used to bypass channel ACLs.
-      const userId = req.user?.id;
+      const userId = user?.id;
       if (!userId) {
-        return res.status(401).json({ error: 'Unauthenticated' });
+        return out(401, { error: 'Unauthenticated' });
       }
       const isMember = await this.channelParticipantRepo.isParticipant(
         conversation.channelId,
@@ -129,7 +150,7 @@ export class EmailController {
           channelId: conversation.channelId,
           conversationId,
         });
-        return res.status(403).json({ error: 'Not a member of this channel' });
+        return out(403, { error: 'Not a member of this channel' });
       }
 
       // Check if email reply is disabled for this ticket (e.g., during Auto RCA generation)
@@ -144,7 +165,7 @@ export class EmailController {
             ticketId: ticket.id,
             conversationId,
           });
-          return res.status(403).json({
+          return out(403, {
             error: 'email_reply_disabled',
             message: 'Email sending is temporarily disabled for this ticket. An automated process is in progress.',
           });
@@ -174,7 +195,7 @@ export class EmailController {
       // Most recent email (first in DESC-ordered array) — used as isReplyTo for Zoho threading
       const latestEmail = emails[0];
       if (isFirstEmail && !requestSubject?.trim()) {
-        return res.status(400).json({
+        return out(400, {
           error: 'subject is required for the first email on this ticket — there is no earlier email to reply to',
         });
       }
@@ -182,12 +203,12 @@ export class EmailController {
       // 4. Get external source for credentials
       const channel = await this.channelRepo.findById(conversation.channelId);
       if (!channel) {
-        return res.status(404).json({ error: 'Channel not found' });
+        return out(404, { error: 'Channel not found' });
       }
 
       const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
       if (!externalSource) {
-        return res.status(400).json({
+        return out(400, {
           error: 'no_mailbox',
           message: `#${channel.name} has no mailbox connected, so email cannot be sent from it. Email replies need an EMAIL desk with a connected Google, Microsoft or Zoho mailbox; this channel is ${channel.type}.`,
         });
@@ -207,13 +228,13 @@ export class EmailController {
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channel.id);
       if (!preference?.ownerUserId) {
-        return res.status(400).json({
+        return out(400, {
           error: 'Desk owner not configured for this channel. Set ownerUserId in EmailChannelPreference.',
         });
       }
       const owner = await this.userRepo.findById(preference.ownerUserId);
       if (!owner?.email) {
-        return res.status(400).json({ error: 'Desk owner user not found or has no email.' });
+        return out(400, { error: 'Desk owner user not found or has no email.' });
       }
       // Resolution priority for the From address on outbound mail:
       //   0. Caller-supplied `from` — explicit override, highest priority.
@@ -223,7 +244,7 @@ export class EmailController {
       //      cleaning legacy displayName wrappers like "Microsoft (foo@bar.com)".
       //   3. Owner's user-account email — last-resort fallback when there's no
       //      integration or the displayName doesn't contain a parseable email.
-      const { from: requestedFrom } = req.body as ReplyEmailRequest;
+      const { from: requestedFrom } = reqBody;
       const fromEmailAddress =
         requestedFrom ||
         preference.sendAsEmail ||
@@ -231,7 +252,7 @@ export class EmailController {
         owner.email;
 
       if (!customTo || customTo.length === 0) {
-        return res.status(400).json({ error: 'Recipients required' });
+        return out(400, { error: 'Recipients required' });
       }
       const toRecipients = customTo;
       const ccRecipients = customCc || [];
@@ -252,7 +273,7 @@ export class EmailController {
             conversationId,
             denied,
           });
-          return res.status(403).json({ error: 'Unauthorized attachment access' });
+          return out(403, { error: 'Unauthorized attachment access' });
         }
       }
 
@@ -316,7 +337,7 @@ export class EmailController {
         // No provider thread exists yet, so every provider takes the same
         // path: send a new mail and let its thread id become this ticket's.
         if (!adapter.sendMailNew) {
-          return res.status(400).json({
+          return out(400, {
             error: `Provider ${externalSource.sourceType} cannot start a new email thread on an existing ticket`,
           });
         }
@@ -400,7 +421,7 @@ export class EmailController {
         event: 'email_sent',
         type,
         channelName: channel.name,
-        userEmail: req.user?.email,
+        userEmail: user?.email,
       });
 
       // 6. Save reply in database
@@ -471,7 +492,7 @@ export class EmailController {
       // no new enum value / migration is needed (see also 'stageFormFile' / 'customField').
       try {
         const replyingUser = await this.userRepo.findById(userId);
-        const replierName = replyingUser?.name || req.user?.name || 'Someone';
+        const replierName = replyingUser?.name || user?.name || 'Someone';
         const verb = isFirstEmail ? 'sent an email' : 'replied to the email';
 
         const ticketForActivity = await db.ticket.findFirst({
@@ -682,7 +703,7 @@ export class EmailController {
 
       logger.info(`[EmailController] Reply sent. Email ID: ${newEmail.id}, Thread ID: ${result.threadId}`);
 
-      return res.status(200).json({
+      return out(200, {
         success: true,
         emailId: newEmail.id,
         threadId: result.threadId,
@@ -693,7 +714,7 @@ export class EmailController {
         logger.error('[EmailController] Reply aborted — attachment upload failed', {
           failed: error.failedAttachments.map(f => f.name),
         });
-        return res.status(422).json({
+        return out(422, {
           error: 'attachment_upload_failed',
           message: error.message,
           failedAttachments: error.failedAttachments,
@@ -707,7 +728,7 @@ export class EmailController {
         code: error?.code,
         status: error?.response?.status,
       });
-      return res.status(500).json({
+      return out(500, {
         error: 'Failed to send email reply',
         message: error?.message,
       });

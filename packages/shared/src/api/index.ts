@@ -11,6 +11,7 @@ import { cacConfig } from './cac-config/index.js';
 import { subTickets } from './sub-tickets/index.js';
 import { conversationLabels } from './conversation-labels/index.js';
 import { channels } from './channels/index.js';
+import { conversations } from './conversations/index.js';
 import { dailyBrief } from './daily-brief/index.js';
 import { health } from './health/index.js';
 import { lotusConfig } from './lotus-config/index.js';
@@ -54,8 +55,10 @@ import { analyticsQuery } from './analytics-query/index.js';
 import { xyneAi } from './xyne-ai/index.js';
 import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
+import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
 import { voiceInput } from './voice-input/index.js';
+import { tts } from './tts/index.js';
 import { ticketReports } from './ticket-reports/index.js';
 import { notionMigration } from './notion-migration/index.js';
 import { callLobby } from './call-lobby/index.js';
@@ -64,10 +67,31 @@ import { admin } from './admin/index.js';
 import { auditLogs } from './audit-logs/index.js';
 import { transit } from './transit/index.js';
 import { encryption } from './encryption/index.js';
+import { encryptionManifest } from './encryption-manifest/index.js';
+import { drafts } from './drafts/index.js';
 import { mettle } from './mettle/index.js';
 import { linkPreview } from './link-preview/index.js';
 import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
+import { tickets } from './tickets/index.js';
+import { vespaSearch } from './vespa-search/index.js';
+import { query } from './query/index.js';
+import { memory } from './memory/index.js';
+import { canvas } from './canvas/index.js';
+import { externalSourceSync } from './external-source-sync/index.js';
+import { sdlc } from './sdlc/index.js';
+import { internal } from './internal/index.js';
+import { webhooks } from './webhooks/index.js';
+import { livekit } from './livekit/index.js';
+import { automationWebhooks } from './automation-webhooks/index.js';
+import { sam } from './sam/index.js';
+import { recordingTemplate } from './recording-template/index.js';
+import { joinRequests } from './join-requests/index.js';
+import { community } from './community/index.js';
+import { ysweet } from './ysweet/index.js';
+import { formFieldValues } from './form-field-values/index.js';
+import { officeConversion } from './office-conversion/index.js';
+import { flow } from './flow/index.js';
 
 /**
  * The API: every typed REST route, as a tree that mirrors the URL and the folders of this
@@ -88,6 +112,7 @@ export const api = route('', {
   subTickets,
   conversationLabels,
   channels,
+  conversations,
   dailyBrief,
   health,
   lotusConfig,
@@ -133,6 +158,7 @@ export const api = route('', {
   calls,
   attachments,
   voiceInput,
+  tts,
   ticketReports,
   notionMigration,
   callLobby,
@@ -141,10 +167,32 @@ export const api = route('', {
   auditLogs,
   transit,
   encryption,
+  encryptionManifest,
+  drafts,
   mettle,
   linkPreview,
   searchMetrics,
   merchants,
+  tickets,
+  vespaSearch,
+  query,
+  memory,
+  canvas,
+  meet,
+  externalSourceSync,
+  sdlc,
+  internal,
+  webhooks,
+  livekit,
+  automationWebhooks,
+  sam,
+  recordingTemplate,
+  joinRequests,
+  community,
+  ysweet,
+  formFieldValues,
+  officeConversion,
+  flow,
 });
 
 /**
@@ -199,6 +247,17 @@ export const auth = defineAuth(api, {
   subTickets: 'session',
   conversationLabels: 'session',
   channels: 'session',
+  conversations: {
+    claw: 'user-or-app',
+    threads: 'session',
+    approveReplyDraft: 'session',
+    declineReplyDraft: 'session',
+    recentVisited: 'session',
+    message: 'session',
+    byMessage: 'session',
+    agentProgress: 'session',
+    agentCancel: 'session',
+  },
   dailyBrief: 'session',
   health: {
     details: 'session',
@@ -217,7 +276,7 @@ export const auth = defineAuth(api, {
   userAssignmentState: 'session',
   userGroups: 'session',
   forms: 'session',
-  deskMetrics: 'session',
+  deskMetrics: { claw: 'user-or-app', aggregate: 'session', desks: 'session' },
   users: 'session',
   userManagement: 'session',
   calendar: {
@@ -228,6 +287,11 @@ export const auth = defineAuth(api, {
     },
     sync: 'session',
     watch: 'session',
+    // The provider's notification is checked against the stored subscription.
+    webhooks: {
+      googleCalendar: 'public',
+      microsoftCalendar: 'public',
+    },
   },
   invitations: {
     approve: 'session',
@@ -244,7 +308,7 @@ export const auth = defineAuth(api, {
   email: 'session',
   tags: 'session',
   automations: 'session',
-  dashboard: 'session',
+  dashboard: { claw: 'user-or-app', datasource: 'session', query: 'session', ai: 'session' },
   dashboards: 'session',
   csat: {
     form: 'public',
@@ -275,6 +339,8 @@ export const auth = defineAuth(api, {
       connectRecordingEmailInit: 'session',
       connectWorkspace: 'session',
       connectWorkspaceInit: 'session',
+      seedSyncCursors: 'session',
+      migrateToSharedSub: 'session',
     },
     microsoft: {
       callback: 'public',
@@ -323,8 +389,19 @@ export const auth = defineAuth(api, {
       socialMediaDisconnect: 'session',
       socialMediaReply: 'session',
       socialMediaSync: 'session',
+      xAccountDisconnect: 'session',
+      xAccountReconnect: 'session',
+      xAccounts: 'session',
+      xAddAccount: 'session',
+      xAppKeys: 'session',
+      xchatDisable: 'session',
+      xchatEnable: 'session',
+      xOAuthCallback: 'public',
+      xOAuthCallbackUrl: 'session',
+      xOAuthStart: 'session',
     },
     workspaceDesk: 'session',
+    telephony: 'session',
   },
   test: {
     channelParticipants: 'public',
@@ -380,9 +457,25 @@ export const auth = defineAuth(api, {
   analyticsQuery: 'session',
   xyneAi: 'session',
   collections: 'session',
-  calls: 'session',
+  calls: {
+    claw: 'user-or-app',
+    admin: 'session',
+    series: 'session',
+    schedule: 'session',
+    recordings: 'session',
+    backgrounds: 'session',
+    chat: 'session',
+    user: 'session',
+    call: 'session',
+    backgroundImage: 'session',
+    downloadTranscript: 'session',
+    downloadRecording: 'session',
+    downloadCallRecording: 'session',
+    saveWhiteboard: 'session',
+  },
   attachments: 'session',
   voiceInput: 'session',
+  tts: 'session',
   ticketReports: 'session',
   notionMigration: {
     oauthCallback: 'public',
@@ -408,8 +501,117 @@ export const auth = defineAuth(api, {
   auditLogs: 'session',
   transit: 'session',
   encryption: 'session',
+  encryptionManifest: 'session',
+  drafts: 'session',
   mettle: 'session',
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
+  tickets: { claw: 'user-or-app', emails: 'session' },
+  query: { claw: 'user-or-app' },
+  meet: 'sam-service',
+  externalSourceSync: 'session',
+  memory: {
+    claw: 'user-or-app',
+    search: 'session',
+    index: 'session',
+    replaceSession: 'session',
+    sessionHistory: 'session',
+    deleteSessions: 'session',
+    vespaMemory: 'session',
+    update: 'session',
+    delete: 'session',
+  },
+  vespaSearch: { claw: 'user-or-app', search: 'session', intent: 'session', schema: 'session' },
+  sdlc: 'session',
+  canvas: {
+    claw: 'user-or-app',
+    labelSuggestions: 'session',
+    labels: 'session',
+    addLabels: 'session',
+    removeLabels: 'session',
+    mentions: 'session',
+    upload: 'session',
+    create: 'session',
+  },
+  // Each webhook checks its sender itself (HMAC signature, LiveKit token, URL secret).
+  webhooks: {
+    github: 'public',
+    githubWorkspace: 'public',
+    bitbucket: 'public',
+    qaAlerts: 'public',
+  },
+  livekit: {
+    webhook: 'public',
+  },
+  automationWebhooks: {
+    trigger: 'public',
+  },
+  sam: 'sam-service',
+  // Egress's LiveKit recorder token, checked by the controller.
+  recordingTemplate: {
+    egressCallKey: 'public',
+    egressStorageKey: 'public',
+  },
+  // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
+  joinRequests: {
+    list: 'session',
+    request: 'public',
+    review: 'session',
+  },
+  community: {
+    joinRequests: 'session',
+    join: 'public',
+    review: 'session',
+  },
+  ysweet: {
+    auth: 'session',
+    validate: 'ysweet-token',
+  },
+  formFieldValues: 'session',
+  officeConversion: 'session',
+  flow: 'session',
+  internal: {
+    // The S2S key check app.ts used (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) is the controllers' access check.
+    sdlc: {
+      agent: {
+        repositoryContext: 'public',
+        hubKnowledge: 'public',
+        hubSkill: 'public',
+        registered: 'public',
+      },
+      artifactVersions: {
+        currentList: 'public',
+        currentRead: 'public',
+        list: 'public',
+      },
+      vcs: {
+        runtimeCredentialsBootstrap: 'public',
+        pullRequests: 'public',
+      },
+      wiki: {
+        pagesList: 'public',
+        pagesWrite: 'public',
+      },
+    },
+    canvas: 's2s',
+    transitProxy: {
+      verifyToken: 'app',
+      // Checks the proxy header itself; infra lets only the proxies reach it.
+      clientManifest: 'public',
+    },
+    // The S2S key check app.ts used (INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY) is the controllers'
+    // access check: the `s2s` login accepts INTERNAL_S2S_KEY only.
+    postAsUser: 'public',
+    reactAsUser: 'public',
+    contentExtract: 'public',
+    contentExtractBatch: 'public',
+    contentComposeBatch: 'public',
+    getOrCreateDm: 'public',
+    twinReplyDraft: 'public',
+    conversationAccess: 'public',
+    autodraftCallback: 'public',
+    deskReportCallback: 'public',
+    deskCanvasCallback: 'public',
+  },
 });

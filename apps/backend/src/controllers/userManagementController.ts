@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import type { Prisma } from '@prisma/client';
 import type { Readable } from 'node:stream';
 import { UserManagementService } from '../services/userManagementService';
@@ -15,6 +14,33 @@ import { uploadConfig } from '../middleware/upload';
 const storageService = getStorageService();
 const userManagementService = UserManagementService.getInstance();
 
+/** One page of the workspace directory (`limit` 1-400, default 10; `offset`, default 0). */
+async function listDirectoryPage(query: { limit?: unknown; offset?: unknown }) {
+  try {
+    const limit = query.limit ? parseInt(query.limit as string) : 10;
+    const offset = query.offset ? parseInt(query.offset as string) : 0;
+
+    // Validate pagination parameters
+    if (limit < 1 || limit > 400) {
+      throw new ContractError(400, { error: 'Limit must be between 1 and 400' });
+    }
+
+    if (offset < 0) {
+      throw new ContractError(400, { error: 'Offset must be non-negative' });
+    }
+
+    // Directory fields only (id, name, picture, status), selected in the query itself.
+    return await userManagementService.listDirectoryUsers({
+      page: Math.floor(offset / limit) + 1,
+      pageSize: limit
+    });
+  } catch (error) {
+    if (error instanceof ContractError) throw error;
+    logger.error('Error getting all users:', error);
+    throw new ContractError(500, { error: 'Internal server error' });
+  }
+}
+
 export class UserManagementController {
   private static instance: UserManagementController;
 
@@ -27,37 +53,16 @@ export class UserManagementController {
     return UserManagementController.instance;
   }
 
-  /** GET /api/user-management/users (no ACL, untyped): the typed /users listing. */
-/**
-   * Get all users with pagination
+  /**
+   * Get all users with pagination (GET /api/users)
    */
-  getAllUsers = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const limit = req.query.limit ? parseInt(req.query.limit as string) : 10;
-      const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
+  listUsers = controller(api.users.list, async (input) => listDirectoryPage(input.query));
 
-      // Validate pagination parameters
-      if (limit < 1 || limit > 400) {
-        res.status(400).json({ error: 'Limit must be between 1 and 400' });
-        return;
-      }
-
-      if (offset < 0) {
-        res.status(400).json({ error: 'Offset must be non-negative' });
-        return;
-      }
-
-      // Directory fields only (id, name, picture, status), selected in the query itself.
-      const result = await userManagementService.listDirectoryUsers({
-        page: Math.floor(offset / limit) + 1,
-        pageSize: limit
-      });
-      res.status(200).json(result);
-    } catch (error) {
-      logger.error('Error getting all users:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
+  /**
+   * The same list for GET /api/user-management/users, behind the URL ACL as that path always was
+   * (app.ts's /api/user-management mount ran it first).
+   */
+  getAllUsers = controller(api.userManagement.users, async (input) => listDirectoryPage(input.query));
 
   /**
    * Update user status (activate/deactivate)

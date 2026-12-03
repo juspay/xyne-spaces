@@ -14,6 +14,12 @@ export const ROUTER_OPTIONS = { strict: true, caseSensitive: true } as const;
 /** Where the API router is mounted; contract paths do not carry it. */
 export const API_PREFIX = '/api';
 
+/**
+ * Where the internal API router is mounted: the app's root. Its contracts carry their whole path
+ * (`/internal/...`, the services' cluster-only addresses, which are not under /api).
+ */
+export const INTERNAL_API_PREFIX = '';
+
 declare global {
   namespace Express {
     interface Request {
@@ -29,15 +35,19 @@ type Compiled = { contract: AnyRouteContract; regexp: RegExp };
 const byMethod = new Map<string, Compiled[]>();
 const contracts = new Map<string, AnyRouteContract>();
 
-/** Called by `route(s)` for each route it mounts. A second contract for the same key is refused (logged). */
-export function registerContract(contract: AnyRouteContract): boolean {
-  if (contracts.has(contract.key)) {
-    logger.error('[contractGate] route already registered; the second one is not mounted', { route: contract.key });
+/**
+ * Called by `route(s)` for each route it mounts, with the prefix its router is mounted at (the
+ * API's `/api`, or the internal API's root). A second contract for the same address is refused (logged).
+ */
+export function registerContract(contract: AnyRouteContract, prefix: string = API_PREFIX): boolean {
+  const address = `${contract.method} ${prefix}${contract.path}`;
+  if (contracts.has(address)) {
+    logger.error('[contractGate] route already registered; the second one is not mounted', { route: address });
     return false;
   }
-  contracts.set(contract.key, contract);
+  contracts.set(address, contract);
   // Express's own route layer options: end of path, strict and case-sensitive per ROUTER_OPTIONS.
-  const regexp = pathToRegexp(API_PREFIX + contract.path, [], {
+  const regexp = pathToRegexp(prefix + contract.path, [], {
     sensitive: ROUTER_OPTIONS.caseSensitive,
     strict: ROUTER_OPTIONS.strict,
     end: true,
@@ -48,7 +58,7 @@ export function registerContract(contract: AnyRouteContract): boolean {
   return true;
 }
 
-/** The contracts registered so far, by key (tests, and the later enforcement step). */
+/** The contracts registered so far, by method and full address (tests, and the later enforcement step). */
 export function registeredContracts(): ReadonlyMap<string, AnyRouteContract> {
   return contracts;
 }

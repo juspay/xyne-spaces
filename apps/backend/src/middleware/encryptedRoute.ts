@@ -49,8 +49,23 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
     transformRequest({ contract, ...options }),
     ...(options.afterTransform ? [options.afterTransform] : []),
     makeBodyUnreadable(contract),
-    transformResponse,
+    ...(options.transformAnswer === false ? [] : [transformResponse]),
   ];
+}
+
+/**
+ * The answer half of encryptedRoute alone, for a route with no client-encrypted request field
+ * whose answer carries stored content: the request runs with DEK passthrough (rows keep their
+ * workspace-DEK ciphertext), and the JSON answer is re-encrypted for the caller's transit key
+ * (transform-response: stored ciphertext, and plaintext fields the encryption service's config
+ * names). The caller must be one transformResponse serves (a session with a transit key, or the
+ * ingress transit proxy).
+ *
+ * `transformAnswer: false` leaves the re-encryption out (the passthrough alone): the typed
+ * framework re-encrypts every answer itself as it sends it (framework/answerEncryption.ts).
+ */
+export function encryptedAnswer(options: { transformAnswer?: boolean } = {}) {
+  return options.transformAnswer === false ? [enterDekPassthrough] : [enterDekPassthrough, transformResponse];
 }
 
 export type EncryptedRouteOptions = {
@@ -70,6 +85,11 @@ export type EncryptedRouteOptions = {
    * where the typed framework checks the fields' form and derives facts of plaintext ones.
    */
   afterTransform?: (req: Request, res: Response, next: NextFunction) => void;
+  /**
+   * Whether step 4 (transformResponse) is added. The typed framework passes false: it re-encrypts
+   * every answer itself as it sends it (framework/answerEncryption.ts), so this would do it twice.
+   */
+  transformAnswer?: boolean;
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */

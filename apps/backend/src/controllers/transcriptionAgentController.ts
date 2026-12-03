@@ -15,7 +15,10 @@ import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 
 /**
  * Controller for transcription agent webhooks and tool calls
- * Handles S2S (service-to-service) authenticated requests from Python transcription agent
+ * Handles S2S (service-to-service) authenticated requests from Python transcription agent.
+ * The routes are typed (api/internal-api/transcription-agent); `getVoiceprints` and
+ * `getUserNames` are disabled (not call-scoped, so the shared agent key could read every
+ * tenant's data) and not mounted.
  */
 /** A dispatched agent may still be joining before the webhook flips the call ACTIVE. */
 const SESSION_CALL_STATUSES = new Set<CallStatus>([
@@ -54,6 +57,15 @@ const transcriptReadySchema = z.object({
   identifiedTranscript: transcriptObjectSchema.optional(),
 });
 
+/**
+ * A route's answer: the status and the JSON body (200 is the success). The typed controllers
+ * (api/internal-api/transcription-agent) send it.
+ */
+export type AgentAnswer = { status: number; body: Record<string, unknown> };
+
+/** The query string as Express parsed it (strings, arrays or objects). */
+type AgentQuery = Record<string, unknown>;
+
 /** A caller-supplied `limit` query param, parsed and bounded so one request can't pull a whole table. */
 const clampLimit = (value: unknown, fallback: number, max: number): number => {
   const parsed = typeof value === 'string' ? parseInt(value, 10) : NaN;
@@ -71,41 +83,35 @@ class TranscriptionAgentController {
    * The agent's key is shared across tenants, so scope every query in `handler` to the
    * workspace of the call named in the URL.
    */
-  inCallWorkspace =
-    (handler: (req: Request, res: Response) => Promise<void>) =>
-    async (req: Request, res: Response): Promise<void> => {
-      try {
-        const call = await repositories.calls.findByExternalId(req.params.callId);
-        if (!call) {
-          res.status(404).json({ success: false, error: 'Call not found' });
-          return;
-        }
-        await runWithContext({ userId: call.createdByUserId, workspaceId: call.workspaceId }, () => handler(req, res));
-      } catch (error) {
-        logger.error(`[TranscriptionAgent] Failed to resolve call ${req.params.callId}:`, error);
-        if (!res.headersSent) res.status(500).json({ success: false, error: 'Internal error' });
+  inCallWorkspace = async (callId: string, handler: () => Promise<AgentAnswer>): Promise<AgentAnswer> => {
+    try {
+      const call = await repositories.calls.findByExternalId(callId);
+      if (!call) {
+        return { status: 404, body: { success: false, error: 'Call not found' } };
       }
-    };
+      return await runWithContext({ userId: call.createdByUserId, workspaceId: call.workspaceId }, handler);
+    } catch (error) {
+      logger.error(`[TranscriptionAgent] Failed to resolve call ${callId}:`, error);
+      return { status: 500, body: { success: false, error: 'Internal error' } };
+    }
+  };
 
   /**
    * POST /internal/transcription-agent/:callId/transcript-ready
    * The agent calls this when the call ends, after its final flush. It sends only where the
    * transcript is (the agent stored it formatted, and sealed when the call has a storage key);
-   * the backend checks the path is this call's and answers 202 once the processing (record the
+   * the backend checks the path is this call's and answers once the processing (record the
    * transcript, then the summary) is queued: a slow summary never makes the agent retry, and a
    * backend restart mid-processing retries the job instead of losing it.
    */
-  transcriptReady = async (req: Request, res: Response): Promise<void> => {
-    const { callId } = req.params;
+  transcriptReadyAnswer = async (callId: string, body: unknown): Promise<AgentAnswer> => {
     if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
+      return { status: 400, body: { success: false, error: 'Call ID is required' } };
     }
 
-    const parsed = transcriptReadySchema.safeParse(req.body);
+    const parsed = transcriptReadySchema.safeParse(body);
     if (!parsed.success) {
-      res.status(400).json({ success: false, error: 'Invalid transcript-ready body' });
-      return;
+      return { status: 400, body: { success: false, error: 'Invalid transcript-ready body' } };
     }
     const { hasTranscript, transcript, identifiedTranscript } = parsed.data;
     if (
@@ -113,20 +119,17 @@ class TranscriptionAgentController {
       (identifiedTranscript && identifiedTranscript.path !== transcriptObjectPath(callId, true))
     ) {
       logger.warn(`[${callId}] transcript_ready_refused | reason=path_mismatch`);
-      res.status(400).json({ success: false, error: 'Transcript path is not this call\'s' });
-      return;
+      return { status: 400, body: { success: false, error: 'Transcript path is not this call\'s' } };
     }
 
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        return { status: 404, body: { success: false, error: 'Call not found' } };
       }
       if (call.callType !== CallType.HEADLESS && !(await repositories.messages.findHeadMessageByCallId(callId))) {
         logger.error(`[${callId}] transcript_ready_refused | reason=no_call_message`);
-        res.status(404).json({ success: false, error: 'Call message not found' });
-        return;
+        return { status: 404, body: { success: false, error: 'Call message not found' } };
       }
 
       // The stored object, not the request, says what it holds (entries, sealed or not).
@@ -137,16 +140,16 @@ class TranscriptionAgentController {
       if (report && transcript && report.transcript.encrypted !== transcript.encrypted) {
         logger.warn(`[${callId}] transcript_ready_encryption_mismatch | reported=${transcript.encrypted}, stored=${report.transcript.encrypted}`);
       }
-      // 202 only once the job is in Redis; if it cannot be queued the agent gets a 500 and retries.
+      // Success only once the job is in Redis; if it cannot be queued the agent gets a 500 and retries.
       const queued = await transcriptReadyQueue.enqueue(callId, report?.transcript.entryCount ?? 0);
       logger.info(
         `[${callId}] transcript_ready_accepted | has_transcript=${report !== null}, entries=${report?.transcript.entryCount ?? 0}, ` +
           `encrypted=${report?.transcript.encrypted ?? false}, identified=${report?.identified !== undefined}, queued=${queued}`,
       );
-      res.status(202).json({ success: true });
+      return { status: 200, body: { success: true, message: queued ? 'Transcript queued' : 'Transcript already queued' } };
     } catch (error) {
       logger.error(`[${callId}] transcript_ready_failed`, error);
-      if (!res.headersSent) res.status(500).json({ success: false, error: 'Failed to accept transcript' });
+      return { status: 500, body: { success: false, error: 'Failed to accept transcript' } };
     }
   };
 
@@ -160,27 +163,22 @@ class TranscriptionAgentController {
    * session, bound to the first public key that claims it: a stolen agent API key can't
    * fetch keys on its own, and LiveKit can't invent a dispatch. Retries with the same key
    * get the same answer, which is useless to anyone without the job's private key.
+   * The caller sends every answer with `Cache-Control: no-store`.
    */
-  callSession = async (req: Request, res: Response): Promise<void> => {
-    const { callId } = req.params;
-    res.set('Cache-Control', 'no-store');
-
-    const parsed = callSessionBodySchema.safeParse(req.body);
+  callSessionAnswer = async (callId: string, body: unknown): Promise<AgentAnswer> => {
+    const parsed = callSessionBodySchema.safeParse(body);
     if (!callId || !parsed.success) {
-      res.status(400).json({ success: false, error: 'callId, publicKey and dispatchId are required' });
-      return;
+      return { status: 400, body: { success: false, error: 'callId, publicKey and dispatchId are required' } };
     }
 
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        return { status: 404, body: { success: false, error: 'Call not found' } };
       }
       if (!SESSION_CALL_STATUSES.has(call.status as CallStatus)) {
         logger.warn(`[${callId}] agent_call_session_refused | reason=call_status, status=${call.status}`);
-        res.status(409).json({ success: false, error: 'Call is not running' });
-        return;
+        return { status: 409, body: { success: false, error: 'Call is not running' } };
       }
 
       const { dispatchId, publicKey, transitKeyVersion, transcriptEncryption } = parsed.data;
@@ -189,8 +187,7 @@ class TranscriptionAgentController {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
         // so the agent retries it briefly; `claimed` by another key is final.
         logger.warn(`[${callId}] agent_call_session_refused | reason=dispatch_${claim}, dispatch_id=${dispatchId}`);
-        res.status(403).json({ success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` });
-        return;
+        return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
       const [encryption, storageKey] = await Promise.all([
@@ -202,27 +199,24 @@ class TranscriptionAgentController {
       const logTranscript = `transcript_encrypted=${storageKey !== undefined}`;
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, ${logTranscript}, dispatch_id=${dispatchId}`);
-        res.json({ success: true, encrypted: false, ...transcript });
-        return;
+        return { status: 200, body: { success: true, encrypted: false, ...transcript } };
       }
 
       if (encryption.encryptedKey) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, ${logTranscript}, dispatch_id=${dispatchId}`);
-        res.json({ success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...transcript });
-        return;
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...transcript } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
       logger.info(`[${callId}] agent_call_session_issued | encrypted=true, ${logTranscript}, dispatch_id=${dispatchId}`);
-      res.json({ success: true, encrypted: true, sealedKey, ...transcript });
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...transcript } };
     } catch (error) {
       if (error instanceof AgentTranscriptKeyRequiredError) {
         // Final: an agent that can't seal the transcript must not join, and retrying can't change it.
         logger.warn(`[${callId}] agent_call_session_refused | reason=transcript_key_required`);
-        res.status(403).json({ success: false, error: 'This agent cannot encrypt the transcript', reason: 'transcript_key_required' });
-        return;
+        return { status: 403, body: { success: false, error: 'This agent cannot encrypt the transcript', reason: 'transcript_key_required' } };
       }
       logger.error(`[${callId}] agent_call_session_failed`, error);
-      res.status(500).json({ success: false, error: 'Failed to open call session' });
+      return { status: 500, body: { success: false, error: 'Failed to open call session' } };
     }
   };
 
@@ -231,19 +225,16 @@ class TranscriptionAgentController {
    * Get tickets assigned to a specific user (by userId)
    * Query params: userId, status (optional), limit (optional, default 10)
    */
-  getMyTickets = async (req: Request, res: Response): Promise<void> => {
-    const { callId } = req.params;
-    const { userId, status, limit = '10' } = req.query;
+  myTicketsAnswer = async (callId: string, query: AgentQuery): Promise<AgentAnswer> => {
+    const { userId, status, limit = '10' } = query;
 
     try {
       if (!callId) {
-        res.status(400).json({ success: false, error: 'callId is required' });
-        return;
+        return { status: 400, body: { success: false, error: 'callId is required' } };
       }
 
       if (!userId || typeof userId !== 'string') {
-        res.status(400).json({ success: false, error: 'userId is required' });
-        return;
+        return { status: 400, body: { success: false, error: 'userId is required' } };
       }
 
       logger.info(`[GetMyTickets] Fetching tickets for user ${userId} in call ${callId}`);
@@ -254,16 +245,14 @@ class TranscriptionAgentController {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
         logger.error(`[GetMyTickets] Call not found: ${callId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        return { status: 404, body: { success: false, error: 'Call not found' } };
       }
 
       // The agent's key is shared, so only answer for someone who is actually in this call.
       const isInCall = userId === call.createdByUserId || (await repositories.calls.findParticipant(call.id, userId)) !== null;
       if (!isInCall) {
         logger.warn(`[GetMyTickets] Refused: user ${userId} is not a participant of call ${callId}`);
-        res.status(403).json({ success: false, error: 'User is not a participant of this call' });
-        return;
+        return { status: 403, body: { success: false, error: 'User is not a participant of this call' } };
       }
 
       // Build query filters
@@ -296,14 +285,17 @@ class TranscriptionAgentController {
 
       logger.info(`[GetMyTickets] Found ${tickets.length} tickets for user ${userId}`);
 
-      res.json({
-        success: true,
-        tickets,
-        count: tickets.length,
-      });
+      return {
+        status: 200,
+        body: {
+          success: true,
+          tickets,
+          count: tickets.length,
+        },
+      };
     } catch (error) {
       logger.error(`[GetMyTickets] Failed to get tickets for call ${callId}:`, error);
-      res.status(500).json({ success: false, error: 'Failed to get tickets' });
+      return { status: 500, body: { success: false, error: 'Failed to get tickets' } };
     }
   };
 
@@ -312,19 +304,16 @@ class TranscriptionAgentController {
    * Search users by name for AI assistant invite feature
    * Query params: q (search query), limit (optional, default 5), excludeUserIds (optional array of user IDs to exclude)
    */
-  searchUsers = async (req: Request, res: Response): Promise<void> => {
-    const { callId } = req.params;
-    const { q, limit = '5', excludeUserIds } = req.query;
+  searchUsersAnswer = async (callId: string, query: AgentQuery): Promise<AgentAnswer> => {
+    const { q, limit = '5', excludeUserIds } = query;
 
     try {
       if (!callId) {
-        res.status(400).json({ success: false, error: 'callId is required' });
-        return;
+        return { status: 400, body: { success: false, error: 'callId is required' } };
       }
 
       if (!q || typeof q !== 'string' || q.trim().length < 2) {
-        res.status(400).json({ success: false, error: 'Search query (q) of at least 2 characters is required' });
-        return;
+        return { status: 400, body: { success: false, error: 'Search query (q) of at least 2 characters is required' } };
       }
 
       logger.info(`[SearchUsers] Searching users with query "${q}" for call ${callId}`);
@@ -359,14 +348,17 @@ class TranscriptionAgentController {
 
       logger.info(`[SearchUsers] Found ${users.length} users matching "${q}"${excludedIds.length > 0 ? ` (excluding ${excludedIds.length} users)` : ''}`);
 
-      res.json({
-        success: true,
-        users,
-        count: users.length,
-      });
+      return {
+        status: 200,
+        body: {
+          success: true,
+          users,
+          count: users.length,
+        },
+      };
     } catch (error) {
       logger.error(`[SearchUsers] Failed to search users for call ${callId}:`, error);
-      res.status(500).json({ success: false, error: 'Failed to search users' });
+      return { status: 500, body: { success: false, error: 'Failed to search users' } };
     }
   };
 

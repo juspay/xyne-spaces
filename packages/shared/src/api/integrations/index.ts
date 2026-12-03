@@ -9,6 +9,7 @@ import { integrationsSlackDesk } from './slack-desk/index.js';
 import { integrationsAppDesk } from './app-desk/index.js';
 import { integrationsWorkspaceDesk } from './workspace-desk/index.js';
 import { integrationsDesk } from './desk/index.js';
+import { telephony } from './telephony/index.js';
 
 const dateish = z.union([z.date(), z.string()]);
 
@@ -136,4 +137,5 @@ export const integrations = route('/integrations', {
   appDesk: integrationsAppDesk,
   workspaceDesk: integrationsWorkspaceDesk,
   desk: integrationsDesk,
+  telephony,
 });

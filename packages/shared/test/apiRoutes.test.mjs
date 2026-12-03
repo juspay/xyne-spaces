@@ -321,7 +321,7 @@ test('organizations, reactions, channels and labels contracts keep the controlle
 // (claw-auth's daily-brief answers) and are listed here on purpose; a new route with `z.unknown()`
 // as its whole response fails this test.
 test('API table: no route has an open (z.unknown()) response unless it is a listed passthrough', () => {
-  const PASSTHROUGH = new Set(['GET /daily-brief/config', 'PUT /daily-brief/config', 'GET /daily-brief/settings', 'PUT /daily-brief/settings', 'GET /daily-brief/latest', 'GET /daily-brief/history', 'GET /daily-brief/dates', 'GET /daily-brief/by-date/:date']);
+  const PASSTHROUGH = new Set(['GET /daily-brief/config', 'PUT /daily-brief/config', 'GET /daily-brief/settings', 'PUT /daily-brief/settings', 'GET /daily-brief/latest', 'GET /daily-brief/history', 'GET /daily-brief/dates', 'GET /daily-brief/by-date/:date', 'POST /conversations/:conversationId/agent-cancel']);
   const open = routeContracts(api)
     .filter((c) => (c.response._zod?.def?.type ?? c.response.def?.type) === 'unknown')
     .map((c) => c.key)
@@ -375,7 +375,7 @@ test('the API table is a tree of routers: paths compose from the folders', () =>
   assert.equal(api.channels.tagsConfig.get.key, 'GET /channels/:channelId/tags-config');
   assert.equal(api.messages.reactions.bulk.key, 'POST /messages/reactions/bulk');
   assert.equal(api.organizations.list.key, 'GET /organizations');
-  assert.equal(routeContracts(api).length, 537);
+  assert.equal(routeContracts(api).length, 780);
 });
 
 test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', () => {

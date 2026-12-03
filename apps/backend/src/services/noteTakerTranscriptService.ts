@@ -49,7 +49,7 @@ interface DetailedSummaryCanvasResult {
 /**
  * NOTE_TAKER (HEADLESS / "Xyne Oats") call transcript pipeline.
  *
- * Entry points: transcriptionAgentController.transcriptReady and
+ * Entry points: transcriptionAgentController.transcriptReadyAnswer and
  * livekitWebhookController's room_finished reconcile fallback route
  * NOTE_TAKER calls here directly, before any channel/message-based logic runs.
  * Note-taker calls never have a channel and never have a message/conversation

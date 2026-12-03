@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import { apiInstance } from '../../services/clients/apiClient';
 import { cn } from '../../utils/classNames';
+import { getApiErrorMessage } from '../../utils/apiError';
 
 const Card = ({
   children,
@@ -52,7 +53,7 @@ const formatDate = (value: string): string =>
 
 export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactElement => {
   const [requests, setRequests] = useState<WorkspaceJoinRequest[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [reviewingRequestId, setReviewingRequestId] = useState<string | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
@@ -66,7 +67,7 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
       );
       setRequests(response.data.requests || []);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load join requests';
+      const message = getApiErrorMessage(error, 'Failed to load join requests');
       toast.error(message);
     } finally {
       setIsLoading(false);
@@ -106,7 +107,7 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
       });
       await loadRequests();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to review join request';
+      const message = getApiErrorMessage(error, 'Failed to review join request');
       toast.error(message);
     } finally {
       setReviewingRequestId(null);
@@ -123,7 +124,7 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
           <div>
             <h2 className='text-sm font-medium text-foreground'>Workspace Join Requests</h2>
             <p className='mt-1 text-xs text-muted-foreground'>
-              Organization admins approve access to request-based workspaces.
+              Organisation admins approve access to request-based workspaces.
             </p>
           </div>
         </div>
