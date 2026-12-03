@@ -798,7 +798,7 @@ export class TicketRepository {
     },
     updatedBy: string,
     options: { cascadeFlow?: boolean } = {},
-  ): Promise<Prisma.TicketGetPayload<{}> | null> {
+  ): Promise<void> {
     const data: Record<string, unknown> = { updatedBy, updatedAt: new Date() };
     if (fields.title !== undefined) data.title = fields.title;
     if (fields.description !== undefined) data.description = fields.description;
@@ -812,7 +812,7 @@ export class TicketRepository {
     if (fields.aiPriority !== undefined) data.aiPriority = fields.aiPriority;
 
     if (Object.keys(data).length <= 2) {
-      return null;
+      return;
     }
 
     const needsPrevRead =
@@ -1036,8 +1036,6 @@ export class TicketRepository {
         logger.error(`[Workload Sync] Failed after status or archive change on ticket ${ticketId}:`, error);
       }
     }
-
-    return updatedTicket;
   }
 
   async addTagsByName(
