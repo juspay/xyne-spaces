@@ -12,7 +12,11 @@ const callId = z.object({ callId: z.string() });
 
 /** `/transcription-agent/:callId/...`. Key order is the mount order. */
 export const transcriptionAgent = route('/transcription-agent', {
-  /** The transcript file is uploaded (optional boolean `hasTranscript`): processes it. */
+  /**
+   * The agent stored the call's transcript (`{ path, encrypted }` of `transcript` and optional
+   * `identifiedTranscript`, or `hasTranscript: false`): queues its processing (record it, then
+   * the summary). Answers once the job is queued.
+   */
   transcriptReady: {
     method: 'POST',
     path: '/:callId/transcript-ready',
@@ -22,8 +26,10 @@ export const transcriptionAgent = route('/transcription-agent', {
   },
   /**
    * The call key for an agent job before it joins the room (`publicKey`, `dispatchId`, optional
-   * `transitKeyVersion`): service-encrypted (`encryptedKey`) or sealed to the job's key
-   * (`sealedKey`). Every answer after the call lookup is `Cache-Control: no-store`.
+   * `transitKeyVersion`, `transcriptEncryption`): service-encrypted (`encryptedKey`) or sealed to
+   * the job's key (`sealedKey`), and the call's transcript storage key (`storageKey`: a grant only
+   * the agent's pinned key opens, the wrapped key stored beside the transcript, and the server
+   * key version). Every answer after the call lookup is `Cache-Control: no-store`.
    */
   session: {
     method: 'POST',
@@ -35,6 +41,7 @@ export const transcriptionAgent = route('/transcription-agent', {
       encrypted: z.boolean(),
       encryptedKey: z.string().optional(),
       sealedKey: z.object({ ephemeralPublicKey: z.string(), nonce: z.string(), ciphertext: z.string() }).optional(),
+      storageKey: z.object({ wrappedKey: z.string(), grant: z.string(), keyVersion: z.number() }).optional(),
     }),
   },
   /** Tickets assigned to `userId` (a participant of the call); optional `status`, `limit` (≤ 50). */

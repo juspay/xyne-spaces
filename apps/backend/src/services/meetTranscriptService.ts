@@ -27,7 +27,7 @@ import {
 } from '@/services/googleMeetApi';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
-import type { TranscriptEntry } from '@/services/transcriptService';
+import type { TranscriptEntry, TranscriptReport } from '@/services/transcriptService';
 import { logger } from '@/utils/logger';
 
 /**
@@ -249,10 +249,11 @@ class MeetTranscriptService {
   /** The existing transcript pipeline for a saved transcript. Never rejects. */
   private async runPipeline(
     call: Parameters<typeof noteTakerTranscriptService.processTranscript>[0],
+    report: TranscriptReport,
     log: Record<string, unknown>,
   ): Promise<void> {
     try {
-      await processMeetTranscriptAsOwner(call);
+      await processMeetTranscriptAsOwner(call, report);
     } catch (error) {
       logger.error(`${TAG} process_failed`, { ...log, error: error instanceof Error ? error.message : String(error) });
     }
@@ -319,11 +320,11 @@ class MeetTranscriptService {
       }
       const full = await findMeetTranscriptCall(call.id);
       if (!full || full.transcript) return false;
-      await storeMeetTranscriptAsOwner(full, result.entries);
+      const report = await storeMeetTranscriptAsOwner(full, result.entries);
       // Not awaited: the pipeline's AI outputs run on Claw and can take many
       // minutes, which would hold up the next passes. It attaches the transcript
       // first, so a later pass sees `full.transcript` and skips this meeting.
-      void this.runPipeline(full, log);
+      void this.runPipeline(full, report, log);
       logger.info(`${TAG} transcript_saved`, { ...log, lines: result.entries.length });
       return true;
     } catch (error) {

@@ -28,6 +28,8 @@ import type {
   SealYSweetDocKeyInput,
   RecordingStorageKey,
   SealRecordingStorageKeyInput,
+  CallStorageKey,
+  SealCallStorageKeyInput,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -145,6 +147,9 @@ const provider: EncryptionProvider = {
     return unsupported('sealRecordingStorageKey');
   },
 
+  async sealCallStorageKey(_input: SealCallStorageKeyInput): Promise<CallStorageKey> {
+    return unsupported('sealCallStorageKey');
+  },
 
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');

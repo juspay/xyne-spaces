@@ -5,11 +5,11 @@ import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
-import { transcriptService } from '@/services/transcriptService';
-import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
+import { transcriptObjectPath, transcriptService } from '@/services/transcriptService';
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
-import { callEncryptionService } from '@/services/callEncryptionService';
+import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
+import { AgentTranscriptKeyRequiredError, callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 // import { CallController } from './callController';
 
@@ -38,6 +38,23 @@ const callSessionBodySchema = z.object({
   dispatchId: z.string().min(1).max(128),
   /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
   transitKeyVersion: z.number().int().min(1).optional(),
+  /** The agent can seal the transcript it stores (its image has the private crypto module). */
+  transcriptEncryption: z.boolean().optional(),
+});
+
+/**
+ * Where the agent stored a transcript (python-agent TranscriptionStorage.ready_payload). Only
+ * the path: entries, times and whether it is sealed are read from the object's own metadata.
+ * `encrypted` is compared with that metadata for a log line only.
+ */
+const transcriptObjectSchema = z.object({
+  path: z.string().min(1).max(512),
+  encrypted: z.boolean(),
+});
+const transcriptReadySchema = z.object({
+  hasTranscript: z.boolean().optional(),
+  transcript: transcriptObjectSchema.optional(),
+  identifiedTranscript: transcriptObjectSchema.optional(),
 });
 
 /**
@@ -81,60 +98,58 @@ class TranscriptionAgentController {
 
   /**
    * POST /internal/transcription-agent/:callId/transcript-ready
-   * Webhook called by Python transcription agent when transcript file is uploaded to GCS
-   * The agent calls this after successfully closing the GCS stream
+   * The agent calls this when the call ends, after its final flush. It sends only where the
+   * transcript is (the agent stored it formatted, and sealed when the call has a storage key);
+   * the backend checks the path is this call's and answers once the processing (record the
+   * transcript, then the summary) is queued: a slow summary never makes the agent retry, and a
+   * backend restart mid-processing retries the job instead of losing it.
    */
   transcriptReadyAnswer = async (callId: string, body: unknown): Promise<AgentAnswer> => {
     if (!callId) {
       return { status: 400, body: { success: false, error: 'Call ID is required' } };
     }
 
-    logger.info(`[TranscriptReady] Webhook received for call ${callId}`);
+    const parsed = transcriptReadySchema.safeParse(body);
+    if (!parsed.success) {
+      return { status: 400, body: { success: false, error: 'Invalid transcript-ready body' } };
+    }
+    const { hasTranscript, transcript, identifiedTranscript } = parsed.data;
+    if (
+      (transcript && transcript.path !== transcriptObjectPath(callId)) ||
+      (identifiedTranscript && identifiedTranscript.path !== transcriptObjectPath(callId, true))
+    ) {
+      logger.warn(`[${callId}] transcript_ready_refused | reason=path_mismatch`);
+      return { status: 400, body: { success: false, error: 'Transcript path is not this call\'s' } };
+    }
 
     try {
-      // Get call details to find messageId
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
-        logger.error(`[TranscriptReady] Call not found: ${callId}`);
         return { status: 404, body: { success: false, error: 'Call not found' } };
       }
-
-      // Validate request body
-      const transcriptReadySchema = z.object({
-        hasTranscript: z.boolean().optional(),
-      });
-
-      const validationResult = transcriptReadySchema.safeParse(body);
-      if (!validationResult.success) {
-        logger.error(`[TranscriptReady] Invalid request body:`, validationResult.error);
-        return { status: 400, body: { success: false, error: 'hasTranscript must be a boolean if provided' } };
-      }
-
-      const { hasTranscript } = validationResult.data;
-      logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} for call ${callId}`);
-
-      // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message —
-      // route straight to their own pipeline, skipping the message lookup entirely.
-      if (call.callType === CallType.HEADLESS) {
-        await noteTakerTranscriptService.processTranscript(call, hasTranscript ?? true);
-        return { status: 200, body: { success: true, message: 'Note taker call processed' } };
-      }
-
-      // Find the call system message
-      const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-
-      if (!callMessage) {
-        logger.error(`[TranscriptReady] Call message not found for call: ${callId}`);
+      if (call.callType !== CallType.HEADLESS && !(await repositories.messages.findHeadMessageByCallId(callId))) {
+        logger.error(`[${callId}] transcript_ready_refused | reason=no_call_message`);
         return { status: 404, body: { success: false, error: 'Call message not found' } };
       }
 
-      // Process transcript and generate AI summary
-      await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript);
-
-      return { status: 200, body: { success: true, message: 'Transcript processed successfully' } };
+      // The stored object, not the request, says what it holds (entries, sealed or not).
+      const report = transcript || hasTranscript !== false ? await transcriptService.storedTranscriptReport(callId) : null;
+      if ((transcript || hasTranscript) && !report) {
+        logger.warn(`[${callId}] transcript_ready_without_object | path=${transcriptObjectPath(callId)}`);
+      }
+      if (report && transcript && report.transcript.encrypted !== transcript.encrypted) {
+        logger.warn(`[${callId}] transcript_ready_encryption_mismatch | reported=${transcript.encrypted}, stored=${report.transcript.encrypted}`);
+      }
+      // Success only once the job is in Redis; if it cannot be queued the agent gets a 500 and retries.
+      const queued = await transcriptReadyQueue.enqueue(callId, report?.transcript.entryCount ?? 0);
+      logger.info(
+        `[${callId}] transcript_ready_accepted | has_transcript=${report !== null}, entries=${report?.transcript.entryCount ?? 0}, ` +
+          `encrypted=${report?.transcript.encrypted ?? false}, identified=${report?.identified !== undefined}, queued=${queued}`,
+      );
+      return { status: 200, body: { success: true, message: queued ? 'Transcript queued' : 'Transcript already queued' } };
     } catch (error) {
-      logger.error(`[TranscriptReady] Failed to process transcript for call ${callId}:`, error);
-      return { status: 500, body: { success: false, error: 'Failed to process transcript' } };
+      logger.error(`[${callId}] transcript_ready_failed`, error);
+      return { status: 500, body: { success: false, error: 'Failed to accept transcript' } };
     }
   };
 
@@ -166,7 +181,7 @@ class TranscriptionAgentController {
         return { status: 409, body: { success: false, error: 'Call is not running' } };
       }
 
-      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
+      const { dispatchId, publicKey, transitKeyVersion, transcriptEncryption } = parsed.data;
       const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
@@ -175,20 +190,31 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
-      const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+      const [encryption, storageKey] = await Promise.all([
+        callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion),
+        callEncryptionService.transcriptStorageKeyForAgent(call, transcriptEncryption ? transitKeyVersion : undefined),
+      ]);
+      // The agent encrypts the transcript it writes with this key; absent, it writes plaintext.
+      const transcript = storageKey ? { storageKey } : {};
+      const logTranscript = `transcript_encrypted=${storageKey !== undefined}`;
       if (!encryption) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: false } };
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, ${logTranscript}, dispatch_id=${dispatchId}`);
+        return { status: 200, body: { success: true, encrypted: false, ...transcript } };
       }
 
       if (encryption.encryptedKey) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey } };
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, ${logTranscript}, dispatch_id=${dispatchId}`);
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...transcript } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
-      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sealedKey } };
+      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, ${logTranscript}, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...transcript } };
     } catch (error) {
+      if (error instanceof AgentTranscriptKeyRequiredError) {
+        // Final: an agent that can't seal the transcript must not join, and retrying can't change it.
+        logger.warn(`[${callId}] agent_call_session_refused | reason=transcript_key_required`);
+        return { status: 403, body: { success: false, error: 'This agent cannot encrypt the transcript', reason: 'transcript_key_required' } };
+      }
       logger.error(`[${callId}] agent_call_session_failed`, error);
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };
     }

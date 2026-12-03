@@ -20,7 +20,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from livekit import rtc
 
 from config.logging import get_logger
-from infra.agent_transit import AgentTransitError, agent_transit
+from infra.agent_transit import AgentTransit, AgentTransitError, agent_transit
+from infra import transcript_crypto
+from infra.transcript_crypto import TranscriptCryptoError, TranscriptSealer
 
 logger = get_logger(__name__)
 
@@ -37,9 +39,11 @@ class CallSessionError(Exception):
 class CallSession:
     # The call key as the clients receive it (base64 text), or None for an unencrypted call.
     call_key: Optional[str]
+    # Set when the call's transcript must be stored encrypted (the call's storage key).
+    transcript_sealer: Optional[TranscriptSealer] = None
 
     def __repr__(self) -> str:  # keep the key out of any accidental log line
-        return f"CallSession(encrypted={self.call_key is not None})"
+        return f"CallSession(encrypted={self.call_key is not None}, transcript_encrypted={self.transcript_sealer is not None})"
 
     def encryption_options(self) -> Optional[rtc.E2EEOptions]:
         if self.call_key is None:
@@ -52,6 +56,17 @@ class CallSession:
                 ratchet_window_size=0,
             )
         )
+
+
+def _transcript_sealer(room_name: str, transit: Optional[AgentTransit], storage_key: Optional[dict]) -> Optional[TranscriptSealer]:
+    if not storage_key:
+        return None
+    if transit is None:
+        raise CallSessionError("storage key issued but the agent has no transit key")
+    try:
+        return transcript_crypto.sealer_from_grant(transit, room_name, storage_key)
+    except TranscriptCryptoError as e:  # never holds key material
+        raise CallSessionError(f"transcript storage key: {e}") from None
 
 
 def _unseal(room_name: str, private_key: X25519PrivateKey, sealed: dict) -> str:
@@ -92,6 +107,9 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
     if transit is not None:
         # The service encrypts to this version of our pinned key, so agents roll keys on their own.
         body["transitKeyVersion"] = transit.version
+        # Only an agent that can encrypt the transcript (private build) asks for its key.
+        if transcript_crypto.AVAILABLE:
+            body["transcriptEncryption"] = True
 
     last_error = "no attempt"
     for attempt in range(_MAX_ATTEMPTS):
@@ -102,13 +120,16 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                 ) as response:
                     if response.status == 200:
                         data = await response.json()
+                        transcript_sealer = _transcript_sealer(room_name, transit, data.get("storageKey"))
                         if not data.get("encrypted"):
-                            return CallSession(call_key=None)
+                            return CallSession(call_key=None, transcript_sealer=transcript_sealer)
                         if data.get("encryptedKey"):
                             if transit is None:
                                 raise CallSessionError(transit_error)
-                            return CallSession(call_key=transit.open_call_key(room_name, data["encryptedKey"]))
-                        return CallSession(call_key=_unseal(room_name, private_key, data["sealedKey"]))
+                            call_key = transit.open_call_key(room_name, data["encryptedKey"])
+                        else:
+                            call_key = _unseal(room_name, private_key, data["sealedKey"])
+                        return CallSession(call_key=call_key, transcript_sealer=transcript_sealer)
                     reason = ""
                     if response.status == 403:
                         try:

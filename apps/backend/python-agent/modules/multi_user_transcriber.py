@@ -345,7 +345,7 @@ class ParticipantTranscriber(Agent):
         if not user_transcript or not user_transcript.strip():
             raise StopResponse()
         
-        # Emit transcription event (same format as ear.py)
+        # Emit transcription event
         await self._on_transcription({
             "user": self.participant_name,
             "text": user_transcript,

@@ -537,6 +537,10 @@ const envSchema = Joi.object({
   ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
+  // With storage encryption on, fail the session of an agent that cannot seal the transcript
+  // (no transit key, or an image without the private crypto module) instead of letting it
+  // write the transcript in clear. Turn on once every agent image can.
+  REQUIRE_AGENT_TRANSCRIPT_KEY: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
@@ -1501,6 +1505,7 @@ export const config = {
     enableDbDecryption: envVars.ENABLE_DB_DECRYPTION as boolean,
     enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
+    requireAgentTranscriptKey: envVars.REQUIRE_AGENT_TRANSCRIPT_KEY as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
     orgProvisionEnabled: envVars.ENC_ORG_PROVISION as boolean,

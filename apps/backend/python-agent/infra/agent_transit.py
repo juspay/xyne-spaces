@@ -14,18 +14,22 @@ Env, as for the transit proxies:
                              service's PROXY_TRANSIT_SERVER_KEYS.
 Neither set (a deploy without the encryption service): nothing loads, derived call keys only.
 
+The same key also opens the call's transcript storage key grant (`open_storage_grant`), in the
+private `xyne_object_crypto` package: the private scalar goes only to that package's grant opener.
+
 The key is decrypted once per pod, in the forkserver (agent_transit_preload), and kept only in that
 memory, which job processes inherit; see load_at_startup.
 """
 import base64
 import binascii
+import importlib
 import json
 import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -62,21 +66,18 @@ class AgentTransit:
         match = _FIELD.match(value)
         if not match:
             raise AgentTransitError("not transit ciphertext")
-        server_point = self._server_points.get(int(match.group(1)))
+        key = self._derive(int(match.group(1)), _DERIVE_INFO)
+        return _decrypt(key, match.group(2))
+
+    def _derive(self, server_version: int, info: bytes) -> bytes:
+        server_point = self._server_points.get(server_version)
         if server_point is None:
-            raise AgentTransitError(f"server key tk-{match.group(1)} is not pinned")
-        raw = base64.b64decode(match.group(2))
-        if len(raw) < _IV_LENGTH + _TAG_LENGTH:
-            raise AgentTransitError("ciphertext too short")
+            raise AgentTransitError(f"server key tk-{server_version} is not pinned")
         server_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), server_point)
         shared = self._private_key.exchange(ec.ECDH(), server_key)
         # The agent's own point is only the salt's first half: derived, never configured.
         salt = _point(self._private_key) + server_point
-        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_DERIVE_INFO).derive(shared)
-        try:
-            return AESGCM(key).decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], None).decode("utf-8")
-        except Exception:  # noqa: BLE001 - InvalidTag; never echo key material
-            raise AgentTransitError("ciphertext does not open with the agent key") from None
+        return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=info).derive(shared)
 
     def open_call_key(self, room_name: str, encrypted_key: str) -> str:
         """The call key from a service-issued `{"callId", "key"}`, refused for any other room."""
@@ -91,8 +92,35 @@ class AgentTransit:
             raise AgentTransitError("call key payload has no key")
         return key
 
+    def open_storage_grant(self, server_version: int, grant: str, call_id: str, wrapped_key: str) -> Any:
+        """The call's transcript storage key (an opaque `xyne_object_crypto.ObjectKey`) from a
+        grant made with server key `server_version`, checked for `call_id` and `wrapped_key`.
+        The private scalar is built for this call, handed only to the package, and dropped."""
+        server_point = self._server_points.get(server_version)
+        if server_point is None:
+            raise AgentTransitError(f"server key tk-{server_version} is not pinned")
+        try:
+            crypto = importlib.import_module("xyne_object_crypto")
+        except ImportError:
+            raise AgentTransitError("xyne_object_crypto is not installed") from None
+        scalar = self._private_key.private_numbers().private_value.to_bytes(32, "big")
+        return crypto.call_storage_key_from_grant(scalar, server_point, grant, call_id, wrapped_key)
+
     def __reduce__(self):
         raise TypeError("AgentTransit holds a private key and is never pickled")
+
+
+def _decrypt(key: bytes, b64: str) -> str:
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except binascii.Error:
+        raise AgentTransitError("ciphertext is not base64") from None
+    if len(raw) < _IV_LENGTH + _TAG_LENGTH:
+        raise AgentTransitError("ciphertext too short")
+    try:
+        return AESGCM(key).decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], None).decode("utf-8")
+    except Exception:  # noqa: BLE001 - InvalidTag; never echo key material
+        raise AgentTransitError("ciphertext does not open with the agent key") from None
 
 
 def parse_client_key(raw: str) -> "tuple[int, ec.EllipticCurvePrivateKey]":

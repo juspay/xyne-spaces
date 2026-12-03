@@ -2,39 +2,49 @@ const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
 const sealKeyForAgent = jest.fn();
+const transcriptStorageKeyForAgent = jest.fn();
+const findHeadMessageByCallId = jest.fn();
+const storedTranscriptReport = jest.fn();
+const enqueue = jest.fn();
+class MockAgentTranscriptKeyRequiredError extends Error {}
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
-jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId } } }));
+jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId }, messages: { findHeadMessageByCallId } } }));
 jest.mock('@/database/tenant/context', () => ({ runWithContext: jest.fn() }));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: jest.fn() }));
-jest.mock('@/services/transcriptService', () => ({ transcriptService: {} }));
-jest.mock('@/services/noteTakerTranscriptService', () => ({ noteTakerTranscriptService: {} }));
+jest.mock('@/services/transcriptService', () => ({
+  transcriptService: { storedTranscriptReport },
+  transcriptObjectPath: (callId: string, identified = false) => `transcriptions/${callId}${identified ? '_identified' : ''}.txt`,
+}));
+jest.mock('@/queues/transcriptReadyQueue', () => ({ transcriptReadyQueue: { enqueue } }));
 jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch } }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
-  callEncryptionService: { credentialsForAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
+  callEncryptionService: { credentialsForAgent, sealKeyForAgent, transcriptStorageKeyForAgent, isUsableAgentPublicKey: () => true },
+  AgentTranscriptKeyRequiredError: MockAgentTranscriptKeyRequiredError,
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', IN_PROGRESS: 'IN_PROGRESS', ENDED: 'ENDED' },
-  CallType: {},
+  CallType: { HEADLESS: 'HEADLESS' },
   TicketStatusV2: {},
 }));
 
 import { transcriptionAgentController } from './transcriptionAgentController';
 
 const session = (body: Record<string, unknown>) => transcriptionAgentController.callSessionAnswer('room-1', body);
-const body = { publicKey: 'pk', dispatchId: 'd-1', transitKeyVersion: 2 };
+const body = { publicKey: 'pk', dispatchId: 'd-1', transitKeyVersion: 2, transcriptEncryption: true };
 
 beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
+  transcriptStorageKeyForAgent.mockResolvedValue(undefined);
 });
 
 describe('POST /transcriptionAgent/:callId/session', () => {
@@ -55,16 +65,120 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sealedKey: { nonce: 'n', ciphertext: 'c' } } });
   });
 
+  it('refuses an ended call with 409 and asks the encryption service for nothing', async () => {
+    findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ENDED' });
+    const res = await session(body);
+    expect(res.status).toBe(409);
+    expect(claimAgentDispatch).not.toHaveBeenCalled();
+    expect(credentialsForAgent).not.toHaveBeenCalled();
+    expect(transcriptStorageKeyForAgent).not.toHaveBeenCalled();
+  });
+
   it('fetches no key for a dispatch the caller did not claim', async () => {
     claimAgentDispatch.mockResolvedValue('claimed');
     const res = await session(body);
     expect(res.status).toBe(403);
     expect(credentialsForAgent).not.toHaveBeenCalled();
+    expect(transcriptStorageKeyForAgent).not.toHaveBeenCalled();
+  });
+
+  it('adds the transcript storage key for the agent version it named', async () => {
+    const storageKey = { wrappedKey: 'ENC:v1|sk|w', grant: 'g', keyVersion: 3 };
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    transcriptStorageKeyForAgent.mockResolvedValue(storageKey);
+    const res = await session(body);
+    expect(transcriptStorageKeyForAgent).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'room-1' }), 2);
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', storageKey } });
+  });
+
+  it('adds the transcript storage key to an unencrypted call too', async () => {
+    const storageKey = { wrappedKey: 'w', grant: 'g', keyVersion: 3 };
+    credentialsForAgent.mockResolvedValue(undefined);
+    transcriptStorageKeyForAgent.mockResolvedValue(storageKey);
+    const res = await session(body);
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: false, storageKey } });
+  });
+
+  it('fails the session when the storage key cannot be issued, so nothing is written in clear', async () => {
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    transcriptStorageKeyForAgent.mockRejectedValue(new Error('service down'));
+    const res = await session(body);
+    expect(res.status).toBe(500);
+  });
+
+  it('asks for no transcript key for an agent that cannot seal one', async () => {
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    await session({ publicKey: 'pk', dispatchId: 'd-1', transitKeyVersion: 2 });
+    expect(transcriptStorageKeyForAgent).toHaveBeenCalledWith(expect.anything(), undefined);
+  });
+
+  it('refuses with 403 transcript_key_required, which the agent does not retry', async () => {
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    transcriptStorageKeyForAgent.mockRejectedValue(new MockAgentTranscriptKeyRequiredError());
+    const res = await session(body);
+    expect(res).toEqual({ status: 403, body: expect.objectContaining({ reason: 'transcript_key_required' }) });
   });
 
   it('rejects a transit key version that is not a positive integer', async () => {
     const res = await session({ ...body, transitKeyVersion: 0 });
     expect(res.status).toBe(400);
     expect(credentialsForAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /transcription-agent/:callId/transcript-ready', () => {
+  const ready = (bodyIn: Record<string, unknown>) => transcriptionAgentController.transcriptReadyAnswer('room-1', bodyIn);
+  const object = { path: 'transcriptions/room-1.txt', encrypted: true };
+  const stored = { transcript: { ...object, size: 100, entryCount: 12, durationSeconds: 60, participantCount: 2 } };
+
+  beforeEach(() => {
+    findByExternalId.mockResolvedValue({ externalId: 'room-1', callType: 'AUDIO' });
+    findHeadMessageByCallId.mockResolvedValue({ messageId: 'm-1' });
+    storedTranscriptReport.mockResolvedValue(stored);
+    enqueue.mockResolvedValue(true);
+  });
+
+  it('answers once the processing is queued, keyed by the stored entry count', async () => {
+    const res = await ready({ hasTranscript: true, transcript: object });
+    expect(enqueue).toHaveBeenCalledWith('room-1', 12);
+    expect(res).toEqual({ status: 200, body: { success: true, message: 'Transcript queued' } });
+  });
+
+  it('answers 500 when it cannot queue, so the agent retries', async () => {
+    enqueue.mockRejectedValue(new Error('redis down'));
+    expect((await ready({ hasTranscript: true, transcript: object })).status).toBe(500);
+  });
+
+  it('accepts a duplicate webhook without queueing it twice', async () => {
+    enqueue.mockResolvedValue(false);
+    expect(await ready({ hasTranscript: true, transcript: object })).toEqual({ status: 200, body: { success: true, message: 'Transcript already queued' } });
+  });
+
+  it('accepts and ignores the fields older agents still send', async () => {
+    const res = await ready({ hasTranscript: true, transcript: { ...object, entryCount: 99, durationSeconds: 1, participantCount: 7 } });
+    expect(res.status).toBe(200);
+    expect(enqueue).toHaveBeenCalledWith('room-1', 12);
+  });
+
+  it("refuses a path that is not this call's object", async () => {
+    const res = await ready({ hasTranscript: true, transcript: { ...object, path: 'transcriptions/other.txt' } });
+    expect(res.status).toBe(400);
+    expect(storedTranscriptReport).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('queues a call whose agent stored nothing', async () => {
+    const res = await ready({ hasTranscript: false });
+    expect(res.status).toBe(200);
+    expect(storedTranscriptReport).not.toHaveBeenCalled();
+    expect(enqueue).toHaveBeenCalledWith('room-1', 0);
+  });
+
+  it('refuses a live call with no call message, and queues a note-taker recording without one', async () => {
+    findHeadMessageByCallId.mockResolvedValue(null);
+    expect((await ready({ hasTranscript: true, transcript: object })).status).toBe(404);
+    findByExternalId.mockResolvedValue({ externalId: 'room-1', callType: 'HEADLESS' });
+    expect((await ready({ hasTranscript: true, transcript: object })).status).toBe(200);
+    expect(enqueue).toHaveBeenCalledTimes(1);
   });
 });

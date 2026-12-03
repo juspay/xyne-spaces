@@ -3,28 +3,24 @@ Abstract storage provider interface for transcript storage.
 Supports both GCS and S3 backends.
 """
 import abc
-import io
-from typing import Optional
+from dataclasses import dataclass, field
 
 
-class BlobWriter(abc.ABC):
-    """Abstract writer for streaming writes to cloud storage."""
+@dataclass(frozen=True)
+class StoredObject:
+    data: bytes
+    metadata: dict[str, str] = field(default_factory=dict)
+    # Which version of the object this is (GCS generation, S3 ETag). A write passes it back so
+    # it replaces only this exact object.
+    version: str | None = None
 
-    @abc.abstractmethod
-    def write(self, data: str) -> None:
-        ...
 
-    @abc.abstractmethod
-    def flush(self) -> None:
-        ...
-
-    @abc.abstractmethod
-    def close(self) -> None:
-        ...
+class ObjectChangedError(Exception):
+    """A conditional write found the object changed (or created) since it was last seen."""
 
 
 class StorageBucket(abc.ABC):
-    """Abstract cloud storage bucket interface."""
+    """Abstract cloud storage bucket interface: whole-object reads and conditional writes."""
 
     @property
     @abc.abstractmethod
@@ -32,18 +28,15 @@ class StorageBucket(abc.ABC):
         ...
 
     @abc.abstractmethod
-    def blob_exists(self, filename: str) -> bool:
+    def read_object(self, filename: str) -> StoredObject | None:
+        """The object, its custom metadata and version; None when it does not exist."""
         ...
 
     @abc.abstractmethod
-    def download_as_bytes(self, filename: str) -> bytes:
-        ...
-
-    @abc.abstractmethod
-    def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
-        ...
-
-    @abc.abstractmethod
-    def open_writer(self, filename: str, content_type: str) -> BlobWriter:
-        """Open a streaming writer for the given file."""
+    def write_object(
+        self, filename: str, data: bytes, content_type: str, metadata: dict[str, str], expected_version: str | None
+    ) -> str:
+        """Replace the object in one atomic PUT, only if it is still `expected_version` (None:
+        only if it does not exist yet). Returns the new version; raises ObjectChangedError
+        when the object is not as expected."""
         ...

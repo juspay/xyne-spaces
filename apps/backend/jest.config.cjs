@@ -16,6 +16,8 @@ module.exports = {
   coverageReporters: ['text', 'lcov', 'html'],
   setupFilesAfterEnv: ['<rootDir>/src/test/setup.ts'],
   moduleNameMapper: {
+    // `@/x.js` (an ESM-style import of x.ts): drop the extension and let jest resolve it.
+    '^@/(.*)\\.js$': '<rootDir>/src/$1',
     '^@/(.*)$': '<rootDir>/src/$1',
     // @xyne/shared ships ESM in dist/, which jest cannot parse. Point at the TS
     // source so ts-jest transforms it.

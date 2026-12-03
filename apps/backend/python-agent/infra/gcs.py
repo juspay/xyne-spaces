@@ -2,31 +2,16 @@
 Google Cloud Storage bucket provider
 """
 import logging
-from typing import Optional
+from typing import Dict, Optional
 import google.auth
 from google.auth import load_credentials_from_file
 from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.api_core.exceptions import PreconditionFailed
 from google.cloud import storage
 from config import get_logger
-from .storage_base import StorageBucket, BlobWriter
+from .storage_base import ObjectChangedError, StorageBucket, StoredObject
 
 logger = get_logger(__name__)
-
-
-class GCSBlobWriter(BlobWriter):
-    """Wraps GCS blob.open() writer to implement BlobWriter interface."""
-
-    def __init__(self, writer):
-        self._writer = writer
-
-    def write(self, data: str) -> None:
-        self._writer.write(data)
-
-    def flush(self) -> None:
-        self._writer.flush()
-
-    def close(self) -> None:
-        self._writer.close()
 
 
 class GCSStorageBucket(StorageBucket):
@@ -39,19 +24,27 @@ class GCSStorageBucket(StorageBucket):
     def name(self) -> str:
         return self._bucket.name
 
-    def blob_exists(self, filename: str) -> bool:
-        return self._bucket.blob(filename).exists()
+    def read_object(self, filename: str) -> Optional[StoredObject]:
+        blob = self._bucket.get_blob(filename)
+        if blob is None:
+            return None
+        # The bytes of the generation whose metadata was read, or an error (retried) if it changed.
+        data = blob.download_as_bytes(if_generation_match=blob.generation)
+        return StoredObject(data=data, metadata=dict(blob.metadata or {}), version=str(blob.generation))
 
-    def download_as_bytes(self, filename: str) -> bytes:
-        return self._bucket.blob(filename).download_as_string()
-
-    def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
-        self._bucket.blob(filename).upload_from_string(content, content_type=content_type)
-
-    def open_writer(self, filename: str, content_type: str) -> BlobWriter:
+    def write_object(
+        self, filename: str, data: bytes, content_type: str, metadata: Dict[str, str], expected_version: Optional[str]
+    ) -> str:
         blob = self._bucket.blob(filename)
-        writer = blob.open("w", content_type=content_type)
-        return GCSBlobWriter(writer)
+        blob.metadata = dict(metadata)
+        try:
+            # Generation 0: only if the object does not exist yet.
+            blob.upload_from_string(
+                data, content_type=content_type, if_generation_match=int(expected_version) if expected_version else 0
+            )
+        except PreconditionFailed:
+            raise ObjectChangedError(filename) from None
+        return str(blob.generation)
 
 
 class GCSBucketProvider:
@@ -76,7 +69,6 @@ class GCSBucketProvider:
         self.bucket_name = bucket_name
         self.credentials_path = credentials_path
         self._bucket: Optional[StorageBucket] = None
-        self._attempted = False
         self._attempted = False
 
     def _load_credentials(self):

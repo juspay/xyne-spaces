@@ -156,7 +156,10 @@ async def entrypoint(ctx: JobContext):
         logger.error(f"call_session_unavailable | error={e}, action=not_joining")
         ctx.shutdown(reason="call_session_unavailable")
         return
-    logger.info(f"call_session_ready | encrypted={call_session.call_key is not None}")
+    logger.info(
+        f"call_session_ready | encrypted={call_session.call_key is not None}, "
+        f"transcript_encrypted={call_session.transcript_sealer is not None}"
+    )
 
     # Initialize conversation store (Redis-backed, without OpenAI client yet)
     conversation_store = None
@@ -247,13 +250,19 @@ async def entrypoint(ctx: JobContext):
         else:
             logger.warning(f"gcs_bucket_not_available | project={config.gcs_project_id}, bucket={config.gcs_bucket_name}, fallback=local")
 
-    # Initialize transcription storage (GCS with buffer, or local fallback)
-    use_buffer = bucket is not None  # Always buffer when GCS is available
+    # With the call's storage key, the transcript is sealed before it leaves the pod. It is
+    # never written in clear to local disk instead, so without a bucket the agent doesn't join.
+    sealer = call_session.transcript_sealer
+    if sealer is not None and bucket is None:
+        logger.error(f"transcript_key_unusable | reason=no_bucket, storage_provider={config.storage_provider}, action=not_joining")
+        ctx.shutdown(reason="transcript_key_unusable")
+        return
+
     transcription_storage = TranscriptionStorage(
         call_id=call_id,
         safe_call_id=safe_call_id,
         bucket=bucket,
-        use_buffer=use_buffer,
+        sealer=sealer,
         flush_every_n=config.transcript_flush_every_n,
         base_load_max_retries=config.transcript_base_load_max_retries,
         base_load_backoff_cap_s=config.transcript_base_load_backoff_cap_s,
@@ -261,12 +270,13 @@ async def entrypoint(ctx: JobContext):
 
     identified_storage = None
     if config.diarization_enabled:
-        # Initialize identified transcript storage (parallel to primary, written with real names)
+        # Speaker-identified transcript (voiceprint names): its own object, same key
         identified_storage = TranscriptionStorage(
             call_id=f"{call_id}_identified",
-            safe_call_id=f"{safe_call_id}_identified",
+            safe_call_id=safe_call_id,
             bucket=bucket,
-            use_buffer=use_buffer,
+            sealer=sealer,
+            identified=True,
             flush_every_n=config.transcript_flush_every_n,
             base_load_max_retries=config.transcript_base_load_max_retries,
             base_load_backoff_cap_s=config.transcript_base_load_backoff_cap_s,
@@ -560,10 +570,8 @@ async def entrypoint(ctx: JobContext):
     # Initialize cleanup manager
     participant_tracker = ParticipantTracker()
     
-    # Note: We'll pass stt_tasks after RoomLifecycle creates them
     cleanup_manager = CleanupManager(
         call_id=call_id,
-        stt_tasks={},  # Will be updated by room_lifecycle
         storage=transcription_storage,
         webhook=webhook,
         room=ctx.room,
@@ -581,8 +589,6 @@ async def entrypoint(ctx: JobContext):
         ai_manager=ai_manager,
     )
     
-    # Update cleanup manager with stt_tasks reference (empty for MultiUserTranscriber)
-    cleanup_manager.stt_tasks = room_lifecycle.get_stt_tasks()
     # Cleanup waits for the transcriber's last speech and final eval batch before it flushes
     cleanup_manager.transcriber_drain = multi_user_transcriber.drain
     

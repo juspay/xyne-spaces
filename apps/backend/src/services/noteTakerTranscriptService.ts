@@ -5,8 +5,8 @@ import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRe
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { transcriptService, type TranscriptEntry } from '@/services/transcriptService';
+import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
+import { transcriptService, type TranscriptReport } from '@/services/transcriptService';
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
@@ -69,19 +69,19 @@ interface DetailedSummaryCanvasResult {
  *     timestamp) and stores them directly on Call.markedItems,
  *   - queues Vespa search indexing for the transcript.
  *
- * Dedup: the agent's transcript-ready webhook fires twice per call (initial +
- * post-STT-drain), and the room_finished reconcile fallback can also race it.
+ * Dedup: the agent's transcript-ready webhook (retried by its queue) and the
+ * room_finished reconcile fallback can both process the same call.
  * Rather than a MessageAttachment purely to track this, the raw transcript's
  * entry count already processed is stashed on Call.metadata.transcriptEntryCount
  * (mirroring detailedSummaryCanvasId) and checked once at the top of
  * processTranscript — a second run with no new entries is a cheap no-op.
  */
 class NoteTakerTranscriptService {
-  async processTranscript(call: Call, hasTranscript: boolean): Promise<void> {
+  async processTranscript(call: Call, report: TranscriptReport | null): Promise<void> {
     const callId = call.externalId;
 
     // Serialize processing per call — the room_finished reconcile fallback can
-    // race the agent's transcript-ready webhook (itself fired twice). Wait for
+    // race the agent's transcript-ready webhook. Wait for
     // the lock rather than skip, so a later/larger transcript still reprocesses.
     const lockHandle = await acquireLock(`lock:note-taker-transcript-processing:${callId}`, {
       ttlSeconds: 180,
@@ -94,9 +94,11 @@ class NoteTakerTranscriptService {
       });
       return;
     }
+    // A run (LLM calls) can outlast the TTL: keep the lock held until it ends.
+    const stopKeepingLock = keepLockAlive(lockHandle, 180);
 
     try {
-      if (!hasTranscript) {
+      if (!report) {
         logger.warn('transcript_processing_skipped', {
           call_id: callId,
           reason: 'agent_reported_no_transcript',
@@ -113,51 +115,44 @@ class NoteTakerTranscriptService {
         return;
       }
 
-      const rawContent = await transcriptService.retrieveTranscript(callId);
-      if (!rawContent) {
-        logger.warn(`[${callId}] note_taker_process_skipped`, { reason: 'no_gcs_transcript' });
-        return;
-      }
-      const entries = transcriptService.parseTranscriptEntries(rawContent);
-      if (entries.length === 0) {
-        logger.warn(`[${callId}] note_taker_process_skipped`, { reason: 'no_transcript_entries' });
-        return;
-      }
-
+      const entryCount = report.transcript.entryCount;
       const storedEntryCount = this.getStoredEntryCount(call);
-      if (entries.length <= storedEntryCount) {
+      if (entryCount <= storedEntryCount) {
         logger.info(`[${callId}] note_taker_process_skipped`, {
           reason: 'already_processed',
-          current_entry_count: entries.length,
+          current_entry_count: entryCount,
           stored_entry_count: storedEntryCount,
         });
         return;
       }
 
-      try {
-        await this.attachTranscript(call, entries);
-      } catch (transcriptError) {
-        logger.error(`[${callId}] post_transcript_failed`, {
-          stage: 'attach_transcript',
-          path: 'note_taker',
-          error: transcriptError,
-          stack: transcriptError instanceof Error ? transcriptError.stack : undefined,
-        });
-        // Don't rethrow — summary generation below uses the entries we already have
-        // in memory and may still succeed even if the storage upload above failed.
+      await repositories.calls.update(call.id, { transcript: report.transcript.path });
+      logger.info(`[${callId}] call_record_updated`, { fields_updated: 'transcript', path: 'note_taker', encrypted: report.transcript.encrypted });
+
+      // Encrypted by the agent: its text reaches the LLM (and the search index) only through
+      // the encryption service. No entry count is recorded, so a later run can still backfill.
+      if (report.transcript.encrypted) {
+        logger.info(`[${callId}] transcript_summary_pending_gateway`, { path: 'note_taker' });
+        logger.info(`[${callId}] transcript_indexing_pending_gateway`, { path: 'note_taker' });
+        await this.recordSummaryPending(call);
+        await this.shareThreadRecordingIfLinked(call);
+        return;
       }
 
-      const formattedTranscript = await this.getFormattedTranscript(callId, entries);
-      if (!formattedTranscript) return;
+      const formattedTranscript = await this.getFormattedTranscript(callId, report);
+      if (!formattedTranscript?.trim()) {
+        logger.warn(`[${callId}] note_taker_process_skipped`, { reason: 'no_transcript_content' });
+        return;
+      }
 
       // With the transit proxy AI outputs are sealed on the egress gateway; without it the
       // backend calls LiteLLM directly.
       const engine = isGatewayLlmEnabled() ? 'gateway' : 'direct';
       logger.info(`[${callId}] call_ai_engine_selected`, { engine, path: 'note_taker' });
       if (engine === 'gateway') {
-        await this.generateSealedAiOutputs(call, formattedTranscript, entries.length);
+        await this.generateSealedAiOutputs(call, formattedTranscript, entryCount);
       } else {
-        await this.generateAiOutputs(call, formattedTranscript, entries.length);
+        await this.generateAiOutputs(call, formattedTranscript, entryCount);
       }
       await this.queueVespaIndexing(call);
 
@@ -170,6 +165,7 @@ class NoteTakerTranscriptService {
       // earlier share already succeeded.
       await this.shareThreadRecordingIfLinked(call);
     } finally {
+      stopKeepingLock();
       await releaseLock(lockHandle);
     }
   }
@@ -567,7 +563,7 @@ class NoteTakerTranscriptService {
         logger.info(`[${callId}] note_taker_reconcile_skipped`, { reason: 'call_not_found' });
         return;
       }
-      await this.processTranscript(call, true);
+      await this.processTranscript(call, await transcriptService.storedTranscriptReport(callId));
     } catch (error) {
       logger.error(`[${callId}] note_taker_reconcile_failed`, {
         error,
@@ -739,36 +735,29 @@ class NoteTakerTranscriptService {
   }
 
   /**
-   * Upload the formatted transcript to storage and persist the path onto the
-   * Call record directly — no message, no conversation, no MessageAttachment.
-   * `entries` is passed in from processTranscript (which already fetched/parsed
-   * it for the dedup check) so this doesn't refetch/reparse from GCS.
+   * The text the summary uses, read once: the identified transcript (real speaker names) when
+   * speaker identification is on and the agent wrote one, else the plain one.
    */
-  private async attachTranscript(call: Call, entries: TranscriptEntry[]): Promise<void> {
-    const callId = call.externalId;
-
-    const formattedTranscript = transcriptService.formatTranscript(entries, callId);
-    const storagePath = await transcriptService.uploadFormattedTranscript(callId, formattedTranscript);
-
-    await repositories.calls.update(call.id, { transcript: storagePath });
-    logger.info(`[${callId}] call_record_updated`, { fields_updated: 'transcript', path: 'note_taker' });
+  private async getFormattedTranscript(callId: string, report: TranscriptReport): Promise<string | null> {
+    if (report.identified && (await transcriptService.isSpeakerIdentificationEnabled())) {
+      const identified = await transcriptService.readTranscriptText(report.identified);
+      if (identified?.trim()) return identified;
+      logger.warn(`[${callId}] identified_transcript_unavailable`, { action: 'fallback_to_plain', path: 'note_taker' });
+    }
+    return transcriptService.readTranscriptText(report.transcript);
   }
 
   /**
-   * Prefer the identified transcript (real speaker names) for the summary when
-   * available, falling back to the already-parsed plain entries. Returns null
-   * (having already logged why) when there's nothing usable to summarize.
+   * Marks the call's AI outputs as waiting for the encryption service's gateway. The dedup
+   * above reads only transcriptEntryCount, which is left unset, so a later run backfills.
    */
-  private async getFormattedTranscript(callId: string, plainEntries: TranscriptEntry[]): Promise<string | null> {
-    const speakerIdentificationEnabled = await transcriptService.isSpeakerIdentificationEnabled();
-
-    if (speakerIdentificationEnabled) {
-      const identifiedContent = await transcriptService.getIdentifiedTranscriptContent(callId);
-      if (identifiedContent) return identifiedContent;
-      logger.warn(`[${callId}] identified_transcript_unavailable`, { action: 'fallback_to_plain', path: 'note_taker' });
-    }
-
-    return transcriptService.formatTranscript(plainEntries, callId);
+  private async recordSummaryPending(call: Call): Promise<void> {
+    const fresh = await repositories.calls.findByExternalId(call.externalId);
+    const metadata =
+      fresh?.metadata && typeof fresh.metadata === 'object' && !Array.isArray(fresh.metadata)
+        ? (fresh.metadata as Record<string, unknown>)
+        : {};
+    await repositories.calls.update(call.id, { metadata: { ...metadata, summaryPending: 'gateway' } as Prisma.InputJsonValue });
   }
 
   private async generateAndSaveSummary(

@@ -271,6 +271,11 @@ export class SafeStorageService implements StorageService {
     const metadata = (await this.inner.headObject(path))?.metadata;
     const version = metadata?.[META_VERSION];
     if (version === CONTAINER_VERSION) return { kind: 'container' };
+    // Another format (the transcription agent's sealed transcript, enc-v 3): only the encryption
+    // service opens it. Refuse rather than hand its ciphertext out as if it were the file.
+    if (version !== undefined && version !== CSEK_VERSION) {
+      throw new Error(`File is encrypted for the encryption service only (enc-v ${version}): ${path}`);
+    }
     const wrappedKey = metadata?.[META_WRAPPED_KEY];
     if (version !== CSEK_VERSION || !wrappedKey) return { kind: 'plaintext' };
     const encryptionKey = await this.keys.get(wrappedKey);

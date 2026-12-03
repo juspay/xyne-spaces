@@ -1,508 +1,312 @@
 """
-Transcription storage manager - handles local and cloud storage writes (GCS/S3)
+Transcription storage: the call's formatted transcript, written to cloud storage (GCS/S3) as the
+call runs, or to local disk when no bucket is configured.
+
+Each entry is formatted as it arrives (transcription/formatter.py), so the stored object is the
+finished transcript the backend uses as is. Every flush replaces the whole object in one atomic
+PUT, conditional on the version this session last read or wrote: an object it never read, or one
+another session changed, is never overwritten. When the call has a storage key (infra/transcript_crypto) every flush is sealed with it,
+so the bucket, and the backend reading it, only ever see ciphertext.
+
+Object: transcriptions/<safe call id>[_identified].txt
+Metadata: transcript-start (first entry's epoch seconds, so a rejoin continues the timeline),
+transcript-end, transcript-entries, transcript-participants and transcript-bytes (counts and the
+text's size only, never names),
+and the sealer's enc-v / enc-wdek when sealed.
 """
 import asyncio
 import os
-import json
-import logging
-import queue
-import threading
-import time
-from typing import Optional, Any
 
 import aiofiles
 
-from config import set_call_id, get_logger
-from infra.storage_base import StorageBucket
+from config import get_logger
+from infra.storage_base import ObjectChangedError, StorageBucket, StoredObject
+from infra.transcript_crypto import (
+    FORMAT_VERSION,
+    TranscriptCryptoError,
+    TranscriptSealer,
+)
+from transcription.formatter import TranscriptFormatter
 
 logger = get_logger(__name__)
 
+CONTENT_TYPE = "text/plain; charset=utf-8"
+META_START = "transcript-start"
+META_ENTRIES = "transcript-entries"
+META_END = "transcript-end"
+META_PARTICIPANTS = "transcript-participants"
+# Size of the transcript text in bytes, so readers need not know how a sealed object is laid out.
+META_BYTES = "transcript-bytes"
+META_VERSION = "enc-v"
+META_WRAPPED_KEY = "enc-wdek"
 
-class CloudStreamer:
-    """
-    Background thread-based cloud streaming writer.
-    
-    Writes transcription events to cloud storage (GCS/S3) in real-time via a background thread.
-    Handles connection retries and ensures data is flushed on stop.
-    Supports appending to existing transcripts when rejoining a call.
-    """
-    
-    def __init__(self, bucket: StorageBucket, filename: str, append_existing: bool = True):
-        self.bucket = bucket
-        self.filename = filename
-        self.append_existing = append_existing
-        
-        # Bounded queue to prevent OOM if storage is slow
-        self._queue: queue.Queue = queue.Queue(maxsize=2000)
-        self._stop_event = threading.Event()
-        self._worker_thread: Optional[threading.Thread] = None
-        
-        # Store existing content if appending
-        self._existing_content: str = ""
-        
-        # Idempotency for stop()
-        self._stopped = False
-        self._stop_lock = threading.Lock()
-        
-        # Metrics
-        self._write_count = 0
-        self._drop_count = 0
-        self._flush_count = 0
-        self._call_id = filename.replace('transcriptions/', '').replace('.jsonl', '')
-        self._has_uploaded = False
 
-        logger.info(f"[STORAGE:STREAMER] Initialized | file={filename} | queue_max_size=2000 | append_mode={append_existing}")
-        logger.info(f"storage_streamer_initialized | queue_max_size=2000")
-    
-    def _load_existing_content(self):
-        """Load existing transcript content if file exists and append mode is enabled."""
-        if not self.append_existing:
-            return
-        
-        try:
-            if self.bucket.blob_exists(self.filename):
-                self._existing_content = self.bucket.download_as_bytes(self.filename).decode('utf-8')
-                line_count = len(self._existing_content.strip().split('\n')) if self._existing_content.strip() else 0
-                logger.info(f"[STORAGE:APPEND] Loaded existing transcript | lines={line_count} | size={len(self._existing_content)} bytes")
-            else:
-                logger.info(f"[STORAGE:APPEND] No existing transcript found, starting fresh")
-        except Exception as e:
-            logger.warning(f"[STORAGE:APPEND] Failed to load existing content, starting fresh: {e}")
-            self._existing_content = ""
-    
-    def start(self):
-        """Start the background writer thread."""
-        logger.info(f"[STORAGE:START] Starting background writer thread for {self.filename}")
-        
-        # Load existing content before starting writer thread
-        self._load_existing_content()
-        
-        self._worker_thread = threading.Thread(target=self._run_writer, daemon=True)
-        self._worker_thread.start()
-        logger.info(f"storage_writer_thread_started | thread_id={self._worker_thread.ident}")
-    
-    def stop(self):
-        """Stop the streamer and flush remaining data."""
-        with self._stop_lock:
-            if self._stopped:
-                logger.debug(f"storage_stop_already_called")
-                return
-            self._stopped = True
-        
-        queue_size = self._queue.qsize()
-        logger.info(
-            f"storage_streamer_stopping | "
-            f"queue_size={queue_size}, writes={self._write_count}, "
-            f"drops={self._drop_count}, flushes={self._flush_count}"
-        )
-        self._stop_event.set()
-        
-        if self._worker_thread:
-            logger.debug(f"storage_draining_queue")
-            join_start = time.time()
-            self._worker_thread.join(timeout=30.0)
-            join_elapsed = time.time() - join_start
-            
-            if self._worker_thread.is_alive():
-                logger.error(
-                    f"storage_drain_timeout | "
-                    f"elapsed={join_elapsed:.1f}s, queue_remaining={self._queue.qsize()}"
-                )
-            else:
-                logger.info(
-                    f"storage_streamer_stopped | "
-                    f"elapsed={join_elapsed:.2f}s, writes={self._write_count}, "
-                    f"drops={self._drop_count}, flushes={self._flush_count}"
-                )
+class TranscriptUnreadableError(Exception):
+    """An existing object this session can never read (another format or key). Not transient:
+    neither retry nor start fresh, which would overwrite it."""
 
-    def has_uploaded(self) -> bool:
-        """Check if any entries were uploaded."""
-        return self._has_uploaded
-    
-    def write(self, data: dict):
-        """Queue data for writing to cloud storage (non-blocking)."""
-        try:
-            self._queue.put_nowait(data)
-            self._write_count += 1
-            if self._write_count % 50 == 0:
-                logger.debug(f"storage_queue_progress | queued={self._write_count}, queue_size={self._queue.qsize()}")
-        except queue.Full:
-            self._drop_count += 1
-            logger.error(
-                f"storage_queue_full | "
-                f"total_drops={self._drop_count}, queue_size={self._queue.qsize()}"
-            )
-    
-    def _run_writer(self):
-        """Background thread that writes to cloud storage."""
-        set_call_id(self._call_id)
-        logger.debug(f"storage_writer_thread_running")
-        
-        blob_writer = None
-        retry_count = 0
-        max_retries = 5
-        local_write_count = 0
-        wrote_existing = False
-        
-        while retry_count < max_retries:
-            try:
-                if not blob_writer:
-                    logger.info(f"storage_connect_attempt | attempt={retry_count + 1}/{max_retries}")
-                    blob_writer = self.bucket.open_writer(self.filename, content_type="application/x-ndjson")
-                    logger.info(f"storage_stream_opened | bucket={self.bucket.name}, path={self.filename}")
-                    retry_count = 0  # Reset on success
-                    
-                    # Write existing content first if appending
-                    if self._existing_content and not wrote_existing:
-                        blob_writer.write(self._existing_content)
-                        # Ensure existing content ends with newline
-                        if not self._existing_content.endswith('\n'):
-                            blob_writer.write('\n')
-                        wrote_existing = True
-                        logger.info(f"[STORAGE:APPEND] Wrote existing content to stream | size={len(self._existing_content)} bytes")
-                
-                lines_since_flush = 0
-                
-                while True:
-                    try:
-                        data = self._queue.get(timeout=1.0)
-                    except queue.Empty:
-                        if self._stop_event.is_set():
-                            logger.debug(f"storage_queue_drained | total_written={local_write_count}")
-                            break
-                        continue
-                    
-                    json_line = json.dumps(data) + "\n"
-                    blob_writer.write(json_line)
-                    local_write_count += 1
-                    lines_since_flush += 1
-                    
-                    if local_write_count % 100 == 0:
-                        logger.info(
-                            f"storage_write_progress | written={local_write_count}, "
-                            f"queue_size={self._queue.qsize()}, pending_flush={lines_since_flush}"
-                        )
-                    
-                    # Flush every 5 lines for durability
-                    if lines_since_flush >= 5:
-                        try:
-                            blob_writer.flush()
-                            self._flush_count += 1
-                        except Exception as e:
-                            logger.warning(f"storage_flush_error | error={e}")
-                        lines_since_flush = 0
-                    
-                    self._queue.task_done()
-                
-                # Final flush
-                if lines_since_flush > 0 and blob_writer:
-                    logger.debug(f"storage_final_flush | pending_lines={lines_since_flush}")
-                    try:
-                        blob_writer.flush()
-                        self._flush_count += 1
-                    except Exception as e:
-                        logger.error(f"storage_final_flush_error | error={e}")
-                
-                logger.debug(f"storage_write_loop_exiting | total_written={local_write_count}")
-                break
 
-            except Exception as e:
-                logger.error(f"storage_stream_error | retry={retry_count}/{max_retries}, error={str(e)[:200]}")
-                blob_writer = None
-                retry_count += 1
-
-                if retry_count < max_retries:
-                    backoff = min(2 ** retry_count, 30)
-                    logger.warning(f"storage_upload_retrying | attempt={retry_count + 1}/{max_retries}, next_retry_delay={backoff}s")
-                    time.sleep(backoff)
-
-        if retry_count >= max_retries:
-            logger.error(f"storage_upload_all_retries_failed | written={local_write_count}, queue_remaining={self._queue.qsize()}")
-        
-        if blob_writer:
-            try:
-                logger.info(f"storage_stream_closing | total_written={local_write_count}")
-                blob_writer.close()
-                logger.info(f"storage_stream_closed | writes={local_write_count}, flushes={self._flush_count}")
-            except Exception as e:
-                logger.error(f"[STORAGE:CLOSE] Error closing stream: {e}")
-
-        # Track if any entries were uploaded
-        self._has_uploaded = local_write_count > 0
-        logger.info(f"[STORAGE:WRITER] Thread exiting | uploaded={self._has_uploaded}")
+def transcript_path(safe_call_id: str, identified: bool = False) -> str:
+    return f"transcriptions/{safe_call_id}{'_identified' if identified else ''}.txt"
 
 
 class TranscriptionStorage:
-    """
-    Manages transcription storage to local filesystem and cloud storage (GCS/S3).
-    
-    Supports two modes:
-    - Buffered: Collect all events in memory, flush to cloud at end (development)
-    - Streaming: Write directly to cloud as events arrive (production)
-    """
-    
     def __init__(
         self,
         call_id: str,
         safe_call_id: str,
-        bucket: Optional[StorageBucket] = None,
-        use_buffer: bool = False,
+        bucket: StorageBucket | None = None,
+        sealer: TranscriptSealer | None = None,
+        identified: bool = False,
         flush_every_n: int = 5,
         base_load_max_retries: int = 5,
         base_load_backoff_cap_s: float = 5.0,
     ):
         """
-        Initialize transcription storage.
-        
         Args:
             call_id: Original call/room ID
-            safe_call_id: Sanitized call ID for filesystem
-            bucket: StorageBucket instance (None = local only)
-            use_buffer: True = buffer for cloud, False = stream to cloud
-            flush_every_n: In buffered mode, upload the buffer to GCS every N events
-                (event-count based, not time based). 0 disables incremental flush.
+            safe_call_id: Sanitized call ID for object and file names
+            bucket: StorageBucket instance (None = local file only)
+            sealer: The call's storage key; every object is sealed with it when set
+            identified: The speaker-identified transcript (its own object)
+            flush_every_n: Upload the transcript every N entries. 0 = only at the end.
             base_load_max_retries: On rejoin, how many times to retry reading the prior
-                transcript when the read errors (transient GCS failure) before accepting
-                data loss and overwriting it. A definitive "does not exist" never retries.
-            base_load_backoff_cap_s: Upper bound on the exponential backoff between
-                base-load retries.
+                transcript when the read errors (transient failure) before accepting data
+                loss and overwriting it. A definitive "does not exist" never retries.
+            base_load_backoff_cap_s: Upper bound on the backoff between those retries.
         """
+        if sealer is not None and bucket is None:
+            raise ValueError("an encrypted transcript needs a bucket: it is never written to local disk")
         self.call_id = call_id
-        self.safe_call_id = safe_call_id
         self.bucket = bucket
-        self.use_buffer = use_buffer
-        
-        # Local storage path (fallback only)
-        self.local_path = f"transcriptions/{safe_call_id}.jsonl"
-        
-        # Cloud storage settings
-        self.storage_filename = f"transcriptions/{safe_call_id}.jsonl" if bucket else None
-        self.storage_buffer = [] if use_buffer else None
+        self.storage_filename = transcript_path(safe_call_id, identified)
+        self._sealer = sealer
 
-        # Cloud streamer for production mode (real-time streaming)
-        self.cloud_streamer: Optional[CloudStreamer] = None
-        if bucket and not use_buffer:
-            # Enable append mode to support rejoining scheduled calls
-            self.cloud_streamer = CloudStreamer(bucket, self.storage_filename, append_existing=True)
-            self.cloud_streamer.start()
-
-        # Track if any entries were uploaded to cloud storage
+        # Entries wait here until the prior session's transcript (if any) is loaded, so their
+        # times are relative to the call's first entry, not this session's.
+        self._pending: list[tuple[str | None, str | None, float]] = []
+        self._formatter: TranscriptFormatter | None = None
         self._has_uploaded = False
-
-        # Once flush() runs (cleanup/shutdown), the storage is closed and stops
-        # accepting new events so nothing is silently buffered but never flushed.
+        # Once flush() runs (cleanup/shutdown) the storage stops accepting entries.
         self._closed = False
 
-        # Incremental flush (buffered mode): upload the whole buffer to GCS every
-        # `flush_every_n` events as a complete, atomically-replaced object. This caps
-        # data loss on a crash / OOM / forced restart to at most N events, without any
-        # open resumable stream to leave unfinalized. Event-count based (not a timer)
-        # so idle calls make no GCS writes.
         self._flush_every_n = flush_every_n
         self._events_since_flush = 0
-        # Single-flight + coalescing: only one upload runs at a time; a trigger that
-        # arrives mid-upload marks the buffer dirty so the in-flight upload re-runs.
+        # Single-flight + coalescing: one upload at a time; a trigger mid-upload re-runs it.
         self._flush_lock = asyncio.Lock()
         self._flush_dirty = False
         self._flush_tasks: set[asyncio.Task] = set()
-        # Prior-session transcript, downloaded once, so repeated full re-uploads append
-        # to (rather than overwrite) content written before this session on rejoin.
-        self._base_content: Optional[str] = None
+        # Set when the prior object can never be read: stop writing rather than overwrite it.
+        self._base_unreadable = False
+        # Version of the object as this session last read or wrote it (None: it did not exist).
+        self._version: str | None = None
+        # Set when another writer changed the object: stop writing rather than overwrite it.
+        self._write_conflict = False
         self._base_load_max_retries = max(1, base_load_max_retries)
         self._base_load_backoff_cap_s = base_load_backoff_cap_s
 
-        if use_buffer:
-            logger.info(f"storage_buffering_enabled | mode=buffered, cloud_available=true")
-        elif bucket:
-            logger.info(f"storage_streaming_enabled | mode=streaming, cloud_available=true")
-        else:
-            logger.info(f"storage_local_mode | mode=local, cloud_available=false")
-    
-    async def write(self, event: dict):
-        """
-        Store transcription event to cloud storage (streaming or buffered) or local filesystem.
+        mode = "cloud" if bucket is not None else "local"
+        logger.info(
+            f"storage_ready | mode={mode}, file={self.storage_filename}, encrypted={sealer is not None}"
+        )
 
-        Args:
-            event: Transcription event data
-        """
-        # Storage has been closed by flush()/cleanup — drop late events instead of
-        # buffering them where they would never be flushed and would leak memory.
+    @property
+    def encrypted(self) -> bool:
+        return self._sealer is not None
+
+    @property
+    def entry_count(self) -> int:
+        return (self._formatter.entry_count if self._formatter else 0) + len(self._pending)
+
+    async def write(self, event: dict):
+        """Add one transcript entry (`user`, `text`, `timestamp` epoch seconds)."""
         if self._closed:
             logger.warning(f"transcription_write_after_close | call_id={self.call_id}, dropped=true")
             return
-
-        # Streaming mode: write directly to cloud via background thread
-        if self.cloud_streamer is not None:
-            self.cloud_streamer.write(event)
+        timestamp = event.get("timestamp")
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool) or timestamp <= 0:
+            # Lines are timed relative to the first entry: a missing time would skew them all.
+            logger.warning(f"transcription_entry_dropped | call_id={self.call_id}, reason=no_timestamp")
             return
+        entry = (event.get("user"), event.get("text"), float(timestamp))
+        if self._formatter is not None:
+            self._formatter.add(*entry)
+        else:
+            self._pending.append(entry)
 
-        # Buffered mode: collect in memory for later flush
-        if self.storage_buffer is not None:
-            json_line = json.dumps(event) + "\n"
-            self.storage_buffer.append(json_line)
-            logger.debug(f"transcription_buffered | entry_count={len(self.storage_buffer)}")
-
-            # Incremental durability: every N events, upload the buffer-so-far to GCS
-            # in the background (non-blocking so the transcription pipeline isn't
-            # stalled on a GCS round-trip).
-            if self._flush_every_n > 0 and self.bucket is not None:
-                self._events_since_flush += 1
-                if self._events_since_flush >= self._flush_every_n:
-                    self._events_since_flush = 0
-                    task = asyncio.create_task(self._incremental_flush())
-                    self._flush_tasks.add(task)
-                    task.add_done_callback(self._on_flush_task_done)
-            return
-
-        # Local storage fallback (only when cloud storage is not configured)
-        if self.bucket is None:
-            try:
-                json_line = json.dumps(event) + "\n"
-                os.makedirs("transcriptions", exist_ok=True)
-                async with aiofiles.open(self.local_path, "a") as f:
-                    await f.write(json_line)
-                logger.debug(f"local_fallback_write | file={self.local_path}")
-            except Exception as e:
-                logger.error(f"Error storing transcription locally: {e}")
+        if self._flush_every_n > 0:
+            self._events_since_flush += 1
+            if self._events_since_flush >= self._flush_every_n:
+                self._events_since_flush = 0
+                task = asyncio.create_task(self._incremental_flush())
+                self._flush_tasks.add(task)
+                task.add_done_callback(self._on_flush_task_done)
 
     async def flush(self):
-        """
-        Flush/finalize transcription storage.
-        
-        - Streaming mode: stops the cloud streamer and drains the queue
-        - Buffered mode: uploads all buffered entries to cloud storage
-        - Local mode: no-op (already written to disk)
-        
-        Called during cleanup when all participants leave.
-        """
-        # Stop accepting new events. Any transcription that arrives after this point
-        # (e.g. in-flight STT completing during shutdown) is dropped rather than left
-        # in a buffer that will never be uploaded.
+        """Final upload. Called during cleanup when the call ends."""
         self._closed = True
-
-        # Streaming mode: stop the streamer (will drain queue and close stream)
-        if self.cloud_streamer is not None:
-            logger.info(f"storage_stream_closing")
-            await asyncio.to_thread(self.cloud_streamer.stop)
-            self._has_uploaded = self.cloud_streamer.has_uploaded()
-            logger.info(f"Cloud streamer stopped, has_uploaded={self._has_uploaded}")
-            return
-        
-        # Buffered mode: final flush — upload the full buffer as one complete object,
-        # using the same atomic mechanism as the incremental flushes (idempotent with
-        # them). Serialized against any in-flight incremental upload via the lock.
-        if self.storage_buffer is not None:
-            if self.bucket is None:
-                logger.warning(f"buffer_flush_failed | reason=no_bucket")
+        async with self._flush_lock:
+            self._flush_dirty = False
+            try:
+                await self._upload_current(stage="final")
+            except Exception as e:  # noqa: BLE001 - logged; cleanup must go on to notify the backend
+                logger.error(f"transcript_flush_failed | file={self.storage_filename}, error={type(e).__name__}: {e}")
                 return
+        if self._base_unreadable:
+            logger.error(f"transcript_flush_skipped | reason=base_unreadable, file={self.storage_filename}")
+        elif self._write_conflict:
+            logger.error(f"transcript_flush_skipped | reason=write_conflict, file={self.storage_filename}")
+        elif self._formatter is None:
+            logger.error(
+                f"transcript_flush_skipped | reason=base_load_failed, file={self.storage_filename}, "
+                f"entries_not_written={len(self._pending)}"
+            )
+        elif self._has_uploaded:
+            logger.info(
+                f"transcript_flush_completed | file={self.storage_filename}, entries={self.entry_count}, "
+                f"encrypted={self.encrypted}"
+            )
 
-            async with self._flush_lock:
-                self._flush_dirty = False
-                try:
-                    await self._upload_current(stage="final")
-                    logger.info(f"transcript_flush_completed | file={self.storage_filename}")
-                except Exception as e:
-                    logger.error(f"Error uploading transcript: {e}")
+    def ready_payload(self) -> dict | None:
+        """What the transcript-ready webhook reports for this object; None if nothing was stored.
+        Only where it is: the backend reads entries and times from the object's own metadata."""
+        if not self._has_uploaded or self._base_unreadable or self._write_conflict:
+            return None
+        return {"path": self.storage_filename, "encrypted": self.encrypted}
 
-    async def _ensure_base_loaded(self):
+    async def _ensure_base_loaded(self) -> bool:
+        """Load the transcript an earlier session of this call stored (rejoin), exactly once,
+        then format the entries that waited for it. Returns whether it is loaded.
+
+        A read error may be transient: it is retried, and if it keeps failing the entries keep
+        waiting and the next flush tries again. The object is never treated as empty, which
+        would overwrite the earlier session's transcript. An object this session can never
+        read (another format or key) is never written over.
         """
-        Download any pre-existing transcript exactly once into self._base_content.
+        if self._formatter is not None:
+            return True
 
-        Re-uploads prepend this base so repeated full-object writes append to (rather
-        than overwrite) content from a prior session when rejoining a call.
-
-        Fail-closed on read errors: a transient GCS failure (can't connect / read error
-        on an object that DOES exist) is not "empty" — treating it as empty would make the
-        next full-object PUT overwrite and destroy the earlier session's transcript. So a
-        failed read is retried up to self._base_load_max_retries times with exponential
-        backoff. Only a definitive "object does not exist" starts fresh immediately; only
-        after all retries are exhausted do we accept the data loss and overwrite.
-        """
-        if self._base_content is not None:
-            return
-
-        last_error: Optional[Exception] = None
+        last_error: Exception | None = None
         for attempt in range(1, self._base_load_max_retries + 1):
             try:
-                exists = await asyncio.to_thread(self.bucket.blob_exists, self.storage_filename)
-                if not exists:
-                    # Definitive: nothing to append to. Safe to start fresh.
-                    logger.info(f"[STORAGE:APPEND] No existing transcript found, starting fresh")
-                    self._base_content = ""
-                    return
-
-                raw = await asyncio.to_thread(self.bucket.download_as_bytes, self.storage_filename)
-                base = raw.decode("utf-8")
-                if base and not base.endswith("\n"):
-                    base += "\n"
-                line_count = len(base.strip().split("\n")) if base.strip() else 0
+                if self.bucket is None:
+                    self._start_formatter(TranscriptFormatter())
+                    return True
+                existing = await asyncio.to_thread(self.bucket.read_object, self.storage_filename)
+                if existing is None:
+                    logger.info(f"[STORAGE:APPEND] no prior transcript | file={self.storage_filename}")
+                    self._start_formatter(TranscriptFormatter())
+                    return True
+                formatter = self._open_prior(existing)
+                self._version = existing.version
                 logger.info(
-                    f"[STORAGE:APPEND] Loaded base transcript | lines={line_count} | "
-                    f"size={len(base)} bytes | attempt={attempt}/{self._base_load_max_retries}"
+                    f"[STORAGE:APPEND] prior transcript loaded | file={self.storage_filename}, "
+                    f"entries={formatter.entry_count}, attempt={attempt}/{self._base_load_max_retries}"
                 )
-                self._base_content = base
-                return
-            except Exception as e:
-                # The object may well exist — we just couldn't read it. Retry rather than
-                # risk overwriting a prior session's transcript with an empty base.
+                self._start_formatter(formatter)
+                return True
+            except TranscriptUnreadableError as e:
+                logger.error(
+                    f"[STORAGE:APPEND] base_unreadable | file={self.storage_filename}, reason={e}, action=not_writing"
+                )
+                self._base_unreadable = True
+                self._start_formatter(TranscriptFormatter())
+                return True
+            except Exception as e:  # noqa: BLE001 - any read error may be transient: retried, then logged
                 last_error = e
                 if attempt < self._base_load_max_retries:
                     backoff = min(2 ** (attempt - 1), self._base_load_backoff_cap_s)
                     logger.warning(
                         f"[STORAGE:APPEND] base_load_failed | attempt={attempt}/{self._base_load_max_retries}, "
-                        f"retry_in={backoff}s, error={e}"
+                        f"retry_in={backoff}s, error={type(e).__name__}"
                     )
                     await asyncio.sleep(backoff)
 
-        # All retries exhausted while the object may still exist. We cannot preserve what
-        # we cannot read, so — as an explicit, last-resort trade-off — accept the data loss
-        # and start fresh. This session's subsequent full-object PUT will overwrite the
-        # unreadable prior content.
         logger.error(
-            f"[STORAGE:APPEND] base_load_giving_up | retries={self._base_load_max_retries}, "
-            f"accepting_data_loss=true, last_error={last_error}"
+            f"[STORAGE:APPEND] base_load_deferred | retries={self._base_load_max_retries}, "
+            f"pending={len(self._pending)}, action=retry_next_flush, last_error={type(last_error).__name__}"
         )
-        self._base_content = ""
+        return False
+
+    def _open_prior(self, existing: StoredObject) -> TranscriptFormatter:
+        meta = existing.metadata
+        version = meta.get(META_VERSION)
+        if version is None:
+            text = existing.data.decode("utf-8")
+        elif version != FORMAT_VERSION:
+            raise TranscriptUnreadableError(f"enc-v={version}")
+        elif self._sealer is None:
+            raise TranscriptUnreadableError("prior transcript is encrypted and this session has no key")
+        elif meta.get(META_WRAPPED_KEY) != self._sealer.wrapped_key:
+            # One key per call: the service returns the same stored wrapped key every time.
+            raise TranscriptUnreadableError("prior transcript is under another storage key")
+        else:
+            try:
+                text = self._sealer.open(existing.data)
+            except TranscriptCryptoError as e:
+                raise TranscriptUnreadableError(str(e)) from None
+        try:
+            start = float(meta[META_START]) if META_START in meta else None
+            end = float(meta[META_END]) if META_END in meta else start
+            entries = int(meta.get(META_ENTRIES, "0"))
+            participants = int(meta.get(META_PARTICIPANTS, "0"))
+        except ValueError:
+            raise TranscriptUnreadableError("prior transcript metadata is malformed") from None
+        if text and start is None:
+            raise TranscriptUnreadableError("prior transcript has no start time")
+        return TranscriptFormatter(
+            prior=text, start=start, prior_entries=entries, prior_end=end, prior_participants=participants
+        )
+
+    def _start_formatter(self, formatter: TranscriptFormatter) -> None:
+        for entry in self._pending:
+            formatter.add(*entry)
+        self._pending.clear()
+        self._formatter = formatter
 
     async def _upload_current(self, stage: str):
-        """
-        Atomically upload base + the entire current buffer as one complete GCS object.
-
-        Uses upload_from_string (a single, atomic object PUT) — never an open resumable
-        stream — so the object is always fully finalized and readable; a crash simply
-        means the next PUT never happens, leaving the last complete object intact.
-        """
-        if self.bucket is None or self.storage_filename is None:
+        """Replace the object with the whole transcript so far, sealed when there is a key."""
+        if not await self._ensure_base_loaded() or self._base_unreadable or self._write_conflict:
+            return
+        text = self._formatter.render()
+        if not text:
+            return
+        if self.bucket is None:
+            os.makedirs(os.path.dirname(self.storage_filename), exist_ok=True)
+            async with aiofiles.open(self.storage_filename, "w") as f:
+                await f.write(text)
+            self._has_uploaded = True
             return
 
-        await self._ensure_base_loaded()
-
-        # Snapshot on the event loop before handing the string to the worker thread,
-        # so concurrent appends to the buffer can't be observed half-written.
-        content = (self._base_content or "") + "".join(self.storage_buffer or [])
-        if not content:
+        f = self._formatter
+        metadata = {
+            META_START: repr(f.start),
+            META_END: repr(f.end),
+            META_ENTRIES: str(f.entry_count),
+            META_PARTICIPANTS: str(f.participant_count),
+            META_BYTES: str(len(text.encode("utf-8"))),
+        }
+        if self._sealer is not None:
+            data = await asyncio.to_thread(self._sealer.seal, text)
+            metadata.update(self._sealer.metadata)
+        else:
+            data = text.encode("utf-8")
+        try:
+            self._version = await asyncio.to_thread(
+                self.bucket.write_object, self.storage_filename, data, CONTENT_TYPE, metadata, self._version
+            )
+        except ObjectChangedError:
+            # Another session of this call wrote it since: never overwrite what it stored.
+            self._write_conflict = True
+            logger.error(f"transcript_write_conflict | file={self.storage_filename}, action=not_writing")
             return
-
-        await asyncio.to_thread(
-            self.bucket.upload_from_string,
-            self.storage_filename,
-            content,
-            "application/x-ndjson",
-        )
         self._has_uploaded = True
         logger.info(
             f"transcript_uploaded | stage={stage}, file={self.storage_filename}, "
-            f"buffered_entries={len(self.storage_buffer or [])}"
+            f"entries={self._formatter.entry_count}, encrypted={self.encrypted}"
         )
 
     def _on_flush_task_done(self, task: "asyncio.Task") -> None:
-        """Done-callback for background incremental-flush tasks.
-
-        Drops the task from the tracking set AND retrieves its exception so a failed
-        flush doesn't surface as an unretrieved-task warning at GC time. `_incremental_flush`
-        already logs upload errors internally, so anything reaching here is unexpected
-        (e.g. cancellation on shutdown) — log it rather than swallow silently.
-        """
         self._flush_tasks.discard(task)
         if task.cancelled():
             return
@@ -511,13 +315,7 @@ class TranscriptionStorage:
             logger.error("flush_task_unexpected_exception", exc_info=exc)
 
     async def _incremental_flush(self):
-        """
-        Upload the current buffer to GCS (single-flight + coalescing).
-
-        If an upload is already in flight, mark the buffer dirty and return; the running
-        upload re-runs to pick up the newly buffered events. This bounds GCS writes to
-        one at a time no matter how fast events arrive.
-        """
+        """Upload the transcript so far (single-flight + coalescing)."""
         self._flush_dirty = True
         if self._flush_lock.locked():
             return
@@ -526,30 +324,16 @@ class TranscriptionStorage:
                 self._flush_dirty = False
                 try:
                     await self._upload_current(stage="incremental")
-                except Exception:
-                    logger.error("incremental_flush_failed", exc_info=True)
+                except Exception as e:  # noqa: BLE001 - logged; the next flush retries
+                    logger.error(f"incremental_flush_failed | error={type(e).__name__}: {e}")
 
     def has_uploaded_entries(self) -> bool:
-        """Check if any transcript entries were successfully uploaded to cloud storage."""
         return self._has_uploaded
 
     def release(self) -> None:
-        """
-        Release in-memory transcript buffers after the call has ended.
-
-        Called once at the end of the cleanup lifecycle (success, failure, or timeout)
-        so buffered transcript content is freed deterministically instead of lingering
-        until the per-call storage object is garbage-collected. Marks the storage closed
-        so any late write is dropped. Idempotent — safe to call multiple times.
-
-        Must run *after* all flushes: cleanup flushes twice (initial + post-STT drain),
-        and those must still see the buffer, so this is never called from flush().
-        """
+        """Drop the transcript text and the key reference once the call is over. Idempotent;
+        runs after the final flush."""
         self._closed = True
-        # Empty in place (not = None) so the buffered-mode invariant holds and a stray
-        # post-release flush() is a safe no-op (empty buffer → _upload_current returns early).
-        if self.storage_buffer is not None:
-            self.storage_buffer.clear()
-        self._base_content = None
-        # Drop the streamer ref so its thread-local existing-content copy can be freed.
-        self.cloud_streamer = None
+        self._pending.clear()
+        self._formatter = None
+        self._sealer = None
