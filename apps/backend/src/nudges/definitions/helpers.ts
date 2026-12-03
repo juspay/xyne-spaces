@@ -10,7 +10,8 @@ import {
 } from '@/agents/llmClient';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { OrgLLMServiceAccountPurpose, MessageType, SurfaceAreaType, ChannelScopeType } from '@xyne/shared';
+import { OrgLLMServiceAccountPurpose, MessageType, SurfaceAreaType, ChannelScopeType, derive } from '@xyne/shared';
+import { readFacts, readRowFacts } from '@/database/readFacts';
 import { parseAgentOutput } from '@/services/agents/utils';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { extractUrls } from '@/utils/urlUtils';
@@ -90,14 +91,15 @@ export async function isEligibleMessage(params: {
 
   const message = await db.message.findUnique({
     where: { messageId },
-    select: { msgType: true, content: true, hasAttachment: true },
+    select: { msgType: true, content: true, hasAttachment: true, workspaceId: true },
   });
 
   if (!message) return false;
   if (message.msgType === MessageType.SYSTEM || message.msgType === MessageType.BOT) return false;
 
-  const text = extractPlainTextFromHtml(message.content || '').trim();
-  if (!text && !message.hasAttachment) return false;
+  // The content is sealed: whether it has visible text comes as a fact.
+  const facts = await readRowFacts('Message', message, { content: { textLength: derive.textLength } }, message.workspaceId);
+  if (!facts.content?.textLength && !message.hasAttachment) return false;
 
   return true;
 }
@@ -127,20 +129,24 @@ export async function buildMessageNudgeContext(
         senderId: true,
         createdAt: true,
         hasAttachment: true,
+        workspaceId: true,
       },
     }),
     fetchExistingProjectTags(payload.projectId),
   ]);
 
-  const threadMessages = recentMessages
-    .slice()
-    .reverse()
-    .map((msg) => ({
-      messageId: msg.messageId,
-      content: normalizeText(msg.content ?? '', msg.hasAttachment),
-      senderId: msg.senderId,
-      createdAt: msg.createdAt,
-    }));
+  // The content is sealed: it is carried as it is (for an LLM prompt built as SealedText), and an
+  // attachment-only message (no visible text, a fact) reads as before.
+  const ordered = recentMessages.slice().reverse();
+  const facts = ordered.length
+    ? await readFacts('Message', ordered, { content: { textLength: derive.textLength } }, ordered[0].workspaceId)
+    : [];
+  const threadMessages = ordered.map((msg, index) => ({
+    messageId: msg.messageId,
+    content: !facts[index]?.content?.textLength && msg.hasAttachment ? 'Sent an attachment' : msg.content,
+    senderId: msg.senderId,
+    createdAt: msg.createdAt,
+  }));
 
   return {
     triggerEvent: runtime.event,

@@ -40,7 +40,8 @@ export class TicketSubTicketMappingsSideEffectHandler extends BaseSideEffectHand
       }),
       db.subTicket.findUnique({
         where: { id: mapping.subTicketId },
-        select: { title: true },
+        // Not the title: it is sealed, and notification text must not carry it.
+        select: { mappedTicket: { select: { xyneId: true } } },
       }),
     ]);
 
@@ -87,7 +88,7 @@ export class TicketSubTicketMappingsSideEffectHandler extends BaseSideEffectHand
         await notificationService.sendTicketSubticketAddedNotification(
           mapping.ticketId,
           allActorIds,
-          subTicket?.title || 'Untitled Sub-ticket',
+          subTicket?.mappedTicket?.xyneId || 'New sub-ticket',
           actorId,
         );
         logger.info(`[TicketSubTicketMappingsHandler] Sent subticket added notification for ticket ${mapping.ticketId}`);

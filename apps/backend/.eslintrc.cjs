@@ -54,6 +54,26 @@ const REVEAL_MESSAGE =
 const REVEAL_IMPORT_PATHS = [{ name: '@xyne/shared', importNames: ['reveal'], message: REVEAL_MESSAGE }];
 const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable-string', '**/enc-contracts/unreadable-string.js'], message: REVEAL_MESSAGE }];
 
+// Outside src/database, rows and clients are typed by src/database/db.ts: Prisma's own types say
+// `string` for the sealed columns, which `db` returns as UnreadableString.
+const SEALED_MODELS = [
+  'Call', 'Canvas', 'CanvasComment', 'CanvasCommentThread', 'Channel', 'ChannelUserStatus', 'COE',
+  'Collection', 'Conversation', 'Dashboard', 'DelayedMessage', 'DraftMessage', 'EmailChannelPreference',
+  'EmailDraft', 'EmailSignature', 'Impact', 'Link', 'Message', 'MessageArtifact', 'MessageAttachment',
+  'RCA', 'Role', 'ScheduledMessage', 'SdlcTrack', 'SubTicket', 'Ticket', 'TicketDescription', 'User',
+  'UserPresence', 'Workspace',
+];
+const DB_TYPES_MESSAGE =
+  'Use the types in @/database/db (Db, DbTx, DbMessage, DbTicket<{ include: ... }>, ...): Prisma\'s own types say string where db returns an UnreadableString.';
+const DB_TYPE_IMPORT_PATHS = [{ name: '@prisma/client', importNames: ['PrismaClient', ...SEALED_MODELS], message: DB_TYPES_MESSAGE }];
+const DB_TYPE_SYNTAX = [
+  { selector: "TSQualifiedName[left.name='Prisma'][right.name='TransactionClient']", message: DB_TYPES_MESSAGE },
+  {
+    selector: `TSQualifiedName[left.name='Prisma'][right.name=/^(${SEALED_MODELS.join('|')})GetPayload$/]`,
+    message: DB_TYPES_MESSAGE,
+  },
+];
+
 module.exports = {
   parser: '@typescript-eslint/parser',
   parserOptions: {
@@ -83,9 +103,12 @@ module.exports = {
     'no-case-declarations': 'off',
     'no-console': 'error',
     'no-restricted-imports': ['error', {
-      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS],
+      paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS],
       patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS],
     }],
+    'no-restricted-syntax': ['error', ...DB_TYPE_SYNTAX],
+    // An UnreadableString is never turned into text: it throws at run time (see the rule).
+    'local-rules/no-unreadable-as-text': 'error',
     'local-rules/no-rocicorp-define-query': 'error',
     'local-rules/require-is-deleted-filter': 'error',
     'local-rules/form-entity-values-through-repository': ['error', {
@@ -120,11 +143,22 @@ module.exports = {
       // unwraps right before the database write; compose, which sends stored values to the
       // encryption service as they are held; and the response boundary, which opens only the
       // answer fields the contract marks unreadableString(), right before the answer is sent; and
-      // the socket exit (openForSocket), for an ephemeral bot message right before it is published.
+      // the socket exit (openForSocket), for an ephemeral bot message right before it is published;
+      // the egress exit (a request to another service, sealed by the gateway when it is on); and the
+      // search index (the Vespa encryption gateway needs the text).
       // scripts/validate-unreadable-boundaries.sh holds the same list.
-      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts'],
+      files: ['src/zero/unreadableTransaction.ts', 'src/services/encryption/compose.ts', 'src/framework/unreadableResponse.ts', 'src/services/websocketService.ts', 'src/services/encryption/egress.ts', 'src/vespa/indexText.ts'],
       rules: {
-        'no-restricted-imports': ['error', { paths: GCS_IMPORT_PATHS, patterns: GCS_IMPORT_PATTERNS }],
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: GCS_IMPORT_PATTERNS }],
+      },
+    },
+    {
+      // The database layer itself builds the clients and the db types from Prisma's own; test setup
+      // makes its own client.
+      files: ['src/database/**/*.ts', 'src/test/**/*.ts'],
+      rules: {
+        'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
+        'no-restricted-syntax': 'off',
       },
     },
   ],

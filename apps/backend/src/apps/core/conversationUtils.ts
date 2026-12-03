@@ -1,10 +1,11 @@
 import { conversationService } from '@/services/conversationService';
-import { AttachmentEntityType, MessageType, type DerivedFacts } from '@xyne/shared';
+import { AttachmentEntityType, MessageType, derive, type DerivedFacts } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { ChatEventType, ChatActionResponse, ChannelHistoryResponse, ChannelHistoryCursor, ChannelHistoryItem, ConversationRepliesResponse, ConversationRepliesCursor, ConversationRepliesItem } from '../types';
 import { UploadedFileResult } from '@/services/fileUploadService';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
+import { readFacts } from '@/database/readFacts';
 import { storageService } from '@/services/storage';
 import { decodeCursor, paginateResults } from './paginationUtils';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
@@ -278,6 +279,13 @@ export async function getChannelHistory(
       }
     }
 
+    // The text is sealed: "is it blank" comes from facts. Every message is in this channel's workspace.
+    const workspaceId = initialMessages[0]?.workspaceId;
+    const contentFacts = workspaceId
+      ? await readFacts('Message', initialMessages, { content: { textIsEmpty: derive.textIsEmpty } }, workspaceId)
+      : [];
+    const textIsEmptyById = new Map(initialMessages.map((m, i) => [m.messageId, contentFacts[i]?.content?.textIsEmpty ?? true]));
+
     const validItems: ChannelHistoryItem[] = [];
     for (const conversation of conversations) {
       if (!conversation.initialMessageId) {
@@ -296,10 +304,10 @@ export async function getChannelHistory(
         continue;
       }
 
-      let cleanContent = message.content.replace(/<[^>]*>/g, '');
-      if (!cleanContent.trim() && message.hasAttachment) {
-        cleanContent = 'Sent an attachment';
-      }
+      // TODO(sealed): cleanContent stripped HTML tags; no compose template does that yet, so it
+      // carries the content as stored.
+      const cleanContent =
+        textIsEmptyById.get(message.messageId) && message.hasAttachment ? 'Sent an attachment' : message.content;
 
       const attachments = message.hasAttachment
         ? (attachmentsByMessageId.get(message.messageId) ?? [])
@@ -399,15 +407,18 @@ export async function getConversationReplies(
       }
     }
 
-    const itemsResults: ConversationRepliesItem[] = messages.map((message) => {
+    // The text is sealed: "is it blank" comes from facts.
+    const contentFacts = await readFacts('Message', messages, { content: { textIsEmpty: derive.textIsEmpty } }, conversation.workspaceId);
+
+    const itemsResults: ConversationRepliesItem[] = messages.map((message, index) => {
       const attachments = message.hasAttachment
         ? (attachmentsByMessageId.get(message.messageId) ?? [])
         : [];
 
-      let cleanContent = message.content.replace(/<[^>]*>/g, '');
-      if (!cleanContent.trim() && message.hasAttachment) {
-        cleanContent = 'Sent an attachment';
-      }
+      // TODO(sealed): cleanContent stripped HTML tags; no compose template does that yet, so it
+      // carries the content as stored.
+      const textIsEmpty = contentFacts[index]?.content?.textIsEmpty ?? true;
+      const cleanContent = textIsEmpty && message.hasAttachment ? 'Sent an attachment' : message.content;
 
       const item: ConversationRepliesItem = {
         messageId: message.messageId,

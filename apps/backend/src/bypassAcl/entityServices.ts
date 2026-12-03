@@ -1,5 +1,5 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import { rawQuery } from './base';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Relocated from services/entityExtraction/entityResolver's fuzzyMatch. Uses pg_trgm's
@@ -7,7 +7,7 @@ import { rawQuery } from './base';
  * workspace predicate is written explicitly in the SQL. Statement unchanged.
  */
 export async function fuzzyMatchEntityAlias(
-  client: PrismaClient | Prisma.TransactionClient,
+  client: Db | DbTx,
   workspaceId: string,
   type: string,
   normalizedForm: string,

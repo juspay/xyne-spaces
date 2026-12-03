@@ -3,12 +3,14 @@ import { repositories } from '@/database/repositories';
 import { recurringCallService } from '@/services/recurringCallService';
 import { INSTANCE_BUFFER_DAYS } from '@/controllers/scheduleCallController';
 import { transaction } from '../base';
-import { type Prisma, PrismaClient } from '@prisma/client';
+import { type Prisma } from '@prisma/client';
 import { CallType, CallOrigin, type CallRingNotification } from '@xyne/shared';
 import { replaceInternalParticipants, replaceExternalInvitees } from '@/bypassAcl/transactions/recurringCallParticipantRepository';
 import { createInstancesForDateRange } from '@/bypassAcl/transactions/recurringCallService';
 import { createScheduledCallPill } from '@/bypassAcl/transactions/callRepository';
-export async function scheduleCallTx(db: PrismaClient, callId: string, externalId: string, title: string, userId: string, finalChannelId: string | undefined, conversationId: string | undefined, roomLink: string, startsAt: number, endsAt: number, targetUserIds: string[] | undefined, callUpdatesChannel: string | null, normalizedExternalInvitees: string[], resolvedCallOrigin: CallOrigin, req: Request, summaryTemplateId?: string, ringNotification?: CallRingNotification) {
+import type { Db } from '@/database/db';
+
+export async function scheduleCallTx(db: Db, callId: string, externalId: string, title: string, userId: string, finalChannelId: string | undefined, conversationId: string | undefined, roomLink: string, startsAt: number, endsAt: number, targetUserIds: string[] | undefined, callUpdatesChannel: string | null, normalizedExternalInvitees: string[], resolvedCallOrigin: CallOrigin, req: Request, summaryTemplateId?: string, ringNotification?: CallRingNotification) {
   let pillConversationId: string | undefined;
   const created = await transaction(['Call', 'CallParticipant'], 'scheduleCall: call row and participant rows must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const result = await repositories.calls.createCallWithParticipants({
@@ -50,7 +52,7 @@ export async function scheduleCallTx(db: PrismaClient, callId: string, externalI
   });
   return { ...created, pillConversationId };
 }
-export function updateRecurringSeriesTx(db: PrismaClient, seriesId: string, seriesUpdate: Prisma.RecurringCallSeriesUncheckedUpdateInput, recurringParticipantUserIds: string[] | undefined, series: any, userId: string, req: Request, normalizedExternalInvitees: string[] | undefined, ringNotification?: CallRingNotification | null) {
+export function updateRecurringSeriesTx(db: Db, seriesId: string, seriesUpdate: Prisma.RecurringCallSeriesUncheckedUpdateInput, recurringParticipantUserIds: string[] | undefined, series: any, userId: string, req: Request, normalizedExternalInvitees: string[] | undefined, ringNotification?: CallRingNotification | null) {
   return transaction(['RecurringCallParticipant', 'RecurringCallSeries'], 'updateRecurringSeries: series update and internal/external participant replacement must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const seriesAfterUpdate = await repositories.recurringCallSeries.update(
       seriesId,
@@ -90,7 +92,7 @@ export function updateRecurringSeriesTx(db: PrismaClient, seriesId: string, seri
   });
 }
 
-export async function createRecurringSeriesTx(dbClient: PrismaClient, seriesId: string, title: string, description: string | undefined, req: Request, userId: string, finalChannelId: string | undefined, recurrenceRule: string, timezone: string, startTime: string, endTime: string, startsOn: number, resolvedEndsOn: Date | null, callUpdatesChannel: string | null, recurringParticipantUserIds: string[], normalizedExternalInvitees: string[], createdCallIds: string[], summaryTemplateId?: string, ringNotification?: CallRingNotification) {
+export async function createRecurringSeriesTx(dbClient: Db, seriesId: string, title: string, description: string | undefined, req: Request, userId: string, finalChannelId: string | undefined, recurrenceRule: string, timezone: string, startTime: string, endTime: string, startsOn: number, resolvedEndsOn: Date | null, callUpdatesChannel: string | null, recurringParticipantUserIds: string[], normalizedExternalInvitees: string[], createdCallIds: string[], summaryTemplateId?: string, ringNotification?: CallRingNotification) {
   const result = await transaction(['Call', 'CallParticipant', 'Channel', 'RecurringCallParticipant', 'RecurringCallSeries'], 'createRecurringSeries: series, participant rows and buffered instances must commit atomically; tx is not ACL-wrapped', dbClient, async (tx) => {
     const series = await repositories.recurringCallSeries.create({
       id: seriesId,

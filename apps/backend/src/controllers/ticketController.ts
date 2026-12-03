@@ -1,5 +1,4 @@
 import { NextFunction, Request, Response } from 'express';
-import { Ticket } from '@prisma/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { ContractError } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -100,6 +99,7 @@ import { emailService } from '@/services/emailService';
 import { dualWriteTicketTags } from '@/services/ticketTagDualWriteService';
 import { createTicketWithConversationTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { createTicketTx, TicketCreateAccessError } from '@/bypassAcl/transactions/controllersTicketController';
+import type { DbTicket } from '@/database/db';
 import { mergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { unmergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
@@ -260,7 +260,7 @@ export class TicketController {
     messageContent?: string;
     messageSubtype?: string;
     entityLinkContext?: EntityLinkOwner;
-  }): Promise<Ticket> {
+  }): Promise<DbTicket> {
     const {
       title,
       description,

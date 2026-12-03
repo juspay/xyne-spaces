@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
 import type { EtaActivityIntent } from './activityIntents';
+import type { DbTx } from '@/database/db';
 
 export interface EtaActivityWriteContext {
   ticketId: string;
@@ -33,7 +34,7 @@ export interface EtaActivityWriteContext {
  * when an evaluation produced nothing to record (the common case).
  */
 export async function writeEtaActivitiesPrisma(
-  client: Prisma.TransactionClient,
+  client: DbTx,
   intents: ReadonlyArray<EtaActivityIntent>,
   ctx: EtaActivityWriteContext,
 ): Promise<void> {

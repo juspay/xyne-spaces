@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {
@@ -6,16 +5,17 @@ import {
   serializeReactionsMd,
   addReactionToData,
   removeReactionFromData,
-  parseRepliesMd,
   serializeRepliesMd,
-  addReplyToData,
-  buildInitialMessageMd,
-  serializeParentMessageMd,
+  initialMessageMdTemplate,
+  parentMessageMdTemplate,
+  repliesMdAddReplierTemplate,
+  type UnreadableString,
 } from '@xyne/shared';
-import type { InitialMessageSummary, ParentMessageSummary } from '@xyne/shared';
+import type { Db } from '@/database/db';
+import { composeSafe } from '@/services/encryption/compose';
 
 export class MessageMetadataService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private prisma: Db) {}
 
   /**
    * Add a reaction to message's reactions_md
@@ -70,8 +70,22 @@ export class MessageMetadataService {
     return hasReactions;
   }
 
-  buildRepliesMdAfterReply(currentMd: string | null | undefined, replierUserId: string): string | null {
-    return serializeRepliesMd(addReplyToData(parseRepliesMd(currentMd), replierUserId));
+  /**
+   * replies_md with `replierUserId` added. It is sealed, so compose builds it; `current` is the
+   * stored one, and the result is that same box when the replier is already its latest.
+   */
+  async buildRepliesMdAfterReply(
+    currentMd: UnreadableString | null | undefined,
+    replierUserId: string,
+    workspaceId: string,
+  ): Promise<UnreadableString> {
+    const result = await composeSafe(
+      { template: repliesMdAddReplierTemplate, inputs: { repliesMd: currentMd ?? null, replierId: replierUserId }, current: currentMd ?? null },
+      { workspaceId },
+    );
+    if (!result.unchanged) return result.value;
+    if (!currentMd) throw new Error('replies_md: compose returned unchanged without a current value');
+    return currentMd;
   }
 
 
@@ -136,7 +150,7 @@ export class MessageMetadataService {
   async syncInitialMessageMd(conversationId: string): Promise<void> {
     const conversation = await this.prisma.conversation.findUnique({
       where: { conversationId },
-      select: { initialMessageId: true, initial_message_md: true },
+      select: { initialMessageId: true, initial_message_md: true, workspaceId: true },
     });
 
     if (!conversation?.initialMessageId) return;
@@ -147,16 +161,39 @@ export class MessageMetadataService {
 
     if (!message) return;
 
-    const md = buildInitialMessageMd({
-      ...message,
-      msgType: message.msgType as InitialMessageSummary['msgType'],
-      createdAt: message.createdAt.getTime(),
-    });
-    if (conversation.initial_message_md === md) return;
+    // The message's content and the md are sealed: compose builds it, and says when it is unchanged.
+    const result = await composeSafe(
+      {
+        template: initialMessageMdTemplate,
+        inputs: {
+          messageId: message.messageId,
+          conversationId: message.conversationId,
+          workspaceId: message.workspaceId,
+          senderId: message.senderId,
+          content: message.content,
+          msgType: message.msgType,
+          createdAt: message.createdAt.getTime(),
+          hasAttachment: message.hasAttachment,
+          edited: message.edited,
+          isDeleted: message.isDeleted,
+          showInChannel: message.showInChannel,
+          visibleTo: message.visibleTo,
+          metadata: message.metadata,
+          nudgeCount: message.nudgeCount,
+          isSent: message.isSent,
+          reactions_md: message.reactions_md,
+          link_preview_md: message.link_preview_md,
+          childConversationId: message.childConversationId,
+        },
+        current: conversation.initial_message_md,
+      },
+      { workspaceId: conversation.workspaceId },
+    );
+    if (result.unchanged) return;
 
     await this.prisma.conversation.update({
       where: { conversationId },
-      data: { initial_message_md: md },
+      data: { initial_message_md: result.value },
     });
 
     logger.info('[MessageMetadataService] Synced initial_message_md', { conversationId });
@@ -168,7 +205,7 @@ export class MessageMetadataService {
   async syncParentMessageMd(conversationId: string): Promise<void> {
     const conversation = await this.prisma.conversation.findUnique({
       where: { conversationId },
-      select: { parentMessageId: true, parent_message_md: true },
+      select: { parentMessageId: true, parent_message_md: true, workspaceId: true },
     });
 
     if (!conversation?.parentMessageId) return;
@@ -187,21 +224,27 @@ export class MessageMetadataService {
 
     if (!message) return;
 
-    const summary: ParentMessageSummary = {
-      messageId: message.messageId,
-      conversationId: message.conversationId,
-      senderId: message.senderId,
-      content: message.content,
-      msgType: message.msgType as ParentMessageSummary['msgType'],
-      createdAt: message.createdAt.getTime(),
-    };
-
-    const md = serializeParentMessageMd(summary);
-    if (conversation.parent_message_md === md) return;
+    // The message's content and the md are sealed: compose builds it, and says when it is unchanged.
+    const result = await composeSafe(
+      {
+        template: parentMessageMdTemplate,
+        inputs: {
+          messageId: message.messageId,
+          conversationId: message.conversationId,
+          senderId: message.senderId,
+          content: message.content,
+          msgType: message.msgType,
+          createdAt: message.createdAt.getTime(),
+        },
+        current: conversation.parent_message_md,
+      },
+      { workspaceId: conversation.workspaceId },
+    );
+    if (result.unchanged) return;
 
     await this.prisma.conversation.update({
       where: { conversationId },
-      data: { parent_message_md: md },
+      data: { parent_message_md: result.value },
     });
 
     logger.info('[MessageMetadataService] Synced parent_message_md', { conversationId });

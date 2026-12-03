@@ -1,12 +1,13 @@
 import { transaction } from '../base';
 import type { ReleaseReport } from '@xyne/shared';
-import type { User } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, ConnectEntityType } from '@/database/connectGroup';
 import { CanvasVisibility, CanvasRole } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
-export function createOrUpdateTx(existingCanvas: any, title: string, report: ReleaseReport, owner: User, now: Date, metadata: Prisma.InputJsonObject, canvasId: any) {
+import type { DbUser } from '@/database/db';
+
+export function createOrUpdateTx(existingCanvas: any, title: string, report: ReleaseReport, owner: DbUser, now: Date, metadata: Prisma.InputJsonObject, canvasId: any) {
   return transaction(['Canvas', 'CanvasParticipant', 'ConnectGroup'], 'createOrUpdate: report canvas and owner participant row must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     if (existingCanvas) {
       await tx.canvas.update({

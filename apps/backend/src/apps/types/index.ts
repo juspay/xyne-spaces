@@ -1,4 +1,5 @@
 import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
+import type { UnreadableString } from '@xyne/shared';
 
 /**
  * Enum for chat event types
@@ -45,7 +46,8 @@ export enum ContentFormat {
  */
 export interface AppEventAttachment {
     attachmentId: string;
-    fileName: string;
+    /** Sealed when read from MessageAttachment.originalFilename. */
+    fileName: string | UnreadableString;
     fileSize: number;
     mimeType: string;
     fileUrl: string;
@@ -61,7 +63,8 @@ export interface AppMentionEventPayload {
     orgMemberId?: string;
     conversationId: string;
     messageId: string;
-    content: string;
+    /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
+    content: string | UnreadableString;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -81,7 +84,8 @@ export interface DMEventPayload {
     orgMemberId?: string;
     conversationId: string;
     messageId: string;
-    content: string;
+    /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
+    content: string | UnreadableString;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -102,7 +106,8 @@ export interface UserMentionedEventPayload {
     orgMemberId?: string;
     conversationId: string;
     messageId: string;
-    content: string;
+    /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
+    content: string | UnreadableString;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -196,7 +201,8 @@ export interface CallSummaryReadyEventPayload {
     installedAppId: string;
     userId: string; // the user the app is installed for (the call's creator)
     workspaceId: string | null;
-    title: string | null;
+    /** Call.title is sealed. */
+    title: UnreadableString | null;
     startedAt: string | null;
     endedAt: string | null;
     durationSeconds: number | null;
@@ -273,8 +279,9 @@ export interface PaginationRequest {
 export interface ChannelHistoryItem {
     initialMessageId: string;
     conversationId: string;
-    content: string;
-    cleanContent: string;
+    content: UnreadableString;
+    /** The content, or "Sent an attachment" when it is blank. */
+    cleanContent: string | UnreadableString;
     userId: string;
     createdAt: Date;
     ticketId?: string;
@@ -310,8 +317,9 @@ export interface ConversationRepliesItem {
     messageId: string;
     conversationId: string;
     parentMessageId: string;
-    content: string;
-    cleanContent: string;
+    content: UnreadableString;
+    /** The content, or "Sent an attachment" when it is blank. */
+    cleanContent: string | UnreadableString;
     userId: string;
     createdAt: Date;
     ticketId?: string;
@@ -463,7 +471,7 @@ export interface UserResponse {
     status: string;
     joined: Date;
     statusEmoji: string | null;
-    statusContent: string | null;
+    statusContent: UnreadableString | null;
     statusExpiryAt: Date | null;
     activityStatus: string | null;
 }

@@ -4,10 +4,9 @@ import { db } from '@/database/client';
 import { storageService } from '@/services/storage';
 import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { normalizeStoragePath } from '@xyne/storage';
-import { Prisma } from '@prisma/client';
 import { AutomationTemplateInputError, collectTemplateAttachmentIds } from '@/automations/services/automation-template.service';
 import { AUTOMATION_WORKFLOW_TYPE } from '@/automations/types/workflow-adapter';
-
+import type { DbTx } from '@/database/db';
 
 export function releaseAutomationTemplateTx(params: { attachmentId: string; workspaceId: string; }) {
   return transaction(['MessageAttachment', 'Workflow'], 'releaseAutomationTemplate: template attachment release and workflow reference check must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
@@ -41,7 +40,7 @@ export function releaseAutomationTemplateTx(params: { attachmentId: string; work
 }
 
 export async function claimAutomationTemplates(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   configValue: unknown,
   workspaceId: string
 ): Promise<void> {
@@ -66,7 +65,7 @@ export async function claimAutomationTemplates(
 }
 
 export async function isTemplateReferenced(
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   attachmentId: string,
   workspaceId: string
 ): Promise<boolean> {

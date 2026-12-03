@@ -78,9 +78,10 @@ export class CanvasParticipantsSideEffectHandler extends BaseSideEffectHandler {
 
     const canvas = await db.canvas.findUnique({
       where: { id: canvasId },
-      select: { title: true, channelId: true },
+      select: { channelId: true },
     });
-    const canvasTitle = canvas?.title || 'Untitled Canvas';
+    // The canvas title is sealed and stays out of notification text.
+    const canvasTitle = 'Canvas';
     const effectiveChannelId = channelId ?? canvas?.channelId ?? null;
 
     await notificationService.createCanvasSharedNotifications(

@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
-import { api, CallStatus, CallType, type RouteBody } from '@xyne/shared';
+import { api, CallStatus, CallType, derive, type RouteBody } from '@xyne/shared';
 import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
+import { readRowFacts } from '@/database/readFacts';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { buildParticipantMap, numberTranscriptSegments } from '@/services/callDocumentService';
@@ -298,12 +299,12 @@ export const getRecordingDetail = controller(api.calls.recordings.detail, async 
       hasIdentifiedTranscript = !!identifiedTranscriptContent;
     }
 
-    // Determine AI summary format (markdown if starts with ## or has no HTML tags)
+    // AI summary format, from the sealed summary's markupFormat fact: html when it has tags, else markdown.
     let aiSummaryFormat: 'markdown' | 'html' | undefined;
     if (call.aiSummary) {
-      const hasHtmlTags = /<[^>]+>/i.test(call.aiSummary);
-      const startsWithMarkdown = /^##?\s/.test(call.aiSummary.trim());
-      aiSummaryFormat = !hasHtmlTags || startsWithMarkdown ? 'markdown' : 'html';
+      const workspaceId = call.workspaceId ?? user!.workspaceId;
+      const facts = await readRowFacts('Call', call, { aiSummary: { markupFormat: derive.markupFormat } }, workspaceId);
+      aiSummaryFormat = facts.aiSummary?.markupFormat === 'html' ? 'html' : 'markdown';
     }
 
     // Build citation segment map from the best available transcript so the

@@ -2,8 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { extractGroupMentions, extractUserMentions } from '@/utils/mentionParser';
-import { AttachmentEntityType } from '@xyne/shared';
+import { AttachmentEntityType, derive } from '@xyne/shared';
+import { readFacts } from '@/database/readFacts';
 import {
   radarParser,
   type ParserOpenItem,
@@ -226,8 +226,15 @@ class RadarExecutionService {
 
       // Per-message mentions feed both the gate and the parser's closed
       // assignment sources (pendingOn may only come from these + self-claim).
+      // The content is sealed: the mentions come as facts, one call for the window.
+      const windowFacts = await readFacts(
+        'Message',
+        window,
+        { content: { userIds: derive.userIds, groupIds: derive.groupIds } },
+        window[0].workspaceId,
+      );
       const mentionsByMessage = new Map(
-        window.map(m => [m.messageId, extractUserMentions(m.content)]),
+        window.map((m, index) => [m.messageId, windowFacts[index]?.content?.userIds ?? []]),
       );
       const mentionedUserIds = [...new Set([...mentionsByMessage.values()].flat())];
 
@@ -238,7 +245,7 @@ class RadarExecutionService {
       // item would be handed to something that can never resolve it. With no
       // assignee to infer, the parser creates it with pendingOn: [].
       const groupsByMessage = new Map(
-        window.map(m => [m.messageId, extractGroupMentions(m.content)]),
+        window.map((m, index) => [m.messageId, windowFacts[index]?.content?.groupIds ?? []]),
       );
       const mentionedGroupIds = [...new Set([...groupsByMessage.values()].flat())];
 
@@ -301,8 +308,14 @@ class RadarExecutionService {
           // Already-consumed messages just below the watermark, sent as
           // read-only context so the model understands mid-thread windows.
           const context = await this.loadContextMessages(messageScope, floor);
+          const contextFacts = await readFacts(
+            'Message',
+            context,
+            { content: { userIds: derive.userIds } },
+            window[0].workspaceId,
+          );
           const contextMentions = new Map(
-            context.map(m => [m.messageId, extractUserMentions(m.content)]),
+            context.map((m, index) => [m.messageId, contextFacts[index]?.content?.userIds ?? []]),
           );
           // id -> name for everyone involved so far, so the model can match
           // a name typed in prose to an id (history-based assignment).

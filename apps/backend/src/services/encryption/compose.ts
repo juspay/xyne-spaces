@@ -86,22 +86,44 @@ export async function composeSafe<T extends ComposeTemplate>(
 function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>): Record<string, unknown> {
   const wire: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(inputs)) {
-    if (value instanceof UnreadableString) {
-      if (!template.unreadableFields.includes(field)) {
-        throw new Error(`compose ${template.name}: ${field} is not an unreadable input of the template`);
-      }
-      wire[field] = reveal(value);
-    } else {
-      wire[field] = value;
+    const held = heldValue(value);
+    if (held.hadBox && !template.unreadableFields.includes(field)) {
+      throw new Error(`compose ${template.name}: ${field} is not an unreadable input of the template`);
     }
+    wire[field] = held.value;
   }
   return wire;
+}
+
+/** `value` with every UnreadableString in it (at any depth: a list of attachment names) as the value it holds. */
+function heldValue(value: unknown): { value: unknown; hadBox: boolean } {
+  if (value instanceof UnreadableString) return { value: reveal(value), hadBox: true };
+  if (Array.isArray(value)) {
+    const items = value.map(heldValue);
+    return { value: items.map((item) => item.value), hadBox: items.some((item) => item.hadBox) };
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const entries = Object.entries(value).map(([key, item]) => [key, heldValue(item)] as const);
+    return {
+      value: Object.fromEntries(entries.map(([key, item]) => [key, item.value])),
+      hadBox: entries.some(([, item]) => item.hadBox),
+    };
+  }
+  return { value, hadBox: false };
+}
+
+/** Whether a wire input holds ciphertext anywhere inside. */
+function holdsCiphertext(value: unknown): boolean {
+  if (isCiphertextValue(value)) return true;
+  if (Array.isArray(value)) return value.some(holdsCiphertext);
+  if (value && typeof value === 'object') return Object.values(value).some(holdsCiphertext);
+  return false;
 }
 
 /** The template run here, on plaintext parts (client encryption off). */
 function composeLocally(item: { template: string; inputs: Record<string, unknown>; current: string | null }): ComposeItemResult {
   for (const [field, value] of Object.entries(item.inputs)) {
-    if (isCiphertextValue(value)) {
+    if (holdsCiphertext(value)) {
       throw new Error(`compose ${item.template}: ${field} is ciphertext and client encryption is off`);
     }
   }

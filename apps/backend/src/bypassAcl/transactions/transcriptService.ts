@@ -2,6 +2,7 @@ import { transaction, type TableName } from '../base';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { Prisma } from '@prisma/client';
+import type { DbTx } from '@/database/db';
 
 /**
  * Serializable transaction retried on a write conflict (P2034), same pattern as the sharing
@@ -10,7 +11,7 @@ import { Prisma } from '@prisma/client';
 async function runTransaction<T>(
   tables: TableName[],
   reason: string,
-  operation: (tx: Prisma.TransactionClient) => Promise<T>
+  operation: (tx: DbTx) => Promise<T>
 ): Promise<T> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {

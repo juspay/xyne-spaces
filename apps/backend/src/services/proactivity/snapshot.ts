@@ -2,7 +2,8 @@ import { DatabaseClient, db } from '@/database/client';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { typingService } from '@/services/typingService';
 import { redisService } from '@/services/redisService';
-import { MessageType, UserType } from '@xyne/shared';
+import { MessageType, UserType, derive } from '@xyne/shared';
+import { readFacts } from '@/database/readFacts';
 import type { ProactivityConfig } from './config';
 import type { ProactivityMode, Snapshot, SnapshotMessage } from './types';
 
@@ -132,8 +133,6 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
   };
 }
 
-const MENTION = /<span\b[^>]*\bdata-user-id=["']([^"']+)["']/g;
-
 /**
  * Whether an agent is already on these threads: one is showing its working pill, has
  * replied, or was tagged in them.
@@ -152,12 +151,20 @@ async function agentEngagedIn(conversationIds: string[], drafting: Set<string>):
 
   const rows = await reader().message.findMany({
     where: { conversationId: { in: conversationIds }, isDeleted: false },
-    select: { content: true, msgType: true, senderId: true },
+    select: { content: true, msgType: true, senderId: true, workspaceId: true },
   });
   // The agents drafting for this question are part of the answer, not someone else's.
   if (rows.some((r) => r.msgType === MessageType.BOT && !drafting.has(r.senderId))) return true;
+  if (rows.length === 0) return false;
+  // The content is sealed: the users its mention spans tag are read as facts.
+  const facts = await readFacts(
+    'Message',
+    rows,
+    { content: { spanMentionUserIds: derive.spanMentionUserIds } },
+    rows[0].workspaceId,
+  );
   const mentioned = [
-    ...new Set(rows.flatMap((r) => [...r.content.matchAll(MENTION)].map((m) => m[1]))),
+    ...new Set(facts.flatMap((f) => f.content?.spanMentionUserIds ?? [])),
   ].filter((id) => !drafting.has(id));
   if (mentioned.length === 0) return false;
   const agents = await reader().user.count({

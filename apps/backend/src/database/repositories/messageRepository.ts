@@ -1,8 +1,9 @@
 import { BaseRepository } from './base';
-import { Message } from '@prisma/client';
 import { PaginationOptions, PaginatedResult, QueryOptions } from '@/types/database';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
-import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType } from '@xyne/shared';
+import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType, type UnreadableString } from '@xyne/shared';
+import type { DbMessage } from '@/database/db';
+
 //import { queueMessageIngestion } from '@/queues/vespaQueue';
 
 //import { extractAllMentions } from '@/utils/mentionParser';
@@ -44,12 +45,12 @@ export interface MessageFilters {
   userId?: string; // For visibility filtering
 }
 
-export class MessageRepository extends BaseRepository<Message, CreateMessageInput, UpdateMessageInput> {
+export class MessageRepository extends BaseRepository<DbMessage, CreateMessageInput, UpdateMessageInput> {
   constructor() {
     super('message');
   }
 
-  async findByIds(ids: string[]): Promise<Message[]> {
+  async findByIds(ids: string[]): Promise<DbMessage[]> {
     if (ids.length === 0) {
       return [];
     }
@@ -65,7 +66,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
   /**
    * Find an existing bot summary message for a specific call
    */
-  async findSummaryByCallId(conversationId: string, callId: string): Promise<Message | null> {
+  async findSummaryByCallId(conversationId: string, callId: string): Promise<DbMessage | null> {
     return await this.db.message.findFirst({
       where: {
         conversationId,
@@ -114,7 +115,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     }
   }
 
-  async findNotesCanvasByCallId(conversationId: string, callId: string): Promise<Message | null> {
+  async findNotesCanvasByCallId(conversationId: string, callId: string): Promise<DbMessage | null> {
     return await this.db.message.findFirst({
       where: {
         conversationId,
@@ -153,7 +154,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     return conversation.workspaceId;
   }
 
-  async create(data: CreateMessageInput): Promise<Message> {
+  async create(data: CreateMessageInput): Promise<DbMessage> {
 
       await this.validateString(data.conversationId, 'conversationId');
     await this.validateString(data.senderId, 'senderId');
@@ -204,15 +205,15 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
       return result;
   }
 
-  async findById(id: string): Promise<Message | null> {
+  async findById(id: string): Promise<DbMessage | null> {
     return await this.db.message.findUnique({
       where: { messageId: id }
     });
   }
 
-  async findMany(options?: QueryOptions): Promise<Message[]>;
-  async findMany(filters?: MessageFilters): Promise<Message[]>;
-  async findMany(optionsOrFilters?: QueryOptions | MessageFilters): Promise<Message[]> {
+  async findMany(options?: QueryOptions): Promise<DbMessage[]>;
+  async findMany(filters?: MessageFilters): Promise<DbMessage[]>;
+  async findMany(optionsOrFilters?: QueryOptions | MessageFilters): Promise<DbMessage[]> {
     const filters = optionsOrFilters as MessageFilters;
     const where: any = {};
 
@@ -258,7 +259,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     });
   }
 
-  async update(id: string, data: UpdateMessageInput): Promise<Message> {
+  async update(id: string, data: UpdateMessageInput): Promise<DbMessage> {
     if (data.content) {
       await this.validateString(data.content, 'content');
       // As on create: ciphertext has no visible length to measure (its own length is not the
@@ -283,7 +284,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     return result;
   }
 
-  async delete(id: string): Promise<Message> {
+  async delete(id: string): Promise<DbMessage> {
     const result = await this.db.message.delete({
       where: { messageId: id }
     });
@@ -304,7 +305,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     conversationId: string,
     userId?: string,
     options?: PaginationOptions & { before?: Date }
-  ): Promise<PaginatedResult<Message> | Message[]> {
+  ): Promise<PaginatedResult<DbMessage> | DbMessage[]> {
     const where: any = { conversationId };
 
     if (options?.before) {
@@ -341,7 +342,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     conversationId: string,
     limit: number,
     cursor?: { messageId: string; createdAt: number }
-  ): Promise<Array<{ messageId: string; conversationId: string; content: string; senderId: string; createdAt: Date; hasAttachment: boolean }>> {
+  ): Promise<Array<{ messageId: string; conversationId: string; content: UnreadableString; senderId: string; createdAt: Date; hasAttachment: boolean }>> {
     const where: any = { conversationId };
 
     if (cursor) {
@@ -369,7 +370,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     });
   }
 
-  async getRecentMessages(conversationId: string, userId?: string, limit: number = 50): Promise<Message[]> {
+  async getRecentMessages(conversationId: string, userId?: string, limit: number = 50): Promise<DbMessage[]> {
     const where: any = { conversationId };
 
     // Visibility filter: show messages where visibleTo is null OR equals userId
@@ -426,7 +427,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     return result.count;
   }
 
-  async searchMessages(conversationId: string, searchTerm: string, userId?: string, limit: number = 20): Promise<Message[]> {
+  async searchMessages(conversationId: string, searchTerm: string, userId?: string, limit: number = 20): Promise<DbMessage[]> {
     const where: any = {
       conversationId,
       content: {
@@ -450,7 +451,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     });
   }
 
-  async getMessagesWithAttachments(conversationId: string): Promise<Message[]> {
+  async getMessagesWithAttachments(conversationId: string): Promise<DbMessage[]> {
     return await this.db.message.findMany({
       where: {
         conversationId,
@@ -460,7 +461,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     });
   }
 
-  async getChannelMessages(_channelId: string, limit: number = 100): Promise<Message[]> {
+  async getChannelMessages(_channelId: string, limit: number = 100): Promise<DbMessage[]> {
     // Get all conversations for this channel, then their messages
     // This requires joining through conversations
     return await this.db.message.findMany({
@@ -473,7 +474,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     });
   }
 
-  async createWithExecutionId(data: CreateMessageInput, executionId: string): Promise<Message> {
+  async createWithExecutionId(data: CreateMessageInput, executionId: string): Promise<DbMessage> {
     await this.validateString(data.conversationId, 'conversationId');
     await this.validateString(data.senderId, 'senderId');
     
@@ -527,7 +528,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
    * Get the most recent message before a given timestamp in a conversation
    * Used for showInChannel reply count updates
    */
-  async getMostRecentPreviousMessage(conversationId: string, beforeTimestamp: Date): Promise<Message | null> {
+  async getMostRecentPreviousMessage(conversationId: string, beforeTimestamp: Date): Promise<DbMessage | null> {
     const message = await this.db.message.findFirst({
       where: {
         conversationId,
@@ -546,7 +547,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
    * Find the head call message for a given callId.
    * Head messages have isCallMessage: true in their metadata.
    */
-  async findHeadMessageByCallId(callId: string): Promise<Message | null> {
+  async findHeadMessageByCallId(callId: string): Promise<DbMessage | null> {
     return await this.db.message.findFirst({
       where: {
         AND: [
@@ -570,7 +571,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
   /**
    * Find all existing ticket batch messages for a specific call, ordered by creation time.
    */
-  async findTicketsByCallId(conversationId: string, callId: string): Promise<Message[]> {
+  async findTicketsByCallId(conversationId: string, callId: string): Promise<DbMessage[]> {
     return await this.db.message.findMany({
       where: {
         conversationId,
@@ -602,7 +603,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
   async findExistingDetailedSummaryMessage(
     conversationId: string,
     callId: string
-  ): Promise<Message | null> {
+  ): Promise<DbMessage | null> {
     return await this.db.message.findFirst({
       where: {
         conversationId,
@@ -631,7 +632,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
   async findExistingReleaseReportMessage(
     conversationId: string,
     releaseTicketId: string,
-  ): Promise<Message | null> {
+  ): Promise<DbMessage | null> {
     return await this.db.message.findFirst({
       where: {
         conversationId,
@@ -655,7 +656,7 @@ export class MessageRepository extends BaseRepository<Message, CreateMessageInpu
     });
   }
 
-  async findLastMessage(filters: MessageFilters): Promise<Message | null> {
+  async findLastMessage(filters: MessageFilters): Promise<DbMessage | null> {
   return await this.db.message.findFirst({
     where: {
       conversationId: filters.conversationId,

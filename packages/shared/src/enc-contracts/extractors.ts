@@ -41,6 +41,11 @@ export const EXTRACTORS = [
   'slackMentionGroupIds',
   'slackMentionChannels',
   'emojiShortcodes',
+  'textDigest',
+  'titleKeyDigest',
+  'flowAppId',
+  'stageMoveTo',
+  'markupFormat',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -144,6 +149,16 @@ export interface ExtractorOutput {
    * into inline images, as conversationService does for plaintext.
    */
   emojiShortcodes: string[];
+  /** SHA-256 of the text as stored: equal digests, equal text. For "did it change" checks. */
+  textDigest: string;
+  /** SHA-256 of the trimmed, lowercased text: a case-insensitive duplicate-title check. */
+  titleKeyDigest: string;
+  /** The app a message's flow card belongs to (`data-flow-appid`); null when there is none. */
+  flowAppId: string | null;
+  /** A "moved ticket from "A" to "B"" activity message: B; null otherwise. */
+  stageMoveTo: string | null;
+  /** HTML (has tags) or markdown (starts with a heading); null when neither. */
+  markupFormat: 'html' | 'markdown' | null;
 }
 
 /**

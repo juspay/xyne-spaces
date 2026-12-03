@@ -19,10 +19,9 @@ import { ChannelParticipantRepository } from '@/database/repositories/channelPar
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
 import { UserRepository } from '@/database/repositories/users';
-import { Conversation, Message } from '@prisma/client';
-import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
+import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd, initialMessageMdTemplate, type UnreadableString } from '@xyne/shared';
 import { uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
-import { websocketService } from './websocketService';
+import { openForSocket, websocketService } from './websocketService';
 import { redisService } from './redisService';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
 import { config } from '@/config/env';
@@ -41,6 +40,40 @@ import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-h
 import { buildUserQueryContext } from '@/utils/queryContext';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServices';
+import type { DbConversation, DbMessage } from '@/database/db';
+import { composeSafe } from '@/services/encryption/compose';
+
+/** `initial_message_md` for a conversation that starts at the stored `message`, composed: its content is sealed. */
+async function composeInitialMessageMdFor(message: DbMessage): Promise<UnreadableString> {
+  const result = await composeSafe(
+    {
+      template: initialMessageMdTemplate,
+      inputs: {
+        messageId: message.messageId,
+        conversationId: message.conversationId,
+        workspaceId: message.workspaceId,
+        senderId: message.senderId,
+        content: message.content,
+        msgType: message.msgType,
+        createdAt: message.createdAt.getTime(),
+        hasAttachment: message.hasAttachment,
+        edited: message.edited,
+        isDeleted: message.isDeleted,
+        showInChannel: message.showInChannel,
+        visibleTo: message.visibleTo,
+        metadata: message.metadata,
+        nudgeCount: message.nudgeCount,
+        isSent: message.isSent,
+        reactions_md: message.reactions_md,
+        link_preview_md: message.link_preview_md,
+        childConversationId: message.childConversationId,
+      },
+    },
+    { workspaceId: message.workspaceId },
+  );
+  if (result.unchanged) throw new Error('initial_message_md: compose returned unchanged without a current value');
+  return result.value;
+}
 
 interface UserInfo {
   id: string;
@@ -825,11 +858,7 @@ export class ConversationService {
         createdBy: userId,
         createdAt: message.createdAt,
         initialMessageId: message.messageId,
-        initial_message_md: buildInitialMessageMd({
-          ...message,
-          msgType: message.msgType as MessageType,
-          createdAt: message.createdAt.getTime(),
-        }),
+        initial_message_md: await composeInitialMessageMdFor(message),
         parentMessageId: conversation.initialMessageId,
         pinned: false,
       });
@@ -843,9 +872,10 @@ export class ConversationService {
     const replyAppliedAt = new Date();
     await this.conversationRepository.applyThreadReply({
       conversationId,
-      repliesMd: messageMetadataService.buildRepliesMdAfterReply(
+      repliesMd: await messageMetadataService.buildRepliesMdAfterReply(
         await this.conversationRepository.findRepliesMd(conversationId),
         userId,
+        message.workspaceId,
       ),
       lastActivityAt: lastActivityAt ?? replyAppliedAt,
       replyCreatedAt: createdAt === undefined ? replyAppliedAt : message.createdAt,
@@ -900,7 +930,6 @@ export class ConversationService {
       void emitTicketCommented({
         messageId: message.messageId,
         conversationId,
-        content: message.content ?? undefined,
         msgType: message.msgType as MessageType,
         isBot,
         userId,
@@ -1123,8 +1152,8 @@ export class ConversationService {
    */
   async broadcastNewConversation(
     channelId: string,
-    conversation: Conversation,
-    message: Message,
+    conversation: DbConversation,
+    message: DbMessage,
     senderInfo: UserInfo,
     uploadedFiles: UploadedFileResult[]
   ): Promise<void> {
@@ -1136,7 +1165,7 @@ export class ConversationService {
       senderId: message.senderId,
       senderName: senderInfo.name,
       senderPicture: senderInfo.picture,
-      content: message.content,
+      content: openForSocket(message.content),
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
       attachments: uploadedFiles,
@@ -1161,8 +1190,8 @@ export class ConversationService {
    * EXACT extraction from conversationController.ts lines 448-470
    */
   async broadcastNewMessage(
-    conversation: Conversation,
-    message: Message,
+    conversation: DbConversation,
+    message: DbMessage,
     senderInfo: UserInfo,
     uploadedFiles: UploadedFileResult[]
   ): Promise<void> {
@@ -1174,7 +1203,7 @@ export class ConversationService {
       senderId: message.senderId,
       senderName: senderInfo.name,
       senderPicture: senderInfo.picture,
-      content: message.content,
+      content: openForSocket(message.content),
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
       attachments: uploadedFiles,

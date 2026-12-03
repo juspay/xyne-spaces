@@ -1,6 +1,4 @@
 import { transaction } from '../base';
-import { MessageAttachment } from '@prisma/client';
-import { Ticket } from '@prisma/client';
 import { prismaClient } from '@/apps/controllers/ticketController';
 import { resolveInheritedOwner, linkCreatedEntities } from '@/sdlc/entityLinkService';
 import { TicketController, prisma } from '@/controllers/ticketController';
@@ -8,10 +6,10 @@ import { resolveStepEstimate, evaluateEta, isTerminalStatus, buildEtaActivityInt
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
 import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
 import { calculateETADeadline } from '@/utils/etaCalculation';
-import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
+import { composeTicketMd, syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { Prisma } from '@prisma/client';
 import { GuestEntity } from '@xyne/shared';
-import { TicketStatusV2, parseTicketEtaManagement, mergeTicketEtaManagement, TicketPriority, MessageType, ConversationParticipation, type TicketCardSummary, serializeTicketMd, BoardType, AttachmentEntityType, TicketReferenceRelation, ActivityType } from '@xyne/shared';
+import { TicketStatusV2, parseTicketEtaManagement, mergeTicketEtaManagement, TicketPriority, MessageType, ConversationParticipation, BoardType, AttachmentEntityType, TicketReferenceRelation, ActivityType } from '@xyne/shared';
 import { randomUUID } from 'crypto';
 import { generateKeyBetween } from 'fractional-indexing';
 import type { FormFieldChanges } from '@/automations/triggers/ticket-updated.trigger';
@@ -24,7 +22,7 @@ import { messageMetadataService } from '@/services/messageMetadataService';
 import { logger } from '@/utils/logger';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
 import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
-
+import type { DbMessageAttachment, DbTicket, DbTx } from '@/database/db';
 
 export function transferTicketToBoardTx(targetBoardId: string, ticketId: string, now: Date, updatedBy: string, currentTicket: any, systemActorId: string) {
   return transaction(['Board', 'Conversation', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta', 'TicketSubTicketMapping'], 'transferTicketToBoard: board transfer, ETA ledger reset, ETA evaluation and markdown sync must commit atomically; tx is not ACL-wrapped', prismaClient, async tx => {
@@ -307,7 +305,7 @@ export interface TicketCreateAccessInput {
  * same workspace as the channel. Not-found and not-allowed throw the same error so ids cannot
  * be probed.
  */
-async function assertTicketCreateAccess(tx: Prisma.TransactionClient, userId: string, access: TicketCreateAccessInput) {
+async function assertTicketCreateAccess(tx: DbTx, userId: string, access: TicketCreateAccessInput) {
   const channelDenied = () =>
     new TicketCreateAccessError('CHANNEL_NOT_ACCESSIBLE', 'Access denied - you do not have permission to create tickets in this channel');
   const boardDenied = () =>
@@ -380,7 +378,7 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
     const xyneId = await generateTicketId(tx, projectId);
 
     let conversationId: string;
-    let ticket: Ticket;
+    let ticket: DbTicket;
 
     if (sourceConversationId) {
       const existingConversation = validatedConversation;
@@ -417,22 +415,7 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
         formFieldChanges: formFieldChangesForEmit,
       }, tx);
 
-      const ticketMd = serializeTicketMd({
-        id: ticket.id,
-        title: ticket.title,
-        description: ticket.description,
-        statusV2: ticket.statusV2 as TicketCardSummary['statusV2'],
-        priority: ticket.priority as TicketCardSummary['priority'],
-        assignedTo: ticket.assignedTo ?? null,
-        createdBy: ticket.createdBy,
-        createdAt: ticket.createdAt.getTime(),
-        eta: ticket.eta ? ticket.eta.getTime() : null,
-        xyneId: ticket.xyneId,
-        stageName: ticket.stageName,
-        ticketType: ticket.ticketType ?? null,
-        channelId: ticket.channelId,
-        conversationId: ticket.conversationId,
-      });
+      const ticketMd = await composeTicketMd(ticket);
 
       // Update conversation with ticketId and ticket_md
       await tx.conversation.update({
@@ -480,7 +463,7 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
       }
 
       // Get existing CHAT attachments from the FIRST MESSAGE ONLY and convert them to TICKET attachments (excluding any that user chose to exclude)
-      let existingChatAttachments: MessageAttachment[] = [];
+      let existingChatAttachments: DbMessageAttachment[] = [];
 
       if (existingConversation.initialMessageId) {
         // Only get attachments from the initial/first message of the conversation
@@ -582,22 +565,7 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
       // The thread has no user messages yet — the classifier reads the ticket instead.
       void messageClassificationQueue.enqueueForMessage(conversationId);
 
-      const ticketMd = serializeTicketMd({
-        id: ticket.id,
-        title: ticket.title,
-        description: ticket.description,
-        statusV2: ticket.statusV2 as TicketCardSummary['statusV2'],
-        priority: ticket.priority as TicketCardSummary['priority'],
-        assignedTo: ticket.assignedTo ?? null,
-        createdBy: ticket.createdBy,
-        createdAt: ticket.createdAt.getTime(),
-        eta: ticket.eta ? ticket.eta.getTime() : null,
-        xyneId: ticket.xyneId,
-        stageName: ticket.stageName,
-        ticketType: ticket.ticketType ?? null,
-        channelId: ticket.channelId,
-        conversationId: ticket.conversationId,
-      });
+      const ticketMd = await composeTicketMd(ticket);
 
       // Update conversation with ticketId and ticket_md
       await tx.conversation.update({
@@ -714,7 +682,7 @@ export function createTicketTx(projectId: string, sourceConversationId: string |
 
       // Validate all are DRAFT attachments owned by the user
       const validDraftAttachments = draftAttachments
-        .filter((attachment: MessageAttachment) =>
+        .filter((attachment: DbMessageAttachment) =>
           attachment.entityType === AttachmentEntityType.DRAFT &&
           attachment.uploadedByUserId === userId
         );

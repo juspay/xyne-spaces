@@ -1,6 +1,7 @@
 import { FormsRepository, CreateFormWithFieldsInput } from '../database/repositories/formsRepository';
 import { FormContextType, FormEntityType, FormFieldType } from '@xyne/shared';
 import { Prisma } from '@prisma/client';
+import type { DbTx } from '@/database/db';
 
 export class FormService {
   private formsRepository: FormsRepository;
@@ -39,7 +40,7 @@ export class FormService {
       fieldValue?: string;
       value: Prisma.InputJsonValue;
     }>,
-    tx?: Prisma.TransactionClient
+    tx?: DbTx
   ) {
     return await this.formsRepository.createManyFormEntityValues(data, tx);
   }

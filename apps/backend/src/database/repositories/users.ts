@@ -9,8 +9,9 @@ import {
   PaginationOptions,
   PaginatedResult,
 } from '@/types/database';
-import { Prisma } from '@prisma/client';
 import { AuthProvider, UserStatus } from '@xyne/shared';
+import type { DbTx } from '@/database/db';
+
 //import { queueUserIngestion } from '@/queues/vespaQueue';
 
 export class UserRepository extends BaseRepository<User, CreateUserInput, UpdateUserInput> {
@@ -480,7 +481,7 @@ export class UserRepository extends BaseRepository<User, CreateUserInput, Update
    */
   async getUserNamesByIds(
     userIds: string[],
-    tx: Prisma.TransactionClient
+    tx: DbTx
   ): Promise<Array<{ id: string; name: string; displayName: string | null }>> {
     return await tx.user.findMany({
       where: { id: { in: userIds } },

@@ -8,7 +8,7 @@ import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { CanvasVisibility, SDLC_HUB_ITEM_RELATION } from '@xyne/shared';
 import { randomUUID, createHash } from 'crypto';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
-
+import type { DbTx } from '@/database/db';
 
 export function ensureFolderPathTx(self: SdlcWikiPageStore, parent: string, name: string, scope: WikiScope, actor: { workspaceId: string; userId: string; }) {
   return transaction(['SdlcEntityLink', 'SdlcFolder'], 'ensureFolderPath: advisory-locked find-or-create of a wiki folder so parallel page writes into a new path create it once; tx is not ACL-wrapped', self.prisma, async (tx) => {
@@ -148,7 +148,7 @@ export function moveTx(self: SdlcWikiPageStore, scope: WikiScope, existing: any,
   });
 }
 
-export async function recordVersion(tx: Prisma.TransactionClient, scope: WikiScope, canvasId: string, markdown: string, content: BlockNoteBlock[], action: string, commitSha: string | undefined): Promise<void> {
+export async function recordVersion(tx: DbTx, scope: WikiScope, canvasId: string, markdown: string, content: BlockNoteBlock[], action: string, commitSha: string | undefined): Promise<void> {
     const contentHash = createHash('sha256')
       .update(`${markdown}\0${commitSha ?? ''}`)
       .digest('hex');

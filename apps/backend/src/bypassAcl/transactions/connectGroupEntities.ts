@@ -1,7 +1,8 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { transaction, type TxCapableClient } from '../base';
 import { db } from '@/database/client';
 import { createConnectGroupForEntity, ConnectEntityType } from '@/database/connectGroup';
+import type { Db, DbTx } from '@/database/db';
 
 /**
  * Slack Connect — create a canvas and its private connect_group row atomically.
@@ -64,12 +65,12 @@ export function createChannelWithConnectGroupTx(
  * transaction; when it is already a tx we run the two writes directly on it (the caller owns atomicity).
  */
 export async function createChannelWithConnectGroupMaybeTx(
-  client: PrismaClient | Prisma.TransactionClient,
+  client: Db | DbTx,
   data: Prisma.ChannelUncheckedCreateInput,
   hostWorkspaceId: string,
   connectId: string,
 ): Promise<{ id: string }> {
-  const insert = async (tx: Prisma.TransactionClient): Promise<{ id: string }> => {
+  const insert = async (tx: DbTx): Promise<{ id: string }> => {
     const channel = await tx.channel.create({ data, select: { id: true } });
     await createConnectGroupForEntity(tx, {
       entityType: ConnectEntityType.CHANNEL,
@@ -79,14 +80,14 @@ export async function createChannelWithConnectGroupMaybeTx(
     });
     return channel;
   };
-  return typeof (client as PrismaClient).$transaction === 'function'
+  return typeof (client as Db).$transaction === 'function'
     ? createChannelWithConnectGroupTxWrapped(client as TxCapableClient, insert)
-    : insert(client as Prisma.TransactionClient);
+    : insert(client as DbTx);
 }
 
 function createChannelWithConnectGroupTxWrapped(
   client: TxCapableClient,
-  insert: (tx: Prisma.TransactionClient) => Promise<{ id: string }>,
+  insert: (tx: DbTx) => Promise<{ id: string }>,
 ) {
   return transaction(
     ['Channel', 'ConnectGroup'],

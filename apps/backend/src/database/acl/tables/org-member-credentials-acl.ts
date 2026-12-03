@@ -1,5 +1,6 @@
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import type { Db } from '@/database/db';
 
 /**
  * Credential storage for OrgMember (passwordHash, moved out of the public-schema, Zero-synced
@@ -16,7 +17,7 @@ export class OrgMemberCredentialsACL extends BaseQueryACL<
   Prisma.OrgMemberCredentialWhereInput,
   Prisma.OrgMemberCredentialUncheckedCreateInput
 > {
-  constructor(ctx: ACLContext, prisma: PrismaClient) {
+  constructor(ctx: ACLContext, prisma: Db) {
     super(ctx, prisma)
   }
 

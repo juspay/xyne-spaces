@@ -4,6 +4,7 @@ import type { AuthenticatedUser, ContractRequest } from '@/types/express';
 import { api, isEncryptedField } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
 import type { DerivedFacts, FieldFacts } from '@xyne/shared';
+import { derive } from '@xyne/shared';
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import {
   ConversationRepository,
@@ -18,12 +19,11 @@ import {
 } from '../database/repositories/messageAttachmentRepository';
 import { ReactionRepository } from '../database/repositories/reactionRepository';
 import { UserRepository } from '../database/repositories/users';
-import { websocketService } from '../services/websocketService';
+import { openForSocket, websocketService } from '../services/websocketService';
 import { redisService } from '../services/redisService';
 import { clearConversationAgentProgress, readAgentProgress, requestClawAgentCancel } from '../services/agentProgressService';
 import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { uploadMultiple } from '../middleware/upload';
-import { Message } from '@prisma/client';
 import { MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, WorkspaceRole } from '@xyne/shared';
 import { BotCommandParser, botProcessor, BotMessageMetadata } from '../services/bots';
 import { getBotInfo, isRegisteredBot } from '../bots/core/bot-utils';
@@ -78,6 +78,8 @@ import {
   encodeThreadListCursor,
   type ThreadListCursor,
 } from '@/utils/threadListCursor';
+import type { DbMessage, DbMessageAttachment } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
 
 // Local type definitions
 interface UserInfo {
@@ -100,6 +102,10 @@ type ReplyInput = {
   user: AuthenticatedUser;
   derived: DerivedFacts | undefined;
 };
+
+/** Attachment rows as a socket event carries them: the sealed filename opened for the socket. */
+const attachmentsForSocket = (rows: DbMessageAttachment[]) =>
+  rows.map(row => ({ ...row, originalFilename: openForSocket(row.originalFilename) }));
 
 /** An answer `reply` / `handleBotCommand` return instead of writing it: its status and JSON body. */
 type ReplyOutcome = { status: number; body: Record<string, unknown> };
@@ -647,18 +653,24 @@ export class ConversationController {
         input.user?.workspaceId &&
         channel.scopeType === ChannelScopeType.DEFAULT
       ) {
-        void processMeetLinksFromChatMessage(
-          message.content,
-          input.user.workspaceId,
-          conversation.conversationId,
-          message.messageId,
-        ).catch((error) => {
-          logger.error('[ConversationController] Failed to process meet links from new conversation', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-            conversationId: conversation.conversationId,
-            messageId: message.messageId,
+        const workspaceId = input.user.workspaceId;
+        // The content is sealed: its extracted Meet links stand in for it.
+        void readRowFacts('Message', message, { content: { meetLinks: derive.meetLinks } }, workspaceId)
+          .then((facts) =>
+            processMeetLinksFromChatMessage(
+              (facts.content?.meetLinks ?? []).join(' '),
+              workspaceId,
+              conversation.conversationId,
+              message.messageId,
+            ),
+          )
+          .catch((error) => {
+            logger.error('[ConversationController] Failed to process meet links from new conversation', {
+              error: error instanceof Error ? error.message : 'Unknown error',
+              conversationId: conversation.conversationId,
+              messageId: message.messageId,
+            });
           });
-        });
       }
 
       // Update channel last activity
@@ -678,10 +690,10 @@ export class ConversationController {
         senderId: message.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: message.content,
+        content: openForSocket(message.content),
         msgType: message.msgType,
         hasAttachment: message.hasAttachment,
-        attachments: attachments,
+        attachments: attachmentsForSocket(attachments),
         createdAt: message.createdAt,
       };
 
@@ -765,7 +777,7 @@ export class ConversationController {
           content: message.content,
           msgType: message.msgType,
           hasAttachment: message.hasAttachment,
-          edited: (message as Message & { edited?: boolean }).edited ?? false,
+          edited: (message as DbMessage & { edited?: boolean }).edited ?? false,
           attachments: attachments,
           createdAt: message.createdAt,
           sender: senderInfo,
@@ -870,7 +882,7 @@ export class ConversationController {
                     content: initialMessage.content,
                     msgType: initialMessage.msgType,
                     hasAttachment: initialMessage.hasAttachment,
-                    edited: (initialMessage as Message & { edited?: boolean }).edited ?? false,
+                    edited: (initialMessage as DbMessage & { edited?: boolean }).edited ?? false,
                     attachments,
                     createdAt: initialMessage.createdAt,
                     sender: senderInfo,
@@ -954,7 +966,7 @@ export class ConversationController {
             content: message.content,
             msgType: message.msgType,
             hasAttachment: message.hasAttachment,
-            edited: (message as Message & { edited?: boolean }).edited ?? false,
+            edited: (message as DbMessage & { edited?: boolean }).edited ?? false,
             attachments: attachments.map((att) => ({
               attachmentId: att.id,
               fileName: att.originalFilename,
@@ -1230,19 +1242,24 @@ export class ConversationController {
       user.workspaceId &&
       channel?.scopeType === ChannelScopeType.DEFAULT
     ) {
-      void processMeetLinksFromChatMessage(
-        // Extracted Meet links stand in for encrypted content.
-        facts?.meetLinks ? facts.meetLinks.join(' ') : message.content,
-        user.workspaceId,
-        conversationId,
-        message.messageId,
-      ).catch((error) => {
-        logger.error('[ConversationController] Failed to process meet links from reply', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          conversationId,
-          messageId: message.messageId,
+      const workspaceId = user.workspaceId;
+      // Extracted Meet links stand in for the sealed content: the request's facts, else the row's.
+      void (facts?.meetLinks
+        ? Promise.resolve(facts.meetLinks)
+        : readRowFacts('Message', message, { content: { meetLinks: derive.meetLinks } }, workspaceId).then(
+            (rowFacts) => rowFacts.content?.meetLinks ?? [],
+          )
+      )
+        .then((meetLinks) =>
+          processMeetLinksFromChatMessage(meetLinks.join(' '), workspaceId, conversationId, message.messageId),
+        )
+        .catch((error) => {
+          logger.error('[ConversationController] Failed to process meet links from reply', {
+            error: error instanceof Error ? error.message : 'Unknown error',
+            conversationId,
+            messageId: message.messageId,
+          });
         });
-      });
     }
 
     // Update reply count for previous message's child conversation if it exists
@@ -1270,10 +1287,10 @@ export class ConversationController {
       senderId: message.senderId,
       senderName: senderInfo.name,
       senderPicture: senderInfo.picture,
-      content: message.content,
+      content: openForSocket(message.content),
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
-      attachments: attachments,
+      attachments: attachmentsForSocket(attachments),
       createdAt: message.createdAt,
     };
 
@@ -1305,7 +1322,7 @@ export class ConversationController {
       content: message.content,
       msgType: message.msgType,
       hasAttachment: message.hasAttachment,
-      edited: (message as Message & { edited?: boolean }).edited ?? false,
+      edited: (message as DbMessage & { edited?: boolean }).edited ?? false,
       attachments: attachments.map((att) => ({
         attachmentId: att.id,
         fileName: att.originalFilename,
@@ -1425,7 +1442,7 @@ export class ConversationController {
 
       // Get sender info and attachments for each message
       const messagesWithSenders = await Promise.all(
-        messagesData.map(async (message: Message) => {
+        messagesData.map(async (message: DbMessage) => {
           const attachments = message.hasAttachment
             ? await this.messageAttachmentRepository.findByMessageId(message.messageId)
             : [];
@@ -1437,7 +1454,7 @@ export class ConversationController {
             content: message.content,
             msgType: message.msgType,
             hasAttachment: message.hasAttachment,
-            edited: (message as Message & { edited?: boolean }).edited ?? false,
+            edited: (message as DbMessage & { edited?: boolean }).edited ?? false,
             attachments: attachments.map((att) => ({
               attachmentId: att.id,
               fileName: att.originalFilename,
@@ -1639,7 +1656,7 @@ export class ConversationController {
         senderId: senderInfo.id,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: triggerMessage.content,
+        content: openForSocket(triggerMessage.content),
         msgType: triggerMessage.msgType,
         createdAt: triggerMessage.createdAt,
       };
@@ -1778,11 +1795,11 @@ export class ConversationController {
         senderId: updatedMessage.senderId,
         senderName: senderInfo.name,
         senderPicture: senderInfo.picture,
-        content: updatedMessage.content,
+        content: openForSocket(updatedMessage.content),
         msgType: updatedMessage.msgType,
         hasAttachment: updatedMessage.hasAttachment,
-        edited: (updatedMessage as Message & { edited?: boolean }).edited ?? false,
-        attachments,
+        edited: (updatedMessage as DbMessage & { edited?: boolean }).edited ?? false,
+        attachments: attachmentsForSocket(attachments),
         createdAt: message.createdAt,
       };
 
@@ -1814,7 +1831,7 @@ export class ConversationController {
         content: updatedMessage.content,
         msgType: updatedMessage.msgType,
         hasAttachment: updatedMessage.hasAttachment,
-        edited: (updatedMessage as Message & { edited?: boolean }).edited ?? false,
+        edited: (updatedMessage as DbMessage & { edited?: boolean }).edited ?? false,
         attachments,
         createdAt: updatedMessage.createdAt,
         sender: senderInfo,

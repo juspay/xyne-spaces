@@ -1,5 +1,5 @@
-import { Prisma } from '@prisma/client';
-import { CallStatus } from '@xyne/shared';
+import { CallStatus, type UnreadableString } from '@xyne/shared';
+import type { DbTx } from '@/database/db';
 
   /**
    * Count future SCHEDULED instances from a given date.
@@ -7,7 +7,7 @@ import { CallStatus } from '@xyne/shared';
 export async function countFutureScheduledInstances(params: {
     seriesId: string;
     fromDate: Date;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<number> {
     const { seriesId, fromDate, tx } = params;
     return tx.call.count({
@@ -25,7 +25,7 @@ export async function countFutureScheduledInstances(params: {
 export async function findExistingInstanceAt(params: {
     seriesId: string;
     startsAt: Date;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<{ id: string } | null> {
     const { seriesId, startsAt, tx } = params;
     return tx.call.findFirst({
@@ -43,7 +43,7 @@ export async function findExistingInstanceAt(params: {
    */
 export async function findLastScheduledInstance(params: {
     seriesId: string;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<{ id: string; startsAt: Date | null } | null> {
     const { seriesId, tx } = params;
     return tx.call.findFirst({
@@ -63,8 +63,8 @@ export async function findLastScheduledInstance(params: {
 export async function findNextScheduledInstance(params: {
     seriesId: string;
     afterDate: Date;
-    tx: Prisma.TransactionClient;
-  }): Promise<{ id: string; externalId: string; title: string | null; startsAt: Date | null; endsAt: Date | null } | null> {
+    tx: DbTx;
+  }): Promise<{ id: string; externalId: string; title: UnreadableString | null; startsAt: Date | null; endsAt: Date | null } | null> {
     const { seriesId, afterDate, tx } = params;
     return tx.call.findFirst({
       where: {
@@ -82,7 +82,7 @@ export async function findNextScheduledInstance(params: {
    */
 export async function findCallParticipantUserIds(params: {
     callId: string;
-    tx: Prisma.TransactionClient;
+    tx: DbTx;
   }): Promise<string[]> {
     const { callId, tx } = params;
     const participants = await tx.callParticipant.findMany({

@@ -16,7 +16,7 @@ export const UNREADABLE_COLUMNS = {
   channels: ['callSummaryPrompt'],
   coes: ['action'],
   collections: ['description'],
-  conversations: ['initial_message_md', 'parent_message_md', 'replies_md'],
+  conversations: ['initial_message_md', 'parent_message_md', 'replies_md', 'ticket_md'],
   dashboards: ['description'],
   delayed_messages: ['content'],
   draft_messages: ['content'],
@@ -47,4 +47,20 @@ export type UnreadableColumn<T> = T extends keyof typeof UNREADABLE_COLUMNS
 /** The unreadable columns of a table at runtime; empty for a table with none. */
 export function unreadableColumnsOf(table: string): readonly string[] {
   return (UNREADABLE_COLUMNS as Partial<Record<string, readonly string[]>>)[table] ?? [];
+}
+
+/**
+ * Columns unreadable on some rows only, by a value of the same row (the Prisma side's
+ * SEALED_ON_ROW): `ticket_activities.value` is plain JSON except on DESCRIPTION rows, where it is
+ * the whole old/new description JSON encrypted once.
+ */
+export const UNREADABLE_ON_ROW: Readonly<Record<string, { column: string; when: Readonly<Record<string, string>> }>> = {
+  ticket_activities: { column: 'value', when: { activityType: 'DESCRIPTION' } },
+};
+
+/** The column of `row` (of `table`) that is unreadable on this row only, if any. */
+export function unreadableOnRowColumn(table: string, row: Record<string, unknown>): string | undefined {
+  const rule = UNREADABLE_ON_ROW[table];
+  if (!rule) return undefined;
+  return Object.entries(rule.when).every(([field, value]) => row[field] === value) ? rule.column : undefined;
 }

@@ -13,6 +13,8 @@
  */
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
+import { derive } from '@xyne/shared';
+import { readRowFacts } from '@/database/readFacts';
 import vespaClient from '@/vespa/client';
 import { fileSchema, type InsertDocument } from '@/vespa/src/types';
 import { PdfFallbackProcessor } from '@/services/fileProcessor/PdfFallbackProcessor';
@@ -54,7 +56,10 @@ export const runSyncFallbackForFailedFile = async (
         return false;
       }
       vespaDocId = att.id;
-      fileName = att.originalFilename || att.id;
+      // The original filename is sealed: the processors get the id with the file's extension.
+      const facts = await readRowFacts('MessageAttachment', att, { originalFilename: { fileExtension: derive.fileExtension } }, att.workspaceId);
+      const extension = facts.originalFilename?.fileExtension;
+      fileName = extension ? `${att.id}.${extension}` : att.id;
     } else {
       const item = await db.collectionItem.findFirst({ where: { fileId, isLatest: true } });
       if (!item) {

@@ -1,10 +1,10 @@
-import { Prisma } from '@prisma/client';
 import { renderCallInvitationHtml, buildCallInvitationIcs } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { emailService } from '@/services/emailService';
 import { sanitizeEmailBodyHtml } from '@/utils/contentUtils';
 import { logger } from '@/utils/logger';
 import { normalizeEmailList } from '@/utils/email';
+import type { DbTx } from '@/database/db';
 
 export interface CallInvitationParams {
   externalId: string;
@@ -68,7 +68,7 @@ async function buildInvitationPayload(params: CallInvitationParams) {
 
 export async function sendCallInvitationReply(
   params: CallInvitationParams & { conversationId: string },
-  tx?: Prisma.TransactionClient,
+  tx?: DbTx,
 ): Promise<void> {
   logger.info(
     `[sendCallInvitationReply] Starting call invitation reply | callExternalId=${params.externalId} conversationId=${params.conversationId} organizerUserId=${params.organizerUserId} invitees=${params.externalInvitees.length}`,

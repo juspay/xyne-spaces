@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, type User } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { ChannelScopeType, GuestEntity, UserStatus, WorkspaceRole } from '@xyne/shared';
 import { applyGuestChanges, findOrgMembers, insertGuest, isOrgEmailTaken } from '@/bypassAcl/appGuestServices';
 import { db } from '@/database/client';
@@ -9,6 +9,7 @@ import { grantPermissionsForRole } from '@/services/permissionMatrix';
 import { OrgMemberLimitError, organizationDomainService } from '@/services/organizationDomainService';
 import { logger } from '@/utils/logger';
 import { mintGuestToken } from './guestToken';
+import type { DbUser } from '@/database/db';
 
 /**
  * An app's guest users: people outside the workspace, owned by the installed app that created them
@@ -41,10 +42,10 @@ export interface GuestView {
 }
 
 const ownedPrefix = (app: GuestApp): string => `app:${app.installedAppId}:`;
-const isActive = (user: Pick<User, 'status' | 'leftAt'>): boolean => user.status === UserStatus.ACTIVE && !user.leftAt;
+const isActive = (user: Pick<DbUser, 'status' | 'leftAt'>): boolean => user.status === UserStatus.ACTIVE && !user.leftAt;
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
 
-function toView(user: User, channelIds: string[]): GuestView {
+function toView(user: DbUser, channelIds: string[]): GuestView {
   return {
     userId: user.id,
     email: user.email,
@@ -56,12 +57,12 @@ function toView(user: User, channelIds: string[]): GuestView {
   };
 }
 
-function findByEmail(workspaceId: string, email: string): Promise<User | null> {
+function findByEmail(workspaceId: string, email: string): Promise<DbUser | null> {
   return db.user.findFirst({ where: { workspaceId, email: { equals: email, mode: 'insensitive' } } });
 }
 
 /** 404 also for users the app doesn't own. */
-async function findOwnedGuest(app: GuestApp, email: string): Promise<User> {
+async function findOwnedGuest(app: GuestApp, email: string): Promise<DbUser> {
   const user = await findByEmail(app.workspaceId, normalizeEmail(email));
   if (!user || !user.providerUserId.startsWith(ownedPrefix(app))) {
     throw new GuestError(404, 'USER_NOT_FOUND', 'No user with that email.');
@@ -165,7 +166,7 @@ export async function createGuest(
     throw err;
   }
 
-  let user: User;
+  let user: DbUser;
   try {
     user = await insertGuest({
       workspaceId,

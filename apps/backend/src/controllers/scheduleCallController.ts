@@ -766,7 +766,8 @@ export class ScheduleCallController {
           await repositories.calls.moveScheduledCallPill({
             callId: call.id,
             callExternalId: call.externalId,
-            callTitle: call.title,
+            // The title is sealed: the pill's metadata keeps the call id only.
+            callTitle: null,
             newChannelId: resolvedChannelId,
             workspaceId: await repositories.channels.getWorkspaceId(resolvedChannelId),
             senderId: call.createdByUserId,
@@ -851,10 +852,11 @@ export class ScheduleCallController {
       // Reschedule Bull jobs if time changed
       if (startsAt !== undefined) {
         try {
+          // The title is sealed: the reminder job and its notification carry a generic name.
           await scheduledCallNotificationService.rescheduleCallReminder(
             call.id,
             externalId,
-            title ?? call.title ?? 'Scheduled Call',
+            'Scheduled Call',
             new Date(startsAt),
             participantIds,
           );
@@ -880,7 +882,8 @@ export class ScheduleCallController {
         await scheduledCallNotificationService.sendCallUpdatedNotifications({
           callId: call.id,
           callExternalId: externalId,
-          title: title ?? call.title ?? 'Scheduled Call',
+          // The title is sealed: notifications use a generic name.
+          title: 'Scheduled Call',
           startsAt: startsAt !== undefined ? new Date(startsAt) : new Date(call.startsAt!),
           endsAt: endsAt !== undefined ? new Date(endsAt) : new Date(call.endsAt!),
           channelId: call.channelId ?? '',

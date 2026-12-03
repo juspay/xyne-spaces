@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
-import { AttachmentEntityType } from '@xyne/shared';
+import { AttachmentEntityType, derive } from '@xyne/shared';
+import { readFacts } from '@/database/readFacts';
 import {
   summarizeStream,
   type ThreadSummaryInput,
@@ -210,6 +211,22 @@ export class SummarizeController {
         },
       });
 
+      // File names are sealed: the LLM gets each file under a neutral name with its extension.
+      const nameFacts = emailAttachments.length
+        ? await readFacts(
+            'MessageAttachment',
+            emailAttachments,
+            { originalFilename: { fileExtensionAsIs: derive.fileExtensionAsIs } },
+            conversation.workspaceId,
+          )
+        : [];
+      const neutralName = new Map(
+        emailAttachments.map((att, index) => {
+          const extension = nameFacts[index]?.originalFilename?.fileExtensionAsIs;
+          return [att.id, extension ? `attachment.${extension}` : 'attachment'];
+        }),
+      );
+
       const attachmentsByEmailId = new Map<string, typeof emailAttachments>();
       for (const att of emailAttachments) {
         const list = attachmentsByEmailId.get(att.entityId) ?? [];
@@ -243,17 +260,18 @@ export class SummarizeController {
                 jafAttachments.push(convertToJAFAttachment({
                   data: base64Result.base64Content,
                   mime_type: base64Result.mimetype,
-                  filename: base64Result.originalFilename,
+                  filename: neutralName.get(a.id) ?? 'attachment',
                 }));
-                logger.info(`[summarizeEmailThread] Attachment ready for LLM: ${a.originalFilename} (${a.mimetype})`);
+                logger.info(`[summarizeEmailThread] Attachment ready for LLM: ${a.id} (${a.mimetype})`);
               } else {
-                logger.warn(`[summarizeEmailThread] Could not fetch attachment: ${a.originalFilename} (url=${a.url}, provider=${a.storageProvider})`);
+                logger.warn(`[summarizeEmailThread] Could not fetch attachment: ${a.id} (url=${a.url}, provider=${a.storageProvider})`);
               }
             } catch (err) {
-              logger.warn(`[summarizeEmailThread] Failed to process attachment ${a.originalFilename}:`, err);
+              logger.warn(`[summarizeEmailThread] Failed to process attachment ${a.id}:`, err);
             }
 
-            return `  - ${a.originalFilename} (${a.mimetype}, ${sizeStr})`;
+            // The file name is sealed and this prompt is plain text: list the file by its type only.
+            return `  - attachment (${a.mimetype}, ${sizeStr})`;
           }));
           attachmentText = `\n\n[Attachments:\n${attLines.join('\n')}]`;
         }

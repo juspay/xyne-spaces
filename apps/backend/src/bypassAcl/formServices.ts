@@ -1,7 +1,7 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
 import { rawQuery } from './base';
+import type { Db, DbTx } from '@/database/db';
 
-type FormClient = PrismaClient | Prisma.TransactionClient;
+type FormClient = Db | DbTx;
 
 /**
  * Relocated from jiraMigrationPreviewService. Joins form_fields to its context mapping and

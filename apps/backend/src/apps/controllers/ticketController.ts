@@ -66,6 +66,7 @@ import {
   dispatchEtaNotifications,
   etaSignalsFromResult,
 } from '@/services/etaManagement';
+import type { DbTicket } from '@/database/db';
 import { transferTicketToBoardTx } from '@/bypassAcl/transactions/controllersTicketController';
 import {
   createFormEntityValue,
@@ -1223,7 +1224,7 @@ export class TicketController {
       } as const;
 
       const hasCustomFieldFilters = !!(customFields && Object.keys(customFields).length > 0);
-      let tickets: Array<Prisma.TicketGetPayload<{ select: typeof ticketSelect }>>;
+      let tickets: Array<DbTicket<{ select: typeof ticketSelect }>>;
 
       if (!hasCustomFieldFilters) {
         tickets = await prismaClient.ticket.findMany({
@@ -1234,7 +1235,7 @@ export class TicketController {
         });
       } else {
         const batchSize = Math.max(limit * 3, 50);
-        const matchedTickets: Array<Prisma.TicketGetPayload<{ select: typeof ticketSelect }>> = [];
+        const matchedTickets: Array<DbTicket<{ select: typeof ticketSelect }>> = [];
         let batchCursor = decodedCursor;
 
         while (matchedTickets.length < limit + 1) {

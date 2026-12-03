@@ -1,14 +1,15 @@
 import { storageService } from './storage/index.js';
 import { logger } from '../utils/logger';
 import { decodeUploadFilename } from '../utils/filename';
-import { isHeicBuffer } from '@xyne/shared';
+import { isHeicBuffer, type UnreadableString } from '@xyne/shared';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
 import { config } from '../config/env';
 
 export interface UploadedFileResult {
-  originalName: string;
-  fileName: string;
+  /** Sealed when copied from a stored attachment (originalFilename); stored as it is. */
+  originalName: string | UnreadableString;
+  fileName: string | UnreadableString;
   fileSize: number;
   mimeType: string;
   fileUrl: string;

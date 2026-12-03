@@ -1,4 +1,3 @@
-import type { Prisma } from '@prisma/client';
 import {
   getSlashCommandArtifactDiagnosticKey,
   getSlashCommandArtifactProjection,
@@ -7,6 +6,7 @@ import {
   type SlashCommandArtifactEndedCall,
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
+import type { DbTx } from '@/database/db';
 
 export type MessageArtifactLifecycleStatus =
   | MessageArtifactStatus.ACTIVE
@@ -24,7 +24,7 @@ export type MessageArtifactLifecycleStatus =
  * content never carries them.
  */
 export const syncMessageArtifact = async (
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   messageId: string,
   expectedChannelId?: string
 ): Promise<void> => {
@@ -102,7 +102,7 @@ export const syncMessageArtifact = async (
  * webhook from a previous call cannot close the side effect of a newer one.
  */
 export const setSlashCommandArtifactLifecycle = async (
-  tx: Prisma.TransactionClient,
+  tx: DbTx,
   params: {
     messageId: string;
     channelId: string;

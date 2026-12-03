@@ -1,4 +1,5 @@
 import { route } from '../../enc-contracts/api-route.js';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -9,8 +10,8 @@ const dateish = z.union([z.date(), z.string()]);
 
 const scheduledMessage = z.object({
   id: z.string(),
-  title: z.string(),
-  messageContent: z.string(),
+  title: unreadableString(),
+  messageContent: unreadableString(),
   channelId: z.string(),
   channelConnectId: z.string().nullable(),
   daysOfWeek: z.string(),

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { Conversation, Ticket } from '@prisma/client';
 import { EmailType, MessageType, type CallType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
@@ -19,6 +18,7 @@ import { MESSAGE_RECEIVED_EVENT, messageReceivedTrigger } from '../triggers/mess
 import { CALL_EVENT, CALL_ENDED, CALL_STARTED, callTrigger } from '../triggers/call.trigger';
 import { TAG_GENERATED_EVENT, tagGeneratedTrigger } from '../triggers/tag-generated.trigger';
 import { authorCanSeeChannel } from '../util/author-access';
+import type { DbConversation, DbTicket } from '@/database/db';
 
 // Each option resolves to exactly what that trigger hands downstream steps after hydration.
 const RESOLVABLE_TRIGGERS = {
@@ -55,7 +55,7 @@ const ResolveConversationOutputSchema = z.object({
   ) as Record<ResolveAs, z.ZodTypeAny>),
 });
 
-type TicketRow = Pick<Ticket, 'id' | 'boardId' | 'projectId' | 'channelId' | 'createdBy'>;
+type TicketRow = Pick<DbTicket, 'id' | 'boardId' | 'projectId' | 'channelId' | 'createdBy'>;
 
 export class ResolveConversationStep extends BaseActionStep<
   typeof ResolveConversationConfigSchema,
@@ -127,7 +127,7 @@ export class ResolveConversationStep extends BaseActionStep<
 /** Rebuild the event payload the trigger's emitter would send, so its own hydratePayload produces the output. */
 async function buildEventPayload(
   resolveAs: ResolveAs,
-  conversation: Conversation,
+  conversation: DbConversation,
   ticket: TicketRow | null,
 ): Promise<Record<string, unknown> | null> {
   const { conversationId, channelId } = conversation;

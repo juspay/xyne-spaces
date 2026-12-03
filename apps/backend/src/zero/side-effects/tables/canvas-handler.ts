@@ -39,7 +39,6 @@ export class CanvasSideEffectHandler extends BaseSideEffectHandler {
         where: { id: canvasId },
         select: {
           id: true,
-          title: true,
           channelId: true,
           createdBy: true,
           metadata: true,
@@ -52,9 +51,9 @@ export class CanvasSideEffectHandler extends BaseSideEffectHandler {
       }
 
       // Track canvas creation activity
+      // Ids only: the title is sealed and activity metadata is a plain JSON column.
       void userActivityTrackingService.trackCanvasCreated(this.ctx.userID, {
         canvasId: canvas.id,
-        title: canvas.title,
       });
 
       // Extract mentioned user IDs from metadata
@@ -117,7 +116,7 @@ export class CanvasSideEffectHandler extends BaseSideEffectHandler {
         notificationService.createCanvasMentionNotifications(
           recipientIds,
           canvasId,
-          canvas.title,
+          'a canvas', // the title is sealed: notification text stays generic
           createdByUserId,
           senderName,
           this.ctx.workspaceId,

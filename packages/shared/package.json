@@ -110,6 +110,7 @@
   },
   "dependencies": {
     "@clearfeed-ai/slack-to-html": "1.2.7",
+    "@noble/hashes": "1.8.0",
     "@rocicorp/zero": "1.9.0",
     "@standard-schema/spec": "1.1.0",
     "fast-xml-parser": "5.10.1",
@@ -136,12 +137,12 @@
     }
   },
   "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "7.18.0",
-    "@typescript-eslint/parser": "7.18.0",
     "@tanstack/react-query": "5.101.4",
     "@types/node": "22.20.1",
     "@types/react": "19.2.17",
     "@types/uuid": "8.3.4",
+    "@typescript-eslint/eslint-plugin": "7.18.0",
+    "@typescript-eslint/parser": "7.18.0",
     "@xstate/react": "6.1.0",
     "eslint": "8.57.1",
     "eslint-plugin-local-rules": "3.0.2",

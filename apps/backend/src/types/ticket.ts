@@ -1,4 +1,4 @@
-import { TicketStatusV2, TicketPriority, type EntityLinkOwner } from '@xyne/shared';
+import { TicketStatusV2, TicketPriority, type EntityLinkOwner, type UnreadableString } from '@xyne/shared';
 
 export interface CreateTicketRequest {
   /** Internal idempotency hook (used by FLOW materialization). */
@@ -44,7 +44,8 @@ export interface CreateTicketRequest {
 export interface GetTicketDetailsResponse {
   id: string;
   title: string;
-  description: string;
+  /** Sealed (Ticket.description). */
+  description: UnreadableString;
   status: TicketStatusV2;
   createdBy: string;
   updatedBy: string;
