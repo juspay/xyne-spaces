@@ -1,3 +1,4 @@
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
@@ -14,7 +15,8 @@ const dashboardRow = z.object({
   id: z.string(),
   workspaceId: z.string(),
   name: z.string(),
-  description: z.string().optional(),
+  // Sealed (Claw's set-meta stores it under the workspace key): opened for the caller.
+  description: unreadableString().optional(),
   createdBy: z.string(),
   visibility: z.string(),
   config: z.string(),

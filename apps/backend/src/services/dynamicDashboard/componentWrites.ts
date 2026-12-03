@@ -1,3 +1,5 @@
+import type { DbDynamicDashboard } from '@/database/db';
+import type { UnreadableString } from '@xyne/shared';
 import { Prisma } from '@prisma/client';
 import {
   defaultSizeFor,
@@ -24,7 +26,7 @@ const conflict = (message: string): AppError => new AppError(message, 409);
 type Tx = DbTx;
 export type QueryRow = Prisma.DynamicDashboardQueryGetPayload<{}>;
 export type MappingRow = Prisma.DynamicDashboardQueryMappingGetPayload<{}>;
-type DashboardRow = Prisma.DynamicDashboardGetPayload<{}>;
+type DashboardRow = DbDynamicDashboard;
 
 export interface WriteContext {
   userId: string;
@@ -164,7 +166,7 @@ export async function setDashboardMeta(
   dashboardId: string,
   meta: {
     name?: string | undefined;
-    description?: string | undefined;
+    description?: string | UnreadableString | undefined;
     visibility?: DashboardVisibility | undefined;
     config?: string | undefined;
   },
