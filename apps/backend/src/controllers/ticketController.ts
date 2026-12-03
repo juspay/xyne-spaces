@@ -1,7 +1,7 @@
-import { NextFunction, Request, Response } from 'express';
+import { Request, Response } from 'express';
 import { Ticket } from '@prisma/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { ContractError, sendCoreAnswer } from '@/framework/api';
+import { ContractError } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { TicketRepository, emitTicketCreated } from '../database/repositories/ticketRepository';
@@ -85,15 +85,8 @@ import { BaseTicketType,
   AccessType,
 } from '@xyne/shared';
 import { isReleaseTicket } from '@xyne/shared';
-import { backlogFlowGroup, skipFlowGroup } from '@/services/flowCascadeService';
 import { AppError } from '@/middleware/errorHandler';
 
-import { z } from 'zod';
-
-const AddAttachmentsFromConversationBodySchema = z.object({
-  sourceConversationId: z.string().min(1, 'sourceConversationId is required'),
-  sourceMessageId: z.string().min(1).optional(),
-});
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { ticketService } from '@/services/ticketService';
 import { emailService } from '@/services/emailService';
@@ -311,10 +304,6 @@ export class TicketController {
     return ticket;
   }
 
-  getMyTicketBoardIds = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.myTicketBoardIds(req.user));
-  };
-
   /**
    * Boards holding non-support tickets the caller created or is assigned, newest first
    * (GET /tickets/my-board-ids, and the typed GET /tickets/claw/my-board-ids). Refusals are
@@ -392,18 +381,6 @@ export class TicketController {
       throw new ContractError(500, { error: 'Failed to fetch board ids' });
     }
   }
-
-  getBoardTicketFields = async (req: Request, res: Response): Promise<void> => {
-    try {
-      res.status(200).json(await this.boardTicketFields(req.user, String(req.query.boardId ?? '')));
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      throw error;
-    }
-  };
 
   /**
    * A board's ticket form fields (GET /tickets/board-fields, and the typed
@@ -1259,40 +1236,8 @@ export class TicketController {
   };
 
   /**
-   * Move every live descendant of a Flow run group to backlog.
-   * POST /api/tickets/:ticketId/flow-groups/:groupId/backlog
-   */
-  backlogFlowGroup = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      res.status(200).json(await backlogFlowGroup(this.flowGroupAction(req.user, req.params.ticketId, req.params.groupId)));
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  /**
-   * Skip every non-terminal descendant of a Flow run group.
-   * POST /api/tickets/:ticketId/flow-groups/:groupId/skip
-   */
-  skipFlowGroup = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      res.status(200).json(await skipFlowGroup(this.flowGroupAction(req.user, req.params.ticketId, req.params.groupId)));
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  /**
-   * A Flow run group action's input, checked (the two routes above, and the typed
-   * POST /tickets/claw/:ticketId/flow-groups/:groupId/{backlog,skip}). Refusals are thrown
+   * A Flow run group action's input, checked (the typed
+   * POST /tickets/:ticketId/flow-groups/:groupId/{backlog,skip} and their Claw twins). Refusals are thrown
    * AppErrors, answered by the app's error handler.
    */
   flowGroupAction(
@@ -1556,15 +1501,6 @@ export class TicketController {
   };
 
   /**
-   * GET /api/tickets/:ticketId/latest-email-tags
-   * Returns the active tags on the ticket's most recent email that has tags assigned,
-   * grouped by category with the channel's configured color (if any).
-   */
-  getLatestEmailTags = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.latestEmailTags(req.user, req.params.ticketId));
-  };
-
-  /**
    * The tags on the ticket's latest tagged email (GET /tickets/:ticketId/latest-email-tags, and
    * the typed GET /tickets/claw/:ticketId/latest-email-tags). Refusals are thrown ContractErrors.
    */
@@ -1775,35 +1711,9 @@ export class TicketController {
   }
 
   /**
-   * POST /api/tickets/:ticketId/attachments/from-conversation
-   * Transfer CHAT MessageAttachments from a Spaces conversation message to an
-   * existing ticket. Used by the claw agent (spaces-add-ticket-attachments tool)
-   * when a ticket was created without sourceConversationId.
-   *
-   * Body: { sourceConversationId: string, sourceMessageId?: string }
-   * - If sourceMessageId is provided, transfers attachments from that specific message.
-   * - Otherwise falls back to the conversation's initialMessageId.
-   */
-  addAttachmentsFromConversation = async (req: Request, res: Response): Promise<void> => {
-    const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
-    if (!bodyResult.success) {
-      res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
-      return;
-    }
-    try {
-      res.json(await this.transferConversationAttachments(req.user, req.params.ticketId, bodyResult.data));
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      throw error;
-    }
-  };
-
-  /**
-   * The transfer itself, with the checked body (addAttachmentsFromConversation, and the typed
-   * POST /tickets/claw/:ticketId/attachments/from-conversation). Refusals are thrown ContractErrors.
+   * Moves a Spaces conversation message's CHAT attachments onto an existing ticket (the typed
+   * POST /tickets/:ticketId/attachments/from-conversation and its Claw twin): `sourceMessageId`'s
+   * attachments, else the conversation's first message's. Refusals are thrown ContractErrors.
    */
   async transferConversationAttachments(
     user: AuthenticatedUser | undefined,
@@ -1886,10 +1796,6 @@ export class TicketController {
       throw new ContractError(500, { error: 'Internal server error' });
     }
   }
-  mergeTicket = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.mergeTickets(req.user, req.params.ticketId, req.body));
-  };
-
   /**
    * Archives the ticket as merged into `body.targetTicketId` (POST /tickets/:ticketId/merge, and
    * the typed POST /tickets/claw/:ticketId/merge). Refusals are thrown ContractErrors.
@@ -1943,10 +1849,6 @@ export class TicketController {
     }
   }
 
-  unmergeTicket = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.unmergeTickets(req.user, req.params.ticketId));
-  };
-
   /**
    * Restores a merged ticket and removes its merge link (POST /tickets/:ticketId/unmerge, and the
    * typed POST /tickets/claw/:ticketId/unmerge). Refusals are thrown ContractErrors.
@@ -1991,19 +1893,10 @@ export class TicketController {
   }
 
   /**
-   * POST /api/tickets/bulk-tags
-   * Add and/or remove tags across many tickets in ONE request using additive
-   * semantics (other labels are preserved). Workspace scoping is enforced in
-   * the service from the authenticated session — ticket ids in the body are
-   * NEVER trusted for cross-workspace access.
-   */
-  bulkUpdateTags = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.bulkUpdateTicketTags(req.user, req.body ?? {}));
-  };
-
-  /**
-   * The bulk tag change itself, from the unchecked body (bulkUpdateTags, and the typed
-   * POST /tickets/claw/bulk-tags). Refusals are thrown ContractErrors.
+   * Adds and/or removes tags across many tickets at once, other labels kept (the typed
+   * POST /tickets/bulk-tags and its Claw twin), from the unchecked body. Workspace scoping comes
+   * from the session in the service: ticket ids in the body are never trusted across workspaces.
+   * Refusals are thrown ContractErrors.
    */
   async bulkUpdateTicketTags(
     user: AuthenticatedUser | undefined,
