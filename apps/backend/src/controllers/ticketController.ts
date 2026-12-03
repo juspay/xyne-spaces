@@ -2065,6 +2065,9 @@ export class TicketController {
 
       const mapping = await mergeTicketTx(ticketId, targetTicketId, userId, source, target);
 
+      // Merging archives the source, and archived tickets no longer count toward workload.
+      this.refreshWorkloadAfterArchiveChange(source, userId);
+
       // Create Zero-side notification activities (fire-and-forget)
       TicketsSideEffectHandler.handleTicketMerged({
         sourceTicketId: ticketId,
@@ -2087,6 +2090,20 @@ export class TicketController {
     }
   };
 
+  /**
+   * Refresh the assignee's workload after a ticket's archived flag changed (archived tickets
+   * do not count toward it). Fire-and-forget: a failed refresh must not fail the request.
+   */
+  private refreshWorkloadAfterArchiveChange(
+    ticket: { id: string; assignedTo: string | null; userGroupId: string | null; boardId: string },
+    actorId: string,
+  ): void {
+    if (!ticket.assignedTo || !ticket.userGroupId) return;
+    syncUserWorkload(ticket.assignedTo, ticket.userGroupId, ticket.boardId, actorId).catch((err) => {
+      logger.error(`[Workload Sync] Failed after archive change on ticket ${ticket.id}:`, err);
+    });
+  }
+
   unmergeTicket = async (req: Request, res: Response): Promise<void> => {
     try {
       const { ticketId } = req.params;
@@ -2103,6 +2120,9 @@ export class TicketController {
       if (!mapping) { res.status(400).json({ error: 'Ticket is not merged into another ticket' }); return; }
 
       await unmergeTicketTx(mapping, ticketId, userId, ticket);
+
+      // Unmerging restores the source from archive, so it counts toward workload again.
+      this.refreshWorkloadAfterArchiveChange(ticket, userId);
 
       // Create Zero-side notification activities (fire-and-forget)
       TicketsSideEffectHandler.handleTicketUnmerged({
