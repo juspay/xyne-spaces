@@ -24,6 +24,9 @@ import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unkno
 import { buildCallSummary } from './utils/callSummary.js';
 import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
 import { canonicalBlocks } from './utils/canonicalBlocks.js';
+import { extractLinksFromContent } from './indexing/messageLinks.js';
+import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
+import { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
@@ -436,6 +439,14 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     });
     return toBase64Url(textToBase64(raw));
   },
+  // ─── search index (the indexing orchestrator's documents) ─────────────────────────────────────
+  vespaMessageText: inputs => messagePlainText(text(inputs.content)),
+  vespaMessageLinks: inputs => JSON.stringify(extractLinksFromContent(text(inputs.content))),
+  vespaMessageHasLinks: inputs => String(extractLinksFromContent(text(inputs.content)).length > 0),
+  vespaPlainText: inputs => extractPlainTextFromHtml(text(inputs.content)),
+  vespaTextChunks: inputs => JSON.stringify(chunkPlainText(extractPlainTextFromHtml(text(inputs.content)))),
+  vespaTicketDescriptionClean: inputs => cleanTicketDescriptionHtml(text(inputs.content)).cleaned,
+  vespaLabeledText: inputs => `${inputs.label}: ${text(inputs.value)}`,
 };
 
 /**

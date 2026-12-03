@@ -1,5 +1,6 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
 import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import type { ProcessingResult } from '@/services/fileProcessor/types';
 
 export type EncryptedFieldConfig = EncryptedTableConfig;
 
@@ -315,12 +316,13 @@ export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
    * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), or Claw's data plane for a
-   * Claw agent's token that asks (claw/agentApps.ts).
+   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
+   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -419,6 +421,32 @@ export type OpenPlaintextFileChunksInput = {
 export type FileChunksResult = {
   header: string;
   chunks: Buffer[];
+};
+
+/** A stored file for `extractFile`: its bytes as stored, its name as the database holds it. */
+export type ExtractFileInput = {
+  workspaceId: string;
+  /** A storage container, or an older object's bytes (decrypted by GCS, or never encrypted). */
+  bytes: Buffer;
+  /** Workspace-DEK ciphertext or plaintext. */
+  fileName: string;
+  mimeType: string;
+  /**
+   * `text`: chunk as plain text (TextStrategy) instead of running the file processor; `canvas`: the bytes are a canvas's
+   * Y-Sweet state, chunked as canvases are indexed.
+   */
+  profile?: 'text' | 'canvas';
+};
+
+/**
+ * The file processor's result (`ProcessingResult`) with every chunk, image chunk and the outline
+ * encrypted under the workspace's key; `size` is the plaintext's byte length.
+ */
+export type ExtractFileResult = Omit<ProcessingResult, 'chunks' | 'image_chunks' | 'documentOutline'> & {
+  chunks: string[];
+  image_chunks?: string[];
+  documentOutline?: string;
+  size: number;
 };
 
 export type TransformRequestInput<T> = TransitCaller & {
@@ -596,6 +624,13 @@ export interface EncryptionProvider {
    * then send and receive files as plaintext). The encryption service refuses it otherwise.
    */
   decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
+
+  /**
+   * A stored file's text for the search index, extracted next to its plaintext: the encryption
+   * service opens the file and its name, the transformer extracts the text, and the chunks come
+   * back encrypted, so the indexer never reads them.
+   */
+  extractFile(input: ExtractFileInput): Promise<ExtractFileResult>;
   /**
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).

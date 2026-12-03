@@ -19,6 +19,7 @@ import {
   VespaOperationType as VespaOpType,
 } from '@xyne/shared';
 import { indexableTagNames, parseAppliedTags } from '@xyne/shared';
+import { UnreadableString, vespaLabeledTextTemplate } from '@xyne/spec';
 import { VespaJobType, VespaPayload } from './types';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -36,6 +37,7 @@ import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { UnreadableString } from '@xyne/spec';
 import { textForIndex } from '@/vespa/indexText';
+import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { flowMessageSearchText } from '@/utils/flowJson';
 import { extractLinksFromContent } from '@/utils/urlUtils';
 import vespaClient from '@/vespa/client';
@@ -46,7 +48,12 @@ import { fileSchema } from '@xyne/vespa-ts';
 import { config } from '@/config/env';
 import { TextStrategy } from '../strategies/TextStrategy';
 import { getStorageService } from '@/services/storage';
-import { convertBlockNoteToMarkdown } from '@/services/canvasService';
+import { SafeStorageService } from '@/services/storage/safeStorageService';
+import { getEncryptionProvider } from '@/services/encryption/provider';
+import type { ExtractFileInput } from '@/services/encryption/types';
+import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
+import { composeIndexValues } from '@/services/encryption/sealedBuilder';
+import type { ProcessingResult } from '@/services/fileProcessor/types';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
 import type { DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
@@ -71,6 +78,88 @@ const assertIndexableSize = async (storage: ObjectSizeReader, key: string, label
   }
 };
 
+/**
+ * A stored file's text chunks and its size. Behind encryption (indexesBehindEncryption), the encryption service opens
+ * the file (a storage container, which this process cannot read) and its name, the transformer extracts the text, and
+ * the chunks come back encrypted for the Vespa gateway to open. Otherwise the file is read and extracted here.
+ * `profile: 'text'` chunks the file as plain text (TextStrategy) instead of running the file processor.
+ */
+type StoredFile = { docId: string; fileName: string; mimeType: string; workspaceId: string; bucket?: string; profile?: 'text' };
+type ExtractedFile = { result: ProcessingResult; size: number };
+
+async function extractStoredFile(key: string, label: string, file: StoredFile): Promise<ExtractedFile> {
+  const storageService = getStorageService(file.bucket);
+  await assertIndexableSize(storageService, key, label);
+  if (indexesBehindEncryption()) {
+    return extractBehindEncryption(storageService, key, file);
+  }
+  return extractHere(storageService, key, file);
+}
+
+/** The bytes as stored: a container stays encrypted for the encryption service to open. */
+async function readStoredBytes(storageService: ReturnType<typeof getStorageService>, key: string): Promise<Buffer> {
+  if (storageService instanceof SafeStorageService) {
+    return storageService.getStoredBuffer(key);
+  }
+  return storageService.getFileBuffer(key);
+}
+
+async function extractBehindEncryption(
+  storageService: ReturnType<typeof getStorageService>,
+  key: string,
+  file: StoredFile,
+): Promise<ExtractedFile> {
+  const bytes = await readStoredBytes(storageService, key);
+  const request: ExtractFileInput = {
+    workspaceId: file.workspaceId,
+    bytes,
+    fileName: file.fileName,
+    mimeType: file.mimeType,
+  };
+  if (file.profile) {
+    request.profile = file.profile;
+  }
+  const { size, ...result } = await getEncryptionProvider().extractFile(request);
+  return { result: result as ProcessingResult, size };
+}
+
+async function extractHere(storageService: ReturnType<typeof getStorageService>, key: string, file: StoredFile): Promise<ExtractedFile> {
+  const buffer = await storageService.getFileBuffer(key);
+  let result: ProcessingResult;
+  if (file.profile === 'text') {
+    result = await new TextStrategy().parse(buffer, file.docId);
+  } else {
+    result = await FileProcessor.processBufferWithFallback(buffer, file.docId, file.fileName, file.mimeType);
+  }
+  return { result, size: buffer.length };
+}
+
+/**
+ * `label: value` chunks (an RCA's), where a value may be the encryption service's ciphertext: behind encryption each
+ * line is built next to its plaintext (vespaLabeledText) and comes back encrypted, so the indexer never reads it;
+ * otherwise here.
+ */
+type LabeledLine = { label: string; value: string | UnreadableString };
+
+function labeledLine({ label, value }: LabeledLine): string {
+  return `${label}: ${textForIndex(value)}`;
+}
+
+async function labeledChunks(lines: LabeledLine[], workspaceId: string | undefined): Promise<string[]> {
+  if (!indexesBehindEncryption()) {
+    return lines.map(labeledLine);
+  }
+  if (!workspaceId) {
+    throw new Error('labeledChunks: no workspace to build the chunks under');
+  }
+  const requests = lines.map(({ label, value }) => ({
+    template: vespaLabeledTextTemplate,
+    inputs: { label, value: typeof value === 'string' ? UnreadableString.make(value) : value },
+  }));
+  const built = await composeIndexValues(requests, { workspaceId });
+  return built.map(value => textForIndex(value));
+}
+
 type ChannelsSchema = Schema['tables']['channels'];
 type MessagesSchema = Schema['tables']['messages'];
 type ProjectsSchema = Schema['tables']['projects'];
@@ -79,7 +168,7 @@ type CanvasesSchema = Schema['tables']['canvases'];
 type TranscriptsSchema = Schema['tables']['calls'];
 type MessageAttachmentsSchema = Schema['tables']['message_attachments'];
 
-const loadTicketFormFields = async (ticketId: string) => {
+export const loadTicketFormFields = async (ticketId: string) => {
   const rows = await findFormEntityValues(db, {
     where: {
       entityId: ticketId,
@@ -113,20 +202,20 @@ const loadTicketFormFields = async (ticketId: string) => {
   };
 };
 
-const getRef = (schema: VespaSchema, docId: string) => `id:${NAMESPACE}:${schema}::${docId}`
+export const getRef = (schema: VespaSchema, docId: string) => `id:${NAMESPACE}:${schema}::${docId}`
 // One-hot of the doc's channel, matched against user-doc channelWeights by the `personalized` rank profile.
-const channelWeightedSetFor = (channelId: string | null | undefined) =>
+export const channelWeightedSetFor = (channelId: string | null | undefined) =>
   channelId ? { [`channel:${channelId}`]: 1 } : undefined;
 
 /**
  * Convert timestamp to number (Unix timestamp in milliseconds)
  * Handles both string dates and number timestamps
  */
-const toTimestamp = (timestamp: Date | string | number | null | undefined): number => {
+export const toTimestamp = (timestamp: Date | string | number | null | undefined): number => {
   if (!timestamp) return 0;
   return typeof timestamp === 'number' ? timestamp : new Date(timestamp).getTime();
 }
-const toDateString = (date: Date | string | number | null | undefined): string => {
+export const toDateString = (date: Date | string | number | null | undefined): string => {
   if (!date) return '';
 
   const d = typeof date === 'object' && date instanceof Date
@@ -146,7 +235,7 @@ const toDateString = (date: Date | string | number | null | undefined): string =
  * Map old TicketStatus to new TicketStatusV2
  * Used for backward compatibility during migration
  */
-const mapStatusToStatusV2 = (status: TicketStatus): TicketStatusV2 => {
+export const mapStatusToStatusV2 = (status: TicketStatus): TicketStatusV2 => {
   const mapping: Record<TicketStatus, TicketStatusV2> = {
     [TicketStatus.NEW]: TicketStatusV2.TODO,
     [TicketStatus.IN_PROGRESS]: TicketStatusV2.STARTED,
@@ -180,7 +269,7 @@ const resolveChannelName = async (channelName: string, scopeType: string | null 
 /**
  * Resolve parent and child ticket xyneIds for a given ticket
  */
-const resolveTicketRelationships = async (ticketId: string): Promise<{
+export const resolveTicketRelationships = async (ticketId: string): Promise<{
   parentTicketXyneId: string;
   childTicketXyneIds: string[];
 }> => {
@@ -339,7 +428,7 @@ export const updateTicketThreadFields = async (conversationId: string): Promise<
  * the workspace table. The orgIdFallback is used when the workspace lookup also
  * yields nothing (e.g. job-param orgId passed by the caller).
  */
-const resolveOrgAndWorkspace = async (
+export const resolveOrgAndWorkspace = async (
   workspaceId: string | undefined | null,
   fallback?: () => Promise<string | undefined | null>,
   orgIdFallback?: string | null
@@ -868,19 +957,15 @@ export const mapCollection = async (
     documentOutline = override.documentOutline;
   } else if (attachment?.url) {
     try {
-      const storageService = getStorageService();
       const canvasKey = toStorageKey(attachment!.url, `canvas ${args.id}`);
-      await assertIndexableSize(storageService, canvasKey, `canvas ${args.id}`);
-      const buffer = await storageService.getFileBuffer(canvasKey);
-
       // Multi-engine fallback ladder (PDFs: Docling/Paddle → Gemini → PdfJs;
       // other types: Docling → local strategy).
-      const result = await FileProcessor.processBufferWithFallback(
-        buffer,
-        collectionItem.id,
-        textForIndex(attachment?.originalFilename) || 'file',
-        attachment?.mimetype || '',
-      );
+      const { result } = await extractStoredFile(canvasKey, `canvas ${args.id}`, {
+        docId: collectionItem.id,
+        fileName: textForIndex(attachment?.originalFilename) || 'file',
+        mimeType: attachment?.mimetype || '',
+        workspaceId: collectionItem.workspaceId,
+      });
 
       chunks = result.chunks || [];
       chunks_pos = result.chunks_pos
@@ -1120,14 +1205,16 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
       }
 
       // Use transcript bucket for fetching
-      const storageService = getStorageService(config.gcs.transcriptionBucketName);
       const transcriptKey = toStorageKey(gcsPath, `transcript ${args.id}`);
-      await assertIndexableSize(storageService, transcriptKey, `transcript ${args.id}`);
-      const buffer = await storageService.getFileBuffer(transcriptKey);
-      fileSize = buffer.length;
-
-      const textStrategy = new TextStrategy();
-      const result = await textStrategy.parse(buffer, args.id);
+      const { result, size } = await extractStoredFile(transcriptKey, `transcript ${args.id}`, {
+        docId: args.id,
+        fileName: `${args.externalId}_formatted.txt`,
+        mimeType: 'text/plain',
+        workspaceId: effectiveWorkspaceId ?? '',
+        bucket: config.gcs.transcriptionBucketName,
+        profile: 'text',
+      });
+      fileSize = size;
       chunks = result.chunks;
 
       logger.info(`[Mapper] Extracted ${chunks.length} chunks from transcript ${args.id} using TextStrategy`);
@@ -1271,28 +1358,63 @@ export const mapCall = async (args: DbCall, workspaceId?: string, orgId?: string
   };
 };
 
+/**
+ * An RCA's `label: value` lines. Title, summary, root cause, impacts and COE actions are client-encrypted, so they are
+ * built behind encryption when it is on; the other lines are built here.
+ */
+async function rcaChunks(args: RCAWithRelations, workspaceId: string | undefined): Promise<string[]> {
+  const lines: (LabeledLine & { encrypted: boolean })[] = [];
+  function addLine(label: string, value: string | UnreadableString, encrypted: boolean): void {
+    lines.push({ label, value, encrypted });
+  }
+
+  if (args.title) {
+    addLine('Title', args.title, true);
+  }
+  if (args.summary) {
+    addLine('Summary', args.summary, true);
+  }
+  if (args.rootCause) {
+    addLine('Root Cause', args.rootCause, true);
+  }
+  if (args.severity) {
+    addLine('Severity', String(args.severity), false);
+  }
+  if (args.bugTypeId) {
+    addLine('Bug Type', args.bugTypeId, false);
+  }
+  if (args.categoryTypeId) {
+    addLine('Category Type', args.categoryTypeId, false);
+  }
+  if (args.issueStartAt) {
+    addLine('Issue Start Time', new Date(args.issueStartAt).toISOString(), false);
+  }
+  (args.impacts ?? []).forEach((impact, index) => {
+    addLine(`Impact ${index + 1}`, impact.impact, true);
+  });
+  (args.coes ?? []).forEach((coe, index) => {
+    addLine(`COE Action ${index + 1}`, coe.action, true);
+  });
+
+  const encryptedLines = lines.filter(line => line.encrypted);
+  const builtLines = await labeledChunks(encryptedLines, workspaceId);
+
+  const chunks: string[] = [];
+  let nextBuilt = 0;
+  for (const line of lines) {
+    if (line.encrypted) {
+      chunks.push(builtLines[nextBuilt]);
+      nextBuilt++;
+    } else {
+      chunks.push(labeledLine(line));
+    }
+  }
+  return chunks;
+}
+
 export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId?: string): Promise<VespaFileDocument> => {
   const { workspaceId: effectiveWorkspaceId, orgId: effectiveOrgId } = await resolveOrgAndWorkspace(workspaceId, undefined, orgId);
-  const chunks: string[] = [];
-
-  const title = textForIndex(args.title);
-  const summary = textForIndex(args.summary);
-  const rootCause = textForIndex(args.rootCause);
-  if (title) chunks.push(`Title: ${title}`);
-  if (summary) chunks.push(`Summary: ${summary}`);
-  if (rootCause) chunks.push(`Root Cause: ${rootCause}`);
-  if (args.severity) chunks.push(`Severity: ${args.severity}`);
-  if (args.bugTypeId) chunks.push(`Bug Type: ${args.bugTypeId}`);
-  if (args.categoryTypeId) chunks.push(`Category Type: ${args.categoryTypeId}`);
-  if (args.issueStartAt) chunks.push(`Issue Start Time: ${new Date(args.issueStartAt).toISOString()}`);
-
-  args.impacts?.forEach((impact, idx) => {
-    chunks.push(`Impact ${idx + 1}: ${textForIndex(impact.impact)}`);
-  });
-
-  args.coes?.forEach((coe, idx) => {
-    chunks.push(`COE Action ${idx + 1}: ${textForIndex(coe.action)}`);
-  });
+  const chunks = await rcaChunks(args, effectiveWorkspaceId);
 
   const chunks_pos = chunks.map((_, i) => String(i));
 
@@ -1300,7 +1422,7 @@ export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId
     docType: VespaDocType.FILE,
     docId: args.id,
     fileName: `RCA-${args.ticketTitle || args.ticketId}`,
-    description: summary || `Root Cause Analysis for ticket ${args.ticketTitle || args.ticketId}`,
+    description: textForIndex(args.summary) || `Root Cause Analysis for ticket ${args.ticketTitle || args.ticketId}`,
     chunks,
     chunks_pos,
     image_chunks: [],
@@ -1439,19 +1561,15 @@ export const mapFile = async (
         }
       }
 
-      const storageService = getStorageService();
       const fileKey = toStorageKey(gcsPath, `file ${args.id}`);
-      await assertIndexableSize(storageService, fileKey, `file ${args.id}`);
-      const buffer = await storageService.getFileBuffer(fileKey);
-      fileSize = buffer.length;
-
       // Use FileProcessor with Docling fallback support
-      const result = await FileProcessor.processBufferWithFallback(
-        buffer,
-        args.id,
-        originalFilename || 'file',
-        args.mimetype
-      );
+      const { result, size } = await extractStoredFile(fileKey, `file ${args.id}`, {
+        docId: args.id,
+        fileName: originalFilename || 'file',
+        mimeType: args.mimetype,
+        workspaceId: args.workspaceId,
+      });
+      fileSize = size;
       chunks = result.chunks;
       processingResult = result;
 

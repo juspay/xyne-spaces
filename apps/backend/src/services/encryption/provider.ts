@@ -18,6 +18,8 @@ import type {
   GenerateStorageKeyInput,
   MatchKeywordsInput,
   MatchTextInput,
+  ExtractFileInput,
+  ExtractFileResult,
   OpenFileChunksInput,
   OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
@@ -218,6 +220,10 @@ const provider: EncryptionProvider = {
 
   async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
     return unsupported('decryptFileChunks');
+  },
+
+  async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
+    return unsupported('extractFile');
   },
 
 

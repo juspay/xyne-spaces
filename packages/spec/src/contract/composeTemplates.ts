@@ -6,6 +6,15 @@
 import { unreadableString } from '../core/unreadable-string.js';
 import { z } from 'zod';
 import { declareComposeTemplate } from '../core/compose.js';
+import {
+  vespaLabeledTextTemplate,
+  vespaMessageHasLinksTemplate,
+  vespaMessageLinksTemplate,
+  vespaMessageTextTemplate,
+  vespaPlainTextTemplate,
+  vespaTextChunksTemplate,
+  vespaTicketDescriptionCleanTemplate,
+} from './indexingTemplates.js';
 
 export const slackUserTargetSchema = z.union([
   z.object({ id: z.string(), name: z.string(), email: z.string().optional(), picture: z.string().optional() }),
@@ -834,6 +843,14 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  // the indexing orchestrator's search documents (indexingTemplates.ts)
+  vespaMessageText: vespaMessageTextTemplate,
+  vespaMessageLinks: vespaMessageLinksTemplate,
+  vespaMessageHasLinks: vespaMessageHasLinksTemplate,
+  vespaPlainText: vespaPlainTextTemplate,
+  vespaTextChunks: vespaTextChunksTemplate,
+  vespaTicketDescriptionClean: vespaTicketDescriptionCleanTemplate,
+  vespaLabeledText: vespaLabeledTextTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;
