@@ -27,9 +27,10 @@ function RoomFormatButtonComponent({
   const { styleState, selection } = useChatInputRichState();
   const { inputRef } = useChatInputHandlers();
   const { openLinkModal } = useChatInputActions();
-  // Every style's state carries `isActive`; the editor's one plain value (alignment) never does.
+  // Every style's state carries `isActive`; the editor's plain value (alignment) and its
+  // custom style colours do not.
   const styleEntry = styleState?.[config.activeKey];
-  const active = typeof styleEntry === 'object' && styleEntry.isActive;
+  const active = typeof styleEntry === 'object' && 'isActive' in styleEntry && styleEntry.isActive;
 
   const press = useCallback((): void => {
     const input = inputRef.current;

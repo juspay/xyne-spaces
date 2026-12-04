@@ -18,7 +18,7 @@ import {
   type OnChangeTextEvent,
   type OnPasteImagesEvent,
   type HtmlStyle,
-} from 'react-native-enriched';
+} from 'react-native-enriched-html';
 import { type NativeSyntheticEvent, Platform } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 

@@ -1,8 +1,8 @@
 diff --git a/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt b/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt
-index cdcad4e..96cac4f 100644
+index c3babc3..65f4bec 100644
 --- a/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt
 +++ b/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt
-@@ -217,7 +217,9 @@ class EnrichedTextInputView :
+@@ -256,7 +256,9 @@ class EnrichedTextInputView :
      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
  
      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -14,10 +14,10 @@ index cdcad4e..96cac4f 100644
  
      setPadding(0, 0, 0, 0)
 diff --git a/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt b/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt
-index 09363e0..d7f22b2 100644
+index b3f868f..6a2b293 100644
 --- a/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt
 +++ b/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt
-@@ -88,7 +88,7 @@ object MeasurementStore {
+@@ -98,7 +98,7 @@ object MeasurementStore {
          .setLineSpacing(0f, 1f)
  
      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

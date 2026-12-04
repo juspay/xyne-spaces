@@ -3,7 +3,7 @@ import type {
   EnrichedTextInputInstance,
   OnChangeSelectionEvent,
   OnChangeStateEvent,
-} from 'react-native-enriched';
+} from 'react-native-enriched-html';
 import type { EmojiPickerSelection } from '@/src/components/emoji-picker';
 
 export type ComposerAttachmentSource = 'gallery' | 'camera' | 'file' | 'recent';
