@@ -660,6 +660,10 @@ export class TranscriptService {
     };
   }
 
+  async transcriptIsSealed(callId: string): Promise<boolean> {
+    return this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId));
+  }
+
   async retrieveTranscript(callId: string): Promise<string | null> {
     const storagePath = `transcriptions/${callId}.jsonl`;
     try {

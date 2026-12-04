@@ -4,7 +4,10 @@
  */
 
 import { apiInstance } from '../clients/apiClient';
-import { AxiosResponse } from 'axios';
+import axios, { AxiosResponse } from 'axios';
+import { waitFor } from 'xstate';
+import { openSealedTranscript, type OpenedTranscript, type SealedTranscriptGrant } from '@xyne/shared';
+import { encryptionActor, getEncryptionState } from '../../machines/encryptionMachine';
 import type {
   CallEncryptionCredentials,
   DefaultOutlet,
@@ -236,6 +239,22 @@ export interface RecordingParticipantShare {
   channelId: string | null;
 }
 
+/** 409 TRANSCRIPT_SEALED: the call's transcript is end-to-end encrypted (opened in the browser). */
+export function isTranscriptSealedError(err: unknown): boolean {
+  return (
+    axios.isAxiosError(err) &&
+    err.response?.status === 409 &&
+    (err.response.data as { error?: string } | undefined)?.error === 'TRANSCRIPT_SEALED'
+  );
+}
+
+export class SealedTranscriptTranslationError extends Error {
+  constructor() {
+    super('Translation isn’t available for end-to-end encrypted transcripts.');
+    this.name = 'SealedTranscriptTranslationError';
+  }
+}
+
 export interface RecordingDetail extends Recording {
   /** Stringified JSON string[] — read it through getRecordingParticipantIds. */
   recordingParticipants?: string | null;
@@ -243,6 +262,8 @@ export interface RecordingDetail extends Recording {
   transcript: string | null;
   identifiedTranscript: string | null;
   hasIdentifiedTranscript: boolean;
+  /** The transcript is sealed: open it with recordingService.openSealedTranscript. */
+  transcriptSealed?: boolean;
   aiSummary: string | null;
   aiSummaryFormat?: 'markdown' | 'html';
   conversationId: string | null;
@@ -447,11 +468,35 @@ class RecordingService {
     return response.data;
   }
 
-  /** Translate a call's transcript into the requested language. */
+  /**
+   * Translate a call's transcript into the requested language. A sealed (end-to-end encrypted)
+   * transcript answers 409 TRANSCRIPT_SEALED: its original is opened here, in this browser
+   * session; it has no translations, since the server cannot read it.
+   */
   async translateTranscript(callId: string, language: string): Promise<TranscriptTranslation> {
-    const response: AxiosResponse<{ success: true } & TranscriptTranslation> =
-      await apiInstance.post(`/calls/${callId}/translate-transcript`, { language });
-    return response.data;
+    try {
+      const response: AxiosResponse<{ success: true } & TranscriptTranslation> =
+        await apiInstance.post(`/calls/${callId}/translate-transcript`, { language });
+      return response.data;
+    } catch (err) {
+      if (!isTranscriptSealedError(err)) throw err;
+      if (language !== ORIGINAL_TRANSCRIPT_LANGUAGE) throw new SealedTranscriptTranslationError();
+      const opened = await this.openSealedTranscript(callId);
+      return { status: 'ready', text: opened.formatted };
+    }
+  }
+
+  /** A call's sealed transcript, opened with this session's transit key (never by the server). */
+  async openSealedTranscript(callId: string): Promise<OpenedTranscript> {
+    const response: AxiosResponse<{ success: true } & SealedTranscriptGrant> = await apiInstance.post(
+      `/calls/${callId}/sealed-transcript`,
+      {},
+    );
+    // The transcript can be asked for before the transit key registration finishes.
+    await waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 });
+    const { keyring } = getEncryptionState();
+    if (!keyring) throw new Error('Transit keys are not ready to open this transcript');
+    return openSealedTranscript(keyring, response.data);
   }
 
   /**

@@ -29,6 +29,7 @@ import type {
   CallStorageKey,
   RecordingStorageKey,
   SealCallStorageKeyInput,
+  SealCallViewKeyInput,
   SealRecordingStorageKeyInput,
 } from './types';
 
@@ -145,6 +146,10 @@ const provider: EncryptionProvider = {
 
   async sealCallStorageKey(_input: SealCallStorageKeyInput): Promise<CallStorageKey> {
     return unsupported('sealCallStorageKey');
+  },
+
+  async sealCallViewKey(_input: SealCallViewKeyInput): Promise<CallStorageKey> {
+    return unsupported('sealCallViewKey');
   },
 
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {

@@ -221,6 +221,27 @@ export const call = route('', {
     body: z.object({ language: z.string().optional() }),
     response: z.object({ success: z.literal(true), status: z.enum(['ready', 'pending']), text: z.string().optional() }),
   },
+  /**
+   * A call's sealed transcript for this browser session to open (crypto/sealed-transcript.ts):
+   * the agent's object as stored and a grant of the call's transcript key that only this
+   * session's transit key opens. Same access as `translateTranscript`. 404 when the call has no
+   * sealed transcript (an older plaintext one is read through `translateTranscript`); 409
+   * `TRANSIT_KEY_REQUIRED` when the session has registered no transit key yet.
+   */
+  sealedTranscript: {
+    method: 'POST',
+    path: '/:callId/sealed-transcript',
+    params: callParams,
+    body: z.object({}).passthrough(),
+    response: z.object({
+      success: z.literal(true),
+      callId: z.string(),
+      sealed: z.string(),
+      grant: z.string(),
+      keyVersion: z.number(),
+      wrappedKey: z.string(),
+    }),
+  },
   /** Its starter renames a recording. */
   renameRecording: {
     method: 'POST',
