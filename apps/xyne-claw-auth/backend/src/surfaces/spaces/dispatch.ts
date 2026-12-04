@@ -87,6 +87,7 @@ const EVENT_TYPE = "eventType";
 const AGENT_CONFIG = "agentConfig";
 const PROVIDER_CONFIGS = "providerConfigs";
 const TRIGGER_SOURCE = "triggerSource";
+const DAILY_BRIEF_EVENT = "daily_brief";
 // sessionToken has no constant because no actor is granted it. It still reaches
 // GATED_BODY_FIELDS through the schema's list, so a body carrying one is refused.
 
@@ -245,6 +246,30 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [SCHEDULED_EVENT],
+        triggerSources: [],
+      };
+    // The scheduled daily brief. Narrower than every other headless actor here:
+    // it sends no callbackUrl or progressUrl (it consumes the SSE stream itself),
+    // no agentConfig and no providerConfigs — so eventType is the only gated
+    // field it may carry, and "daily_brief" is the only value it may claim.
+    //
+    // That event type is load-bearing beyond this check: `mode: "daily_brief"`
+    // suppresses per-user and project instruction injection in prepareRun
+    // (start-run.ts:950), because a brief may execute on a SHARED agent and must
+    // not inherit that agent's chat preferences.
+    //
+    // The skip is equivalence, not a new grant: the call site this replaces sent
+    // an internal service assertion, so isInternalS2SCaller was true and
+    // skipOwnershipBackstop defaulted to it (start-run.ts:668). Setting it false
+    // would switch the backstop ON for the first time — "daily_brief" is absent
+    // from isScheduledOrAutomationEvent, and the brief does pass a
+    // conversationId, so all five of shouldRunOwnershipBackstop's conditions
+    // would hold and scheduled briefs could start failing at dispatch.
+    case "dailyBriefRun":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [EVENT_TYPE],
+        eventTypes: [DAILY_BRIEF_EVENT],
         triggerSources: [],
       };
     // A provider-capacity retry, firing once the model serves again. Its own

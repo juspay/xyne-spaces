@@ -160,6 +160,18 @@ export type SpacesActor =
    */
   | { kind: "scheduledJob"; userId: string; orgId?: string; agentSlug: string }
   /**
+   * The scheduled daily brief, fanned out by dailyBriefCron once per opted-in
+   * user. Consumes the SSE stream itself rather than registering a callbackUrl,
+   * so it owns closing the chat turn — see closeBriefTurn in dailyBrief.ts.
+   *
+   * `orgId` is omitted deliberately. The HTTP call this replaces sent no
+   * x-org-id, so the agent lookup resolved from the OWNER's user record;
+   * pinning the brief's org here would change which row that lookup finds.
+   * The org still selects the executing agent, upstream of dispatch, via
+   * resolveBriefAgentSlug(orgId).
+   */
+  | { kind: "dailyBriefRun"; userId: string; orgId?: string; agentSlug: string }
+  /**
    * A provider-capacity retry re-dispatching a run after the model came back.
    * Identity is replayed from the BullMQ job row captured at failure time, so
    * nothing here is re-derived — the owner stays whoever the original run
