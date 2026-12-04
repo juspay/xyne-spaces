@@ -69,8 +69,15 @@ export function getRoomTypingBarMinimumHeight(
   );
 }
 
-/** Figma "Typing bar · Reply": the thread card's bar has its own padding and no safe area. */
-export function getThreadTypingBarMinimumHeight(): number {
+/**
+ * Figma "Typing bar · Reply": the thread card's bar has its own padding and no
+ * safe area. On a full screen (with the safe area) it is the room's bar.
+ */
+export function getThreadTypingBarMinimumHeight(
+  safeAreaBottom = 0,
+  includeBottomSafeArea = false,
+): number {
+  if (includeBottomSafeArea) return getRoomTypingBarMinimumHeight(safeAreaBottom);
   return TYPING_BAR_REPLY_PADDING_Y * 2 + TYPING_BAR_CARD_HEIGHT;
 }
 

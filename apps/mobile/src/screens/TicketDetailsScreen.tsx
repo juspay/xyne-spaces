@@ -60,6 +60,8 @@ import {
 import { firstNonEmptyId, resolveEffectiveTicketId } from './ticket-details/resolve-ticket-ids';
 import { runTicketMutation } from './ticket-details/run-ticket-mutation';
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { TicketPage, TicketThread } from '@/src/features/conversation/components/ticket-page';
+import { isConversationThreadCard } from '@/src/features/conversation/flag';
 import { TicketThreadPane } from '@/src/features/chat/v3/screens/TicketThreadPane';
 import { TicketCustomFieldsSection } from '@/src/features/xyne-desks/detail/custom-fields';
 import { OverviewTab } from './ticket-details/tabs/OverviewTab';
@@ -97,6 +99,8 @@ export function TicketDetailsScreen({
   const router = useRouter();
   const zero = useZero();
   const useV3 = useRef(isChatV3Enabled()).current;
+  const conversationUi = useRef(isConversationThreadCard()).current;
+  const ThreadView = conversationUi ? TicketThread : ChatThread;
   const foregroundColor = useCSSVariable('--color-foreground') as string;
   const ticketMetaIconColor = useCSSVariable('--color-ticket-meta-right-text') as string;
   const destructiveColor = (useCSSVariable('--color-destructive') as string) || '#FF4F4F';
@@ -169,10 +173,11 @@ export function TicketDetailsScreen({
   }, [ticketUserGroupId, userGroups]);
   const userGroupDisplayName = formatUserGroupDisplayName(ticketUserGroupName, ticketUserGroupId);
   const userGroupOptions = useMemo(() => buildUserGroupOptions(userGroups), [userGroups]);
-  const projectName =
+  const rawProjectName =
     (ticket as { project?: { name?: string } })?.project?.name ??
     (fallbackTicket as { project?: { name?: string } } | undefined)?.project?.name ??
-    '—';
+    null;
+  const projectName = rawProjectName ?? '—';
   const projectId =
     ticket?.projectId ??
     (fallbackTicket as { projectId?: string | null } | undefined)?.projectId ??
@@ -468,21 +473,85 @@ export function TicketDetailsScreen({
     onAcknowledgeEtaRisk: editors.handleAcknowledgeEtaRisk,
   });
 
+  const handleBack = (): void => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
+  const threadPane = useV3 ? (
+    <TicketThreadPane
+      channelId={channelId}
+      threadId={conversationId}
+      ticketId={effectiveTicketId}
+      parentTicketMd={fallbackConversation?.ticket_md ?? null}
+      parentTicketId={effectiveTicketId}
+      onParentTicketPress={handleParentTicketPress}
+      {...(targetMessageId ? { messageId: targetMessageId } : {})}
+      {...(from ? { from } : {})}
+      {...(source ? { source } : {})}
+      {...(createdAt ? { createdAt } : {})}
+    />
+  ) : (
+    <ThreadView
+      channelId={channelId}
+      threadId={conversationId}
+      composerInsetMode='screen'
+      parentTicketMd={fallbackConversation?.ticket_md ?? null}
+      parentTicketId={effectiveTicketId}
+      onParentTicketPress={handleParentTicketPress}
+      {...(targetMessageId ? { messageId: targetMessageId } : {})}
+      {...(from ? { from } : {})}
+      {...(openStartedAtMs !== undefined ? { openStartedAtMs } : {})}
+      {...(chatOpenAttemptId ? { chatOpenAttemptId } : {})}
+      hideHeader
+    />
+  );
+
+  if (conversationUi) {
+    return (
+      <TicketPage
+        number={ticketShortId}
+        title={title}
+        statusLabel={ticket ? statusLabel : null}
+        statusV2={ticketStatusV2}
+        priority={selectedPriority}
+        assignee={assigneeRef ? { name: assigneeDisplayName, userId: assigneeUserId } : null}
+        etaMs={etaMs}
+        isOverdue={isDueDateOverdue}
+        project={rawProjectName}
+        labels={labels}
+        createdBy={reporter?.name ?? null}
+        description={ticket?.description?.trim() || fallbackDescription?.trim() || null}
+        channel={channel ? { id: channelId, name: channelDisplayName } : null}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onBack={handleBack}
+        onOpenChannel={id =>
+          router.dismissTo({ pathname: '/chat/[channelId]', params: { channelId: id } })
+        }
+        edit={{
+          editors,
+          statusOptions,
+          selectedStageName,
+          channelId,
+          assigneePickerGroupId: assigneePickerGroupId ?? null,
+          labelOptions,
+          selectedLabelValues,
+          dueDateMin,
+        }}
+        thread={threadPane}
+      />
+    );
+  }
+
   return (
     <View className='flex-1 bg-primary-bg'>
       <SafeAreaView style={{ flex: 1 }} edges={['top']}>
         <View className='flex-row items-center gap-2 px-3 h-14'>
-          <HeaderBackButton
-            liquidGlass
-            iconColor={foregroundColor}
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace('/');
-              }
-            }}
-          />
+          <HeaderBackButton liquidGlass iconColor={foregroundColor} onPress={handleBack} />
           <Text className='flex-1 text-foreground text-[17px] font-semibold'>Ticket Details</Text>
           <HeaderIconButton
             liquidGlass
@@ -572,36 +641,7 @@ export function TicketDetailsScreen({
               }
             />
           }
-          thread={
-            useV3 ? (
-              <TicketThreadPane
-                channelId={channelId}
-                threadId={conversationId}
-                ticketId={effectiveTicketId}
-                parentTicketMd={fallbackConversation?.ticket_md ?? null}
-                parentTicketId={effectiveTicketId}
-                onParentTicketPress={handleParentTicketPress}
-                {...(targetMessageId ? { messageId: targetMessageId } : {})}
-                {...(from ? { from } : {})}
-                {...(source ? { source } : {})}
-                {...(createdAt ? { createdAt } : {})}
-              />
-            ) : (
-              <ChatThread
-                channelId={channelId}
-                threadId={conversationId}
-                composerInsetMode='screen'
-                parentTicketMd={fallbackConversation?.ticket_md ?? null}
-                parentTicketId={effectiveTicketId}
-                onParentTicketPress={handleParentTicketPress}
-                {...(targetMessageId ? { messageId: targetMessageId } : {})}
-                {...(from ? { from } : {})}
-                {...(openStartedAtMs !== undefined ? { openStartedAtMs } : {})}
-                {...(chatOpenAttemptId ? { chatOpenAttemptId } : {})}
-                hideHeader
-              />
-            )
-          }
+          thread={threadPane}
         />
       </SafeAreaView>
 
