@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
-import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import { clawAgentDetailKey, useClawAgentShares } from '@/hooks/useClawAgentDetail';
 import { getAgentPermissions, type AgentPermissions } from '@/services/claw/agentPermissions';
 import {
@@ -45,6 +45,7 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.id;
+  const clawUserId = useClawUserId();
 
   const { data: isAdmin = false } = useIsClawAdmin();
   const { data: shares } = useClawAgentShares(agent?.slug);
@@ -57,11 +58,11 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
   const [moderating, setModerating] = useState<ModerationAction | null>(null);
 
   const permissions = useMemo(
-    () => (agent ? getAgentPermissions(agent, userId ?? '', shares ?? [], isAdmin) : null),
-    [agent, userId, shares, isAdmin],
+    () => (agent ? getAgentPermissions(agent, clawUserId ?? '', shares ?? [], isAdmin) : null),
+    [agent, clawUserId, shares, isAdmin],
   );
 
-  const isOwner = Boolean(agent && userId && agent.ownerUserId === userId);
+  const isOwner = Boolean(agent && clawUserId && agent.ownerUserId === clawUserId);
 
   // Absolute, not relative: `..` resolves against the matched route
   // (`library/agent/:slug`), which lands on `/library/agent` — not a real route.

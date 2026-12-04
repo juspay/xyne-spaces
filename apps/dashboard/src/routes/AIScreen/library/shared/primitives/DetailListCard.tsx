@@ -1,6 +1,7 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
-import { MultipleCrossCancelDefault } from '@xyne/icons';
+import { ChevronDown, MultipleCrossCancelDefault } from '@xyne/icons';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { cn } from '@/utils/classNames';
 import { McpLogo } from '../pickers/mcp/McpLogo';
 import { DetailCard, DetailEmpty } from './DetailPrimitives';
 
@@ -14,6 +15,8 @@ export interface DetailListItem {
   badge?: ReactNode;
   meta?: string;
   actions?: ReactNode;
+  /** When set, the row expands (chevron) to list these. */
+  tools?: readonly { key: string; name: string; description?: string }[];
 }
 
 export function DetailListRow({
@@ -27,11 +30,12 @@ export function DetailListRow({
   removeLabel: string;
   onRemove: () => void;
 }): ReactElement {
-  return (
-    <div className='flex w-full items-center gap-3 border-b border-border p-4 last:border-b-0'>
+  const [open, setOpen] = useState(false);
+  const summary = (
+    <>
       {item.iconType !== undefined && <McpLogo type={item.iconType} name={item.name} size='md' />}
 
-      <div className='flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden'>
+      <span className='flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden'>
         <span className='flex min-w-0 items-center gap-1.5'>
           <span className='truncate text-sm font-medium leading-[22px] text-foreground'>
             {item.name}
@@ -41,28 +45,72 @@ export function DetailListRow({
         <span className='truncate text-sm leading-5 text-foreground/60'>
           {item.description || 'No description added'}
         </span>
-      </div>
+      </span>
 
       {item.meta && (
         <span className='shrink-0 whitespace-nowrap text-xs leading-4 text-muted-foreground'>
           {item.meta}
         </span>
       )}
+    </>
+  );
 
-      {item.actions}
+  return (
+    <div className='border-b border-border last:border-b-0'>
+      <div className='flex w-full items-center gap-3 p-4'>
+        {item.tools ? (
+          <button
+            type='button'
+            onClick={() => setOpen(value => !value)}
+            aria-expanded={open}
+            aria-label={`${open ? 'Hide' : 'Show'} ${item.name} tools`}
+            data-track-category='Claw Agents'
+            data-track-name='Agent detail v2: expand list item tools'
+            className='flex min-w-0 flex-1 items-center gap-3 text-left'
+          >
+            {summary}
+            <ChevronDown
+              className={cn(
+                'size-4 shrink-0 text-muted-foreground transition-transform',
+                open && 'rotate-180',
+              )}
+              aria-hidden
+            />
+          </button>
+        ) : (
+          summary
+        )}
 
-      {canEdit && (
-        <button
-          type='button'
-          onClick={onRemove}
-          aria-label={removeLabel}
-          title={removeLabel}
-          data-track-category='Claw Agents'
-          data-track-name='Agent detail v2: remove list item'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-        >
-          <MultipleCrossCancelDefault className='size-4' aria-hidden />
-        </button>
+        {item.actions}
+
+        {canEdit && (
+          <button
+            type='button'
+            onClick={onRemove}
+            aria-label={removeLabel}
+            title={removeLabel}
+            data-track-category='Claw Agents'
+            data-track-name='Agent detail v2: remove list item'
+            className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          >
+            <MultipleCrossCancelDefault className='size-4' aria-hidden />
+          </button>
+        )}
+      </div>
+
+      {open && item.tools && (
+        <ul className='flex flex-col gap-2 px-4 pb-4 pl-[68px]'>
+          {item.tools.map(tool => (
+            <li key={tool.key} className='flex min-w-0 flex-col'>
+              <span className='text-sm leading-5 text-foreground'>{tool.name}</span>
+              {tool.description && (
+                <span className='line-clamp-2 text-xs leading-4 text-muted-foreground'>
+                  {tool.description}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

@@ -378,7 +378,7 @@ export function AIShell({
         <div
           ref={mainRef}
           className={cn(
-            'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden',
+            'group/chat relative flex h-full min-w-0 flex-1 flex-col overflow-hidden',
             // In the split view the chat's right edge butts against the
             // workspace, so rounding it would cut a notch out of the seam
             // between them. Round only the outer side; square where they meet.
@@ -388,17 +388,21 @@ export function AIShell({
         >
           {children}
           {hasWorkspace && !workspaceEnabled && onExpandWorkspace && (
+            // With the debugger open (460px column on the right) it shrinks to a round icon
+            // button just left of it, so it no longer covers the debugger's close button.
             <button
               type='button'
               onClick={onExpandWorkspace}
               aria-label='Open workspace'
               title='Open workspace'
-              className='absolute right-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 px-2.5 py-1 text-xs text-muted-foreground shadow-xs backdrop-blur-sm transition-colors hover:bg-secondary/60 hover:text-foreground'
+              className='absolute right-3 top-3 z-30 inline-flex h-7 items-center rounded-full border border-border bg-background/90 px-2.5 text-xs text-muted-foreground shadow-xs backdrop-blur-sm transition-[right,padding,background-color,color] duration-200 ease-out hover:bg-secondary/60 hover:text-foreground group-has-[[data-ai-debugger]]/chat:right-[472px] group-has-[[data-ai-debugger]]/chat:px-1.5'
               data-track-category='AskAI'
               data-track-name='workspace-open'
             >
-              <PanelRight className='h-3.5 w-3.5' />
-              Workspace
+              <PanelRight className='h-3.5 w-3.5 shrink-0' />
+              <span className='ml-1.5 max-w-20 overflow-hidden whitespace-nowrap transition-[max-width,margin,opacity] duration-200 ease-out group-has-[[data-ai-debugger]]/chat:ml-0 group-has-[[data-ai-debugger]]/chat:max-w-0 group-has-[[data-ai-debugger]]/chat:opacity-0'>
+                Workspace
+              </span>
             </button>
           )}
           {overlayMode && drawerOpen && (

@@ -6,7 +6,7 @@ import { DeleteDustbin01, PlusDefault, BuildingApartmentTwo } from '@xyne/icons'
 import Avatar from '@/components/ui/Avatar/Avatar';
 import { Button } from '@/components/ui/Button/index';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { Tabs } from '@/components/ui/Tabs';
+import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -57,7 +57,8 @@ const displayDate = (value: string): string => {
 
 const OrganizationV2 = (): ReactElement => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = resolveOrganizationTab(searchParams.get('tab'));
+  // `view`, not `tab`: this lives inside Settings, which owns `tab`.
+  const activeTab = resolveOrganizationTab(searchParams.get('view'));
   const query = searchParams.get('q') ?? '';
   const debouncedQuery = useDebouncedValue(query.trim(), 300);
 
@@ -99,7 +100,7 @@ const OrganizationV2 = (): ReactElement => {
 
   const setActiveTab = (nextTab: OrganizationTabId): void => {
     const next = new URLSearchParams(searchParams);
-    next.set('tab', nextTab);
+    next.set('view', nextTab);
     next.delete('q');
     setOffset(0);
     setSearchParams(next, { replace: true });
@@ -173,7 +174,7 @@ const OrganizationV2 = (): ReactElement => {
 
   if (org.isError) {
     return (
-      <div className='max-w-ai-content mx-auto w-full px-6 py-8'>
+      <div className='w-full py-8'>
         <DetailCard>
           <DetailEmptyState
             icon={<BuildingApartmentTwo className='size-6' aria-hidden />}
@@ -197,7 +198,7 @@ const OrganizationV2 = (): ReactElement => {
 
   if (!summary) {
     return (
-      <div className='max-w-ai-content mx-auto w-full px-6 py-8'>
+      <div className='w-full py-8'>
         <DetailCard>
           <DetailEmptyState
             icon={<BuildingApartmentTwo className='size-6' aria-hidden />}
@@ -210,13 +211,13 @@ const OrganizationV2 = (): ReactElement => {
   }
 
   return (
-    <div className='max-w-ai-content mx-auto flex min-h-full w-full flex-col px-6'>
+    <div className='flex w-full flex-col'>
       <div className='bg-background sticky top-0 z-10 flex flex-col'>
-        <div className='flex flex-col justify-center gap-1 pt-5'>
+        <div className='flex flex-col justify-center gap-1 pt-2'>
           <div className='flex min-w-0 items-center gap-2'>
-            <h1 className='truncate text-2xl font-semibold leading-tight tracking-tight text-foreground'>
+            <h2 className='truncate text-base font-semibold leading-tight text-foreground'>
               {summary.name}
-            </h1>
+            </h2>
             <Pill tone={summary.status.toLowerCase() === 'active' ? 'success' : 'neutral'}>
               {summary.status}
             </Pill>
@@ -240,10 +241,11 @@ const OrganizationV2 = (): ReactElement => {
         </div>
 
         <div className='mt-3 flex flex-col gap-3 pb-3 pt-2'>
-          <Tabs
-            items={ORGANIZATION_TABS}
-            activeId={activeTab}
-            onSelect={id => setActiveTab(id as OrganizationTabId)}
+          <SegmentedToggle
+            options={ORGANIZATION_TABS.map(tab => ({ value: tab.id, label: tab.label }))}
+            value={activeTab}
+            onChange={setActiveTab}
+            className='self-start'
             trackCategory='Claw Organization'
             trackPrefix='Organization tab'
           />

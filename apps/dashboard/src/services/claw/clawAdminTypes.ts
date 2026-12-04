@@ -1,5 +1,12 @@
 export type AdminOrgScope = 'org' | 'all';
 
+export interface PlatformAdmin {
+  id: string;
+  userId: string;
+  createdAt: string;
+  user: { id: string; name: string; email: string };
+}
+
 export interface AdminAccessFlags {
   isAdmin: boolean;
   hasSearchEvalAccess: boolean;
@@ -160,6 +167,24 @@ export interface McpPublishRequest {
   writeToolPolicy?: unknown;
   publishRequestedByUserId?: string | null;
   publishRequestedAt?: string | null;
+}
+
+export interface McpEditRequest {
+  id: string;
+  mcpServerId: string;
+  proposedByUserId: string;
+  /** Subset of the connector row the submitter wants applied on approval. */
+  proposedFields: Record<string, unknown>;
+  createdAt: string;
+  mcpServer: {
+    id: string;
+    type: string;
+    name: string;
+    transport?: string | null;
+    launchConfigTemplate?: unknown;
+    httpConfigTemplate?: unknown;
+    credentialForm?: unknown;
+  };
 }
 
 export interface CredentialField {
