@@ -1938,8 +1938,6 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
 
     const dispatched = await dispatchSpacesRun({
       actor: { kind: "user", userId, orgId },
-      agent: { slug, config: agentRow.config },
-      conversationId: convId,
       body: stripIdentityFields(runRequestBody),
       resolveSpacesAuth: (uid: string) => resolveSpacesAuthFromRequest(req, uid),
     });
@@ -2860,8 +2858,6 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
   // upstream, so the existing catch path is unchanged.
   const preparation = await prepareSpacesRun({
     actor: { kind: "user", userId, orgId },
-    agent: { slug, config: null },
-    conversationId: convId,
     body: stripIdentityFields(runRequestBody),
     resolveSpacesAuth,
   });

@@ -1609,8 +1609,6 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
             agentSlug: runAgentSlug,
             verifiedSenderId: clawSenderId,
           },
-          agent: { slug: runAgentSlug, config: agentRow?.config ?? null },
-          conversationId: payload.conversationId ?? "",
           body: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
         });
         body = started.ok
@@ -2045,8 +2043,6 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       conversationId: msg.conversationId,
       agentSlug: msg.agentSlug,
     },
-    agent: { slug: agentRow.slug, config: agentRow.config },
-    conversationId: msg.conversationId,
     body: {
       task: msg.task,
       conversationId: msg.conversationId,
@@ -2650,8 +2646,6 @@ export async function handleAutomationWebhook(
       dispatchSpacesRun({
         // userId is guaranteed by the required-field check above (missing.push("userId")).
         actor: { kind: "automation", userId: userId!, orgId: agent.orgId, agentSlug },
-        agent: { slug: agentSlug, config: agent.config },
-        conversationId: payload.conversationId ?? sessionId!,
         body: {
           sessionId,
           agentSlug,
@@ -3909,8 +3903,6 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               agentSlug: chain.onFailure.triggerAgent,
               parentSessionId: sessionId,
             },
-            agent: { slug: chain.onFailure.triggerAgent, config: failureAgentRow?.config ?? null },
-            conversationId: ctx.conversationId ?? "",
             body: {
               task: failureTask,
               agentSlug: chain.onFailure.triggerAgent,
@@ -4463,8 +4455,6 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           // No agent row in scope here; the authoritative invocability check
           // runs in prepareRun regardless, so this pre-check stays permissive
           // rather than paying for an extra lookup.
-          agent: { slug: ctx.agentSlug ?? "", config: null },
-          conversationId: ctx.conversationId ?? "",
           body: planBody,
         });
         const runBody = planDispatched.ok
@@ -4989,8 +4979,6 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               agentSlug: targetAgentSlug,
               parentSessionId: sessionId,
             },
-            agent: { slug: targetAgentSlug, config: targetAgentRow.config },
-            conversationId: ctx.conversationId ?? "",
             body: {
               task: interpolatedTask,
               context: handoffContext,

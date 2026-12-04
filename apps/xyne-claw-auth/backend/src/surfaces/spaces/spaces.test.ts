@@ -471,9 +471,8 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
 });
 
 describe("trust-bearing fields — refused by name unless the actor is granted them", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const dispatch = (actor: (typeof ALL_ACTORS)[number], body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor, body: { task: "hi", ...body } });
 
   it("refuses triggerSource from every actor except the two messaging surfaces", async () => {
     // Only slackMention may say "slack", and only channelRun the channel keys.
@@ -515,8 +514,6 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
     state.startRunInputs = [];
     const ok = await dispatchSpacesRun({
       actor: app,
-      agent,
-      conversationId: "c-1",
       body: {
         task: "hi",
         eventType: "artifact_app",
@@ -530,7 +527,7 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
     // Everything else it never sends stays refused.
     for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills", "triggerSource", "sessionToken"]) {
       state.startRunInputs = [];
-      const res = await dispatchSpacesRun({ actor: app, agent, conversationId: "c-1", body: { task: "hi", [field]: {} } });
+      const res = await dispatchSpacesRun({ actor: app, body: { task: "hi", [field]: {} } });
       expect(res).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
     }
@@ -547,11 +544,10 @@ describe("trust-bearing fields — refused by name unless the actor is granted t
 });
 
 describe("flow-card and agent-call actors — the narrowest grants in the model", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const card = ALL_ACTORS.find((a) => a.kind === "flowCard")!;
   const call = ALL_ACTORS.find((a) => a.kind === "agentCall")!;
   const send = (actor: (typeof ALL_ACTORS)[number], body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor, body: { task: "hi", ...body } });
 
   it("accepts the two fields a card continuation actually sends", async () => {
     state.startRunInputs = [];
@@ -612,10 +608,9 @@ describe("flow-card and agent-call actors — the narrowest grants in the model"
 });
 
 describe("scheduled-job actor — the scheduler firing a cron or one-shot job", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const job = ALL_ACTORS.find((a) => a.kind === "scheduledJob")!;
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: job, agent, conversationId: "scheduled_c-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: job, body: { task: "hi", ...body } });
 
   it("accepts the five fields the worker sends", async () => {
     state.startRunInputs = [];
@@ -662,10 +657,9 @@ describe("scheduled-job actor — the scheduler firing a cron or one-shot job", 
 });
 
 describe("provider-retry actor — re-running a run after the model came back", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const retry = ALL_ACTORS.find((a) => a.kind === "providerRetry")!;
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: retry, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: retry, body: { task: "hi", ...body } });
 
   it("accepts the three gated fields the worker sends", async () => {
     state.startRunInputs = [];
@@ -740,12 +734,11 @@ describe("provider-retry actor — re-running a run after the model came back", 
 });
 
 describe("agent-trigger actor — one agent starting another via the MCP tool", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const trigger = ALL_ACTORS.find((a) => a.kind === "agentTrigger")!;
   // The real call site sends no conversationId in the body on purpose, so the
   // dispatch input carries "" and the body stays conversation-less.
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: trigger, agent, conversationId: "", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: trigger, body: { task: "hi", ...body } });
 
   it("accepts the result callback, the only field it sends", async () => {
     state.startRunInputs = [];
@@ -806,10 +799,9 @@ describe("agent-trigger actor — one agent starting another via the MCP tool", 
 });
 
 describe("experiment-run actor — an epoch or checker run from a loop sequence", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const exp = ALL_ACTORS.find((a) => a.kind === "experimentRun")!;
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: exp, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: exp, body: { task: "hi", ...body } });
 
   it("accepts the three fields the dispatch payload carries", async () => {
     state.startRunInputs = [];
@@ -884,10 +876,9 @@ describe("experiment-run actor — an epoch or checker run from a loop sequence"
 });
 
 describe("ai-card-continuation actor — a Xyne AI card continuing its task", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const card = ALL_ACTORS.find((a) => a.kind === "aiCardContinuation")!;
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: card, agent, conversationId: "chat-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: card, body: { task: "hi", ...body } });
 
   it("accepts exactly the four fields the continuation sends", async () => {
     state.startRunInputs = [];
@@ -967,10 +958,9 @@ describe("ai-card-continuation actor — a Xyne AI card continuing its task", ()
 });
 
 describe("proactivity-draft actor — an unprompted run as the agent's own bot", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const sweep = ALL_ACTORS.find((a) => a.kind === "proactivityDraft")!;
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: sweep, agent, conversationId: "proactivity_ep-1_a", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: sweep, body: { task: "hi", ...body } });
 
   it("accepts exactly the four fields the sweep sends", async () => {
     state.startRunInputs = [];
@@ -1008,7 +998,7 @@ describe("proactivity-draft actor — an unprompted run as the agent's own bot",
     for (const actor of ALL_ACTORS.filter((a) => a.kind !== "proactivityDraft")) {
       state.startRunInputs = [];
       const res = await dispatchSpacesRun({
-        actor, agent, conversationId: "c-1", body: { task: "hi", eventType: "proactivity" },
+        actor, body: { task: "hi", eventType: "proactivity" },
       });
       expect(res, `${actor.kind} must be refused "proactivity"`).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
@@ -1054,10 +1044,9 @@ describe("proactivity-draft actor — an unprompted run as the agent's own bot",
 });
 
 describe("awakening-run actor — an unattended heartbeat or reflex window", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const awaken = ALL_ACTORS.find((a) => a.kind === "awakeningRun")!;
   const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: awaken, agent, conversationId: "awaken_a_1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor: awaken, body: { task: "hi", ...body } });
 
   it("accepts exactly the seven fields the dispatcher sends", async () => {
     state.startRunInputs = [];
@@ -1104,7 +1093,7 @@ describe("awakening-run actor — an unattended heartbeat or reflex window", () 
     for (const actor of ALL_ACTORS.filter((a) => a.kind !== "awakeningRun" && a.kind !== "user")) {
       state.startRunInputs = [];
       const res = await dispatchSpacesRun({
-        actor, agent, conversationId: "c-1", body: { task: "hi", awakening: { kind: "reflex" } },
+        actor, body: { task: "hi", awakening: { kind: "reflex" } },
       });
       expect(res, `${actor.kind} must be refused the awakening field`).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
@@ -1119,7 +1108,7 @@ describe("awakening-run actor — an unattended heartbeat or reflex window", () 
     for (const actor of ALL_ACTORS.filter((a) => a.kind !== "awakeningRun")) {
       state.startRunInputs = [];
       const res = await dispatchSpacesRun({
-        actor, agent, conversationId: "c-1", body: { task: "hi", eventType: "awakening" },
+        actor, body: { task: "hi", eventType: "awakening" },
       });
       expect(res, `${actor.kind} must be refused "awakening"`).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
@@ -1131,13 +1120,13 @@ describe("awakening-run actor — an unattended heartbeat or reflex window", () 
     // proactivityDraft cannot send the awakening block...
     state.startRunInputs = [];
     const a = await dispatchSpacesRun({
-      actor: sweep, agent, conversationId: "c-1", body: { task: "hi", awakening: { kind: "reflex" } },
+      actor: sweep, body: { task: "hi", awakening: { kind: "reflex" } },
     });
     expect(a).toMatchObject({ ok: false, status: 400 });
     if (!a.ok) expect(a.error).toContain("awakening");
     // ...nor claim the awakening event, and awakeningRun cannot claim proactivity.
     const b = await dispatchSpacesRun({
-      actor: sweep, agent, conversationId: "c-1", body: { task: "hi", eventType: "awakening" },
+      actor: sweep, body: { task: "hi", eventType: "awakening" },
     });
     expect(b).toMatchObject({ ok: false, status: 400 });
     const c = await send({ eventType: "proactivity" });
@@ -1182,11 +1171,10 @@ describe("awakening-run actor — an unattended heartbeat or reflex window", () 
 });
 
 describe("triggerSource value allowlist — the two messaging surfaces", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const slack = ALL_ACTORS.find((a) => a.kind === "slackMention")!;
   const channel = ALL_ACTORS.find((a) => a.kind === "channelRun")!;
   const send = (actor: typeof slack | typeof channel, body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", ...body } });
+    dispatchSpacesRun({ actor, body: { task: "hi", ...body } });
 
   it("accepts each surface's own trigger value", async () => {
     for (const [actor, value] of [[slack, "slack"], [channel, "whatsapp"], [channel, "whatsapp-cloud"]] as const) {
@@ -1270,7 +1258,6 @@ describe("triggerSource value allowlist — the two messaging surfaces", () => {
 });
 
 describe("the boundary refuses body-supplied identity from every actor", () => {
-  const agent = { slug: "pokemon-dex", config: null };
 
   it("rejects userId and orgId whoever sends them", async () => {
     // The mention path is the reason this matters most: before the migration it
@@ -1279,7 +1266,7 @@ describe("the boundary refuses body-supplied identity from every actor", () => {
       for (const field of ["userId", "orgId"]) {
         state.startRunInputs = [];
         const res = await dispatchSpacesRun({
-          actor, agent, conversationId: "c-1", body: { task: "hi", [field]: "victim" },
+          actor, body: { task: "hi", [field]: "victim" },
         });
         expect(res).toMatchObject({ ok: false, status: 400 });
         if (!res.ok) expect(res.error).toContain(field);
@@ -1306,7 +1293,7 @@ describe("the boundary refuses body-supplied identity from every actor", () => {
         kind: "spacesMention", userId: "owner-1", orgId: "org-9",
         agentSlug: "digital-twin", verifiedSenderId: "sender-1",
       },
-      agent, conversationId: "c-1", body: { task: "hi", eventType: "USER_MENTIONED" },
+      body: { task: "hi", eventType: "USER_MENTIONED" },
     });
     expect(res.ok).toBe(true);
     expect(state.startRunInputs[0]).toMatchObject({
@@ -1317,9 +1304,8 @@ describe("the boundary refuses body-supplied identity from every actor", () => {
 });
 
 describe("eventType — the value is checked, not just the field name", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const dispatch = (actor: (typeof ALL_ACTORS)[number], eventType: unknown) =>
-    dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi", eventType } });
+    dispatchSpacesRun({ actor, body: { task: "hi", eventType } });
 
   it("refuses eventType outright from a chat surface", async () => {
     // The escalation this closes: "automation" would make prepareRun skip the
@@ -1408,8 +1394,6 @@ describe("eventType — the value is checked, not just the field name", () => {
   it("leaves a body with no eventType alone", async () => {
     const res = await dispatchSpacesRun({
       actor: ALL_ACTORS[3]!,
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", callbackUrl: "http://auth.local/cb" },
     });
     expect(res.ok).toBe(true);
@@ -1424,13 +1408,10 @@ describe("eventType — the value is checked, not just the field name", () => {
 });
 
 describe("dispatch boundary — the narrow grant is enforced, not just declared", () => {
-  const agent = { slug: "pokemon-dex", config: null };
 
   it("refuses a privileged field the actor is not granted", async () => {
     const res = await dispatchSpacesRun({
       actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", slackDelivery: { channel: "C1" } },
     });
     expect(res).toMatchObject({ ok: false, status: 400 });
@@ -1442,8 +1423,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("names every overreaching field, not just the first", async () => {
     const res = await dispatchSpacesRun({
       actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", slackDelivery: {}, awakening: {}, skills: [] },
     });
     expect(res.ok).toBe(false);
@@ -1454,8 +1433,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("allows the fields the actor IS granted", async () => {
     const res = await dispatchSpacesRun({
       actor: { kind: "retry", userId: "u", orgId: "o", conversationId: "c-1", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", recordingRefs: [], callbackUrl: "http://auth.local/cb", progressUrl: "http://auth.local/pr" },
     });
     expect(res.ok).toBe(true);
@@ -1465,8 +1442,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("automation reaches the shared layer with bodyTrust but no ownership skip", async () => {
     await dispatchSpacesRun({
       actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", eventType: "automation" },
     });
     expect(state.startRunInputs[0]).toMatchObject({
@@ -1478,8 +1453,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("retry carries its compatibility skip explicitly", async () => {
     await dispatchSpacesRun({
       actor: { kind: "retry", userId: "u", orgId: "o", conversationId: "c-1", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi" },
     });
     expect(state.startRunInputs[0]).toMatchObject({ skipOwnershipBackstop: true });
@@ -1488,8 +1461,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("derives the shared-layer flags from the actor, never from the caller", async () => {
     await dispatchSpacesRun({
       actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi" },
     });
     expect(state.startRunInputs[0]).toMatchObject({
@@ -1503,8 +1474,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("passes eventType through untouched so automation keeps its own backstop skip", async () => {
     await dispatchSpacesRun({
       actor: { kind: "automation", userId: "u", orgId: "o", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", eventType: "automation" },
     });
     expect((state.startRunInputs[0] as { body: Record<string, unknown> }).body["eventType"]).toBe("automation");
@@ -1513,8 +1482,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
   it("still strips identity fields from the body for every actor kind", async () => {
     await dispatchSpacesRun({
       actor: { kind: "retry", userId: "u", orgId: "o", conversationId: "c-1", agentSlug: "pokemon-dex" },
-      agent,
-      conversationId: "c-1",
       body: { task: "hi" },
     });
     const body = (state.startRunInputs[0] as { body: Record<string, unknown> }).body;
@@ -1524,7 +1491,6 @@ describe("dispatch boundary — the narrow grant is enforced, not just declared"
 });
 
 describe("continuation actor — follow-on runs from a completed run's result", () => {
-  const agent = { slug: "pokemon-dex", config: null };
   const actor = {
     kind: "continuation" as const,
     userId: "u",
@@ -1544,8 +1510,6 @@ describe("continuation actor — follow-on runs from a completed run's result", 
   it("refuses a privileged field it is not granted", async () => {
     const res = await dispatchSpacesRun({
       actor,
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", channelDelivery: { chatId: "x" } },
     });
     expect(res).toMatchObject({ ok: false, status: 400 });
@@ -1555,8 +1519,6 @@ describe("continuation actor — follow-on runs from a completed run's result", 
   it("dispatches with the callback and progress URLs it does need", async () => {
     const res = await dispatchSpacesRun({
       actor,
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", callbackUrl: "http://auth.local/cb", progressUrl: "http://auth.local/pr" },
     });
     expect(res.ok).toBe(true);
@@ -1571,7 +1533,7 @@ describe("continuation actor — follow-on runs from a completed run's result", 
   });
 
   it("still strips identity fields from the body", async () => {
-    await dispatchSpacesRun({ actor, agent, conversationId: "c-1", body: { task: "hi" } });
+    await dispatchSpacesRun({ actor, body: { task: "hi" } });
     const body = (state.startRunInputs[0] as { body: Record<string, unknown> }).body;
     expect(body["userId"]).toBeUndefined();
     expect(body["orgId"]).toBeUndefined();
@@ -1583,8 +1545,6 @@ describe("continuation actor — follow-on runs from a completed run's result", 
     // carries identity fails loudly instead of looking like it worked.
     const res = await dispatchSpacesRun({
       actor,
-      agent,
-      conversationId: "c-1",
       body: { task: "hi", userId: "victim" },
     });
     expect(res).toMatchObject({ ok: false, status: 400 });

@@ -166,8 +166,6 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     // the owner's record rather than the job row's org.
     const dispatched = await dispatchSpacesRun({
       actor: { kind: "scheduledJob", userId: String(dispatchPayload.userId), agentSlug },
-      agent: { slug: agentSlug, config: agentRow?.config ?? null },
-      conversationId: runConversationId,
       body: stripIdentityFields(dispatchPayload),
     });
     // Same shape the HTTP body had: error is result.error either way, which is

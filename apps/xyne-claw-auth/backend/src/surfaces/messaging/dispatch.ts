@@ -282,8 +282,6 @@ export async function postChannelRun(run: ChannelRun): Promise<string> {
       userId: String(run.body["userId"] ?? ""),
       agentSlug: String(run.body["agentSlug"] ?? ""),
     },
-    agent: { slug: String(run.body["agentSlug"] ?? ""), config: null },
-    conversationId: String(run.body["conversationId"] ?? ""),
     body: stripIdentityFields(run.body),
   });
   if (!dispatched.ok) {

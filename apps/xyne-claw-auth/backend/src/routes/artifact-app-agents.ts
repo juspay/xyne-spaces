@@ -547,8 +547,6 @@ async function dispatchRun(input: {
       orgId: input.orgId,
       agentSlug: input.agentSlug,
     },
-    agent: { slug: input.agentSlug, config: input.agentRow.config },
-    conversationId: input.conversationId,
     body: dispatchPayload,
   });
   if (!started.ok) {

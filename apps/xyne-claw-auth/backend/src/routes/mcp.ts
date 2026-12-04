@@ -2425,8 +2425,6 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         // record — pinning the target row's org here would change that lookup.
         const dispatched = await dispatchSpacesRun({
           actor: { kind: "agentTrigger", userId, agentSlug: targetAgent },
-          agent: { slug: targetAgent, config: targetAgentRow.config ?? null },
-          conversationId: convId ?? "",
           body: {
             task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
             agentSlug: targetAgent,

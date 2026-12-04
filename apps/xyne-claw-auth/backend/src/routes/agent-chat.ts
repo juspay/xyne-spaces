@@ -2119,8 +2119,6 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       }
       const dispatched = await dispatchSpacesRun({
         actor: actorResult.actor,
-        agent: { slug, config: agent.config },
-        conversationId,
         body: forwardBody,
       });
       runBody = dispatched.ok
@@ -4446,8 +4444,6 @@ async function runAgentChatViaSse(
         // used for a non-2xx upstream, so the catch below is unchanged.
         const preparation = await prepareSpacesRun({
           actor,
-          agent: { slug, config: agentConfig },
-          conversationId,
           body: forwardBody,
         });
         if (!preparation.ok) {

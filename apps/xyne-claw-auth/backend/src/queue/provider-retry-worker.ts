@@ -193,8 +193,6 @@ async function redispatch(job: ProviderRetryJob): Promise<boolean> {
     const dispatched = await Promise.race([
       dispatchSpacesRun({
         actor: { kind: "providerRetry", userId: r.userId, agentSlug: r.agentSlug },
-        agent: { slug: r.agentSlug, config: null },
-        conversationId: r.conversationId,
         // Built field-by-field, exactly as the POST body was, minus userId and
         // orgId. Not run through stripIdentityFields on purpose: this body is a
         // literal, so letting the boundary REJECT an identity field keeps a

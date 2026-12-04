@@ -181,8 +181,6 @@ export async function dispatchAwakening(
   // the RETURNED failure below, and the two cleanup routes are not the same.
   const dispatched = await dispatchSpacesRun({
     actor: { kind: "awakeningRun", userId: identity.spacesAppUserId, agentSlug: agent.slug },
-    agent: { slug: agent.slug, config: agent.config ?? null },
-    conversationId,
     body: stripIdentityFields(dispatchPayload),
   });
 

@@ -563,8 +563,6 @@ async function dispatchExperimentRun(
   // dispatchPayload itself and its payload type requires userId and orgId.
   const dispatched = await dispatchSpacesRun({
     actor: { kind: "experimentRun", userId: run.userId, agentSlug: run.agentSlug },
-    agent: { slug: run.agentSlug, config: agent.config ?? null },
-    conversationId: run.conversationId,
     body: stripIdentityFields(dispatchPayload),
   });
   if (!dispatched.ok) {

@@ -429,8 +429,6 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
 
 export interface SpacesDispatchInput {
   actor: SpacesActor;
-  agent: { slug: string; config: unknown };
-  conversationId: string;
   body: Record<string, unknown>;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }

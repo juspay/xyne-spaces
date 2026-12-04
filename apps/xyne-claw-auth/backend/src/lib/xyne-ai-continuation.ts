@@ -112,8 +112,6 @@ export async function dispatchXyneAiContinuationRun(input: {
     // above and the run row below.
     const dispatched = await dispatchSpacesRun({
       actor: { kind: "aiCardContinuation", userId: input.userId, agentSlug: input.agentSlug },
-      agent: { slug: input.agentSlug, config: input.agent?.config ?? null },
-      conversationId: input.conversationId,
       body: {
         task: input.prompt,
         ...(input.context ? { context: input.context } : {}),

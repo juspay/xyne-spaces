@@ -154,8 +154,6 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (r
   try {
     dispatched = await dispatchSpacesRun({
       actor: { kind: "proactivityDraft", userId: identity.spacesAppUserId, agentSlug: agent.slug },
-      agent: { slug: agent.slug, config: agent.config ?? null },
-      conversationId: runConversationId,
       body: {
         task,
         context,

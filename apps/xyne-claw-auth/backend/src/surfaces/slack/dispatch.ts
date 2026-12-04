@@ -100,8 +100,6 @@ export async function dispatchSlackRun(input: {
   // omitted.
   const dispatched = await dispatchSpacesRun({
     actor: { kind: "slackMention", userId: input.userId, agentSlug: input.agent.slug },
-    agent: { slug: input.agent.slug, config: input.agent.config },
-    conversationId: input.conversationId,
     body: {
       task: input.task,
       conversationId: input.conversationId,
