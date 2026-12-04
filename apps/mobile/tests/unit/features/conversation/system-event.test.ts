@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  groupedEventSegments,
+  participantOperation,
+  runRowRole,
   systemEventNames,
   systemEventSegments,
 } from '@/src/features/conversation/model/system-event';
@@ -98,5 +101,97 @@ describe('systemRowKind', () => {
 
   it('leaves messages to the message row', () => {
     assert.equal(systemRowKind({ ...facts, rowKind: 'OTHER_USER' }), null);
+  });
+});
+
+const event = (operationType: string, names: string[], adminUserName = 'Kunal'): string =>
+  JSON.stringify({
+    operationType,
+    participants: names.map(userName => ({ userId: userName, userName })),
+    adminUserName,
+  });
+const text = (segments: ReturnType<typeof groupedEventSegments>): string | null =>
+  segments &&
+  segments.map(segment => (segment.strong ? `*${segment.text}*` : segment.text)).join('');
+
+describe('participantOperation', () => {
+  it('reads a join, add or remove, and nothing else', () => {
+    assert.equal(
+      participantOperation(event('participants_joined', ['Meera'])),
+      'participants_joined',
+    );
+    assert.equal(participantOperation('{"operationType":"toString"}'), null);
+    assert.equal(participantOperation('{"callId":"c1"}'), null);
+    assert.equal(participantOperation(null), null);
+  });
+});
+
+describe('groupedEventSegments', () => {
+  it('folds one message naming more than two people', () => {
+    assert.equal(
+      text(groupedEventSegments([event('participants_joined', ['Meera', 'Ravi', 'Anu', 'Dev'])])),
+      '*Meera*, *Ravi* and *2 others* joined',
+    );
+    assert.equal(
+      text(groupedEventSegments([event('participants_added', ['Vikram', 'Priya', 'Anu'])])),
+      '*Kunal* added *Vikram*, *Priya* and *1 other*',
+    );
+    assert.equal(
+      text(groupedEventSegments([event('participants_removed', ['A', 'B', 'C', 'D'])])),
+      '*Kunal* removed *A*, *B* and *2 others*',
+    );
+  });
+
+  it('keeps one message naming one or two people as its own line', () => {
+    assert.equal(groupedEventSegments([event('participants_joined', ['Meera', 'Ravi'])]), null);
+    assert.equal(groupedEventSegments([event('participants_added', ['Vikram'])]), null);
+  });
+
+  it('folds a run of joins, naming each person once', () => {
+    assert.equal(
+      text(
+        groupedEventSegments([
+          event('participants_joined', ['Meera']),
+          event('participants_joined', ['Ravi']),
+          event('participants_joined', ['Meera']),
+        ]),
+      ),
+      '*Meera* and *Ravi* joined',
+    );
+    assert.equal(
+      groupedEventSegments([
+        event('participants_joined', ['Meera']),
+        event('participants_joined', ['Meera']),
+      ]),
+      null,
+    );
+  });
+
+  it('does not fold mixed kinds, or notices without names', () => {
+    assert.equal(
+      groupedEventSegments([
+        event('participants_joined', ['A']),
+        event('participants_added', ['B']),
+      ]),
+      null,
+    );
+    assert.equal(
+      groupedEventSegments([event('participants_joined', []), event('participants_joined', [])]),
+      null,
+    );
+    assert.equal(groupedEventSegments([event('participants_added', ['A', 'B', 'C'], ' ')]), null);
+    assert.equal(groupedEventSegments([]), null);
+  });
+});
+
+describe('runRowRole', () => {
+  it('draws the group on the first row and hides the rest', () => {
+    assert.equal(runRowRole(0, ['c1', 'c2'], undefined), 'group');
+    assert.equal(runRowRole(1, ['c1', 'c2'], 'c9'), 'hidden');
+  });
+
+  it('leaves a run holding the open target ungrouped', () => {
+    assert.equal(runRowRole(0, ['c1', 'c2'], 'c2'), 'single');
+    assert.equal(runRowRole(1, ['c1', 'c2'], 'c2'), 'single');
   });
 });
