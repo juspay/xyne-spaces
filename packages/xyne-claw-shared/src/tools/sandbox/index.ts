@@ -27,7 +27,7 @@ export {
 } from "./tools.js";
 
 export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
-export { findSandboxKeys, normalizeRepoUrl, repoAddressProblem } from "./repo-url.js";
+export { cleanRepoAddress, findSandboxKeys, normalizeRepoUrl, repoAddressProblem } from "./repo-url.js";
 export { isSameTemplateFamily, rotationVariantNames } from "./template-rotation.js";
 export {
   buildEffectiveRepoConfigs,
