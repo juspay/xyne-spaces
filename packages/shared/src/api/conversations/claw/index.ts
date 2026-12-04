@@ -35,7 +35,7 @@ const attachment = z.object({
 const replyAnswer = z.object({
   messageId: z.string(),
   conversationId: z.string(),
-  content: unreadable.string(),
+  content: unreadable.text(),
   msgType: z.string(),
   createdAt: dateish,
   sender,
@@ -58,7 +58,7 @@ export const claw = route('/claw', {
     path: '/:conversationId/messages',
     params: z.object({ conversationId: z.string().min(1) }),
     body: z.object({
-      content: unreadable.string().optional(),
+      content: unreadable.text().optional(),
       msgType: z.enum([MessageType.USER, MessageType.BOT]).optional(),
       visibleTo: z.string().nullable().optional(),
       showInChannel: z

@@ -17,7 +17,7 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/create',
     body: z.object({
-      title: unreadable.string().optional(),
+      title: unreadable.text().optional(),
       markdown: z.string().optional(),
       visibility: z.string().optional(),
       channelId: z.string().nullish(),
@@ -26,7 +26,7 @@ export const claw = route('/claw', {
     sourceToDerived: { title: {} },
     response: z.object({
       id: z.string(),
-      title: unreadable.string(),
+      title: unreadable.text(),
       url: z.string(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']),
       channelId: z.string().nullable(),

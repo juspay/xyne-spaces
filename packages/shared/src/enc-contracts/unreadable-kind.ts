@@ -20,6 +20,15 @@ export interface KindValue {
 
 export type UnreadableKind = keyof KindValue;
 
+/**
+ * What a field declared unreadable can hold: text, or any JSON value but a bare string (which
+ * would read the same as text).
+ */
+export type UnreadableValue = string | number | boolean | JsonObject | JsonArray;
+
+/** The kind a value of type `T` is encrypted as: `string` for text, `json` for the rest. */
+export type KindOf<T extends UnreadableValue> = T extends string ? 'string' : 'json';
+
 /** A decrypted value with its kind. */
 export type Plaintext = { [K in UnreadableKind]: { kind: K; value: KindValue[K] } }[UnreadableKind];
 

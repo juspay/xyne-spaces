@@ -50,9 +50,9 @@ const appsChatMessageFields = {
    * Plain text or Slack BlockKit. Encrypted (the ingress transit proxy, MASTER_DEK): the
    * encryption service builds the message HTML from it (compose), the backend reads its facts.
    */
-  text: unreadable.string().optional(),
+  text: unreadable.text().optional(),
   /** Raw markdown (optional frontmatter), stored as-is. Encrypted by the ingress transit proxy (MASTER_DEK). */
-  markdownText: unreadable.string().optional(),
+  markdownText: unreadable.text().optional(),
   attachments: z.array(z.any()).optional(),
   /** Message metadata (e.g. hasAppActions, appId). */
   metadata: z.record(z.string(), z.unknown()).optional(),

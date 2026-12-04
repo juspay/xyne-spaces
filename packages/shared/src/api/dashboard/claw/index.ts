@@ -51,7 +51,7 @@ export const claw = route('/claw', {
       draftId: z.string().min(1),
       focusedComponentId: z.string().nullable().optional(),
       args: z.record(z.string(), z.unknown()),
-      description: unreadable.string().optional(),
+      description: unreadable.text().optional(),
     }),
     sourceToDerived: { description: {} },
     response: emitAnswer,

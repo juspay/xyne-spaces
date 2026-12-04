@@ -330,8 +330,8 @@ test('API table: no route has an open (z.unknown()) response unless it is a list
   assert.equal(api.subTickets.link.body.safeParse({ ticketId: ' ', mappedTicketId: 'x' }).success, false, 'blank ticketId');
 });
 
-test('one body schema: unreadable.string() fields are the encrypted ones, facts must name exactly them', () => {
-  const body = z.object({ channelId: z.string(), text: unreadable.string().optional(), note: unreadable.string().optional() });
+test('one body schema: unreadable.text() fields are the encrypted ones, facts must name exactly them', () => {
+  const body = z.object({ channelId: z.string(), text: unreadable.text().optional(), note: unreadable.text().optional() });
   const response = z.object({});
   assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {}, note: {} } }), []);
   assert.deepEqual(routeSpecProblems({ method: 'POST', path: '/x', body, response, sourceToDerived: { text: {} } }), [
@@ -352,8 +352,8 @@ test('hasText: true for a non-empty string or Unreadable, false for empty or abs
   assert.equal(hasText(''), false);
   assert.equal(hasText(undefined), false);
   assert.equal(hasText(null), false);
-  assert.equal(hasText(unreadable.string().parse('a')), true);
-  assert.equal(hasText(unreadable.string().parse('')), false);
+  assert.equal(hasText(unreadable.text().parse('a')), true);
+  assert.equal(hasText(unreadable.text().parse('')), false);
 });
 
 test('defineRouter: prefixes compose into the full path and key, at any depth, in table order', () => {

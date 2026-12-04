@@ -154,7 +154,7 @@ export interface SlackChatPostMessageResponse {
 		subtype: "bot_message";
 		ts: string;
 		bot_id: string;
-		text: Unreadable;
+		text: Unreadable<string>;
 		username?: string;
 	};
 }
@@ -174,9 +174,9 @@ export interface SlackChatUpdateResponse {
 	ok: true;
 	channel: string;
 	ts: string;
-	text: Unreadable;
+	text: Unreadable<string>;
 	message: {
-		text: Unreadable;
+		text: Unreadable<string>;
 		user: string;
 	};
 }

@@ -1,4 +1,4 @@
-import type { ColumnKind, Schema, UnreadableKind } from '@xyne/shared';
+import type { ColumnKind, ColumnValue, Schema, UnreadableKind } from '@xyne/shared';
 
 type Tables = Schema['tables'];
 type ColumnOf<T extends keyof Tables> = Extract<keyof Tables[T]['columns'], string>;
@@ -7,7 +7,8 @@ type ColumnOf<T extends keyof Tables> = Extract<keyof Tables[T]['columns'], stri
  * Per Zero table, the columns a mutator defined with defineContractMutator reads as
  * `Unreadable`, each with the kind of value it holds: it can carry them, it cannot read them.
  * A table or column name that is not in the Zero schema, or a kind that is not the column's
- * (`json` for a `json()` column, `string` for a `string()` one), is a compile error here.
+ * (`json` for a `json<Shape>()` column, `string` for a `string()` one), is a compile error here,
+ * and so is a `json()` column that does not declare its shape.
  * Every other column passes through.
  */
 export const UNREADABLE_COLUMNS = {
@@ -51,6 +52,13 @@ export type UnreadableColumn<T> = T extends keyof Columns ? Extract<keyof Column
 export type UnreadableColumnKind<T, C> = T extends keyof Columns
   ? C extends keyof Columns[T]
     ? Extract<Columns[T][C], UnreadableKind>
+    : never
+  : never;
+
+/** The type of value unreadable column `C` of table `T` holds, from the Zero schema. */
+export type UnreadableColumnValue<T, C> = T extends keyof Columns & keyof Tables
+  ? C extends keyof Columns[T] & keyof Tables[T]['columns']
+    ? ColumnValue<T, C>
     : never
   : never;
 

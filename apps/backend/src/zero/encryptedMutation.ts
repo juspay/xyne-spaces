@@ -8,7 +8,7 @@ import {
   derivedFactsSchema,
   isCiphertextValue,
   derivedNames,
-  Unreadable,
+  AnyUnreadable,
   isMutatorName,
   mutatorContracts,
 } from '@xyne/shared';
@@ -24,7 +24,7 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
 /**
  * The Zero-mutation counterpart of middleware/encryptedRoute.ts. A mutator is
  * `defineContractMutator('<name>', fn)`, its contract in mutatorContracts (shared
- * enc-contracts/mutator-contracts.ts): the args schema, `unreadable.string()` marking the sensitive
+ * enc-contracts/mutator-contracts.ts): the args schema, `unreadable.text()` marking the sensitive
  * args, and `sourceToDerived` naming the facts the mutator decides on instead of their text.
  *
  * - Client encryption on (API_CLIENT_ENCRYPTION_ENABLED, the client gets the manifest): the client
@@ -35,7 +35,7 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
  * - Off: the args are plaintext. The same extractors run here; the Prisma extension encrypts the
  *   plaintext at rest on write.
  *
- * Either way the mutator gets the `unreadable.string()` args as `Unreadable` and the facts as
+ * Either way the mutator gets the `unreadable.text()` args as `Unreadable` and the facts as
  * `facts`, so it cannot read or log the values.
  *
  * Two steps, so no encryption-service call is made while a database transaction holds a
@@ -86,7 +86,7 @@ export type MutatorFacts<N extends MutatorName> = {
 type MutatorFn<N extends MutatorName> = (options: {
   tx: UnreadableTransaction;
   ctx: DefaultContext;
-  /** Validated by the contract: its `unreadable.string()` fields are `Unreadable`. */
+  /** Validated by the contract: its `unreadable.text()` fields are `Unreadable`. */
   args: z.output<MutatorContract<N>['schema']>;
   facts: MutatorFacts<N>;
 }) => Promise<void>;
@@ -110,7 +110,7 @@ export function defineContractMutator<N extends MutatorName>(
     recordContractApplied();
     recordUnreadableWrapped({
       side: 'args',
-      columns: contract.unreadableFields.filter(field => (args as Record<string, unknown>)[field] instanceof Unreadable),
+      columns: contract.unreadableFields.filter(field => (args as Record<string, unknown>)[field] instanceof AnyUnreadable),
     });
     return mutator({
       tx: unreadableTransaction(tx, ctx.workspaceId),

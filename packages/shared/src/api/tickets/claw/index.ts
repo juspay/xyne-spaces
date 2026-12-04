@@ -51,7 +51,7 @@ export const claw = route('/claw', {
       stage: z.string().optional(),
       groupId: z.string().optional(),
       title: z.string().optional(),
-      description: unreadable.string().optional(),
+      description: unreadable.text().optional(),
       priority: z.string().optional(),
       status: z.string().optional(),
       eta: z.string().optional(),

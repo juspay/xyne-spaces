@@ -85,7 +85,7 @@ export interface RouteContract<
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyRouteContract = RouteContract<RouteMethod, string, any, any, any, any, any>;
 
-/** The body fields a schema marks `unreadable.<kind>()` (its output type is `Unreadable<kind>`). */
+/** The body fields a schema marks `unreadable.<kind>()` (its output type is an `Unreadable`). */
 export type UnreadableKeys<B> = B extends z.ZodType
   ? {
       [K in keyof z.output<B>]-?: [KindOfUnreadable<z.output<B>[K]>] extends [never] ? never : K;
@@ -244,7 +244,7 @@ export function routeAllowsCookie(contract: { cookies?: readonly string[] }, nam
  *   export const postMessage = defineRoute({
  *     method: 'POST',
  *     path: '/postMessage',
- *     body: z.object({ channelId: z.string(), text: unreadable.string().optional() }),
+ *     body: z.object({ channelId: z.string(), text: unreadable.text().optional() }),
  *     sourceToDerived: { text: { userIds: derive.userIds } },
  *     response: chatActionResponseSchema,
  *   });

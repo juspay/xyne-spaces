@@ -1,9 +1,11 @@
 import {
+  AnyUnreadable,
   Unreadable,
   isCiphertextValue,
   revealAsPlaintext,
   runComposeTemplate,
   type ComposeInputs,
+  type ComposeOutput,
   type ComposeResult,
   type ComposeTemplate,
 } from '@xyne/shared';
@@ -20,7 +22,7 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
   template: T;
   inputs: ComposeInputs<T>;
   /** The value stored now, if any: an equal result comes back `unchanged`, so the write can be skipped. */
-  current?: Unreadable | null;
+  current?: Unreadable<ComposeOutput<T>> | null;
 };
 
 /**
@@ -38,16 +40,16 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
 export async function composeSafe<T extends ComposeTemplate>(
   request: ComposeRequest<T>,
   options: { workspaceId: string },
-): Promise<ComposeResult> {
+): Promise<ComposeResult<ComposeOutput<T>>> {
   const [result] = await composeBatch([request as ComposeRequest], options);
-  return result;
+  return result as ComposeResult<ComposeOutput<T>>;
 }
 
 /** `compose` for many values, in one encryption-service call; one result per request, in order. */
  async function composeBatch(
   requests: readonly ComposeRequest[],
   options: { workspaceId: string },
-): Promise<ComposeResult[]> {
+): Promise<({ unchanged: true } | { unchanged: false; value: AnyUnreadable })[]> {
   if (requests.length === 0) return [];
   const items = requests.map(({ template, inputs, current }) => ({
     template: template.name,
@@ -76,7 +78,7 @@ export async function composeSafe<T extends ComposeTemplate>(
   for (const [template, unchanged] of byTemplate) recordComposed({ template, source, unchanged });
 
   return results.map((result, index) =>
-    result.unchanged ? result : { unchanged: false, value: Unreadable.make(requests[index].template.output, result.value) },
+    result.unchanged ? result : { unchanged: false, value: Unreadable.ofKind(requests[index].template.output, result.value) },
   );
 }
 
@@ -88,7 +90,7 @@ export async function composeSafe<T extends ComposeTemplate>(
 function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>): Record<string, unknown> {
   const wire: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(inputs)) {
-    if (value instanceof Unreadable) {
+    if (value instanceof AnyUnreadable) {
       if (!template.unreadableFields.includes(field)) {
         throw new Error(`compose ${template.name}: ${field} is not an unreadable input of the template`);
       }

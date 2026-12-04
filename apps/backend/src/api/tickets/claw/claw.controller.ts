@@ -31,7 +31,7 @@ export const clawAttachmentsFromConversation = controller(
  * tickets.description): workspace-DEK ciphertext when claw's call came through the transit
  * proxy, else plaintext.
  */
-function storedDescription(description: Unreadable<'string'>): string {
+function storedDescription(description: Unreadable<string>): string {
   return (unwrapForWrite('tickets', { description }) as { description: string }).description;
 }
 

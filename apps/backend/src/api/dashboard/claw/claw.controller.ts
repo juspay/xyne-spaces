@@ -350,7 +350,7 @@ export const dashboardDrillResult = controller(api.dashboard.claw.drillResult, {
  * dashboards.description): workspace-DEK ciphertext when claw's call came through the transit
  * proxy, else plaintext.
  */
-function storedDescription(description: Unreadable<'string'>): string {
+function storedDescription(description: Unreadable<string>): string {
   return (unwrapForWrite('dashboards', { description }) as { description: string }).description;
 }
 

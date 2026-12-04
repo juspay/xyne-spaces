@@ -15,7 +15,7 @@ import {
 import { z } from 'zod';
 
 test('an Unreadable shows nothing through any way of printing it', () => {
-  const s = Unreadable.make('string', 'hunter2');
+  const s = Unreadable.text('hunter2');
   assert.equal(String(s), '<redacted>');
   assert.equal(`${s}`, '<redacted>');
   assert.equal(s + '', '<redacted>');
@@ -28,8 +28,8 @@ test('an Unreadable shows nothing through any way of printing it', () => {
 });
 
 test('reveal returns the value and rejects anything that is not an Unreadable', () => {
-  assert.equal(reveal(Unreadable.make('string', 'hunter2')), 'hunter2');
-  assert.deepEqual(reveal(Unreadable.make('json', { a: 1 })), { a: 1 });
+  assert.equal(reveal(Unreadable.text('hunter2')), 'hunter2');
+  assert.deepEqual(reveal(Unreadable.json({ a: 1 })), { a: 1 });
   assert.throws(() => reveal('hunter2'), TypeError);
   assert.throws(() => reveal({ toString: () => '<redacted>' }), TypeError);
 });
@@ -65,7 +65,7 @@ test('the contract schema still validates the plain body', () => {
 
 test('contracts record the kind of each unreadable field', () => {
   assert.deepEqual(mutatorContracts['conversations.send'].fieldKinds, { content: 'string' });
-  assert.equal(unreadableKindOf(unreadable.string().optional()), 'string');
+  assert.equal(unreadableKindOf(unreadable.text().optional()), 'string');
   assert.equal(unreadableKindOf(unreadable.json(z.array(z.number())).nullable()), 'json');
   assert.equal(unreadableKindOf(z.string()), undefined);
 });
@@ -83,7 +83,7 @@ test('a JSON field accepts its value or ciphertext, and wraps it as JSON', () =>
 
 test('revealAsPlaintext gives ciphertext as it is and plaintext encoded by kind', () => {
   const cipher = `ENC:v1|k1|${'A'.repeat(40)}`;
-  assert.equal(revealAsPlaintext(Unreadable.make('json', cipher)), cipher);
-  assert.equal(revealAsPlaintext(Unreadable.make('json', { a: 1 })), '\u0000json:{"a":1}');
-  assert.equal(revealAsPlaintext(Unreadable.make('string', 'hi')), 'hi');
+  assert.equal(revealAsPlaintext(Unreadable.json(cipher)), cipher);
+  assert.equal(revealAsPlaintext(Unreadable.json({ a: 1 })), '\u0000json:{"a":1}');
+  assert.equal(revealAsPlaintext(Unreadable.text('hi')), 'hi');
 });

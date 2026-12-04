@@ -597,7 +597,7 @@ async function sendJson(req: Request, res: Response, status: number, body: unkno
  * The answer exactly as its contract describes it, in every environment: fields the contract does
  * not list are removed (a controller handing back a whole row sends only the contract's fields),
  * and a missing or wrong-type field is a server error, logged with the issues, not sent. The
- * fields the contract marks `unreadable.string()` are opened here, and only those
+ * fields the contract marks `unreadable.text()` are opened here, and only those
  * (unreadableResponse.ts): an Unreadable anywhere else, or readable text in a marked field,
  * is a server error too.
  */

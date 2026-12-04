@@ -1,5 +1,5 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus, revealAsPlaintext, type Unreadable } from '@xyne/shared';
+import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus, revealAsPlaintext, type AnyUnreadable } from '@xyne/shared';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -29,7 +29,7 @@ import {
  * where emitPerRecipient re-encrypts storage ciphertext for each recipient's transit key.
  * scripts/validate-unreadable-boundaries.sh lists this file.
  */
-export function openForSocket(value: Unreadable): string {
+export function openForSocket(value: AnyUnreadable): string {
   return revealAsPlaintext(value);
 }
 
