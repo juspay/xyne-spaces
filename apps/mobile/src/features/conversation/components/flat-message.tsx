@@ -7,7 +7,7 @@ import {
   type AccessibilityActionInfo,
   type PressableStateCallbackType,
 } from 'react-native';
-import { ChannelScopeType, type User } from '@xyne/shared';
+import { ChannelScopeType, MessageType, type User } from '@xyne/shared';
 
 import { PaintPreviewText } from '@/src/features/chat/v2/components/chat/chat-paint-row-lite';
 import { useChatUserProfileActionsSheet } from '@/src/features/chat/v2/components/chat/chat-user-profile-actions-sheet';
@@ -21,6 +21,7 @@ import {
 import type { LongMessagePresentation } from '@/src/features/chat/v2/components/conversation-composer/long-message-presentation';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { activeAttachmentsOf, DELETED_ATTACHMENT_PLACEHOLDER } from '@/src/utils/activeAttachments';
+import { isFlowJsonHtml } from '@/src/utils/flowJsonMarkdown';
 
 import {
   BODY_GUARD_LINE_HEIGHT,
@@ -47,11 +48,13 @@ import { useOpenSenderProfile } from '../hooks/use-open-sender-profile';
 import { useSenderIsAgent } from '../hooks/use-sender-is-agent';
 import type { AgentPlan } from '../model/agent-plan';
 import { bodyEndsWithGuardLine } from '../model/body-end-guard';
+import { chipsLink, splitBodyParts, splitCodeFences, type BodyPart } from '../model/code-block';
 import { flatCollapse } from '../model/collapse';
 import { lowerMeridiem } from '../model/message-time';
 import { parsePullRequestUrl } from '../model/pull-request';
 import { AgentPlanCard } from './agent-plan-card';
 import { AgentTag } from './agent-tag';
+import { ConversationMarkdownBody } from './code-frame';
 import {
   useConversationBodyWidth,
   useConversationPalette,
@@ -72,6 +75,7 @@ import {
 import { PullRequestCard } from './pull-request-card';
 import { ReactionChips } from './reaction-chips';
 import { SendFailedNote } from './send-failed-note';
+import { SmartLinkHoldContext } from './smart-link';
 import { ThreadStrip } from './thread-strip';
 import { TicketCard } from './ticket-card';
 
@@ -201,7 +205,7 @@ function FlatMessageLayout({
   accessibilityActions,
   onAccessibilityAction,
 }: FlatMessageProps): ReactElement {
-  const { summary, parentMessage, shouldIgnoreBubblePress } = useConversationComposer();
+  const { summary, forwarded, parentMessage, shouldIgnoreBubblePress } = useConversationComposer();
   const profileActions = useChatUserProfileActionsSheet();
   const sender = paintRow.senderPaintModel;
   const handleNamePress = useOpenSenderProfile({
@@ -213,18 +217,44 @@ function FlatMessageLayout({
   const replyCount = parentMessage ? 0 : (paintRow.replyPreview?.count ?? paintRow.replyCount);
   const showThread = !!onThreadPress && replyCount > 0 && !isDeleted;
   const hasWords = paintRow.body.markdown.trim().length > 0;
-  // The rich body's invisible end line (after a list or code block) is pulled
-  // back up, so the extras sit as close under it as under a plain paragraph.
+  const isForward = summary?.msgType === MessageType.FORWARDED;
+  // A Flow message's fold shows its markdown and its unfolded card the Flow
+  // renderer, so it keeps the shared body throughout, as `Content` reads it.
+  const flowHtml = isForward ? (forwarded?.optionalText ?? '') : (summary?.content ?? '');
+  const hasFlowJson = useMemo(
+    () => flowHtml.includes('data-flow-json') && isFlowJsonHtml(flowHtml),
+    [flowHtml],
+  );
+  // Chips are drawn only through the room's body (not a Flow card's) and only
+  // from the paint body (a forward's words are its note), as `ConversationMarkdownBody` reads it.
+  const drawsChips = !hasFlowJson && !isForward;
+  const bodyParts = useMemo<readonly BodyPart[]>(
+    () =>
+      drawsChips ? splitBodyParts(paintRow.body.markdown) : splitCodeFences(paintRow.body.markdown),
+    [drawsChips, paintRow.body.markdown],
+  );
+  const hasCode = bodyParts.some(part => part.kind === 'code');
+  const hasSmartLinks = bodyParts.some(part => part.kind === 'links');
+  // The lite text has no code frames or chips, so such a body is drawn rich
+  // from the start and keeps its look when the row is promoted.
+  const drawsRich = isRich || hasCode || hasSmartLinks;
+  // A link the words draw as a chip has no card under them to repeat it.
+  const linkPreview =
+    paintRow.linkPreview && !chipsLink(bodyParts, paintRow.linkPreview.url)
+      ? paintRow.linkPreview
+      : null;
+  // The rich body's invisible end line (after a list) is pulled back up, so
+  // the extras sit as close under it as under a plain paragraph.
   const guardLift = useMemo(
-    () => (isRich && bodyEndsWithGuardLine(paintRow.body.markdown) ? BODY_GUARD_LINE_HEIGHT : 0),
-    [isRich, paintRow.body.markdown],
+    () => (drawsRich && bodyEndsWithGuardLine(paintRow.body.markdown) ? BODY_GUARD_LINE_HEIGHT : 0),
+    [drawsRich, paintRow.body.markdown],
   );
   const isAgent = useSenderIsAgent(sender.senderId);
   const hasReactions = (paintRow.reactionPreview?.reactions.length ?? 0) > 0;
   const bodyWidth = useConversationBodyWidth();
   const { readMore, rowBackground, surface, codeBlock } = useConversationPalette();
-  // Figma Widgets "Code / Block": the white code panel 4 inside a grey frame,
-  // drawn as the shared block's border, in 14 on 20 mono.
+  // Figma Widgets "Code / Block" for the code the room does not frame itself
+  // (a Flow card's, a block in a list or quote): the shared block's border as the frame.
   const framedCodeBlock = useMemo<typeof codeBlock>(
     () => ({
       ...codeBlock,
@@ -236,16 +266,16 @@ function FlatMessageLayout({
     [codeBlock, surface],
   );
   const pullRequest = useMemo(
-    () => (paintRow.linkPreview ? parsePullRequestUrl(paintRow.linkPreview.url) : null),
-    [paintRow.linkPreview],
+    () => (linkPreview ? parsePullRequestUrl(linkPreview.url) : null),
+    [linkPreview],
   );
   const presentation = useMemo<LongMessagePresentation>(
     () => ({
-      collapse: flatCollapse(paintRow, bodyWidth),
+      collapse: flatCollapse(paintRow, bodyWidth, bodyParts),
       readMoreTextStyle: { ...READ_MORE_TEXT_STYLE, color: readMore },
       fade: { color: rowBackground, height: COLLAPSE_FADE_HEIGHT },
     }),
-    [bodyWidth, paintRow, readMore, rowBackground],
+    [bodyParts, bodyWidth, paintRow, readMore, rowBackground],
   );
 
   const handlePress = useCallback((): void => {
@@ -262,9 +292,9 @@ function FlatMessageLayout({
     .filter(Boolean)
     .join(', ');
   // The controls inside the row (the face and name, cards, reactions, thread,
-  // a plan's fold) are reachable by a screen reader only when the row itself
-  // is not one element. A continuation's plan leaves no words to stand for
-  // the message, so that row stays one element.
+  // a plan's fold, a code block's buttons, chips) are reachable by a screen reader
+  // only when the row itself is not one element. A continuation's plan leaves
+  // no words to stand for the message, so that row stays one element.
   const opensProfile = !isContinuation && !!profileActions && !!sender.senderId;
   const hasAttachments = useMemo(
     () => activeAttachmentsOf(conversation.initialMessageAttachments).length > 0,
@@ -274,12 +304,17 @@ function FlatMessageLayout({
     opensProfile ||
     (!isDeleted &&
       (!!plan ||
+        hasCode ||
+        hasSmartLinks ||
         (!!paintRow.ticketPreview && !!onTicketPress) ||
-        !!paintRow.linkPreview ||
+        !!linkPreview ||
         hasAttachments ||
         hasReactions ||
         showThread));
   const splitForScreenReader = hasControls && !(isContinuation && !!plan);
+  // A plan's fold, a code block's buttons and chips are controls in the
+  // words, so those words sit outside the summary that stands for the message.
+  const wordsOutsideSummary = splitForScreenReader && (!!plan || hasCode || hasSmartLinks);
   const rowActions = useMemo(
     () => (accessibilityActions && onAccessibilityAction ? accessibilityActions : []),
     [accessibilityActions, onAccessibilityAction],
@@ -319,35 +354,38 @@ function FlatMessageLayout({
     </View>
   );
   const words = (
-    <ContinuationMarksRow isContinuation={isContinuation} hasWords={hasWords}>
-      {plan ? (
-        // An agent's plan is drawn as its own card in place of the words.
-        <View className='mt-1'>
-          <AgentPlanCard key={paintRow.messageId} plan={plan} />
-        </View>
-      ) : (
-        <View style={{ marginBottom: hasWords ? -CONTENT_INNER_MARGIN - guardLift : 0 }}>
-          {isRich ? (
-            <ConversationComposer.Content
-              lineHeight={MESSAGE_BODY_LINE_HEIGHT}
-              presentation={presentation}
-              codeBlockStyle={framedCodeBlock}
-            />
-          ) : hasWords ? (
-            <PaintPreviewText
-              key={paintRow.conversationId}
-              row={paintRow}
-              className='mb-2.5'
-              hydrateInlineEmoji={hydrateInlineEmoji}
-              lineHeight={MESSAGE_BODY_LINE_HEIGHT}
-              presentation={presentation}
-              isExpanded={isContentExpanded}
-              onExpand={onContentExpanded}
-            />
-          ) : null}
-        </View>
-      )}
-    </ContinuationMarksRow>
+    <SmartLinkHoldContext.Provider value={onLongPress}>
+      <ContinuationMarksRow isContinuation={isContinuation} hasWords={hasWords}>
+        {plan ? (
+          // An agent's plan is drawn as its own card in place of the words.
+          <View className='mt-1'>
+            <AgentPlanCard key={paintRow.messageId} plan={plan} />
+          </View>
+        ) : (
+          <View style={{ marginBottom: hasWords ? -CONTENT_INNER_MARGIN - guardLift : 0 }}>
+            {drawsRich ? (
+              <ConversationComposer.Content
+                lineHeight={MESSAGE_BODY_LINE_HEIGHT}
+                presentation={presentation}
+                codeBlockStyle={framedCodeBlock}
+                {...(hasFlowJson ? {} : { markdownBody: ConversationMarkdownBody })}
+              />
+            ) : hasWords ? (
+              <PaintPreviewText
+                key={paintRow.conversationId}
+                row={paintRow}
+                className='mb-2.5'
+                hydrateInlineEmoji={hydrateInlineEmoji}
+                lineHeight={MESSAGE_BODY_LINE_HEIGHT}
+                presentation={presentation}
+                isExpanded={isContentExpanded}
+                onExpand={onContentExpanded}
+              />
+            ) : null}
+          </View>
+        )}
+      </ContinuationMarksRow>
+    </SmartLinkHoldContext.Provider>
   );
   const lead = (
     <>
@@ -358,8 +396,7 @@ function FlatMessageLayout({
         <>
           <ConversationComposer.RepliedToThread />
           <ConversationComposer.Forwarded className='mb-2.5' />
-          {/* The plan's fold is its own control, so it sits outside the summary. */}
-          {plan && splitForScreenReader ? null : words}
+          {wordsOutsideSummary ? null : words}
         </>
       )}
     </>
@@ -418,7 +455,7 @@ function FlatMessageLayout({
 
         {isDeleted ? null : (
           <>
-            {plan && splitForScreenReader ? words : null}
+            {wordsOutsideSummary ? words : null}
             {paintRow.ticketPreview ? (
               // A ticket row has no words, so its card sits right under the header (Figma: 4 below it).
               <View style={hasWords ? EXTRAS_GAP_STYLE : CARD_UNDER_HEADER_STYLE}>
@@ -430,16 +467,16 @@ function FlatMessageLayout({
                 />
               </View>
             ) : null}
-            {paintRow.linkPreview ? (
+            {linkPreview ? (
               <View style={{ marginTop: MESSAGE_EXTRAS_GAP }}>
                 {pullRequest ? (
                   <PullRequestCard
-                    preview={paintRow.linkPreview}
+                    preview={linkPreview}
                     pullRequest={pullRequest}
                     onLongPress={onLongPress}
                   />
                 ) : (
-                  <LinkCard preview={paintRow.linkPreview} />
+                  <LinkCard preview={linkPreview} />
                 )}
               </View>
             ) : null}

@@ -1,7 +1,13 @@
 import type { ReactElement } from 'react';
 import Svg, { Path } from 'react-native-svg';
 
-import { CALL_ENDED_ICON_SIZE, CALL_ICON_SIZE } from '../constants';
+import {
+  CALL_ENDED_ICON_SIZE,
+  CALL_ICON_SIZE,
+  CODE_HEADER_ICON_SIZE,
+  CODE_SHOW_MORE_ICON_SIZE,
+  SMART_LINK_ICON_SIZE,
+} from '../constants';
 
 type IconProps = {
   color: string;
@@ -33,3 +39,71 @@ export const PhoneCancelIcon = ({ color }: IconProps): ReactElement => (
   </Svg>
 );
 
+/** Figma "download": a code block's Download button. */
+export const DownloadIcon = ({ color }: IconProps): ReactElement => (
+  <Svg width={CODE_HEADER_ICON_SIZE} height={CODE_HEADER_ICON_SIZE} viewBox='0 0 16 16' fill='none'>
+    <Path
+      d='M2 10C2 11.8409 3.49238 13.3333 5.33333 13.3333H10.6667C12.5076 13.3333 14 11.8409 14 10M6 8.12564C6.4935 8.78364 7.066 9.37785 7.70429 9.89507C7.79061 9.96502 7.89531 10 8 10M10 8.12564C9.5065 8.78364 8.934 9.37785 8.29571 9.89507C8.20939 9.96502 8.10469 10 8 10M8 10V2.66667'
+      stroke={color}
+      strokeWidth={1.33333}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);
+
+/** Figma "copy": a code block's Copy button. */
+export const CopyIcon = ({ color }: IconProps): ReactElement => (
+  <Svg width={CODE_HEADER_ICON_SIZE} height={CODE_HEADER_ICON_SIZE} viewBox='0 0 16 16' fill='none'>
+    <Path
+      d='M11.2679 11.2679C11.425 11.2446 11.5649 11.213 11.6967 11.1702C12.7115 10.8405 13.5071 10.0449 13.8369 9.03006C14 8.52795 14 7.90752 14 6.66667C14 5.42581 14 4.80539 13.8369 4.30328C13.5071 3.28848 12.7115 2.49287 11.6967 2.16314C11.1946 2 10.5742 2 9.33333 2C8.09248 2 7.47205 2 6.96994 2.16314C5.95515 2.49287 5.15954 3.28848 4.82981 4.30328C4.787 4.43505 4.75542 4.57498 4.73212 4.73212M4.73212 4.73212C4.57498 4.75542 4.43505 4.787 4.30328 4.82981C3.28848 5.15954 2.49287 5.95515 2.16314 6.96994C2 7.47205 2 8.09248 2 9.33333C2 10.5742 2 11.1946 2.16314 11.6967C2.49287 12.7115 3.28848 13.5071 4.30328 13.8369C4.80539 14 5.42581 14 6.66667 14C7.90752 14 8.52795 14 9.03006 13.8369C10.0449 13.5071 10.8405 12.7115 11.1702 11.6967C11.213 11.5649 11.2446 11.425 11.2679 11.2679C11.3333 10.8262 11.3333 10.2485 11.3333 9.33333C11.3333 8.09248 11.3333 7.47205 11.1702 6.96994C10.8405 5.95515 10.0449 5.15954 9.03006 4.82981C8.52795 4.66667 7.90752 4.66667 6.66667 4.66667C5.75147 4.66667 5.17377 4.66667 4.73212 4.73212Z'
+      stroke={color}
+      strokeWidth={1.33333}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);
+
+/** Figma "chevron-big-down": leads a folded code block's "Show more". */
+export const ChevronBigDownIcon = ({ color }: IconProps): ReactElement => (
+  <Svg
+    width={CODE_SHOW_MORE_ICON_SIZE}
+    height={CODE_SHOW_MORE_ICON_SIZE}
+    viewBox='0 0 12 12'
+    fill='none'
+  >
+    <Path
+      d='M3 4.5C3.7885 5.5904 4.71147 6.5682 5.74494 7.40858C5.89484 7.53047 6.10516 7.53047 6.25506 7.40858C7.28853 6.5682 8.2115 5.5904 9 4.5'
+      stroke={color}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);
+
+/** Figma "git/git-pull-request": a pull request's smart link. */
+export const GitPullRequestIcon = ({ color }: IconProps): ReactElement => (
+  <Svg width={SMART_LINK_ICON_SIZE} height={SMART_LINK_ICON_SIZE} viewBox='0 0 16 16' fill='none'>
+    <Path
+      d='M4 6V14M4 6C2.89543 6 2 5.10457 2 4C2 2.89543 2.89543 2 4 2C5.10457 2 6 2.89543 6 4C6 5.10457 5.10457 6 4 6ZM12 10C13.1046 10 14 10.8954 14 12C14 13.1046 13.1046 14 12 14C10.8954 14 10 13.1046 10 12C10 10.8954 10.8954 10 12 10ZM12 10V7.33333C12 5.49238 10.5076 4 8.66667 4'
+      stroke={color}
+      strokeWidth={1.33333}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);
+
+/** Figma "application/figma": a Figma design's smart link. */
+export const FigmaIcon = ({ color }: IconProps): ReactElement => (
+  <Svg width={SMART_LINK_ICON_SIZE} height={SMART_LINK_ICON_SIZE} viewBox='0 0 16 16' fill='none'>
+    <Path
+      d='M8 1.33333H5.66667C4.378 1.33333 3.33333 2.378 3.33333 3.66667C3.33333 4.95533 4.378 6 5.66667 6M8 1.33333V6M8 1.33333H10.3333C11.622 1.33333 12.6667 2.378 12.6667 3.66667C12.6667 4.95533 11.622 6 10.3333 6M8 6H5.66667M8 6V10.6667M8 6H10.3333M5.66667 6C4.378 6 3.33333 7.04467 3.33333 8.33333C3.33333 9.622 4.378 10.6667 5.66667 10.6667M8 10.6667H5.66667M8 10.6667V13C8 14.2887 6.95533 15.3333 5.66667 15.3333C4.378 15.3333 3.33333 14.2887 3.33333 13C3.33333 11.7113 4.378 10.6667 5.66667 10.6667M10.3333 6C11.622 6 12.6667 7.04467 12.6667 8.33333C12.6667 9.622 11.622 10.6667 10.3333 10.6667C9.04467 10.6667 8 9.622 8 8.33333C8 7.04467 9.04467 6 10.3333 6Z'
+      stroke={color}
+      strokeWidth={1.33333}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);

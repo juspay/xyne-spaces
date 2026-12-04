@@ -52,13 +52,18 @@ export function pullRequestCardModel(
   ref: PullRequestRef,
   preview: { title: string; host: string },
 ): PullRequestCardModel {
+  return {
+    title: pullRequestTitle(preview) ?? `Pull request #${ref.number}`,
+    subtitle: `#${ref.number} · ${ref.owner}/${ref.repo}`,
+  };
+}
+
+/** The pull request's own title from its link preview; null while only a placeholder is known. */
+export function pullRequestTitle(preview: { title: string; host: string }): string | null {
   const cleaned = preview.title.replace(GITHUB_TITLE_SUFFIX, '').trim();
   const isPlaceholder =
     !cleaned || cleaned === preview.host || GITHUB_PLACEHOLDER_TITLE.test(cleaned);
-  return {
-    title: isPlaceholder ? `Pull request #${ref.number}` : cleaned,
-    subtitle: `#${ref.number} · ${ref.owner}/${ref.repo}`,
-  };
+  return isPlaceholder ? null : cleaned;
 }
 
 /** The card's height with a title of `titleLines` lines (at most two). */

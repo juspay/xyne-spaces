@@ -279,10 +279,82 @@ export const CODE_BLOCK_LINE_HEIGHT = 20;
 /**
  * The flat row's code block (Figma Widgets "Code / Block"): the white code
  * panel sits 4 inside a grey frame of radius 16, in 14 on 20 mono (Type/Code).
- * The shared renderer draws one box, so the frame is its 4 wide border.
+ * Where the shared renderer still draws one (a Flow card's code, a block
+ * inside a list or quote), the frame is its 4 wide border.
  */
 export const CODE_FRAME_RADIUS = 16;
 export const CODE_FRAME_FONT_SIZE = 14;
+/**
+ * A fenced block in the words, drawn by the room (Figma "Long code: download,
+ * upload, Show more over the cut", 1927:25858). 4 under the words, a grey
+ * frame (radius 16, 4 at the sides and bottom) holds a 40 tall header and the
+ * white panel. The header: 8 in, the name (14 / 18 medium) taking the room,
+ * then Download and Copy as 36 round buttons with 16 icons. The panel: radius
+ * 12, 10 above and below, 12 right, rows of 14 / 20 mono, each led by its
+ * number (Text/Lowest) right-aligned in a 34 column with 14 after it.
+ */
+export const CODE_FRAME_GAP_ABOVE = 4;
+/** Words after a block: the body's own paragraph spacing (Figma ends on the block). */
+export const CODE_FRAME_GAP_BELOW = 8;
+export const CODE_FRAME_PADDING = MESSAGE_CARD_FRAME_PADDING;
+export const CODE_FRAME_STYLE = {
+  borderRadius: CODE_FRAME_RADIUS,
+  paddingHorizontal: CODE_FRAME_PADDING,
+  paddingBottom: CODE_FRAME_PADDING,
+} as const;
+export const CODE_HEADER_HEIGHT = 40;
+/** 8 between the header's buttons (Figma: none), so their 44 touch areas do not overlap. */
+export const CODE_HEADER_STYLE = {
+  height: CODE_HEADER_HEIGHT,
+  paddingLeft: 8,
+  columnGap: 8,
+} as const;
+export const CODE_NAME_TEXT_STYLE = { fontSize: 14, lineHeight: 18 } as const;
+export const CODE_HEADER_BUTTON_SIZE = 36;
+export const CODE_HEADER_ICON_SIZE = 16;
+export const CODE_PANEL_RADIUS = 12;
+export const CODE_PANEL_PADDING_Y = 10;
+export const CODE_PANEL_PADDING_RIGHT = 12;
+export const CODE_LINE_HEIGHT = 20;
+export const CODE_NUMBER_COLUMN_WIDTH = 34;
+export const CODE_NUMBER_GAP = 14;
+/**
+ * The mono glyph's advance at 14: Menlo's 0.602 em on iOS; Android's
+ * monospace is 0.6 em, a hair narrower, so its rows never overrun. Known gap:
+ * wide characters (CJK, emoji) take two columns but count as one.
+ */
+export const CODE_CHAR_WIDTH = 8.43;
+/** A wrapped line's later rows sit this many characters past the line's own indent. */
+export const CODE_WRAP_INDENT = 2;
+/** A tab's columns, so a row can count characters (Figma has no tabs). */
+export const CODE_TAB_WIDTH = 2;
+/**
+ * Over 12 rows the panel folds to 256 and clips. A 56 fade covers its foot
+ * (clear, then the panel's colour from 0.55), and "Show more" sits 14 under
+ * the fade's top: 32 tall, radius 16, 11 left and 13 right, a 12 chevron 6
+ * before 12 / 16 medium words, white with the row shadow.
+ */
+export const CODE_FOLD_ROWS = 12;
+export const CODE_FOLDED_PANEL_HEIGHT = 256;
+export const CODE_FADE_LOCATIONS = [0, 0.55, 1] as const;
+export const CODE_FOLD_STYLE = {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+  height: 56,
+  alignItems: 'center',
+  paddingTop: 14,
+} as const;
+export const CODE_SHOW_MORE_STYLE = {
+  height: 32,
+  borderRadius: 16,
+  paddingLeft: 11,
+  paddingRight: 13,
+  columnGap: 6,
+} as const;
+export const CODE_SHOW_MORE_ICON_SIZE = 12;
+export const CODE_SHOW_MORE_TEXT_STYLE = { fontSize: 12, lineHeight: 16 } as const;
 /**
  * A card right under the header (a ticket row has no words): Figma's body
  * puts 4 between the header and a card, 2 more than above words.
@@ -353,6 +425,43 @@ export const CALL_BUTTON_HIT_SLOP = 2;
 export const SYSTEM_EVENT_PADDING_X = 16;
 export const SYSTEM_EVENT_PADDING_Y = 8;
 export const SYSTEM_EVENT_LINE_HEIGHT = 16;
+/**
+ * A link in the words as a smart link (Figma "Embeds", 1927:26055): the
+ * line's words and chips wrap 6 apart, centred on each other, and the line
+ * sits 6 from the words around it. The chip: 26 tall, radius 8, 6 in on the
+ * left and 8 on the right, 6 gaps: a 16 icon (a ticket's 14 status), the
+ * name (14 / 18 medium) in Text/Default, then what it is (14 / 20) in
+ * Text/Low, cut at about 118.
+ */
+export const SMART_LINK_GAP = 6;
+export const SMART_LINK_HEIGHT = 26;
+export const SMART_LINK_STYLE = {
+  height: SMART_LINK_HEIGHT,
+  borderRadius: 8,
+  paddingLeft: 6,
+  paddingRight: 8,
+  columnGap: SMART_LINK_GAP,
+} as const;
+export const SMART_LINK_ICON_SIZE = 16;
+export const SMART_LINK_NAME_TEXT_STYLE = {
+  fontSize: 14,
+  lineHeight: 18,
+  letterSpacing: -0.14,
+} as const;
+export const SMART_LINK_DETAIL_TEXT_STYLE = {
+  fontSize: 14,
+  lineHeight: 20,
+  maxWidth: 118,
+} as const;
+/** A chip's widest for the row estimate (Figma's ticket), before its words load. */
+export const SMART_LINK_ESTIMATED_WIDTH = 230;
+/** The name's glyphs at 14 medium (Figma: "#5621" 42, "Checkout v2" 84). */
+export const SMART_LINK_NAME_CHAR_WIDTH = 8;
+/**
+ * A line with more words than about one row of Figma's 317 body is a
+ * paragraph: its links stay plain, so it folds line by line as words do.
+ */
+export const SMART_LINK_LINE_MAX_CHARS = Math.floor(317 / MESSAGE_BODY_CHAR_WIDTH);
 // --- end message types & widgets ---
 
 /**

@@ -13,6 +13,7 @@ import {
   CODE_BLOCK_RADIUS,
   RENDERER_BUBBLE_PADDING,
 } from '../constants';
+import type { CodeTokenKind } from '../model/code-block';
 import { flatBodyWidth } from '../model/row-estimate';
 import { colorOf } from '../model/token-color';
 
@@ -36,6 +37,8 @@ type ConversationPalette = {
   rowBackground: string;
   /** A code block in the words: the row's own surface inside a hairline (Figma "Code / Block"). */
   codeBlock: MarkdownStyle['codeBlock'];
+  /** A code frame's syntax colours, by token. */
+  syntax: Record<CodeTokenKind, string>;
   widthInset: number;
   canReact: boolean;
 };
@@ -86,6 +89,10 @@ export function ConversationPaletteProvider({
     backgroundToken,
     surfaceRaisedToken,
     outlineToken,
+    keywordToken,
+    stringToken,
+    functionToken,
+    typeToken,
   ] = useCSSVariable([
     '--color-spaces-foreground',
     '--color-spaces-muted',
@@ -100,6 +107,10 @@ export function ConversationPaletteProvider({
     '--color-spaces-background',
     '--color-spaces-surface-raised',
     '--color-spaces-outline',
+    '--color-spaces-code-keyword',
+    '--color-spaces-code-string',
+    '--color-spaces-code-function',
+    '--color-spaces-code-type',
   ]);
   const foreground = colorOf(foregroundToken);
   const muted = colorOf(mutedToken);
@@ -114,6 +125,10 @@ export function ConversationPaletteProvider({
   const background = colorOf(backgroundToken);
   const surfaceRaised = colorOf(surfaceRaisedToken);
   const outline = colorOf(outlineToken);
+  const keyword = colorOf(keywordToken);
+  const string = colorOf(stringToken);
+  const fn = colorOf(functionToken);
+  const type = colorOf(typeToken);
   const rowBackground = ownRowBackground ?? (raised ? surfaceRaised : background);
 
   const palette = useMemo(
@@ -141,6 +156,16 @@ export function ConversationPaletteProvider({
         borderRadius: CODE_BLOCK_RADIUS,
         padding: CODE_BLOCK_PADDING,
       },
+      // Figma colours numbers as types, and comments in Text/Low.
+      syntax: {
+        plain: foreground,
+        keyword,
+        string,
+        number: type,
+        function: fn,
+        type,
+        comment: muted,
+      },
       widthInset,
       canReact,
     }),
@@ -158,6 +183,10 @@ export function ConversationPaletteProvider({
       background,
       rowBackground,
       outline,
+      keyword,
+      string,
+      fn,
+      type,
       widthInset,
       canReact,
     ],

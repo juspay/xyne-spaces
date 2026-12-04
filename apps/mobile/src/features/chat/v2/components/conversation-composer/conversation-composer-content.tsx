@@ -1,4 +1,12 @@
-import { memo, useCallback, useMemo, useState, type ReactElement } from 'react';
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+  type ReactElement,
+} from 'react';
 import {
   Pressable,
   Text,
@@ -43,10 +51,17 @@ type ContentProps = {
   presentation?: LongMessagePresentation | undefined;
   /** A screen's own code block look, laid over the chat's; must be stable across renders. */
   codeBlockStyle?: MarkdownStyle['codeBlock'];
+  /** A screen's own markdown body, given the shared one's props; omitted keeps the shared one. */
+  markdownBody?: ComponentType<ComponentProps<typeof ConversationComposerMarkdownBody>>;
 };
 
 const Content = memo((props: ContentProps): ReactElement | null => {
-  const { lineHeight, presentation, codeBlockStyle } = props;
+  const {
+    lineHeight,
+    presentation,
+    codeBlockStyle,
+    markdownBody: MarkdownBody = ConversationComposerMarkdownBody,
+  } = props;
   const {
     item,
     kind,
@@ -254,7 +269,7 @@ const Content = memo((props: ContentProps): ReactElement | null => {
             hydrateInlineEmoji={allowInlineEmojiHydration}
           />
         ) : (
-          <ConversationComposerMarkdownBody
+          <MarkdownBody
             markdown={previewMarkdown}
             markdownStyle={markdownStyle}
             containerStyle={{ maxWidth: markdownMaxWidth }}
