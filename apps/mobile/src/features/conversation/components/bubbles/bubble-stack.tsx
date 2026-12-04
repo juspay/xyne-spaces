@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Platform, StyleSheet, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   ReduceMotion,
@@ -432,7 +438,7 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
       android='portal'
       {...(listShown ? { onRequestClose: closeList } : {})}
     >
-      <GestureHandlerRootView style={StyleSheet.absoluteFill} pointerEvents='box-none'>
+      <LayerRoot style={StyleSheet.absoluteFill} pointerEvents='box-none'>
         <Animated.View
           style={[StyleSheet.absoluteFill, layerStyle]}
           pointerEvents={visible ? 'box-none' : 'none'}
@@ -509,10 +515,19 @@ export function BubbleStack({ bubbles, visible }: BubbleStackProps): ReactElemen
             />
           ) : null}
         </Animated.View>
-      </GestureHandlerRootView>
+      </LayerRoot>
     </ConversationOverlayLayer>
   );
 }
+
+/**
+ * The layer's root. iOS draws it in its own window, which needs its own
+ * gesture root. Android draws it in the app's portal, already inside the app's
+ * gesture root, where a nested one is switched off and its view manager drops
+ * `pointerEvents`: the full-screen view would then take every React Native
+ * touch on every screen while a bubble is parked. A plain view lets them through.
+ */
+const LayerRoot = Platform.OS === 'android' ? View : GestureHandlerRootView;
 
 const styles = StyleSheet.create({
   bubble: { position: 'absolute', left: 0, top: 0 },
