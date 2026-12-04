@@ -55,6 +55,19 @@ export const SEMANTIC_ROLES = [
   /** Something finished well (an agent plan's "Done" tag), and the surface behind it. */
   'positive',
   'positive-surface',
+  /**
+   * Figma's Indicator/Positive, for dots and filled buttons (online, ready,
+   * Join); `positive` stays the text green.
+   */
+  'indicator-positive',
+  /**
+   * Syntax colours in a message's code block: keywords, strings, function
+   * names, and type names (and numbers). Comments are `muted`.
+   */
+  'code-keyword',
+  'code-string',
+  'code-function',
+  'code-type',
   /** Under way (a ticket in progress), and stuck or urgent (a blocked ticket, urgent priority). */
   'warning',
   'negative',

@@ -70,7 +70,7 @@ export function ChannelInfoIdentity({
           <View
             className={cn(
               'absolute border-spaces-background',
-              isOnline ? 'bg-spaces-positive' : 'bg-spaces-subtle',
+              isOnline ? 'bg-spaces-indicator-positive' : 'bg-spaces-subtle',
             )}
             style={styles.presence}
           />

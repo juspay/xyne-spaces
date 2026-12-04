@@ -29,6 +29,11 @@
       --color-spaces-read-more: #c9524b;
       --color-spaces-positive: #317a4a;
       --color-spaces-positive-surface: #e0f5e4;
+      --color-spaces-indicator-positive: #3fa362;
+      --color-spaces-code-keyword: #673d9e;
+      --color-spaces-code-string: #317a4a;
+      --color-spaces-code-function: #1a73e8;
+      --color-spaces-code-type: #c2610c;
       --color-spaces-warning: #f0a35e;
       --color-spaces-negative: #d0453b;
     }
@@ -56,6 +61,11 @@
       --color-spaces-read-more: #e07a73;
       --color-spaces-positive: #7fd49a;
       --color-spaces-positive-surface: #1b3324;
+      --color-spaces-indicator-positive: #3fa362;
+      --color-spaces-code-keyword: #c3a6ec;
+      --color-spaces-code-string: #7fd49a;
+      --color-spaces-code-function: #8ab4f8;
+      --color-spaces-code-type: #f0a35e;
       --color-spaces-warning: #f0a35e;
       --color-spaces-negative: #d0453b;
     }
