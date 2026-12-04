@@ -1,6 +1,6 @@
 import type { ThemeName } from 'uniwind';
 
-import { black, blue, coral, green, indigo, neutral, orange, red, white } from './primitives';
+import { black, blue, coral, green, indigo, neutral, orange, purple, red, white } from './primitives';
 import type { RoleValues } from './roles';
 
 export type ThemeMode = 'light' | 'dark';
@@ -50,6 +50,11 @@ const PALETTES = {
       'read-more': coral[600],
       positive: green[700],
       'positive-surface': green[100],
+      'indicator-positive': green[500],
+      'code-keyword': purple[700],
+      'code-string': green[700],
+      'code-function': blue[550],
+      'code-type': orange[700],
       warning: orange[300],
       negative: red[500],
     },
@@ -84,6 +89,12 @@ const PALETTES = {
       'read-more': coral[400],
       positive: green[300],
       'positive-surface': green[900],
+      'indicator-positive': green[500],
+      /** Figma has no dark syntax colours; these are the light ones' twins on the dark ramp. */
+      'code-keyword': purple[300],
+      'code-string': green[300],
+      'code-function': blue[300],
+      'code-type': orange[300],
       warning: orange[300],
       negative: red[500],
     },
