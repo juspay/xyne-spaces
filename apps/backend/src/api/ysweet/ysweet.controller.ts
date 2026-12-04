@@ -156,7 +156,8 @@ async function getClientToken(
   req: UrlRequest
 ): Promise<Record<string, unknown>> {
   try {
-    const { docId, channelId, projectId, folderId, title, tokenType } = body as Record<string, unknown>;
+    const { docId, channelId, projectId, folderId, title, tokenType, grantChannelViewer } =
+      body as Record<string, unknown>;
 
     if (!docId || typeof docId !== 'string') {
       throw new ContractError(400, {
@@ -213,6 +214,7 @@ async function getClientToken(
           projectId: typeof projectId === 'string' ? projectId : undefined,
           folderId: typeof folderId === 'string' ? folderId : undefined,
           title: typeof title === 'string' ? title : undefined,
+          grantChannelViewer: grantChannelViewer === true,
         });
         canEdit = true;
       } catch (error) {

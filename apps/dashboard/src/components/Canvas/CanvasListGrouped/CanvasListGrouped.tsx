@@ -459,7 +459,7 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
           title: 'Untitled Canvas',
           folderId: folder.id,
           ...(folderProjectId ? { projectId: folderProjectId } : {}),
-          ...(folder.channelId ? { channelId: folder.channelId } : {}),
+          ...(folder.channelId ? { channelId: folder.channelId, grantChannelViewer: true } : {}),
         });
 
         if (folderProjectId) {
@@ -510,6 +510,7 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
           title: 'Untitled Canvas',
           channelId: channel.id,
           projectId: channel.projectId,
+          grantChannelViewer: true,
         });
         handleCloseChannelCreateDialog();
         void navigate(`/chat/canvas/${canvasId}`);

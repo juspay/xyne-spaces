@@ -82,6 +82,14 @@ export interface CanvasRowProps {
   trackNames: CanvasRowTrackNames;
   highlightQuery?: string | undefined;
   dragHandle?: React.ReactNode;
+  /** Show the full title in a tooltip on hover. Default: yes. */
+  showTitleTooltip?: boolean | undefined;
+  /**
+   * Icon style. 'visibility' (default): a globe for canvases anyone with the link can
+   * open. 'restricted-lock': always the document icon, with a small lock over it when
+   * access is restricted (not open to anyone with the link).
+   */
+  iconStyle?: 'visibility' | 'restricted-lock' | undefined;
 }
 
 export const CanvasRow: React.FC<CanvasRowProps> = ({
@@ -97,6 +105,8 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
   trackNames,
   highlightQuery,
   dragHandle,
+  showTitleTooltip = true,
+  iconStyle = 'visibility',
 }) => {
   const [shareOpen, setShareOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -117,7 +127,14 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
 
   // The frame uses `file/file-text` for canvas rows. Public canvases keep the
   // globe so the (exceptional) shared state stays legible at a glance.
-  const RowIcon = canvas.visibility === CanvasVisibility.PUBLIC ? Globe : FileText;
+  const isPublic = canvas.visibility === CanvasVisibility.PUBLIC;
+  const showLock = iconStyle === 'restricted-lock' && !isPublic;
+  const RowIcon = isPublic && iconStyle === 'visibility' ? Globe : FileText;
+  const title = (
+    <span className='min-w-0 flex-1 truncate block text-sm font-medium tracking-[-0.14px]'>
+      <HighlightedText text={canvas.title || 'Untitled'} query={highlightQuery} />
+    </span>
+  );
 
   return (
     <>
@@ -140,19 +157,36 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
             data-track-category='CANVAS'
             data-track-name={trackNames.canvasOpen}
           >
-            <span className='size-4 flex items-center justify-center shrink-0'>
+            <span className='relative size-4 flex items-center justify-center shrink-0'>
               <RowIcon size={16} />
+              {showLock && (
+                // A white disc with a solid lock, over the icon's top-right corner.
+                <span className='absolute -top-1.5 -right-1.5 flex size-3.5 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-xs'>
+                  <svg viewBox='0 0 10 12' className='h-[9px] w-2' aria-hidden>
+                    <path
+                      d='M2.6 5.2V3.6a2.4 2.4 0 0 1 4.8 0v1.6'
+                      fill='none'
+                      stroke='currentColor'
+                      strokeWidth='1.5'
+                    />
+                    <rect x='0.5' y='5' width='9' height='6.5' rx='1.4' fill='currentColor' />
+                  </svg>
+                  <span className='sr-only'>Restricted access</span>
+                </span>
+              )}
             </span>
-            <Tooltip
-              content={canvas.title || 'Untitled'}
-              side='top'
-              align='start'
-              className='max-w-xs wrap-break-word'
-            >
-              <span className='min-w-0 flex-1 truncate block text-sm font-medium tracking-[-0.14px]'>
-                <HighlightedText text={canvas.title || 'Untitled'} query={highlightQuery} />
-              </span>
-            </Tooltip>
+            {showTitleTooltip ? (
+              <Tooltip
+                content={canvas.title || 'Untitled'}
+                side='top'
+                align='start'
+                className='max-w-xs wrap-break-word'
+              >
+                {title}
+              </Tooltip>
+            ) : (
+              title
+            )}
             {canvas.isArchived && (
               <span className='inline-flex h-4 shrink-0 items-center rounded border border-amber-200 bg-amber-50 px-1 text-[10px] font-medium leading-none text-amber-700'>
                 Archived
