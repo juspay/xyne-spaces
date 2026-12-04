@@ -1,9 +1,13 @@
 const CONVERSATION_SECTIONS = new Set(['dir', 'dm', 'bookmarks', 'drafts-sent', 'activity']);
 
 const NON_CHANNEL_SEGMENTS: Readonly<Record<string, ReadonlySet<string>>> = {
-  dir: new Set(['my-tickets', 'app']),
+  dir: new Set(['my-tickets', 'app', 'unreads', 'canvas']),
   dm: new Set(['compose']),
   activity: new Set(['ticket']),
+};
+
+const CONVERSATION_LIST_SEGMENTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  dir: new Set(['threads']),
 };
 
 const NON_THREAD_SEGMENTS = new Set(['profile', 'group', 'tickets', 'canvas']);
@@ -20,10 +24,15 @@ const parseConversationRoute = (pathname: string): ConversationRoute | null => {
   const chatIndex = segments.indexOf('chat');
   if (chatIndex === -1) return null;
   const section = segments[chatIndex + 1];
-  const channelId = segments[chatIndex + 2];
-  if (!section || !channelId || !CONVERSATION_SECTIONS.has(section)) return null;
-  if (NON_CHANNEL_SEGMENTS[section]?.has(channelId)) return null;
-  const next = segments[chatIndex + 3];
+  if (!section || !CONVERSATION_SECTIONS.has(section)) return null;
+  const listSegment = segments[chatIndex + 2];
+  const channelIndex =
+    listSegment && CONVERSATION_LIST_SEGMENTS[section]?.has(listSegment)
+      ? chatIndex + 3
+      : chatIndex + 2;
+  const channelId = segments[channelIndex];
+  if (!channelId || NON_CHANNEL_SEGMENTS[section]?.has(channelId)) return null;
+  const next = segments[channelIndex + 1];
   return { channelId, conversationId: next && !NON_THREAD_SEGMENTS.has(next) ? next : null };
 };
 

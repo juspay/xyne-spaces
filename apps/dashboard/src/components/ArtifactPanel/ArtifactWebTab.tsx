@@ -36,6 +36,7 @@ import {
 import { useScope, useShortcutById } from '../../shortcuts';
 import { hostOf } from '../../utils/browserAddress';
 import { isMac } from '../../hooks/usePlatform';
+import { useHasFocusWithin } from '../../hooks/useHasFocusWithin';
 import type { ElectronWebviewElement } from '../../types/electron';
 import { navigateWebTab, setWebTabLocation, type ArtifactTab } from './artifactPanelStore';
 
@@ -70,6 +71,8 @@ export const ArtifactWebTab = ({
   isActive: boolean;
   onPlayingChange: (playing: boolean) => void;
 }): ReactElement => {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const hasKeyboard = useHasFocusWithin(rootRef);
   const pageRef = useRef<WebviewElement | null>(null);
   const addressRef = useRef<HTMLInputElement | null>(null);
   const [live, setLive] = useState<PageLive>(IDLE_PAGE);
@@ -123,9 +126,10 @@ export const ArtifactWebTab = ({
     if (isActive && !tab.url) focusAddress();
   }, [isActive, tab.url, focusAddress]);
 
-  useScope('sdlc-browser', isActive);
-  useShortcutById('browser.find', find.open, { enabled: isActive && isWebPage });
-  useShortcutById('browser.focusAddress', focusAddress, { enabled: isActive });
+  const keysActive = isActive && hasKeyboard;
+  useScope('sdlc-browser', keysActive);
+  useShortcutById('browser.find', find.open, { enabled: keysActive && isWebPage });
+  useShortcutById('browser.focusAddress', focusAddress, { enabled: keysActive });
 
   const go = (target: string): void => {
     const page = pageRef.current;
@@ -149,7 +153,7 @@ export const ArtifactWebTab = ({
   };
 
   return (
-    <div className='flex h-full flex-col bg-background'>
+    <div ref={rootRef} className='flex h-full flex-col bg-background'>
       <BrowserToolbar
         url={url}
         loading={live.loading}
@@ -279,8 +283,8 @@ export const ArtifactWebTab = ({
         {tab.url ? (
           <EmbeddedBrowser
             key={pageKey}
-            url={tab.url}
-            title={hostOf(tab.url)}
+            url={tab.location ?? tab.url}
+            title={hostOf(tab.location ?? tab.url)}
             shown={isActive}
             onView={view => {
               pageRef.current = asPage(view);

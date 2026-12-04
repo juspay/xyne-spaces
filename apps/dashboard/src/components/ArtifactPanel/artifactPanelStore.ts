@@ -4,7 +4,7 @@ import type {
   AttachmentRef,
   AttachmentViewerRef,
 } from '../../machines/attachmentViewerMachine';
-import { getEffectiveArtifactOpenMode } from '../../utils/artifactOpenMode';
+import { artifactPanelCanOpen } from '../../utils/artifactOpenMode';
 import {
   disposeAttachmentTabViewer,
   ensureAttachmentTabViewer,
@@ -160,7 +160,7 @@ export const openCanvasTab = (canvasId: string): void => {
 };
 
 export const openCanvasInArtifactPanel = (canvasId: string): boolean => {
-  if (getEffectiveArtifactOpenMode() !== 'side-panel') return false;
+  if (!artifactPanelCanOpen()) return false;
   openCanvasTab(canvasId);
   return true;
 };
@@ -291,7 +291,7 @@ export const restoreArtifactPanelsAfterOtherPanel = (): void => {
 };
 
 export const artifactPanelOpenRouter: AttachmentOpenRouter = {
-  accepts: () => getEffectiveArtifactOpenMode() === 'side-panel',
+  accepts: artifactPanelCanOpen,
   open: openAttachmentsInArtifactPanel,
 };
 

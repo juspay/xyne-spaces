@@ -29,10 +29,7 @@ import { ZoomState } from './utils';
 import { FileSearchControls, FileSearchProvider, useFileSearchContext } from './search';
 import { useAttachmentViewer } from './attachmentViewerContext';
 import { openAttachmentsInArtifactPanel } from '../ArtifactPanel/artifactPanelStore';
-import {
-  useArtifactPanelHostAvailable,
-  useEffectiveArtifactOpenMode,
-} from '../../utils/artifactOpenMode';
+import { useArtifactPanelHostAvailable } from '../../utils/artifactOpenMode';
 
 export interface FileItem {
   fileName: string;
@@ -1842,11 +1839,7 @@ const AttachmentGallery: React.FC<AttachmentGalleryInnerProps> = ({ presentation
   );
 };
 
-export const AttachmentGalleryModal: React.FC = () => {
-  const mode = useEffectiveArtifactOpenMode();
-  if (mode === 'side-panel') return null;
-  return <AttachmentGallery presentation='dialog' />;
-};
+export const AttachmentGalleryModal: React.FC = () => <AttachmentGallery presentation='dialog' />;
 
 export const AttachmentSidePanel: React.FC = () => <AttachmentGallery presentation='panel' />;
 

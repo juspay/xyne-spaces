@@ -49,6 +49,14 @@ const getArtifactPanelHostAvailable = (): boolean =>
 export const getEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
   getArtifactPanelHostAvailable() ? readStoredMode() : 'dialog';
 
+const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
+
+const modalIsOpen = (): boolean =>
+  document.body.style.pointerEvents === 'none' || document.querySelector(MODAL_SELECTOR) !== null;
+
+export const artifactPanelCanOpen = (): boolean =>
+  getEffectiveArtifactOpenMode() === 'side-panel' && !modalIsOpen();
+
 type ArtifactLinkOpener = (url: string) => void;
 
 let artifactLinkOpener: ArtifactLinkOpener | null = null;
@@ -58,7 +66,7 @@ export const setArtifactLinkOpener = (opener: ArtifactLinkOpener | null): void =
 };
 
 export const artifactPanelTakesLinks = (): boolean =>
-  artifactLinkOpener !== null && getEffectiveArtifactOpenMode() === 'side-panel';
+  artifactLinkOpener !== null && artifactPanelCanOpen();
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
   if (!artifactLinkOpener || !artifactPanelTakesLinks()) return false;
@@ -80,9 +88,6 @@ const subscribe = (listener: () => void): (() => void) => {
 
 export const useArtifactOpenMode = (): ArtifactOpenMode =>
   useSyncExternalStore(subscribe, getArtifactOpenMode);
-
-export const useEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
-  useSyncExternalStore(subscribe, getEffectiveArtifactOpenMode);
 
 export const useArtifactPanelHostAvailable = (): boolean =>
   useSyncExternalStore(subscribe, getArtifactPanelHostAvailable);
