@@ -11,6 +11,7 @@ import { useAuth } from './useAuth';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   approveDigitalTwinCluster,
+  deleteDigitalTwinMemories,
   disableDigitalTwin,
   enableDigitalTwin,
   getDigitalTwinCluster,
@@ -19,6 +20,8 @@ import {
   getDigitalTwinStatus,
   listDigitalTwinClusters,
   patchDigitalTwinCandidate,
+  pauseDigitalTwinBackfill,
+  resumeDigitalTwinBackfill,
   updateDigitalTwinSettings,
   uploadDigitalTwinMd,
 } from '@/services/claw/digitalTwinService';
@@ -33,6 +36,7 @@ import type {
   DigitalTwinCandidate,
   DigitalTwinEstimate,
   DigitalTwinMetrics,
+  DigitalTwinRespondPolicy,
   DigitalTwinStatus,
   DigitalTwinSubsystemEdge,
   DigitalTwinSubsystemNode,
@@ -131,7 +135,12 @@ export const useClawDigitalTwinStatus = (): UseClawDigitalTwinStatusResult => {
     queryFn: () => getDigitalTwinStatus(user!.id),
     enabled: !!user?.id,
     // Poll every 10s while a backfill is in progress (and the page is shown); idle otherwise.
-    refetchInterval: q => (shown() && backfillRunning(q.state.data) ? 10_000 : false),
+    refetchInterval: q =>
+      shown() && (backfillRunning(q.state.data) || q.state.data?.memoryDeleteInProgress)
+        ? q.state.data?.memoryDeleteInProgress
+          ? 3_000
+          : 10_000
+        : false,
   });
   const backfillStalled = useBackfillStall(query.data, query.dataUpdatedAt);
   return { ...query, backfillStalled };
@@ -309,22 +318,55 @@ export const usePatchDigitalTwinCandidate = (): UseMutationResult<
 };
 
 export const useUpdateDigitalTwinSettings = (): UseMutationResult<
-  { responseSuffix: string; memoryApprovalMode: string; memoryAutoApproveMinScore: number },
+  {
+    responseSuffix: string;
+    memoryApprovalMode: string;
+    memoryAutoApproveMinScore: number;
+    respondPolicy: DigitalTwinRespondPolicy;
+  },
   Error,
   {
     responseSuffix?: string | null;
     memoryApprovalMode?: 'manual' | 'auto';
     memoryAutoApproveMinScore?: number;
-  }
+    respondPolicy?: DigitalTwinRespondPolicy;
+  },
+  { prev: DigitalTwinStatus | undefined }
 > => {
   const { user } = useAuth();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: patch => updateDigitalTwinSettings(user!.id, patch),
+    // Optimistic only for the radio; the other settings save from an explicit button.
+    onMutate: patch => {
+      const prev = qc.getQueryData<DigitalTwinStatus>(statusKey(user?.id));
+      if (patch.respondPolicy && prev) {
+        qc.setQueryData(statusKey(user?.id), { ...prev, respondPolicy: patch.respondPolicy });
+      }
+      return { prev };
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: statusKey(user?.id) });
     },
-    onError: err => toast.error(clawErrorText(err, 'Failed to save settings')),
+    onError: (err, _patch, ctx) => {
+      if (ctx?.prev) qc.setQueryData(statusKey(user?.id), ctx.prev);
+      toast.error(clawErrorText(err, 'Failed to save settings'));
+    },
+  });
+};
+
+export const useDigitalTwinBackfillControl = (
+  action: 'pause' | 'resume',
+): UseMutationResult<unknown, Error, void> => {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (): Promise<unknown> =>
+      action === 'pause' ? pauseDigitalTwinBackfill(user!.id) : resumeDigitalTwinBackfill(user!.id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: statusKey(user?.id) });
+    },
+    onError: err => toast.error(clawErrorText(err, `Failed to ${action} backfill`)),
   });
 };
 
@@ -343,6 +385,25 @@ export const useUploadDigitalTwinMd = (): UseMutationResult<
       );
     },
     onError: err => toast.error(clawErrorText(err, 'Upload failed')),
+  });
+};
+
+export const useDeleteDigitalTwinMemories = (): UseMutationResult<
+  { deleting: boolean },
+  Error,
+  Parameters<typeof deleteDigitalTwinMemories>[1]
+> => {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: scope => deleteDigitalTwinMemories(user!.id, scope),
+    onSuccess: () => {
+      ['claw-dt-memories', 'claw-dt-stats', 'claw-dt-graph', 'claw-dt-status'].forEach(
+        k => void qc.invalidateQueries({ queryKey: [k, user?.id] }),
+      );
+      toast.success('Deleting memories. This can take a minute for larger twins.');
+    },
+    onError: err => toast.error(clawErrorText(err, 'Failed to delete memories')),
   });
 };
 

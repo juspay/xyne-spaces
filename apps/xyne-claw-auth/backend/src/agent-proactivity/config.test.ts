@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ROUTING_CARD_MAX, resolveProactivityConfig, validateProactivityConfig } from "./config.js";
+import { ROUTING_CARD_MAX, isProactivityEnabled, resolveProactivityConfig, validateProactivityConfig } from "./config.js";
 
 const generated = { text: "Product/area: Deploys", sourceHash: "h", generatedAt: "2026-10-19T00:00:00.000Z" };
 
@@ -15,6 +15,15 @@ describe("resolveProactivityConfig", () => {
     });
     expect(resolveProactivityConfig({ proactivity: { generated } })).toEqual({ description: "Product/area: Deploys" });
   });
+
+  it.each([
+    [{ enabled: false, description: "Deploys", generated }, "", false],
+    [{ enabled: true, generated }, "Product/area: Deploys", true],
+    [{ generated }, "Product/area: Deploys", true],
+  ])("honours enabled in %j", (proactivity, description, on) => {
+    expect(resolveProactivityConfig({ proactivity })).toEqual({ description });
+    expect(isProactivityEnabled({ proactivity })).toBe(on);
+  });
 });
 
 describe("validateProactivityConfig", () => {
@@ -28,5 +37,7 @@ describe("validateProactivityConfig", () => {
     expect(validateProactivityConfig({ proactivity: { description: "x".repeat(501) } }).ok).toBe(false);
     expect(validateProactivityConfig({ proactivity: { generated: { text: "x".repeat(ROUTING_CARD_MAX + 1) } } }).ok).toBe(false);
     expect(validateProactivityConfig({ proactivity: { generated: "card" } }).ok).toBe(false);
+    expect(validateProactivityConfig({ proactivity: { enabled: "no" } }).ok).toBe(false);
+    expect(validateProactivityConfig({ proactivity: { enabled: false } }).ok).toBe(true);
   });
 });

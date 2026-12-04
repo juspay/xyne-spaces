@@ -485,8 +485,8 @@ export function ShellV3({ children, isAdmin = false, hasSearchEvalAccess = false
               </div>
             )}
 
-            {/* Nav groups */}
-            <div className={`space-y-3 py-[10px] ${collapsed ? "px-1" : "px-2"}`}>
+            {/* Nav groups: scroll on short windows; the footer stays pinned */}
+            <div className={`min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain py-[10px] ${collapsed ? "px-1" : "px-2"}`}>
               {sidebarGroups.map((group, groupIdx) => (
                 <div key={group.label ?? `group-${groupIdx}`}>
                   {/* Group label or divider */}
@@ -516,9 +516,6 @@ export function ShellV3({ children, isAdmin = false, hasSearchEvalAccess = false
                 </div>
               ))}
             </div>
-
-            {/* Spacer */}
-            <div className="flex-1" />
 
             {/* ── Footer: logout only ── */}
             <div className={`border-t border-xyne-border-subtle ${collapsed ? "px-[8px] py-[8px] flex justify-center" : "px-[8px] py-[6px]"}`}>
