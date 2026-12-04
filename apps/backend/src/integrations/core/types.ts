@@ -28,6 +28,8 @@ export enum ExternalSourcePlatform {
   INSTAGRAM = 'instagram',
   FACEBOOK = 'facebook',
   X = 'x',
+  // Webhook route for Facebook/Instagram sources connected through Zernio; not a sourceType.
+  ZERNIO = 'zernio',
 }
 
 export interface IngestionOptions {

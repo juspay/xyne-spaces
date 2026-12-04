@@ -49,7 +49,7 @@ class SocialMediaService {
     try {
       const syncStartedAt = new Date();
       const source = await this.getSourceContext(sourceId);
-      const adapter = adapterRegistry.getAdapter(source.sourceType);
+      const adapter = adapterRegistry.getAdapterForSource(source);
       const results = await externalSourceCore.ingest(adapter, source.name, undefined, source, options);
       const synced = results.filter((result) => result.action === 'created').length;
       // syncStartedAt is only a correct cursor for a provider whose fetch window is keyed on
@@ -109,7 +109,7 @@ class SocialMediaService {
     const source = await this.getSourceContext(externalMessage.externalSourceId);
     if (source.workspaceId !== params.workspaceId) throw new Error('Conversation not found');
 
-    const adapter = adapterRegistry.getAdapter(source.sourceType);
+    const adapter = adapterRegistry.getAdapterForSource(source);
     if (!adapter.sendInteractionReply) {
       throw new Error(`Replies are not supported for source type: ${source.sourceType}`);
     }

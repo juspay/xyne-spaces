@@ -620,6 +620,7 @@ import {
   zeroQuery,
   zeroQueryFallback,
   zohoUploadController,
+  zernioConnectCallback,
 } from './controllers';
 
 /**
@@ -1161,6 +1162,7 @@ export const routes = implement(api, {
       facebookOAuthCallback,
       instagramOAuthStart,
       instagramOAuthCallback,
+      zernioConnectCallback,
       appStoreConnect: connectAppStoreDesk,
       googlePlayConnect: connectGooglePlayDesk,
       facebookDataDeletion: handleFacebookDataDeletion,

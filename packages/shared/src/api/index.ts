@@ -399,6 +399,7 @@ export const auth = defineAuth(api, {
       xOAuthCallback: 'public',
       xOAuthCallbackUrl: 'session',
       xOAuthStart: 'session',
+      zernioConnectCallback: 'public',
     },
     workspaceDesk: 'session',
     telephony: 'session',

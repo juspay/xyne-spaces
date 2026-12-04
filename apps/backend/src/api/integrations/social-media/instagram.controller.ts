@@ -20,6 +20,7 @@ import { authorizeSocialMediaManager, canAccessSocialMediaChannel } from '@/inte
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { ContractError, controller, redirect } from '@/framework/api';
+import { isZernioConnectEnabled, startZernioConnect } from './zernio.controller';
 import { html } from '@/framework/api';
 
 const TAG = '[InstagramRoutes]';
@@ -63,6 +64,22 @@ export const oauthStart = controller(api.integrations.socialMedia.instagramOAuth
       const setup = parsed.data;
 
       await validateOAuthDeskSetup(setup, workspaceId);
+
+      if (isZernioConnectEnabled()) {
+        return {
+          authorizationUrl: await startZernioConnect(input, {
+            provider: 'instagram',
+            userId,
+            workspaceId,
+            channelName: setup.name,
+            projectId: setup.projectId,
+            boardId: setup.boardId,
+            assigneeUserGroupId: setup.assigneeUserGroupId,
+            visibility: setup.visibility.toUpperCase() as 'PUBLIC' | 'PRIVATE',
+            platform: setup.platform,
+          }),
+        };
+      }
 
       const { state, codeChallenge } = await instagramOAuthStateService.create({
         userId,
@@ -117,12 +134,35 @@ export const reconnectInstagramDesk = controller(api.integrations.socialMedia.in
         }),
         db.externalSource.findFirst({
           where: { channelId, workspaceId, sourceType: ExternalSourcePlatform.INSTAGRAM },
-          select: { externalIdentifier: true },
+          select: { id: true, externalIdentifier: true },
         }),
       ]);
 
       if (!channel || !channel.projectId || !existingSource) {
         throw new ContractError(404, { error: 'Instagram desk configuration not found' });
+      }
+
+      if (isZernioConnectEnabled()) {
+        if (!existingSource.externalIdentifier) {
+          throw new ContractError(404, { error: 'Instagram desk configuration not found' });
+        }
+        return {
+          authorizationUrl: await startZernioConnect(input, {
+            provider: 'instagram',
+            mode: 'reconnect',
+            userId,
+            workspaceId,
+            channelId,
+            sourceId: existingSource.id,
+            expectedPlatformId: existingSource.externalIdentifier,
+            channelName: channel.name,
+            projectId: channel.projectId,
+            boardId: pref?.boardId ?? undefined,
+            assigneeUserGroupId: pref?.assigneeUserGroupId ?? undefined,
+            visibility: channel.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
+            platform,
+          }),
+        };
       }
 
       const { state, codeChallenge } = await instagramOAuthStateService.create({
@@ -185,6 +225,24 @@ export const addInstagramAccount = controller(api.integrations.socialMedia.insta
 
       if (!channel || !channel.projectId) {
         throw new ContractError(404, { error: 'Instagram desk configuration not found' });
+      }
+
+      if (isZernioConnectEnabled()) {
+        return {
+          authorizationUrl: await startZernioConnect(input, {
+            provider: 'instagram',
+            mode: 'add',
+            userId,
+            workspaceId,
+            channelId,
+            channelName: channel.name,
+            projectId: channel.projectId,
+            boardId: pref?.boardId ?? undefined,
+            assigneeUserGroupId: pref?.assigneeUserGroupId ?? undefined,
+            visibility: channel.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
+            platform,
+          }),
+        };
       }
 
       const { state, codeChallenge } = await instagramOAuthStateService.create({
@@ -577,6 +635,26 @@ export const reconnectInstagramAccount = controller(api.integrations.socialMedia
 
       if (!channel || !channel.projectId || !source?.externalIdentifier) {
         throw new ContractError(404, { error: 'Instagram desk configuration not found' });
+      }
+
+      if (isZernioConnectEnabled()) {
+        return {
+          authorizationUrl: await startZernioConnect(input, {
+            provider: 'instagram',
+            mode: 'reconnect',
+            userId: input.user!.id,
+            workspaceId,
+            channelId,
+            sourceId,
+            expectedPlatformId: source.externalIdentifier,
+            channelName: channel.name,
+            projectId: channel.projectId,
+            boardId: pref?.boardId ?? undefined,
+            assigneeUserGroupId: pref?.assigneeUserGroupId ?? undefined,
+            visibility: channel.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
+            platform,
+          }),
+        };
       }
 
       const { state, codeChallenge } = await instagramOAuthStateService.create({

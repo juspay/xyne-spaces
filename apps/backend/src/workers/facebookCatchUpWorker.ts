@@ -15,7 +15,8 @@ const TAG = '[FacebookCatchUpWorker]';
 class FacebookCatchUpWorker {
   async run(): Promise<void> {
     const sources = await db.externalSource.findMany({
-      where: { sourceType: ExternalSourcePlatform.FACEBOOK, isActive: true },
+      // Zernio-connected Pages have no Page token to read history with.
+      where: { sourceType: ExternalSourcePlatform.FACEBOOK, isActive: true, NOT: { name: { startsWith: 'zernio-' } } },
       select: { id: true, workspaceId: true },
     });
     logger.info(`${TAG} Catching up ${sources.length} Facebook Page(s)`);

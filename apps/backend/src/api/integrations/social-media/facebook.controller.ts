@@ -27,6 +27,7 @@ import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { ContractError, controller, redirect } from '@/framework/api';
+import { isZernioConnectEnabled, startZernioConnect } from './zernio.controller';
 
 const TAG = '[FacebookRoutes]';
 
@@ -135,6 +136,23 @@ export const oauthStart = controller(api.integrations.socialMedia.facebookOAuthS
 
       await validateOAuthDeskSetup(setup, workspaceId);
 
+      const visibility = setup.visibility.toUpperCase() as 'PUBLIC' | 'PRIVATE';
+      if (isZernioConnectEnabled()) {
+        return {
+          authorizationUrl: await startZernioConnect(input, {
+            provider: 'facebook',
+            userId,
+            workspaceId,
+            channelName: setup.name,
+            projectId: setup.projectId,
+            boardId: setup.boardId,
+            assigneeUserGroupId: setup.assigneeUserGroupId,
+            visibility,
+            platform: setup.platform,
+          }),
+        };
+      }
+
       const { state } = await facebookOAuthStateService.create({
         userId,
         workspaceId,
@@ -168,6 +186,12 @@ export const addFacebookPage = controller(api.integrations.socialMedia.facebookA
       const desk = await existingDeskState(channelId, workspaceId);
       if (!desk) {
         throw new ContractError(404, { error: 'Facebook desk configuration not found' });
+      }
+
+      if (isZernioConnectEnabled()) {
+        return {
+          authorizationUrl: await startZernioConnect(input, { provider: 'facebook', mode: 'add', userId, workspaceId, platform, ...desk }),
+        };
       }
 
       const { state } = await facebookOAuthStateService.create({
@@ -204,6 +228,21 @@ export const reconnectFacebookPage = controller(api.integrations.socialMedia.fac
       ]);
       if (!desk || !source?.externalIdentifier) {
         throw new ContractError(404, { error: 'Facebook desk configuration not found' });
+      }
+
+      if (isZernioConnectEnabled()) {
+        return {
+          authorizationUrl: await startZernioConnect(input, {
+            provider: 'facebook',
+            mode: 'reconnect',
+            userId,
+            workspaceId,
+            platform,
+            sourceId,
+            expectedPlatformId: source.externalIdentifier,
+            ...desk,
+          }),
+        };
       }
 
       const { state } = await facebookOAuthStateService.create({

@@ -20,6 +20,8 @@ class InstagramTokenRefreshWorker {
       where: {
         sourceType: ExternalSourcePlatform.INSTAGRAM,
         isActive: true,
+        // Zernio keeps the tokens of accounts connected through it.
+        NOT: { name: { startsWith: 'zernio-' } },
       },
       select: { id: true, credentials: true },
     });

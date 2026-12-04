@@ -54,6 +54,7 @@ export { callback as callback_slackUser, connect as connect_slackUser, disconnec
 export { addAppStoreApps, connectAppStoreDesk, disconnectAppStoreApp, reconnectAppStoreApp, replaceAppStoreCredentials } from '@/api/integrations/social-media/app-store.controller';
 export { disconnectSocialMediaDesk, replyFromSocialMedia, syncSocialMediaDesk } from '@/api/integrations/social-media/desk.controller';
 export { addFacebookPage, disconnectFacebookPage, handleFacebookDataDeletion, oauthCallback as facebookOAuthCallback, oauthStart as facebookOAuthStart, reconnectFacebookPage } from '@/api/integrations/social-media/facebook.controller';
+export { zernioConnectCallback } from '@/api/integrations/social-media/zernio.controller';
 export { addGooglePlayApps, connectGooglePlayDesk, disconnectGooglePlayApp, reconnectGooglePlayApp, replaceGooglePlayCredentials } from '@/api/integrations/social-media/google-play.controller';
 export { addInstagramAccount, customerHistory, dataDeletionStatus, disconnectInstagramAccount, disconnectInstagramDesk, handleInstagramDataDeletion, instagramDataDeletionStatus, oauthCallback as instagramOAuthCallback, oauthStart as instagramOAuthStart, reconnectInstagramAccount, reconnectInstagramDesk } from '@/api/integrations/social-media/instagram.controller';
 export { xAccountDisconnect, xAccountReconnect, xAccounts, xAddAccount, xAppKeys, xchatDisable, xchatEnable, xOAuthCallback, xOAuthCallbackUrl, xOAuthStart } from '@/api/integrations/social-media/x.controller';

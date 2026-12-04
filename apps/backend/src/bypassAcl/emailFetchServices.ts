@@ -140,6 +140,16 @@ export function catchUpSocialMediaSource(workspaceId: string, sourceId: string):
   );
 }
 
+export function pollZernioSource(workspaceId: string, sourceId: string): Promise<number> {
+  return asService(
+    ['ExternalSource', 'Ticket', 'Email'],
+    'zernio poll worker: background job has no request context, scope opened per source workspace',
+    'zernio-poll-worker',
+    workspaceId,
+    async () => (await socialMediaService.syncSource(sourceId)).synced,
+  );
+}
+
 /**
  * Relocated from workers/emailClassificationWorker.ts's processJob. Background job → no
  * request context; classification writes (ticket assignment, activity, workload) need

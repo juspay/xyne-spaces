@@ -71,7 +71,13 @@ export class ExternalSourceRepository {
   // source name (e.g. after a manual DB fix or in production where user_id is returned).
   async findInstagramByExternalIdentifier(externalIdentifier: string) {
     return await this.db.externalSource.findFirst({
-      where: { sourceType: ExternalSourcePlatform.INSTAGRAM, externalIdentifier, isActive: true },
+      where: {
+        sourceType: ExternalSourcePlatform.INSTAGRAM,
+        externalIdentifier,
+        isActive: true,
+        // Meta's own webhooks must never land on an account connected through Zernio.
+        NOT: { name: { startsWith: 'zernio-' } },
+      },
     });
   }
 

@@ -7,6 +7,7 @@ import { recapWorker } from './recapWorker';
 import { deskReportWorker } from './deskReportWorker';
 import { instagramTokenRefreshWorker } from './instagramTokenRefreshWorker';
 import { facebookCatchUpWorker } from './facebookCatchUpWorker';
+import { zernioPollWorker } from './zernioPollWorker';
 
 /**
  * Worker Scheduler
@@ -22,6 +23,7 @@ export class WorkerScheduler {
     private deskReportCleanupQueue: Bull.Queue | null = null;
     private instagramTokenRefreshQueue: Bull.Queue | null = null;
     private facebookCatchUpQueue: Bull.Queue | null = null;
+    private zernioPollQueue: Bull.Queue | null = null;
 
     /**
      * Start all workers
@@ -359,6 +361,28 @@ export class WorkerScheduler {
             logger.info('[WORKER_SCHEDULER] Facebook catch-up is disabled (ENABLE_SOCIAL_MEDIA_SYNC_WORKER=false)');
         }
 
+        // Zernio poll — pulls Facebook/Instagram accounts connected through Zernio
+        if (config.ZERNIO_POLL_ENABLED) {
+            this.zernioPollQueue = new Bull('zernio-poll', { redis: workerRedisConfig });
+            // Concurrency 1: a slow poll must not overlap the next one (they share Zernio's rate limit).
+            this.zernioPollQueue.process(1, async () => {
+                await zernioPollWorker.run();
+            });
+            const every = config.ZERNIO_POLL_INTERVAL_MINUTES;
+            await this.zernioPollQueue.add(
+                {},
+                {
+                    repeat: { cron: every === 1 ? '* * * * *' : `*/${every} * * * *` },
+                    jobId: 'zernio-poll-repeatable',
+                    removeOnComplete: true,
+                    removeOnFail: true,
+                },
+            );
+            logger.info(`[WORKER_SCHEDULER] Zernio poll scheduled via Bull (every ${every} min)`);
+        } else {
+            logger.info('[WORKER_SCHEDULER] Zernio poll is disabled (ZERNIO_POLL_ENABLED=false)');
+        }
+
         this.isRunning = true;
         logger.info('[WORKER_SCHEDULER] All workers started');
     }
@@ -404,6 +428,10 @@ export class WorkerScheduler {
             this.instagramTokenRefreshQueue = null;
         }
 
+        if (this.zernioPollQueue) {
+            await this.zernioPollQueue.close();
+            this.zernioPollQueue = null;
+        }
         if (this.facebookCatchUpQueue) {
             await this.facebookCatchUpQueue.close();
             this.facebookCatchUpQueue = null;

@@ -42,6 +42,17 @@ class AdapterRegistry {
   }
 
   /**
+   * Adapter that ingests and replies for this source. Usually the one for its sourceType, but a
+   * Facebook/Instagram source connected through Zernio (`zernio-{accountId}`) goes through Zernio.
+   */
+  getAdapterForSource(source: { name: string; sourceType: string }): ExternalSourceAdapter {
+    if (source.name.startsWith(`${ExternalSourcePlatform.ZERNIO}-`)) {
+      return this.getAdapter(ExternalSourcePlatform.ZERNIO);
+    }
+    return this.getAdapter(source.sourceType);
+  }
+
+  /**
    * Check if adapter exists for a sourceName
    *
    * @param sourceName - Source name to check
@@ -109,6 +120,7 @@ class AdapterRegistry {
     instagram: ExternalSourcePlatform.INSTAGRAM,
     facebook: ExternalSourcePlatform.FACEBOOK,
     x: ExternalSourcePlatform.X,
+    zernio: ExternalSourcePlatform.ZERNIO,
   };
 
   private tryMapStringToPlatform(platformStr: string): ExternalSourcePlatform | undefined {

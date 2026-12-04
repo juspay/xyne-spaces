@@ -201,6 +201,20 @@ export const integrationsSocialMedia = route('/social-media', {
     redirect: true,
     response: z.never(),
   },
+  /** Where Zernio sends the browser back after a Facebook/Instagram connect through Zernio. */
+  zernioConnectCallback: {
+    method: 'GET',
+    path: '/zernio/callback',
+    query: z.object({
+      state: z.string().optional(),
+      connected: z.string().optional(),
+      accountId: z.string().optional(),
+      error: z.string().optional(),
+      error_message: z.string().optional(),
+    }),
+    redirect: true,
+    response: z.never(),
+  },
   appStoreConnect: { method: 'POST', path: '/app-store/connect', body: storeBody, response: createdDesk },
   googlePlayConnect: { method: 'POST', path: '/google-play/connect', body: storeBody, response: createdDesk },
   /** Meta asks to delete a user's data (a form post with `signed_request`). */
