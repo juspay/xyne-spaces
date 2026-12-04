@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request } from "express";
+import type { SpacesActor } from "./identity.js";
 
 const state = vi.hoisted(() => ({
   requesterId: undefined as string | undefined,
@@ -42,7 +43,12 @@ const {
 const { capabilitiesFor, PRIVILEGED_BODY_FIELDS, GATED_BODY_FIELDS, dispatchSpacesRun } =
   await import("./dispatch.js");
 
-/** One of every actor kind, for the checks that must hold across all of them. */
+/** One of every actor kind, for the checks that must hold across all of them.
+ *
+ *  Exhaustiveness is enforced by the type assertion below rather than by memory:
+ *  adding a kind to SpacesActor without adding a sample here fails to COMPILE.
+ *  Before that assertion existed the list silently drifted — dailyBriefRun and
+ *  harnessFallback were both missing, so every sweep below skipped them. */
 const ALL_ACTORS = [
   { kind: "user" as const, userId: "u", orgId: "o" },
   { kind: "retry" as const, userId: "u", orgId: "o", conversationId: "c", agentSlug: "a" },
@@ -61,7 +67,16 @@ const ALL_ACTORS = [
   { kind: "awakeningRun" as const, userId: "u", agentSlug: "a" },
   { kind: "slackMention" as const, userId: "u", agentSlug: "a" },
   { kind: "channelRun" as const, userId: "u", agentSlug: "a" },
+  { kind: "dailyBriefRun" as const, userId: "u", agentSlug: "a" },
+  { kind: "harnessFallback" as const, userId: "u", orgId: "o", agentSlug: "a" },
 ];
+
+// Any SpacesActor kind missing from ALL_ACTORS lands in MissingActorKinds, which
+// stops the assignment below compiling. The tuple wrapper keeps the conditional
+// from distributing over a union of several missing kinds.
+type MissingActorKinds = Exclude<SpacesActor["kind"], (typeof ALL_ACTORS)[number]["kind"]>;
+const _allActorKindsAreSampled: [MissingActorKinds] extends [never] ? true : false = true;
+void _allActorKindsAreSampled;
 
 const jwt = (tag: string) => `h-${tag}.p-${tag}.s-${tag}`;
 
@@ -395,6 +410,26 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       fields: ["channelDelivery", "triggerSource", "eventType", "progressUrl", "agentConfig", "providerConfigs"],
       eventTypes: ["APP_MENTIONED", "DIRECT_MESSAGE"],
       triggers: ["whatsapp", "whatsapp-cloud"],
+    }],
+    // The scheduled daily brief. Narrowest headless grant in the model: it reads
+    // the SSE stream itself, so no callbackUrl/progressUrl, and sends no
+    // agentConfig or providerConfigs — eventType is the only gated field, and
+    // "daily_brief" the only value it may claim.
+    ["dailyBriefRun", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["eventType"],
+      eventTypes: ["daily_brief"],
+      triggers: [],
+    }],
+    // A harness run failing over to the server, replaying run-stream's or
+    // agent-chat's body — so the grant is exactly what those two carry. NOT
+    // granted providerConfigs even though the stashed body holds it: the caller
+    // strips the decrypted keys and prepareRun re-resolves them.
+    ["harnessFallback", {
+      runShaping: true, bodyTrust: true, skip: true,
+      fields: ["callbackUrl", "progressUrl", "agentConfig"],
+      eventTypes: [],
+      triggers: [],
     }],
   ];
 
