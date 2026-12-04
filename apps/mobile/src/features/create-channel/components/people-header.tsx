@@ -155,7 +155,13 @@ export function PeopleHeader({
           ) : (
             // The count rolls the digits that change; the word stays put.
             <View accessible accessibilityLabel={`${count} selected`} style={styles.selectedLine}>
-              <RollingCount count={count} fontSize={SUBTITLE_SIZE} fontWeight='400' color={muted} />
+              <RollingCount
+                count={count}
+                align='start'
+                fontSize={SUBTITLE_SIZE}
+                fontWeight='400'
+                color={muted}
+              />
               <Text numberOfLines={1} style={[styles.subtitle, { color: muted }]}>
                 {' selected'}
               </Text>

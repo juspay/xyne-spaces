@@ -27,6 +27,14 @@ export type RollingCountProps = {
    * its count, it has changed what it counts.
    */
   resetKey?: unknown;
+  /**
+   * Where the number sits in its box. Default `'center'`, for a badge.
+   * Centred, a change of width moves every digit sideways, so every digit
+   * rolls (10 → 11 rolls both: a 1 is narrower than a 0). `'start'` keeps
+   * the digits before a change where they are, so only the ones that change
+   * roll: use it for a count in a line of text.
+   */
+  align?: 'center' | 'start';
   /** The box the count sits in — a badge's shape and fill, or nothing. */
   style?: StyleProp<ViewStyle>;
   className?: string;
@@ -52,6 +60,7 @@ export function RollingCount({
   color,
   allowFontScaling = true,
   resetKey,
+  align = 'center',
   style,
   className,
   onLayout,
@@ -88,7 +97,7 @@ export function RollingCount({
       <NumberText
         pointerEvents='none'
         style={StyleSheet.absoluteFill}
-        center
+        center={align === 'center'}
         value={count}
         max={max}
         animated={animated}
