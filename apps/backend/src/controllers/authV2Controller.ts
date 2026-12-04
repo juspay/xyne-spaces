@@ -604,8 +604,8 @@ export class AuthV2Controller {
 
   /**
    * The only place a JWT is re-minted. Credential is the `xs` cookie (org-level auth session);
-   * the workspace comes from `xyne_last_workspace`, falling back to the session's latest access
-   * row. Any failure is a 401 → the client goes to login. No provider token check: revocation
+   * the workspace comes from `xyne_last_workspace` when the session has an ACTIVE access row for
+   * it, otherwise from the session's latest access row. Any failure is a 401 → the client goes to login. No provider token check: revocation
    * is the auth session's status/expiry plus the member's and user's own state.
    */
   refreshSession = controller(api.auth.refreshSession, async (input, reply) => {
@@ -624,10 +624,21 @@ export class AuthV2Controller {
         });
       }
 
+      // The cookie is client-controlled: honour it only for a workspace this session already
+      // entered (login, switch or create recorded an ACTIVE access row), never to enter a new one.
       const lastWorkspaceCookie = input.cookies?.[LAST_WORKSPACE_COOKIE];
-      const workspaceId =
-        (typeof lastWorkspaceCookie === 'string' && lastWorkspaceCookie) ||
-        (await authSessionService.lastWorkspaceId(session.id));
+      let workspaceId: string | null = null;
+      if (typeof lastWorkspaceCookie === 'string' && lastWorkspaceCookie) {
+        if (await authSessionService.hasWorkspaceAccess(session.id, lastWorkspaceCookie)) {
+          workspaceId = lastWorkspaceCookie;
+        } else {
+          logger.warn(`[${requestId}] Ignoring xyne_last_workspace: session never entered that workspace`, {
+            authSessionId: session.id,
+            cookieWorkspaceId: lastWorkspaceCookie,
+          });
+        }
+      }
+      workspaceId ??= await authSessionService.lastWorkspaceId(session.id);
       if (!workspaceId) {
         logger.warn(`[${requestId}] Refresh rejected: no workspace to refresh for`, { authSessionId: session.id });
         throw new ContractError(401, {
