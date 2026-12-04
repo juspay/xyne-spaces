@@ -23,11 +23,18 @@ import type {
   TransitEncryptResult,
   TransitServerKeys,
   WrappedKey,
-  YSweetSocketKey,
   YSweetDocKey,
   SealYSweetDocKeyInput,
   RecordingStorageKey,
   SealRecordingStorageKeyInput,
+  OpenCanvasContentKeyResult,
+  OpenCanvasContentKeyInput,
+  GrantCanvasKeyToIngressInput,
+  CanvasProxyGrant,
+  BuildCanvasReplyInput,
+  SealedCanvasReply,
+  EncryptCanvasUpdateInput,
+  EncryptCanvasUpdateResult,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -62,10 +69,6 @@ const provider: EncryptionProvider = {
   async transitClientKey(_sessionId: string): Promise<string | undefined> {
     if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return undefined;
     return unsupported('transitClientKey');
-  },
-
-  async mintYSweetSocketKey(_sessionId: string, _docId: string): Promise<YSweetSocketKey> {
-    return unsupported('mintYSweetSocketKey');
   },
 
   async encryptBatch(items: EncryptBatchItem[]): Promise<string[]> {
@@ -160,6 +163,24 @@ const provider: EncryptionProvider = {
 
   async generateKey(_input: GenerateKeyInput): Promise<WrappedKey> {
     return unsupported('generateKey');
+  },
+
+  async openCanvasContentKey(_input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult> {
+    if (!config.ysweet.contentEncryption) return { wrappedKey: null, created: false };
+    return unsupported('openCanvasContentKey');
+  },
+
+  async grantCanvasKeyToIngress(_input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null> {
+    return unsupported('grantCanvasKeyToIngress');
+  },
+
+  async buildCanvasReply(_input: BuildCanvasReplyInput): Promise<SealedCanvasReply> {
+    return unsupported('buildCanvasReply');
+  },
+
+  async encryptCanvasUpdate(_input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult> {
+    if (!config.ysweet.contentEncryption) return { encrypted: false };
+    return unsupported('encryptCanvasUpdate');
   },
 
   async getTransitClientManifest(

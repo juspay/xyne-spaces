@@ -9,7 +9,7 @@ import { decrypt, encrypt } from '@/services/encryptionService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { GoogleDocsApiError, googleDocsService } from '@/services/googleDocsService';
 import { callSubject, isRecording } from '@/utils/callTypeUtils';
-import { readFromYSweet } from '@/utils/ysweetUtils';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
 import {
   appendRecordingGoogleDocLink,
   readRecordingGoogleDocLinks,
@@ -61,20 +61,19 @@ async function getRecordingDocAccessToken(userId: string): Promise<string | null
 async function readDetailedSummary(
   canvasId: string | null,
   workspaceId: string,
-  userId: string
 ): Promise<string | null> {
   if (!canvasId) return null;
 
   const canvas = await db.canvas.findFirst({
     where: { id: canvasId, workspaceId },
-    select: { id: true, content: true },
+    select: { id: true, content: true, isCollaborative: true },
   });
   if (!canvas) return null;
 
-  const ySweetBlocks = await readFromYSweet(canvas.id, userId);
-  const storedBlocks = Array.isArray(canvas.content) ? canvas.content : [];
-  const blocks = ySweetBlocks.length > 0 ? ySweetBlocks : storedBlocks;
-  return blocks.length > 0 ? convertBlockNoteToMarkdown(blocks) : null;
+  // never a keyed canvas's text; it is left out of the export.
+  const read = await readCanvasContent(canvas);
+  if (read.encrypted) return null;
+  return read.blocks.length > 0 ? convertBlockNoteToMarkdown(read.blocks) : null;
 }
 
 /**
@@ -158,7 +157,7 @@ export class RecordingGoogleDocController {
         typeof metadata?.detailedSummaryCanvasId === 'string'
           ? metadata.detailedSummaryCanvasId
           : null;
-      const detailedSummary = await readDetailedSummary(detailedSummaryCanvasId, workspaceId, userId).catch(
+      const detailedSummary = await readDetailedSummary(detailedSummaryCanvasId, workspaceId).catch(
         () => null,
       );
       const summary = detailedSummary?.trim() || call.aiSummary?.trim();
@@ -222,7 +221,7 @@ export class RecordingGoogleDocController {
         typeof metadata?.detailedSummaryCanvasId === 'string'
           ? metadata.detailedSummaryCanvasId
           : null;
-      const detailedSummary = await readDetailedSummary(detailedSummaryCanvasId, workspaceId, userId).catch(
+      const detailedSummary = await readDetailedSummary(detailedSummaryCanvasId, workspaceId).catch(
         (error) => {
           logger.warn('[RecordingGoogleDoc] Could not read detailed summary canvas', {
             callId,

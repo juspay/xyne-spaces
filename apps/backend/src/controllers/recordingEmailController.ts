@@ -1,17 +1,23 @@
 import { type api, ChannelType, RecordingType, type RouteBody, type RouteResponse } from '@xyne/shared';
+import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
+import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callShareService, type CallAccessLevel } from '@/services/callShareService';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
+import { getEncryptionProvider, type CanvasRef } from '@/services/encryption';
+import { GoogleService } from '@/services/googleService';
+import { MicrosoftDeskService } from '@/services/microsoftDeskService';
 import { transcriptService } from '@/services/transcriptService';
 import { normalizeStoragePath } from '@xyne/storage';
 import { callSubject, isRecording } from '@/utils/callTypeUtils';
 import { extractEmailAddress } from '@/utils/email';
-import { readFromYSweet } from '@/utils/ysweetUtils';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
+import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
 
 type SendRecordingEmailInput = RouteBody<typeof api.calls.call.sendEmail>;
@@ -38,6 +44,9 @@ interface RecordingEmailSender {
   email: string;
   name: string;
 }
+
+/** A keyed canvas goes out as a canvasRef token; the egress proxy puts its Markdown in. */
+type EmailAttachment = OutgoingAttachment & { canvasRef?: CanvasRef; canvasRefNonce?: string };
 
 /** A refusal, answered as `{ error }` with its status. */
 export class RecordingEmailError extends Error {
@@ -421,24 +430,33 @@ export class RecordingEmailController {
     workspaceId: string,
     userId: string,
     fallbackTitle: string
-  ): Promise<OutgoingAttachment> {
+  ): Promise<EmailAttachment> {
     const canvasId = await this.resolveAccessibleCanvasId(canvasIdOrAccessId, workspaceId, userId);
     if (!canvasId) {
       throw new RecordingEmailError('You no longer have access to this canvas attachment', 403);
     }
     const canvas = await db.canvas.findFirst({
       where: { id: canvasId, workspaceId },
-      select: { id: true, title: true, content: true },
+      select: { id: true, title: true, content: true, isCollaborative: true },
     });
     if (!canvas) {
       throw new RecordingEmailError('Canvas attachment is no longer available', 400);
     }
 
-    const ySweetBlocks = await readFromYSweet(canvas.id, userId);
-    const storedBlocks = Array.isArray(canvas.content) ? canvas.content : [];
-    const markdown = await convertBlockNoteToMarkdown(
-      ySweetBlocks.length > 0 ? ySweetBlocks : storedBlocks
-    );
+    const name = `${filenameStem(canvas.title, fallbackTitle)}.md`;
+    const read = await readCanvasContent(canvas);
+    if (read.encrypted) {
+      if (!config.internal.transitProxyEnabled) {
+        throw new RecordingEmailError('Encrypted canvases can be emailed only through the transit proxy', 409);
+      }
+      return {
+        name,
+        contentType: 'text/markdown',
+        content: '',
+        canvasRef: { canvasId: canvas.id, workspaceId, content: read.blob },
+      };
+    }
+    const markdown = await convertBlockNoteToMarkdown(read.blocks);
     const content = Buffer.from(
       `# ${canvas.title || fallbackTitle}\n\n${markdown}`.trimEnd() + '\n',
       'utf8'
@@ -450,11 +468,7 @@ export class RecordingEmailController {
       );
     }
 
-    return {
-      name: `${filenameStem(canvas.title, fallbackTitle)}.md`,
-      contentType: 'text/markdown',
-      content,
-    };
+    return { name, contentType: 'text/markdown', content };
   }
 
   private async buildAttachments(
@@ -462,9 +476,9 @@ export class RecordingEmailController {
     workspaceId: string,
     userId: string,
     selectedKinds: readonly RecordingEmailAttachmentKind[]
-  ): Promise<OutgoingAttachment[]> {
+  ): Promise<EmailAttachment[]> {
     const selected = new Set(selectedKinds);
-    const attachments: OutgoingAttachment[] = [];
+    const attachments: EmailAttachment[] = [];
 
     if (selected.has('transcript')) {
       if (!call.transcript) {
@@ -527,6 +541,15 @@ export class RecordingEmailController {
           'detailed-summary'
         )
       );
+    }
+
+    const nonce = newCanvasRefNonce();
+    let ref = 0;
+    for (const attachment of attachments) {
+      if (attachment.canvasRef) {
+        attachment.canvasRefNonce = nonce;
+        attachment.content = canvasRefToken(nonce, ref++);
+      }
     }
 
     const totalBytes = attachments.reduce(
@@ -595,22 +618,35 @@ export class RecordingEmailController {
     const cc = normalizeRecipients(input.cc).filter((email) => !toSet.has(email));
     const attachments = await this.buildAttachments(call, workspaceId, userId, input.attachments);
 
-    const adapter = adapterRegistry.getAdapter(sender.sourceName);
-    if (!adapter.sendMailNew) {
-      throw new RecordingEmailError('The connected email provider cannot send new email', 400);
+    const refs = attachments.flatMap((a) => (a.canvasRef ? [a.canvasRef] : []));
+    const nonce = attachments.find((a) => a.canvasRefNonce)?.canvasRefNonce;
+    let result: { messageId?: string; threadId?: string };
+    if (refs.length > 0 && nonce) {
+      result = await this.sendThroughEgress(sender, workspaceId, { refs, nonce }, {
+        subject: input.subject.trim(),
+        content: input.body,
+        to,
+        cc,
+        fromEmailAddress: sender.email,
+        attachments,
+      });
+    } else {
+      const adapter = adapterRegistry.getAdapter(sender.sourceName);
+      if (!adapter.sendMailNew) {
+        throw new RecordingEmailError('The connected email provider cannot send new email', 400);
+      }
+      result = await adapter.sendMailNew({
+        encryptedCredentials: sender.encryptedCredentials,
+        sourceId: sender.sourceId,
+        subject: input.subject.trim(),
+        body: input.body,
+        to,
+        cc,
+        bcc: [],
+        fromEmailAddress: sender.email,
+        ...(attachments.length > 0 ? { fileAttachments: attachments } : {}),
+      });
     }
-
-    const result = await adapter.sendMailNew({
-      encryptedCredentials: sender.encryptedCredentials,
-      sourceId: sender.sourceId,
-      subject: input.subject.trim(),
-      body: input.body,
-      to,
-      cc,
-      bcc: [],
-      fromEmailAddress: sender.email,
-      ...(attachments.length > 0 ? { fileAttachments: attachments } : {}),
-    });
 
     logger.info('[RecordingEmail] sent', {
       callId: call.externalId,
@@ -621,6 +657,73 @@ export class RecordingEmailController {
       externalMessageId: result.messageId ?? null,
     });
     return { success: true as const, messageId: result.messageId, threadId: result.threadId };
+  }
+
+  /**
+   * E4 for keyed canvases: the backend builds the provider message with canvasRef tokens for their
+   * bodies, Enc seals it for the mail target, and the egress proxy fills the text in and sends it.
+ */
+  private async sendThroughEgress(
+    sender: RecordingEmailSender,
+    workspaceId: string,
+    canvasRefs: CanvasRefs,
+    mail: {
+      subject: string;
+      content: string;
+      to: string[];
+      cc: string[];
+      fromEmailAddress: string;
+      attachments: OutgoingAttachment[];
+    }
+  ): Promise<{ messageId?: string; threadId?: string }> {
+    const provider =
+      sender.sourceName === ExternalSourcePlatform.GOOGLE
+        ? 'gmail'
+        : sender.sourceName === ExternalSourcePlatform.MICROSOFT
+          ? 'graph'
+          : null;
+    if (!provider) {
+      throw new RecordingEmailError('The connected email provider cannot send encrypted canvases', 400);
+    }
+    const { accessToken, body } = await (provider === 'gmail'
+      ? GoogleService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
+      : MicrosoftDeskService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
+    ).buildNewEmail(mail);
+    const { sealed } = await getEncryptionProvider().sealEvent({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      workspaceId,
+      body,
+      // Gmail: RFC 2045 base64 folded at 76 chars. Graph: plain base64 `contentBytes`.
+      canvasRefs: canvasRefs.refs.map((r) => ({
+        ...r,
+        encode: provider === 'gmail' ? 'base64-mime' : 'base64',
+      })),
+      canvasRefNonce: canvasRefs.nonce,
+      target: { type: 'mail', provider, accessToken },
+    });
+    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sealed }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(config.internal.transitProxyEgressTimeoutMs),
+    });
+    const text = await response.text().catch(() => '');
+    if (!response.ok) {
+      // the refusal may echo the filled-in canvas text.
+      throw new Error(`Egress transit proxy refused the email with status ${response.status}`);
+    }
+    const delivered = JSON.parse(text) as { status?: number; body?: string };
+    const status = delivered.status ?? 0;
+    if (status < 200 || status >= 300) {
+      throw new Error(`The ${provider} send failed with status ${status}`);
+    }
+    // Gmail answers the sent message; Graph sendMail answers 202 with no body.
+    const sent =
+      provider === 'gmail' && delivered.body
+        ? (JSON.parse(delivered.body) as { id?: string; threadId?: string })
+        : {};
+    return { messageId: sent.id, threadId: sent.threadId };
   }
 }
 

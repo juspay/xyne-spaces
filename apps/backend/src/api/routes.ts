@@ -56,6 +56,8 @@ import {
   canvasLabels,
   canvasLabelSuggestions,
   canvasMentions,
+  canvasKey,
+  canvasOpen,
   channelController,
   channelEmailStatus,
   channelInfo,
@@ -241,8 +243,10 @@ import {
   instagramOAuthStart,
   installAppHandler,
   internalAutodraftCallback,
+  internalCanvasContent,
   internalCanvasRead,
   internalCanvasUpdate,
+  internalCanvasWrite,
   internalContentComposeBatch,
   internalContentExtract,
   internalContentExtractBatch,
@@ -455,6 +459,7 @@ import {
   sdlcRemoveChannelRepository,
   sdlcRepoCredentialBackfillRun,
   sdlcRepoCredentialBackfillStatus,
+  ysweetDocKeyBackfillRun,
   sdlcRepositoryContext,
   sdlcResetSandboxProfile,
   sdlcResolveRepositoryLink,
@@ -613,7 +618,6 @@ import {
   xOAuthStart,
   xorTry,
   xyneAIControllerV2,
-  ysweetAuth,
   ysweetValidateLegacy,
   zeroPush,
   zeroPushFallback,
@@ -1510,6 +1514,9 @@ export const routes = implement(api, {
     gmailWatchRenewal: {
       trigger: GmailWatchRenewalController.trigger,
     },
+    ysweetDocKeyBackfill: {
+      run: ysweetDocKeyBackfillRun,
+    },
   },
   auditLogs: {
     list: AuditLogController.list,
@@ -1640,6 +1647,8 @@ export const routes = implement(api, {
     claw: {
       create: clawCreateCanvas,
     },
+    open: canvasOpen,
+    key: canvasKey,
     labelSuggestions: canvasLabelSuggestions,
     labels: canvasLabels,
     addLabels: addCanvasLabels,
@@ -1678,7 +1687,6 @@ export const routes = implement(api, {
     review: communityReviewJoinRequest,
   },
   ysweet: {
-    auth: ysweetAuth,
     validate: ysweetValidateLegacy,
   },
   formFieldValues: {
@@ -1715,6 +1723,8 @@ export const routes = implement(api, {
     canvas: {
       read: internalCanvasRead,
       update: internalCanvasUpdate,
+      content: internalCanvasContent,
+      write: internalCanvasWrite,
     },
     transitProxy: {
       verifyToken: internalTransitProxyVerifyToken,

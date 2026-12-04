@@ -10,6 +10,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { PubSub, type ClientConfig } from '@google-cloud/pubsub';
 import { decrypt, encrypt } from './encryptionService';
 import { logger } from '@/utils/logger';
+import { CANVAS_REF_TOKEN } from '@/utils/canvasRef';
 import {
   GmailMessageData,
   GmailAttachment,
@@ -122,6 +123,17 @@ interface MimeOptions {
     isInline?: boolean;
   }>;
 }
+
+interface NewEmailParams {
+  subject: string;
+  content: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  fromEmailAddress?: string;
+  attachments?: MimeOptions['attachments'];
+}
+
 
 // ─── Service ────────────────────────────────────────────────────────────────
 
@@ -1125,6 +1137,17 @@ export class GoogleService {
 
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
 
+    const newEmailMime = (params: NewEmailParams): Promise<Buffer> =>
+      buildMimeMessage({
+        from: params.fromEmailAddress || credentials.email,
+        to: params.to,
+        cc: params.cc,
+        bcc: params.bcc,
+        subject: params.subject,
+        body: params.content,
+        ...(params.attachments && { attachments: params.attachments }),
+      });
+
     return {
       async replyToConversation(params: ReplyParams): Promise<ReplyResult> {
         const { inReplyTo, references } = await fetchThreadingHeaders(gmail, params.latestExternalMessageId);
@@ -1153,31 +1176,11 @@ export class GoogleService {
         return { messageId, threadId };
       },
 
-      async sendNewEmail(params: {
-        subject: string;
-        content: string;
-        to: string[];
-        cc?: string[];
-        bcc?: string[];
-        fromEmailAddress?: string;
-        attachments?: Array<{
-          name: string;
-          contentType: string;
-          content: Buffer | string;
-          cid?: string;
-          isInline?: boolean;
-        }>;
-      }): Promise<{ messageId: string; threadId: string; fromEmail: string }> {
+      async sendNewEmail(
+        params: NewEmailParams,
+      ): Promise<{ messageId: string; threadId: string; fromEmail: string }> {
         const fromHeader = params.fromEmailAddress || credentials.email;
-        const mime = await buildMimeMessage({
-          from: fromHeader,
-          to: params.to,
-          cc: params.cc,
-          bcc: params.bcc,
-          subject: params.subject,
-          body: params.content,
-          ...(params.attachments && { attachments: params.attachments }),
-        });
+        const mime = await newEmailMime(params);
 
         const response = await gmail.users.messages.send({
           userId: 'me',
@@ -1189,6 +1192,15 @@ export class GoogleService {
 
         logger.info(`${TAG} Gmail new email sent`, { messageId, threadId, from: fromHeader });
         return { messageId, threadId, fromEmail: fromHeader };
+      },
+
+      /** The MIME message and a fresh token, for the egress transit proxy's Gmail mail target. */
+      async buildNewEmail(params: NewEmailParams): Promise<{ accessToken: string; body: string }> {
+        const mime = await newEmailMime(params);
+        // Without access_token the client mints one: the stored one has no expiry and may be stale.
+        const { token } = await GoogleService.createOAuth2Client({ ...credentials, accessToken: '' }).getAccessToken();
+        if (!token) throw new Error('Could not get a Gmail access token');
+        return { accessToken: token, body: mime.toString('utf8') };
       },
     };
   }
@@ -1272,6 +1284,7 @@ function ensureReplyPrefix(subject: string): string {
 
 async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {
   const MailComposer = (await import('nodemailer/lib/mail-composer')).default;
+  const mimeFuncs = await import('nodemailer/lib/mime-funcs');
   return new MailComposer({
     from: opts.from,
     to: opts.to,
@@ -1282,16 +1295,25 @@ async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {
     ...(opts.inReplyTo && { inReplyTo: opts.inReplyTo }),
     ...(opts.references && { references: opts.references }),
     ...(opts.attachments?.length && {
-      attachments: opts.attachments.map(a => ({
-        ...(a.cid ? {} : { filename: a.name }),
-        content: a.content,
-        contentType: a.contentType,
-        ...(a.cid && {
-          cid: a.cid,
-          contentDisposition: 'inline',
-          headers: { 'X-Attachment-Id': a.cid },
-        }),
-      })),
+      attachments: opts.attachments.map(a =>
+        // Hand-built part: the egress proxy puts the canvas text in base64, never raw 8bit.
+        typeof a.content === 'string' && CANVAS_REF_TOKEN.test(a.content)
+          ? {
+              raw:
+                `Content-Type: ${a.contentType}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n` +
+                `Content-Disposition: ${mimeFuncs.buildHeaderValue({ value: 'attachment', params: { filename: a.name } })}\r\n\r\n${a.content}`,
+            }
+          : {
+              ...(a.cid ? {} : { filename: a.name }),
+              content: a.content,
+              contentType: a.contentType,
+              ...(a.cid && {
+                cid: a.cid,
+                contentDisposition: 'inline',
+                headers: { 'X-Attachment-Id': a.cid },
+              }),
+            },
+      ),
     }),
   } as never).compile().build() as unknown as Promise<Buffer>;
 }

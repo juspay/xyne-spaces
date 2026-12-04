@@ -308,6 +308,19 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
+  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
+  // holds their letters and values encrypted. Needs transit encryption.
+  // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
+  CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
+    .default(false)
+    .when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ZERO_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .when('ENC_WORKSPACE_PROVISION', { is: false, then: Joi.valid(false) })
+    .messages({
+      'any.only':
+        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs API_CLIENT_ENCRYPTION_ENABLED, ZERO_CLIENT_ENCRYPTION_ENABLED, ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION all true',
+    }),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
@@ -603,6 +616,8 @@ const envSchema = Joi.object({
     .uri()
     .default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_CALLBACK_URL: Joi.string().allow('').default('http://localhost:3001'),
+  // Turn on once claw-auth with the desk-canvas callback route is live: claw then reports there.
+  DESK_CANVAS_CALLBACK_VIA_CLAW_AUTH: Joi.boolean().default(false),
   ASK_AI_VERSION: Joi.string().valid('v1', 'v2').default('v2'),
   // Internal S2S key for service-to-service communication
   INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
@@ -1257,6 +1272,7 @@ export const config = {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
+    contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
   entityExtraction: {
     enabled: envVars.ENABLE_ENTITY_EXTRACTION,
@@ -1544,6 +1560,7 @@ export const config = {
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
     callbackUrl: (envVars.XYNE_CLAW_CALLBACK_URL || envVars.BACKEND_URL) as string,
+    deskCanvasCallbackViaClawAuth: envVars.DESK_CANVAS_CALLBACK_VIA_CLAW_AUTH as boolean,
     debugProxyTimeoutMs: envVars.CLAW_DEBUG_PROXY_TIMEOUT_MS as string,
   },
   internalS2sKey: envVars.INTERNAL_S2S_KEY as string,

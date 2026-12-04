@@ -42,7 +42,7 @@ export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.
     });
 
     const results = await getEncryptionProvider().backfillEntities(workspaces.flatMap((workspace) => (
-      ['WORKSPACE', 'WORKSPACE_STORAGE', 'WORKSPACE_CALLS'].map((entityType) => ({
+      ['WORKSPACE', 'WORKSPACE_STORAGE', 'WORKSPACE_CALLS', 'WORKSPACE_CANVAS'].map((entityType) => ({
         entityId: workspace.id,
         orgId: workspace.orgId,
         entityType,

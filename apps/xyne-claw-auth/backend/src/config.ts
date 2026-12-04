@@ -115,6 +115,8 @@ export const CONFIG = {
   // key that lives on the platform proxy can leave the credential's baseUrl
   // blank and hit this. Trailing slashes stripped so `${base}/v1/models` joins
   // cleanly.
+  // TODO(claw-enc): move to the claw encryption service
+  // Accepted interim gap: LLM calls carrying decrypted canvas text leave via LiteLLM/squid, not the gateway.
   litellmBaseUrl: (process.env["LITELLM_BASE_URL"] ?? "").replace(/\/+$/, ""),
   /**
    * Flip the claw → claw-auth transport from per-chunk HTTP POSTs to a single
@@ -156,6 +158,12 @@ export const CONFIG = {
   // public ingress out of the path. Falls back to spacesBackendUrl so dev /
   // single-node deploys keep working without setting two envs.
   spacesInternalUrl: process.env["SPACES_INTERNAL_URL"] ?? process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
+  // TODO(claw-enc): move to the claw encryption service
+  // Pinned role `claw`: `<version>:<64 hex P-256 scalar>` and Enc's PROXY_TRANSIT_SERVER_KEYS
+  // public halves `<version>:<base64 point>,...`. No ENC_S2S_KEY: Enc knows claw-auth by its mesh identity.
+  canvasClientKey: process.env["CLAW_CANVAS_CLIENT_KEY"] ?? "",
+  encProxyServerKeys: process.env["ENC_PROXY_SERVER_KEYS"] ?? "",
+  encryptionServiceUrl: (process.env["ENCRYPTION_SERVICE_URL"] ?? "").replace(/\/+$/, ""),
   /**
    * Read-only Postgres connection string to the Spaces DB. When set, claw-auth
    * fetches fresh user session credentials (token, sessionId, workspaceId)

@@ -356,7 +356,7 @@ export class App {
     this.app.use('/api/dashboard/claw', authenticateUserOrApp, dashboardClawRouter);
 
 
-    // /api/ysweet/{auth,validate} and /internal/ysweet/{validate,storage-key} are typed (api/ysweet,
+    // /api/ysweet/validate and /internal/ysweet/validate are typed (api/ysweet,
     // api/internal-api/ysweet); the y-sweet server's calls take the `ysweet-token` login.
     // The session login for every /api route below that has none of its own,
     // as the attachment routers mounted here used to run it (their uploads are typed routes now).
@@ -690,10 +690,10 @@ export class App {
       logger.warn('Continuing startup without Superposition client...');
     }
 
-    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate and /internal/ysweet/storage-key
+    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate
     // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 if it's empty). A missing
     // token here is silent at request time — every canvas connect, every 10s
-    // revalidation poll and every doc storage-key request just 401s — so surface
+    // revalidation poll just 401s — so surface
     // it loudly at boot instead. Warn, don't crash: an empty value is expected in
     // local dev where nothing calls these routes.
     if (!config.ysweet.serverToken) {

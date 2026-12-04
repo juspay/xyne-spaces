@@ -392,6 +392,8 @@ export interface VespaFileDocument extends VespaDocument {
   ticketId?: string;
   callType?: string;
   documentOutline?: string;
+  /** A keyed canvas's DB blob instead of `chunks`: the vespa gateway decrypts and chunks it. */
+  canvasContent?: { _enc: 'v1'; keyVersion: number; data: string; stateHash?: string; apply?: 'markdown' };
 }
 
 export interface PullRequestReference {
