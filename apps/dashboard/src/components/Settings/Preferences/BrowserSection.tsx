@@ -30,6 +30,7 @@ import {
   setLinkOpenExternalDefault,
   subscribeLinkOpenPref,
 } from '../../../utils/openLink';
+import { useArtifactOpenMode } from '../../../utils/artifactOpenMode';
 import { canClearBrowsingHistory, clearBrowsingHistory } from '../../InAppBrowser';
 
 const CARD = 'p-3 rounded-lg border border-border bg-muted/30';
@@ -300,19 +301,25 @@ function BrowserRow(props: { browser: BrowserImportBrowser }): ReactElement {
 /** Whether a clicked link opens in the system browser or the built-in one. */
 function OpenLinksCard(): ReactElement {
   const external = useSyncExternalStore(subscribeLinkOpenPref, getLinkOpenExternalDefault);
+  const linksOpenInSidePanel = useArtifactOpenMode() === 'side-panel';
+  const describe = (): string => {
+    if (linksOpenInSidePanel) {
+      return 'Links open as tabs in the side panel, like files and canvases · ⌘/Ctrl-click opens externally';
+    }
+    return external
+      ? 'Click opens externally · ⌘/Ctrl-click opens in the app browser'
+      : 'Click opens in the app browser · ⌘/Ctrl-click opens externally';
+  };
   return (
     <div className={cn(CARD, 'flex items-center justify-between gap-4')}>
       <div>
         <p className='text-sm font-medium text-foreground'>Open links in external browser</p>
-        <p className='mt-0.5 text-xs text-muted-foreground'>
-          {external
-            ? 'Click opens externally · ⌘/Ctrl-click opens in the app browser'
-            : 'Click opens in the app browser · ⌘/Ctrl-click opens externally'}
-        </p>
+        <p className='mt-0.5 text-xs text-muted-foreground'>{describe()}</p>
       </div>
       <Switch
         id='links-open-external-by-default'
-        checked={external}
+        checked={external && !linksOpenInSidePanel}
+        disabled={linksOpenInSidePanel}
         onCheckedChange={setLinkOpenExternalDefault}
       />
     </div>
