@@ -16,7 +16,12 @@ import {
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
-import { callDocumentService, numberTranscriptSegments, type CitationContext } from '@/services/callDocumentService';
+import {
+  callDocumentService,
+  numberTranscriptSegments,
+  type CitationContext,
+  type SealedSummaryInput,
+} from '@/services/callDocumentService';
 import { findExistingDetailedSummaryCanvas } from '@/services/canvasService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -82,6 +87,14 @@ interface DetailedSummaryCanvasResult {
  * (mirroring detailedSummaryCanvasId) and checked once at the top of
  * processTranscript — a second run with no new entries is a cheap no-op.
  */
+function sealedSummaryInput(call: Call, sealedTranscript: SealedTranscript): SealedSummaryInput {
+  return {
+    workspaceId: call.workspaceId,
+    transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
+    entryCount: sealedTranscript.stats.entryCount,
+  };
+}
+
 class NoteTakerTranscriptService {
   async processTranscript(call: Call, hasTranscript: boolean): Promise<void> {
     const callId = call.externalId;
@@ -255,8 +268,9 @@ class NoteTakerTranscriptService {
   /**
    * processTranscript for a sealed transcript: the backend sees only the header's counts. The
    * prompts carry the transcript's placeholders, filled in by the encryption service on the
-   * gateway. The plaintext transcript attachment, the detailed-summary canvas (built here from a
-   * plaintext reply), labels, marked items and search indexing are not done.
+   * gateway. The detailed-summary canvas is built from the reply, its citation chips carrying
+   * segment numbers only. The plaintext transcript attachment, labels, marked items (they need
+   * segment times) and search indexing are not done.
    */
   private async processSealedTranscript(call: Call, sealedTranscript: SealedTranscript): Promise<void> {
     const callId = call.externalId;
@@ -311,9 +325,13 @@ class NoteTakerTranscriptService {
         : transcriptService
             .generateRecordingTitle(formattedTranscript, callId, modelType, { sealed })
             .catch(threw('generate_title_threw')),
-      sealedTranscript
-        ? (logger.info(`[${callId}] detailed_summary_skipped`, { reason: 'sealed_transcript', path: 'note_taker' }), null)
-        : this.generateDetailedSummaryCanvas(call, formattedTranscript, undefined, modelType),
+      this.generateDetailedSummaryCanvas(
+        call,
+        formattedTranscript,
+        undefined,
+        modelType,
+        sealedTranscript ? sealedSummaryInput(call, sealedTranscript) : undefined,
+      ),
     ]);
 
     // Re-read the title so a user rename made while the LLM was working wins. (The title is
@@ -385,10 +403,16 @@ class NoteTakerTranscriptService {
     detailedSummaryReady: boolean;
     summaryModelUsed: SummaryModelType;
   } | null> {
-    // An admin-unlinked transcript still sits in storage; treat it as absent.
+    // An admin-unlinked transcript still sits in storage; treat it as absent. A sealed one is
+    // summarised through its placeholders, never read here.
+    const sealedTranscript = isTranscriptUnlinked(call)
+      ? null
+      : await transcriptService.loadSealedTranscript(call.externalId);
     const formattedTranscript = isTranscriptUnlinked(call)
       ? null
-      : await transcriptService.getTranscriptContent(call.externalId);
+      : sealedTranscript
+        ? SEALED_TRANSCRIPT_PLACEHOLDER
+        : await transcriptService.getTranscriptContent(call.externalId);
     if (!formattedTranscript) {
       // No transcript at all is a terminal 'failed' state — the button offer
       // should still surface so the user isn't left staring at a stale 'ready'.
@@ -411,6 +435,7 @@ class NoteTakerTranscriptService {
         formattedTranscript,
         templateId,
         resolvedModelType,
+        sealedTranscript ? sealedSummaryInput(call, sealedTranscript) : undefined,
       );
     } catch (error) {
       // generateDetailedSummaryCanvas swallows its own failures, so reaching
@@ -937,6 +962,7 @@ class NoteTakerTranscriptService {
     formattedTranscript: string,
     templateId?: string,
     modelType?: SummaryModelType,
+    sealed?: SealedSummaryInput,
   ): Promise<DetailedSummaryCanvasResult | null> {
     const callId = call.externalId;
 
@@ -951,10 +977,16 @@ class NoteTakerTranscriptService {
       // token→segment map used to turn `[clf-n]` tokens into canvas citation chips.
       // Note-taker calls have no channel, so speaker→userId resolution is skipped
       // (the frontend falls back to initials for unknown speakers).
-      const { numbered: numberedTranscript, segments } = numberTranscriptSegments(formattedTranscript);
+      // A sealed transcript is never here: the prompts carry its placeholders, and the chips
+      // carry segment numbers only, filled in by the viewer's browser.
+      if (sealed) formattedTranscript = SEALED_TRANSCRIPT_PLACEHOLDER;
+      const { numbered: numberedTranscript, segments } = sealed
+        ? { numbered: SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, segments: [] }
+        : numberTranscriptSegments(formattedTranscript);
       const citationCtx: CitationContext = {
         callId,
         segments: new Map(segments.map(s => [s.n, s])),
+        ...(sealed ? { sealedSegmentLimit: sealed.entryCount } : {}),
       };
 
       const latestCall = await repositories.calls.findByExternalId(callId);
@@ -981,6 +1013,7 @@ class NoteTakerTranscriptService {
           citationCtx.segments,
           modelType,
           formattedTranscript,
+          sealed,
         );
         if (!generated) {
           logDetailedSummaryFailed(callId, 'generation_failed');
@@ -1151,6 +1184,7 @@ class NoteTakerTranscriptService {
           citationCtx.segments,
           modelType,
           formattedTranscript,
+          sealed,
         );
       } finally {
         writerActive = false;

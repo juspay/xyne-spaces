@@ -115,6 +115,45 @@ function parseSegments(props: CitationRenderProps['inlineContent']['props']): Pa
   ];
 }
 
+/**
+ * A sealed (end-to-end encrypted) transcript's chips carry the segment number alone: the server
+ * never had the transcript. Their time, speaker and snippet come from the transcript this
+ * browser opens, numbered the same way (transcriptCache.parseTranscript).
+ */
+function useFilledSegments(callId: string, segs: ParsedSeg[]): ParsedSeg[] {
+  const needsTranscript = !!callId && segs.some(s => s.n > 0 && !s.timestamp);
+  const [lines, setLines] = useState<TranscriptLine[] | null>(null);
+  useEffect(() => {
+    if (!needsTranscript) return;
+    let cancelled = false;
+    fetchTranscriptCached(callId)
+      .then(t => {
+        if (!cancelled) setLines(parseTranscript(t));
+      })
+      .catch(() => {
+        /* the chip keeps its number; the hover card shows the load error */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [callId, needsTranscript]);
+  return useMemo(() => {
+    if (!needsTranscript || !lines) return segs;
+    return segs.map(s => {
+      if (s.timestamp) return s;
+      const line = lines.find(l => l.segment === s.n);
+      return line
+        ? {
+            ...s,
+            timestamp: line.timestamp ?? '',
+            speaker: line.speaker ?? '',
+            snippet: (line.text ?? '').slice(0, 300),
+          }
+        : s;
+    });
+  }, [segs, lines, needsTranscript]);
+}
+
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '•';
@@ -293,7 +332,8 @@ function GroupHoverList({ callId, segs }: { callId: string; segs: ParsedSeg[] })
 
 const CitationRender = ({ inlineContent }: CitationRenderProps): React.ReactElement => {
   const { callId } = inlineContent.props;
-  const segs = parseSegments(inlineContent.props);
+  const parsed = useMemo(() => parseSegments(inlineContent.props), [inlineContent.props]);
+  const segs = useFilledSegments(callId, parsed);
   const first = segs[0]!;
   const isGroup = segs.length > 1;
 

@@ -21,6 +21,8 @@ import {
   executeCallLlmOnce,
   executeCallLlmWithRetry,
   executeStreamingLlmRequest,
+  SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
+  SEALED_TRANSCRIPT_PLACEHOLDER,
   type CallLlmOptions,
   type SummaryModelType,
 } from './callLlmRetry';
@@ -66,10 +68,7 @@ export interface TranscriptAttachmentMetadata {
 // Consolidation gap: if same speaker speaks within this gap, merge into single entry
 const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
 
-/** Where the prompt takes a sealed transcript (filled in by the encryption service, never here). */
-export const SEALED_TRANSCRIPT_PLACEHOLDER = '{{xyne:transcript}}';
-/** Same, numbered `[n] [mm:ss] Speaker: text` for citations (numberTranscriptSegments). */
-export const SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER = '{{xyne:transcript_numbered}}';
+export { SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, SEALED_TRANSCRIPT_PLACEHOLDER };
 const SEALED_TRANSCRIPT_FORMAT = 'xyne.sealed-transcript.v1';
 
 /** Counts the agent writes in the sealed object's header: nothing about what was said. */
@@ -1552,8 +1551,8 @@ export class TranscriptService {
   ): Promise<void> {
     const callId = call.externalId;
     // A sealed transcript goes to the encryption service as the agent stored it; the prompts
-    // carry only its placeholder. The detailed-summary canvas is built here from a plaintext
-    // reply, which the backend must not have for a sealed call, so it is skipped.
+    // carry only its placeholders. The detailed-summary canvas is built from the reply, as for
+    // every canvas; its citation chips carry segment numbers, filled in by the viewer's browser.
     const sealed = {
       workspaceId: call.workspaceId,
       ...(sealedTranscript ? { transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed } } : {}),
@@ -1567,9 +1566,23 @@ export class TranscriptService {
       call.title || call.callType === CallType.HEADLESS
         ? null
         : this.generateCallTitle(titleInput, callId, undefined, undefined, { sealed }).catch(threw('generate_title_threw')),
-      sealedTranscript
-        ? (logger.info(`[${callId}] detailed_summary_skipped`, { reason: 'sealed_transcript', path: 'live_call' }), null)
-        : callDocumentService.generateAndPostDetailedSummary(callId, formattedTranscript, conversationId).catch((error) => {
+      callDocumentService
+        .generateAndPostDetailedSummary(
+          callId,
+          formattedTranscript,
+          conversationId,
+          undefined,
+          sealedTranscript
+            ? {
+                sealed: {
+                  workspaceId: call.workspaceId,
+                  transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
+                  entryCount: sealedTranscript.stats.entryCount,
+                },
+              }
+            : {},
+        )
+        .catch((error) => {
           logDetailedSummaryFailed(callId, 'unexpected_error', error);
           return null;
         }),
@@ -1623,7 +1636,7 @@ export class TranscriptService {
       path: 'live_call',
       summary: aiSummary ? 'ok' : 'failed',
       title: call.title ? 'kept' : title ? 'ok' : generatedTitle ? 'discarded' : 'failed',
-      detailedSummary: sealedTranscript ? 'skipped_sealed' : detailedOk ? 'ok' : 'failed',
+      detailedSummary: detailedOk ? 'ok' : 'failed',
       transcript: sealedTranscript ? 'sealed' : 'plaintext',
     });
     if (detailedOk && detailedSummary.rawSummary) {

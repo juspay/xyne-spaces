@@ -1,6 +1,7 @@
 import { apiInstance } from '../clients/apiClient';
 import type { CallEncryptionCredentials, SdlcCallLink } from '@xyne/shared';
 import { queryClient } from '../clients/queryClient';
+import { isTranscriptSealedError, recordingService } from '../Recording/recordingService';
 import { AxiosError } from 'axios';
 import {
   CallType,
@@ -687,6 +688,11 @@ export class CallService {
             ...(contentType !== undefined && { contentType }),
           };
         } catch (error) {
+          // A sealed (end-to-end encrypted) transcript is opened here, in this browser session.
+          if (isTranscriptSealedError(error)) {
+            const opened = await recordingService.openSealedTranscript(callId);
+            return { data: opened.formatted, contentType: 'text/plain; charset=utf-8' };
+          }
           if (error instanceof AxiosError && error.response?.data) {
             const errorData = error.response.data as unknown;
             if (isApiErrorResponse(errorData)) {

@@ -68,6 +68,12 @@ export interface ExecuteStreamingLlmOptions {
    * throttling is the caller's responsibility.
    */
   onDelta?: (accumulatedContent: string) => void | Promise<void>;
+  /**
+   * The call's transcript is sealed: the prompt carries only its placeholders, and the
+   * encryption service fills them in on the way to the egress proxy. Gateway only, and only
+   * for the operations whose reply is read here (PLAINTEXT_GATEWAY_OPERATIONS); never direct.
+   */
+  sealedTranscript?: { workspaceId: string; transcript: SealedTranscriptInput };
 }
 
 export interface CallLlmOptions {
@@ -86,6 +92,11 @@ export interface CallLlmOptions {
  * no plaintext to send LiteLLM directly.
  */
 export type SealedTranscriptInput = { callId: string; sealed: string };
+
+/** Where the prompt takes a sealed transcript (filled in by the encryption service, never here). */
+export const SEALED_TRANSCRIPT_PLACEHOLDER = '{{xyne:transcript}}';
+/** Same, numbered `[n] [mm:ss] Speaker: text` for citations (numberTranscriptSegments). */
+export const SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER = '{{xyne:transcript_numbered}}';
 
 const failedResult = (status: string): ExtractedContent =>
   ({
@@ -188,6 +199,14 @@ export async function executeStreamingLlmRequest(
   options: ExecuteStreamingLlmOptions,
 ): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';
+  if (options.sealedTranscript) {
+    // Never direct to LiteLLM: there is no plaintext transcript here to send.
+    if (!isGatewayLlmEnabled() || !PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) || !options.callId) {
+      logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'sealed_transcript_needs_gateway' });
+      return { ok: false, reason: 'litellm_credentials_missing' };
+    }
+    return runPlaintextOnGateway(options);
+  }
   if (isGatewayLlmEnabled()) {
     if (PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) && options.callId) {
       return runPlaintextOnGateway(options);
@@ -230,8 +249,9 @@ const PLAINTEXT_GATEWAY_OPERATIONS = new Set([
 async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';
   try {
-    const call = await repositories.calls.findByExternalId(callId);
-    if (!call?.workspaceId) {
+    const workspaceId =
+      options.sealedTranscript?.workspaceId ?? (await repositories.calls.findByExternalId(callId))?.workspaceId;
+    if (!workspaceId) {
       logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'no_workspace' });
       return { ok: false, reason: 'litellm_credentials_missing' };
     }
@@ -241,7 +261,8 @@ async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promi
       userPrompt: options.userPrompt,
       ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
       model: resolveSummaryModel(options.modelType),
-      workspaceId: call.workspaceId,
+      workspaceId,
+      ...(options.sealedTranscript ? { transcript: options.sealedTranscript.transcript } : {}),
       ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     });
     await emitFinalDelta(options, content);

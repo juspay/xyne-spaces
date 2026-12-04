@@ -22,7 +22,7 @@ const runLlmDirect = jest.fn();
 jest.mock('@/services/callAi/directLlm', () => ({ isDirectLlmConfigured: () => true, runLlmDirect }));
 
 import { runLlmOnGateway } from '@/services/callAi/gatewayLlm';
-import { executeCallLlmWithRetry } from '@/services/callLlmRetry';
+import { executeCallLlmWithRetry, executeStreamingLlmRequest } from '@/services/callLlmRetry';
 
 const SEALED = JSON.stringify({ header: '{"format":"xyne.sealed-transcript.v1","callId":"room-1"}', iv: 'aXY=', ciphertext: 'Y3Q=' });
 const transcript = { callId: 'room-1', sealed: SEALED };
@@ -80,6 +80,52 @@ describe('executeCallLlmWithRetry with a sealed transcript', () => {
       sealed: { workspaceId: 'ws-1', transcript },
     });
     expect(result.ok).toBe(false);
+    expect(runLlmDirect).not.toHaveBeenCalled();
+    expect(sealEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)', () => {
+  const sealedTranscript = { workspaceId: 'ws-1', transcript };
+
+  it('runs on the gateway: the encryption service gets the object, the reply is read here', async () => {
+    const decryptRequest = jest.fn().mockResolvedValue({ content: '## Summary [clf-1]' });
+    const provider = jest.requireMock('@/services/encryption').getEncryptionProvider;
+    jest.requireMock('@/services/encryption').getEncryptionProvider = () => ({ ...provider(), decryptRequest });
+    try {
+      const deltas: string[] = [];
+      const result = await executeStreamingLlmRequest({
+        userPrompt: 'Summarise:\n{{xyne:transcript_numbered}}',
+        operation: 'detailed_summary_generation',
+        callId: 'room-1',
+        sealedTranscript,
+        onDelta: d => {
+          deltas.push(d);
+        },
+      });
+      expect(result).toEqual({ ok: true, content: '## Summary [clf-1]' });
+      expect(deltas).toEqual(['## Summary [clf-1]']);
+      const input = sealEvent.mock.calls[0][0];
+      expect(input.transcript).toEqual(transcript);
+      expect(input.workspaceId).toBe('ws-1');
+      expect(JSON.parse(input.body).messages.at(-1).content).toBe('Summarise:\n{{xyne:transcript_numbered}}');
+      expect(runLlmDirect).not.toHaveBeenCalled();
+    } finally {
+      jest.requireMock('@/services/encryption').getEncryptionProvider = provider;
+    }
+  });
+
+  it('is refused without the gateway, and for an operation whose reply is not read here', async () => {
+    mockConfig.internal.transitProxyEnabled = false;
+    const off = await executeStreamingLlmRequest({
+      userPrompt: 'p', operation: 'detailed_summary_generation', callId: 'room-1', sealedTranscript,
+    });
+    expect(off.ok).toBe(false);
+    mockConfig.internal.transitProxyEnabled = true;
+    const other = await executeStreamingLlmRequest({
+      userPrompt: 'p', operation: 'prd_generation', callId: 'room-1', sealedTranscript,
+    });
+    expect(other.ok).toBe(false);
     expect(runLlmDirect).not.toHaveBeenCalled();
     expect(sealEvent).not.toHaveBeenCalled();
   });
