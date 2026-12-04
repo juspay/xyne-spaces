@@ -23,6 +23,22 @@ const BR_BEFORE_BLOCK_CLOSE_REGEX = /(\s*(?:<br\s*\/?>\s*)+)(?=<\/(?:ul|ol|block
 const LEADING_TRAILING_BR_REGEX = /^(\s*(?:<br\s*\/?>\s*)+)|(\s*(?:<br\s*\/?>\s*)+)$/gi;
 const BLOCKQUOTE_BR_ONLY_REGEX = /<blockquote(\s[^>]*)?>(\s*(?:<br\s*\/?>\s*)+)<\/blockquote>/gi;
 
+/** Whitespace between two tags; captures both tag names (the next one is only looked at). */
+const WHITESPACE_BETWEEN_TAGS_REGEX = /(<\/?([a-z][\w-]*)[^>]*>)\s+(?=<\/?([a-z][\w-]*))/gi;
+const BLOCK_TAG_REGEX =
+  /^(?:p|div|ul|ol|li|blockquote|pre|codeblock|h[1-6]|br|hr|html|body|table|thead|tbody|tr|td|th)$/i;
+
+/**
+ * Drop formatting whitespace around blocks, but keep one space between inline tags:
+ * "@name <b>bold</b>" must not become "@name<b>bold</b>".
+ */
+const collapseWhitespaceBetweenTags = (
+  _match: string,
+  tag: string,
+  name: string,
+  nextName: string,
+): string => (BLOCK_TAG_REGEX.test(name) || BLOCK_TAG_REGEX.test(nextName) ? tag : `${tag} `);
+
 const emptyParagraphTag = (attrs?: string): string => (attrs ? `<p${attrs}></p>` : '<p></p>');
 
 const countBrTags = (fragment: string): number => (fragment.match(/<br\b/gi) ?? []).length;
@@ -127,7 +143,7 @@ export function normalizeMessageHtmlForSend(html: string): string {
   result = applyStructuralNormalizations(result);
   result = applyStructuralNormalizations(result);
 
-  result = result.replace(/>\s+</g, '><');
+  result = result.replace(WHITESPACE_BETWEEN_TAGS_REGEX, collapseWhitespaceBetweenTags);
 
   return result;
 }
