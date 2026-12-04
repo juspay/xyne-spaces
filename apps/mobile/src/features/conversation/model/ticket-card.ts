@@ -49,6 +49,11 @@ const PRIORITY_MARK: Readonly<Record<string, TicketPriorityMark>> = {
   CRITICAL: { label: 'Urgent', lit: 3, isUrgent: true },
 };
 
+/** The status mark for a ticket's stage; an unknown one reads as to-do. */
+export function ticketStatusGlyph(statusV2: string | null | undefined): TicketStatusGlyph {
+  return STATUS_GLYPH[(statusV2 ?? '').toUpperCase()] ?? 'todo';
+}
+
 /** Timestamps below this are seconds, not milliseconds (it is 2001 in ms, 33658 in s). */
 const SECONDS_CUTOFF = 1e12;
 
@@ -73,10 +78,7 @@ export function ticketCardModel(
   return {
     number: preview.ticketId,
     title: preview.title,
-    status: {
-      label: preview.statusLabel,
-      glyph: STATUS_GLYPH[record?.statusV2 ?? ''] ?? 'todo',
-    },
+    status: { label: preview.statusLabel, glyph: ticketStatusGlyph(record?.statusV2) },
     priority: PRIORITY_MARK[preview.priority ?? ''] ?? null,
     dueLabel: dueLabel || null,
   };

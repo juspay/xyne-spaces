@@ -189,7 +189,7 @@ const RING_CLASS: Readonly<Record<TicketStatusGlyph, string>> = {
 };
 
 /** Figma "Ticket / Status": a 14 ring, its fill showing how far the ticket has got. */
-function StatusGlyph({ glyph }: { glyph: TicketStatusGlyph }): ReactElement {
+export function StatusGlyph({ glyph }: { glyph: TicketStatusGlyph }): ReactElement {
   return (
     <View
       className={`items-center justify-center ${RING_CLASS[glyph]}`}

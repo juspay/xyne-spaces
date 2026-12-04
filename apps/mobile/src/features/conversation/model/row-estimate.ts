@@ -26,6 +26,7 @@ import {
   THREAD_STRIP_HEIGHT,
 } from '../constants';
 import { callCardHeight } from './call-card';
+import { chipsLink, estimateCodeBodyHeight, splitBodyParts, type BodyPart } from './code-block';
 import { flatCollapse } from './collapse';
 import { isContinuationRow } from './grouping';
 import { knownAspectRatio, photoGridLayout } from './photo-grid';
@@ -73,17 +74,26 @@ export function estimateFlatMessageHeight(
   const text = (row.body?.plainText ?? row.plainPreviewText).trim();
   const reactionCount = row.reactionPreview?.totalCount ?? row.reactionSummaryCount;
   const replyCount = row.replyPreview?.count ?? row.replyCount;
+  const parts = splitBodyParts(row.body?.markdown ?? '');
 
   const extras =
     estimateAttachmentsHeight(row.mediaPlaceholder, bodyWidth) +
-    estimateCardsHeight(row, text.length > 0) +
+    estimateCardsHeight(row, text.length > 0, parts) +
     (reactionCount > 0 ? REACTION_CHIP_HEIGHT + MESSAGE_EXTRAS_GAP : 0) +
     (replyCount > 0 ? THREAD_STRIP_HEIGHT + MESSAGE_EXTRAS_GAP : 0);
 
-  const collapse = flatCollapse(row, bodyWidth);
-  const words = collapse.isCollapsible
-    ? collapse.collapsedLines * TEXT_LINE_HEIGHT + READ_MORE_BLOCK_HEIGHT
-    : wrappedLineCount(text, charsPerLine) * TEXT_LINE_HEIGHT;
+  const collapse = flatCollapse(row, bodyWidth, parts);
+  const readMore = collapse.isCollapsible ? READ_MORE_BLOCK_HEIGHT : 0;
+  // A body with code blocks or smart links is drawn in parts (see `ConversationMarkdownBody`), and so measured in them.
+  const words = parts.some(part => part.kind !== 'prose')
+    ? estimateCodeBodyHeight(
+        parts,
+        bodyWidth,
+        collapse.isCollapsible ? collapse.collapsedLines : null,
+      ) + readMore
+    : collapse.isCollapsible
+      ? collapse.collapsedLines * TEXT_LINE_HEIGHT + readMore
+      : wrappedLineCount(text, charsPerLine) * TEXT_LINE_HEIGHT;
 
   const top = continuation ? CONTINUATION_TOP_OFFSET : MESSAGE_PADDING_Y;
   const nameLine = continuation ? 0 : NAME_LINE_HEIGHT;
@@ -149,14 +159,21 @@ function estimateAttachmentsHeight(
 /**
  * The cards under the words: a ticket (right under the header, 2 lower than
  * words would sit, when there are no words, as on a ticket row), and a
- * link's pull request card or preview.
+ * link's pull request card or preview, unless the words chip that link.
+ * The paint row does not say whether a message is a forward or a Flow card,
+ * whose words draw no chips, so such a row's card is missed here and the
+ * list corrects it when measured.
  */
-export function estimateCardsHeight(row: ChatPaintRow, hasWords: boolean): number {
+export function estimateCardsHeight(
+  row: ChatPaintRow,
+  hasWords: boolean,
+  parts: readonly BodyPart[] = splitBodyParts(row.body?.markdown ?? ''),
+): number {
   // A ticket's title is one line however long, so its card is always the same height.
   const ticket = row.ticketPreview
     ? TICKET_CARD_HEIGHT + (hasWords ? MESSAGE_EXTRAS_GAP : CARD_UNDER_HEADER_OFFSET)
     : 0;
-  if (!row.linkPreview) return ticket;
+  if (!row.linkPreview || chipsLink(parts, row.linkPreview.url)) return ticket;
   const pullRequest = parsePullRequestUrl(row.linkPreview.url);
   // The title the card shows arrives with the page's metadata, after this guess; two lines is the common case.
   const link = pullRequest
