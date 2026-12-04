@@ -4,8 +4,7 @@ import {
   View,
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
-  type PressableStateCallbackType,
-  type ViewStyle,
+  type PressableProps,
 } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { getStatus, usePendingByMessageId } from '@xyne/shared/messages';
@@ -22,25 +21,20 @@ import {
   type ChatMessageListRowProps,
 } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
 
-import {
-  LONG_PRESS_DELAY_MS,
-  MESSAGE_AVATAR_SIZE,
-  MESSAGE_GAP,
-  MESSAGE_PADDING_X,
-  MESSAGE_PADDING_Y,
-} from '../constants';
+import { LONG_PRESS_DELAY_MS } from '../constants';
 import { useIsContinuation, useRowFlow } from '../hooks/use-agent-plan';
+import { useCallCard, type CallCardView } from '../hooks/use-call-card';
 import { useFlatHoldCopy } from '../hooks/use-flat-hold-copy';
 import { useHoldSource } from '../hooks/use-hold-source';
 import type { AgentPlan } from '../model/agent-plan';
-import { callCardModel, parseCallMetadata } from '../model/call-card';
+import { callCardModel, callPeopleLabel, parseCallMetadata } from '../model/call-card';
 import { isRestyledRow, isUnreadableMessage } from '../model/row-policy';
 import { systemRowKind } from '../model/system-row';
 import { swipeDirections, type SwipeActionId } from '../model/swipe-actions';
 import { useConversationCanReact } from './conversation-palette';
-import { CallCard } from './call-card';
+import { CallMessage } from './call-card';
 import { FlatMessage, type FlatMessageContentProps } from './flat-message';
-import { getMessageRowStyle } from './message-row-style';
+import { getMessageRowStyle, MESSAGE_ROW_STYLE } from './message-row-style';
 import { SwipeActions } from './swipe-actions';
 import { useRunSwipeAction } from './swipe-action-runner';
 import { SystemEventRow } from './system-event-row';
@@ -101,6 +95,8 @@ export const ConversationMessageRow = memo(function ConversationMessageRow({
 });
 
 const REPLY_ACTION: AccessibilityActionInfo = { name: 'replyInThread', label: 'Reply in thread' };
+const JOIN_CALL_ACTION: AccessibilityActionInfo = { name: 'joinCall', label: 'Join' };
+const JOIN_CALL_ACTIONS = [JOIN_CALL_ACTION];
 const ASK_AI_ACTION: AccessibilityActionInfo = { name: 'askAI', label: 'Ask AI' };
 const ACTION_BY_NAME: Readonly<Record<string, SwipeActionId>> = {
   [REPLY_ACTION.name]: 'reply-in-thread',
@@ -244,10 +240,11 @@ type SystemRowProps = Omit<ChatMessageListRowProps, 'conversation'> & {
 
 /**
  * A system row the flat layout draws itself (see `systemRowKind`). An event
- * is a quiet centred line with nothing to act on. A call is its card under
- * the body column, so it lines up with the messages around it; it names no
- * sender (the call message's is "system"), and its hold opens the same menu
- * the classic call card did, lifting a copy of the card.
+ * is a quiet centred line with nothing to act on. A call is drawn as a
+ * message from whoever started it (the call message's own sender is
+ * "system"), its card in the body column, so it lines up with the messages
+ * around it; its hold opens the same menu the classic call card did, lifting
+ * a copy of the row.
  */
 function SystemRow({
   item,
@@ -260,28 +257,42 @@ function SystemRow({
   onMessageLongPress,
   onMessagePress,
 }: SystemRowProps): ReactElement {
-  const call = useMemo(() => {
+  const callModel = useMemo(() => {
     const callMetadata = kind === 'call' ? parseCallMetadata(metadata) : null;
     return callMetadata ? callCardModel(callMetadata, item.paint.createdAt) : null;
   }, [item.paint.createdAt, kind, metadata]);
+  const call = useCallCard(callModel, item.paint.createdAt);
   const { handlePress, handleLongPress } = useChatMessageRowInteractions({
     item,
     conversation,
     onMessageLongPress,
     onMessagePress,
   });
-  const card = call ? (
-    <CallCard
-      model={call}
+  const content = call ? (
+    <CallMessage
+      view={call}
       channelId={item.paint.channelId}
       conversationId={item.paint.conversationId}
+      messageId={item.paint.messageId}
+      timeLabel={item.paint.timeLabel}
     />
   ) : null;
-  const { rowRef, registerHold } = useHoldSource(() => <View style={CALL_ROW_STYLE}>{card}</View>);
+  const { rowRef, registerHold } = useHoldSource(() => (
+    <View className='flex-row' style={MESSAGE_ROW_STYLE}>
+      {content}
+    </View>
+  ));
   const handleHold = useCallback((): void => {
     registerHold(item.paint.messageId);
     handleLongPress();
   }, [handleLongPress, item.paint.messageId, registerHold]);
+  const openCall = call?.openCall;
+  const handleAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent): void => {
+      if (event.nativeEvent.actionName === JOIN_CALL_ACTION.name) openCall?.();
+    },
+    [openCall],
+  );
 
   return (
     <ChatMessageRowShell
@@ -290,23 +301,18 @@ function SystemRow({
       animateEntrance={animateEntrance}
       handleTargetRowReady={handleTargetRowReady}
     >
-      {card ? (
+      {call ? (
         <Pressable
           ref={rowRef}
-          onPress={handlePress}
+          // Once you are in the call, the row takes you back to it.
+          onPress={call.state === 'in' && call.openCall ? call.openCall : handlePress}
           onLongPress={handleHold}
           delayLongPress={LONG_PRESS_DELAY_MS}
-          style={getCallRowStyle}
-          // A live call is one element a screen reader can open and hold; an
-          // ended one leaves its "AI Notes" and "Transcript" buttons reachable.
-          {...(call?.state === 'live'
-            ? {
-                accessibilityRole: 'button' as const,
-                accessibilityLabel: `Live call, ${call.title}, ${call.startedLabel}`,
-              }
-            : { accessible: false })}
+          className='flex-row'
+          style={getMessageRowStyle}
+          {...callRowAccessibility(call, handleAccessibilityAction)}
         >
-          {card}
+          {content}
         </Pressable>
       ) : (
         <SystemEventRow paintRow={item.paint} metadata={metadata} />
@@ -315,13 +321,28 @@ function SystemRow({
   );
 }
 
-// The card sits in the body column: past the avatar and the gap beside it.
-const CALL_ROW_STYLE = {
-  paddingHorizontal: MESSAGE_PADDING_X,
-  paddingVertical: MESSAGE_PADDING_Y,
-  paddingLeft: MESSAGE_PADDING_X + MESSAGE_AVATAR_SIZE + MESSAGE_GAP,
-} as const;
-const getCallRowStyle = (state: PressableStateCallbackType): ViewStyle => ({
-  ...getMessageRowStyle(state),
-  ...CALL_ROW_STYLE,
-});
+/**
+ * A going call is one element a screen reader can open and hold, Join being
+ * one of its actions; an ended one leaves its face and buttons reachable.
+ */
+function callRowAccessibility(
+  call: CallCardView,
+  onAccessibilityAction: (event: AccessibilityActionEvent) => void,
+): PressableProps {
+  if (call.state === 'in') {
+    return {
+      accessibilityRole: 'button',
+      accessibilityLabel: `You're in this call, ${call.title}`,
+      accessibilityHint: 'Opens the call',
+    };
+  }
+  if (call.state !== 'live') return { accessible: false };
+  const people = callPeopleLabel(call.peopleIds.length);
+  return {
+    accessibilityRole: 'button',
+    accessibilityLabel: [`Live call, ${call.title}`, call.startedLabel, people]
+      .filter(Boolean)
+      .join(', '),
+    ...(call.openCall ? { accessibilityActions: JOIN_CALL_ACTIONS, onAccessibilityAction } : {}),
+  };
+}

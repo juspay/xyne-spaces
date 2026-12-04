@@ -100,14 +100,15 @@ const EVENT_CHAR_WIDTH = (MESSAGE_BODY_CHAR_WIDTH * 12) / 16;
  * card in the body column, or a centred event line across the row. The paint
  * row does not carry the message's metadata, so a call is told by the taller
  * height the paint builder already gives a call (or a "not in this channel"
- * notice, which is a card of about the same size); a call is taken as ended,
- * the common case once the room is read. Rows `systemRowKind` leaves classic
+ * notice, which is a card of about the same size); a call is taken as ended
+ * under its starter's header, the common case once the room is read and the
+ * tallest of its cards. Rows `systemRowKind` leaves classic
  * (that notice, a flow card) get the same guess; the list measures each row
  * and corrects it.
  */
 export function estimateSystemRowHeight(row: ChatPaintRow, bodyWidth: number): number {
   if (row.estimatedHeight >= SPECIAL_SYSTEM_ROW_ESTIMATED_HEIGHT) {
-    return MESSAGE_PADDING_Y * 2 + callCardHeight('ended');
+    return MESSAGE_PADDING_Y * 2 + callCardHeight('ended', true);
   }
   const text = `${(row.body?.plainText ?? row.plainPreviewText).trim()} · ${lowerMeridiem(row.timeLabel)}`;
   // The row's width less the event line's own inset, from the body column's.
