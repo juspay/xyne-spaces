@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { convert as htmlToText } from 'html-to-text';
 import type { Ticket, Board, Project, Channel, User } from '@prisma/client';
 
 export interface TicketExportTicket extends Ticket {
@@ -59,6 +60,7 @@ export interface ExportWorkbookInput {
 export const STANDARD_TICKET_REPORT_COLUMNS = [
   { key: 'ticketKey', label: 'Ticket Key' },
   { key: 'title', label: 'Title' },
+  { key: 'description', label: 'Description' },
   { key: 'workspace', label: 'Workspace' },
   { key: 'project', label: 'Project' },
   { key: 'board', label: 'Board' },
@@ -89,6 +91,15 @@ export function redactOpaqueExportIdentifier(value: string): string {
   return OPAQUE_DATABASE_ID_PATTERNS.some(pattern => pattern.test(value))
     ? 'Unavailable'
     : value;
+}
+
+// Excel caps a cell at 32,767 characters.
+const XLSX_MAX_CELL_CHARS = 32767;
+
+function descriptionToText(html: string | null | undefined): string | null {
+  if (!html) return null;
+  const text = htmlToText(html, { wordwrap: false }).trim();
+  return text ? text.slice(0, XLSX_MAX_CELL_CHARS - 1) : null;
 }
 
 function sanitizeCell(value: unknown): string | number | Date | null {
@@ -196,6 +207,7 @@ export class TicketReportXlsxBuilder {
     const standardColumns = [
       { key: 'ticketKey', label: 'Ticket Key', value: (t: TicketExportTicket): unknown => t.xyneId },
       { key: 'title', label: 'Title', value: (t: TicketExportTicket): unknown => t.title },
+      { key: 'description', label: 'Description', value: (t: TicketExportTicket): unknown => descriptionToText(t.description) },
       { key: 'workspace', label: 'Workspace', value: (): unknown => workspaceName },
       { key: 'project', label: 'Project', value: (t: TicketExportTicket): unknown => t.project?.name ?? board.project?.name ?? null },
       { key: 'board', label: 'Board', value: (): unknown => board.name },

@@ -1,6 +1,7 @@
 import type { Ticket, TicketTag } from '@xyne/shared';
 import { serializeCsv, type CsvCell } from '@xyne/shared';
 import { formatStatusLabel } from '../TicketCard/TicketCard.utils';
+import { htmlToFormattedText } from '../../../utils/clipboardUtils';
 
 /**
  * Builds CSV / JSON export payloads for the ticket table view. Kept free of
@@ -79,6 +80,12 @@ const EXPORT_COLUMNS: ExportColumn[] = [
   // Always exported: the table forces the title column on (it isn't a toggle), so
   // key `null` keeps Ticket name in every export regardless of `visibleColumns`.
   { key: null, header: 'Ticket name', value: ticket => ticket.title ?? '' },
+  // Always exported (key `null`): the grid has no description column to gate on.
+  {
+    key: null,
+    header: 'Description',
+    value: ticket => htmlToFormattedText(ticket.description ?? '').trim(),
+  },
   {
     key: 'status',
     header: 'Status',
