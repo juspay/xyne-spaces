@@ -4,9 +4,9 @@
  * per-user index. Notion tokens are never part of a job.
  */
 import { createRedisClient } from '@/services/redisFactory';
-import type { NotionImportSummary, NotionSection } from './notionCanvasImporter';
+import type { NotionImportSummary, NotionPageItem, NotionSection } from './notionCanvasImporter';
 
-export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | 'completed' | 'failed';
+export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | 'completed' | 'failed' | 'cancelled';
 
 export interface NotionImportJob {
   id: string;
@@ -19,7 +19,8 @@ export interface NotionImportJob {
   notionWorkspace?: string;
   notionWorkspaceId?: string; // member imports: scopes the access check to pages from this Notion workspace
   log: string[];
-  sections?: NotionSection[]; // set when awaiting review
+  sections?: NotionSection[]; // token import awaiting review
+  pages?: NotionPageItem[]; // member import awaiting Organise
   summary?: NotionImportSummary;
   error?: string;
   startedAt: number;

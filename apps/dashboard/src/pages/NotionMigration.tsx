@@ -8,7 +8,7 @@ import {
   type NotionSection,
   type NotionSectionChoice,
 } from '../api/notionMigrationApi';
-import AppNavigator from '../components/AppNavigator/AppNavigator';
+import { NotionOrganisePage } from '../components/NotionOrganisePage/NotionOrganisePage';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
@@ -29,6 +29,7 @@ const STATUS: Record<
   ingesting: { label: 'Creating', variant: 'secondary' },
   completed: { label: 'Completed', variant: 'success' },
   failed: { label: 'Failed', variant: 'destructive' },
+  cancelled: { label: 'Discarded', variant: 'secondary' },
 };
 
 const TOKEN_STEPS: Array<{ text: string; note: string }> = [
@@ -303,12 +304,32 @@ function HistoryRow({
   job,
   open,
   onToggle,
+  onOrganise,
 }: {
   job: NotionImportJob;
   open: boolean;
   onToggle: () => void;
+  onOrganise: () => void;
 }): React.JSX.Element {
-  const status = STATUS[job.status];
+  const queryClient = useQueryClient();
+  const [discarding, setDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState<string | null>(null);
+  const discard = async (): Promise<void> => {
+    setDiscarding(true);
+    setDiscardError(null);
+    try {
+      await notionMigrationApi.cancel(job.id);
+      await queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY });
+    } catch (e) {
+      setDiscardError(errorMessage(e, 'Could not discard this import'));
+    } finally {
+      setDiscarding(false);
+    }
+  };
+  const status =
+    job.kind === 'member' && job.status === 'awaiting_review'
+      ? { label: 'Organise', variant: 'outline' as const }
+      : STATUS[job.status];
   const name = `${job.kind === 'member' ? 'My Notion' : 'Workspace import'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
   const summary = job.summary;
   const failed = summary?.failed ?? [];
@@ -362,7 +383,41 @@ function HistoryRow({
               <span className='break-words'>{job.error}</span>
             </div>
           )}
-          {job.status === 'awaiting_review' && <ReviewPanel job={job} />}
+          {job.status === 'awaiting_review' &&
+            (job.kind === 'member' ? (
+              <div className='flex flex-col gap-2 px-[14px] py-3 pl-[46px]'>
+                <div className='flex flex-wrap items-center justify-between gap-3'>
+                  <span className='min-w-0 flex-[1_1_240px] text-[13px] text-muted-foreground'>
+                    Pages read from Notion. Choose where they go before anything is created.
+                  </span>
+                  <div className='flex shrink-0 items-center gap-2'>
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      disabled={discarding}
+                      loading={discarding}
+                      onClick={() => void discard()}
+                      data-track-category='NOTION_MIGRATION'
+                      data-track-name='DISCARD_IMPORT'
+                    >
+                      Discard
+                    </Button>
+                    <Button
+                      size='sm'
+                      disabled={discarding}
+                      onClick={onOrganise}
+                      data-track-category='NOTION_MIGRATION'
+                      data-track-name='OPEN_ORGANISE'
+                    >
+                      Organise pages
+                    </Button>
+                  </div>
+                </div>
+                {discardError && <span className='text-xs text-destructive'>{discardError}</span>}
+              </div>
+            ) : (
+              <ReviewPanel job={job} />
+            ))}
 
           {summary && summary.canvases.length > 0 && (
             <>
@@ -443,7 +498,7 @@ function HistoryRow({
 // ---------------------------------------------------------------------------------------------
 const NotionMigration = (): React.JSX.Element => {
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(searchParams.get('error'));
   // Set while the user is on Notion's consent screen in another tab / the system browser.
@@ -452,6 +507,8 @@ const NotionMigration = (): React.JSX.Element => {
   );
   // Expanded history rows; the newest import starts open.
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  // The import being organised (full-page Organise view), if any.
+  const [organisingId, setOrganisingId] = useState<string | null>(null);
 
   const connect = async (): Promise<void> => {
     setError(null);
@@ -493,101 +550,126 @@ const NotionMigration = (): React.JSX.Element => {
     return () => clearTimeout(timer);
   }, [waitingForNotion, notionJobArrived]);
 
+  // ?organise=<jobId> (from the toast or the Activity item) opens that import's Organise view.
+  const organiseParam = searchParams.get('organise');
+  const organising = jobs.find(
+    j =>
+      (j.id === organisingId || (organisingId === null && j.id === organiseParam)) &&
+      j.kind === 'member' &&
+      j.status === 'awaiting_review',
+  );
   const newestId = jobs[0]?.id;
   const isOpen = (id: string): boolean => openRows[id] ?? id === newestId;
 
   return (
     <div className='flex h-full w-full flex-col'>
-      <div className='h-[52px] w-full shrink-0'>
-        <AppNavigator />
-      </div>
-      <div className='min-h-0 flex-1 overflow-y-auto border-t border-sidebar-border-muted'>
-        <main className='mx-auto box-border flex max-w-[880px] flex-col gap-8 px-6 pb-16 pt-8'>
-          <div className='flex flex-col gap-1'>
-            <h2 className='m-0 text-lg font-semibold'>Notion</h2>
-            <p className='m-0 text-[13px] text-muted-foreground'>
-              Import pages and databases as canvases. Read-only — nothing changes in Notion.
-            </p>
-          </div>
-
-          {error && (
-            <div className='flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[13px] text-destructive'>
-              <TriangleAlert className='mt-0.5 size-4 shrink-0' />
-              <span className='break-words'>{error}</span>
+      <div className='min-h-0 flex-1 overflow-y-auto'>
+        {organising ? (
+          <NotionOrganisePage
+            job={organising}
+            onClose={() => {
+              setOrganisingId(null);
+              if (searchParams.has('organise')) {
+                setSearchParams(
+                  params => {
+                    params.delete('organise');
+                    return params;
+                  },
+                  { replace: true },
+                );
+              }
+            }}
+            onStarted={() => queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY })}
+          />
+        ) : (
+          <main className='mx-auto box-border flex max-w-[880px] flex-col gap-8 px-6 pb-16 pt-8'>
+            <div className='flex flex-col gap-1'>
+              <h2 className='m-0 text-lg font-semibold'>Notion</h2>
+              <p className='m-0 text-[13px] text-muted-foreground'>
+                Import pages and databases as canvases. Read-only — nothing changes in Notion.
+              </p>
             </div>
-          )}
 
-          <section className='flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4'>
-            <div className='flex flex-wrap items-center justify-between gap-4'>
-              <div className='flex min-w-0 flex-[1_1_320px] flex-col gap-1'>
-                <div className='text-sm font-semibold'>Import my Notion</div>
-                <div className='text-[13px] text-muted-foreground'>
-                  Choose <b className='font-medium text-foreground'>Select all</b> when Notion asks.
-                  Pages stay visible only to the people who can see them in Notion.
-                </div>
-              </div>
-              <Button
-                disabled={connecting}
-                loading={connecting}
-                trackId='notion_migration_connect'
-                onClick={() => void connect()}
-                data-track-category='NOTION_MIGRATION'
-                data-track-name='CONNECT_MEMBER'
-              >
-                Connect Notion
-              </Button>
-            </div>
-            {waitingForNotion && (
-              <div className='text-xs text-muted-foreground'>
-                Finish in the Notion window that just opened, then come back — this page updates by
-                itself. Didn’t open?{' '}
-                <button
-                  className='underline'
-                  onClick={() => openLink(waitingForNotion.url, null, { force: 'external' })}
-                  data-track-category='NOTION_MIGRATION'
-                  data-track-name='REOPEN_CONSENT'
-                >
-                  Open Notion again
-                </button>
+            {error && (
+              <div className='flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[13px] text-destructive'>
+                <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+                <span className='break-words'>{error}</span>
               </div>
             )}
-          </section>
 
-          {!isLoading && (
-            <WorkspaceImportCard
-              onStarted={() => queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY })}
-            />
-          )}
-
-          {jobs.length > 0 && (
-            <section className='flex flex-col gap-3'>
-              <div className='text-sm font-semibold'>History</div>
-              <div className='overflow-hidden rounded-xl border border-border bg-card text-[13px]'>
-                <div
-                  className={cn(
-                    'grid gap-3 bg-muted/50 px-[14px] py-[9px] text-xs font-medium text-muted-foreground',
-                    HISTORY_COLS,
-                  )}
-                >
-                  <span />
-                  <span>Import</span>
-                  <span>Status</span>
-                  <span className='text-right'>Created</span>
-                  <span className='text-right'>Updated</span>
-                  <span className='text-right'>Date</span>
+            <section className='flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4'>
+              <div className='flex flex-wrap items-center justify-between gap-4'>
+                <div className='flex min-w-0 flex-[1_1_320px] flex-col gap-1'>
+                  <div className='text-sm font-semibold'>Import my Notion</div>
+                  <div className='text-[13px] text-muted-foreground'>
+                    Choose <b className='font-medium text-foreground'>Select all</b> when Notion
+                    asks. Before anything is created, you choose where the pages you created go.
+                  </div>
                 </div>
-                {jobs.map(job => (
-                  <HistoryRow
-                    key={job.id}
-                    job={job}
-                    open={isOpen(job.id)}
-                    onToggle={() => setOpenRows(rows => ({ ...rows, [job.id]: !isOpen(job.id) }))}
-                  />
-                ))}
+                <Button
+                  disabled={connecting}
+                  loading={connecting}
+                  trackId='notion_migration_connect'
+                  onClick={() => void connect()}
+                  data-track-category='NOTION_MIGRATION'
+                  data-track-name='CONNECT_MEMBER'
+                >
+                  Connect Notion
+                </Button>
               </div>
+              {waitingForNotion && (
+                <div className='text-xs text-muted-foreground'>
+                  Finish in the Notion window that just opened, then come back — this page updates
+                  by itself. Didn’t open?{' '}
+                  <button
+                    className='underline'
+                    onClick={() => openLink(waitingForNotion.url, null, { force: 'external' })}
+                    data-track-category='NOTION_MIGRATION'
+                    data-track-name='REOPEN_CONSENT'
+                  >
+                    Open Notion again
+                  </button>
+                </div>
+              )}
             </section>
-          )}
-        </main>
+
+            {!isLoading && (
+              <WorkspaceImportCard
+                onStarted={() => queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY })}
+              />
+            )}
+
+            {jobs.length > 0 && (
+              <section className='flex flex-col gap-3'>
+                <div className='text-sm font-semibold'>History</div>
+                <div className='overflow-hidden rounded-xl border border-border bg-card text-[13px]'>
+                  <div
+                    className={cn(
+                      'grid gap-3 bg-muted/50 px-[14px] py-[9px] text-xs font-medium text-muted-foreground',
+                      HISTORY_COLS,
+                    )}
+                  >
+                    <span />
+                    <span>Import</span>
+                    <span>Status</span>
+                    <span className='text-right'>Created</span>
+                    <span className='text-right'>Updated</span>
+                    <span className='text-right'>Date</span>
+                  </div>
+                  {jobs.map(job => (
+                    <HistoryRow
+                      key={job.id}
+                      job={job}
+                      open={isOpen(job.id)}
+                      onToggle={() => setOpenRows(rows => ({ ...rows, [job.id]: !isOpen(job.id) }))}
+                      onOrganise={() => setOrganisingId(job.id)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </main>
+        )}
       </div>
     </div>
   );

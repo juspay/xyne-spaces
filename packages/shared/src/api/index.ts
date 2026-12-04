@@ -482,7 +482,10 @@ export const auth = defineAuth(api, {
     tokenImport: 'session',
     mine: 'session',
     job: 'session',
+    channels: 'session',
+    channelFolders: 'session',
     approve: 'session',
+    cancel: 'session',
   },
   callLobby: {
     resolveInternal: 'public',

@@ -3,7 +3,14 @@ import { ContractError, controller, html, type AccessCheck } from '@/framework/a
 import { logger } from '@/utils/logger';
 import { NotionApiCollector } from '@/services/notion/notionApiCollector';
 import { notionJobStore } from '@/services/notion/notionJobStore';
-import type { SectionAccess } from '@/services/notion/notionCanvasImporter';
+import { runWithContext } from '@/database/tenant/context';
+import { clearNotionImportActivity } from '@/services/notion/notionImportNotifier';
+import {
+  listChannelFolders,
+  listPlaceableChannels,
+  type MemberPlacement,
+  type SectionAccess,
+} from '@/services/notion/notionCanvasImporter';
 import {
   finishPage,
   ingest,
@@ -12,6 +19,7 @@ import {
   oauthTokenSource,
   persist,
   publicView,
+  removeStaging,
   startJob,
   verifyState,
   type ImportJob,
@@ -101,18 +109,92 @@ export const notionImportJob = controller(api.notionMigration.job, async (input)
   return publicView(job);
 });
 
+/** Organise: channels the signed-in user can put their Notion pages into. */
+export const notionChannels = controller(api.notionMigration.channels, async (input) => {
+  const { id: userId, workspaceId } = input.user!;
+  return { channels: await runWithContext({ userId, workspaceId: workspaceId! }, () => listPlaceableChannels(userId, workspaceId!)) };
+});
+
+/** Organise's second step: folders in one of the user's channels. */
+export const notionChannelFolders = controller(api.notionMigration.channelFolders, async (input) => {
+  const { id: userId, workspaceId } = input.user!;
+  const folders = await runWithContext({ userId, workspaceId: workspaceId! }, () =>
+    listChannelFolders(userId, workspaceId!, input.params.channelId));
+  if (!folders) throw new ContractError(404, { error: 'NOT_FOUND' });
+  return { folders };
+});
+
+const MAX_FOLDER_NAME = 100;
+
 /**
- * Body: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }
+ * Member import, after Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
+ * Only pages the member created in Notion can be placed; a channel must be one they're in, a folder
+ * must be in that channel. Pages left out keep their place (or go to Canvases when new).
+ */
+async function approveMember(job: ImportJob, sent: Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>) {
+  const context = { userId: job.userId, workspaceId: job.workspaceId };
+  const mine = new Set((await runWithContext(context, () => listPlaceableChannels(job.userId, job.workspaceId))).map(c => c.id));
+  const folderCache = new Map<string, Set<string>>();
+  const foldersIn = async (channelId: string): Promise<Set<string>> => {
+    if (!folderCache.has(channelId)) {
+      const list = await runWithContext(context, () => listChannelFolders(job.userId, job.workspaceId, channelId));
+      folderCache.set(channelId, new Set((list ?? []).map(f => f.id)));
+    }
+    return folderCache.get(channelId)!;
+  };
+  const refuse = (error: string, message: string): never => {
+    throw new ContractError(400, { error, message });
+  };
+  const placements: Record<string, MemberPlacement> = {};
+  for (const page of job.pages ?? []) {
+    const choice = sent[page.key];
+    if (!choice) continue;
+    if (!page.canPlace) refuse('NOT_YOUR_PAGE', `"${page.title}" wasn't created by you in Notion, so only its owner can choose where it goes.`);
+    const channelId = typeof choice.channelId === 'string' && choice.channelId ? choice.channelId : null;
+    if (!channelId) {
+      placements[page.key] = { channelId: null };
+      continue;
+    }
+    if (!mine.has(channelId)) refuse('CHANNEL_NOT_ALLOWED', `"${page.title}" can only go to a channel you're in.`);
+    const folderId = typeof choice.folderId === 'string' && choice.folderId ? choice.folderId : null;
+    const newFolder = typeof choice.newFolder === 'string' ? choice.newFolder.trim() : '';
+    if (folderId && newFolder) refuse('VALIDATION_ERROR', `Choose one folder for "${page.title}".`);
+    if (newFolder.length > MAX_FOLDER_NAME) refuse('VALIDATION_ERROR', `Folder names can be up to ${MAX_FOLDER_NAME} characters.`);
+    if (folderId && !(await foldersIn(channelId)).has(folderId)) refuse('FOLDER_NOT_ALLOWED', `That folder isn't in the channel chosen for "${page.title}".`);
+    placements[page.key] = { channelId, ...(folderId ? { folderId } : {}), ...(newFolder ? { newFolder } : {}) };
+  }
+  if (!(await notionJobStore.claim(job.id))) {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import was already started.' });
+  }
+  void clearNotionImportActivity(job);
+  const inChannels = Object.values(placements).filter(p => p.channelId).length;
+  job.log.push(`Organised by ${job.userEmail}: ${inChannels} page${inChannels === 1 ? '' : 's'} placed in channels`);
+  job.status = 'ingesting';
+  await persist(job, true);
+  void ingest(job, {
+    sections: {},
+    member: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements },
+  });
+  return publicView(job);
+}
+
+/**
+ * Token import: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }
  * 'private-owner' needs the section's Notion owner to have a Spaces account.
+ * Member import: see approveMember.
  */
 export const notionApproveImport = controller(api.notionMigration.approve, { checks: { bodyLimit: bodyLimit(1024 * 1024) } }, async (input) => {
   const job: ImportJob | null = await notionJobStore.get(input.params.id);
   if (!job || job.userId !== input.user!.id) {
     throw new ContractError(404, { error: 'NOT_FOUND' });
   }
-  if (job.status !== 'awaiting_review' || !job.sections) {
+  if (job.status !== 'awaiting_review' || !(job.kind === 'member' ? job.pages : job.sections)) {
     throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import awaiting review can be approved (current: ${job.status})` });
   }
+  if (job.kind === 'member') {
+    return approveMember(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
+  }
+  if (!job.sections) throw new ContractError(409, { error: 'INVALID_STATE', message: 'Nothing to review.' });
   const decisions = (input.body.sections ?? {}) as Record<string, string>;
   const sections: Record<string, SectionAccess> = {};
   for (const section of job.sections) {
@@ -139,5 +221,24 @@ export const notionApproveImport = controller(api.notionMigration.approve, { che
   job.status = 'ingesting';
   await persist(job, true);
   void ingest(job, { sections });
+  return publicView(job);
+});
+
+/** Discard an import waiting for review/Organise: nothing was created, so just drop what was read from Notion. */
+export const notionCancelImport = controller(api.notionMigration.cancel, async (input) => {
+  const job: ImportJob | null = await notionJobStore.get(input.params.id);
+  if (!job || job.userId !== input.user!.id) {
+    throw new ContractError(404, { error: 'NOT_FOUND' });
+  }
+  // The same claim Approve takes, so a discard and an import can't both happen.
+  if (job.status !== 'awaiting_review' || !(await notionJobStore.claim(job.id))) {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: 'Only an import that hasn’t started can be discarded.' });
+  }
+  void clearNotionImportActivity(job);
+  job.status = 'cancelled';
+  job.finishedAt = Date.now();
+  job.log.push(`Discarded by ${job.userEmail}`);
+  await removeStaging(job);
+  await persist(job, true);
   return publicView(job);
 });

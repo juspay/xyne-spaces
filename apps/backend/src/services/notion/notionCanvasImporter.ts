@@ -53,6 +53,32 @@ export interface NotionImportTarget {
 
 export type SectionAccess = { mode: 'public' } | { mode: 'private'; ownerUserId: string } | { mode: 'skip' };
 
+/**
+ * Where a member puts a page they created in Notion: a channel they're in — at its root, in one of its
+ * folders, or in a new folder — or Canvases (channelId null). Either way access stays as in Notion
+ * (its owner plus everyone who imports it); placing a page decides only where it's listed. Sharing
+ * it with a channel is left to the canvas's own Share menu.
+ */
+export interface MemberPlacement {
+  channelId: string | null;
+  folderId?: string | null; // an existing folder in that channel; absent/null = the channel's root
+  newFolder?: string; // or a folder to create in that channel
+}
+
+/** One Notion page (or database) in a member's import — a row in Organise. */
+export interface NotionPageItem {
+  key: string;
+  title: string;
+  kind: 'page' | 'database';
+  parentKey: string | null;
+  depth: number;
+  canPlace: boolean; // the importer created it in Notion, so they choose where it goes
+  owner?: string; // its Notion creator in Spaces, when that's someone else
+  notionOwner?: string; // its Notion creator's name, when they have no Spaces account
+  /** Already in Spaces: where it is now. */
+  current?: { channelId: string | null; channelName?: string; folderId: string | null; folderName?: string; placedBy?: string };
+}
+
 /** Access per top-level page, keyed by NotionSection.key. Missing sections are imported public. */
 export interface NotionImportPlan {
   sections: Record<string, SectionAccess>;
@@ -62,7 +88,12 @@ export interface NotionImportPlan {
    * creator (when they have a Spaces account), and each member whose import contains it is added.
    * A page an admin already made public stays public — the member is just added.
    */
-  member?: { userId: string; notionWorkspaceId?: string };
+  member?: {
+    userId: string;
+    notionWorkspaceId?: string;
+    /** From Organise, per page key. Applied only to pages the member created in Notion; the rest keep their place. */
+    placements?: Record<string, MemberPlacement>;
+  };
 }
 
 export interface SpacesUserRef {
@@ -127,6 +158,8 @@ interface Placement {
   ownerIds: string[]; // first one is the canvas creator
   editorIds: string[]; // also given access (member imports: the importer, when they didn't create the page)
   creatorKnown?: boolean; // ownerIds[0] is the page's Notion creator (not a fallback) — re-imports correct the owner
+  placed?: boolean; // member import: the importer created this page and chose where it goes (applies to an existing canvas too)
+  folderId?: string | null; // placed in a channel: its chosen folder (null = the channel's root)
 }
 
 const db = DatabaseClient.getInstance();
@@ -186,6 +219,93 @@ export async function listNotionSections(root: string, workspaceId: string): Pro
     sections.set(node.sectionKey, section);
   }
   return [...sections.values()];
+}
+
+/**
+ * Organise rows for a member import: every page and database (rows of a database are part of its
+ * canvas), parents before children, with who may place each one and where it already is in Spaces.
+ */
+export async function listNotionPages(root: string, workspaceId: string, memberUserId: string): Promise<NotionPageItem[]> {
+  const { nodes, owners, createdBy, usersById } = await loadStaged(root, workspaceId);
+  const byPath = new Map(nodes.map(n => [n.relPath, n]));
+  const pages: NotionPageItem[] = [];
+  const depthOf = new Map<string, number>();
+  for (const node of nodes) { // sorted shallow → deep, so a parent's depth is known first
+    if (node.rowOf) continue;
+    const parent = node.parentRelPath ? byPath.get(node.parentRelPath) : undefined;
+    const depth = parent ? (depthOf.get(parent.key) ?? 0) + 1 : 0;
+    depthOf.set(node.key, depth);
+    const creatorId = createdBy.get(node.key) ?? '';
+    const owner = owners.get(creatorId);
+    const current = await currentPlace(node.key, workspaceId, memberUserId);
+    pages.push({
+      key: node.key,
+      title: node.title,
+      kind: node.kind,
+      parentKey: parent?.key ?? null,
+      depth,
+      canPlace: owner?.id === memberUserId,
+      ...(owner && owner.id !== memberUserId ? { owner: owner.display || owner.email } : {}),
+      ...(!owner && usersById.get(creatorId) ? { notionOwner: usersById.get(creatorId)!.name } : {}),
+      ...(current ? { current } : {}),
+    });
+  }
+  // Each parent followed by its own subtree.
+  const kids = new Map<string | null, NotionPageItem[]>();
+  for (const p of pages) kids.set(p.parentKey, [...(kids.get(p.parentKey) ?? []), p]);
+  const ordered: NotionPageItem[] = [];
+  const walkTree = (parent: string | null) => (kids.get(parent) ?? []).forEach(p => { ordered.push(p); walkTree(p.key); });
+  walkTree(null);
+  return ordered;
+}
+
+/** Where an already-imported page lives now — so Organise shows it in place. */
+async function currentPlace(key: string, workspaceId: string, viewerId: string): Promise<NotionPageItem['current']> {
+  const canvas = await db.canvas.findFirst({
+    where: { workspaceId, ...byNotionKey(key) },
+    select: { channelId: true, folderId: true, createdBy: true, metadata: true },
+  });
+  if (!canvas) return undefined;
+  const channelName = canvas.channelId
+    ? (await db.channel.findFirst({ where: { id: canvas.channelId, workspaceId }, select: { name: true } }))?.name
+    : undefined;
+  const folderName = canvas.folderId
+    ? (await db.canvasFolder.findFirst({ where: { id: canvas.folderId, workspaceId }, select: { name: true } }))?.name
+    : undefined;
+  const placerId = ((canvas.metadata ?? {}) as { notionImport?: StoredNotionMeta }).notionImport?.placedBy ?? canvas.createdBy;
+  const placer = placerId && placerId !== viewerId
+    ? await db.user.findFirst({ where: { id: placerId, workspaceId }, select: { name: true, email: true } })
+    : null;
+  return {
+    channelId: canvas.channelId,
+    folderId: canvas.folderId,
+    ...(channelName ? { channelName } : {}),
+    ...(folderName ? { folderName } : {}),
+    ...(placer ? { placedBy: placer.name || placer.email } : {}),
+  };
+}
+
+/** Folders in a channel the member is in (Organise's folder step). */
+export async function listChannelFolders(userId: string, workspaceId: string, channelId: string): Promise<Array<{ id: string; name: string }> | null> {
+  const member = await db.channelParticipant.findFirst({ where: { channelId, userId }, select: { id: true } });
+  if (!member) return null;
+  return db.canvasFolder.findMany({ where: { workspaceId, channelId }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+}
+
+/** Channels a member can put pages into: regular channels they're in, not archived. */
+export async function listPlaceableChannels(userId: string, workspaceId: string): Promise<Array<{ id: string; name: string; members: number }>> {
+  const channels = await db.channel.findMany({
+    where: { workspaceId, isArchived: false, scopeType: 'DEFAULT', participants: { some: { userId } } },
+    select: { id: true, name: true },
+    orderBy: { name: 'asc' },
+  });
+  const counts = await db.channelParticipant.groupBy({
+    by: ['channelId'],
+    where: { channelId: { in: channels.map(c => c.id) } },
+    _count: { _all: true },
+  });
+  const members = new Map(counts.map(c => [c.channelId, c._count._all]));
+  return channels.map(c => ({ ...c, members: members.get(c.id) ?? 0 }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -273,15 +393,48 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
     if (dbKey) commentsByPage.set(dbKey, (commentsByPage.get(dbKey) ?? []).concat(commentsByPage.get(row.key) ?? []));
   }
 
+  // Channels chosen in Organise, checked again here: regular, not archived, and the member is in them.
+  const placeChannels = new Map<string, { id: string; projectId: string }>();
+  const chosen = uniqueIds(Object.values(plan?.member?.placements ?? {}).map(p => p.channelId ?? undefined));
+  if (plan?.member && chosen.length) {
+    const rows = await db.channel.findMany({
+      where: { id: { in: chosen }, workspaceId: target.workspaceId, isArchived: false, scopeType: 'DEFAULT', participants: { some: { userId: plan.member.userId } } },
+      select: { id: true, projectId: true },
+    });
+    rows.forEach(c => placeChannels.set(c.id, c));
+  }
+  // The folder each placed page goes into: an existing one in its channel, or one created now.
+  const placeFolders = new Map<string, string | null>();
+  for (const [key, choice] of Object.entries(plan?.member?.placements ?? {})) {
+    const channel = choice.channelId ? placeChannels.get(choice.channelId) : undefined;
+    if (!channel || !plan?.member) continue;
+    const name = choice.newFolder?.trim();
+    if (name) placeFolders.set(key, await channelFolder(channel, name, plan.member.userId, target.workspaceId, summary));
+    else if (choice.folderId) {
+      const folder = await db.canvasFolder.findFirst({ where: { id: choice.folderId, channelId: channel.id, workspaceId: target.workspaceId }, select: { id: true } });
+      placeFolders.set(key, folder?.id ?? null);
+    }
+  }
+
   const placementOf = (node: NotionNode): Placement => {
     const access = accessOf(node.sectionKey);
     const author = owners.get(createdBy.get(node.key) ?? '')?.id;
     if (plan?.member) {
       // Owned by its Notion creator; the importer can see it too (they found it in their Notion).
       const owner = author ?? plan.member.userId;
-      return {
+      const base: Placement = {
         access: 'private', channelId: null, projectId: null, visibility: CanvasVisibility.PRIVATE,
         ownerIds: [owner], editorIds: owner === plan.member.userId ? [] : [plan.member.userId], creatorKnown: Boolean(author),
+      };
+      // Only the page's known Notion creator decides where it goes.
+      const choice = plan.member.placements?.[node.key];
+      if (!choice || !author || author !== plan.member.userId) return base;
+      const channel = choice.channelId ? placeChannels.get(choice.channelId) : undefined;
+      if (!channel) return { ...base, placed: true };
+      return {
+        ...base, placed: true,
+        channelId: channel.id, projectId: channel.projectId,
+        folderId: placeFolders.get(node.key) ?? null,
       };
     }
     if (access.mode === 'private') {
@@ -306,9 +459,15 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
   for (const node of canvasNodes) {
     const placement = placementOf(node);
     const folderName = `Notion · ${node.sectionTitle}`;
-    const folderKey = `${placement.channelId ?? `personal:${placement.ownerIds[0]}`}:${folderName}`;
-    if (!folderIds.has(folderKey)) folderIds.set(folderKey, await findOrCreateFolder(folderName, placement, target, summary));
-    const result = await findOrCreateCanvas(node, folderIds.get(folderKey)!, placement, target, plan?.member?.userId);
+    // Private folders are per owner (in a channel too); a public one is shared by everyone placing there.
+    const folderKey = `${placement.channelId ?? 'personal'}:${placement.access === 'private' ? placement.ownerIds[0] : 'public'}:${folderName}`;
+    let folderId: string | null;
+    if (placement.placed && placement.channelId) folderId = placement.folderId ?? null; // chosen in Organise
+    else {
+      if (!folderIds.has(folderKey)) folderIds.set(folderKey, await findOrCreateFolder(folderName, placement, target, summary));
+      folderId = folderIds.get(folderKey)!;
+    }
+    const result = await findOrCreateCanvas(node, folderId, placement, target, plan?.member?.userId);
     node.canvasId = result.id;
     node.created = result.created;
     node.joinedOnly = result.joinedOnly;
@@ -479,6 +638,7 @@ interface StoredNotionMeta {
   notionWorkspaceId?: string;
   commentThreads?: Record<string, string>;
   commentIds?: string[];
+  placedBy?: string; // member who last chose where this canvas lives (its Notion creator)
 }
 
 function importMeta(placement: Placement, plan?: NotionImportPlan): Pick<StoredNotionMeta, 'seenBy' | 'granted' | 'notionWorkspaceId'> {
@@ -916,7 +1076,7 @@ async function findOrCreateFolder(name: string, p: Placement, t: NotionImportTar
 
 async function findOrCreateCanvas(
   node: NotionNode,
-  folderId: string,
+  folderId: string | null,
   p: Placement,
   t: NotionImportTarget,
   memberUserId?: string,
@@ -925,6 +1085,13 @@ async function findOrCreateCanvas(
     where: { workspaceId: t.workspaceId, ...byNotionKey(node.key) },
     select: { id: true, visibility: true, createdBy: true, metadata: true },
   });
+
+  if (existing && memberUserId && p.placed) {
+    // The page's Notion creator, importing it: their Organise choice decides where it lives.
+    await placeExisting(existing, folderId, p);
+    await ensureOwners(existing.id, p.ownerIds, t.workspaceId);
+    return { id: existing.id, created: false };
+  }
 
   if (existing && memberUserId) {
     // A public canvas (an admin's import) stays exactly as it is — everyone can already open it.
@@ -978,7 +1145,12 @@ async function findOrCreateCanvas(
       projectId: p.projectId,
       channelId: p.channelId,
       folderId,
-      metadata: { notionImport: { key: node.key, path: node.relPath, kind: node.kind, access: p.access } },
+      metadata: {
+        notionImport: {
+          key: node.key, path: node.relPath, kind: node.kind, access: p.access,
+          ...(p.placed ? { placedBy: p.ownerIds[0] } : {}),
+        },
+      },
     },
     t.workspaceId,
     connectId,
@@ -986,6 +1158,41 @@ async function findOrCreateCanvas(
   await ensureOwners(canvasId, p.ownerIds, t.workspaceId);
   await ensureOwners(canvasId, p.editorIds, t.workspaceId, CanvasRole.EDITOR);
   return { id: canvasId, created: true };
+}
+
+/** Move an existing canvas to where its owner placed it in Organise. Who can open it doesn't change. */
+async function placeExisting(existing: { id: string }, folderId: string | null, p: Placement): Promise<void> {
+  const canvas = await db.canvas.findUnique({ where: { id: existing.id }, select: { channelId: true, folderId: true, metadata: true } });
+  if (canvas?.channelId === p.channelId && canvas?.folderId === folderId) return;
+  const meta = (canvas?.metadata ?? {}) as { notionImport?: StoredNotionMeta } & Record<string, unknown>;
+  await db.canvas.update({
+    where: { id: existing.id },
+    data: {
+      channelId: p.channelId,
+      projectId: p.projectId,
+      folderId,
+      createdBy: p.ownerIds[0],
+      metadata: toJsonSafeValue({ ...meta, notionImport: { ...meta.notionImport, placedBy: p.ownerIds[0] } }) as unknown as Prisma.InputJsonValue,
+    },
+  });
+}
+
+/** A folder in a channel by name — the one already there, or a new one the member creates. */
+async function channelFolder(
+  channel: { id: string; projectId: string },
+  name: string,
+  userId: string,
+  workspaceId: string,
+  summary: NotionImportSummary,
+): Promise<string> {
+  const existing = await db.canvasFolder.findFirst({ where: { projectId: channel.projectId, channelId: channel.id, name }, select: { id: true } });
+  if (existing) return existing.id;
+  const folder = await db.canvasFolder.create({
+    data: { id: uuidv4(), projectId: channel.projectId, channelId: channel.id, name, createdBy: userId, workspaceId },
+    select: { id: true },
+  });
+  summary.folders++;
+  return folder.id;
 }
 
 async function ensureOwners(canvasId: string, userIds: string[], workspaceId: string, role: CanvasRole = CanvasRole.OWNER): Promise<void> {

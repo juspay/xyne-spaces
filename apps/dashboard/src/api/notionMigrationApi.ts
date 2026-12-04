@@ -8,10 +8,55 @@ export type NotionImportStatus =
   | 'awaiting_review'
   | 'ingesting'
   | 'completed'
-  | 'failed';
+  | 'failed'
+  | 'cancelled';
 
 /** The importer's access choice for one top-level Notion page (and everything under it). */
 export type NotionSectionChoice = 'public' | 'private-owner' | 'private-me' | 'skip';
+
+/**
+ * Where a member puts a page they created in Notion: a channel (its root, one of its folders, or a new
+ * folder) or Canvases (channelId null). Access stays as in Notion either way; this only decides where it's listed.
+ */
+export interface NotionPlacement {
+  channelId: string | null;
+  folderId?: string | null;
+  newFolder?: string;
+}
+
+/** One page or database in a member's import — a row in Organise. */
+export interface NotionPageItem {
+  key: string;
+  title: string;
+  kind: 'page' | 'database';
+  parentKey: string | null;
+  depth: number;
+  /** The user created it in Notion, so they choose where it goes. */
+  canPlace: boolean;
+  /** Its Notion creator in Spaces, when that's someone else. */
+  owner?: string;
+  /** Its Notion creator's name, when they have no Spaces account. */
+  notionOwner?: string;
+  /** Already in Spaces: where it is now. */
+  current?: {
+    channelId: string | null;
+    channelName?: string;
+    folderId: string | null;
+    folderName?: string;
+    placedBy?: string;
+  };
+}
+
+export interface NotionFolder {
+  id: string;
+  name: string;
+}
+
+export interface NotionChannel {
+  id: string;
+  name: string;
+  members: number;
+}
 
 export interface NotionSection {
   key: string;
@@ -32,6 +77,8 @@ export interface NotionImportJob {
   notionWorkspace?: string;
   log: string[];
   sections?: NotionSection[];
+  /** Member import waiting in Organise: every page, parents before their children. */
+  pages?: NotionPageItem[];
   summary?: {
     created: number;
     updated: number;
@@ -83,4 +130,27 @@ export const notionMigrationApi = {
     input: { channel?: string | undefined; sections: Record<string, NotionSectionChoice> },
   ): Promise<NotionImportJob> =>
     (await apiInstance.post<NotionImportJob>(`${BASE}/jobs/${jobId}/approve`, input)).data,
+
+  /** Channels the signed-in user can put their Notion pages into. */
+  /** Discard an import that's waiting for review or Organise (nothing was created yet). */
+  cancel: async (jobId: string): Promise<NotionImportJob> =>
+    (await apiInstance.post<NotionImportJob>(`${BASE}/jobs/${jobId}/cancel`)).data,
+
+  listChannels: async (): Promise<NotionChannel[]> =>
+    (await apiInstance.get<{ channels: NotionChannel[] }>(`${BASE}/channels`)).data.channels,
+
+  /** Folders in one of the user's channels. */
+  listFolders: async (channelId: string): Promise<NotionFolder[]> =>
+    (
+      await apiInstance.get<{ folders: NotionFolder[] }>(
+        `${BASE}/channels/${encodeURIComponent(channelId)}/folders`,
+      )
+    ).data.folders,
+
+  /** Member import: start it with where each of the user's own pages goes. */
+  organise: async (
+    jobId: string,
+    placements: Record<string, NotionPlacement>,
+  ): Promise<NotionImportJob> =>
+    (await apiInstance.post<NotionImportJob>(`${BASE}/jobs/${jobId}/approve`, { placements })).data,
 };
