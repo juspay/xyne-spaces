@@ -104,6 +104,15 @@ import {
 import { BrowserPanel, BrowserPanelHandler } from '../components/BrowserPanel';
 import { xyneAIStreamManager } from '../services/XyneAI';
 import { AttachmentGalleryModal } from '../components/FileViewer/FileViewerModal';
+import { ArtifactPanel } from '../components/ArtifactPanel/ArtifactPanel';
+import {
+  artifactPanelOpenRouter,
+  getArtifactPanelState,
+  setArtifactPanelCollapsed,
+  useArtifactPanelState,
+} from '../components/ArtifactPanel/artifactPanelStore';
+import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
+import { registerArtifactPanelHost } from '../utils/artifactOpenMode';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
 import { ThreadCitationModal } from '../components/xyne-desk/ThreadCitationModal/ThreadCitationModal';
 import { UserGroupDialog } from '../components/UserGroup/UserGroupDialog/UserGroupDialog';
@@ -669,7 +678,64 @@ const AppRoot = (): ReactElement => {
   const showWindowXyneAI = isSdlcWindow() && isXyneAIDrawerOpen && !isMobile && !isOnAIPage;
   const showBrowserPanel = browserPanelState === 'open' && !location.pathname.endsWith('/browser');
 
+  const artifactPanel = useArtifactPanelState();
+  const canHostArtifactPanel = isElectronApp() && !isInPanelWebview && !isOnboarding;
+  useEffect(() => {
+    if (!canHostArtifactPanel) return undefined;
+    const unregisterHost = registerArtifactPanelHost();
+    setAttachmentOpenRouter(artifactPanelOpenRouter);
+    return (): void => {
+      setAttachmentOpenRouter(null);
+      unregisterHost();
+    };
+  }, [canHostArtifactPanel]);
+  const showArtifactPanel =
+    !isMobile && canHostArtifactPanel && artifactPanel.tabs.length > 0 && !artifactPanel.collapsed;
+
+  const artifactAutoCollapsedRef = useRef(false);
+  const otherRightPanelsRef = useRef({
+    ai: isXyneAIDrawerOpen,
+    calendar: isCalendarOpen,
+    browser: browserPanelState === 'open',
+  });
+  useEffect(() => {
+    const previous = otherRightPanelsRef.current;
+    const current = {
+      ai: isXyneAIDrawerOpen,
+      calendar: isCalendarOpen,
+      browser: browserPanelState === 'open',
+    };
+    otherRightPanelsRef.current = current;
+    const anotherPanelOpened =
+      (current.ai && !previous.ai) ||
+      (current.calendar && !previous.calendar) ||
+      (current.browser && !previous.browser);
+    if (anotherPanelOpened) {
+      const { tabs, collapsed } = getArtifactPanelState();
+      if (tabs.length > 0 && !collapsed) {
+        artifactAutoCollapsedRef.current = true;
+        setArtifactPanelCollapsed(true);
+      }
+      return;
+    }
+    const anotherPanelOpen = current.ai || current.calendar || current.browser;
+    if (!anotherPanelOpen && artifactAutoCollapsedRef.current) {
+      artifactAutoCollapsedRef.current = false;
+      setArtifactPanelCollapsed(false);
+    }
+  }, [isXyneAIDrawerOpen, isCalendarOpen, browserPanelState]);
+  useEffect(() => {
+    if (!artifactPanel.collapsed) artifactAutoCollapsedRef.current = false;
+  }, [artifactPanel.collapsed]);
+
   const renderPanels: SidebarPanelDescriptor[] = [
+    {
+      id: 'artifact',
+      isActive: showArtifactPanel,
+      size: { default: 40, min: 25, max: 60 },
+      content: <ArtifactPanel />,
+      maximized: artifactPanel.expanded,
+    },
     {
       id: 'xyneai',
       isActive: showXyneAIPanel,
