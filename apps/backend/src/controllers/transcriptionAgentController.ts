@@ -11,6 +11,8 @@ import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { config } from '@/config/env';
+import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
 // import { CallController } from './callController';
 
 /**
@@ -175,19 +177,41 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
+      // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
+      // opens. Without it the agent would store plaintext, so a session that should carry one
+      // and can't is refused (409: misconfigured, final) or retried (503: service unavailable).
+      let transcriptKey: CallStorageKey | undefined;
+      if (config.internal.transcriptSealingEnabled) {
+        if (!transitKeyVersion) {
+          logger.error(`[${callId}] agent_call_session_refused | reason=no_agent_transit_key, transcript_sealing=true`);
+          return { status: 409, body: { success: false, error: 'Transcript sealing needs the agent transit key', reason: 'transcript_key_unavailable' } };
+        }
+        try {
+          transcriptKey = await getEncryptionProvider().sealCallStorageKey({
+            workspaceId: call.workspaceId,
+            callId,
+            proxyClient: { role: 'transcription', version: transitKeyVersion },
+          });
+        } catch (error) {
+          logger.error(`[${callId}] agent_call_session_failed | reason=transcript_key, dispatch_id=${dispatchId}`, error);
+          return { status: 503, body: { success: false, error: 'Transcript key unavailable' } };
+        }
+      }
+      const sealing = transcriptKey ? { transcriptKey } : {};
+
       const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: false } };
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+        return { status: 200, body: { success: true, encrypted: false, ...sealing } };
       }
 
       if (encryption.encryptedKey) {
-        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey } };
+        logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
-      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sealedKey } };
+      logger.info(`[${callId}] agent_call_session_issued | encrypted=true, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };

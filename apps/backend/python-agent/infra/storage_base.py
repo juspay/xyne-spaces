@@ -44,6 +44,11 @@ class StorageBucket(abc.ABC):
         ...
 
     @abc.abstractmethod
+    def delete_blob(self, filename: str) -> None:
+        """Delete the object; no error if it is already gone."""
+        ...
+
+    @abc.abstractmethod
     def open_writer(self, filename: str, content_type: str) -> BlobWriter:
         """Open a streaming writer for the given file."""
         ...

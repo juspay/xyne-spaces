@@ -184,7 +184,7 @@ class EarModule:
 
                 # 4. Emit event
                 if transcript.text:
-                    logger.info(f"[STT] Transcription from {participant.identity}: \"{transcript.text}\"")
+                    logger.info(f"[STT] Transcription from {participant.identity} | text_length={len(transcript.text or '')}")
                     await self.bus.emit(
                         "TRANSCRIPTION",
                         {

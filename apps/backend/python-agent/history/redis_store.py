@@ -9,6 +9,7 @@ from livekit.agents import AgentSession, llm
 from openai import AsyncAzureOpenAI
 import logging
 from config import get_logger
+from transcription.sealed import SealedTranscriptError, TranscriptKey
 
 logger = get_logger(__name__)
 
@@ -26,7 +27,12 @@ class ConversationStore:
         max_history: int = 100,
         openai_client: Optional[AsyncAzureOpenAI] = None,
         model: str = "gpt-4o-mini",
+        transcript_key: Optional[TranscriptKey] = None,
+        require_sealed: bool = False,
     ):
+        """With `transcript_key` every entry is sealed with the call's key (`XT1.`, purpose
+        "history"), so Redis never holds what was said; with `require_sealed` and no key nothing
+        is stored."""
         self.redis_client = redis_client
         self.call_id = call_id
         self.ttl = ttl
@@ -34,11 +40,29 @@ class ConversationStore:
         self.openai_client = openai_client
         self.model = model
         self.key = f"call:{call_id}:conversation"
+        self.transcript_key = transcript_key
+        self.require_sealed = require_sealed
+
+    def _encode(self, entry: dict) -> str:
+        member = json.dumps(entry)
+        if self.transcript_key is None:
+            return member
+        return self.transcript_key.seal_value(member, "history")
+
+    def _decode(self, member: str) -> Optional[dict]:
+        try:
+            if self.transcript_key is not None:
+                member = self.transcript_key.open_value(member, "history")
+            return json.loads(member)
+        except (SealedTranscriptError, json.JSONDecodeError):
+            return None
 
     async def add_entry(self, entry: dict) -> None:
+        if self.require_sealed and self.transcript_key is None:
+            return
         try:
             spoken_at = entry.get("spoken_at", time.time())
-            json_entry = json.dumps(entry)
+            json_entry = self._encode(entry)
 
             await self.redis_client.zadd(self.key, {json_entry: spoken_at})
 
@@ -47,20 +71,18 @@ class ConversationStore:
                 await self.redis_client.expire(self.key, self.ttl)
 
             set_size = await self.redis_client.zcard(self.key)
-            user = entry.get("user", "Unknown")
-            text_preview = entry.get("text", "")[:30]
-            logger.debug(f"entry_added | user={user}, text_preview={text_preview}, total_entries={set_size}")
+            logger.debug(f"entry_added | total_entries={set_size}")
 
             if set_size > self.max_history:
                 await self._compact_with_llm()
 
         except Exception as e:
-            logger.error(f"entry_add_failed | error={e}, data_snapshot={str(entry)[:100]}", exc_info=True)
+            logger.error(f"entry_add_failed | error={type(e).__name__}")
 
     async def _compact_with_llm(self) -> None:
         compaction_start = time.time()
         try:
-            if self.openai_client is None:
+            if self.openai_client is None or self.transcript_key is not None or self.require_sealed:
                 logger.info(f"compaction_method_selected | method=simple, reason=no_openai_client")
                 await self._compact_simple()
                 return
@@ -75,10 +97,9 @@ class ConversationStore:
 
             old_messages = []
             for entry_json, _ in old_entries:
-                try:
-                    old_messages.append(json.loads(entry_json))
-                except json.JSONDecodeError:
-                    continue
+                decoded = self._decode(entry_json)
+                if decoded is not None:
+                    old_messages.append(decoded)
 
             if not old_messages:
                 await self._compact_simple()
@@ -126,7 +147,7 @@ class ConversationStore:
 
             await self.redis_client.zremrangebyrank(self.key, 0, split_point - 1)
             await self.redis_client.zadd(
-                self.key, {json.dumps(summary_entry): earliest_timestamp}
+                self.key, {self._encode(summary_entry): earliest_timestamp}
             )
 
             entries_after = await self.redis_client.zcard(self.key)
@@ -165,10 +186,9 @@ class ConversationStore:
 
             parsed_entries = []
             for entry_json in entries:
-                try:
-                    parsed_entries.append(json.loads(entry_json))
-                except json.JSONDecodeError:
-                    continue
+                decoded = self._decode(entry_json)
+                if decoded is not None:
+                    parsed_entries.append(decoded)
 
             # Restore all messages (user AND assistant) to maintain conversation continuity
             # System messages (summaries) are excluded as they're not part of the conversation flow
