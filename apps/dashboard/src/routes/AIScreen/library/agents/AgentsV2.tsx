@@ -5,12 +5,14 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { apiInstance } from '@/services/clients/apiClient';
 import { useCachedQuery } from '@/hooks/useCachedQuery';
 import { queries } from '@/zero/queries';
-import { useAuth } from '@/hooks/useAuth';
+import { useClawUserId } from '@/hooks/useIsClawAdmin';
 import { useClawAuthAgents } from '@/hooks/useClawAuthAgents';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { groupAgentsByCategory } from '@/services/claw/agentCategory';
 import { isSpacesRegistered } from './detail/agentRegistration';
 import { LibraryCard, LibraryIconTile } from '../shared/components/LibraryCard';
+import { Pill } from '../shared/primitives/Pill';
+import { NeedsAttentionStrip } from './NeedsAttentionStrip';
 import { channelIcon } from '../shared/components/channelIcon';
 import { LibraryFilterMenu } from '../shared/components/LibraryFilterMenu';
 import {
@@ -98,8 +100,7 @@ const AgentsV2 = ({
     groupBy: groupAgentsByCategory,
   });
 
-  const { user } = useAuth();
-  const userId = user?.id;
+  const clawUserId = useClawUserId();
 
   const sections = useMemo(() => {
     const mine: Agent[] = [];
@@ -107,14 +108,14 @@ const AgentsV2 = ({
     const pending: Agent[] = [];
     for (const agent of filtered) {
       if (!isSpacesRegistered(agent)) pending.push(agent);
-      else (agent.ownerUserId === userId ? mine : global).push(agent);
+      else (agent.ownerUserId === clawUserId ? mine : global).push(agent);
     }
     return [
       { key: 'mine', label: 'Created', agents: mine },
       { key: 'global', label: 'Agents', agents: global },
       { key: 'pending', label: 'Pending approval', agents: pending },
     ].filter(section => section.agents.length > 0);
-  }, [filtered, userId]);
+  }, [filtered, clawUserId]);
 
   const emptyState: LibraryEmptyState | undefined =
     agents.length === 0
@@ -172,6 +173,7 @@ const AgentsV2 = ({
       }
       emptyState={emptyState}
     >
+      <NeedsAttentionStrip agents={data ?? []} />
       <LibrarySections
         sections={sections.map(section => ({
           key: section.key,
@@ -183,6 +185,7 @@ const AgentsV2 = ({
               testId='claw-agent-card'
               icon={<LibraryIconTile name={agent.name} color={agent.color || '#6366f1'} />}
               name={agent.name}
+              badge={agent.enabled ? undefined : <Pill tone='neutral'>Paused</Pill>}
               description={agent.description}
             />
           )),

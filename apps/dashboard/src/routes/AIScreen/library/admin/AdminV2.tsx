@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -28,6 +28,9 @@ import { RequestsTab } from './RequestsTab';
 import { AdminFooterSlotProvider, AdminToolbarSlotProvider } from './components/AdminToolbarSlot';
 import { ScheduledTab } from './ScheduledTab';
 import { UsageTab } from './UsageTab';
+import { EnvironmentsView } from '../../environments/EnvironmentsView';
+
+const PeopleTab = lazy(() => import('./PeopleTab').then(m => ({ default: m.PeopleTab })));
 import {
   adminAgentsKey,
   adminAgentsPrefix,
@@ -38,7 +41,16 @@ import {
 import { useAgentRegistration } from './hooks/useAgentRegistration';
 import { orgLabel } from './orgLabel';
 
-const ADMIN_TABS = ['agents', 'requests', 'audit', 'usage', 'scheduled', 'global-mcp'] as const;
+const ADMIN_TABS = [
+  'agents',
+  'requests',
+  'audit',
+  'usage',
+  'scheduled',
+  'global-mcp',
+  'sandbox',
+  'people',
+] as const;
 type TabKey = (typeof ADMIN_TABS)[number];
 
 const TAB_SCOPED_PARAMS = ['q', 'status'];
@@ -165,6 +177,8 @@ export default function AdminV2(): ReactElement {
       { id: 'usage', label: 'Usage' },
       { id: 'scheduled', label: 'Scheduled' },
       { id: 'global-mcp', label: 'Global MCP' },
+      { id: 'sandbox', label: 'Sandbox' },
+      { id: 'people', label: 'People' },
     ],
     [],
   );
@@ -251,6 +265,16 @@ export default function AdminV2(): ReactElement {
             />
           )}
           {tab === 'global-mcp' && <GlobalMcpTab userId={userId} />}
+          {tab === 'sandbox' && (
+            <div className='min-h-0 flex-1'>
+              <EnvironmentsView inAdmin />
+            </div>
+          )}
+          {tab === 'people' && (
+            <Suspense fallback={null}>
+              <PeopleTab userId={userId} />
+            </Suspense>
+          )}
           {tab === 'audit' && (
             <AuditTab
               userId={userId}

@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button/index';
+import { MultiSelect } from '@/components/ui/MultiSelect';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { useClawResearchAgentOptions } from '@/hooks/useClawResearchAgentOptions';
 import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
@@ -21,6 +22,7 @@ import {
   DetailCard,
   DetailLockedNote,
   DetailSection,
+  DetailValue,
   ReadOnlyBadge,
 } from '../../../shared/primitives/DetailPrimitives';
 import {
@@ -36,12 +38,14 @@ import {
   UPDATE_AGENT_TOOL,
   type AgentBuildingTool,
 } from './agentBuildingConfig';
+import { ActingOnItsOwnSection, OptimizationsSection } from './ActingOnItsOwn';
 import { BehaviourTextDialog } from './BehaviourTextDialog';
 import { StructuredOutputDialog } from './StructuredOutputDialog';
 import {
   applySandbox,
   readSandboxDraft,
   useSandboxRepos,
+  useSbxGitRepos,
   type SandboxDraft,
 } from './sandboxConfig';
 
@@ -63,6 +67,7 @@ export function AgentBehaviourTabV2({
   const [planPromptOpen, setPlanPromptOpen] = useState(false);
 
   const { data: repos } = useSandboxRepos();
+  const { data: sbxRepos } = useSbxGitRepos();
   const research = useClawResearchAgentOptions();
 
   const behaviour = readBehaviourDraft(agent.config);
@@ -103,6 +108,12 @@ export function AgentBehaviourTabV2({
     void persist(applySandbox(agent.config, { ...sandbox, ...patch }), message);
   };
 
+  const answerFromContext = agent.config['answerFromContext'] === true;
+  const setAnswerFromContext = (next: boolean): void => {
+    const { answerFromContext: _drop, ...rest } = agent.config;
+    void persist(next ? { ...rest, answerFromContext: true } : rest, 'Planning updated');
+  };
+
   const setAgentBuildingTool = (tool: AgentBuildingTool, enabled: boolean): void => {
     void persist(applyAgentBuildingTool(agent.config, tool, enabled), 'Agent building updated');
   };
@@ -121,6 +132,7 @@ export function AgentBehaviourTabV2({
     { value: NONE, label: 'None (agent chooses)' },
     ...(repos ?? []).map(repo => ({ value: repo.key, label: repo.name })),
   ];
+  const sbxRepoOptions = (sbxRepos ?? []).map(repo => ({ value: repo.key, label: repo.key }));
   const productOptions = [
     { value: NONE, label: 'None' },
     ...research.products.map(option => ({ value: option.id, label: option.name })),
@@ -212,7 +224,7 @@ export function AgentBehaviourTabV2({
 
           <BehaviourRow
             title='Read-only multi-repo sandbox'
-            hint='Grep across every cloned repo with no per-project clone. Mutating tools are stripped, so this suits agents that only read code.'
+            hint='Grep across every cloned repo with no per-project clone. Mutating tools are stripped, so this suits agents that only read code. Different from Answer from context, which is about tools, not code.'
           >
             <BehaviourToggle
               checked={sandbox.forceReadOnlySandbox}
@@ -223,6 +235,28 @@ export function AgentBehaviourTabV2({
               onChange={next => setSandbox({ forceReadOnlySandbox: next }, 'Sandbox mode updated')}
             />
           </BehaviourRow>
+
+          {sandbox.forceReadOnlySandbox && (
+            <BehaviourRow
+              title='Repo focus'
+              hint='Tell the read-only sandbox which repos matter for this agent. Advisory: every repo stays on disk. Leave empty for all.'
+            >
+              {editable ? (
+                <MultiSelect
+                  options={sbxRepoOptions}
+                  selectedValues={sandbox.sbxGitRepos}
+                  onChange={next => setSandbox({ sbxGitRepos: next }, 'Repo focus updated')}
+                  placeholder='All repos'
+                  disabled={busy}
+                  className='w-64'
+                />
+              ) : (
+                <DetailValue>
+                  {sandbox.sbxGitRepos.length ? sandbox.sbxGitRepos.join(', ') : 'All repos'}
+                </DetailValue>
+              )}
+            </BehaviourRow>
+          )}
 
           <BehaviourRow
             title='Writable sandbox for automations'
@@ -331,6 +365,15 @@ export function AgentBehaviourTabV2({
         </DetailCard>
       </DetailSection>
 
+      <ActingOnItsOwnSection
+        agent={agent}
+        editable={editable}
+        busy={busy}
+        persist={persist}
+        lockNote={lockNote}
+        readOnly={!canEdit}
+      />
+
       <DetailSection
         label='Planning'
         info='Whether the agent plans first, keeps a checklist, and how far one run may go'
@@ -408,7 +451,6 @@ export function AgentBehaviourTabV2({
           <BehaviourRow
             title='Prefetch context'
             hint='Look up the channels, projects and people named in a question before the first turn, so the agent does not spend turns finding them.'
-            last
           >
             <BehaviourToggle
               checked={behaviour.prefetchContext}
@@ -417,6 +459,21 @@ export function AgentBehaviourTabV2({
               label='Prefetch context'
               trackName='Agent detail v2: toggle prefetch context'
               onChange={next => setBehaviour({ prefetchContext: next }, 'Planning updated')}
+            />
+          </BehaviourRow>
+
+          <BehaviourRow
+            title='Answer from context'
+            hint='Search the workspace and knowledge base first, then answer once with no tools and no follow-up turns. Suits quick-answer surfaces; overrides Prefetch context. Unlike the read-only sandbox, it limits how the agent works, not which code it sees.'
+            last
+          >
+            <BehaviourToggle
+              checked={answerFromContext}
+              editable={editable}
+              disabled={busy}
+              label='Answer from context'
+              trackName='Agent detail v2: toggle answer from context'
+              onChange={setAnswerFromContext}
             />
           </BehaviourRow>
         </DetailCard>
@@ -553,6 +610,8 @@ export function AgentBehaviourTabV2({
           </BehaviourRow>
         </DetailCard>
       </DetailSection>
+
+      <OptimizationsSection agent={agent} editable={editable} busy={busy} persist={persist} />
 
       {busy && (
         <span className='flex items-center gap-2 text-xs font-normal leading-4 text-muted-foreground'>

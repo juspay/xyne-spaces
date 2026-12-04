@@ -17,6 +17,23 @@ export type ManageSection = ManageSectionId | null;
 
 const TOAST_ID = 'agent-tools-save';
 
+/**
+ * Writes `config.tools` the way claw v3's handleSaveConfig does: `openPalette`
+ * (which this tab has no control for) survives, and a config with nothing
+ * selected drops the key.
+ */
+function withTools(
+  config: Record<string, unknown> | undefined,
+  next: ToolSelection,
+): Record<string, unknown> {
+  const { tools: previous, ...rest } = config ?? {};
+  const palette = (previous as { openPalette?: unknown } | undefined)?.openPalette;
+  const keepPalette = palette === 'read' || palette === 'all';
+  const lists = [next.subagents, next.direct, next.custom, next.gateway, next.callableAgents];
+  if (!keepPalette && lists.every(list => list.length === 0)) return rest;
+  return { ...rest, tools: keepPalette ? { ...next, openPalette: palette } : next };
+}
+
 export interface AgentToolSelection {
   saved: ToolSelection;
   manage: ManageSection;
@@ -35,7 +52,7 @@ export function useAgentToolSelection(agent: Agent): AgentToolSelection {
     tools.save(next, async () => {
       const key = clawAgentDetailKey(agent.slug);
       const previous = queryClient.getQueryData<Agent>(key) ?? agent;
-      const config = { ...(previous.config ?? {}), tools: next };
+      const config = withTools(previous.config, next);
       queryClient.setQueryData(key, { ...previous, config });
       try {
         const updated = await updateClawAgent(agent.slug, { config });
