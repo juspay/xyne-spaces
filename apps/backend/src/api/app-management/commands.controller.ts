@@ -1,4 +1,4 @@
-import { xyneApps } from '@/api/apps/xyne-apps.access';
+import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import { AccessType, api } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { CommandNameConflictError, CommandNotFoundError, CommandType } from '@/database/repositories/appCommandRepository';
@@ -8,8 +8,8 @@ import { appCommandRepository, internal } from './dashboard.helpers';
 
 // ─── Commands and shortcuts ─────────────────────────────────────────────────
 
-/** GET /apps/:appId/commands?commandType=: an app's commands or shortcuts (admin UI). */
-export const listAppCommands = controller(api.apps.commands, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/:appId/commands?commandType=: an app's commands or shortcuts (admin UI). */
+export const listAppCommands = controller(api.appManagement.commands, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     return await appCommandRepository.findByAppId(input.params.appId, input.query.commandType as CommandType);
   } catch (error) {
@@ -27,8 +27,8 @@ async function ownAppForEdit(appId: string, user: AuthenticatedUser | undefined)
   return app;
 }
 
-/** POST /apps/:appId/commands: a NEW command or shortcut; 409 if the name is taken. */
-export const createAppCommand = controller(api.apps.commandsCreate, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
+/** POST /app-management/:appId/commands: a NEW command or shortcut; 409 if the name is taken. */
+export const createAppCommand = controller(api.appManagement.commandsCreate, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
   reply.status(201);
   try {
     await ownAppForEdit(input.params.appId, input.user);
@@ -42,8 +42,8 @@ export const createAppCommand = controller(api.apps.commandsCreate, { checks: xy
   }
 });
 
-/** PUT /apps/:appId/commands: an EXISTING command or shortcut (by name and type): 404 if missing, 409 if the name is the other type's. */
-export const updateAppCommand = controller(api.apps.commandsUpdate, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** PUT /app-management/:appId/commands: an EXISTING command or shortcut (by name and type): 404 if missing, 409 if the name is the other type's. */
+export const updateAppCommand = controller(api.appManagement.commandsUpdate, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     await ownAppForEdit(input.params.appId, input.user);
     const command = await appCommandRepository.update(input.params.appId, input.body);
@@ -56,8 +56,8 @@ export const updateAppCommand = controller(api.apps.commandsUpdate, { checks: xy
   }
 });
 
-/** DELETE /apps/:appId/commands/:commandName?commandType= */
-export const deleteAppCommand = controller(api.apps.commandsDelete, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** DELETE /app-management/:appId/commands/:commandName?commandType= */
+export const deleteAppCommand = controller(api.appManagement.commandsDelete, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     await ownAppForEdit(input.params.appId, input.user);
     await appCommandRepository.deleteByAppIdNameAndType(input.params.appId, input.params.commandName, input.query.commandType as CommandType);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { api, UnreadableString, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeAllowsCookie, routeContracts, routeSpecProblems, runComposeTemplate, sourceFieldNames, unreadableString } from '../dist/enc-contracts/index.js';
+import { api, auth, UnreadableString, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeAllowsCookie, routeContracts, routeSpecProblems, runComposeTemplate, sourceFieldNames, unreadableString } from '../dist/enc-contracts/index.js';
 import { applySlackMentions, findSlackMentionIds, mergeSlackMentionIds } from '../dist/slack/mentions.js';
 import { collectShortcodeNames } from '../dist/utils/customEmoji.js';
 
@@ -269,8 +269,8 @@ test('API table: no duplicate routes, and a generic route never comes before a l
 });
 
 test('Xyne Apps dashboard contracts: bodies keep the controllers\' rules', () => {
-  // The dashboard side now sits in the /apps tree: top-level leaves, and the incoming-webhooks router.
-  const d = { ...api.apps, incomingWebhooksList: api.apps.incomingWebhooks.list, incomingWebhooksCreate: api.apps.incomingWebhooks.create };
+  // The dashboard side sits in the /app-management tree (out of /apps, the bot API): top-level leaves, and the incoming-webhooks router.
+  const d = { ...api.appManagement, incomingWebhooksList: api.appManagement.incomingWebhooks.list, incomingWebhooksCreate: api.appManagement.incomingWebhooks.create };
   assert.equal(d.create.body.safeParse({ name: '' }).success, false, 'empty name');
   assert.equal(d.configureWebhook.body.safeParse({ webhookUrl: 'not a url' }).success, false);
   assert.equal(d.commandsCreate.body.safeParse({ commandName: 'Bad Name', description: 'd', commandType: 'COMMAND', commandAccessibility: 'CHAT' }).success, false);
@@ -371,7 +371,7 @@ test('defineRouter: prefixes compose into the full path and key, at any depth, i
 
 test('the API table is a tree of routers: paths compose from the folders', () => {
   assert.equal(api.apps.channel.info.key, 'POST /apps/channel/info');
-  assert.equal(api.apps.installed.update.key, 'PATCH /apps/installed/:installedAppId');
+  assert.equal(api.appManagement.installed.update.key, 'PATCH /app-management/installed/:installedAppId');
   assert.equal(api.channels.tagsConfig.get.key, 'GET /channels/:channelId/tags-config');
   assert.equal(api.messages.reactions.bulk.key, 'POST /messages/reactions/bulk');
   assert.equal(api.organizations.list.key, 'GET /organizations');
@@ -422,4 +422,20 @@ test('defineAuth: a whole area cannot be public, only a route', () => {
   assert.throws(() => defineAuth(table, { area: 'public' }), /whole of "area" public/);
   assert.equal(defineAuth(table, { area: { one: 'public' } }).of(table.area.one), 'public');
   assert.equal(defineAuth(table, { area: 'session' }).of(table.area.one), 'session');
+});
+
+test('/apps is the bot API only; the dashboard side is /app-management', () => {
+  // Every /api/apps request goes through the ingress transit proxy, which handles bot traffic only: an answer
+  // encrypted for a user's session can't be opened there (502 "Response could not be decrypted").
+  for (const c of routeContracts(api.apps)) {
+    assert.ok(['app', 'slack-app'].includes(auth.of(c)), `${c.key} is under /apps but its login is ${auth.of(c)}`);
+  }
+  const managed = routeContracts(api.appManagement);
+  assert.ok(managed.length > 0);
+  for (const c of managed) {
+    assert.ok(c.path.startsWith('/app-management/'), c.key);
+    assert.equal(auth.of(c), 'session', c.key);
+  }
+  assert.equal(api.appManagement.installed.permissions.key, 'GET /app-management/installed/:installedAppId/permissions');
+  assert.equal(api.appManagement.channel.commands.key, 'GET /app-management/channel/:channelId/commands');
 });

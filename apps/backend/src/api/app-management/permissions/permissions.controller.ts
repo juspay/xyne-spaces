@@ -1,11 +1,11 @@
-import { xyneApps } from '@/api/apps/xyne-apps.access';
+import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import { AccessType, api } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { permissionsFailure } from '../dashboard.helpers';
 
-/** GET /apps/permissions: everything in the registry. */
-export const listAvailablePermissions = controller(api.apps.permissions.list, async () => {
+/** GET /app-management/permissions: everything in the registry. */
+export const listAvailablePermissions = controller(api.appManagement.permissions.list, async () => {
   try {
     return { permissions: await repositories.appPermissions.findAll() };
   } catch {
@@ -13,8 +13,8 @@ export const listAvailablePermissions = controller(api.apps.permissions.list, as
   }
 });
 
-/** GET /apps/permissions/:appId: the app TEMPLATE permissions. */
-export const getAppPermissions = controller(api.apps.permissions.get, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/permissions/:appId: the app TEMPLATE permissions. */
+export const getAppPermissions = controller(api.appManagement.permissions.get, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const permissions = await repositories.appPermissions.getAppPermissions(input.params.appId);
     if (permissions.length === 0) {
@@ -33,8 +33,8 @@ export const getAppPermissions = controller(api.apps.permissions.get, { checks: 
   }
 });
 
-/** POST /apps/permissions/:appId: replace the TEMPLATE permissions (creator only); bumps the version. */
-export const setAppPermissions = controller(api.apps.permissions.set, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/permissions/:appId: replace the TEMPLATE permissions (creator only); bumps the version. */
+export const setAppPermissions = controller(api.appManagement.permissions.set, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const { appId } = input.params;
     const app = await repositories.apps.findById(appId);

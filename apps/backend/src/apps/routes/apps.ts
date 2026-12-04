@@ -1,11 +1,5 @@
 import express, { Router } from 'express';
-import { AccessType } from '@xyne/shared';
-import { AppController } from '../controllers/appController';
 import { incomingWebhookController } from '../controllers/incomingWebhookController';
-import { fetchConfigController } from '../controllers/fetchConfigController';
-import { ChatController } from '../controllers/chatController';
-import { CommandController } from '../controllers/commandController';
-import { authorize } from '@/middleware/authorize';
 import chatRoutes from './chat';
 import fileRoutes from './files';
 import ticketRoutes from './ticket';
@@ -14,20 +8,19 @@ import emailRoutes from './email';
 import callRoutes from './calls';
 import workflowRoutes from './workflows';
 import { authenticateApp } from '../middelware/authenticator';
-import { uploadMultiple, uploadConfig } from '@/middleware/upload';
-import { authMiddleware } from '@/middleware/auth';
+import { uploadMultiple } from '@/middleware/upload';
 import { webhookLimiter } from '@/middleware/rateLimiters';
 import { PlatformAdapterRegistry } from '../platform-adapters/types';
 import { SlackAdapter } from '../platform-adapters/slack';
 
 const router = Router();
-const appController = new AppController();
-const chatController = new ChatController();
 const platformRegistry = new PlatformAdapterRegistry();
 
 platformRegistry.register(new SlackAdapter());
 
 // Typed routes: src/api (the router tree), contracts in @xyne/shared (packages/shared/src/api).
+// The bot API only: every /api/apps request goes through the ingress transit proxy. The dashboard's routes
+// (a user's login) are under /api/app-management (./appManagement.ts and src/api/app-management).
 
 
 // Type-prefixed webhook routes must stay ABOVE the 3-segment catch-all below,
@@ -41,25 +34,6 @@ router.post('/webhooks/pingdom/:workspaceId/:appId/:secret', express.text({ type
 router.post('/webhooks/gcp/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), webhookLimiter, incomingWebhookController.handleGcpIncoming);
 router.post('/webhooks/hubspot/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), webhookLimiter, incomingWebhookController.handleHubspotIncoming);
 router.post('/webhooks/:workspaceId/:appId/:secret', webhookLimiter, incomingWebhookController.handleIncoming);
-const commandController = new CommandController();
-
-router.post('/upload-picture/:appId', authMiddleware.authenticate, authorize('XYNE-APPS', AccessType.WRITE), uploadConfig.single('picture'), appController.uploadBotPicture);
-
-// Per-install edits (Installed screen, workspace admin). Scoped to the caller's workspace.
-
-// App Desk history fetch config. The test route makes a real outbound call on the
-// caller's behalf, so it is WRITE rather than READ.
-router.put('/installed/:installedAppId/fetch-config', authMiddleware.authenticate, authorize('XYNE-APPS', AccessType.WRITE), fetchConfigController.putFetchConfig);
-router.post('/installed/:installedAppId/fetch-config/test', authMiddleware.authenticate, authorize('XYNE-APPS', AccessType.WRITE), webhookLimiter, fetchConfigController.testFetchConfig);
-
-
-// User-initiated app action dispatch (user auth, not app token)
-router.post("/chat/action", authMiddleware.authenticate, chatController.dispatchAction);
-
-// Channel commands (user auth) — fetch available commands + dispatch when user presses Enter
-// These must be declared BEFORE router.use('/channel', authenticateApp, ...) to avoid
-// being intercepted by the app-token authenticateApp middleware.
-router.post('/channel/:channelId/command', authMiddleware.authenticate, commandController.dispatchCommand);
 
 // Channel routes
 router.use("/channel", authenticateApp, channelRoutes);
@@ -86,13 +60,5 @@ router.use("/workflows", authenticateApp, workflowRoutes);
 
 // Platform adapter routes
 platformRegistry.mountAll(router);
-
-// ─── Permission management (user auth) ─────────────────────────────────────
-// matched as an appId param.
-
-// Commands (user auth) — manage commands per app
-
-
-// Channel commands user-auth routes are declared above, before authenticateApp middleware.
 
 export default router;

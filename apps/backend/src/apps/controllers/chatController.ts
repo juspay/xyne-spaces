@@ -710,7 +710,7 @@ export class ChatController {
 
   /**
    * Proxy an app action to the external actionableUrl and update frontmatter.
-   * POST /api/apps/chat/action
+   * POST /api/app-management/chat/action
    */
   dispatchAction = async (req: Request, res: Response): Promise<void> => {
     const body = req.body as {
