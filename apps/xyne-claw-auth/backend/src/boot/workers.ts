@@ -11,7 +11,6 @@ import { initDailyBriefCron } from "../services/dailyBriefCron.js";
 import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-recovery-worker.js";
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
-import { initExperimentSupervisor, closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
 import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
@@ -61,8 +60,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
   { name: "agent-run-queue", init: initAgentRunQueue, closeSync: closeAgentRunQueue },
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
-  { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
-    closeSync: closeExperimentSupervisor },
   { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
   { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
@@ -105,7 +102,6 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "bitbucket-stats",
   "run-recovery-worker",
   "provider-retry-worker",
-  "experiment-supervisor",
   "eval-import-worker",
   "eval-generation-worker",
   "eval-judge-worker",

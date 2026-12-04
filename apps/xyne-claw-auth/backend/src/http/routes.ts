@@ -53,7 +53,6 @@ import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js
 import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
-import { experimentsInternalRouter } from "../routes/experiments-internal.js";
 import { errorPipelineIngestRouter, errorPipelineInternalRouter } from "../routes/error-pipeline.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
@@ -227,7 +226,6 @@ function mountCoreApi(app: Express): void {
   // org/workspace/user upserts — see services/clawSpacesSyncClient.ts in Spaces.
   app.use(`${BASE}/internal/spaces-sync`, requireSpacesService, spacesSyncRouter);
   // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
   app.use(`${BASE}/error-pipeline`, errorPipelineIngestRouter); // Grafana webhook ingest (JWT-authed inside)
   app.use(`${BASE}/internal/error-pipeline`, requireRuntime, errorPipelineInternalRouter); // run-result callback from xyne-claw (runtime only)
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);

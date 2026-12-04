@@ -277,61 +277,6 @@ function countsByStatus(findings: ExperimentFinding[]): { conjecture: number; pr
   };
 }
 
-export function buildFindingsMarkdown(
-  run: ExperimentRun,
-  findings: ExperimentFinding[],
-  reviews: ExperimentReview[] = [],
-): string {
-  const counts = countsByStatus(findings);
-  // The checker's verdict travels WITH the finding into triage. A finding a
-  // second agent contradicted must never reach a human looking identical to
-  // one it confirmed.
-  const verdictByFinding = new Map<string, ExperimentReview>();
-  for (const review of reviews) verdictByFinding.set(review.findingId, review);
-  const model = run.provider?.trim()
-    ? `${run.provider.trim()}${run.modelId?.trim() ? `/${run.modelId.trim()}` : " (default)"}`
-    : "(agent default)";
-  const appendGroup = (lines: string[], heading: string, rows: ExperimentFinding[]) => {
-    lines.push(`## ${heading}`);
-    if (rows.length === 0) {
-      lines.push(``, `(none)`, ``);
-      return;
-    }
-    for (const f of rows) {
-      lines.push(``, `### ${f.title}`, ``);
-      lines.push(`- Epoch: ${f.epoch}`);
-      lines.push(`- Hypothesis: ${f.hypothesis}`);
-      lines.push(`- Note: ${f.note?.trim() || "(none)"}`);
-      lines.push(`- Proof artifact path: ${f.proofArtifactPath?.trim() || "(none)"}`);
-      const verdict = verdictByFinding.get(f.id);
-      lines.push(verdict
-        ? `- Checker verdict: **${verdict.verdict}** (epoch ${verdict.epoch}) — ${verdict.reason}${verdict.duplicateOf ? ` [duplicate of ${verdict.duplicateOf}]` : ""}`
-        : `- Checker verdict: (not reviewed)`);
-    }
-    lines.push(``);
-  };
-
-  const lines = [
-    `# /experiment findings for ${run.agentSlug} - ${run.createdAt.toISOString().slice(0, 10)}`,
-    ``,
-    `- Experiment id: ${run.id}`,
-    `- Agent: ${run.agentSlug}`,
-    `- Model: ${model}`,
-    `- Focus: ${run.focus?.trim() || "(none)"}`,
-    `- Duration: ${run.createdAt.toISOString()} -> ${run.deadlineAt.toISOString()} (${formatDuration(run.deadlineAt.getTime() - run.createdAt.getTime())})`,
-    `- Status: ${run.status}`,
-    `- Epochs completed: ${Math.max(0, run.epoch - (run.status === "running" ? 1 : 0))}`,
-    `- Counts by status: ${counts.proved} proved, ${counts.conjecture} conjecture, ${counts.refuted} refuted`,
-    ``,
-  ];
-  appendGroup(lines, "Confirmed / Proved", findings.filter((f) => f.status === "proved"));
-  appendGroup(lines, "Open conjectures", findings.filter((f) => f.status === "conjecture"));
-  appendGroup(lines, "Refuted", findings.filter((f) => f.status === "refuted"));
-  if (run.finalReport?.trim()) {
-    lines.push(`## Final report`, ``, run.finalReport.trim(), ``);
-  }
-  return lines.join("\n").trimEnd();
-}
 
 export async function postExperimentNotice(run: { channelId: string; conversationId: string; agentSlug: string; orgId: string | null; finalReport?: string | null }): Promise<void> {
   const markdownText = run.finalReport?.trim()
@@ -698,31 +643,3 @@ export function buildCheckerTask(run: ExperimentRun, epoch: number, findings: Ex
   ].join("\n");
 }
 
-/**
- * Write one open conjecture per named item. Best-effort: a seeding failure must
- * not strand the run, it just falls back to model-driven enumeration.
- * Returns how many paths were seeded.
- */
-export async function seedUnderstandingFrontier(
-  runId: string,
-  focus: string | null | undefined,
-): Promise<number> {
-  const items = parseFrontierItems(focus);
-  if (items.length === 0) return 0;
-  let seeded = 0;
-  for (const item of items) {
-    try {
-      await experimentRepository.addFinding({
-        experimentId: runId,
-        epoch: 1,
-        status: "conjecture",
-        title: item,
-        hypothesis: `Unexplained path: ${item}. Close it by explaining what it is, who writes it, who reads it, and what breaks if it is wrong — with file:line evidence.`,
-      });
-      seeded += 1;
-    } catch {
-      // A duplicate title or a transient write must not abort the seed.
-    }
-  }
-  return seeded;
-}

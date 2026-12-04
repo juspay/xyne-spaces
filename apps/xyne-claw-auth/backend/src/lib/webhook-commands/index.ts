@@ -3,7 +3,6 @@ import { parseExperimentCommand, slashWord, type CustomCommandMatch } from "../e
 import { findRunnableLoopCommand, toLoopDef } from "../loop-command-defs.js";
 import { getLoopTemplate } from "xyne-claw-shared";
 import type { LoopCommandDefinition } from "@prisma/client";
-import { handleExperimentCommand } from "./experiment.js";
 import { handleQueueClear, handleQueueShow } from "./queue.js";
 import { handleHelp } from "./help.js";
 import { handleStatus } from "./status.js";
@@ -92,8 +91,6 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
 
   // Off: Spaces thread mentions only (2026-11-12) — experiments are not running.
   if (experimentCommand) {
-    // await handleExperimentCommand(ctx, experimentCommand, custom);
-    void handleExperimentCommand;
     ctx.log.info("/experiment is turned off");
     return { kind: "handled" };
   }
