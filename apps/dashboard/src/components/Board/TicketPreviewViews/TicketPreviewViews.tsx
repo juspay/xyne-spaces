@@ -324,9 +324,15 @@ const CreateTicketModal = ({
 
                 {/* Right column - Value */}
                 <div className='flex-1 px-[14px] py-[10px] flex gap-[8px] items-center -mr-px'>
-                  {(field.type === 'text' || field.type === 'number') && (
+                  {field.type === 'text' && (
                     <p className='text-[14px] font-medium text-muted-foreground leading-[18px] tracking-[-0.2px]'>
                       Sample {field.label.toLowerCase()} text
+                    </p>
+                  )}
+
+                  {field.type === 'number' && (
+                    <p className='text-[14px] font-medium text-muted-foreground leading-[18px] tracking-[-0.2px]'>
+                      42
                     </p>
                   )}
 
