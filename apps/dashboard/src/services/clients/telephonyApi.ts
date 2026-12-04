@@ -170,7 +170,7 @@ export async function updateCallConnection(
   id: string,
   input: CallConnectionInput,
 ): Promise<CallConnectionMutationResult> {
-  const res = await apiInstance.patch<CallConnectionMutationResult>(
+  const res = await apiInstance.post<CallConnectionMutationResult>(
     `${BASE}/connections/${id}`,
     input,
   );
@@ -178,7 +178,7 @@ export async function updateCallConnection(
 }
 
 export async function deleteCallConnection(id: string): Promise<void> {
-  await apiInstance.delete(`${BASE}/connections/${id}`);
+  await apiInstance.post(`${BASE}/connections/${id}/delete`);
 }
 
 export async function subscribeCallConnection(id: string): Promise<{ message: string }> {
@@ -206,7 +206,7 @@ export async function saveDeskCallSettings(
   channelId: string,
   input: DeskCallSettingsInput,
 ): Promise<DeskCallSettings> {
-  const res = await apiInstance.put<{ settings: DeskCallSettings }>(
+  const res = await apiInstance.post<{ settings: DeskCallSettings }>(
     `${BASE}/desks/${channelId}/call-settings`,
     input,
   );
@@ -214,7 +214,7 @@ export async function saveDeskCallSettings(
 }
 
 export async function deleteDeskCallSettings(channelId: string): Promise<void> {
-  await apiInstance.delete(`${BASE}/desks/${channelId}/call-settings`);
+  await apiInstance.post(`${BASE}/desks/${channelId}/call-settings/delete`);
 }
 
 export async function getSoftphone(channelId?: string | null): Promise<SoftphoneInfo> {
