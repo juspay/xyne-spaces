@@ -182,3 +182,21 @@ describe('deadTransitKeyOwners', () => {
     expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
   });
 });
+
+describe('sessionsInWorkspace', () => {
+  it('answers the sessions with an active access row for the workspace, in one query', async () => {
+    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([{ authSessionId: 's-entered' }]);
+    const entered = await authSessionService.sessionsInWorkspace(['s-entered', 's-never', 's-entered'], 'ws-2');
+    expect([...entered]).toEqual(['s-entered']);
+    expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledTimes(1);
+    expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledWith({
+      where: { authSessionId: { in: ['s-entered', 's-never'] }, workspaceId: 'ws-2', status: AuthSessionStatus.ACTIVE },
+      select: { authSessionId: true },
+    });
+  });
+
+  it('skips the query without sessions', async () => {
+    await expect(authSessionService.sessionsInWorkspace([], 'ws-2')).resolves.toEqual(new Set());
+    expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
+  });
+});

@@ -326,6 +326,21 @@ export class AuthSessionService {
   }
 
   /**
+   * Of these auth sessions, the ones that have entered `workspaceId` on their device (an
+   * active access row: login landing, switch, refresh or workspace creation). Revoked
+   * sessions have no rows, so they are never in the result.
+   */
+  async sessionsInWorkspace(authSessionIds: string[], workspaceId: string): Promise<Set<string>> {
+    const ids = [...new Set(authSessionIds)];
+    if (ids.length === 0) return new Set();
+    const rows = await db.authSessionWorkspaceAccess.findMany({
+      where: { authSessionId: { in: ids }, workspaceId, status: AuthSessionStatus.ACTIVE },
+      select: { authSessionId: true },
+    });
+    return new Set(rows.map(row => row.authSessionId));
+  }
+
+  /**
    * Stamp a workspace on a known session (refresh/switch/create, before minting its JWT) and
    * return the access row id. Null when the session was revoked (deleted): it can no longer
    * enter any workspace. Throws on storage errors.
