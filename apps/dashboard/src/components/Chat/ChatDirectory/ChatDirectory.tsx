@@ -109,7 +109,7 @@ import { Accordion } from 'radix-ui';
 import { createPortal } from 'react-dom';
 import SortableSection from './SortableSection';
 import SectionSettingsMenu, { MENU_ROW } from './SectionSettingsMenu';
-import SortableChannelItem from './SortableChannelItem';
+import SidebarChannelList from './SidebarChannelList';
 import ChannelItemV2 from './ChannelItemV2';
 import Tooltip from '../../ui/Tooltip';
 import { ShortcutHint } from '../../ui/ShortcutHint';
@@ -1448,16 +1448,13 @@ const ChatDirectory = ({
                         {starredDisplayChannels.length === 0 ? (
                           <div className='px-2 py-1 text-xs italic'>Drop here to star</div>
                         ) : (
-                          starredDisplayChannels.map(channel => (
-                            <SortableChannelItem
-                              key={channel.id}
-                              channel={channel}
-                              unreadCount={unreadCounts[channel.id] ?? 0}
-                              isActive={activeChannelId === channel.id}
-                              hasSections={hasSections}
-                              onMoveToSection={moveChannelToSection}
-                            />
-                          ))
+                          <SidebarChannelList
+                            channels={starredDisplayChannels}
+                            unreadCounts={unreadCounts}
+                            activeChannelId={activeChannelId}
+                            hasSections={hasSections}
+                            onMoveToSection={moveChannelToSection}
+                          />
                         )}
                       </div>
                     </Accordion.Content>
@@ -1630,16 +1627,13 @@ const ChatDirectory = ({
                     id={`section-drop-${DEFAULT_CONTAINER}`}
                     className='min-h-[4px]'
                   >
-                    {defaultDisplayChannels.map(channel => (
-                      <SortableChannelItem
-                        key={channel.id}
-                        channel={channel}
-                        unreadCount={unreadCounts[channel.id] ?? 0}
-                        isActive={activeChannelId === channel.id}
-                        hasSections={hasSections}
-                        onMoveToSection={moveChannelToSection}
-                      />
-                    ))}
+                    <SidebarChannelList
+                      channels={defaultDisplayChannels}
+                      unreadCounts={unreadCounts}
+                      activeChannelId={activeChannelId}
+                      hasSections={hasSections}
+                      onMoveToSection={moveChannelToSection}
+                    />
                   </ContainerDropZone>
                 </Accordion.Content>
               </Accordion.Item>
@@ -1725,16 +1719,13 @@ const ChatDirectory = ({
                 </Accordion.Header>
                 <Accordion.Content data-testid='dm-list'>
                   <ContainerDropZone id={`section-drop-${DM_CONTAINER}`} className='min-h-[4px]'>
-                    {dmDisplayChannels.map(channel => (
-                      <SortableChannelItem
-                        key={channel.id}
-                        channel={channel}
-                        unreadCount={unreadCounts[channel.id] ?? 0}
-                        isActive={activeChannelId === channel.id}
-                        hasSections={hasSections}
-                        onMoveToSection={moveChannelToSection}
-                      />
-                    ))}
+                    <SidebarChannelList
+                      channels={dmDisplayChannels}
+                      unreadCounts={unreadCounts}
+                      activeChannelId={activeChannelId}
+                      hasSections={hasSections}
+                      onMoveToSection={moveChannelToSection}
+                    />
                   </ContainerDropZone>
                 </Accordion.Content>
               </Accordion.Item>
