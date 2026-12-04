@@ -13,6 +13,8 @@ import {
   PULL_REQUEST_TITLE_MAX_LINES,
   REACTION_CHIP_HEIGHT as CHIPS,
   READ_MORE_BLOCK_HEIGHT as READ_MORE,
+  SMART_LINK_GAP,
+  SMART_LINK_HEIGHT,
   SYSTEM_EVENT_LINE_HEIGHT as EVENT_LINE,
   SYSTEM_EVENT_PADDING_Y as EVENT_PAD,
   THREAD_STRIP_HEIGHT as STRIP,
@@ -101,6 +103,13 @@ describe('estimateFlatMessageHeight', () => {
       layout,
     );
     assert.equal(busy - plain, CHIPS + GAP + STRIP + GAP);
+  });
+
+  it('measures a body with code by its parts, the block at its folded frame', () => {
+    const code = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
+    const withCode = row({ plainPreviewText: `look:\n\n\`\`\`ts\n${code}\n\`\`\`` });
+    // Padding 12 + 12, the 20 name line, one 22 line of words, 4, then the frame: 40, 256, 4.
+    assert.equal(estimateFlatMessageHeight(withCode, layout), 12 + 12 + 20 + 22 + 4 + 40 + 256 + 4);
   });
 });
 
@@ -214,6 +223,30 @@ describe('estimateCardsHeight', () => {
     );
     const other = row({ linkPreview: link('https://example.com') });
     assert.equal(estimateCardsHeight(other, true), LINK_PREVIEW + GAP);
+  });
+
+  it('drops the card of a link the words draw as a chip, but not of a link alone', () => {
+    const url = 'https://github.com/a/b/pull/1';
+    const chipped = row({ plainPreviewText: `Fix is up: ${url}`, linkPreview: link(url) });
+    assert.equal(estimateCardsHeight(chipped, true), 0);
+    const alone = row({ plainPreviewText: url, linkPreview: link(url) });
+    assert.equal(
+      estimateCardsHeight(alone, true),
+      pullRequestCardHeight(PULL_REQUEST_TITLE_MAX_LINES) + GAP,
+    );
+  });
+});
+
+describe('a body with smart links', () => {
+  // Figma's body is 317 wide (a 393 screen).
+  const figma = { bodyWidth: 317, charsPerLine: 40 };
+
+  it('measures a chip line at the chip, 6 from the words under it', () => {
+    const text = 'Fix is up: https://github.com/a/b/pull/1\nOne line, but it touches refunds.';
+    assert.equal(
+      estimateFlatMessageHeight(row({ plainPreviewText: text }), figma),
+      PAD + PAD + NAME_LINE + SMART_LINK_HEIGHT + SMART_LINK_GAP + LINE,
+    );
   });
 });
 

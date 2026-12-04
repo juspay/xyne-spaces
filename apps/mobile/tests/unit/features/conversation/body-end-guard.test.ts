@@ -13,8 +13,13 @@ describe('bodyEndsWithGuardLine', () => {
     assert.equal(bodyEndsWithGuardLine('1. one'), true);
   });
 
-  it('is true when the body ends in a code block', () => {
-    assert.equal(bodyEndsWithGuardLine('```\ncode\n```'), true);
+  it('is false when the body ends in a fenced block, which the room draws as a frame', () => {
+    assert.equal(bodyEndsWithGuardLine('```\ncode\n```'), false);
+    assert.equal(bodyEndsWithGuardLine('- a\n\n```\ncode\n```'), false);
+  });
+
+  it('tests the words after the last fenced block', () => {
+    assert.equal(bodyEndsWithGuardLine('```\ncode\n```\n\n- a\n- b'), true);
   });
 
   it('is false when words follow the list or code block', () => {
