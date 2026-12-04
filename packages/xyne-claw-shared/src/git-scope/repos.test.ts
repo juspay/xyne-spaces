@@ -229,3 +229,41 @@ describe("limits inherited from normalizeRepoUrl: one repository, two entries", 
     expect(https).toEqual(["dev.azure.com/org/project/_git/repo"]);
   });
 });
+
+describe("a profile address that carries a login is refused, not quietly reduced", () => {
+  const secret = "ghs_SECRETVALUE";
+  const withLogin = [
+    `https://x-access-token:${secret}@github.com/example-org/app.git`,
+    `https://${secret}@github.com/example-org/app.git`,
+    `ssh://git:${secret}@ssh.bitbucket.example.net/proj/service.git`,
+    `https://github.com/example-org/app.git?access_token=${secret}`,
+    `https://github.com/example-org/app.git#${secret}`,
+  ];
+
+  it("as the main repo and as an extra repo, naming the field and never the address", () => {
+    for (const address of withLogin) {
+      for (const config of [
+        { slug: "p", repoUrl: address },
+        { slug: "p", repoUrl: "https://github.com/example-org/ok.git", auxRepos: [aux("lib", address)] },
+      ] satisfies GitScopeProfileRepos[]) {
+        let message = "";
+        try {
+          gitScopeReposForProfile(config);
+        } catch (err) {
+          expect(err).toBeInstanceOf(GitScopeError);
+          message = (err as Error).message;
+        }
+        expect(message, address).toContain("must not carry a login, a query or a fragment");
+        expect(message).toContain(config.auxRepos ? 'auxRepos[0] ("lib").url' : "repoUrl");
+        expect(message).not.toContain(secret);
+        expect(message).not.toContain("github.com");
+      }
+    }
+  });
+
+  it("the same repository written without a login is listed as before", () => {
+    expect(gitScopeReposForProfile({ repoUrl: "https://github.com/example-org/app.git" })).toEqual(["github.com/example-org/app"]);
+    expect(gitScopeReposForProfile({ repoUrl: "ssh://git@ssh.bitbucket.example.net/proj/service.git" })).toEqual(["bitbucket.example.net/proj/service"]);
+    expect(gitScopeReposForProfile({ repoUrl: "git@github.com:example-org/app.git" })).toEqual(["github.com/example-org/app"]);
+  });
+});

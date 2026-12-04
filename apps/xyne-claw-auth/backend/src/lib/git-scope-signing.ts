@@ -29,6 +29,7 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import {
   GitScopeError,
+  SHARED_SANDBOX_PROFILE_KEY,
   gitScopeReposForProfile,
   isSameTemplateFamily,
   signGitScope,
@@ -162,7 +163,8 @@ export function decideGitScope(input: {
     if (err instanceof GitScopeError) return { ok: false, status: 500, error: err.message };
     throw err;
   }
-  // sign: this claim, namespace, template, profile, now, end time, and every repo as fetch-and-push
+  const access = request.profile === SHARED_SANDBOX_PROFILE_KEY ? ("r" as const) : ("rw" as const);
+  // sign: this claim, namespace, template, profile, now, end time, and every repo with that access
   const token = signGitScope(
     {
       v: 1,
@@ -172,8 +174,8 @@ export function decideGitScope(input: {
       profile: request.profile,
       iat: now,
       exp: request.endTime,
-      // Every repo read-write for now; the gateway decides public vs private.
-      repos: repos.map((repo) => ({ repo, access: "rw" as const })),
+      // The shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push.
+      repos: repos.map((repo) => ({ repo, access })),
     },
     key.privateKeyPem,
     key.kid,

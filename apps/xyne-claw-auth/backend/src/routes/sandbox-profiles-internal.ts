@@ -8,6 +8,7 @@ import {
   SANDBOX_REPO_KEY_PATTERN,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfig,
+  parseRepoSetupConfigForSave,
   sameRepoConfig,
 } from "../lib/sandbox-repo-configs.js";
 import { listSandboxTemplates } from "../lib/sandbox-templates.js";
@@ -111,7 +112,7 @@ sandboxProfilesInternalRouter.put(
     const workspaceId = str(body["workspaceId"]);
     const actorUserId = str(body["actorUserId"]);
     if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
-    const parsed = parseRepoSetupConfig(body["config"]);
+    const parsed = parseRepoSetupConfigForSave(body["config"]);
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`, "invalid_config");
     const config = parsed.config as unknown as Prisma.InputJsonValue;
 
