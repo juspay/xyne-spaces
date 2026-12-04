@@ -1,18 +1,13 @@
 import { readFile, rm } from 'fs/promises';
-import type { Request, Response } from 'express';
+import { api } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import type { WhatsAppNameEmailMapping } from '@/services/whatsapp/userResolver';
+import { bulkArchivesUpload, bulkMappingUpload, uploadedFile } from '@/migration/whatsapp/uploads';
 import {
   whatsAppBulkMigrationService,
   type StartWhatsAppBulkJobInput,
 } from '@/services/whatsappBulkMigrationService';
-
-type MulterRequest = Request & {
-  files?: {
-    archives?: Express.Multer.File[];
-    mappingFile?: Express.Multer.File[];
-  };
-};
 
 async function cleanupUploadedFile(file?: Express.Multer.File): Promise<void> {
   if (!file?.path) return;
@@ -98,9 +93,12 @@ function parseMappingCsvContent(content: string): WhatsAppNameEmailMapping[] {
     .filter((mapping): mapping is WhatsAppNameEmailMapping => Boolean(mapping?.whatsappName) && Boolean(mapping?.email));
 }
 
-async function parseMappingsFromRequest(req: MulterRequest): Promise<WhatsAppNameEmailMapping[]> {
-  const bodyMappings = parseMappings(req.body.mappingJson ?? req.body.mappings);
-  const mappingFile = req.files?.mappingFile?.[0];
+/** The name → email mappings of a request: from its body (`mappingJson` or `mappings`) and its mapping file, deduplicated by name. */
+async function parseMappingsFromUpload(
+  body: Record<string, unknown>,
+  mappingFile: Express.Multer.File | undefined,
+): Promise<WhatsAppNameEmailMapping[]> {
+  const bodyMappings = parseMappings(body.mappingJson ?? body.mappings);
   if (!mappingFile?.path) {
     return bodyMappings;
   }
@@ -155,19 +153,17 @@ function parseJobs(rawJobs: unknown): StartWhatsAppBulkJobInput[] {
 }
 
 export class WhatsAppBulkMigrationController {
-  stage = async (req: MulterRequest, res: Response): Promise<void> => {
-    const archives = req.files?.archives || [];
+  stage = controller(api.migration.whatsapp.bulkStage, { upload: bulkArchivesUpload }, async ({ files, user }) => {
+    const archives = (files ?? []).filter(file => file.fieldname === 'archives');
     try {
-      const actorUserId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const actorUserId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!actorUserId || !workspaceId) {
-        res.status(401).json({ error: 'Authenticated user required for WhatsApp bulk staging' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated user required for WhatsApp bulk staging' });
       }
 
       if (archives.length === 0) {
-        res.status(400).json({ error: 'At least one archive zip file is required' });
-        return;
+        throw new ContractError(400, { error: 'At least one archive zip file is required' });
       }
 
       const stagedFiles = [];
@@ -186,38 +182,36 @@ export class WhatsAppBulkMigrationController {
         });
       }
 
-      res.json({ success: true, data: { stagedFiles } });
+      return { success: true as const, data: { stagedFiles } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[WhatsAppBulkMigration] Staging failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to stage WhatsApp archives',
       });
     } finally {
       await cleanupUploadedFiles(archives);
     }
-  };
+  });
 
-  start = async (req: MulterRequest, res: Response): Promise<void> => {
-    const mappingFile = req.files?.mappingFile?.[0];
+  start = controller(api.migration.whatsapp.bulkStart, { upload: bulkMappingUpload }, async ({ body, files, user }) => {
+    const mappingFile = uploadedFile(files, 'mappingFile');
     try {
-      const actorUserId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const actorUserId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!actorUserId || !workspaceId) {
-        res.status(401).json({ error: 'Authenticated user required for WhatsApp bulk migration' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated user required for WhatsApp bulk migration' });
       }
 
-      const jobs = parseJobs((req.body as { jobs?: unknown }).jobs);
+      const jobs = parseJobs((body as { jobs?: unknown }).jobs);
       const stagedIds = jobs.map(job => job.stagedFileId);
       if (new Set(stagedIds).size !== stagedIds.length) {
-        res.status(400).json({ error: 'Each job must reference a unique staged file' });
-        return;
+        throw new ContractError(400, { error: 'Each job must reference a unique staged file' });
       }
 
-      const mappings = await parseMappingsFromRequest(req);
+      const mappings = await parseMappingsFromUpload(body, mappingFile);
       if (mappings.length === 0) {
-        res.status(400).json({ error: 'Provide at least one mapping in textarea or CSV file' });
-        return;
+        throw new ContractError(400, { error: 'Provide at least one mapping in textarea or CSV file' });
       }
 
       const hasApprovedPreview = await whatsAppBulkMigrationService.hasPreviewApproval({
@@ -226,11 +220,10 @@ export class WhatsAppBulkMigrationController {
         mappings,
       });
       if (!hasApprovedPreview) {
-        res.status(400).json({
+        throw new ContractError(400, {
           error:
             'Preview this bulk migration again before starting. Preview approval is missing or outdated.',
         });
-        return;
       }
 
       const startedJobs = await whatsAppBulkMigrationService.startBulkJobs({
@@ -238,40 +231,38 @@ export class WhatsAppBulkMigrationController {
         workspaceId,
         jobs,
         mappings,
-        createMissingUsers: req.body.createMissingUsers !== 'false' && req.body.createMissingUsers !== false,
+        createMissingUsers: body.createMissingUsers !== 'false' && body.createMissingUsers !== false,
       });
 
-      res.json({ success: true, data: { jobs: startedJobs } });
+      return { success: true as const, data: { jobs: startedJobs } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[WhatsAppBulkMigration] Start failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to start WhatsApp bulk migration',
       });
     } finally {
       await cleanupUploadedFiles([mappingFile]);
     }
-  };
+  });
 
-  preview = async (req: MulterRequest, res: Response): Promise<void> => {
-    const mappingFile = req.files?.mappingFile?.[0];
+  preview = controller(api.migration.whatsapp.bulkPreview, { upload: bulkMappingUpload }, async ({ body, files, user }) => {
+    const mappingFile = uploadedFile(files, 'mappingFile');
     try {
-      const workspaceId = req.user?.workspaceId;
+      const workspaceId = user?.workspaceId;
       if (!workspaceId) {
-        res.status(401).json({ error: 'Authenticated workspace required for WhatsApp bulk preview' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated workspace required for WhatsApp bulk preview' });
       }
 
-      const jobs = parseJobs((req.body as { jobs?: unknown }).jobs);
+      const jobs = parseJobs((body as { jobs?: unknown }).jobs);
       const stagedIds = jobs.map(job => job.stagedFileId);
       if (new Set(stagedIds).size !== stagedIds.length) {
-        res.status(400).json({ error: 'Each job must reference a unique staged file' });
-        return;
+        throw new ContractError(400, { error: 'Each job must reference a unique staged file' });
       }
 
-      const mappings = await parseMappingsFromRequest(req);
+      const mappings = await parseMappingsFromUpload(body, mappingFile);
       if (mappings.length === 0) {
-        res.status(400).json({ error: 'Provide at least one mapping in textarea or CSV file' });
-        return;
+        throw new ContractError(400, { error: 'Provide at least one mapping in textarea or CSV file' });
       }
 
       const validationResults = await whatsAppBulkMigrationService.previewBulkJobs({
@@ -296,14 +287,18 @@ export class WhatsAppBulkMigrationController {
         });
       }
 
-      res.json({ success: true, data: { validationResults } });
+      return { success: true as const, data: { validationResults } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[WhatsAppBulkMigration] Preview failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to preview WhatsApp bulk migration',
       });
     } finally {
       await cleanupUploadedFiles([mappingFile]);
     }
-  };
+  });
 }
+
+/** The one instance the routes file places. */
+export const whatsappBulkMigrationController = new WhatsAppBulkMigrationController();

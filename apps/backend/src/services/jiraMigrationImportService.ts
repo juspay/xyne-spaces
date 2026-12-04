@@ -9,8 +9,6 @@ import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { randomUUID } from 'crypto';
 import {
-  buildInitialMessageMd,
-  type InitialMessageSummary,
   BaseTicketType,
   ActivityType,
   AttachmentEntityType,
@@ -25,6 +23,9 @@ import {
   TicketReferenceRelation,
   TicketStatusV2,
   assertFormFieldType,
+  importedTextTemplate,
+  initialMessageMdTemplate,
+  UnreadableString,
 } from '@xyne/shared';
 import { adfToHtmlAsync, adfToText } from '@/services/jira/adfHtml';
 import { JiraMigrationClient } from '@/services/jira/client';
@@ -42,6 +43,9 @@ import {
   syncConversationTicketMdFromPrismaTicket,
 } from '@/utils/ticketMd';
 import { processIssuesChunkTx } from '@/bypassAcl/transactions/jiraMigrationImportService';
+import { runWithDekPassthrough } from '@/services/encryption';
+import { composeSafe } from '@/services/encryption/compose';
+import { unwrapForWrite } from '@/zero/unreadableTransaction';
 import {
   createFormEntityValue,
   createFormEntityValues,
@@ -666,6 +670,19 @@ export class JiraMigrationImportService {
     this.currentWorkspaceId = null;
   }
 
+  /**
+   * Whether `stored` (an encrypted column as stored, read with DEK passthrough) differs from
+   * `next`, the plain text this import would write. The encryption service compares, next to the
+   * plaintext (the importedText template's `unchanged`), so the backend never reads what is stored.
+   */
+  private async storedTextDiffers(stored: string | null, next: string, workspaceId: string): Promise<boolean> {
+    const result = await composeSafe(
+      { template: importedTextTemplate, inputs: { text: next }, current: stored ? UnreadableString.make(stored) : null },
+      { workspaceId },
+    );
+    return !result.unchanged;
+  }
+
   private cacheTicketRecord(ticket: CachedTicketRecord, issueId?: string | null, issueKey?: string | null): void {
     if (issueId) {
       this.cachedTicketsByIssueId.set(issueId, ticket);
@@ -931,7 +948,8 @@ export class JiraMigrationImportService {
       const ticketIdChunks = chunkArray(mappedTicketIds, TICKET_PRELOAD_QUERY_BATCH_SIZE);
 
       for (const ticketIdChunk of ticketIdChunks) {
-        const mappedTickets = await db.ticket.findMany({
+        // description as stored (DEK passthrough): the cache only carries it to a sub-ticket copy.
+        const mappedTickets = await runWithDekPassthrough(async () => await db.ticket.findMany({
           where: {
             id: { in: ticketIdChunk },
           },
@@ -945,7 +963,7 @@ export class JiraMigrationImportService {
             assignedTo: true,
             workspaceId: true,
           },
-        });
+        }));
 
         for (const ticket of mappedTickets) {
           existingTicketsById.set(ticket.id, ticket);
@@ -1436,8 +1454,10 @@ export class JiraMigrationImportService {
     );
 
     if (existingTicketMapping?.entityId) {
-      const existingTicket = await db.ticket.findUnique({
-        where: { id: existingTicketMapping.entityId },
+      // description as stored (DEK passthrough): the cache only carries it to a sub-ticket copy.
+      const existingTicketId = existingTicketMapping.entityId;
+      const existingTicket = await runWithDekPassthrough(async () => await db.ticket.findUnique({
+        where: { id: existingTicketId },
         select: {
           id: true,
           conversationId: true,
@@ -1448,7 +1468,7 @@ export class JiraMigrationImportService {
           assignedTo: true,
           workspaceId: true,
         },
-      });
+      }));
 
       if (existingTicket) {
         const cachedRecord: CachedTicketRecord = {
@@ -1605,29 +1625,60 @@ export class JiraMigrationImportService {
   }
 
   private async syncConversationDerivedMd(conversationId: string, ticketId: string): Promise<void> {
-    const [ticket, conversation] = await Promise.all([
+    // Everything is read as stored (DEK passthrough). ticket_md is built from the ticket as stored,
+    // its description as ciphertext, as the Zero ticket handler builds it; initial_message_md is
+    // rebuilt by the encryption service (initialMessageMd template), which alone reads the text.
+    // Awaited inside the scope: a Prisma query runs when awaited.
+    const [ticket, conversation] = await runWithDekPassthrough(async () => await Promise.all([
       db.ticket.findUnique({ where: { id: ticketId } }),
-      db.conversation.findUnique({ where: { conversationId }, select: { initialMessageId: true } }),
-    ]);
+      db.conversation.findUnique({
+        where: { conversationId },
+        select: { initialMessageId: true, initial_message_md: true, workspaceId: true },
+      }),
+    ]));
 
     if (!ticket || !conversation?.initialMessageId) return;
 
-    const initialMessage = await db.message.findUnique({
-      where: { messageId: conversation.initialMessageId },
-    });
+    const initialMessage = await runWithDekPassthrough(async () => await db.message.findUnique({
+      where: { messageId: conversation.initialMessageId! },
+    }));
 
-    await syncConversationTicketMdFromPrismaTicket(db as any, ticket);
+    await runWithDekPassthrough(async () => await syncConversationTicketMdFromPrismaTicket(db as any, ticket));
     if (initialMessage) {
-      const md = buildInitialMessageMd({
-        ...initialMessage,
-        msgType: initialMessage.msgType as InitialMessageSummary['msgType'],
-        createdAt: initialMessage.createdAt.getTime(),
-      });
-      if (md) {
-        await db.conversation.update({
+      const result = await composeSafe(
+        {
+          template: initialMessageMdTemplate,
+          inputs: {
+            messageId: initialMessage.messageId,
+            conversationId: initialMessage.conversationId,
+            workspaceId: initialMessage.workspaceId,
+            senderId: initialMessage.senderId,
+            content: UnreadableString.make(initialMessage.content),
+            msgType: initialMessage.msgType,
+            createdAt: initialMessage.createdAt.getTime(),
+            hasAttachment: initialMessage.hasAttachment,
+            edited: initialMessage.edited,
+            isDeleted: initialMessage.isDeleted,
+            showInChannel: initialMessage.showInChannel,
+            visibleTo: initialMessage.visibleTo,
+            metadata: initialMessage.metadata,
+            nudgeCount: initialMessage.nudgeCount,
+            isSent: initialMessage.isSent,
+            reactions_md: initialMessage.reactions_md,
+            link_preview_md: initialMessage.link_preview_md === null ? null : UnreadableString.make(initialMessage.link_preview_md),
+            childConversationId: initialMessage.childConversationId,
+          },
+          current: conversation.initial_message_md === null ? null : UnreadableString.make(conversation.initial_message_md),
+        },
+        { workspaceId: conversation.workspaceId },
+      );
+      if (!result.unchanged) {
+        const data = unwrapForWrite('conversations', { initial_message_md: result.value }) as { initial_message_md: string };
+        await runWithDekPassthrough(async () => await db.conversation.update({
           where: { conversationId },
-          data: { initial_message_md: md },
-        });
+          data,
+          select: { conversationId: true },
+        }));
       }
     }
   }
@@ -1682,11 +1733,12 @@ export class JiraMigrationImportService {
 	        commentMessageMap.set(comment.id, existingMessageId);
 
 	        // Jira comments can be edited. If the comment exists, refresh content when it differs.
+	        // The content is read as stored (DEK passthrough) and compared by the encryption service.
 	        try {
-	          const existingMessage = await db.message.findUnique({
+	          const existingMessage = await runWithDekPassthrough(async () => await db.message.findUnique({
 	            where: { messageId: existingMessageId },
-	            select: { messageId: true, content: true, senderId: true, edited: true },
-	          });
+	            select: { messageId: true, content: true, senderId: true, edited: true, workspaceId: true },
+	          }));
 
 	          if (existingMessage) {
 	            const nextSenderId = await this.userResolver.resolveUser(
@@ -1702,7 +1754,10 @@ export class JiraMigrationImportService {
 	              issue.key,
 	            );
 
-	            if (existingMessage.content !== nextContent || existingMessage.senderId !== nextSenderId) {
+	            if (
+	              existingMessage.senderId !== nextSenderId ||
+	              (await this.storedTextDiffers(existingMessage.content, nextContent, existingMessage.workspaceId))
+	            ) {
 	              await db.message.update({
 	                where: { messageId: existingMessageId },
 	                data: {
@@ -2770,6 +2825,8 @@ export class JiraMigrationImportService {
         continue;
       }
 
+      // The ticket's description is copied as stored (ciphertext under the same workspace key, kept
+      // as it is on write); only the id comes back, so nothing stored is opened.
       const subTicket = await db.subTicket.create({
         data: {
           title: candidate.childTicket.title,
@@ -2781,6 +2838,7 @@ export class JiraMigrationImportService {
           assignedTo: candidate.childTicket.assignedTo || null,
           workspaceId: candidate.childTicket.workspaceId,
         },
+        select: { id: true },
       });
 
       const mappingKey = `${candidate.parentTicket.id}:${subTicket.id}`;
@@ -2799,7 +2857,7 @@ export class JiraMigrationImportService {
         activityType: ActivityType.SUBTICKET_CREATED,
         value: {
           subTicketId: subTicket.id,
-          subTicketTitle: subTicket.title,
+          subTicketTitle: candidate.childTicket.title,
           jiraIssueKey: candidate.issue.key,
           mappedTicketId: candidate.childTicket.id,
           mappedTicketXyneId: candidate.childTicket.xyneId,
@@ -3281,7 +3339,7 @@ export class JiraMigrationImportService {
                 conversationId: generatedConversationId,
                 xyneId: ticket.xyneId,
                 title: ticket.title,
-                description: ticket.description,
+                description,
 	                createdBy: ticket.createdBy,
 	                assignedTo: ticket.assignedTo,
 	                workspaceId,
@@ -3352,7 +3410,9 @@ export class JiraMigrationImportService {
               let initialMessageTouched = false;
 
               if (ticketId) {
-                const currentTicket = await db.ticket.findUnique({
+                // description (encrypted) is read as stored (DEK passthrough) and compared by the
+                // encryption service below; the other fields are plain.
+                const currentTicket = await runWithDekPassthrough(async () => await db.ticket.findUnique({
                   where: { id: ticketId },
                   select: {
                     id: true,
@@ -3369,7 +3429,7 @@ export class JiraMigrationImportService {
                     createdAt: true,
                     workspaceId: true,
                   },
-                });
+                }));
 
                 if (currentTicket) {
                   const desiredTicketType = mapJiraIssueTypeToTicketType(issue.fields.issuetype?.name);
@@ -3399,7 +3459,9 @@ export class JiraMigrationImportService {
                   } = {};
 
                   if (currentTicket.title !== summary) nextFields.title = summary;
-                  if ((currentTicket.description || '') !== description) nextFields.description = description;
+                  if (await this.storedTextDiffers(currentTicket.description, description, currentTicket.workspaceId)) {
+                    nextFields.description = description;
+                  }
                   if (currentTicket.priority !== mapPriority(issue.fields.priority?.name)) {
                     nextFields.priority = mapPriority(issue.fields.priority?.name);
                   }
@@ -3462,15 +3524,17 @@ export class JiraMigrationImportService {
               }
 
 	              if (conversation?.initialMessageId) {
-	                const currentInitialMessage = await db.message.findUnique({
-	                  where: { messageId: conversation.initialMessageId },
-	                  select: { messageId: true, senderId: true, content: true },
-	                });
+	                // The content is read as stored (DEK passthrough) and compared by the encryption service.
+	                const initialMessageId = conversation.initialMessageId;
+	                const currentInitialMessage = await runWithDekPassthrough(async () => await db.message.findUnique({
+	                  where: { messageId: initialMessageId },
+	                  select: { messageId: true, senderId: true, content: true, workspaceId: true },
+	                }));
 	
 	                if (
 	                  currentInitialMessage &&
 	                  (currentInitialMessage.senderId !== initialTicketMessageSenderId ||
-	                    currentInitialMessage.content !== rootMessageContent)
+	                    (await this.storedTextDiffers(currentInitialMessage.content, rootMessageContent, currentInitialMessage.workspaceId)))
 	                ) {
 	                  updates.push(
 	                    db.message.update({
@@ -3494,8 +3558,10 @@ export class JiraMigrationImportService {
               }
 
               if (ticketId) {
-                const refreshed = await db.ticket.findUnique({
-                  where: { id: ticketId },
+                // description as stored (DEK passthrough): the cache only carries it to a sub-ticket copy.
+                const refreshedTicketId = ticketId;
+                const refreshed = await runWithDekPassthrough(async () => await db.ticket.findUnique({
+                  where: { id: refreshedTicketId },
                   select: {
                     id: true,
                     conversationId: true,
@@ -3506,7 +3572,7 @@ export class JiraMigrationImportService {
                     assignedTo: true,
                     workspaceId: true,
                   },
-                });
+                }));
                 if (refreshed) {
                   this.cacheTicketRecord(
                     {
@@ -3638,14 +3704,15 @@ export class JiraMigrationImportService {
                       throw error;
                     }
 
-                    const existingValue = await findFormEntityValue(db, {
+                    // Only its id is used: read as stored (DEK passthrough), nothing is opened.
+                    const existingValue = await runWithDekPassthrough(async () => await findFormEntityValue(db, {
                       where: {
                         entityId: formValue.entityId,
                         entityType: formValue.entityType,
                         fieldId: formValue.fieldId,
                         contextId: formValue.contextId,
                       },
-                    });
+                    }));
 
                     if (!existingValue) {
                       throw error;

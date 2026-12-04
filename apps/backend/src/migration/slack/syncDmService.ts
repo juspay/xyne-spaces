@@ -18,9 +18,8 @@
 
 import { WebClient } from '@slack/web-api';
 import { AuthProvider, OrgRole } from '@xyne/shared';
-import { Request, Response } from 'express';
 import { logger } from '../../utils/logger';
-import { checkUserAuthorization } from './command';
+import { checkUserAuthorization, type SlackCommandAnswer, type SlackCommandForm } from './command';
 import { runMigrationDm } from './slackConversationService';
 import { getSyncDmModal } from './utils/blockKit';
 import { postMessage } from './utils/postMessage';
@@ -37,43 +36,43 @@ import { db } from '../../database/client';
 // Command handler — opens the modal
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function handleSyncDmCommand(req: Request, res: Response): Promise<Response> {
+export async function handleSyncDmCommand(form: SlackCommandForm): Promise<SlackCommandAnswer> {
   try {
-    const { trigger_id, channel_id, user_id, team_id } = req.body;
+    const { trigger_id, channel_id, user_id, team_id } = form;
 
     const token = getBotConfigByTeamId(team_id).slackBotToken;
     if (!token) {
       logger.error('[Migration] slackBotToken is not set for team', { team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: 'Slack integration is not configured.',
-      });
+      };
     }
 
     const authResult = await checkUserAuthorization(user_id, team_id);
     if (!authResult.authorized) {
       logger.warn('[Migration] Unauthorized user attempted /sync-dm command', { user_id, team_id });
-      return res.status(200).json({
+      return {
         response_type: 'ephemeral',
         text: authResult.message || 'You are not authorized to perform this action.',
-      });
+      };
     }
 
     const client = new WebClient(token);
     await client.views.open({
       trigger_id,
-      view: getSyncDmModal(channel_id) as any,
+      view: getSyncDmModal(channel_id),
     });
 
-    return res.status(200).send();
+    return undefined;
   } catch (error) {
     logger.error('[Migration] Error handling /sync-dm command', {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return res.status(200).json({
+    return {
       response_type: 'ephemeral',
       text: 'Failed to open modal. Please try again.',
-    });
+    };
   }
 }
 

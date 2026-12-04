@@ -1,23 +1,8 @@
-import { API_BASE_URL, isLocalhost, isSandboxLocal, isTestEnv } from '../../config';
 import { apiInstance } from '../clients/apiClient';
+import { migrationApiUrl } from '../clients/migrationApi';
 
-const normalizedApiBaseUrl = API_BASE_URL.endsWith('/api')
-  ? API_BASE_URL
-  : `${API_BASE_URL.replace(/\/$/, '')}/api`;
-
-const WHATSAPP_MIGRATION_BASE_URL = normalizedApiBaseUrl.replace(
-  /\/api$/,
-  isLocalhost || isTestEnv || isSandboxLocal
-    ? '/api/migration/whatsapp'
-    : '/migrate/api/migration/whatsapp',
-);
-
-const WHATSAPP_BULK_MIGRATION_BASE_URL = normalizedApiBaseUrl.replace(
-  /\/api$/,
-  isLocalhost || isTestEnv || isSandboxLocal
-    ? '/api/migration/whatsapp/bulk'
-    : '/migrate/api/migration/whatsapp/bulk',
-);
+const WHATSAPP_MIGRATION_BASE_URL = migrationApiUrl('whatsapp');
+const WHATSAPP_BULK_MIGRATION_BASE_URL = migrationApiUrl('whatsapp/bulk');
 
 export interface WhatsAppMigrationPreviewResponse {
   chatName: string | null;

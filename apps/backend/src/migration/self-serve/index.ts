@@ -1,4 +1,3 @@
-import { Router } from 'express';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { config } from '@/config/env';
@@ -10,12 +9,11 @@ import { SlackMigrationEngine } from './engine';
 import { SlackMigrationService } from './service';
 import { MigrationWorkers } from './workers';
 import { registerMigrationMetrics } from './migrationMetrics';
-import { buildRouter } from './routes';
 
 /**
- * Composition root for self-serve Slack migration, mounted at
- * /migrate/api/migration/slack-migration/*. Queues run one-at-a-time (§5.4).
- * Workers are opt-in via RUN_SLACK_MIGRATION_WORKERS; the API router is always mounted.
+ * Composition root for self-serve Slack migration, served at /api/migration/slack-migration/* by
+ * the typed routes (api/migration/slack-migration.controller.ts). Queues run one-at-a-time (§5.4).
+ * Workers are opt-in via RUN_SLACK_MIGRATION_WORKERS; the API routes are always mounted.
  *
  * MIGRATION_WORKER_PROCESSES scales the WORKERS without any deploy/CMD change: when > 1, this process (still serving
  * everything else) forks that many `workerMain` CHILD processes that run ONLY the migration workers — so nothing else
@@ -97,5 +95,5 @@ if (config.runSlackMigrationWorkers) {
   }
 }
 
-const router: Router = buildRouter(service);
-export default router;
+/** The one service instance; the typed routes (api/migration/slack-migration.controller.ts) answer through it. */
+export { service as slackMigrationService };

@@ -18,6 +18,7 @@ import {
   type ConfluenceMigrationPreviewResponse,
   type ConfluenceMigrationSummary,
 } from '../../services/ConfluenceMigration/confluenceMigrationService';
+import { migrationErrorMessage } from '../../services/clients/migrationApi';
 import { usePageCoverage, watchShown } from '../../hooks/usePageCoverage';
 
 const ACTIVE_CONFLUENCE_MIGRATION_STORAGE_KEY = 'confluenceMigration.activeJob';
@@ -173,7 +174,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
       const historyResult = await confluenceMigrationService.getMigrationHistory();
       setHistory(historyResult);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load migration history';
+      const message = migrationErrorMessage(error, 'Failed to load migration history');
       toast.error('History load failed', { description: message });
     }
   };
@@ -244,7 +245,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
         clearPersistedConfluenceMigrationJob();
         setIsImportLoading(false);
         setActiveJobId(null);
-        const message = error instanceof Error ? error.message : 'Failed to fetch migration status';
+        const message = migrationErrorMessage(error, 'Failed to fetch migration status');
         toast.error('Status check failed', { description: message });
       }
     };
@@ -277,7 +278,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
       setMigrationPhase('preview');
       toast.success('Confluence preview loaded');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to preview migration';
+      const message = migrationErrorMessage(error, 'Failed to preview migration');
       toast.error('Preview failed', { description: message });
     } finally {
       setIsPreviewLoading(false);
@@ -307,7 +308,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
       setActiveJobId(startResult.jobId);
       toast.success('Confluence migration started');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to start migration';
+      const message = migrationErrorMessage(error, 'Failed to start migration');
       setIsImportLoading(false);
       toast.error('Import failed', { description: message });
     }

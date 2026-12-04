@@ -36,6 +36,7 @@ import {
   type WhatsAppMigrationJobProgress,
   type WhatsAppPurgeImportResponse,
 } from '../../services/WhatsAppMigration/whatsAppMigrationService';
+import { migrationErrorMessage } from '../../services/clients/migrationApi';
 import { usePageCoverage, watchShown } from '../../hooks/usePageCoverage';
 
 type MappingEntry = {
@@ -235,9 +236,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
         }
       } catch (error) {
         if (cancelled) return;
-        toast.error(
-          error instanceof Error ? error.message : 'Failed to fetch bulk migration status',
-        );
+        toast.error(migrationErrorMessage(error, 'Failed to fetch bulk migration status'));
       }
     };
 
@@ -276,7 +275,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       })
       .catch(error => {
         if (cancelled) return;
-        toast.error(error instanceof Error ? error.message : 'Failed to load imported sources');
+        toast.error(migrationErrorMessage(error, 'Failed to load imported sources'));
       })
       .finally(() => {
         if (!cancelled) setIsSourcesLoading(false);
@@ -312,7 +311,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       setHasPreviewPassed(false);
       toast.success(`Staged ${stagedFiles.length} WhatsApp zip file(s)`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to stage WhatsApp archives');
+      toast.error(migrationErrorMessage(error, 'Failed to stage WhatsApp archives'));
     } finally {
       setIsStaging(false);
     }
@@ -372,9 +371,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       toast.success('Bulk preview passed');
     } catch (error) {
       setHasPreviewPassed(false);
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to preview WhatsApp bulk migration',
-      );
+      toast.error(migrationErrorMessage(error, 'Failed to preview WhatsApp bulk migration'));
     } finally {
       setIsPreviewing(false);
     }
@@ -440,9 +437,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
           return;
         }
       }
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to start WhatsApp bulk migration',
-      );
+      toast.error(migrationErrorMessage(error, 'Failed to start WhatsApp bulk migration'));
     } finally {
       setIsStarting(false);
     }
@@ -455,7 +450,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       const result = await whatsAppMigrationService.listSources(deleteTargetChannelId);
       setImportSources(result);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to refresh imported sources');
+      toast.error(migrationErrorMessage(error, 'Failed to refresh imported sources'));
     } finally {
       setIsSourcesLoading(false);
     }
@@ -477,7 +472,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       setPurgePreview(result);
       toast.success('Delete preview ready');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to preview delete');
+      toast.error(migrationErrorMessage(error, 'Failed to preview delete'));
     } finally {
       setIsPurgeLoading(false);
     }
@@ -506,7 +501,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       await refreshSources();
       toast.success('Imported WhatsApp messages deleted');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete imported messages');
+      toast.error(migrationErrorMessage(error, 'Failed to delete imported messages'));
     } finally {
       setIsPurgeLoading(false);
     }

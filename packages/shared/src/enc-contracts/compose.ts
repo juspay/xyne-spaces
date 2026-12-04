@@ -18,6 +18,7 @@ import { validateFlowDefinition } from '../validation/flowSchema.js';
 import { sanitizeMessageContent } from '../sanitize/messageContent.js';
 import type { SlackAttachment, SlackBlock } from '../slack/blockKitTypes.js';
 import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js';
+import { replaceUnknownGroupMentions } from '../encryption-transformation/unknownGroupMentions.js';
 
 /**
  * A value the server stores encrypted but cannot build itself, because it is made from values it
@@ -367,6 +368,45 @@ export const markdownContentTemplate = defineComposeTemplate({
   build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
+/**
+ * A Slack-imported value (`messages.content` or `conversations.initial_message_md`) with its
+ * unresolved user-group placeholders (`<span>@unknown group</span>`) replaced by group mentions,
+ * built here so the encryption service can rebuild text it holds encrypted. `groups` is the
+ * backend's, from plain data: the groups the original Slack message mentions, in the order they
+ * first appear there, each with how many times it does. A group the value already mentions takes
+ * no placeholder.
+ */
+export const unknownGroupMentionsTemplate = defineComposeTemplate({
+  name: 'unknownGroupMentions',
+  inputs: z.object({
+    html: unreadableString(),
+    groups: z.array(
+      z.object({
+        group: z.object({
+          id: z.string().min(1),
+          name: z.string(),
+          alias: z.string().nullable(),
+          description: z.string().nullable(),
+        }),
+        count: z.number().int().positive(),
+      }),
+    ),
+  }),
+  build: inputs => replaceUnknownGroupMentions(inputs.html, inputs.groups),
+});
+
+/**
+ * A value an import read as plain text from its source (a Jira comment's HTML, a ticket's
+ * description), as it is stored. Composed with the stored value as `current`, it answers whether
+ * that value already holds this text (`unchanged`): the encryption service compares, next to the
+ * plaintext, so a re-import can skip unchanged values without the backend reading what is stored.
+ */
+export const importedTextTemplate = defineComposeTemplate({
+  name: 'importedText',
+  inputs: z.object({ text: z.string() }),
+  build: inputs => inputs.text,
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   forwardedMessage: forwardedMessageTemplate,
@@ -376,6 +416,8 @@ export const COMPOSE_TEMPLATES = {
   repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
+  unknownGroupMentions: unknownGroupMentionsTemplate,
+  importedText: importedTextTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

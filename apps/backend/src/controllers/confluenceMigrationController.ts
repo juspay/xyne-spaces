@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
-import { Request, Response } from 'express';
+import { api, UnreadableString } from '@xyne/shared';
+import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { confluenceMigrationPreviewService } from '@/services/confluenceMigrationPreviewService';
@@ -11,12 +12,17 @@ import {
 } from '@/services/confluence/confluenceImportService';
 import { confluenceMigrationProgressService } from '@/services/confluenceMigrationProgressService';
 import { runWithContext } from '@/database/tenant/context';
+import { runWithDekPassthrough } from '@/services/encryption';
 
 const db = DatabaseClient.getInstance();
+
+/** Import bodies keep the 50 MB JSON limit the Express migration router had. */
+const IMPORT_BODY = { bodyLimit: '50mb' };
+
 export class ConfluenceMigrationController {
-  preview = async (req: Request, res: Response): Promise<void> => {
+  preview = controller(api.migration.confluence.preview, IMPORT_BODY, async ({ body, user }) => {
     try {
-      const { spaceKey, targetProjectId, projectId, targetChannelId, targetChannelName } = req.body as {
+      const { spaceKey, targetProjectId, projectId, targetChannelId, targetChannelName } = body as {
         spaceKey?: string;
         targetProjectId?: string;
         projectId?: string;
@@ -25,8 +31,7 @@ export class ConfluenceMigrationController {
       };
 
       if (!spaceKey) {
-        res.status(400).json({ error: 'spaceKey is required' });
-        return;
+        throw new ContractError(400, { error: 'spaceKey is required' });
       }
 
       const result = await confluenceMigrationPreviewService.preview({
@@ -34,22 +39,23 @@ export class ConfluenceMigrationController {
         targetProjectId: targetProjectId || projectId,
         targetChannelId,
         targetChannelName,
-        workspaceId: (req.user as { workspaceId?: string } | undefined)?.workspaceId,
-        sectionMappings: this.normalizeSectionMappings(req.body.sectionMappings),
+        workspaceId: user?.workspaceId,
+        sectionMappings: this.normalizeSectionMappings(body.sectionMappings),
       });
 
-      res.json({ success: true, data: result });
+      return { success: true as const, data: result };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Confluence migration preview failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to preview Confluence migration',
       });
     }
-  };
+  });
 
-  execute = async (req: Request, res: Response): Promise<void> => {
+  execute = controller(api.migration.confluence.execute, IMPORT_BODY, async ({ body, user }) => {
     try {
-      const { spaceKey, targetProjectId, projectId, targetChannelId, targetChannelName } = req.body as {
+      const { spaceKey, targetProjectId, projectId, targetChannelId, targetChannelName } = body as {
         spaceKey?: string;
         targetProjectId?: string;
         projectId?: string;
@@ -59,15 +65,12 @@ export class ConfluenceMigrationController {
       const resolvedProjectId = targetProjectId || projectId;
 
       if (!spaceKey) {
-        res.status(400).json({ error: 'spaceKey is required' });
-        return;
+        throw new ContractError(400, { error: 'spaceKey is required' });
       }
 
-      const requestUser = req.user as { id?: string; workspaceId?: string } | undefined;
-      const actorUserId = requestUser?.id;
+      const actorUserId = user?.id;
       if (!actorUserId) {
-        res.status(401).json({ error: 'Authenticated user required for Confluence migration' });
-        return;
+        throw new ContractError(401, { error: 'Authenticated user required for Confluence migration' });
       }
 
       const input: ConfluenceImportConfig = {
@@ -75,59 +78,56 @@ export class ConfluenceMigrationController {
         ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
         ...(typeof targetChannelId === 'string' ? { targetChannelId } : {}),
         ...(typeof targetChannelName === 'string' ? { targetChannelName } : {}),
-        ...(typeof req.body.projectName === 'string' ? { projectName: req.body.projectName } : {}),
-        ...(typeof req.body.projectCode === 'string' ? { projectCode: req.body.projectCode } : {}),
-        ...(requestUser?.workspaceId ? { workspaceId: requestUser.workspaceId } : {}),
+        ...(typeof body.projectName === 'string' ? { projectName: body.projectName } : {}),
+        ...(typeof body.projectCode === 'string' ? { projectCode: body.projectCode } : {}),
+        ...(user?.workspaceId ? { workspaceId: user.workspaceId } : {}),
         actorUserId,
-        sectionMappings: this.normalizeSectionMappings(req.body.sectionMappings),
-        migrateAttachments: req.body.migrateAttachments !== false,
-        createProjectIfMissing: req.body.createProjectIfMissing !== false,
-        createDefaultChannel: req.body.createDefaultChannel !== false,
-        defaultDestination: req.body.defaultDestination === 'projectFolder' ? 'projectFolder' : 'channelFolder',
-        ...(typeof req.body.frontendBaseUrl === 'string' ? { frontendBaseUrl: req.body.frontendBaseUrl } : {}),
+        sectionMappings: this.normalizeSectionMappings(body.sectionMappings),
+        migrateAttachments: body.migrateAttachments !== false,
+        createProjectIfMissing: body.createProjectIfMissing !== false,
+        createDefaultChannel: body.createDefaultChannel !== false,
+        defaultDestination: body.defaultDestination === 'projectFolder' ? 'projectFolder' : 'channelFolder',
+        ...(typeof body.frontendBaseUrl === 'string' ? { frontendBaseUrl: body.frontendBaseUrl } : {}),
       };
 
       const jobId = randomUUID();
       await confluenceMigrationProgressService.createJob(jobId, input);
 
-      res.json({ success: true, data: { jobId } });
-
+      // The import runs in the background; the answer goes out at once.
       void this.runMigrationJob(jobId, input);
+      return { success: true as const, data: { jobId } };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Confluence migration execution failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to execute Confluence migration',
       });
     }
-  };
+  });
 
-  status = async (req: Request, res: Response): Promise<void> => {
+  status = controller(api.migration.confluence.status, async ({ params }) => {
     try {
-      const { jobId } = req.params as { jobId?: string };
-
-      if (!jobId) {
-        res.status(400).json({ error: 'jobId is required' });
-        return;
-      }
-
-      const job = await confluenceMigrationProgressService.getJob(jobId);
+      const job = await confluenceMigrationProgressService.getJob(params.jobId);
       if (!job) {
-        res.status(404).json({ error: 'Migration job not found' });
-        return;
+        throw new ContractError(404, { error: 'Migration job not found' });
       }
 
-      res.json({ success: true, data: job });
+      return { success: true as const, data: job };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Confluence migration status fetch failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to fetch Confluence migration status',
       });
     }
-  };
+  });
 
-  history = async (_req: Request, res: Response): Promise<void> => {
+  history = controller(api.migration.confluence.history, async () => {
     try {
-      const canvases = await db.canvas.findMany({
+      // Canvas titles are encrypted: read as stored (DEK passthrough) and handed back unread; the
+      // response step encrypts them for the caller. The backend never decrypts them. Awaited
+      // inside the passthrough scope: a Prisma query runs when first awaited.
+      const canvases = await runWithDekPassthrough(async () => await db.canvas.findMany({
         where: {
           metadata: {
             path: ['externalSourceType'],
@@ -145,16 +145,16 @@ export class ConfluenceMigrationController {
         },
         orderBy: { updatedAt: 'desc' },
         take: 500,
-      });
+      }));
 
-      res.json({
-        success: true,
+      return {
+        success: true as const,
         data: canvases.map(canvas => {
           const metadata = this.asRecord(canvas.metadata);
           const confluence = this.asRecord(metadata.confluence);
           return {
             canvasId: canvas.id,
-            title: canvas.title,
+            title: UnreadableString.make(canvas.title),
             projectId: canvas.projectId,
             channelId: canvas.channelId,
             folderId: canvas.folderId,
@@ -165,14 +165,14 @@ export class ConfluenceMigrationController {
             updatedAt: canvas.updatedAt.toISOString(),
           };
         }),
-      });
+      };
     } catch (error) {
       logger.error('Confluence migration history fetch failed', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: error instanceof Error ? error.message : 'Failed to fetch Confluence migration history',
       });
     }
-  };
+  });
 
   private async runMigrationJob(jobId: string, input: ConfluenceImportConfig): Promise<void> {
     // Fire-and-forget background job detached from the HTTP request (no req.user), so open an
@@ -312,3 +312,6 @@ export class ConfluenceMigrationController {
       : {};
   }
 }
+
+/** The one instance the routes file places (its controllers use the class's private helpers). */
+export const confluenceMigrationController = new ConfluenceMigrationController();

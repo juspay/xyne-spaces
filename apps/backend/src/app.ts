@@ -32,7 +32,6 @@ import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel'
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
 import notionMigrationRoutes from '@/routes/notionMigration';
-import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
@@ -121,7 +120,6 @@ import { createApp } from '@/framework/createApp';
 import { mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
-import userMigrationRoutes from '@/routes/userMigration';
 import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
 import sdlcClawRoutes from '@/routes/sdlcClaw';
 import clawInternalRoutes from '@/routes/clawInternal';
@@ -167,14 +165,6 @@ export class App {
     // per-route via the desk-owner check inside each handler.
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
     this.app.use('/api/notion-migration', notionMigrationRoutes);
-
-    // Migration routes (body parsing handled in route file). Only mounted when
-    // MIGRATION_ROUTES_ENABLED=true; otherwise these paths fall through to 404.
-    if (config.migrationRoutes.enabled) {
-      this.app.use('/api/migration', migrationRoutes);
-      this.app.use('/migrate/api/migration', migrationRoutes);
-      logger.info('Migration routes mounted at /api/migration and /migrate/api/migration');
-    }
 
     // Google Calendar webhook route (Microsoft's is a typed route)
 
@@ -244,6 +234,10 @@ export class App {
     // /internal/transcription-agent/* is typed (api/internal-api/transcription-agent).
 
     this.app.use('/api/admin', backfillMountGuard);
+    // The private overlay's backfills, at their new address under /api/migration/admin.
+    this.app.use('/api/migration/admin', backfillMountGuard);
+    // Kept until the private overlay stops registering backfills under /migrate/api/admin: the
+    // guard protects them; it serves nothing itself.
     this.app.use('/migrate/api/admin', backfillMountGuard);
 
     // Internal-only migration/backfill admin routes (Postman/curl-invoked one-off
@@ -263,7 +257,6 @@ export class App {
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
     // so it opens its own runAsSystem scope rather than taking workspaceScopedRoute.
 
-    this.app.use('/migrate/api/users-data-migration', authMiddleware.authenticate, userMigrationRoutes);
 
     // Apply general rate limiter to all API routes from this point onward
 

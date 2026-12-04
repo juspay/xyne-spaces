@@ -7,6 +7,8 @@ import { extractText } from './text.js';
 import { extractForwardedRefs } from './forwarded.js';
 import { extractFlowJsonPresent } from './flow.js';
 import { extractFileExtension, extractIsHeic } from './files.js';
+import { extractStageMoveTarget } from './ticketActivity.js';
+import { hasUnknownGroupMention } from './unknownGroupMentions.js';
 import { extractAllMentions } from '../utils/mentionParser.js';
 import { keptExtensionOf } from '../sdlc.js';
 import { parseSlashCommandArtifactMessage } from '../utils/slashCommandArtifact.js';
@@ -44,6 +46,7 @@ export { extractForwardedRefs } from './forwarded.js';
 export type { ForwardedRefs } from './forwarded.js';
 export { extractFlowJsonPresent } from './flow.js';
 export { extractFileExtension, extractIsHeic } from './files.js';
+export { extractStageMoveTarget } from './ticketActivity.js';
 
 /**
  * The parsers the facts come from, each run at most once per text however many of its facts
@@ -107,6 +110,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
   emojiShortcodes: g => collectShortcodeNames(g.raw),
   textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHash(g.raw)),
+  ticketStageMoveTo: g => extractStageMoveTarget(g.raw),
+  unknownGroupMention: g => hasUnknownGroupMention(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
