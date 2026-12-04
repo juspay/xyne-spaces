@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import type { TicketPreview } from '@/src/features/chat/v2/paint/chatPaint.types';
 import {
   dayMonthLabel,
+  dueDateLabel,
   ticketCardLabel,
   ticketCardModel,
 } from '@/src/features/conversation/model/ticket-card';
@@ -81,5 +82,15 @@ describe('ticketCardLabel', () => {
       ticketCardLabel(model, null),
       'Ticket XYN-241, Make the payment ID once, In progress, unassigned',
     );
+  });
+});
+
+describe('dueDateLabel', () => {
+  const now = new Date(2026, 5, 1);
+
+  it('leaves the year off this year and adds it otherwise', () => {
+    assert.equal(dueDateLabel(new Date(2026, 9, 15).getTime(), now), '15 Oct');
+    assert.equal(dueDateLabel(new Date(2027, 9, 15).getTime(), now), '15 Oct 2027');
+    assert.equal(dueDateLabel(null, now), '');
   });
 });
