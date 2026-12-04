@@ -128,7 +128,6 @@ const PROACTIVITY_EVENT = "proactivity";
  * scheduled job receives. Letting another actor claim it, or this actor claim
  * something else, would silently move a run on or off that path.
  */
-const AWAKENING_EVENT = "awakening";
 
 export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
   switch (actor.kind) {
@@ -404,42 +403,6 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
         privilegedFields: [SKILLS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
         eventTypes: [PROACTIVITY_EVENT],
-        triggerSources: [],
-      };
-    // An awakened heartbeat or reflex run. The broadest actor here after "user",
-    // and the only one that may send `awakening` — which is the point of the
-    // arm, because that field is a CAPABILITY GRANT, not a description. From its
-    // presence alone, prepareRun:
-    //
-    //   - writes the run's SessionContext BEFORE dispatch (start-run.ts:1340)
-    //     with isAutomation true and triggerSource taken from awakening.kind,
-    //     which is what makes routes/mcp.ts serve app-mode Spaces tools; and
-    //   - injects apps-send-message into the agent's direct tools
-    //     (start-run.ts:1391 → awakening/send-tool.ts:18), overriding the
-    //     agent's own allowlist.
-    //
-    // That second one is the tool proactivity hard-denies as "the one write that
-    // matters" (agent-proactivity/tool-policy.ts:24), so the two actors sit at
-    // opposite ends: proactivityDraft is read-only by construction, this one is
-    // granted the bot's voice. Neither may claim the other's event value.
-    //
-    // Write authority is real here (observe / reply / act) but never body-chosen:
-    // the dispatcher folds the agent row's policy into agentConfig.toolPermissions
-    // via buildWritePermissions, and nothing reads the body's writePolicy.
-    //
-    // All three flags are load-bearing, not conventional:
-    //   bodyTrust  — gates the awakening block itself (start-run.ts:1324), so
-    //                without it there is no pre-dispatch context, no send tool
-    //                and no skills: the run comes up unable to speak at all.
-    //   runShaping — the dispatcher sends its own idempotencyKey, honoured only
-    //                for an internal run.
-    //   skip       — equivalence with the S2S call this replaces, and it decides
-    //                the outcome because a conversationId IS sent.
-    case "awakeningRun":
-      return {
-        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
-        privilegedFields: [AWAKENING, SKILLS, CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
-        eventTypes: [AWAKENING_EVENT],
         triggerSources: [],
       };
     // A Slack mention or DM. One of the two actors granted triggerSource, and the

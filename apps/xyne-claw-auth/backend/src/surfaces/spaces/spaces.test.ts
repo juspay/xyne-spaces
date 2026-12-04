@@ -64,7 +64,6 @@ const ALL_ACTORS = [
   { kind: "experimentRun" as const, userId: "u", agentSlug: "a" },
   { kind: "aiCardContinuation" as const, userId: "u", agentSlug: "a" },
   { kind: "proactivityDraft" as const, userId: "u", agentSlug: "a" },
-  { kind: "awakeningRun" as const, userId: "u", agentSlug: "a" },
   { kind: "slackMention" as const, userId: "u", agentSlug: "a" },
   { kind: "channelRun" as const, userId: "u", agentSlug: "a" },
   { kind: "dailyBriefRun" as const, userId: "u", agentSlug: "a" },
@@ -387,14 +386,6 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["skills", "eventType", "agentConfig", "providerConfigs"],
       eventTypes: ["proactivity"],
-      triggers: [],
-    }],
-    // The broadest arm after "user", and the only one granted `awakening` —
-    // which is a capability grant, not a description. See the dispatch arm.
-    ["awakeningRun", {
-      runShaping: true, bodyTrust: true, skip: true,
-      fields: ["awakening", "skills", "callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
-      eventTypes: ["awakening"],
       triggers: [],
     }],
     // The only two actors granted triggerSource. Their delivery blocks stay
@@ -1078,54 +1069,24 @@ describe("proactivity-draft actor — an unprompted run as the agent's own bot",
   });
 });
 
-describe("awakening-run actor — an unattended heartbeat or reflex window", () => {
-  const awaken = ALL_ACTORS.find((a) => a.kind === "awakeningRun")!;
-  const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: awaken, body: { task: "hi", ...body } });
+describe("the awakening body field and event type, after the feature was retired", () => {
+  // The unattended heartbeat/reflex runs are gone — no actor dispatches them any
+  // more. Both pins stay because the FIELD handling did not go with the feature:
+  // prepareRun still writes an automation SessionContext and injects
+  // apps-send-message from a body `awakening` block, so anything that could send
+  // one would still get that behaviour.
 
-  it("accepts exactly the seven fields the dispatcher sends", async () => {
-    state.startRunInputs = [];
-    const res = await send({
-      awakening: { kind: "heartbeat", writePolicy: "observe", shadow: false },
-      skills: [{ name: "xyne-heartbeat", content: "..." }],
-      callbackUrl: "http://auth.local/claw/api/v1/awakening/k/result",
-      progressUrl: "http://auth.local/claw/api/v1/webhook/progress",
-      eventType: "awakening",
-      agentConfig: { toolPermissions: {} },
-      providerConfigs: { claude: {} },
-    });
-    expect(res.ok).toBe(true);
-    expect(state.startRunInputs).toHaveLength(1);
-  });
-
-  it("accepts only awakening as the event type", async () => {
-    // "proactivity" is called out because that actor is this one's opposite:
-    // read-only by construction versus granted the bot's voice.
-    for (const value of ["proactivity", "APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE",
-                         "automation", "scheduled_job", "artifact_app", "heartbeat", "reflex", ""]) {
-      state.startRunInputs = [];
-      const res = await send({ eventType: value });
-      expect(res, `eventType "${value}" must be refused`).toMatchObject({ ok: false, status: 400 });
-      expect(state.startRunInputs).toHaveLength(0);
-    }
-  });
-
-  it("is the only purpose-built actor granted the awakening field — plus the legacy user grant", async () => {
-    // Its presence alone makes prepareRun write the automation SessionContext
-    // and inject apps-send-message, so this is the sharpest isolation in the
-    // matrix. Checked on the capability table AND through the boundary.
-    //
-    // "user" also carries it, through the ...PRIVILEGED_BODY_FIELDS spread — a
-    // latent over-grant, not something any chat call site uses (those bodies are
-    // built explicitly; there is no ...req.body spread). Pinned here so that
-    // narrowing "user" has to be a deliberate edit rather than a silent one.
+  it("leaves the awakening field granted to nobody but the legacy user over-grant", async () => {
+    // "user" carries it through the ...PRIVILEGED_BODY_FIELDS spread — a latent
+    // over-grant, not something any chat call site uses (those bodies are built
+    // explicitly; there is no ...req.body spread). With the awakening actor gone
+    // this grant now has NO legitimate consumer at all, which is worth knowing
+    // when it is finally narrowed. Pinned so narrowing stays a deliberate edit.
     for (const actor of ALL_ACTORS) {
       const granted = capabilitiesFor(actor).privilegedFields.includes("awakening");
-      expect(granted, `${actor.kind} must not be granted "awakening"`).toBe(
-        actor.kind === "awakeningRun" || actor.kind === "user",
-      );
+      expect(granted, `${actor.kind} must not be granted "awakening"`).toBe(actor.kind === "user");
     }
-    for (const actor of ALL_ACTORS.filter((a) => a.kind !== "awakeningRun" && a.kind !== "user")) {
+    for (const actor of ALL_ACTORS.filter((a) => a.kind !== "user")) {
       state.startRunInputs = [];
       const res = await dispatchSpacesRun({
         actor, body: { task: "hi", awakening: { kind: "reflex" } },
@@ -1135,76 +1096,32 @@ describe("awakening-run actor — an unattended heartbeat or reflex window", () 
     }
   });
 
-  it("is the ONLY actor that may claim the awakening event type", async () => {
+  it("leaves the awakening event type claimable by no actor at all", async () => {
     for (const actor of ALL_ACTORS) {
-      const allowed = capabilitiesFor(actor).eventTypes.includes("awakening");
-      expect(allowed, `${actor.kind} must not allow "awakening"`).toBe(actor.kind === "awakeningRun");
+      expect(
+        capabilitiesFor(actor).eventTypes.includes("awakening"),
+        `${actor.kind} must not allow "awakening"`,
+      ).toBe(false);
     }
-    for (const actor of ALL_ACTORS.filter((a) => a.kind !== "awakeningRun")) {
+    for (const actor of ALL_ACTORS) {
       state.startRunInputs = [];
-      const res = await dispatchSpacesRun({
-        actor, body: { task: "hi", eventType: "awakening" },
-      });
+      const res = await dispatchSpacesRun({ actor, body: { task: "hi", eventType: "awakening" } });
       expect(res, `${actor.kind} must be refused "awakening"`).toMatchObject({ ok: false, status: 400 });
       expect(state.startRunInputs).toHaveLength(0);
     }
   });
 
-  it("keeps awakening and proactivity strictly apart in both directions", async () => {
+  it("still keeps proactivity out of the awakening field and event", async () => {
     const sweep = ALL_ACTORS.find((a) => a.kind === "proactivityDraft")!;
-    // proactivityDraft cannot send the awakening block...
     state.startRunInputs = [];
-    const a = await dispatchSpacesRun({
-      actor: sweep, body: { task: "hi", awakening: { kind: "reflex" } },
-    });
+    const a = await dispatchSpacesRun({ actor: sweep, body: { task: "hi", awakening: { kind: "reflex" } } });
     expect(a).toMatchObject({ ok: false, status: 400 });
     if (!a.ok) expect(a.error).toContain("awakening");
-    // ...nor claim the awakening event, and awakeningRun cannot claim proactivity.
-    const b = await dispatchSpacesRun({
-      actor: sweep, body: { task: "hi", eventType: "awakening" },
-    });
+    const b = await dispatchSpacesRun({ actor: sweep, body: { task: "hi", eventType: "awakening" } });
     expect(b).toMatchObject({ ok: false, status: 400 });
-    const c = await send({ eventType: "proactivity" });
-    expect(c).toMatchObject({ ok: false, status: 400 });
     expect(state.startRunInputs).toHaveLength(0);
   });
-
-  it("refuses recordingRefs, the delivery blocks, triggerSource and sessionToken", async () => {
-    for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "triggerSource", "sessionToken"]) {
-      state.startRunInputs = [];
-      const res = await send({ [field]: "x" });
-      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
-      if (!res.ok) expect(res.error).toContain(field);
-      expect(state.startRunInputs).toHaveLength(0);
-    }
-  });
-
-  it("pins all three flags, each of which is load-bearing here", async () => {
-    // bodyTrust gates the awakening block itself, runShaping preserves the
-    // dispatcher's own idempotencyKey, and the skip decides the backstop because
-    // a conversationId is sent.
-    state.startRunInputs = [];
-    const res = await send({ awakening: { kind: "reflex" }, eventType: "awakening", idempotencyKey: "awaken_a_1" });
-    expect(res.ok).toBe(true);
-    expect(state.startRunInputs[0]).toMatchObject({
-      isInternalRun: true,
-      isInternalS2SCaller: true,
-      skipOwnershipBackstop: true,
-      authenticatedUserId: "u",
-    });
-    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
-  });
-
-  it("refuses a body that carries its own identity", async () => {
-    for (const field of ["userId", "orgId", "senderId", "spacesUserId"]) {
-      state.startRunInputs = [];
-      const res = await send({ [field]: "someone-else" });
-      expect(res, `${field} must be refused`).toMatchObject({ ok: false, status: 400 });
-      expect(state.startRunInputs).toHaveLength(0);
-    }
-  });
 });
-
 describe("triggerSource value allowlist — the two messaging surfaces", () => {
   const slack = ALL_ACTORS.find((a) => a.kind === "slackMention")!;
   const channel = ALL_ACTORS.find((a) => a.kind === "channelRun")!;

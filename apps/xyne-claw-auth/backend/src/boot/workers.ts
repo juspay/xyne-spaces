@@ -5,10 +5,6 @@ import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift
 import { ERROR_PIPELINE } from "../config.js";
 import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
-import { ensureTickScheduler, closeAwakeningQueues } from "../queue/awakening-queue.js";
-import { initAwakeningTickWorker, closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
-import { initAwakeningWindowWorker, closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
-import { initAwakeningReflexWorker, closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
 import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
 import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
@@ -103,17 +99,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "usage-pattern-worker", init: initUsagePatternWorker, close: closeUsagePatternWorker },
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
   { name: "usage-pattern-cron", init: initUsagePatternCron, closeSync: closeUsagePatternCron },
-  // Awakened agents: one fleet-wide tick fans out to per-agent window jobs.
-  // ensureTickScheduler is idempotent, so every pod calling it converges on
-  // a single scheduler — which is also what makes a Redis wipe self-heal on
-  // the next boot instead of silently stopping every awakened agent.
-  { name: "awakening-tick-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningTickWorker,
-    close: closeAwakeningTickWorker },
-  { name: "awakening-window-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningWindowWorker,
-    close: closeAwakeningWindowWorker },
-  { name: "awakening-reflex-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningReflexWorker,
-    close: closeAwakeningReflexWorker },
-  { name: "awakening-queues", close: closeAwakeningQueues },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
   { name: "proactive-queues", close: closeProactiveQueues },
@@ -137,10 +122,6 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "usage-pattern-cron",
   "usage-pattern-worker",
   "usage-pattern-queue",
-  "awakening-tick-worker",
-  "awakening-window-worker",
-  "awakening-reflex-worker",
-  "awakening-queues",
   "proactive-workers",
   "proactive-queues",
   "scheduled-jobs-queue",
@@ -185,14 +166,6 @@ export function bootWorkers(): void {
 
   startMcpRestartListener();
 
-  // Off: Spaces thread mentions only (2026-11-12). Awakening reads Spaces as the
-  // agent itself, which has no read path yet.
-  // void ensureTickScheduler().catch((err) =>
-  //   log.error("[boot] awakening tick scheduler registration failed:", err),
-  // );
-  // Upsert custom tools from the shared registry so newly added tools (e.g.
-  // google-sheets-create, google-forms-create) show up in the agent UI on
-  // restart without needing a manual POST /tools/sync call.
   void bootstrapCustomTools();
   // Jobs persist in Redis. A full Redis wipe loses schedulers; there is no
   // auto-reconcile from Postgres. If that ever happens, restore by iterating
