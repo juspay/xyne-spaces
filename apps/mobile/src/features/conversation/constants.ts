@@ -825,13 +825,15 @@ export const SWIPE_ASK_AI_ICON_SIZE = 16;
 export const SWIPE_ASK_AI_TINT_OPACITY = 0.1;
 
 /**
- * Dividers (date, "New", Figma "Room / Divider"): an 18 text line with 32
- * above and 12 below, a 62 row. The words belong to the messages under them.
- * The row stays 62 either way, so the list's height estimates don't move.
+ * Dividers (date, "New", Figma "Room / Divider"): an 18 text line with 22
+ * above and below, a 62 row. With the 12 each message keeps above and below
+ * itself, the words sit 34 from the message on either side. Figma's 32 / 12
+ * left them crowding the message under them. The row stays Figma's 62, so the
+ * list's height estimates don't move.
  */
 const DIVIDER_LINE_HEIGHT = 18;
-export const DIVIDER_PADDING_TOP = 32;
-export const DIVIDER_PADDING_BOTTOM = 12;
+export const DIVIDER_PADDING_TOP = 22;
+export const DIVIDER_PADDING_BOTTOM = 22;
 export const DIVIDER_HEIGHT = DIVIDER_PADDING_TOP + DIVIDER_LINE_HEIGHT + DIVIDER_PADDING_BOTTOM;
 /**
  * The date that floats over the list while it scrolls: the
