@@ -1,0 +1,14 @@
+{
+  "name": "ming-call-agent",
+  "private": true,
+  "description": "Drives the sandbox's browsers and bridges a Xyne call to Ming. Runs inside the Docker image; see ../README.md.",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "check": "for f in $(find src -name '*.js'); do node --check $f || exit 1; done"
+  },
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  }
+}
