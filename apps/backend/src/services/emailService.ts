@@ -1189,6 +1189,7 @@ export class EmailService {
       originalFilename: file.originalName,
       size: file.fileSize,
       mimetype: file.mimeType,
+      ...(file.attachmentId && { id: file.attachmentId }),
       url: file.fileUrl,
       thumbnailUrl: file.thumbnailUrl,
       width: file.width,

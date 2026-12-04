@@ -77,6 +77,12 @@ declare global {
        */
       proxyClient?: { role: 'ingress' | 'egress'; version: number };
     }
+    namespace Multer {
+      interface File {
+        /** Row id the stored object is named after (set by the streaming upload engine). */
+        attachmentId?: string;
+      }
+    }
   }
 }
 

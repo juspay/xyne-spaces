@@ -7,6 +7,7 @@ import { logger } from '../utils/logger';
 import { Prisma } from '@prisma/client';
 import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { config } from '@/config/env';
+import { storageService } from '../services/storage';
 
 export class DraftAttachmentController {
   private db = DatabaseClient.getInstance();
@@ -235,40 +236,23 @@ export class DraftAttachmentController {
             uploadStatus: AttachmentUploadStatus.COMPLETED,
           };
 
-          try {
-            await this.db.messageAttachment.upsert({
-              where: { id: attachmentId },
-              update: attachmentData,
-              create: {
-                id: attachmentId,
-                entityId: finalDraftMessageId,
-                entityType: AttachmentEntityType.DRAFT,
-                uploadedByUserId: userId,
-                createdBy: userId,
-                conversationId: conversationId || null,
-                channelId,
-                workspaceId: draftWorkspaceId,
-                ...attachmentData,
-              },
-            });
-          } catch (upsertError) {
-            // With relationMode="prisma", upsert is a non-atomic SELECT-then-write.
-            // Zero's optimistic insert of the same attachment id can land between
-            // the SELECT and the INSERT, so the create branch fails with P2002.
-            // The row already exists — fall back to an update so the uploaded url
-            // is never lost (otherwise the attachment stays url-less and silently
-            // never ingests). More likely on larger/slower uploads.
-            if (
-              upsertError instanceof Prisma.PrismaClientKnownRequestError &&
-              upsertError.code === 'P2002'
-            ) {
-              await this.db.messageAttachment.update({
-                where: { id: attachmentId },
-                data: attachmentData,
-              });
-            } else {
-              throw upsertError;
-            }
+          // Fill only a row without a file; never replace an uploaded one.
+          const stored = await this.fillEmptyAttachmentRow(attachmentId, attachmentData, {
+            id: attachmentId,
+            entityId: finalDraftMessageId,
+            entityType: AttachmentEntityType.DRAFT,
+            uploadedByUserId: userId,
+            createdBy: userId,
+            conversationId: conversationId || null,
+            channelId,
+            workspaceId: draftWorkspaceId,
+            ...attachmentData,
+          });
+          if (!stored) {
+            await this.removeStoredFiles([fileUrl, thumbnailUrl]);
+            logger.warn(`Draft attachment ${attachmentId} already has a file; upload discarded`);
+            results.push({ attachmentId, success: false, error: 'Attachment already has a file' });
+            continue;
           }
 
           logger.info(`Successfully processed draft attachment ${attachmentId}: ${fileUrl}`);
@@ -306,6 +290,37 @@ export class DraftAttachmentController {
       res.status(500).json({
         error: 'Failed to upload attachments',
         message: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  };
+
+  /** Sets the upload on a row with url = '' (creating it if absent); false if it already has a file. */
+  private fillEmptyAttachmentRow = async (
+    attachmentId: string,
+    data: Prisma.MessageAttachmentUncheckedUpdateManyInput,
+    create: Prisma.MessageAttachmentUncheckedCreateInput,
+  ): Promise<boolean> => {
+    const fill = () =>
+      this.db.messageAttachment.updateMany({ where: { id: attachmentId, url: '' }, data });
+    if ((await fill()).count > 0) return true;
+    try {
+      await this.db.messageAttachment.create({ data: create });
+      return true;
+    } catch (error) {
+      // Zero inserted the row meanwhile: fill it if still empty.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return (await fill()).count > 0;
+      }
+      throw error;
+    }
+  };
+
+  /** Best-effort delete of objects no row will point to. */
+  private removeStoredFiles = async (paths: Array<string | undefined>): Promise<void> => {
+    for (const path of paths) {
+      if (!path) continue;
+      await storageService.deleteFile(path).catch((error: unknown) => {
+        logger.error(`Failed to remove unused upload ${path}:`, error);
       });
     }
   };

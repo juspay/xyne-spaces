@@ -10,6 +10,7 @@ import { db } from '../database/client';
 import { runInRequestContext } from '../database/tenant/context';
 import { AttachmentUploadStatus, isHeicBuffer } from '@xyne/shared';
 import { workflowStorage } from '@/workflowsV2/adapters/storage';
+import { newAttachmentId, uploadAttachmentStream } from '../services/attachmentNaming';
 
 export const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024; // 1GB max file size
 const MAX_FILE_FIELDS = 20; // Supports files + thumbnails in one multipart request
@@ -563,9 +564,127 @@ function inRequestContext(engine: multer.StorageEngine): multer.StorageEngine {
   };
 }
 
-// Generic streaming storage engine for message attachments.
+/**
+ * Source of a streamed attachment's row id:
+ * - 'off':    none, legacy name.
+ * - 'server': a new id per file (controller creates the row with file.attachmentId).
+ * - 'client': the draft's `attachmentIds`, after validation.
+ */
+type RowIdSource = 'off' | 'server' | 'client';
+
+interface RowIdNamingState {
+  /** Files seen per field, counted before the type filter. */
+  seen: Map<string, number>;
+  /** Row id per `files` index. */
+  fileRowIds: Map<number, Promise<string | undefined>>;
+  /** Validated client ids, resolved once per request. */
+  clientIds?: Promise<Array<string | undefined>>;
+}
+
+const rowIdNamingStates = new WeakMap<object, RowIdNamingState>();
+const arrivalIndexes = new WeakMap<object, number>();
+
+function rowIdNamingState(req: object): RowIdNamingState {
+  let state = rowIdNamingStates.get(req);
+  if (!state) {
+    state = { seen: new Map(), fileRowIds: new Map() };
+    rowIdNamingStates.set(req, state);
+  }
+  return state;
+}
+
+/**
+ * Records each file's position as sent. Counted before the type filter, so a refused file
+ * doesn't shift later files onto the wrong client id.
+ */
+function withArrivalIndex(filter: NonNullable<multer.Options['fileFilter']>): multer.Options['fileFilter'] {
+  return (req, file, cb) => {
+    const state = rowIdNamingState(req);
+    const index = state.seen.get(file.fieldname) ?? 0;
+    state.seen.set(file.fieldname, index + 1);
+    arrivalIndexes.set(file, index);
+    filter(req, file, cb);
+  };
+}
+
+const CLIENT_ATTACHMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A text field as a list: JSON array, or a bare string as one value. */
+function parseIdList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [raw];
+  }
+}
+
+/**
+ * Client ids usable as object names, by file index (undefined = legacy name). Usable: a UUID,
+ * not repeated, and either without a row yet or the uploader's row with no file. Relies on
+ * `attachmentIds` being sent before the files.
+ */
+async function usableClientAttachmentIds(req: any): Promise<Array<string | undefined>> {
+  const userId: string | undefined = req.user?.id;
+  if (!userId || req.body?.attachmentIds === undefined) return [];
+  const seen = new Set<string>();
+  const candidates = parseIdList(req.body.attachmentIds).map((id) => {
+    if (typeof id !== 'string' || !CLIENT_ATTACHMENT_ID.test(id) || seen.has(id)) return undefined;
+    seen.add(id);
+    return id;
+  });
+  const ids = candidates.filter((id): id is string => id !== undefined);
+  if (ids.length === 0) return candidates;
+  const rows = await db.messageAttachment.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, uploadedByUserId: true, url: true },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return candidates.map((id) => {
+    if (!id) return undefined;
+    const row = byId.get(id);
+    if (!row) return id;
+    return row.uploadedByUserId === userId && row.url === '' ? id : undefined;
+  });
+}
+
+/** File index a thumbnail belongs to: fileMetadata's thumbnailIndex, else (drafts) the same index. */
+function thumbnailOwnerIndex(req: any, thumbnailIndex: number, source: RowIdSource): number | undefined {
+  const entries = parseIdList(req.body?.fileMetadata);
+  for (const entry of entries) {
+    const e = entry as { fileIndex?: unknown; thumbnailIndex?: unknown } | null;
+    if (e && e.thumbnailIndex === thumbnailIndex && typeof e.fileIndex === 'number') return e.fileIndex;
+  }
+  return source === 'client' ? thumbnailIndex : undefined;
+}
+
+/** Row id to name this file after; undefined = legacy name. */
+async function rowIdForFile(req: any, file: Express.Multer.File, source: RowIdSource): Promise<string | undefined> {
+  if (source === 'off') return undefined;
+  const index = arrivalIndexes.get(file);
+  if (index === undefined) return undefined;
+  const state = rowIdNamingState(req);
+
+  if (file.fieldname === 'thumbnails') {
+    // Empty placeholder parts belong to no file.
+    if (!file.originalname) return undefined;
+    const owner = thumbnailOwnerIndex(req, index, source);
+    return owner === undefined ? undefined : state.fileRowIds.get(owner);
+  }
+
+  const rowId =
+    source === 'server'
+      ? Promise.resolve<string | undefined>(newAttachmentId())
+      : (state.clientIds ??= usableClientAttachmentIds(req)).then((ids) => ids[index]);
+  state.fileRowIds.set(index, rowId);
+  return rowId;
+}
+
+// Streaming storage engine for message attachments.
 // Streams directly to object storage without buffering in memory.
-const streamingStorage: multer.StorageEngine = {
+const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine => ({
   _handleFile(req, file, cb) {
     (async () => {
       const requestIdHeader = req.headers['x-request-id'];
@@ -617,18 +736,31 @@ const streamingStorage: multer.StorageEngine = {
         ? 'image/heic'
         : file.mimetype || 'application/octet-stream';
 
+      const isThumbnail = file.fieldname === 'thumbnails';
+      const rowId = await rowIdForFile(req, file, rowIdSource);
       const store = (storedBody: Readable) =>
-        storageService.uploadStream(storedBody, {
-          filename: originalName,
-          contentType: effectiveContentType,
-          metadata: {
-            originalName,
-            uploadedAt: new Date().toISOString(),
-            proxied: 'true',
-          },
-          scopeType: 'CONVERSATION',
-          scopeId: 'temp',
-        });
+        rowIdSource !== 'off'
+          ? // Named after the row; the file name stays on the row only (as after the migration).
+            uploadAttachmentStream(storedBody, {
+              rowId,
+              ...(isThumbnail && { thumb: true }),
+              filename: originalName,
+              contentType: effectiveContentType,
+              metadata: { uploadedAt: new Date().toISOString(), proxied: 'true' },
+              scopeType: 'CONVERSATION',
+              scopeId: 'temp',
+            })
+          : storageService.uploadStream(storedBody, {
+              filename: originalName,
+              contentType: effectiveContentType,
+              metadata: {
+                originalName,
+                uploadedAt: new Date().toISOString(),
+                proxied: 'true',
+              },
+              scopeType: 'CONVERSATION',
+              scopeId: 'temp',
+            });
       const result = clientEncrypted
         ? await store(body)
         : await uploadScreened(body, originalName, file.mimetype, store);
@@ -648,6 +780,8 @@ const streamingStorage: multer.StorageEngine = {
         filename: result.filename,
         size: result.size,
         mimetype: effectiveContentType,
+        // Row to create/update with this file; thumbnails share their file's row.
+        ...(rowId && !isThumbnail && { attachmentId: rowId }),
       });
     })().catch((error) => cb(error as Error));
   },
@@ -663,7 +797,9 @@ const streamingStorage: multer.StorageEngine = {
       .then(() => cb(null))
       .catch((error) => cb(error as Error));
   },
-};
+});
+
+const streamingStorage = makeStreamingStorage('off');
 
 // Common multer configuration for file uploads
 export const uploadConfig = multer({
@@ -827,17 +963,18 @@ export const officeConversionUpload = multer({
   limits: { fileSize: 100 * 1024 * 1024, files: 1 },
 });
 
-const createUploadStreamConfig = (fileSizeBytes: number, maxFiles: number) =>
+const createUploadStreamConfig = (fileSizeBytes: number, maxFiles: number, rowIdSource: RowIdSource = 'off') =>
   multer({
-    storage: inRequestContext(streamingStorage),
-    fileFilter: uploadFileFilter,
+    storage: inRequestContext(rowIdSource === 'off' ? streamingStorage : makeStreamingStorage(rowIdSource)),
+    fileFilter: rowIdSource === 'off' ? uploadFileFilter : withArrivalIndex(uploadFileFilter!),
     limits: {
       fileSize: fileSizeBytes,
       files: maxFiles,
     },
   });
 
-const uploadStreamConfig = createUploadStreamConfig(MAX_FILE_SIZE_BYTES, MAX_FILE_FIELDS);
+const uploadStreamConfig = createUploadStreamConfig(MAX_FILE_SIZE_BYTES, MAX_FILE_FIELDS, 'server');
+const draftUploadStreamConfig = createUploadStreamConfig(MAX_FILE_SIZE_BYTES, MAX_FILE_FIELDS, 'client');
 
 const AUTOMATION_TEMPLATE_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const automationTemplateUploadConfig = createUploadStreamConfig(
@@ -941,10 +1078,10 @@ const markUploadedAttachmentsFailed = async (req: any): Promise<void> => {
 };
 
 // Custom uploadMultiple that proxies multipart file streams directly to object storage
-export const uploadMultiple = (req: any, res: any, next: any) => {
+const makeUploadMultiple = (streamConfig: multer.Multer) => (req: any, res: any, next: any) => {
   logger.info('fixingAttachment 🗂️ [MULTER] Starting multipart stream proxy...');
 
-  const multerMiddleware = uploadStreamConfig.fields([
+  const multerMiddleware = streamConfig.fields([
     { name: 'files', maxCount: 10 },
     { name: 'thumbnails', maxCount: 10 }
   ]);
@@ -975,3 +1112,9 @@ export const uploadMultiple = (req: any, res: any, next: any) => {
     next();
   });
 };
+
+/** Rows created by the controller: each file gets a new row id. */
+export const uploadMultiple = makeUploadMultiple(uploadStreamConfig);
+
+/** Draft uploads: rows created by the client, ids sent in `attachmentIds`. */
+export const uploadDraftAttachmentFiles = makeUploadMultiple(draftUploadStreamConfig);

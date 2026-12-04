@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { DraftAttachmentController } from '../controllers/draftAttachmentController';
 import { authMiddleware } from '../middleware/auth';
-import { uploadMultiple } from '../middleware/upload';
+import { uploadDraftAttachmentFiles } from '../middleware/upload';
 
 const router = Router();
 const draftAttachmentController = new DraftAttachmentController();
@@ -31,7 +31,7 @@ const draftAttachmentController = new DraftAttachmentController();
 router.post(
   '/attachments/upload',
   authMiddleware.authenticate,
-  uploadMultiple,
+  uploadDraftAttachmentFiles,
   draftAttachmentController.uploadDraftAttachment.bind(draftAttachmentController)
 );
 

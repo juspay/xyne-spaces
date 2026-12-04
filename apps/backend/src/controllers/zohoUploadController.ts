@@ -329,6 +329,7 @@ export class ZohoUploadController {
           originalFilename: file.originalName,
           size: file.fileSize,
           mimetype: file.mimeType,
+          ...(file.attachmentId && { id: file.attachmentId }),
           url: file.fileUrl,
           ...(file.thumbnailUrl ? { thumbnailUrl: file.thumbnailUrl } : {}),
           ...(file.width !== undefined ? { width: file.width } : {}),

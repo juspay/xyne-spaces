@@ -980,7 +980,8 @@ export class AttachmentController {
         throw new Error('workspaceId required: no authenticated workspace');
       }
       const attachmentData: CreateMessageAttachmentInput[] = uploadedFiles.map(file => ({
-        id: randomUUID(),
+        // Same id as the stored object's name.
+        id: file.attachmentId ?? randomUUID(),
         entityId,
         entityType,
         originalFilename: file.originalName,

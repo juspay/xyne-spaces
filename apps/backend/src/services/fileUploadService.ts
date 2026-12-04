@@ -1,12 +1,14 @@
-import { storageService } from './storage/index.js';
 import { logger } from '../utils/logger';
 import { decodeUploadFilename } from '../utils/filename';
 import { isHeicBuffer } from '@xyne/shared';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
 import { config } from '../config/env';
+import { newAttachmentId, uploadAttachmentBuffer } from './attachmentNaming';
 
 export interface UploadedFileResult {
+  /** Row id the file is stored under; create (or update) the row with it. */
+  attachmentId?: string;
   originalName: string;
   fileName: string;
   fileSize: number;
@@ -27,6 +29,11 @@ interface FileMetadata {
   duration?: number; // Duration in seconds (for videos, from frontend)
 }
 
+export interface UploadFilesOptions {
+  /** Existing row ids by file index; missing entries get a new id. */
+  rowIds?: Array<string | undefined>;
+}
+
 function getExistingStoragePath(file: Express.Multer.File): string | undefined {
   if (typeof file.path === 'string' && file.path.startsWith('attachments/')) {
     return file.path;
@@ -40,11 +47,13 @@ function getExistingStoragePath(file: Express.Multer.File): string | undefined {
  * @param files - Array of files to upload
  * @param thumbnailFiles - Optional array of thumbnail files (matched by metadata mapping)
  * @param fileMetadata - Optional metadata mapping files to their thumbnails
+ * @param options - Optional row ids to store the files under
  */
 export async function uploadFiles(
   files: Express.Multer.File[],
   thumbnailFiles?: Express.Multer.File[],
-  fileMetadata?: FileMetadata[]
+  fileMetadata?: FileMetadata[],
+  options: UploadFilesOptions = {},
 ): Promise<UploadedFileResult[]> {
   logger.info(`Processing ${files.length} files for upload`);
 
@@ -64,6 +73,10 @@ export async function uploadFiles(
       const existingStoragePath = getExistingStoragePath(file);
       let filePath = existingStoragePath;
       let fileSize = file.size;
+      // Streamed files carry their row id; otherwise the caller's, or a new one.
+      const attachmentId: string | undefined = existingStoragePath
+        ? file.attachmentId
+        : options.rowIds?.[fileIndex] ?? newAttachmentId();
 
       // The multipart Content-Type is the browser's extension-based guess —
       // wrong for HEIC on Chrome/Linux (application/octet-stream) and for
@@ -80,13 +93,12 @@ export async function uploadFiles(
           throw new Error(`No file content found for ${file.originalname}`);
         }
 
-        const storageResult = await storageService.uploadFile(file.buffer, {
+        // Named after the row; the original filename stays on the row only (as after the migration).
+        const storageResult = await uploadAttachmentBuffer(file.buffer, {
+          rowId: attachmentId,
           filename: decodedName,
           contentType: effectiveMimeType,
-          metadata: {
-            originalName: decodedName,
-            uploadedAt: new Date().toISOString(),
-          },
+          metadata: { uploadedAt: new Date().toISOString() },
           scopeType: 'CONVERSATION',
           scopeId: 'temp',
         });
@@ -139,15 +151,12 @@ export async function uploadFiles(
                 thumbnailUrl = existingThumbnailPath;
               } else if (frontendThumbnail.buffer && frontendThumbnail.buffer.length > 0) {
                 const thumbnailFilename = `${file.originalname}_thumb.jpg`;
-                const thumbnailUpload = await storageService.uploadFile(frontendThumbnail.buffer, {
+                const thumbnailUpload = await uploadAttachmentBuffer(frontendThumbnail.buffer, {
+                  rowId: attachmentId,
+                  thumb: true,
                   filename: thumbnailFilename,
                   contentType: frontendThumbnail.mimetype || 'image/jpeg',
-                  metadata: {
-                    originalName: file.originalname,
-                    uploadedAt: new Date().toISOString(),
-                    isThumbnail: 'true',
-                    originalFile: filePath,
-                  },
+                  metadata: { uploadedAt: new Date().toISOString(), isThumbnail: 'true' },
                   scopeType: 'CONVERSATION',
                   scopeId: 'temp',
                 });
@@ -179,6 +188,7 @@ export async function uploadFiles(
       const height = metadata?.height;
       
       const uploadedFile: UploadedFileResult = {
+        ...(attachmentId && { attachmentId }),
         originalName: decodedName,
         fileName: decodedName,
         fileSize: fileSize || file.size,
