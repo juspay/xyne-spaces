@@ -21,8 +21,31 @@ export async function joinCall(link) {
   const url = localCallUrl(link);
   if (await inCall()) { log('[xyne] already in a call, not rejoining', url); return false; }
   log('[xyne] joining', url);
-  await callPage.goto(url, { waitUntil: 'domcontentloaded' });
-  await control('MIC_TOGGLE').waitFor({ state: 'visible', timeout: 45000 });
+  await callPage.goto(url, { waitUntil: 'commit', timeout: 90000 });   // generous: a Kata microVM is slower
+  await control('MIC_TOGGLE').waitFor({ state: 'visible', timeout: 90000 });
+  log('[xyne] in the call');
+  await sleep(1500);
+  await setMic(true);
+  return true;
+}
+
+// Starts a call in a channel, like clicking its call button (used by test.sh to get a call
+// without a person). `channel` is a dashboard URL or path: /<workspaceId>/chat/dir/<channelId>.
+export async function startCall(channel) {
+  if (await inCall()) { log('[xyne] already in a call'); return false; }
+  const url = /^https?:/.test(channel) ? channel : `${CFG.xyneUrl}${channel.startsWith('/') ? '' : '/'}${channel}`;
+  log('[xyne] starting a call in', url);
+  await callPage.goto(url, { waitUntil: 'commit', timeout: 90000 });
+  const trigger = control('Call_Trigger');
+  await trigger.waitFor({ state: 'visible', timeout: 90000 });
+  if (/part of the channel/i.test((await trigger.getAttribute('aria-label')) || '')) {   // only members can start calls
+    await callPage.getByRole('button', { name: /join (channel|#?\w+)/i }).first().click();
+    await sleep(3000);
+  }
+  await trigger.click();
+  const confirm = callPage.getByRole('button', { name: 'Okay' });
+  await confirm.waitFor({ state: 'visible', timeout: 10000 }).then(() => confirm.click()).catch(() => {});
+  await control('END_CALL').waitFor({ state: 'visible', timeout: 90000 });
   log('[xyne] in the call');
   await sleep(1500);
   await setMic(true);

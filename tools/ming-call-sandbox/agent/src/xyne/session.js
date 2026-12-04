@@ -4,10 +4,15 @@ import { callPage } from '../browsers.js';
 import { log, sleep } from '../util.js';
 
 export async function ensureLoggedIn() {
-  await callPage.goto(CFG.xyneUrl + '/', { waitUntil: 'domcontentloaded' });
+  await callPage.goto(CFG.xyneUrl + '/', { waitUntil: 'commit', timeout: 90000 });
   const password = callPage.locator('input[type=password][placeholder="Password"]');
-  // The app briefly passes through /auth while it restores a saved session, so let it settle first.
-  await sleep(6000);
+  const signedInApp = callPage.locator('[data-track-name="OPEN_SEARCH"], [data-track-name="Open_Switcher"]').first();
+  // Wait for whichever shows up: the login form, or the app (a saved session). Slow machines and
+  // Kata microVMs can take tens of seconds; the app also passes through /auth while restoring a session.
+  await Promise.race([
+    password.waitFor({ state: 'visible', timeout: 60000 }),
+    signedInApp.waitFor({ state: 'visible', timeout: 60000 }),
+  ]).catch(() => {});
 
   if (await password.isVisible().catch(() => false)) {
     log('[xyne] signing in as', CFG.email);
@@ -24,5 +29,6 @@ export async function ensureLoggedIn() {
     await callPage.getByRole('button', { name: /Next/ }).click();
     await sleep(2000);
   }
+  if (/\/auth/.test(callPage.url())) throw new Error(`still on the sign-in page (${callPage.url()})`);
   log('[xyne] signed in, at', callPage.url());
 }

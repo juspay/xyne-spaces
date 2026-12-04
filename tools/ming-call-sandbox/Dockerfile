@@ -7,7 +7,7 @@ FROM mirror.gcr.io/library/node:22-bookworm
 RUN sed -i 's#deb.debian.org#cdn-aws.deb.debian.org#g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get install -y --no-install-recommends \
       chromium xvfb fluxbox x11vnc novnc websockify \
-      pulseaudio pulseaudio-utils xdotool procps x11-utils \
+      pulseaudio pulseaudio-utils xdotool procps x11-utils socat \
       fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 

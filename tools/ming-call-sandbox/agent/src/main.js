@@ -12,7 +12,10 @@ if (!CFG.mingHost) log('[config] MING_HOST is not set: the bot can join calls bu
 
 startControlServer();
 await launchCallBrowser();
-await ensureLoggedIn().catch((e) => log('[xyne] sign-in failed:', e.message));
+// A cold browser can be slow to load the dashboard (much slower in a nested Kata microVM), so retry.
+for (let attempt = 1; attempt <= 3; attempt++) {
+  try { await ensureLoggedIn(); break; } catch (e) { log(`[xyne] sign-in attempt ${attempt} failed:`, e.message); }
+}
 
 if (CFG.callUrl) {
   await joinCall(CFG.callUrl).then(() => bridge.start()).catch((e) => log('[xyne] join failed:', e.message));

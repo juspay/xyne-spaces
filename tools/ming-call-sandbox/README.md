@@ -50,6 +50,8 @@ tools/ming-call-sandbox/
 ├── setup.sh                    one-time setup: .env, bot login, LiveKit, image
 ├── run.sh                      build + (re)start the container, settings from .env
 ├── autojoin.sh                 send the bot into every new local call
+├── test.sh                     end-to-end checks against the running bot (Docker or Kata)
+├── kata/                       run the same image in a Kata microVM (Lima + k3s), like claw
 ├── .env.example                settings (copy to .env)
 ├── livekit/                    LiveKit config that works locally (see Setup)
 └── agent/src/
@@ -99,6 +101,21 @@ published, so browsers fail with "PC manager is closed" and calls stay pending.
 
 Watch the bot's screen at http://localhost:6080/vnc.html?autoconnect=1&resize=scale and its
 logs with `docker logs -f ming-call-sandbox`.
+
+## Running it in a Kata microVM
+
+The Docker container shares your Mac's network. To run the bot the way claw runs its sandboxes, in a
+Kata microVM with its own kernel, see [kata/README.md](kata/README.md):
+`./kata/setup-kata.sh` once, then `./kata/up.sh` instead of `./run.sh`. Needs an M3 or newer Mac.
+
+## Testing
+
+```bash
+./test.sh            # router, browsing, Excalidraw, guards, and a real call the bot starts in #general
+./test.sh --no-call  # everything except the call
+```
+
+It talks to whichever bot is on localhost:7700. The router checks need the Ming server (VPN).
 
 ## Using it
 

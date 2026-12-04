@@ -4,6 +4,7 @@
 //   GET  /screenshot[?of=work]     PNG of the call window (or the work window)
 //   GET  /route?text=…             dry run: which tool calls these words would trigger
 //   POST /join?url=<call link>     join a call (no-op if already in one)
+//   POST /start-call?channel=…     start a call in a channel (dashboard URL or /<workspace>/chat/dir/<channel>)
 //   POST /leave
 //   POST /tool?name=…&args={json}  run any tool directly, e.g. name=draw_diagram
 //   POST /open?url=…               open a page in the work window
@@ -18,7 +19,7 @@ import { parseToolArgs } from './ming/client.js';
 import { COMMAND_WORDS, route } from './ming/router.js';
 import { runTool } from './tools/index.js';
 import { log } from './util.js';
-import { joinCall, leaveCall, setMic, shareScreen } from './xyne/call.js';
+import { joinCall, leaveCall, setMic, shareScreen, startCall } from './xyne/call.js';
 
 const GET = {
   '/status': async () => ({ callUrl: callPage?.url(), workUrl: workPage?.url(), bridge: bridge.running }),
@@ -31,6 +32,7 @@ const GET = {
 
 const POST = {
   '/join': async (q) => { await joinCall(q.url); bridge.start(); return { ok: true }; },
+  '/start-call': async (q) => { await startCall(q.channel); bridge.start(); return { ok: true }; },
   '/leave': async () => { bridge.stop(); await leaveCall(); return { ok: true }; },
   '/tool': async (q) => ({ result: await runTool(q.name, JSON.parse(q.args || '{}'), q.text || '') }),
   '/open': async (q) => ({ url: await openWork(q.url) }),
@@ -58,5 +60,5 @@ export function startControlServer() {
       log('[control]', e.message);
       send(500, { error: e.message });
     }
-  }).listen(CFG.controlPort, '127.0.0.1', () => log(`[control] http://localhost:${CFG.controlPort}`));
+  }).listen(CFG.controlPort, CFG.controlHost, () => log(`[control] http://${CFG.controlHost}:${CFG.controlPort}`));
 }

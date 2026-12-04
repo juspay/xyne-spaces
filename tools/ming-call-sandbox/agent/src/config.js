@@ -20,6 +20,7 @@ export const CFG = {
 
   // Sandbox
   controlPort: Number(env('CONTROL_PORT', '7700')),
+  controlHost: env('CONTROL_HOST', '127.0.0.1'),     // 0.0.0.0 when reached through a pod's port (Kata)
   screenW: Number(env('SCREEN_W', '1440')),
   screenH: Number(env('SCREEN_H', '900')),
 };
