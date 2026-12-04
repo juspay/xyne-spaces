@@ -17,6 +17,11 @@ export interface NamedUploadOptions {
   scopeType: string;
   scopeId: string;
   thumb?: boolean;
+  /**
+   * Check the name is free before streaming; if taken, use the legacy name. For client-supplied
+   * ids, which a retry can reuse after a failed upload left <rowId><ext> behind.
+   */
+  checkExisting?: boolean;
 }
 
 /** The row-id path, or undefined when the row id is missing or unsafe. */
@@ -47,7 +52,10 @@ function logStored(mode: 'row_id' | 'no_row_id' | 'name_taken', options: NamedUp
   else logger.info('[ATTACHMENT-NAMING] stored', entry);
 }
 
-/** Streams an attachment under its row id. A taken name fails the upload (a stream can't be replayed). */
+/**
+ * Streams an attachment under its row id. A stream can't be replayed, so a taken name fails the
+ * upload unless `checkExisting` caught it first.
+ */
 export async function uploadAttachmentStream(
   stream: NodeJS.ReadableStream,
   options: NamedUploadOptions,
@@ -56,6 +64,12 @@ export async function uploadAttachmentStream(
   if (!path) {
     const result = await storageService.uploadStream(stream, legacyOptions(options));
     logStored('no_row_id', options, result.path);
+    return result;
+  }
+
+  if (options.checkExisting && (await storageService.fileExists(path))) {
+    const result = await storageService.uploadStream(stream, legacyOptions(options));
+    logStored('name_taken', options, result.path);
     return result;
   }
 
