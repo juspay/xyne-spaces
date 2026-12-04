@@ -1,15 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { errMsg } from "../errors.js";
-import { agentRepository } from "../../repositories/index.js";
 import {
-  EVAL_DEADLINE_MS,
-  dispatchEvalRun,
   readEvalResults,
-  saveEvalState,
-  resolveEvalTargets,
-  armKey,
   armLabel,
-  type EvalDispatch,
   type EvalResult,
   type EvalState,
 } from "../eval-run.js";
@@ -243,106 +235,6 @@ ${sections}
 <footer>Timings come from agent_runs; tool time is merged wall clock from the trace where available, because concurrent tool calls make the stored sum exceed the run's own duration. Identical question, identical agent, one run each.</footer>
 </div>
 </body></html>`;
-}
-
-export async function handleEval(
-  ctx: WebhookCommandCtx,
-  question: string,
-  requested: string[],
-  opts: string[] = [],
-): Promise<void> {
-  const trimmed = question.trim();
-  if (!trimmed) {
-    await ctx.reply("`/eval <question>` — runs the question on every configured provider and posts a comparison. Add `opts=none|all` to A/B the optimization switches on one provider.", REPLY_LABEL);
-    return;
-  }
-
-  const conversationId = ctx.payload.conversationId;
-  const channelId = ctx.payload.channelId;
-  if (!conversationId || !channelId) {
-    await ctx.reply("/eval needs a thread to run in.", REPLY_LABEL);
-    return;
-  }
-
-  const agentRow = await agentRepository.findBySlug(ctx.agent.slug, ctx.agent.orgId).catch(() => null);
-  const targets = await resolveEvalTargets({
-    userId: ctx.payload.userId,
-    agent: { id: ctx.agent.id, orgId: ctx.agent.orgId, slug: ctx.agent.slug },
-    agentRow,
-    conversationId,
-    ...(requested.length ? { requested } : {}),
-    ...(opts.length ? { opts } : {}),
-  });
-
-  if (targets.length === 0) {
-    await ctx.reply("No providers are configured for this agent, so there is nothing to compare.", REPLY_LABEL);
-    return;
-  }
-
-  const startedAt = new Date();
-  const traceId = randomUUID().slice(0, 8);
-  const settled = await Promise.allSettled(
-    targets.map((target) =>
-      dispatchEvalRun({
-        target,
-        task: trimmed,
-        userId: ctx.payload.userId,
-        conversationId,
-        channelId,
-        agentSlug: ctx.agent.slug,
-        orgId: ctx.agent.orgId,
-        agentId: ctx.agent.id,
-        bot: ctx.agent.bot,
-        spacesAppId: ctx.agent.spacesAppId,
-        spacesAppUserId: ctx.agent.spacesAppUserId,
-        traceId: `${traceId}-${armKey(target)}`,
-        ...(ctx.channelDelivery ? { channelDelivery: ctx.channelDelivery } : {}),
-      }),
-    ),
-  );
-
-  const dispatched: EvalDispatch[] = [];
-  const failed: string[] = [];
-  settled.forEach((outcome, i) => {
-    if (outcome.status === "fulfilled") {
-      dispatched.push(outcome.value);
-      return;
-    }
-    const provider = targets[i] ? armLabel(targets[i]) : "unknown";
-    const reason = errMsg(outcome.reason);
-    const short = /no .* credentials/i.test(reason)
-      ? "not connected"
-      : reason.slice(reason.lastIndexOf(":") + 1).trim().slice(0, 60) || "dispatch failed";
-    failed.push(`${provider} (${short})`);
-    ctx.log.warn("/eval dispatch failed", { provider, error: reason });
-  });
-
-  if (dispatched.length === 0) {
-    await ctx.reply(`**Eval** — every provider failed to start (${failed.join(", ")}).`, REPLY_LABEL);
-    return;
-  }
-
-  await ctx.reply(
-    `**Eval** — running on ${dispatched.length} provider${dispatched.length === 1 ? "" : "s"}: ` +
-    `${dispatched.map((d) => `\`${armLabel(d)}\``).join(", ")}` +
-    `${failed.length ? ` · could not start: ${failed.join(", ")}` : ""}` +
-    `\nEach answers in this thread; the comparison lands here when they finish.`,
-    REPLY_LABEL,
-  );
-
-  await saveEvalState({
-    id: traceId,
-    question: trimmed,
-    startedAt: startedAt.toISOString(),
-    deadlineAt: new Date(startedAt.getTime() + EVAL_DEADLINE_MS).toISOString(),
-    channelId,
-    conversationId,
-    agentSlug: ctx.agent.slug,
-    spacesAppUserId: ctx.agent.spacesAppUserId,
-    bot: ctx.agent.bot,
-    dispatches: dispatched,
-    ...(ctx.channelDelivery ? { channelDelivery: ctx.channelDelivery } : {}),
-  });
 }
 
 /**

@@ -39,11 +39,6 @@
       "count": 11
     }
   },
-  "src/lib/eval-run.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/lib/experiment.ts": {
     "no-restricted-globals": {
       "count": 1
