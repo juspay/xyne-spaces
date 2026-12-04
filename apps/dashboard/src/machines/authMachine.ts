@@ -533,7 +533,7 @@ export const authMachine = createMachine(
                 return {
                   user: output?.user || context.user,
                   error: null,
-                  isNewUser: true,
+                  isNewUser: output?.isNewUser ?? context.isNewUser,
                   selfDmChannelId: output?.selfDmChannelId ?? null,
                   landingChannelId: output?.landingChannelId ?? null,
                   workspaces: [],
@@ -1263,7 +1263,7 @@ export const authMachine = createMachine(
             if (data.user) {
               return {
                 user: data.user,
-                isNewUser: true,
+                isNewUser: data.isNewUser ?? false,
                 selfDmChannelId: data.selfDmChannelId,
                 landingChannelId: data.landingChannelId ?? null,
               };
