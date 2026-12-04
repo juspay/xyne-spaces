@@ -2,10 +2,15 @@ import { route } from '../../../enc-contracts/api-route.js';
 import { unreadableString } from '../../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
 
-// ── Canvases for Claw (/canvas/claw): create from markdown ──
-// The rest of /canvas/claw (the whole canvas router) is not moved.
+// ── Canvases for Claw (/canvas/claw): create from markdown, uploads, labels, mentions ──
+// The same logic as the dashboard's /canvas routes (CanvasController), with the Claw login.
 
-/** `/canvas/claw`. Key order is the mount order. */
+const canvasId = z.object({ canvasId: z.string() });
+
+/** A canvas label. */
+const canvasLabel = z.object({ id: z.string(), canvasId: z.string(), name: z.string(), createdAt: z.number() });
+
+/** `/canvas/claw`. Key order is the mount order: the literal paths before `/:canvasId/...`. */
 export const claw = route('/claw', {
   /**
    * A canvas from markdown. `title` is encrypted (canvases.title is encrypted at rest; claw sends
@@ -30,6 +35,76 @@ export const claw = route('/claw', {
       url: z.string(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']),
       channelId: z.string().nullable(),
+    }),
+  },
+  /**
+   * Multipart: one file `file`, and the text fields `canvasId` (required by the backend, which
+   * answers its own 400) and `width` / `height` (an image's or a video's size).
+   */
+  upload: {
+    method: 'POST',
+    path: '/upload',
+    body: z.object({
+      canvasId: z.unknown().optional(),
+      width: z.unknown().optional(),
+      height: z.unknown().optional(),
+    }),
+    response: z.object({
+      attachmentId: z.string(),
+      fileName: z.string(),
+      fileSize: z.number(),
+      mimeType: z.string(),
+      thumbnailUrl: z.string().nullable(),
+    }),
+  },
+  /** The workspace's label names, `query` a prefix; `offset` and `limit` (at most 100, default 50) are read leniently. */
+  labelSuggestions: {
+    method: 'GET',
+    path: '/labels/suggestions',
+    query: z.object({
+      query: z.unknown().optional(),
+      offset: z.unknown().optional(),
+      limit: z.unknown().optional(),
+    }),
+    response: z.object({ labels: z.array(z.string()), offset: z.number(), limit: z.number() }),
+  },
+  /** The labels of the canvases the caller may view, keyed by the ids asked for (`canvasIds`, comma-separated, required by the backend). */
+  labels: {
+    method: 'GET',
+    path: '/labels',
+    query: z.object({ canvasIds: z.unknown().optional() }),
+    response: z.object({ labels: z.record(z.string(), z.array(canvasLabel)) }),
+  },
+  /** Body `{ names: string[] }` (1-20, each 1-64 chars), checked by the backend after the access check. */
+  addLabels: {
+    method: 'POST',
+    path: '/:canvasId/labels',
+    params: canvasId,
+    body: z.unknown(),
+    response: z.object({ labels: z.array(canvasLabel) }),
+  },
+  /** Body `{ labelIds: string[] }` (1-20), checked by the backend after the access check. */
+  removeLabels: {
+    method: 'DELETE',
+    path: '/:canvasId/labels',
+    params: canvasId,
+    body: z.unknown(),
+    response: z.object({ success: z.literal(true) }),
+  },
+  /**
+   * One mention's notifications. Body `{ mentionType: 'user' | 'group', mentionId, blockId,
+   * commentThreadId?, canvasTitle?, mentionContext?: 'canvas' | 'comment', slackUrl? }`, checked
+   * by the backend, which answers its own 400.
+   */
+  mentions: {
+    method: 'POST',
+    path: '/:canvasId/mentions',
+    params: canvasId,
+    body: z.unknown(),
+    response: z.object({
+      success: z.literal(true),
+      notified: z.number(),
+      skippedReason: z.literal('no_canvas_access').optional(),
     }),
   },
 });

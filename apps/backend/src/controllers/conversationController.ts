@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import type { replyToConversationClient } from '@xyne/shared';
 import type { AuthenticatedUser, ContractRequest } from '@/types/express';
-import { api, isEncryptedField } from '@xyne/shared';
+import { api, isEncryptedField, type RouteResponse } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
 import type { DerivedFacts, FieldFacts } from '@xyne/shared';
 import { keepMentionsWithin } from '@/utils/mentionParser';
@@ -104,6 +104,19 @@ type ReplyInput = {
 /** An answer `reply` / `handleBotCommand` return instead of writing it: its status and JSON body. */
 type ReplyOutcome = { status: number; body: Record<string, unknown> };
 
+/**
+ * What the conversation reads (thread list, message, agent progress and cancel, reply drafts)
+ * take from the request, without req/res: shared by the Express routes (and the SDK dispatcher)
+ * and the typed Claw routes (api/conversations/claw). They return the answer and throw a
+ * ContractError for a refusal; `undefined` is an empty answer (204).
+ */
+export type ConversationRequest = {
+  params: Record<string, string | undefined>;
+  query: unknown;
+  body: unknown;
+  user: AuthenticatedUser | undefined;
+};
+
 // Zod schema for validating file metadata structure
 const fileMetadataSchema = z.array(
   z.object({
@@ -118,13 +131,6 @@ const fileMetadataSchema = z.array(
 
 /** The agent-cancel route's 400: no agent named (or no conversation or login). */
 const AGENT_CANCEL_REQUIRED = { success: false, error: 'conversationId, agentSlug, and auth are required' };
-
-/** A typed route's refusal as it is, anything else logged and answered as a 500. */
-const internalError = (error: unknown, logMessage: string): ContractError => {
-  if (error instanceof ContractError) return error;
-  logger.error(logMessage, error);
-  return new ContractError(500, { error: 'Internal server error' });
-};
 
 export class ConversationController {
   private conversationRepository: ConversationRepository;
@@ -162,32 +168,51 @@ export class ConversationController {
   getUserThreads = controller(
     api.conversations.threads,
     { invalidRequest: () => new ContractError(400, { error: 'Invalid thread list pagination parameters' }) },
-    async (input) => {
-      const { limit, sort } = input.query;
+    async ({ query, user }) => this.userThreads({ params: {}, query, body: undefined, user }),
+  );
 
-      let cursor: ThreadListCursor | null = null;
-      if (input.query.cursor) {
-        try {
-          cursor = decodeThreadListCursor(input.query.cursor);
-        } catch {
-          throw new ContractError(400, { error: 'Invalid thread list cursor' });
-        }
-      }
+  /** The caller's thread list page: GET /api/conversations/threads and its Claw twin. */
+  userThreads = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.threads>> => {
+    const queryResult = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(50).default(10),
+        cursor: z.string().min(1).max(2048).optional(),
+        sort: z.enum(['sections', 'recent']).default('sections'),
+      })
+      .safeParse(input.query);
 
+    if (!queryResult.success) {
+      throw new ContractError(400, { error: 'Invalid thread list pagination parameters' });
+    }
+
+    let cursor: ThreadListCursor | null = null;
+    if (queryResult.data.cursor) {
       try {
-        const page = await this.conversationParticipantRepository.findUserThreadsPage(limit, cursor, sort);
+        cursor = decodeThreadListCursor(queryResult.data.cursor);
+      } catch {
+        throw new ContractError(400, { error: 'Invalid thread list cursor' });
+      }
+    }
 
-        return {
+    try {
+      const page = await this.conversationParticipantRepository.findUserThreadsPage(
+        queryResult.data.limit,
+        cursor,
+        queryResult.data.sort
+      );
+
+      return {
           threads: page.threads,
           nextCursor: page.nextCursor ? encodeThreadListCursor(page.nextCursor) : null,
           hasMore: page.hasMore,
         };
-      } catch (error) {
-        logger.error('Failed to fetch user threads', { userId: input.user!.id, error });
-        throw new ContractError(500, { error: 'Failed to fetch user threads' });
-      }
+    } catch (error) {
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Failed to fetch user threads', { userId: input.user!.id, error });
+      throw new ContractError(500, { error: 'Failed to fetch user threads' });
     }
-  );
+  };
 
   /**
    * Get a single message in a conversation with attachments and nudgeCounts.
@@ -195,7 +220,12 @@ export class ConversationController {
    * Used for mobile background prefetch of thread message data.
    * GET /api/conversations/:conversationId/message/:messageId
    */
-  getConversationMessage = controller(api.conversations.message, async (input) => {
+  getConversationMessage = controller(api.conversations.message, async ({ params, user }) =>
+    this.conversationMessage({ params, query: {}, body: undefined, user }),
+  );
+
+  /** One message of a conversation: GET /api/conversations/:conversationId/message/:messageId and its Claw twin. */
+  conversationMessage = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.message>> => {
     try {
       const { conversationId, messageId } = input.params;
       const userId = input.user!.id;
@@ -222,9 +252,9 @@ export class ConversationController {
         );
         if (!isParticipant) {
           throw new ContractError(403, {
-            error: 'Access denied - not a channel participant',
-            code: 'NOT_CHANNEL_PARTICIPANT',
-          });
+              error: 'Access denied - not a channel participant',
+              code: 'NOT_CHANNEL_PARTICIPANT',
+            });
         }
       }
 
@@ -261,11 +291,14 @@ export class ConversationController {
         nudgeCounts
       );
 
-      return { ...serialized };
+      return serialized;
     } catch (error) {
-      throw internalError(error, 'Error fetching conversation message:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Error fetching conversation message:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 
   /**
    * Get a conversation by message ID with its initialMessageAttachments and initialMessageNudgeCounts.
@@ -273,7 +306,12 @@ export class ConversationController {
    * Used for mobile background prefetch of conversation data.
    * GET /api/conversations/by-message/:messageId
    */
-  getConversationByMessageId = controller(api.conversations.byMessage, async (input) => {
+  getConversationByMessageId = controller(api.conversations.byMessage, async ({ params, user }) =>
+    this.conversationByMessageId({ params, query: {}, body: undefined, user }),
+  );
+
+  /** A conversation by one of its messages: GET /api/conversations/by-message/:messageId and its Claw twin. */
+  conversationByMessageId = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.byMessage>> => {
     try {
       const { messageId } = input.params;
 
@@ -288,13 +326,23 @@ export class ConversationController {
       }
 
       const { conversation, attachments, nudgeCounts } = result;
-      return { ...serializeConversationV3Row(conversation, attachments, nudgeCounts) };
-    } catch (error) {
-      throw internalError(error, 'Error fetching conversation by message ID:');
-    }
-  });
+      const serialized = serializeConversationV3Row(conversation, attachments, nudgeCounts);
 
-  getRecentVisitedConversations = controller(api.conversations.recentVisited, async (input) => {
+      return serialized;
+    } catch (error) {
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Error fetching conversation by message ID:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
+    }
+  };
+
+  getRecentVisitedConversations = controller(api.conversations.recentVisited, async ({ user }) =>
+    this.recentVisitedConversations({ params: {}, query: {}, body: undefined, user }),
+  );
+
+  /** Recently visited channels' conversations: GET /api/conversations/recent-visited and its Claw twin. */
+  recentVisitedConversations = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.recentVisited>> => {
     try {
       const userId = input.user!.id;
       const days = config.recentVisitedConversations.lookbackDays;
@@ -307,13 +355,16 @@ export class ConversationController {
         );
 
       return {
-        days,
-        channels: serializeRecentChannelConversations(channels),
-      };
+          days,
+          channels: serializeRecentChannelConversations(channels),
+        };
     } catch (error) {
-      throw internalError(error, 'Error fetching recent visited conversations:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('Error fetching recent visited conversations:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 
   // Helper method to get user info
   private async getUserInfo(userId: string): Promise<UserInfo> {
@@ -2071,14 +2122,21 @@ export class ConversationController {
    * Proxies to xyne-claw-auth's cancel endpoint using conversationId lookup.
    * POST /api/conversations/:conversationId/agent-cancel
    */
-  cancelAgentRun = controller(api.conversations.agentCancel, { invalidRequest: () => new ContractError(400, AGENT_CANCEL_REQUIRED) }, async (input) => {
+  cancelAgentRun = controller(
+    api.conversations.agentCancel,
+    { invalidRequest: () => new ContractError(400, AGENT_CANCEL_REQUIRED) },
+    async ({ params, body, user }) => this.cancelAgent({ params, query: {}, body, user }),
+  );
+
+  /** Cancels an agent run: POST /api/conversations/:conversationId/agent-cancel and its Claw twin. */
+  cancelAgent = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.agentCancel>> => {
     try {
       const { conversationId } = input.params;
       const { agentSlug } = input.body as { agentSlug?: string };
       const userId = input.user?.id;
 
       if (!conversationId || !agentSlug || !userId) {
-        throw new ContractError(400, AGENT_CANCEL_REQUIRED);
+        throw new ContractError(400, { success: false, error: 'conversationId, agentSlug, and auth are required' });
       }
 
       const cancelRes = await requestClawAgentCancel({ conversationId, agentSlug, userId });
@@ -2109,14 +2167,15 @@ export class ConversationController {
         throw new ContractError(500, { success: false, error: 'Cancel succeeded but progress state cleanup failed' });
       }
 
-      const data = await cancelRes.json() as unknown;
-      return data;
+      // claw-auth's answer, passed through (a JSON object).
+      return z.record(z.string(), z.unknown()).parse(await cancelRes.json());
     } catch (error) {
+      // A refusal decided above, answered as it is.
       if (error instanceof ContractError) throw error;
       logger.error('[cancelAgentRun] error:', error);
       throw new ContractError(500, { success: false, error: 'Internal server error' });
     }
-  });
+  };
 
   /**
    * Snapshot of in-flight agent-progress signals for this conversation.
@@ -2125,7 +2184,12 @@ export class ConversationController {
    * leaving and re-entering the thread.
    * GET /api/conversations/:conversationId/agent-progress
    */
-  getAgentProgress = controller(api.conversations.agentProgress, async (input) => {
+  getAgentProgress = controller(api.conversations.agentProgress, async ({ params, user }) =>
+    this.agentProgress({ params, query: {}, body: undefined, user }),
+  );
+
+  /** The conversation's agent-progress snapshot: GET /api/conversations/:conversationId/agent-progress and its Claw twin. */
+  agentProgress = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.agentProgress>> => {
     try {
       const { conversationId } = input.params;
       if (!conversationId) {
@@ -2156,11 +2220,14 @@ export class ConversationController {
       }
 
       const data = await readAgentProgress(conversationId);
-      return { success: true as const, data };
+      return { success: true, data };
     } catch (error) {
-      throw internalError(error, '[agentProgress/get] error:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('[agentProgress/get] error:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 
   getSummary = async (req: Request, res: Response): Promise<void> => {
     try {
@@ -2311,7 +2378,12 @@ export class ConversationController {
     }
   };
 
-  approveReplyDraft = controller(api.conversations.approveReplyDraft, async (input) => {
+  approveReplyDraft = controller(api.conversations.approveReplyDraft, async ({ params, body, user }) =>
+    this.approveDraft({ params, query: {}, body, user }),
+  );
+
+  /** Approves a twin reply draft: POST /api/conversations/reply-drafts/:draftId/approve and its Claw twin. */
+  approveDraft = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.approveReplyDraft>> => {
     try {
       const { draftId } = input.params;
       const userId = input.user!.id;
@@ -2322,7 +2394,7 @@ export class ConversationController {
       if (!draft) {
         throw new ContractError(404, { error: 'No draft to approve', code: 'NO_DRAFT' });
       }
-      const editedRaw = input.body.editedMessage;
+      const editedRaw = (input.body as { editedMessage?: unknown } | undefined)?.editedMessage;
       const editedMessage = typeof editedRaw === 'string' ? editedRaw : undefined;
 
       const result = await this.forwardTwinDraftAction(draft, 'approve', userId, editedMessage);
@@ -2330,13 +2402,25 @@ export class ConversationController {
         throw new ContractError(502, { error: 'Failed to deliver reply', detail: result.error });
       }
       await deleteTwinReplyDraftById(draftId, userId);
-      return { success: true as const, ...(result.posted ? { posted: result.posted } : {}) };
+      return { success: true, ...(result.posted ? { posted: result.posted } : {}) };
     } catch (error) {
-      throw internalError(error, '[approveReplyDraft] error:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('[approveReplyDraft] error:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
+  };
+
+  declineReplyDraft = controller(api.conversations.declineReplyDraft, async ({ params, user }, reply) => {
+    const declined = await this.declineDraft({ params, query: {}, body: undefined, user });
+    if (declined) return declined;
+    // Already gone: treat as success. A 204 is sent without a body.
+    reply.status(204);
+    return { success: true as const };
   });
 
-  declineReplyDraft = controller(api.conversations.declineReplyDraft, async (input, reply) => {
+  /** Declines a twin reply draft: POST /api/conversations/reply-drafts/:draftId/decline and its Claw twin. */
+  declineDraft = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.declineReplyDraft> | undefined> => {
     try {
       const { draftId } = input.params;
       const userId = input.user!.id;
@@ -2345,17 +2429,18 @@ export class ConversationController {
       }
       const draft = await getTwinReplyDraftById(draftId, userId);
       if (!draft) {
-        // Already gone: treat as success. A 204 is sent without a body.
-        reply.status(204);
-        return { success: true as const };
+        return undefined; // already gone — treat as success
       }
       await this.forwardTwinDraftAction(draft, 'decline', userId); // best-effort feedback
       await deleteTwinReplyDraftById(draftId, userId);
-      return { success: true as const };
+      return { success: true };
     } catch (error) {
-      throw internalError(error, '[declineReplyDraft] error:');
+      // A refusal decided above, answered as it is.
+      if (error instanceof ContractError) throw error;
+      logger.error('[declineReplyDraft] error:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
     }
-  });
+  };
 }
 
 /** The shared instance the typed routes (api/routes.ts) mount. */

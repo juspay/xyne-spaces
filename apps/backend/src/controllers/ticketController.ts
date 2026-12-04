@@ -1,4 +1,4 @@
-import { NextFunction, Request, Response } from 'express';
+import { Request, Response } from 'express';
 import { Ticket } from '@prisma/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { ContractError } from '@/framework/api';
@@ -85,15 +85,8 @@ import { BaseTicketType,
   AccessType,
 } from '@xyne/shared';
 import { isReleaseTicket } from '@xyne/shared';
-import { backlogFlowGroup, skipFlowGroup } from '@/services/flowCascadeService';
 import { AppError } from '@/middleware/errorHandler';
 
-import { z } from 'zod';
-
-const AddAttachmentsFromConversationBodySchema = z.object({
-  sourceConversationId: z.string().min(1, 'sourceConversationId is required'),
-  sourceMessageId: z.string().min(1).optional(),
-});
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { ticketService } from '@/services/ticketService';
 import { emailService } from '@/services/emailService';
@@ -114,6 +107,7 @@ type MyTicketBoardOption = {
   name: string;
   projectId?: string;
 };
+
 
 // Disabled (LLM)
 // const MAX_DUPLICATE_DECISIONS = 20;
@@ -310,13 +304,17 @@ export class TicketController {
     return ticket;
   }
 
-  getMyTicketBoardIds = async (req: Request, res: Response): Promise<void> => {
+  /**
+   * Boards holding non-support tickets the caller created or is assigned, newest first
+   * (GET /tickets/my-board-ids, and the typed GET /tickets/claw/my-board-ids). Refusals are
+   * thrown ContractErrors.
+   */
+  async myTicketBoardIds(user: AuthenticatedUser | undefined): Promise<{ boardIds: string[]; boards: MyTicketBoardOption[] }> {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
       const boardRows = await prisma.ticket.findMany({
@@ -373,27 +371,16 @@ export class TicketController {
       };
     });
 
-      res.json({
+      return {
         boardIds,
         boards: boardDetails,
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[TicketController] Failed to fetch my ticket board ids', error);
-      res.status(500).json({ error: 'Failed to fetch board ids' });
+      throw new ContractError(500, { error: 'Failed to fetch board ids' });
     }
-  };
-
-  getBoardTicketFields = async (req: Request, res: Response): Promise<void> => {
-    try {
-      res.status(200).json(await this.boardTicketFields(req.user, String(req.query.boardId ?? '')));
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      throw error;
-    }
-  };
+  }
 
   /**
    * A board's ticket form fields (GET /tickets/board-fields, and the typed
@@ -1249,76 +1236,25 @@ export class TicketController {
   };
 
   /**
-   * Move every live descendant of a Flow run group to backlog.
-   * POST /api/tickets/:ticketId/flow-groups/:groupId/backlog
+   * A Flow run group action's input, checked (the typed
+   * POST /tickets/:ticketId/flow-groups/:groupId/{backlog,skip} and their Claw twins). Refusals are thrown
+   * AppErrors, answered by the app's error handler.
    */
-  backlogFlowGroup = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
+  flowGroupAction(
+    user: AuthenticatedUser | undefined,
+    rootTicketId: string | undefined,
+    groupId: string | undefined,
+  ): { rootTicketId: string; groupId: string; actorUserId: string; workspaceId: string } {
+    const userId = user?.id;
+    const workspaceId = user?.workspaceId;
     if (!userId || !workspaceId) {
-      next(new AppError('User not authenticated', 401));
-      return;
+      throw new AppError('User not authenticated', 401);
     }
-
-    const rootTicketId = req.params.ticketId;
-    const groupId = req.params.groupId;
     if (!rootTicketId || !groupId) {
-      next(new AppError('ticketId and groupId are required', 400));
-      return;
+      throw new AppError('ticketId and groupId are required', 400);
     }
-
-    try {
-      const result = await backlogFlowGroup({
-        rootTicketId,
-        groupId,
-        actorUserId: userId,
-        workspaceId,
-      });
-      res.status(200).json(result);
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  /**
-   * Skip every non-terminal descendant of a Flow run group.
-   * POST /api/tickets/:ticketId/flow-groups/:groupId/skip
-   */
-  skipFlowGroup = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      next(new AppError('User not authenticated', 401));
-      return;
-    }
-
-    const rootTicketId = req.params.ticketId;
-    const groupId = req.params.groupId;
-    if (!rootTicketId || !groupId) {
-      next(new AppError('ticketId and groupId are required', 400));
-      return;
-    }
-
-    try {
-      const result = await skipFlowGroup({
-        rootTicketId,
-        groupId,
-        actorUserId: userId,
-        workspaceId,
-      });
-      res.status(200).json(result);
-    } catch (error) {
-      next(error);
-    }
-  };
+    return { rootTicketId, groupId, actorUserId: userId, workspaceId };
+  }
 
   /**
      * Update a ticket
@@ -1565,16 +1501,13 @@ export class TicketController {
   };
 
   /**
-   * GET /api/tickets/:ticketId/latest-email-tags
-   * Returns the active tags on the ticket's most recent email that has tags assigned,
-   * grouped by category with the channel's configured color (if any).
+   * The tags on the ticket's latest tagged email (GET /tickets/:ticketId/latest-email-tags, and
+   * the typed GET /tickets/claw/:ticketId/latest-email-tags). Refusals are thrown ContractErrors.
    */
-  getLatestEmailTags = async (req: Request, res: Response): Promise<void> => {
-    const { ticketId } = req.params;
-    const userId = req.user?.id;
+  async latestEmailTags(user: AuthenticatedUser | undefined, ticketId: string | undefined) {
+    const userId = user?.id;
     if (!userId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { error: 'Unauthorized' });
     }
 
     try {
@@ -1582,9 +1515,8 @@ export class TicketController {
         where: { id: ticketId },
         select: { conversationId: true, channelId: true, workspaceId: true },
       });
-      if (!ticket || ticket.workspaceId !== req.user?.workspaceId) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
+      if (!ticket || ticket.workspaceId !== user?.workspaceId) {
+        throw new ContractError(404, { error: 'Ticket not found' });
       }
 
       // ACL: Private channels require membership; public channels are open
@@ -1592,16 +1524,14 @@ export class TicketController {
       if (channel && channel.visibility === 'PRIVATE') {
         const isParticipant = await this.channelParticipantRepository.isParticipant(ticket.channelId, userId);
         if (!isParticipant) {
-          res.status(403).json({ error: 'Access denied - you do not have permission to access this conversation' });
-          return;
+          throw new ContractError(403, { error: 'Access denied - you do not have permission to access this conversation' });
         }
       }
 
       const emailRepository = new EmailRepository();
       const emails = await emailRepository.findByConversationIdOrdered(ticket.conversationId);
       if (emails.length === 0) {
-        res.json({ groups: [] });
-        return;
+        return { groups: [] };
       }
 
       // Find which emails have active tags
@@ -1619,17 +1549,17 @@ export class TicketController {
       // Pick the latest email (emails are ordered asc) that has tags
       const latestTaggedEmail = [...emails].reverse().find(e => taggedIdSet.has(e.id));
       if (!latestTaggedEmail) {
-        res.json({ groups: [] });
-        return;
+        return { groups: [] };
       }
 
       const groups = await getGroupedTagsWithConfig(latestTaggedEmail.id, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey(ticket.channelId));
-      res.json({ groups });
+      return { groups };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('[TicketController] getLatestEmailTags failed:', error);
-      res.status(500).json({ error: 'Failed to fetch email tags' });
+      throw new ContractError(500, { error: 'Failed to fetch email tags' });
     }
-  };
+  }
 
   /**
    * POST /api/tickets/:ticketId/emails/:emailId/summarize
@@ -1781,35 +1711,9 @@ export class TicketController {
   }
 
   /**
-   * POST /api/tickets/:ticketId/attachments/from-conversation
-   * Transfer CHAT MessageAttachments from a Spaces conversation message to an
-   * existing ticket. Used by the claw agent (spaces-add-ticket-attachments tool)
-   * when a ticket was created without sourceConversationId.
-   *
-   * Body: { sourceConversationId: string, sourceMessageId?: string }
-   * - If sourceMessageId is provided, transfers attachments from that specific message.
-   * - Otherwise falls back to the conversation's initialMessageId.
-   */
-  addAttachmentsFromConversation = async (req: Request, res: Response): Promise<void> => {
-    const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
-    if (!bodyResult.success) {
-      res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
-      return;
-    }
-    try {
-      res.json(await this.transferConversationAttachments(req.user, req.params.ticketId, bodyResult.data));
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      throw error;
-    }
-  };
-
-  /**
-   * The transfer itself, with the checked body (addAttachmentsFromConversation, and the typed
-   * POST /tickets/claw/:ticketId/attachments/from-conversation). Refusals are thrown ContractErrors.
+   * Moves a Spaces conversation message's CHAT attachments onto an existing ticket (the typed
+   * POST /tickets/:ticketId/attachments/from-conversation and its Claw twin): `sourceMessageId`'s
+   * attachments, else the conversation's first message's. Refusals are thrown ContractErrors.
    */
   async transferConversationAttachments(
     user: AuthenticatedUser | undefined,
@@ -1892,30 +1796,32 @@ export class TicketController {
       throw new ContractError(500, { error: 'Internal server error' });
     }
   }
-  mergeTicket = async (req: Request, res: Response): Promise<void> => {
+  /**
+   * Archives the ticket as merged into `body.targetTicketId` (POST /tickets/:ticketId/merge, and
+   * the typed POST /tickets/claw/:ticketId/merge). Refusals are thrown ContractErrors.
+   */
+  async mergeTickets(user: AuthenticatedUser | undefined, ticketId: string, body: { targetTicketId?: unknown }) {
     try {
-      const { ticketId } = req.params;
-      const { targetTicketId } = req.body;
-      const userId = req.user?.id ?? '';
+      const { targetTicketId } = body as { targetTicketId: string };
+      const userId = user?.id ?? '';
 
-      if (!targetTicketId) { res.status(400).json({ error: 'targetTicketId is required' }); return; }
-      if (ticketId === targetTicketId) { res.status(400).json({ error: 'Cannot merge a ticket into itself' }); return; }
+      if (!targetTicketId) throw new ContractError(400, { error: 'targetTicketId is required' });
+      if (ticketId === targetTicketId) throw new ContractError(400, { error: 'Cannot merge a ticket into itself' });
 
       const [source, target] = await Promise.all([
         prisma.ticket.findUnique({ where: { id: ticketId } }),
         prisma.ticket.findUnique({ where: { id: targetTicketId } }),
       ]);
-      if (!source) { res.status(404).json({ error: 'Source ticket not found' }); return; }
-      if (!target) { res.status(404).json({ error: 'Target ticket not found' }); return; }
-      if (source.workspaceId !== target.workspaceId) { res.status(403).json({ error: 'Cannot merge tickets across workspaces' }); return; }
-      if (source.isArchived || target.isArchived) { res.status(400).json({ error: 'Cannot merge archived tickets' }); return; }
+      if (!source) throw new ContractError(404, { error: 'Source ticket not found' });
+      if (!target) throw new ContractError(404, { error: 'Target ticket not found' });
+      if (source.workspaceId !== target.workspaceId) throw new ContractError(403, { error: 'Cannot merge tickets across workspaces' });
+      if (source.isArchived || target.isArchived) throw new ContractError(400, { error: 'Cannot merge archived tickets' });
 
       const existingMapping = await prisma.ticketReferenceMapping.findFirst({
         where: { sourceTicketId: ticketId, relationType: TicketReferenceRelation.MERGED_INTO },
       });
       if (existingMapping) {
-        res.status(400).json({ error: 'Ticket is already merged into another ticket' });
-        return;
+        throw new ContractError(400, { error: 'Ticket is already merged into another ticket' });
       }
 
       const mapping = await mergeTicketTx(ticketId, targetTicketId, userId, source, target);
@@ -1935,27 +1841,31 @@ export class TicketController {
       });
 
       logger.info('[TicketController] Ticket merged', { sourceTicketId: ticketId, targetTicketId, mappingId: mapping.id });
-      res.json({ success: true, mappingId: mapping.id, targetTicket: { id: target.id, title: target.title, xyneId: target.xyneId } });
+      return { success: true as const, mappingId: mapping.id, targetTicket: { id: target.id, title: target.title, xyneId: target.xyneId } };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] mergeTicket error:', err);
-      res.status(500).json({ error: 'Failed to merge ticket' });
+      throw new ContractError(500, { error: 'Failed to merge ticket' });
     }
-  };
+  }
 
-  unmergeTicket = async (req: Request, res: Response): Promise<void> => {
+  /**
+   * Restores a merged ticket and removes its merge link (POST /tickets/:ticketId/unmerge, and the
+   * typed POST /tickets/claw/:ticketId/unmerge). Refusals are thrown ContractErrors.
+   */
+  async unmergeTickets(user: AuthenticatedUser | undefined, ticketId: string) {
     try {
-      const { ticketId } = req.params;
-      const userId = req.user?.id ?? '';
+      const userId = user?.id ?? '';
 
       const ticket = await prisma.ticket.findUnique({ where: { id: ticketId } });
-      if (!ticket) { res.status(404).json({ error: 'Ticket not found' }); return; }
-      if (!ticket.isArchived) { res.status(400).json({ error: 'Ticket is not archived' }); return; }
+      if (!ticket) throw new ContractError(404, { error: 'Ticket not found' });
+      if (!ticket.isArchived) throw new ContractError(400, { error: 'Ticket is not archived' });
 
       const mapping = await prisma.ticketReferenceMapping.findFirst({
         where: { sourceTicketId: ticketId, relationType: TicketReferenceRelation.MERGED_INTO },
         include: { targetTicket: true },
       });
-      if (!mapping) { res.status(400).json({ error: 'Ticket is not merged into another ticket' }); return; }
+      if (!mapping) throw new ContractError(400, { error: 'Ticket is not merged into another ticket' });
 
       await unmergeTicketTx(mapping, ticketId, userId, ticket);
 
@@ -1974,58 +1884,56 @@ export class TicketController {
       });
 
       logger.info('[TicketController] Ticket unmerged', { ticketId, previousTargetId: mapping.targetTicketId });
-      res.json({ success: true, restoredTicket: { id: ticket.id, title: ticket.title, xyneId: ticket.xyneId, isArchived: false } });
+      return { success: true as const, restoredTicket: { id: ticket.id, title: ticket.title, xyneId: ticket.xyneId, isArchived: false as const } };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] unmergeTicket error:', err);
-      res.status(500).json({ error: 'Failed to unmerge ticket' });
+      throw new ContractError(500, { error: 'Failed to unmerge ticket' });
     }
-  };
+  }
 
   /**
-   * POST /api/tickets/bulk-tags
-   * Add and/or remove tags across many tickets in ONE request using additive
-   * semantics (other labels are preserved). Workspace scoping is enforced in
-   * the service from the authenticated session — ticket ids in the body are
-   * NEVER trusted for cross-workspace access.
+   * Adds and/or removes tags across many tickets at once, other labels kept (the typed
+   * POST /tickets/bulk-tags and its Claw twin), from the unchecked body. Workspace scoping comes
+   * from the session in the service: ticket ids in the body are never trusted across workspaces.
+   * Refusals are thrown ContractErrors.
    */
-  bulkUpdateTags = async (req: Request, res: Response): Promise<void> => {
+  async bulkUpdateTicketTags(
+    user: AuthenticatedUser | undefined,
+    body: { ticketIds?: unknown; addTags?: unknown; removeTags?: unknown },
+  ) {
     try {
-      const userId = req.user?.id;
-      const workspaceId = req.user?.workspaceId;
+      const userId = user?.id;
+      const workspaceId = user?.workspaceId;
       if (!userId || !workspaceId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+        throw new ContractError(401, { error: 'User not authenticated' });
       }
 
-      const { ticketIds, addTags, removeTags } = req.body ?? {};
+      const { ticketIds, addTags, removeTags } = body;
 
       if (
         !Array.isArray(ticketIds) ||
         ticketIds.length === 0 ||
         ticketIds.some((id: unknown) => typeof id !== 'string')
       ) {
-        res.status(400).json({ error: 'ticketIds must be a non-empty array of strings' });
-        return;
+        throw new ContractError(400, { error: 'ticketIds must be a non-empty array of strings' });
       }
 
       const MAX_BULK = 1000;
       if (ticketIds.length > MAX_BULK) {
-        res.status(400).json({ error: `ticketIds cannot exceed ${MAX_BULK} per request` });
-        return;
+        throw new ContractError(400, { error: `ticketIds cannot exceed ${MAX_BULK} per request` });
       }
 
       const isStringArray = (v: unknown): boolean =>
         v === undefined || (Array.isArray(v) && v.every(t => typeof t === 'string'));
       if (!isStringArray(addTags) || !isStringArray(removeTags)) {
-        res.status(400).json({ error: 'addTags and removeTags must be arrays of strings' });
-        return;
+        throw new ContractError(400, { error: 'addTags and removeTags must be arrays of strings' });
       }
 
       const hasAdd = Array.isArray(addTags) && addTags.length > 0;
       const hasRemove = Array.isArray(removeTags) && removeTags.length > 0;
       if (!hasAdd && !hasRemove) {
-        res.status(400).json({ error: 'At least one of addTags or removeTags is required' });
-        return;
+        throw new ContractError(400, { error: 'At least one of addTags or removeTags is required' });
       }
 
       const result = await ticketService.bulkUpdateTicketTags(
@@ -2035,12 +1943,13 @@ export class TicketController {
         userId,
       );
 
-      res.json({ success: true, ...result });
+      return { success: true as const, ...result };
     } catch (err) {
+      if (err instanceof ContractError) throw err;
       logger.error('[TicketController] bulkUpdateTags error:', err);
-      res.status(500).json({ error: 'Failed to bulk update ticket tags' });
+      throw new ContractError(500, { error: 'Failed to bulk update ticket tags' });
     }
-  };
+  }
 
 }
 

@@ -6,7 +6,7 @@ import { logger } from '@/utils/logger';
 
 /**
  * The workspace analytics API on the typed framework (a controller per route): no req/res, same
- * numbers and answers as the AnalyticsController methods they replace. The route's access
+ * numbers and answers as the old Express analytics handlers. The route's access
  * checks (workspace present, route ACL, ANALYTICS admin) have run, so `workspaceId` is set.
  */
 

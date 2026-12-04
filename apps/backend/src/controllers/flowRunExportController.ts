@@ -1,25 +1,6 @@
-import type { Request, Response } from 'express';
+import type { api } from '@xyne/shared';
 import PDFDocument from 'pdfkit';
-import { z } from 'zod';
-import { logger } from '@/utils/logger';
-
-const FlowRunExportRowSchema = z.object({
-  sequence: z.number().int().positive(),
-  mainTicketId: z.string().max(100),
-  mainTicketTitle: z.string().max(500),
-  mainTicketStatus: z.string().max(100),
-  subTicketId: z.string().max(100),
-  subTicketTitle: z.string().max(500),
-  subTicketGroup: z.string().max(200),
-  subTicketStatus: z.string().max(100),
-  lastUpdatedBy: z.string().max(200),
-  lastUpdated: z.string().max(100),
-});
-
-const FlowRunExportSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  rows: z.array(FlowRunExportRowSchema).min(1).max(10_000),
-});
+import type { z } from 'zod';
 
 const columns = [
   { key: 'sequence', label: '#', width: 28 },
@@ -34,9 +15,10 @@ const columns = [
   { key: 'lastUpdated', label: 'Last Updated', width: 120 },
 ] as const;
 
-type FlowRunExportRow = z.infer<typeof FlowRunExportRowSchema>;
+type FlowRunExportRow = z.infer<typeof api.tickets.claw.flowRunExportPdf.body>['rows'][number];
 
-function createPdf(title: string, rows: FlowRunExportRow[]): Promise<Buffer> {
+/** The Flow Run report PDF (the typed POST /tickets/flow-run-export/pdf and its Claw twin). */
+export function createFlowRunPdf(title: string, rows: FlowRunExportRow[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
@@ -211,24 +193,4 @@ function createPdf(title: string, rows: FlowRunExportRow[]): Promise<Buffer> {
 
     doc.end();
   });
-}
-
-export class FlowRunExportController {
-  exportPdf = async (req: Request, res: Response): Promise<void> => {
-    const parsed = FlowRunExportSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid flow run export data' });
-      return;
-    }
-
-    try {
-      const pdf = await createPdf(parsed.data.title, parsed.data.rows);
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'attachment; filename="flow-runs.pdf"');
-      res.send(pdf);
-    } catch (error) {
-      logger.error('[FlowRunExportController] Failed to create PDF', error);
-      res.status(500).json({ error: 'Failed to create flow run PDF' });
-    }
-  };
 }

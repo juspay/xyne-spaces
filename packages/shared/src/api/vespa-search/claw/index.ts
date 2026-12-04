@@ -2,7 +2,6 @@ import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
 // ── cmd+K search for the Claw MCP (/vespaSearch/claw) ──
-// /schema is not moved: it answers text/plain, which a typed route cannot send.
 
 /** `/vespaSearch/claw`. Key order is the mount order. */
 export const claw = route('/claw', {
@@ -36,5 +35,18 @@ export const claw = route('/claw', {
       success: z.literal(true),
       data: z.object({ mode: z.enum(['lexical', 'ai']), pAI: z.number() }).nullable(),
     }),
+  },
+  /**
+   * The raw Vespa .sd schema definition of `schema` (one of the indexed schemas), as text/plain
+   * (vespaSchemaFor, shared with the dashboard's GET /vespaSearch/schema): the agent reads it
+   * before building YQL. A config server failure answers its status with a plain-text message.
+   */
+  schema: {
+    method: 'GET',
+    path: '/schema',
+    query: z.record(z.string(), z.unknown()),
+    response: z.never(),
+    file: true,
+    stream: true,
   },
 });

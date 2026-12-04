@@ -6,7 +6,7 @@ function toEpochMs(d: Date): number {
   return d.getTime();
 }
 
-export interface SerializedConversationMessageRow {
+export type SerializedConversationMessageRow = {
   messageId: string;
   conversationId: string;
   childConversationId: string | null;
@@ -26,7 +26,7 @@ export interface SerializedConversationMessageRow {
   link_preview_md: string | null;
   attachments: SerializedAttachment[];
   nudgeCounts: SerializedNudgeCount[];
-}
+};
 
 function serializeAttachment(attachment: MessageAttachment): SerializedAttachment {
   return {

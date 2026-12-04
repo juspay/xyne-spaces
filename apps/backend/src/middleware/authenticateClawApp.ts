@@ -1,17 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { authMiddleware } from './auth';
 import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 
 /**
- * Dual-auth middleware: accepts both regular user auth and app auth.
- *
- * Peeks at the Bearer token (decoded without verification) to check for an
- * `appId` claim. If present, performs app JWT verification and sets req.user
- * without mutating req.body. Otherwise falls through to authMiddleware.authenticate.
+ * The login of the Claw app routes still on Express (/api/<area>/claw): a Claw agent's app
+ * token (`Authorization: Bearer`, an `appId` claim), verified as below. A call without one is
+ * refused; Claw calls as a user go to /internal/claw/user/... instead.
  */
 
 const TokenPayloadSchema = z.object({
@@ -19,32 +16,24 @@ const TokenPayloadSchema = z.object({
   userId: z.string().min(1).trim(),
 });
 
-export async function authenticateUserOrApp(
+export async function authenticateClawApp(
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   const authHeader = req.headers.authorization;
-
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.substring(7).trim();
-    if (token) {
-      try {
-        const decoded = jwt.decode(token);
-        if (decoded && typeof decoded === 'object' && 'appId' in decoded) {
-          logger.info('[AUTH] App token detected, routing to app auth', {
-            method: req.method,
-            path: req.path,
-          });
-          return handleAppAuth(token, decoded, req, res, next);
-        }
-      } catch {
-        // Decode failed — fall through to user auth
-      }
-    }
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : '';
+  let decoded: unknown = null;
+  try {
+    decoded = token ? jwt.decode(token) : null;
+  } catch {
+    // Not a JWT: refused below.
   }
-
-  return authMiddleware.authenticate(req, res, next);
+  if (!decoded || typeof decoded !== 'object' || !('appId' in decoded)) {
+    res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+    return;
+  }
+  return handleAppAuth(token, decoded, req, res, next);
 }
 
 /**
