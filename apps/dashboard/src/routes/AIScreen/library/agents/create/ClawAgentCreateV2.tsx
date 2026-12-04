@@ -422,15 +422,12 @@ const ClawAgentCreateV2 = ({
                     color={state.color || '#6366f1'}
                     size='lg'
                   />
+                  {/* Always shown, so the avatar reads as editable before anyone hovers it. */}
                   <span
                     aria-hidden
-                    className={cn(
-                      'absolute -bottom-1 -right-1 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground opacity-0 shadow-xs transition-opacity',
-                      'group-hover:opacity-100 group-focus-visible:opacity-100',
-                      colorOpen && 'opacity-100',
-                    )}
+                    className='absolute -bottom-1.5 -right-1.5 flex size-6 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs transition-colors group-hover:text-foreground'
                   >
-                    <PencilEditLine className='size-3' />
+                    <PencilEditLine className='size-3.5' />
                   </span>
                 </button>
               }
@@ -491,7 +488,7 @@ const ClawAgentCreateV2 = ({
           >
             <h2
               id='agent-v2-properties'
-              className='pb-2 text-sm font-medium leading-5 text-muted-foreground'
+              className='pb-2 text-sm font-medium leading-5 text-foreground'
             >
               Properties
             </h2>
@@ -647,7 +644,7 @@ const ClawAgentCreateV2 = ({
             <div className='flex min-h-8 items-center gap-3'>
               <label
                 htmlFor='agent-v2-prompt'
-                className='flex-1 text-sm font-medium leading-5 text-muted-foreground'
+                className='flex-1 text-sm font-medium leading-5 text-foreground'
               >
                 Instructions
               </label>
