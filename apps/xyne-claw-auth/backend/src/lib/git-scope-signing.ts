@@ -28,7 +28,6 @@
  */
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import {
-  DEFAULT_REPO_CONFIGS,
   GitScopeError,
   SHARED_SANDBOX_PROFILE_KEY,
   bakedReposMissingFromProfile,
@@ -39,7 +38,7 @@ import {
   type RepoConfigMap,
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
-import { SANDBOX_REPO_KEY_PATTERN } from "./sandbox-repo-configs.js";
+import { SANDBOX_REPO_KEY_PATTERN, templateDiskRecord } from "./sandbox-repo-configs.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 
@@ -149,7 +148,7 @@ export function decideGitScope(input: {
   configs: RepoConfigMap;
   key: GitScopeSigningKey;
   now: number;
-  /** The profiles that ship in code: the record of what each template's disk holds. Defaults to the built-ins. */
+  /** What each template's disk holds. Defaults to templateDiskRecord(); tests pass their own. */
   builtIns?: RepoConfigMap;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
@@ -166,7 +165,7 @@ export function decideGitScope(input: {
   try {
     repos = gitScopeReposForProfile({ ...config, slug: request.profile });
     // every repo baked into the profile's template must be on the profile's own list
-    missing = bakedReposMissingFromProfile(input.builtIns ?? DEFAULT_REPO_CONFIGS, { ...config, slug: request.profile });
+    missing = bakedReposMissingFromProfile(input.builtIns ?? templateDiskRecord(), { ...config, slug: request.profile });
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, status: 500, error: err.message };
     throw err;
