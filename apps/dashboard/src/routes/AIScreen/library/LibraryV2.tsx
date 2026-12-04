@@ -13,7 +13,7 @@ import AppsV2 from './apps/AppsV2';
 import DevelopersV2 from './developers/DevelopersV2';
 import { LibraryToolbarSlotProvider } from './shared/components/LibraryToolbarSlot';
 import { CreateAppDialog } from '@/routes/AppsMarketplaceScreen/CreateAppDialog';
-import { CreateAgentDialog } from './agents/create/CreateAgentDialog';
+import type { AgentCreateState } from '../screens/AIAgentCreateScreen';
 import { McpDefinitionDialog } from './mcp/detail/McpDefinitionDialog';
 import { useAuth } from '@/hooks/useAuth';
 import { AddHubAgentDialog } from './agents/AddHubAgentDialog';
@@ -106,9 +106,23 @@ const LibraryV2 = ({
     channelId
       ? `${path}?${new URLSearchParams({ sdlcChannelId: channelId, returnTo: pathname })}`
       : path;
+
+  // Straight to the create page (form + Xyne AI side by side). Inside an SDLC hub the agent is
+  // linked to the hub only when its Add members rule allows; the page says what happens.
+  const openCreateAgent = (): void => {
+    const path = addAgentBlockedReason
+      ? `${LIBRARY_TABS[0].create.path}?${new URLSearchParams({ returnTo: pathname })}`
+      : createPath(LIBRARY_TABS[0].create.path);
+    const hubNote = !channelId
+      ? undefined
+      : addAgentBlockedReason
+        ? `${addAgentBlockedReason} This agent will be yours only.`
+        : 'It shows in this hub as Pending approval, and joins once a claw admin approves it.';
+    const state: AgentCreateState = hubNote ? { hubNote } : {};
+    void navigate(prefixWs(path), { state });
+  };
   const TabContent = activeTab.content;
 
-  const [createAgentOpen, setCreateAgentOpen] = useState(false);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   const [importSkillOpen, setImportSkillOpen] = useState(false);
   const query = searchParams.get('q') ?? '';
@@ -205,7 +219,7 @@ const LibraryV2 = ({
                 if ('dialog' in create) {
                   if (create.dialog === 'mcp') setCreateMcpOpen(true);
                   else setCreateAppOpen(true);
-                } else if (activeTab.id === 'agents') setCreateAgentOpen(true);
+                } else if (activeTab.id === 'agents') openCreateAgent();
                 else void navigate(prefixWs(createPath(create.path)));
               }}
               data-track-category='Claw Agents'
@@ -304,23 +318,6 @@ const LibraryV2 = ({
           }
         />
       )}
-      <CreateAgentDialog
-        open={createAgentOpen}
-        onOpenChange={setCreateAgentOpen}
-        // Linked to the hub only when its Add members rule allows: approval then adds it there.
-        createPath={
-          addAgentBlockedReason
-            ? `${LIBRARY_TABS[0].create.path}?${new URLSearchParams({ returnTo: pathname })}`
-            : createPath(LIBRARY_TABS[0].create.path)
-        }
-        note={
-          !channelId
-            ? undefined
-            : addAgentBlockedReason
-              ? `${addAgentBlockedReason} This agent will be yours only.`
-              : 'It shows here as Pending approval, and joins this hub once a claw admin approves it.'
-        }
-      />
       {channelId && !addAgentBlockedReason && (
         <AddHubAgentDialog
           channelId={channelId}
