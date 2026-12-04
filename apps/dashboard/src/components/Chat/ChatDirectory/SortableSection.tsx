@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactElement } from 'react';
+import { memo, useState, type CSSProperties, type ReactElement } from 'react';
 import { Accordion } from 'radix-ui';
 import { useDroppable } from '@dnd-kit/core';
 import { useSortable } from '@dnd-kit/sortable';
@@ -31,7 +31,7 @@ import { renderEmoji } from '../../../utils/customEmojiUtils';
 interface SortableSectionProps {
   section: ChannelSection;
   channels: VisibleChannel[];
-  sections: ChannelSection[];
+  hasSections: boolean;
   unreadCounts: Record<string, number>;
   sectionUnreadCount: number;
   activeChannelId?: string | undefined;
@@ -47,7 +47,7 @@ interface SortableSectionProps {
 const SortableSection = ({
   section,
   channels,
-  sections,
+  hasSections,
   unreadCounts,
   sectionUnreadCount,
   activeChannelId,
@@ -222,7 +222,7 @@ const SortableSection = ({
                 channel={channel}
                 unreadCount={unreadCounts[channel.id] ?? 0}
                 isActive={activeChannelId === channel.id}
-                sections={sections}
+                hasSections={hasSections}
                 onMoveToSection={onMoveChannelToSection}
               />
             ))
@@ -233,4 +233,4 @@ const SortableSection = ({
   );
 };
 
-export default SortableSection;
+export default memo(SortableSection);

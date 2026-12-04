@@ -12,7 +12,7 @@ import {
   FolderRemove,
   PhoneDefault,
 } from '@xyne/icons';
-import { ChannelVisibility, ChannelScopeType, ChannelType, ChannelSection } from '@xyne/shared';
+import { ChannelVisibility, ChannelScopeType, ChannelType } from '@xyne/shared';
 import { VisibleChannel } from '../../../machines/stateMachine';
 import {
   isChannelBold,
@@ -48,6 +48,8 @@ import { mutators } from '../../../zero/mutators';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useUser } from '../../../hooks/useUsers';
+import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import { queries } from '../../../zero/queries';
 import { StatusIndicator } from '../../ui/StatusIndicator';
 import { standaloneNavigate } from '../../../utils/electronApp';
 import { SupportChannelBadge } from '../SupportChannelBadge';
@@ -58,17 +60,65 @@ interface ChannelItemV2Props {
   channel: VisibleChannel;
   unreadCount?: number;
   isActive?: boolean;
-  sections?: ChannelSection[];
+  /**
+   * Whether the user has any sections. A flag rather than the list itself: the list changes
+   * identity on every section write (e.g. collapsing one), which would re-render every row.
+   */
+  hasSections?: boolean;
   onMoveToSection?: (channelId: string, sectionId: string | null) => void;
   hideDraftIndicator?: boolean;
 }
+
+interface MoveToSectionItemsProps {
+  channelId: string;
+  currentSectionId: string | null;
+  onMoveToSection: ((channelId: string, sectionId: string | null) => void) | undefined;
+}
+
+/**
+ * The "Move to section" choices. Reads the section list itself, and only mounts while the
+ * submenu is open, so rows never depend on the list.
+ */
+const MoveToSectionItems = ({
+  channelId,
+  currentSectionId,
+  onMoveToSection,
+}: MoveToSectionItemsProps): ReactElement => {
+  const [sections] = useCachedQuery(queries.userChannelSections({}));
+  if (!sections || sections.length === 0) {
+    return <DropdownMenuItem disabled>No sections yet</DropdownMenuItem>;
+  }
+  return (
+    <>
+      {sections.map(section => (
+        <DropdownMenuItem
+          key={section.id}
+          className='gap-2'
+          onClick={e => {
+            e.preventDefault();
+            e.stopPropagation();
+            onMoveToSection?.(channelId, section.id);
+          }}
+          data-track-category='CHAT_SIDEBAR'
+          data-track-name='MOVE_CHANNEL_TO_SECTION'
+        >
+          {section.emoji && (
+            <span className='shrink-0'>{renderEmoji(section.emoji, 'size-4')}</span>
+          )}
+          <span className='flex-1 truncate'>{section.name}</span>
+          {currentSectionId === section.id && <CheckTickSingle size={14} className='shrink-0' />}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+};
 
 const ChannelItemV2 = memo(
   ({
     channel,
     unreadCount = 0,
     isActive = false,
-    sections = [],
+    hasSections = false,
     onMoveToSection,
     hideDraftIndicator = false,
   }: ChannelItemV2Props): ReactElement => {
@@ -119,8 +169,7 @@ const ChannelItemV2 = memo(
 
     const currentSectionId = status?.sectionId ?? null;
     const isStarred = status?.isStarred ?? false;
-    const showSectionMenu =
-      !!onMoveToSection && (sections.length > 0 || !!currentSectionId || isStarred);
+    const showSectionMenu = !!onMoveToSection && (hasSections || !!currentSectionId || isStarred);
 
     /**
      * Returns the icon for the channel type:
@@ -281,31 +330,11 @@ const ChannelItemV2 = memo(
                     <span className='flex-1'>Move to section</span>
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    {sections.length === 0 ? (
-                      <DropdownMenuItem disabled>No sections yet</DropdownMenuItem>
-                    ) : (
-                      sections.map(section => (
-                        <DropdownMenuItem
-                          key={section.id}
-                          className='gap-2'
-                          onClick={e => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onMoveToSection?.(channel.id, section.id);
-                          }}
-                          data-track-category='CHAT_SIDEBAR'
-                          data-track-name='MOVE_CHANNEL_TO_SECTION'
-                        >
-                          {section.emoji && (
-                            <span className='shrink-0'>{renderEmoji(section.emoji, 'size-4')}</span>
-                          )}
-                          <span className='flex-1 truncate'>{section.name}</span>
-                          {currentSectionId === section.id && (
-                            <CheckTickSingle size={14} className='shrink-0' />
-                          )}
-                        </DropdownMenuItem>
-                      ))
-                    )}
+                    <MoveToSectionItems
+                      channelId={channel.id}
+                      currentSectionId={currentSectionId}
+                      onMoveToSection={onMoveToSection}
+                    />
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
                 {(currentSectionId || isStarred) && (
