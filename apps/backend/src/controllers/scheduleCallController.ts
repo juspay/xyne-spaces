@@ -595,7 +595,7 @@ export class ScheduleCallController {
   }
 
   /**
-   * PATCH /api/calls/:callId
+   * POST /api/calls/:callId/update
    * Update a single SCHEDULED call instance (title, time, participants).
    * The organizer can edit every field. A non-organizer participant of a direct
    * (DM/GROUP_DM-backed) call may only change the invite list — adding anyone, and
@@ -901,7 +901,7 @@ export class ScheduleCallController {
   }
 
   /**
-   * PATCH /api/calls/series/:seriesId
+   * POST /api/calls/series/:seriesId/update
    * Update a recurring call series (title, recurrence rule, time, participants).
    * The organizer can edit every field. A non-organizer participant of a direct
    * (DM/GROUP_DM-backed) series may only change the invite list — adding anyone, and

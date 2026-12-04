@@ -19,8 +19,8 @@ export const call = route('', {
    * change anything; a participant of a DM or group DM call only who is invited.
    */
   update: {
-    method: 'PATCH',
-    path: '/:callId',
+    method: 'POST',
+    path: '/:callId/update',
     params: callParams,
     body: z
       .object({
@@ -124,7 +124,7 @@ export const call = route('', {
   },
   /** The call's labels (Tag ids or raw text; raw text becomes a Tag); answers the resolved ids. */
   labels: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/:callId/labels',
     params: callParams,
     body: z.object({ labels: z.array(z.string().trim().min(1).max(80)).max(50) }),
@@ -174,7 +174,7 @@ export const call = route('', {
   },
   /** The host turns audio, camera or screen share off (or back on) for everyone else. */
   hostControls: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/:callId/host-controls',
     params: callParams,
     // Read by normalizeHostControls, which keeps the current value of any field that is not a boolean.
