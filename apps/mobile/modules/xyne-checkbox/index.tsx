@@ -21,6 +21,13 @@ export type CheckboxMarkProps = Omit<ViewProps, 'children'> & {
   /** The check and the dash. */
   checkColor?: ColorValue;
   /**
+   * Makes it a badge for an avatar's corner: no resting ring, and a ring of
+   * this colour — the background around the avatar — sweeping in around it
+   * as it checks, cutting it out of the picture. Give the view about a seventh
+   * more than `size` for the ring.
+   */
+  cutoutColor?: ColorValue;
+  /**
    * The box's side, in dp (pt on iOS). Default 20. Give the view two more
    * than this, so the edge's antialiasing is not clipped.
    */
@@ -29,13 +36,20 @@ export type CheckboxMarkProps = Omit<ViewProps, 'children'> & {
   cornerRadius?: number;
 };
 
-type NativeCheckboxMarkProps = Omit<CheckboxMarkProps, 'color' | 'checkedColor' | 'checkColor'> & {
+type NativeCheckboxMarkProps = Omit<
+  CheckboxMarkProps,
+  'color' | 'checkedColor' | 'checkColor' | 'cutoutColor'
+> & {
   color?: ReturnType<typeof processColor> | undefined;
   checkedColor?: ReturnType<typeof processColor> | undefined;
   checkColor?: ReturnType<typeof processColor> | undefined;
+  cutoutColor?: ReturnType<typeof processColor> | undefined;
 };
 
-const NativeCheckboxMark = requireNativeView<NativeCheckboxMarkProps>('XyneCheckbox', 'XyneCheckboxView');
+const NativeCheckboxMark = requireNativeView<NativeCheckboxMarkProps>(
+  'XyneCheckbox',
+  'XyneCheckboxView',
+);
 
 function nativeColor(color: ColorValue | undefined): ReturnType<typeof processColor> | undefined {
   return color === undefined ? undefined : processColor(color);
@@ -50,7 +64,13 @@ function nativeColor(color: ColorValue | undefined): ReturnType<typeof processCo
  * changes, so it never waits on JavaScript. Purely visual: the row around it
  * carries the touch and the accessibility state.
  */
-export function CheckboxMark({ color, checkedColor, checkColor, ...props }: CheckboxMarkProps): ReactElement {
+export function CheckboxMark({
+  color,
+  checkedColor,
+  checkColor,
+  cutoutColor,
+  ...props
+}: CheckboxMarkProps): ReactElement {
   return (
     <NativeCheckboxMark
       pointerEvents='none'
@@ -60,6 +80,7 @@ export function CheckboxMark({ color, checkedColor, checkColor, ...props }: Chec
       color={nativeColor(color)}
       checkedColor={nativeColor(checkedColor)}
       checkColor={nativeColor(checkColor)}
+      cutoutColor={nativeColor(cutoutColor)}
     />
   );
 }

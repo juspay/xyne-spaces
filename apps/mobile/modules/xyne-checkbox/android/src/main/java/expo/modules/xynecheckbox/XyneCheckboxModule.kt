@@ -29,6 +29,8 @@ class XyneCheckboxModule : Module() {
         view.setCheckColor(color ?: XyneCheckboxView.DEFAULT_CHECK_COLOR)
       }
 
+      Prop("cutoutColor") { view: XyneCheckboxView, color: Int? -> view.setCutoutColor(color) }
+
       Prop("size") { view: XyneCheckboxView, size: Float? -> view.setSize(size ?: XyneCheckboxView.DEFAULT_SIZE) }
 
       Prop("cornerRadius") { view: XyneCheckboxView, radius: Float? -> view.setCornerRadius(radius) }

@@ -13,6 +13,12 @@ import UIKit
  *
  * Round by default; with a corner radius, the same motion in a rounded square.
  *
+ * With a cut-out colour it is a badge for a corner of an avatar: no resting
+ * ring, and a ring of the cut-out colour around it that sweeps in from the
+ * bottom with the fill and fades in as it goes, setting the badge apart from
+ * the picture under it. The ring leaves out the quarter facing away from the
+ * avatar, where there is nothing to cut.
+ *
  * Indeterminate shows a dash in place of the check. Moving between the two
  * while filled takes the old mark back in and draws the new one, each in half
  * the time, without the fill moving.
@@ -34,9 +40,19 @@ final class XyneCheckboxView: ExpoView {
   static let defaultCheckedColor = UIColor(red: 0xF0 / 255.0, green: 0x71 / 255.0, blue: 0x6A / 255.0, alpha: 1)
   static let defaultCheckColor = UIColor.white
 
-  /** The check's artwork is drawn on a 16-unit square, scaled to the box. */
-  private static let artwork: CGFloat = 16
-  private static let markWidth: CGFloat = 1.26667
+  /** The marks are drawn on a 21-unit square, scaled to the box. */
+  private static let artwork: CGFloat = 21
+  private static let markWidth: CGFloat = 1.9
+  /** The check's corner, a little left of and below the middle. */
+  private static let checkCorner = CGPoint(x: 9, y: 14.5)
+  /** Each arm's run along x (and y): 4 and 9 units long at 45°. */
+  private static let shortArmRun: CGFloat = 2.8284271
+  private static let longArmRun: CGFloat = 6.3639610
+  private static let dashHalf: CGFloat = 4.6
+  /** The badge ring, in the artwork's units: 3 wide, centred just inside the edge. */
+  private static let cutoutWidth: CGFloat = 3
+  private static let cutoutInset: CGFloat = 0.2
+  private static let cutoutSweep: CGFloat = .pi * 1.5
   /** The ring: 1.5pt wide, its centre line 1.5pt in from the box's edge. */
   private static let ringWidth: CGFloat = 1.5
   private static let ringInset: CGFloat = 1.5
@@ -46,6 +62,8 @@ final class XyneCheckboxView: ExpoView {
   private var color = XyneCheckboxView.defaultColor
   private var checkedColor = XyneCheckboxView.defaultCheckedColor
   private var checkColor = XyneCheckboxView.defaultCheckColor
+  /** The badge ring's colour; `nil` for a plain checkbox. */
+  private var cutoutColor: UIColor?
   private var size = XyneCheckboxView.defaultSize
   /** Negative is a circle. */
   private var cornerRadius: CGFloat = -1
@@ -121,6 +139,11 @@ final class XyneCheckboxView: ExpoView {
         shape.strokeColor = value.cgColor
       }
     }
+  }
+
+  func setCutoutColor(_ value: UIColor?) {
+    cutoutColor = value
+    setNeedsDisplay()
   }
 
   func setSize(_ value: CGFloat) {
@@ -259,24 +282,28 @@ final class XyneCheckboxView: ExpoView {
       CGPoint(x: origin.x + x * s, y: origin.y + y * s)
     }
 
-    // The check, split at its corner so both arms can grow out of it.
+    // The check: two straight arms at 45°, split at their corner so both grow
+    // out of it — a short one up to the left and a long one up to the right.
+    let corner = XyneCheckboxView.checkCorner
+    let shortRun = XyneCheckboxView.shortArmRun
+    let longRun = XyneCheckboxView.longArmRun
     let shortArm = UIBezierPath()
-    shortArm.move(to: p(6.67798, 11.8163))
-    shortArm.addLine(to: p(3.66675, 8.33317))
+    shortArm.move(to: p(corner.x, corner.y))
+    shortArm.addLine(to: p(corner.x - shortRun, corner.y - shortRun))
 
     let longArm = UIBezierPath()
-    longArm.move(to: p(6.67798, 11.8163))
-    longArm.addLine(to: p(6.9452, 11.349))
-    longArm.addCurve(to: p(12.7442, 5.06886), controlPoint1: p(8.37796, 8.84373), controlPoint2: p(10.3608, 6.69637))
-    longArm.addLine(to: p(13.3334, 4.6665))
+    longArm.move(to: p(corner.x, corner.y))
+    longArm.addLine(to: p(corner.x + longRun, corner.y - longRun))
 
     // The dash, split at its middle so it grows out both ways.
+    let middle = XyneCheckboxView.artwork / 2
+    let dashHalf = XyneCheckboxView.dashHalf
     let dashLeft = UIBezierPath()
-    dashLeft.move(to: p(8, 8))
-    dashLeft.addLine(to: p(4.5, 8))
+    dashLeft.move(to: p(middle, middle))
+    dashLeft.addLine(to: p(middle - dashHalf, middle))
     let dashRight = UIBezierPath()
-    dashRight.move(to: p(8, 8))
-    dashRight.addLine(to: p(11.5, 8))
+    dashRight.move(to: p(middle, middle))
+    dashRight.addLine(to: p(middle + dashHalf, middle))
 
     withoutActions {
       for (shape, path) in zip(checkLayers + dashLayers, [shortArm, longArm, dashLeft, dashRight]) {
@@ -318,15 +345,19 @@ final class XyneCheckboxView: ExpoView {
     let half = size / 2
     let fillProgress = min(1, progress / 0.5)
 
-    // The resting ring, under everything.
-    let ringHalf = half - XyneCheckboxView.ringInset
-    let ringCorner = cornerRadius < 0
-      ? ringHalf
-      : max(0, min(cornerRadius - (XyneCheckboxView.ringInset - XyneCheckboxView.fillInset), ringHalf))
-    context.setStrokeColor(color.cgColor)
-    context.setLineWidth(XyneCheckboxView.ringWidth)
-    context.addPath(shape(center, ringHalf, corner: ringCorner))
-    context.strokePath()
+    if let cutoutColor {
+      drawCutout(context, center, half, cutoutColor)
+    } else {
+      // The resting ring, under everything.
+      let ringHalf = half - XyneCheckboxView.ringInset
+      let ringCorner = cornerRadius < 0
+        ? ringHalf
+        : max(0, min(cornerRadius - (XyneCheckboxView.ringInset - XyneCheckboxView.fillInset), ringHalf))
+      context.setStrokeColor(color.cgColor)
+      context.setLineWidth(XyneCheckboxView.ringWidth)
+      context.addPath(shape(center, ringHalf, corner: ringCorner))
+      context.strokePath()
+    }
 
     guard fillProgress > 0 else { return }
 
@@ -347,6 +378,30 @@ final class XyneCheckboxView: ExpoView {
       }
     }
     context.endTransparencyLayer()
+  }
+
+  /**
+   * The badge's ring: an arc from the bottom, clockwise, three quarters round
+   * when checked, its colour fading in with the sweep.
+   */
+  private func drawCutout(_ context: CGContext, _ center: CGPoint, _ half: CGFloat, _ cutout: UIColor) {
+    guard progress > 0 else { return }
+    let unit = size / XyneCheckboxView.artwork
+    let start: CGFloat = .pi / 2
+    let arc = UIBezierPath(
+      arcCenter: center,
+      radius: half - XyneCheckboxView.cutoutInset * unit,
+      startAngle: start,
+      endAngle: start + XyneCheckboxView.cutoutSweep * progress,
+      clockwise: true
+    )
+    var alpha: CGFloat = 0
+    cutout.getRed(nil, green: nil, blue: nil, alpha: &alpha)
+    context.setStrokeColor(cutout.withAlphaComponent(alpha * progress).cgColor)
+    context.setLineWidth(XyneCheckboxView.cutoutWidth * unit)
+    context.setLineCap(.butt)
+    context.addPath(arc.cgPath)
+    context.strokePath()
   }
 
   private func corner(for half: CGFloat) -> CGFloat {

@@ -30,6 +30,12 @@ import kotlin.math.min
  *
  * Round by default; with a corner radius, the same motion in a rounded square.
  *
+ * With a cut-out colour it is a badge for a corner of an avatar: no resting
+ * ring, and a ring of the cut-out colour around it that sweeps in from the
+ * bottom with the fill and fades in as it goes, setting the badge apart from
+ * the picture under it. The ring leaves out the quarter facing away from the
+ * avatar, where there is nothing to cut.
+ *
  * Indeterminate shows a dash in place of the check. Moving between the two
  * while filled takes the old mark back in and draws the new one, each in half
  * the time, without the fill moving.
@@ -49,6 +55,9 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
     strokeWidth = dp(RING_WIDTH)
   }
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val cutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+  }
   private val eraser = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
   }
@@ -61,6 +70,8 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
   private var color = DEFAULT_COLOR
   private var checkedColor = DEFAULT_CHECKED_COLOR
   private var checkColor = DEFAULT_CHECK_COLOR
+  /** The badge ring's colour; `null` for a plain checkbox. */
+  private var cutoutColor: Int? = null
   private var size = dp(DEFAULT_SIZE)
   /** Corner radius in px; negative is a circle. */
   private var cornerRadius = -1f
@@ -75,7 +86,7 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
   private var progress = 0f
   private var animator: ValueAnimator? = null
 
-  // Mark geometry, in the 16-unit box of the check's artwork, rebuilt per size.
+  // Mark geometry, in the 21-unit box of the check's artwork, rebuilt per size.
   private val shortArm = Path()
   private val longArm = Path()
   private val dashLeft = Path()
@@ -120,6 +131,12 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
   fun setCheckColor(value: Int) {
     if (checkColor == value) return
     checkColor = value
+    invalidate()
+  }
+
+  fun setCutoutColor(value: Int?) {
+    if (cutoutColor == value) return
+    cutoutColor = value
     invalidate()
   }
 
@@ -216,24 +233,24 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
     fun x(v: Float) = v * s
     fun y(v: Float) = v * s
 
-    // The check, split at its corner so both arms can grow out of it.
+    // The check: two straight arms at 45°, split at their corner so both grow
+    // out of it — a short one up to the left and a long one up to the right.
     shortArm.reset()
-    shortArm.moveTo(x(6.67798f), y(11.8163f))
-    shortArm.lineTo(x(3.66675f), y(8.33317f))
+    shortArm.moveTo(x(CHECK_CORNER_X), y(CHECK_CORNER_Y))
+    shortArm.lineTo(x(CHECK_CORNER_X - SHORT_ARM_RUN), y(CHECK_CORNER_Y - SHORT_ARM_RUN))
 
     longArm.reset()
-    longArm.moveTo(x(6.67798f), y(11.8163f))
-    longArm.lineTo(x(6.9452f), y(11.349f))
-    longArm.cubicTo(x(8.37796f), y(8.84373f), x(10.3608f), y(6.69637f), x(12.7442f), y(5.06886f))
-    longArm.lineTo(x(13.3334f), y(4.6665f))
+    longArm.moveTo(x(CHECK_CORNER_X), y(CHECK_CORNER_Y))
+    longArm.lineTo(x(CHECK_CORNER_X + LONG_ARM_RUN), y(CHECK_CORNER_Y - LONG_ARM_RUN))
 
     // The dash, split at its middle so it grows out both ways.
+    val middle = ARTWORK / 2f
     dashLeft.reset()
-    dashLeft.moveTo(x(8f), y(8f))
-    dashLeft.lineTo(x(4.5f), y(8f))
+    dashLeft.moveTo(x(middle), y(middle))
+    dashLeft.lineTo(x(middle - DASH_HALF), y(middle))
     dashRight.reset()
-    dashRight.moveTo(x(8f), y(8f))
-    dashRight.lineTo(x(11.5f), y(8f))
+    dashRight.moveTo(x(middle), y(middle))
+    dashRight.lineTo(x(middle + DASH_HALF), y(middle))
 
     shortMeasure.setPath(shortArm, false)
     longMeasure.setPath(longArm, false)
@@ -264,12 +281,17 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
     val fillProgress = min(1f, progress / 0.5f)
     val markProgress = max(0f, (progress - 0.5f) / 0.5f)
 
-    // The resting ring, under everything.
-    ringPaint.color = color
-    val ringHalf = half - dp(RING_INSET)
-    rect.set(cx - ringHalf, cy - ringHalf, cx + ringHalf, cy + ringHalf)
-    val ringCorner = if (cornerRadius < 0f) ringHalf else max(0f, min(cornerRadius - dp(RING_INSET - FILL_INSET), ringHalf))
-    canvas.drawRoundRect(rect, ringCorner, ringCorner, ringPaint)
+    val cutout = cutoutColor
+    if (cutout != null) {
+      drawCutout(canvas, cx, cy, half, cutout)
+    } else {
+      // The resting ring, under everything.
+      ringPaint.color = color
+      val ringHalf = half - dp(RING_INSET)
+      rect.set(cx - ringHalf, cy - ringHalf, cx + ringHalf, cy + ringHalf)
+      val ringCorner = if (cornerRadius < 0f) ringHalf else max(0f, min(cornerRadius - dp(RING_INSET - FILL_INSET), ringHalf))
+      canvas.drawRoundRect(rect, ringCorner, ringCorner, ringPaint)
+    }
 
     if (fillProgress <= 0f) return
 
@@ -304,6 +326,21 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
     canvas.restore()
   }
 
+  /**
+   * The badge's ring: an arc from the bottom, clockwise, three quarters round
+   * when checked, its colour fading in with the sweep.
+   */
+  private fun drawCutout(canvas: Canvas, cx: Float, cy: Float, half: Float, cutout: Int) {
+    if (progress <= 0f) return
+    val unit = size / ARTWORK
+    val radius = half - CUTOUT_INSET * unit
+    cutoutPaint.color = cutout
+    cutoutPaint.alpha = (Color.alpha(cutout) * progress).toInt()
+    cutoutPaint.strokeWidth = CUTOUT_WIDTH * unit
+    rect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+    canvas.drawArc(rect, CUTOUT_START_DEGREES, CUTOUT_SWEEP_DEGREES * progress, false, cutoutPaint)
+  }
+
   companion object {
     const val DURATION_MS = 200L
     const val DEFAULT_SIZE = 20f
@@ -311,9 +348,22 @@ class XyneCheckboxView(context: Context, appContext: AppContext) : ExpoView(cont
     val DEFAULT_CHECKED_COLOR = Color.rgb(0xF0, 0x71, 0x6A)
     val DEFAULT_CHECK_COLOR = Color.WHITE
 
-    /** The check's artwork is drawn on a 16-unit square, scaled to the box. */
-    private const val ARTWORK = 16f
-    private const val MARK_WIDTH = 1.26667f
+    /** The marks are drawn on a 21-unit square, scaled to the box. */
+    private const val ARTWORK = 21f
+    private const val MARK_WIDTH = 1.9f
+    /** The check's corner, a little left of and below the middle. */
+    private const val CHECK_CORNER_X = 9f
+    private const val CHECK_CORNER_Y = 14.5f
+    /** Each arm's run along x (and y): 4 and 9 units long at 45°. */
+    private const val SHORT_ARM_RUN = 2.8284271f
+    private const val LONG_ARM_RUN = 6.3639610f
+    private const val DASH_HALF = 4.6f
+
+    /** The badge ring, in the artwork's units: 3 wide, centred just inside the edge. */
+    private const val CUTOUT_WIDTH = 3f
+    private const val CUTOUT_INSET = 0.2f
+    private const val CUTOUT_START_DEGREES = 90f
+    private const val CUTOUT_SWEEP_DEGREES = 270f
 
     /** The ring: 1.5dp wide, its centre line 1.5dp in from the box's edge. */
     private const val RING_WIDTH = 1.5f

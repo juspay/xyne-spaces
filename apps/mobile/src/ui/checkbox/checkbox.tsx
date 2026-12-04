@@ -290,7 +290,16 @@ type RowProps = {
 };
 
 /** The pressable row both `Item` and `SelectAll` are. */
-function Row({ checked, indeterminate, disabled, shape, onPress, children, separator, style }: RowProps): ReactElement {
+function Row({
+  checked,
+  indeterminate,
+  disabled,
+  shape,
+  onPress,
+  children,
+  separator,
+  style,
+}: RowProps): ReactElement {
   const palette = useCheckboxPalette();
   const isLast = useContext(IsLastItemContext);
   const inGroup = useContext(GroupContext) !== null;
@@ -331,7 +340,10 @@ function Row({ checked, indeterminate, disabled, shape, onPress, children, separ
             pointerEvents='none'
             style={[
               styles.separator,
-              { left: isShorthand ? TEXT_INSET : SEPARATOR_INSET, backgroundColor: palette.separator },
+              {
+                left: isShorthand ? TEXT_INSET : SEPARATOR_INSET,
+                backgroundColor: palette.separator,
+              },
             ]}
           />
         ) : null}
@@ -391,7 +403,8 @@ function Item({
   }
 
   const standaloneChecked = controlledChecked ?? uncontrolledChecked;
-  const checked = group !== null && value !== undefined ? group.values.includes(value) : standaloneChecked;
+  const checked =
+    group !== null && value !== undefined ? group.values.includes(value) : standaloneChecked;
   const heldBack = group !== null && group.atLimit && !checked;
   const isDisabled = (group?.disabled ?? false) || disabled === true || heldBack;
 
@@ -514,7 +527,16 @@ export type CheckboxMarkProps = CheckboxIndicatorProps & {
   shape?: CheckboxShape;
   /** The box's side. Default 20. */
   size?: number;
+  /**
+   * Makes it a badge on an avatar's corner: the colour around the avatar,
+   * swept in as a ring that cuts the badge out of the picture. Unchecked, it
+   * draws nothing at all.
+   */
+  cutoutColor?: ColorValue;
 };
+
+/** How much wider than its box a badge's view is, so its ring is not clipped: 24 for 21. */
+const CUTOUT_VIEW_RATIO = 24 / 21;
 
 /**
  * The checkbox alone, themed, for a list whose rows are not `Checkbox.Item`s —
@@ -530,10 +552,13 @@ function Mark({
   color,
   checkedColor,
   checkColor,
+  cutoutColor,
   style,
 }: CheckboxMarkProps): ReactElement {
   const palette = useCheckboxPalette();
-  const corner = shape === 'rounded' ? (cornerRadius ?? (ROUNDED_CORNER * size) / MARK_SIZE) : undefined;
+  const corner =
+    shape === 'rounded' ? (cornerRadius ?? (ROUNDED_CORNER * size) / MARK_SIZE) : undefined;
+  const side = cutoutColor === undefined ? size + 2 : Math.ceil(size * CUTOUT_VIEW_RATIO);
   return (
     <CheckboxMark
       checked={checked}
@@ -543,7 +568,8 @@ function Mark({
       color={color ?? palette.mark}
       checkedColor={checkedColor ?? palette.markChecked}
       checkColor={checkColor ?? palette.check}
-      style={[{ width: size + 2, height: size + 2 }, style]}
+      {...(cutoutColor !== undefined ? { cutoutColor } : {})}
+      style={[{ width: side, height: side }, style]}
     />
   );
 }

@@ -31,6 +31,10 @@ public final class XyneCheckboxModule: Module {
         view.setCheckColor(color ?? XyneCheckboxView.defaultCheckColor)
       }
 
+      Prop("cutoutColor") { (view: XyneCheckboxView, color: UIColor?) in
+        view.setCutoutColor(color)
+      }
+
       Prop("size") { (view: XyneCheckboxView, size: Double?) in
         view.setSize(size.map { CGFloat($0) } ?? XyneCheckboxView.defaultSize)
       }
