@@ -72,11 +72,25 @@ type SettingsRowProps = {
   content?: ReactNode;
   destructive?: boolean;
   accessibilityLabel?: string;
+  /**
+   * Set on a row that is one option of several, with a radio mark as its
+   * `trailing`: it is then read out as a radio, checked or not.
+   */
+  checked?: boolean | undefined;
 };
 
 /** A row of a `SettingsCard`: tile, title, and an optional subtitle under it. */
 export function SettingsRow(props: SettingsRowProps): ReactElement {
-  const { title, subtitle, leading, trailing, onPress, content, destructive = false } = props;
+  const {
+    title,
+    subtitle,
+    leading,
+    trailing,
+    onPress,
+    content,
+    destructive = false,
+    checked,
+  } = props;
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
@@ -89,7 +103,8 @@ export function SettingsRow(props: SettingsRowProps): ReactElement {
       onPressIn={(): void => {
         void haptics.buttonTap();
       }}
-      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityRole={checked !== undefined ? 'radio' : onPress ? 'button' : 'text'}
+      {...(checked !== undefined ? { accessibilityState: { checked } } : {})}
       accessibilityLabel={props.accessibilityLabel ?? (subtitle ? `${title}, ${subtitle}` : title)}
       style={({ pressed }) => [
         styles.row,

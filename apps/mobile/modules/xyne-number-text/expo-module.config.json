@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["XyneNumberTextModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.xynenumbertext.XyneNumberTextModule"]
+  }
+}

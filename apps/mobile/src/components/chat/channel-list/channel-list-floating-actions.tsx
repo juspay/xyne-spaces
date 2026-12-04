@@ -26,6 +26,7 @@ import { CreateChannelDrawer } from '@/src/components/chat/create-channel-drawer
 import { CreateSectionSheet } from './create-section-sheet';
 import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
+import { openCreateChannelScreen } from '@/src/features/create-channel/open-create-channel';
 import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
 import {
   FabQuickJumpOverlay,
@@ -163,8 +164,9 @@ export const ChannelListFloatingActions = (): ReactElement => {
   const handleCreateChannel = useCallback(() => {
     setIsMenuOpen(false);
     setIsStarredOpen(false);
-    setIsCreateChannelOpen(true);
-  }, []);
+    // The full-screen flow when it is on in Beta, the drawer otherwise.
+    if (!openCreateChannelScreen(router)) setIsCreateChannelOpen(true);
+  }, [router]);
 
   const handleCreateSection = useCallback(() => {
     setIsMenuOpen(false);
