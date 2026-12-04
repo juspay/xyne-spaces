@@ -19,8 +19,21 @@ import {
   findFormEntityValues,
 } from '@/database/repositories/formEntityValueRepository';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { logger } from '@/utils/logger';
 
 const MAX_QUERY_LIMIT = 10000;
+
+/**
+ * The failure answered to the caller: a code and a generic message, never the Prisma error, whose
+ * text names the model's fields, server paths and the ACL WHERE clause. The error is logged here.
+ */
+function queryFailure(code: string, error: unknown, startTime: number): QueryResult {
+  logger.error(`[analytics-query] ${code}`, { error: error instanceof Error ? error.message : String(error) });
+  return {
+    success: false,
+    error: { code, message: 'Query execution failed', details: { executionTimeMs: Date.now() - startTime } },
+  };
+}
 
 type TypedFilterTarget =
   | { column: 'textValue' | 'plainValue'; value: string }
@@ -277,23 +290,38 @@ export class GenericQueryBuilder {
   async execute(query: GenericQuery): Promise<QueryResult> {
     const startTime = Date.now();
 
+    const unknownField = this.findUnqueryableField(query);
+    if (unknownField !== undefined) {
+      return { success: false, error: { code: 'INVALID_FIELD', message: `Unknown field: '${unknownField}'` } };
+    }
+
     try {
       if (query.aggregations && query.aggregations.length > 0) {
-        return this.executeAggregation(query);
+        return await this.executeAggregation(query);
       }
 
-      return this.executeFindMany(query);
+      return await this.executeFindMany(query);
     } catch (error) {
-      const executionTime = Date.now() - startTime;
-      return {
-        success: false,
-        error: {
-          code: 'EXECUTION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-          details: { executionTimeMs: executionTime },
-        },
-      };
+      return queryFailure('EXECUTION_ERROR', error, startTime);
     }
+  }
+
+  /**
+   * Defence in depth behind GenericQueryService.validateQuery: the first system field in select,
+   * orderBy, groupBy or aggregations that is not a scalar column of the model (relations and JSON
+   * columns are not in the registry), so no request-chosen name reaches Prisma unchecked.
+   * `custom.*` fields are form values, not columns: validateQuery checks them against the forms.
+   */
+  private findUnqueryableField(query: GenericQuery): string | undefined {
+    const fields = [
+      ...(query.select ?? []),
+      ...(query.orderBy ?? []).map(order => order.field),
+      ...(query.groupBy ?? []),
+      ...(query.aggregations ?? []).map(agg => agg.field),
+    ];
+    if (!isSupportedEntityType(query.entityType)) return fields[0];
+    const modelName = getPrismaModelName(query.entityType);
+    return fields.find(field => !field.startsWith('custom.') && !hasField(modelName, field));
   }
 
   /**
@@ -645,15 +673,7 @@ export class GenericQueryBuilder {
         },
       };
     } catch (error) {
-      const executionTime = Date.now() - startTime;
-      return {
-        success: false,
-        error: {
-          code: 'AGGREGATION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-          details: { executionTimeMs: executionTime },
-        },
-      };
+      return queryFailure('AGGREGATION_ERROR', error, startTime);
     }
   }
 
@@ -1054,15 +1074,7 @@ export class GenericQueryBuilder {
         },
       };
     } catch (error) {
-      const executionTime = Date.now() - startTime;
-      return {
-        success: false,
-        error: {
-          code: 'GROUP_BY_AGGREGATION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-          details: { executionTimeMs: executionTime },
-        },
-      };
+      return queryFailure('GROUP_BY_AGGREGATION_ERROR', error, startTime);
     }
   }
 
