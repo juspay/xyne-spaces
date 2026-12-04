@@ -1,8 +1,6 @@
 import { ArrowLeft, BarChart3, ChevronLeft, Plus, Save, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { v4 as uuidv4 } from 'uuid';
-import { useAuth } from '../../hooks/useAuth';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useZero } from '../../hooks/useZero';
 import {
@@ -66,7 +64,6 @@ export const QueryDashboardScreen: React.FC = () => {
   const { dashboardId } = useParams<{ dashboardId: string }>();
   const zero = useZero();
   const navigate = useNavigate();
-  const { user } = useAuth();
   // Main screen state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingQueryId, setEditingQueryId] = useState<string | null>(null);
@@ -89,6 +86,7 @@ export const QueryDashboardScreen: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState('');
   const [previewData, setPreviewData] = useState<Record<string, unknown>[] | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const [currentDashboard] = useCachedQuery(
     queries.getDashboardById({ dashboardId: dashboardId || '' }),
@@ -302,88 +300,63 @@ export const QueryDashboardScreen: React.FC = () => {
     }
 
     setErrorMessage('');
-    // Build query object for validation - only include entityType and optional fields (no undefined values)
-    const queryValidation: Record<string, unknown> = {
+    // The query as the backend runs it: entityType plus the optional parts (no undefined values)
+    const queryBody: Record<string, unknown> = {
       entityType: selectedEntityType,
     };
 
-    if (selectedFields.length > 0) queryValidation['select'] = selectedFields;
-    if (orderBy.length > 0) queryValidation['orderBy'] = orderBy;
-    if (limit > 0) queryValidation['limit'] = limit;
-    if (offset > 0) queryValidation['offset'] = offset;
-    if (aggregations.length > 0) queryValidation['aggregations'] = aggregations;
-    if (groupBy.length > 0) queryValidation['groupBy'] = groupBy;
-    if (groupBy.length > 0) queryValidation['dateGranularity'] = dateGranularity;
+    if (selectedFields.length > 0) queryBody['select'] = selectedFields;
+    if (orderBy.length > 0) queryBody['orderBy'] = orderBy;
+    if (limit > 0) queryBody['limit'] = limit;
+    if (offset > 0) queryBody['offset'] = offset;
+    if (aggregations.length > 0) queryBody['aggregations'] = aggregations;
+    if (groupBy.length > 0) queryBody['groupBy'] = groupBy;
+    if (groupBy.length > 0) queryBody['dateGranularity'] = dateGranularity;
 
     // Transform FilterGroup format to backend's LogicalFilter format
     if (query && query.conditions && query.conditions.length > 0) {
-      const logicalFilter = filterGroupToLogicalFilter(query);
-      queryValidation['filters'] = logicalFilter;
+      queryBody['filters'] = filterGroupToLogicalFilter(query);
     }
 
+    // A new widget goes in the first open cell; an edited one keeps its place.
+    let position: string | undefined;
+    if (!editingQueryId && currentDashboard) {
+      const dashboard = (
+        Array.isArray(currentDashboard) ? currentDashboard[0] : currentDashboard
+      ) as {
+        queryMappings?: Array<{ query?: { position?: string } }>;
+      };
+      const existingPositions = (dashboard?.queryMappings ?? [])
+        .map(m => m.query?.position)
+        .filter((p): p is string => typeof p === 'string' && p.length > 0);
+      const gridPos = nextOpenPosition(
+        existingPositions,
+        defaultSizeForVisualType(visualizationType),
+      );
+      position = serializePosition(gridPos);
+    }
+
+    const targetDashboardId = dashboardId || currentDashboard?.id;
+
+    // The backend checks the query (an invalid one is refused with the reason) and saves it;
+    // the saved widget then syncs back through Zero.
+    setIsSaving(true);
     try {
-      const response = await apiInstance.post<{ success: boolean; error?: { message: string } }>(
-        '/analytics-query/validate',
-        queryValidation,
-      );
-
-      if (!response.data.success) {
-        setErrorMessage(response.data.error?.message || 'Query validation failed');
-        return;
-      }
-
-      const queryId = editingQueryId || uuidv4();
-
-      let mappingId = uuidv4();
-      if (editingQueryId && currentDashboard) {
-        const dashboard = (
-          Array.isArray(currentDashboard) ? currentDashboard[0] : currentDashboard
-        ) as { queryMappings?: { id: string; queryId: string }[] };
-        const existingMapping = dashboard?.queryMappings?.find(m => m.queryId === editingQueryId);
-        if (existingMapping) {
-          mappingId = existingMapping.id;
-        }
-      }
-
-      // Build full query object for storage (includes visualizationType)
-      const queryToSave: Record<string, unknown> = { ...queryValidation, visualizationType };
-
-      let position: string | undefined;
-      if (!editingQueryId && currentDashboard) {
-        const dashboard = (
-          Array.isArray(currentDashboard) ? currentDashboard[0] : currentDashboard
-        ) as {
-          queryMappings?: Array<{ query?: { position?: string } }>;
-        };
-        const existingPositions = (dashboard?.queryMappings ?? [])
-          .map(m => m.query?.position)
-          .filter((p): p is string => typeof p === 'string' && p.length > 0);
-        const gridPos = nextOpenPosition(
-          existingPositions,
-          defaultSizeForVisualType(visualizationType),
-        );
-        position = serializePosition(gridPos);
-      }
-
-      void zero.mutate(
-        mutators.query.upsert({
-          id: queryId,
-          title: queryName,
-          queryJson: queryToSave,
-          targetEntity: selectedEntityType,
-          visualType: visualizationType || undefined,
-          ...(position !== undefined && { position }),
-          dashboardId: dashboardId || currentDashboard?.id || '',
-          createdBy: user?.id || '',
-          timestamp: Date.now(),
-          mappingId,
-        }),
-      );
+      await apiInstance.post<{ success: true; id: string }>('/analytics-query/queries', {
+        ...(editingQueryId && { id: editingQueryId }),
+        title: queryName,
+        visualType: visualizationType,
+        ...(position !== undefined && { position }),
+        ...(targetDashboardId && { dashboardId: targetDashboardId }),
+        query: queryBody,
+      });
 
       resetForm();
       setShowCreateModal(false);
     } catch (error: unknown) {
-      setErrorMessage(getApiErrorMessage(error, 'Failed to validate query'));
+      setErrorMessage(getApiErrorMessage(error, 'Failed to save query'));
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -573,11 +546,12 @@ export const QueryDashboardScreen: React.FC = () => {
                 <Button
                   className='bg-linear-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white shadow-lg hover:shadow-xl transition-all duration-200 font-medium'
                   onClick={() => void handleSaveQuery()}
+                  disabled={isSaving}
                   data-track-category='ANALYTICS'
                   data-track-name='Save_Query'
                 >
                   <Save size={16} />
-                  Save Query
+                  {isSaving ? 'Saving…' : 'Save Query'}
                 </Button>
               </div>
             </div>

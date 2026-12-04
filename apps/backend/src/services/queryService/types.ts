@@ -1,13 +1,19 @@
-import { z } from 'zod';
-import { FormEntityType } from '@xyne/shared';
+import { Prisma } from '@prisma/client';
+import {
+  ANALYTICS_QUERY_COMPARISON_OPERATORS,
+  ANALYTICS_QUERY_ENTITY_TYPES,
+  ANALYTICS_QUERY_LOGICAL_OPERATORS,
+  FormEntityType,
+  type AnalyticsQuery,
+  type AnalyticsQueryFieldCondition,
+  type AnalyticsQueryLogicalFilter,
+} from '@xyne/shared';
 
-export const SUPPORTED_ENTITY_TYPES = [
-  FormEntityType.TICKET,
-  FormEntityType.SUB_TICKET,
-  FormEntityType.RELEASE_ENV_FORM,
-  FormEntityType.RELEASE_MIGRATION_FORM,
-  'USER_WORKLOAD_MAPPING',
-] as const;
+// The request (its schema and limits) is the route contract's, in @xyne/shared
+// (api/analytics-query). The names below are the query builder's.
+export { ANALYTICS_QUERY_MAX_LIMIT as MAX_QUERY_LIMIT } from '@xyne/shared';
+
+export const SUPPORTED_ENTITY_TYPES = ANALYTICS_QUERY_ENTITY_TYPES;
 
 export type SupportedEntityType = (typeof SUPPORTED_ENTITY_TYPES)[number];
 
@@ -15,47 +21,45 @@ export function isSupportedEntityType(entityType: string): entityType is Support
   return (SUPPORTED_ENTITY_TYPES as readonly string[]).includes(entityType);
 }
 
-export const ENTITY_TYPE_TO_PRISMA_MODEL: Record<SupportedEntityType, string> = {
-  [FormEntityType.TICKET]: 'Ticket',
-  [FormEntityType.SUB_TICKET]: 'SubTicket',
-  [FormEntityType.RELEASE_ENV_FORM]: "ReleaseChangeType",
-  [FormEntityType.RELEASE_MIGRATION_FORM]: "ReleaseChangeType",
-  USER_WORKLOAD_MAPPING: 'UserWorkloadMapping',
-};
-
-export function getPrismaModelName(entityType: SupportedEntityType): string {
-  return ENTITY_TYPE_TO_PRISMA_MODEL[entityType];
-}
-
-export function isValidFormEntityType(entityType: string): entityType is FormEntityType {
-  return Object.values(FormEntityType).includes(entityType as FormEntityType);
-}
-
 /**
- * Logical operator for combining conditions
+ * Each entity the query may read: its Prisma model, and the columns analytics may read on it.
+ * Both are typed by the generated Prisma client, so a renamed or removed column (or model) fails
+ * the build instead of quietly dropping out of the field list.
+ *
+ * Anything not listed (ids of internal records, routing handles, deprecated columns, ticket text)
+ * is not selectable, filterable or groupable. Only plaintext structured columns belong here: a
+ * client-encrypted column (UNREADABLE_COLUMNS in zero/unreadableColumns.ts) holds ciphertext that
+ * filters and groups cannot match. Ticket text (title and description) is left out: the
+ * description is encrypted, and the title is free text that is to be encrypted the same way.
  */
-export const LOGICAL_OPERATORS = ['AND', 'OR'] as const;
+export const ANALYTICS_ENTITIES = {
+  [FormEntityType.TICKET]: {
+    model: Prisma.ModelName.Ticket,
+    columns: [
+      'id', 'xyneId', 'status', 'statusV2', 'priority', 'stageName', 'ticketType',
+      'assignedTo', 'createdBy', 'updatedBy', 'closedBy',
+      'projectId', 'boardId', 'channelId', 'userGroupId',
+      'createdAt', 'updatedAt', 'statusUpdatedAt', 'closedAt', 'eta', 'firstRespondedAt', 'lastEmailAt',
+      'isStageOverdue', 'isArchived', 'emailCount',
+      'aiCategory', 'aiSubCategory', 'aiPriority',
+    ] satisfies readonly Prisma.TicketScalarFieldEnum[],
+  },
+  USER_WORKLOAD_MAPPING: {
+    model: Prisma.ModelName.UserWorkloadMapping,
+    columns: [
+      'id', 'userId', 'userGroupId', 'boardId', 'activeTasks', 'totalTasks', 'createdAt', 'updatedAt', 'createdBy',
+    ] satisfies readonly Prisma.UserWorkloadMappingScalarFieldEnum[],
+  },
+} as const satisfies Record<SupportedEntityType, { model: Prisma.ModelName; columns: readonly string[] }>;
+
+export function getPrismaModelName(entityType: SupportedEntityType): Prisma.ModelName {
+  return ANALYTICS_ENTITIES[entityType].model;
+}
+
+export const LOGICAL_OPERATORS = ANALYTICS_QUERY_LOGICAL_OPERATORS;
 export type LogicalOperator = (typeof LOGICAL_OPERATORS)[number];
 
-/**
- * Comparison operators for field conditions
- */
-export const COMPARISON_OPERATORS = [
-  'equals',
-  'notEquals',
-  'in',
-  'notIn',
-  'contains',
-  'startsWith',
-  'endsWith',
-  'gt',
-  'gte',
-  'lt',
-  'lte',
-  'between',
-  'isEmpty',
-  'isNotEmpty',
-] as const;
+export const COMPARISON_OPERATORS = ANALYTICS_QUERY_COMPARISON_OPERATORS;
 export type ComparisonOperator = (typeof COMPARISON_OPERATORS)[number];
 
 
@@ -74,27 +78,8 @@ export const SINGLE_VALUE_OPERATORS = [
 
 export const ARRAY_VALUE_OPERATORS = ['in', 'notIn', 'between'] as const;
 
-/**
- * Field condition - a single filter on a field
- */
-export interface FieldCondition {
-  /** Field name (system field or 'custom.<fieldId>') */
-  field: string;
-  /** Comparison operator */
-  operator: ComparisonOperator;
-  /** Filter value */
-  value: any;
-}
-
-/**
- * Logical filter - supports nested AND/OR groups
- */
-export interface LogicalFilter {
-  /** Logical operator to combine conditions */
-  operator: LogicalOperator;
-  /** Conditions - can be field conditions or nested logical filters */
-  conditions: (FieldCondition | LogicalFilter)[];
-}
+export type FieldCondition = AnalyticsQueryFieldCondition;
+export type LogicalFilter = AnalyticsQueryLogicalFilter;
 
 /**
  * Type guard to check if a filter is a LogicalFilter
@@ -110,21 +95,8 @@ export function isLogicalFilter(filter: unknown): filter is LogicalFilter {
   );
 }
 
-/**
- * Generic query interface for querying any entity type
- */
-export interface GenericQuery {
-  entityType: string;
-  projectId?: string;
-  select?: string[];
-  filters?: LogicalFilter;
-  aggregations?: Aggregation[];
-  groupBy?: string[];
-  orderBy?: OrderBy[];
-  limit?: number;
-  offset?: number;
-  dateGranularity?: 'hour' | 'day' | 'week' | 'month';
-}
+/** A checked query (the route contract's body). */
+export type GenericQuery = AnalyticsQuery;
 
 /**
  * Aggregation function
@@ -165,8 +137,6 @@ const TYPE_SPECIFIC_OPERATORS: Record<FieldType, ComparisonOperator[]> = {
   select: ['in', 'notIn'],
 };
 
-export const PARTIAL_MATCH_OPERATORS: readonly ComparisonOperator[] = ['contains', 'startsWith', 'endsWith'];
-
 const UNIVERSAL_OPERATORS: ComparisonOperator[] = ['equals', 'notEquals', 'isEmpty', 'isNotEmpty'];
 
 export function isOperatorValidForType(operator: ComparisonOperator, fieldType: FieldType): boolean {
@@ -184,15 +154,11 @@ export interface FieldInfo {
   filterable: boolean;
   aggregatable: boolean;
   description?: string;
-  enumType?: string;
-  enumValues?: string[];
-  fieldId?: string;
-  /** Text stored encrypted: matched whole (through its hash), never by part. */
-  exactMatchOnly?: boolean;
 }
 
 export interface AvailableFields {
   system: FieldInfo[];
+  /** Always empty: custom-field values are not read (their text is encrypted). Kept for the answer's shape. */
   custom: FieldInfo[];
 }
 
@@ -208,53 +174,4 @@ export interface QueryResult {
     count: number;
     executionTimeMs: number;
   };
-}
-
-const AggregationSchema = z.object({
-  function: z.enum(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX']),
-  field: z.string(),
-  alias: z.string().optional(),
-});
-
-const OrderBySchema = z.object({
-  field: z.string(),
-  direction: z.enum(['ASC', 'DESC']),
-});
-
-const FieldConditionSchema = z.object({
-  field: z.string().min(1),
-  operator: z.enum(COMPARISON_OPERATORS),
-  value: z.unknown(),
-});
-
-const LogicalFilterSchema = z.object({
-  operator: z.enum(LOGICAL_OPERATORS),
-  conditions: z.array(z.lazy(() => z.union([FieldConditionSchema, LogicalFilterSchema]))).min(1),
-}) as any;
-
-const GenericQuerySchema = z.object({
-  entityType: z.string(),
-  projectId: z.string().optional(),
-  select: z.array(z.string()).optional(),
-  filters: LogicalFilterSchema.optional(),
-  aggregations: z.array(AggregationSchema).optional(),
-  groupBy: z.array(z.string()).optional(),
-  orderBy: z.array(OrderBySchema).optional(),
-  limit: z.number().int().positive().optional(),
-  offset: z.number().int().nonnegative().optional(),
-  dateGranularity: z.enum(['hour', 'day', 'week', 'month']).optional(),
-});
-
-/**
- * Parse and validate a generic query
- */
-export function parseGenericQuery(data: unknown): { success: boolean; query?: GenericQuery; error?: string } {
-  const result = GenericQuerySchema.safeParse(data);
-  if (!result.success) {
-    return {
-      success: false,
-      error: result.error.issues.map(e => e.message).join(', '),
-    };
-  }
-  return { success: true, query: result.data };
 }

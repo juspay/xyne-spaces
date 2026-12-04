@@ -37,7 +37,6 @@ import {
   DocType,
   PRStatusEvent,
   RotationInterval,
-  QueryVisualizationType,
   ActivityClassification,
   AccessType,
   BoardType,
@@ -9775,73 +9774,8 @@ export const mutators = defineMutators({
     ),
   },
   query: {
-    upsert: defineMutator(
-      z.object({
-        id: z.string(),
-        title: z.string(),
-        queryJson: z.any(),
-        entityType: z.nativeEnum(FormEntityType).optional(),
-        targetEntity: z.string().optional(),
-        visualType: z.string().optional(),
-        position: z.string().optional(),
-        dashboardId: z.string().optional(),
-        createdBy: z.string(),
-        timestamp: z.number(),
-        mappingId: z.string().optional(),
-      }),
-      async ({
-        tx,
-        ctx,
-        args: { id, title, queryJson, entityType, targetEntity, visualType, position, dashboardId, createdBy, timestamp, mappingId },
-      }) => {
-        const now = timestamp;
-
-        const existingQuery = await tx.run(zql.queries.where('id', id).one());
-
-        await tx.mutate.queries.upsert({
-          workspaceId: ctx.workspaceId,
-          id: id,
-          title: title.trim(),
-          queryJson: queryJson as ReadonlyJSONValue,
-          entityType: entityType ?? null,
-          targetEntity: targetEntity ?? null,
-          visualType: (visualType as QueryVisualizationType | undefined) ?? null,
-          ...(position !== undefined && { position }),
-          createdBy: existingQuery?.createdBy ?? createdBy,
-          updatedAt: now,
-          createdAt: existingQuery?.createdAt ?? now,
-        });
-
-        // If dashboardId is provided, create the mapping
-        if (dashboardId) {
-          // Check for duplicate mapping
-          const duplicate = await tx.run(
-            zql.dashboard_queries_mapping
-              .where('dashboardId', dashboardId)
-              .where('queryId', id)
-              .one(),
-          );
-          if (!duplicate) {
-            const newMappingId = mappingId;
-            if (!newMappingId) {
-              throw new Error('mappingId is required when creating a new dashboard query mapping');
-            }
-            const existingMappings = await tx.run(
-              zql.dashboard_queries_mapping.where('dashboardId', dashboardId),
-            );
-            await tx.mutate.dashboard_queries_mapping.insert({
-              workspaceId: ctx.workspaceId,
-              id: newMappingId,
-              dashboardId,
-              queryId: id,
-              sequence: existingMappings.length,
-              createdAt: now,
-              updatedAt: now,
-            });
-          }
-        }
-      },
-    ),
+    // Saving a query is POST /analytics-query/queries: the query is checked there, and only
+    // ANALYTICS admins may save one.
     delete: defineMutator(
       z.object({
         id: z.string(),

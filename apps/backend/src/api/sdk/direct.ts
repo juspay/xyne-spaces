@@ -301,6 +301,12 @@ const dailyBriefLimitQuery = z.object({
 });
 
 const ROUTES: readonly DirectRoute[] = [
+  /** Saves an analytics query as a dashboard widget (`dashboards.upsertQuery`, see v1/mapper.ts). */
+  {
+    method: 'post',
+    path: '/analytics-query/queries',
+    typed: { contract: api.analyticsQuery.save },
+  },
   {
     method: 'post',
     path: '/channels',

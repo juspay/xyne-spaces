@@ -1,153 +1,110 @@
-import { PrismaClient } from '@prisma/client';
-import { FormFieldType } from '@xyne/shared';
-import { FieldInfo, FieldType, AvailableFields, getPrismaModelName, isSupportedEntityType, isValidFormEntityType } from './types';
-import {logger} from '@/utils/logger';
+import { Prisma } from '@prisma/client';
+import { FieldInfo, FieldType, AvailableFields, ANALYTICS_ENTITIES, getPrismaModelName, isSupportedEntityType } from './types';
 
-const FORM_FIELD_TYPE_MAPPING: Record<FormFieldType, FieldType> = {
-  STRING: 'string',
-  NUMBER: 'number',
-  BOOLEAN: 'boolean',
-  DATE: 'date',
-  SINGLE_SELECT: 'select',
-  MULTI_SELECT: 'select',
-  USER: 'string',
-  DOC: 'string',
-  TICKET: 'string'
-};
-
-export type PrismaFieldType = 'String' | 'Int' | 'Float' | 'Boolean' | 'DateTime' | 'Json' | 'BigInt';
+/** Prisma's scalar type names, as the generated client's DMMF gives them (`field.type`). */
+export type PrismaFieldType = 'String' | 'Int' | 'Float' | 'Decimal' | 'BigInt' | 'Boolean' | 'DateTime' | 'Json' | 'Bytes';
 
 export interface FieldMetadata {
   name: string;
   type: PrismaFieldType;
   isRequired: boolean;
   isId: boolean;
-  enumValues?: string[];
   sortable: boolean;
   filterable: boolean;
   aggregatable: boolean;
 }
 
+const PRISMA_TO_FIELD_TYPE: Record<PrismaFieldType, FieldType | null> = {
+  String: 'string',
+  Int: 'number',
+  Float: 'number',
+  Decimal: 'number',
+  BigInt: 'number',
+  Boolean: 'boolean',
+  DateTime: 'date',
+  // Not queryable: a JSON or binary column has no single value to filter, group or sort on.
+  Json: null,
+  Bytes: null,
+};
 
-const SCHEMA_CACHE = new Map<string, Map<string, FieldMetadata>>();
+const AGGREGATABLE_TYPES: ReadonlySet<PrismaFieldType> = new Set(['Int', 'Float', 'DateTime', 'String']);
 
-async function initSchemaCache(): Promise<void> {
-  // Dynamic import to avoid ES module compatibility issues
-  const { getDMMF } = await import('@prisma/internals');
-  const dmmf = await getDMMF({ datamodelPath: './prisma/schema.prisma' });
-
-  for (const model of dmmf.datamodel.models) {
+/**
+ * Each analytics model's queryable columns, from the generated client's own DMMF (Prisma.dmmf):
+ * what the client was generated from, so it always matches the running client. Built once, when
+ * this module loads. Fields keep the schema's order.
+ */
+const MODEL_FIELDS: ReadonlyMap<Prisma.ModelName, ReadonlyMap<string, FieldMetadata>> = (() => {
+  const byModel = new Map<Prisma.ModelName, Map<string, FieldMetadata>>();
+  for (const { model, columns } of Object.values(ANALYTICS_ENTITIES)) {
+    const dmmfModel = Prisma.dmmf.datamodel.models.find(m => m.name === model);
+    if (!dmmfModel) throw new Error(`[analytics-query] model ${model} is not in the Prisma client`);
+    const allowed = new Set<string>(columns);
     const fields = new Map<string, FieldMetadata>();
-
-    for (const field of model.fields) {
-      if (field.kind === 'object') {
-        continue;
+    for (const field of dmmfModel.fields) {
+      if (!allowed.has(field.name)) continue;
+      const type = field.type as PrismaFieldType;
+      // The column lists are typed by the client's scalar fields, so only the column's kind of
+      // value can be wrong here: a list or JSON column listed by mistake.
+      if (field.kind !== 'scalar' || field.isList || PRISMA_TO_FIELD_TYPE[type] === null) {
+        throw new Error(`[analytics-query] ${model}.${field.name} (${field.type}) cannot be queried`);
       }
-      const fieldType = field.type as PrismaFieldType;
-      if (fieldType === 'Json') {
-        continue;
-      }
-
-      // Get enum values for enum fields
-      let enumValues: string[] | undefined;
-      if (field.kind === 'enum') {
-        const enumType = dmmf.datamodel.enums.find(e => e.name === field.type);
-        enumValues = enumType?.values.map(v => v.name);
-      }
-
       fields.set(field.name, {
         name: field.name,
-        type: fieldType,
+        type,
         isRequired: field.isRequired,
         isId: field.isId,
-        enumValues,
         sortable: true,
         filterable: true,
-        aggregatable: ['Int', 'Float', 'DateTime', 'String'].includes(fieldType),
+        aggregatable: AGGREGATABLE_TYPES.has(type),
       });
     }
-
-    SCHEMA_CACHE.set(model.name, fields);
+    byModel.set(model, fields);
   }
+  return byModel;
+})();
+
+export function getModelFields(modelName: Prisma.ModelName): ReadonlyMap<string, FieldMetadata> | undefined {
+  return MODEL_FIELDS.get(modelName);
 }
 
-export function getModelFields(modelName: string): Map<string, FieldMetadata> | undefined {
-  return SCHEMA_CACHE.get(modelName);
+export function getFieldMetadata(modelName: Prisma.ModelName, fieldName: string): FieldMetadata | undefined {
+  return MODEL_FIELDS.get(modelName)?.get(fieldName);
 }
 
-export function getFieldMetadata(modelName: string, fieldName: string): FieldMetadata | undefined {
-  return SCHEMA_CACHE.get(modelName)?.get(fieldName);
+export function hasField(modelName: Prisma.ModelName, fieldName: string): boolean {
+  return MODEL_FIELDS.get(modelName)?.has(fieldName) ?? false;
 }
 
-export function hasField(modelName: string, fieldName: string): boolean {
-  return SCHEMA_CACHE.get(modelName)?.has(fieldName) ?? false;
-}
-
-
-function mapPrismaTypeToFieldType(metadata: FieldMetadata): FieldType {
-  if (metadata.enumValues && metadata.enumValues.length > 0) {
-    return 'select';
-  }
-
-  switch (metadata.type) {
-    case 'String':
-      return 'string';
-    case 'Int':
-    case 'Float':
-    case 'BigInt':
-      return 'number';
-    case 'Boolean':
-      return 'boolean';
-    case 'DateTime':
-      return 'date';
-    case 'Json':
-      return 'string';
-    default:
-      return 'string';
-  }
-}
-
-
-function extractFieldsFromModel(modelName: string): FieldInfo[] {
+function extractFieldsFromModel(modelName: Prisma.ModelName): FieldInfo[] {
   const fields = getModelFields(modelName);
   if (!fields) {
     return [];
   }
-
-  return Array.from(fields.values()).map(metadata => {
-    const fieldType = mapPrismaTypeToFieldType(metadata);
-
-    return {
-      name: metadata.name,
-      type: fieldType,
-      sortable: metadata.sortable,
-      filterable: metadata.filterable,
-      aggregatable: metadata.aggregatable,
-      enumType: metadata.enumValues ? `${modelName}.${metadata.name}` : undefined,
-      enumValues: metadata.enumValues,
-      description: `${modelName} ${metadata.name}`,
-    };
-  });
+  return Array.from(fields.values()).map(metadata => ({
+    name: metadata.name,
+    // Never null: MODEL_FIELDS holds only the types that map.
+    type: PRISMA_TO_FIELD_TYPE[metadata.type] ?? 'string',
+    sortable: metadata.sortable,
+    filterable: metadata.filterable,
+    aggregatable: metadata.aggregatable,
+    description: `${modelName} ${metadata.name}`,
+  }));
 }
 
+/**
+ * The fields the analytics query offers: the model's queryable columns only. Custom fields are not
+ * offered: their values live in form_entity_values, whose text is encrypted, so the query reads
+ * none of them (like ticket title and description).
+ */
 export class GenericFieldRegistry {
   private static instance: GenericFieldRegistry | null = null;
-  private prisma: PrismaClient;
 
-  private constructor(prisma: PrismaClient) {
-    this.prisma = prisma;
-  }
+  private constructor() {}
 
-  static async initialize(): Promise<void> {
-    if (SCHEMA_CACHE.size > 0) {
-      return; // Already initialized
-    }
-    await initSchemaCache();
-  }
-
-  static getInstance(prisma: PrismaClient): GenericFieldRegistry {
+  static getInstance(): GenericFieldRegistry {
     if (!GenericFieldRegistry.instance) {
-      GenericFieldRegistry.instance = new GenericFieldRegistry(prisma);
+      GenericFieldRegistry.instance = new GenericFieldRegistry();
     }
     return GenericFieldRegistry.instance;
   }
@@ -156,81 +113,10 @@ export class GenericFieldRegistry {
     if (!isSupportedEntityType(entityType)) {
       return [];
     }
-    const modelName = getPrismaModelName(entityType);
-    return extractFieldsFromModel(modelName);
+    return extractFieldsFromModel(getPrismaModelName(entityType));
   }
 
-  async getCustomFields(entityType: string): Promise<FieldInfo[]> {
-    if (!isValidFormEntityType(entityType)) {
-      return [];
-    }
-    try {
-      const forms = await this.prisma.form.findMany({
-        where: { entityType },
-        select: { id: true },
-      });
-
-      if (forms.length === 0) {
-        return [];
-      }
-
-      const formIds = forms.map(f => f.id);
-
-      const formFields = await this.prisma.formFields.findMany({
-        where: { formId: { in: formIds } },
-        select: {
-          id: true,
-          globalFieldId: true,
-          fieldName: true,
-          fieldType: true,
-          globalField: { select: { id: true, fieldName: true, fieldType: true } },
-        },
-      });
-
-      // Resolve definitions (global or legacy) and dedupe by resolved field id, since
-      // a single global field can be referenced by many forms.
-      const byFieldId = new Map<string, FieldInfo>();
-      for (const ff of formFields) {
-        const resolvedId = ff.globalFieldId ?? ff.id;
-        const resolvedName = ff.globalField?.fieldName ?? ff.fieldName;
-        const rawFieldType = ff.globalField?.fieldType ?? ff.fieldType;
-        if (!resolvedName || !rawFieldType || byFieldId.has(resolvedId)) {
-          continue;
-        }
-
-        const fieldType = FORM_FIELD_TYPE_MAPPING[rawFieldType as FormFieldType];
-
-        // Determine sortable, filterable, aggregatable based on field type
-        const sortable = fieldType === 'string' || fieldType === 'number' || fieldType === 'date' || fieldType === 'boolean';
-        const aggregatable = fieldType === 'number' || fieldType === 'date';
-
-        byFieldId.set(resolvedId, {
-          name: resolvedName,
-          fieldId: resolvedId,
-          type: fieldType,
-          sortable,
-          filterable: true,
-          aggregatable,
-          description: `Custom field: ${resolvedName}`,
-          ...(rawFieldType === 'STRING' && { exactMatchOnly: true }),
-        });
-      }
-
-      return Array.from(byFieldId.values());
-    } catch (error) {
-      logger.error('Error fetching custom fields:', error);
-      return [];
-    }
-  }
-
-
-  async getAvailableFields(entityType: string): Promise<AvailableFields> {
-    const systemFields = this.getSystemFields(entityType);
-    const customFields = await this.getCustomFields(entityType);
-
-    return {
-      system: systemFields,
-      custom: customFields,
-    };
+  getAvailableFields(entityType: string): AvailableFields {
+    return { system: this.getSystemFields(entityType), custom: [] };
   }
 }
