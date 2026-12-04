@@ -4,6 +4,7 @@ import {
   GitScopeError,
   buildEffectiveRepoConfigs,
   gitScopeReposForProfile,
+  repoAddressProblem,
   type RepoConfigMap,
   type RepoConfigOverride,
   type RepoSetupConfig,
@@ -93,16 +94,30 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
 
 /**
  * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
- * shape, every repo address must be one the signer can put on a list: no login,
- * query or fragment in it, and reducible to host/path. Both save
- * routes use this, so a profile that could never be signed is refused when it
- * is written, with the field named. Stored rows are still read with
- * parseRepoSetupConfig, so nothing already saved disappears; the signer applies
- * the same address rules when it is asked for a list.
+ * shape:
+ *  - no repo address may carry a login, a query or a fragment. The profile
+ *    keeps the address as plain text and shows it to everyone who can see the
+ *    profile, so a token must never be written there. The error names the
+ *    field, never the address.
+ *  - every address must be one the signer can put on a list (reducible to
+ *    host/path), so a profile that could never be signed is refused when it is
+ *    written and not later at sandbox creation.
+ * Both save routes use this. Stored rows are still read with
+ * parseRepoSetupConfig, so nothing already saved disappears.
  */
 export function parseRepoSetupConfigForSave(input: unknown): RepoConfigParseResult {
   const parsed = parseRepoSetupConfig(input);
   if (!parsed.ok) return parsed;
+  const refuse = (field: string, problem: string): RepoConfigParseResult => ({
+    ok: false,
+    error: `${field} ${problem}; a repository address must not carry a login, a query or a fragment`,
+  });
+  const mainProblem = parsed.config.repoUrl ? repoAddressProblem(parsed.config.repoUrl) : null;
+  if (mainProblem) return refuse("repoUrl", mainProblem);
+  for (const [index, aux] of (parsed.config.auxRepos ?? []).entries()) {
+    const problem = repoAddressProblem(aux.url);
+    if (problem) return refuse(`auxRepos[${index}] ("${aux.name}").url`, problem);
+  }
   try {
     gitScopeReposForProfile(parsed.config);
   } catch (err) {

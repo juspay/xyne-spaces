@@ -12,7 +12,7 @@
  * and git-gateway sees requests as /github.com/juspay/xyne-spaces.git. Writing every address
  * one standard way ("github.com/juspay/xyne-spaces") lets git-gateway compare by simple equality.
  */
-import { normalizeRepoUrl, repoAddressProblem } from "../tools/sandbox/repo-url.js";
+import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
 
 /** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
 export class GitScopeError extends Error {
@@ -72,10 +72,9 @@ export interface GitScopeProfileRepos {
  * The repositories of a profile: `repoUrl` plus every `auxRepos[].url`, each as
  * its canonical `host/path`, without repeats, sorted.
  *
- * Throws GitScopeError when an address carries a login, a query or a fragment,
- * or cannot be reduced to a canonical entry: a profile must not silently lose a
- * repository. The error names the field, not the address, because an address
- * can carry a credential.
+ * Throws GitScopeError when an address cannot be reduced to a canonical entry:
+ * a profile must not silently lose a repository. The error names the field,
+ * not the address, because an address can carry a credential.
  */
 export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] {
   // name used only in error messages, e.g. 'profile "lotus"'
@@ -87,12 +86,6 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
   const add = (address: unknown, field: string): void => {
     // Printable ASCII only: lower-casing turns a few other characters (the Kelvin sign) into ASCII letters.
     const usable = typeof address === "string" && !NOT_PRINTABLE_ASCII_RE.test(address.trim());
-    const problem = usable ? repoAddressProblem(address) : null;
-    if (problem !== null && problem !== "is empty") {
-      throw new GitScopeError(
-        `${profile}: ${field} ${problem}; a repository address must not carry a login, a query or a fragment`,
-      );
-    }
     // write it the standard way, e.g. git@github.com:juspay/x.git -> github.com/juspay/x
     const repo = usable ? normalizeRepoUrl(address) : null;
     // could not read it as a repo address: fail the whole profile (we never sign a list missing a repo).

@@ -214,11 +214,20 @@ describe("decideGitScope", () => {
     ]);
   });
 
-  it("a stored profile whose address carries a login is refused at signing, and the error does not repeat it", () => {
-    const leaky: RepoConfigOverride = { key: "leaky", workspaceId: "ws-a", enabled: true, config: profile("leaky", "https://x-access-token:ghs_SECRET@github.com/acme/alpha.git") };
-    const decision = decide({ profile: "leaky" }, { workspaceId: "ws-a" }, [leaky]);
-    expect(decision).toMatchObject({ ok: false, status: 500 });
-    expect(JSON.stringify(decision)).not.toContain("ghs_SECRET");
+  it("a profile saved earlier with a login in its address is still signed, and the list carries no login", () => {
+    const old: RepoConfigOverride = { key: "old", workspaceId: "ws-a", enabled: true, config: profile("old", "https://x-access-token:ghs_SECRET@github.com/acme/alpha.git") };
+    const decision = decide({ profile: "old" }, { workspaceId: "ws-a" }, [old]);
+    if (!decision.ok) throw new Error(decision.error);
+    const verified = verifyGitScope(decision.token, {
+      keys: { "git-scope-test": publicPem },
+      expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: "ws-template" },
+      now: NOW + 10,
+    });
+    if (!verified.ok) throw new Error(verified.reason);
+    expect(verified.scope.repos).toEqual([{ repo: "github.com/acme/alpha", access: "rw" }]);
+    const payload = Buffer.from(decision.token.split(".")[1] ?? "", "base64url").toString("utf8");
+    expect(payload).not.toContain("ghs_SECRET");
+    expect(payload).not.toContain("x-access-token");
   });
 
   it("template family: base and rotation copies pass, anything else is refused", () => {
