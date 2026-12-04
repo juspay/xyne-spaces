@@ -167,7 +167,7 @@ class ToastIconView(context: Context) : FrameLayout(context) {
     scaleX = 0.5f
     scaleY = 0.5f
     popAlpha = ToastAnimator.tween(150, ToastAnimator.Curve.DECELERATE) { alpha = it }.also { it.start(0f, 1f) }
-    popScale = ToastAnimator.spring(500f, 0.5f) {
+    popScale = ToastAnimator.spring(500f, 0.5f, ToastAnimator.Precision.SCALE) {
       scaleX = it
       scaleY = it
     }.also { it.start(0.5f, 1f) }

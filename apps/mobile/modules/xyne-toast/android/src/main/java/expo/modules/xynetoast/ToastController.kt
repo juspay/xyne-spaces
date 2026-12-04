@@ -46,6 +46,11 @@ interface ToastControllerDelegate {
  *
  * The card carries all of its motion itself: `translationY` for the enter and
  * exit, `translationX` for the swipe, and its scale for the press.
+ *
+ * Only the card takes touches. The window is wider and taller than it, and
+ * another window never sees a touch that lands in this one, so a touch beside
+ * the card — or anywhere on a toast that is leaving — is handed on to the
+ * activity below, where it would have gone with no toast up.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class ToastController(
@@ -161,7 +166,35 @@ class ToastController(
       card.layout(x, y, x + card.measuredWidth, y + card.measuredHeight)
     }
 
+    /** Whether the gesture under way began off the card, and so belongs to the activity. */
+    private var forwarding = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        forwarding = phase == Phase.EXITING || !inCard(event.x, event.y)
+      }
+      if (!forwarding) return super.dispatchTouchEvent(event)
+      forwardToActivity(event)
+      return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean = handleTouch(event, gestures)
+  }
+
+  private val rootOnScreen = IntArray(2)
+  private val decorOnScreen = IntArray(2)
+
+  /** Replays a touch on the activity's window, at the same point on screen. */
+  private fun forwardToActivity(event: MotionEvent) {
+    root.getLocationOnScreen(rootOnScreen)
+    activity.window.decorView.getLocationOnScreen(decorOnScreen)
+    val moved = MotionEvent.obtain(event)
+    moved.offsetLocation(
+      (rootOnScreen[0] - decorOnScreen[0]).toFloat(),
+      (rootOnScreen[1] - decorOnScreen[1]).toFloat(),
+    )
+    activity.dispatchTouchEvent(moved)
+    moved.recycle()
   }
 
   /** How far the card travels to be wholly past the edge: the window's height. */
@@ -338,8 +371,12 @@ class ToastController(
     }
   }
 
-  private fun inCard(x: Float, y: Float): Boolean =
-    x >= card.left && x < card.right && y >= card.top && y < card.bottom
+  /** Whether a point in the window is on the card where it is drawn, swiped aside or not. */
+  private fun inCard(x: Float, y: Float): Boolean {
+    val cardX = x - card.translationX
+    val cardY = y - card.translationY
+    return cardX >= card.left && cardX < card.right && cardY >= card.top && cardY < card.bottom
+  }
 
   private fun handleTouch(event: MotionEvent, gestures: GestureDetector): Boolean {
     if (phase == Phase.EXITING) return false

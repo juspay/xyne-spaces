@@ -16,11 +16,25 @@ import kotlin.math.sqrt
  * fixed duration through one of the platform's interpolators.
  */
 class ToastAnimator private constructor(
-  private val spring: Pair<Float, Float>?,
+  private val spring: Spring?,
   private val tweenDurationMs: Long,
   private val curve: Curve,
   private val onUpdate: (Float) -> Unit,
 ) : Choreographer.FrameCallback {
+
+  /**
+   * When a spring counts as settled: within [value] of its target and slower
+   * than [velocity] per second. Pixels and scales need their own — half a
+   * pixel is nothing, half a scale is the whole pop.
+   */
+  enum class Precision(val value: Float, val velocity: Float) {
+    /** AndroidX's for pixels: three quarters of one, nearly still. */
+    PIXELS(0.75f, 30f),
+    /** AndroidX's for scale and alpha: a 500th of the range, × 0.75. */
+    SCALE(0.0015f, 0.094f),
+  }
+
+  private class Spring(val stiffness: Float, val dampingRatio: Float, val precision: Precision)
 
   enum class Curve {
     LINEAR,
@@ -53,6 +67,10 @@ class ToastAnimator private constructor(
   var velocity = 0f
     private set
   private var onEnd: ((Boolean) -> Unit)? = null
+
+  // The spring's state this frame, written by [solveSpring]: no pair per frame.
+  private var springX = 0f
+  private var springV = 0f
 
   /** Optional stop condition, checked each frame — the swipe fling uses it. */
   var shouldStop: ((Float) -> Boolean)? = null
@@ -104,12 +122,10 @@ class ToastAnimator private constructor(
     var done = false
 
     if (spring != null) {
-      val (stiffness, dampingRatio) = spring
-      val (x, v) = springState(from - target, startVelocity, stiffness, dampingRatio, t)
-      value = target + x
-      velocity = v
-      // AndroidX settles within a fraction of a pixel and nearly still.
-      if (abs(x) < 0.75f && abs(v) < 30f) {
+      solveSpring(from - target, startVelocity, spring.stiffness, spring.dampingRatio, t)
+      value = target + springX
+      velocity = springV
+      if (abs(springX) < spring.precision.value && abs(springV) < spring.precision.velocity) {
         value = target
         velocity = 0f
         done = true
@@ -129,40 +145,45 @@ class ToastAnimator private constructor(
     }
   }
 
+  /** Position and velocity of a unit-mass damped spring [t] seconds after release, into [springX] and [springV]. */
+  private fun solveSpring(x0: Float, v0: Float, stiffness: Float, zeta: Float, t: Float) {
+    val omega = sqrt(stiffness)
+    if (zeta < 1f) {
+      val omegaD = omega * sqrt(1 - zeta * zeta)
+      val decay = exp(-zeta * omega * t)
+      val a = x0
+      val b = (v0 + zeta * omega * x0) / omegaD
+      val c = cos(omegaD * t)
+      val s = sin(omegaD * t)
+      springX = decay * (a * c + b * s)
+      springV = decay * ((b * omegaD - zeta * omega * a) * c - (a * omegaD + zeta * omega * b) * s)
+      return
+    }
+    if (zeta == 1f) {
+      val decay = exp(-omega * t)
+      val b = v0 + omega * x0
+      springX = decay * (x0 + b * t)
+      springV = decay * (b - omega * (x0 + b * t))
+      return
+    }
+    val root = sqrt(zeta * zeta - 1)
+    val gammaPlus = -omega * (zeta - root)
+    val gammaMinus = -omega * (zeta + root)
+    val b = (gammaMinus * x0 - v0) / (gammaMinus - gammaPlus)
+    val a = x0 - b
+    springX = a * exp(gammaMinus * t) + b * exp(gammaPlus * t)
+    springV = a * gammaMinus * exp(gammaMinus * t) + b * gammaPlus * exp(gammaPlus * t)
+  }
+
   companion object {
-    fun spring(stiffness: Float, dampingRatio: Float, onUpdate: (Float) -> Unit) =
-      ToastAnimator(stiffness to dampingRatio, 0L, Curve.LINEAR, onUpdate)
+    fun spring(
+      stiffness: Float,
+      dampingRatio: Float,
+      precision: Precision = Precision.PIXELS,
+      onUpdate: (Float) -> Unit,
+    ) = ToastAnimator(Spring(stiffness, dampingRatio, precision), 0L, Curve.LINEAR, onUpdate)
 
     fun tween(durationMs: Long, curve: Curve, onUpdate: (Float) -> Unit) =
       ToastAnimator(null, durationMs, curve, onUpdate)
-
-    /** Position and velocity of a unit-mass damped spring [t] seconds after release. */
-    private fun springState(x0: Float, v0: Float, stiffness: Float, zeta: Float, t: Float): Pair<Float, Float> {
-      val omega = sqrt(stiffness)
-      if (zeta < 1f) {
-        val omegaD = omega * sqrt(1 - zeta * zeta)
-        val decay = exp(-zeta * omega * t)
-        val a = x0
-        val b = (v0 + zeta * omega * x0) / omegaD
-        val c = cos(omegaD * t)
-        val s = sin(omegaD * t)
-        val x = decay * (a * c + b * s)
-        val v = decay * ((b * omegaD - zeta * omega * a) * c - (a * omegaD + zeta * omega * b) * s)
-        return x to v
-      }
-      if (zeta == 1f) {
-        val decay = exp(-omega * t)
-        val b = v0 + omega * x0
-        return decay * (x0 + b * t) to decay * (b - omega * (x0 + b * t))
-      }
-      val root = sqrt(zeta * zeta - 1)
-      val gammaPlus = -omega * (zeta - root)
-      val gammaMinus = -omega * (zeta + root)
-      val b = (gammaMinus * x0 - v0) / (gammaMinus - gammaPlus)
-      val a = x0 - b
-      val x = a * exp(gammaMinus * t) + b * exp(gammaPlus * t)
-      val v = a * gammaMinus * exp(gammaMinus * t) + b * gammaPlus * exp(gammaPlus * t)
-      return x to v
-    }
   }
 }
