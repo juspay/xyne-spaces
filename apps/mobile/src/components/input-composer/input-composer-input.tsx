@@ -40,7 +40,6 @@ import {
   PLACEHOLDER_MAX_LENGTH,
   composerInputLeadingInset,
   composerInputTrailingInset,
-  type ComposerFieldMetrics,
 } from './composer-input-typography';
 import { ComposerUnfocusedPreview } from './composer-unfocused-preview';
 import { shouldShowComposerStatusPlaceholder } from './utils/composer-status-placeholder.utils';
@@ -58,6 +57,16 @@ import {
   ingestComposerAttachments,
   pastedImagesToComposerAttachments,
 } from './utils/pasteComposerAttachments';
+
+/**
+ * Opt-in line metrics for a restyled field: blurred it is one `lineHeight`
+ * tall, focused it grows to `maxLines` before scrolling. Unset, the classic
+ * 18 line with the collapsed and expanded heights applies.
+ */
+export type ComposerFieldMetrics = {
+  lineHeight: number;
+  maxLines: number;
+};
 
 type InputProps = EnrichedTextInputProps & {
   className?: string;
