@@ -51,7 +51,10 @@ import {
   type RowPresentationStore,
 } from '@/src/features/chat/v2/components/chat/chat-message-list-row';
 import { toSharedMessagesOptions } from '@/src/features/chat/messagesOptions.types';
-import type { ChatRowRenderers } from '@/src/features/chat/v2/components/chat/chat-renderers';
+import type {
+  ChatMessageRun,
+  ChatRowRenderers,
+} from '@/src/features/chat/v2/components/chat/chat-renderers';
 import { RowEntranceController } from '@/src/features/chat/v2/components/chat/chat-row-entrance-controller';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/chat-render-tokens';
 import {
@@ -310,6 +313,7 @@ type ChatListProps = {
 export type ChatInitialLoadState = 'loading' | 'ready' | 'error';
 
 const NO_PREVIOUS_PAINT: ReadonlyMap<string, ChatPaintRow> = new Map();
+const NO_RUNS: ReadonlyMap<string, ChatMessageRun> = new Map();
 
 const getRowPromotionPassKey = ({
   window,
@@ -2380,6 +2384,45 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
     return byId;
   }, [displayRows, hasCustomMessageRow]);
 
+  const groupKey = hasCustomMessageRow ? renderers?.groupKey : undefined;
+  const runByRowId = useMemo(() => {
+    if (!groupKey) return NO_RUNS;
+    const byId = new Map<string, ChatMessageRun>();
+    let ids: string[] = [];
+    let members: ChatMessageRun['members'][number][] = [];
+    let runKey: string | null = null;
+    // One step past the end closes the last run.
+    for (let index = 0; index <= displayRows.length; index += 1) {
+      const row = displayRows[index];
+      const conversation =
+        row?.type === 'message' ? conversationsById.get(row.paint.conversationId) : undefined;
+      const key = row?.type === 'message' ? groupKey(row.paint, conversation) : null;
+      if (key === null || key !== runKey) {
+        const run = members;
+        if (run.length > 1) ids.forEach((id, index) => byId.set(id, { members: run, index }));
+        ids = [];
+        members = [];
+      }
+      runKey = key;
+      if (row?.type === 'message' && key !== null) {
+        ids.push(row.id);
+        members.push({ paint: row.paint, conversation });
+      }
+    }
+    return byId;
+  }, [conversationsById, displayRows, groupKey]);
+  // LegendList re-renders a row only when its item or extraData changes, and a
+  // run's head keeps its item when a member joins or leaves, so the runs' shape is extraData.
+  const runsShape = useMemo(
+    () =>
+      groupKey
+        ? [...runByRowId]
+            .flatMap(([id, run]) => (run.index === 0 ? [`${id}:${run.members.length}`] : []))
+            .join()
+        : undefined,
+    [groupKey, runByRowId],
+  );
+
   const renderRow = useCallback(
     ({ item }: { item: ChatRow }): ReactElement => {
       if (item.type === 'date') {
@@ -2415,6 +2458,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
                 previousConversation: previousPaint
                   ? conversationsById.get(previousPaint.conversationId)
                   : undefined,
+                run: runByRowId.get(item.id),
               }
             : {})}
           presentationStore={rowPresentationStore}
@@ -2445,6 +2489,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       hasCustomMessageRow,
       previousPaintByRowId,
       recordDateSeparatorLayout,
+      runByRowId,
       renderers,
       targetConversationId,
     ],
@@ -2747,6 +2792,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       initialScrollAtEnd={shouldUseInitialScrollAtEnd}
       {...(shouldExposeInitialScrollIndex ? { initialScrollIndex } : {})}
       itemsAreEqual={areChatRowsEqual}
+      {...(runsShape === undefined ? {} : { extraData: runsShape })}
       keyboardShouldPersistTaps={CHAT_KEYBOARD_SHOULD_PERSIST_TAPS}
       keyExtractor={keyExtractChatRow}
       maintainScrollAtEnd={maintainScrollAtEnd}

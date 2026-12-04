@@ -5,7 +5,7 @@ import { isRecord, parseJsonRecord } from './json-record';
  * stronger than what they did. "Meera joined · 10:04 am" is "Meera" strong,
  * " joined" and " · 10:04 am" quiet.
  */
-type SystemEventSegment = { text: string; strong: boolean };
+export type SystemEventSegment = { text: string; strong: boolean };
 
 /**
  * The people a system message names, from its metadata: the `participants` a
@@ -16,15 +16,106 @@ type SystemEventSegment = { text: string; strong: boolean };
 export function systemEventNames(rawMetadata: string | null | undefined): string[] {
   const metadata = parseJsonRecord(rawMetadata);
   if (!metadata) return [];
+  return [...participantNames(metadata), ...namesIn([metadata['adminUserName']])];
+}
+
+function participantNames(metadata: Record<string, unknown>): string[] {
   const participants: unknown = metadata['participants'];
-  const named: unknown[] = Array.isArray(participants)
-    ? participants.map((participant: unknown) =>
-        isRecord(participant) ? participant['userName'] : undefined,
+  return Array.isArray(participants)
+    ? namesIn(
+        participants.map((participant: unknown) =>
+          isRecord(participant) ? participant['userName'] : undefined,
+        ),
       )
     : [];
-  return [...named, metadata['adminUserName']].flatMap(name =>
-    typeof name === 'string' && name.trim() ? [name.trim()] : [],
-  );
+}
+
+function namesIn(values: readonly unknown[]): string[] {
+  return values.flatMap(name => (typeof name === 'string' && name.trim() ? [name.trim()] : []));
+}
+
+const PARTICIPANT_OPERATIONS = [
+  'participants_joined',
+  'participants_added',
+  'participants_removed',
+] as const;
+
+type ParticipantOperation = (typeof PARTICIPANT_OPERATIONS)[number];
+
+/** The join, add or remove a system message's metadata records, or null for any other notice. */
+export function participantOperation(
+  rawMetadata: string | null | undefined,
+): ParticipantOperation | null {
+  return operationOf(parseJsonRecord(rawMetadata));
+}
+
+function operationOf(metadata: Record<string, unknown> | null): ParticipantOperation | null {
+  const operation = metadata?.['operationType'];
+  return PARTICIPANT_OPERATIONS.find(known => known === operation) ?? null;
+}
+
+/** "A", "A and B", or "A, B and N others": the names strong, the joins quiet (Figma). */
+function peopleSegments(names: readonly string[]): SystemEventSegment[] {
+  const [first = '', second, ...rest] = names;
+  if (second === undefined) return [{ text: first, strong: true }];
+  const last =
+    rest.length === 0 ? second : `${rest.length} ${rest.length === 1 ? 'other' : 'others'}`;
+  return [
+    { text: first, strong: true },
+    ...(rest.length === 0
+      ? []
+      : [
+          { text: ', ', strong: false },
+          { text: second, strong: true },
+        ]),
+    { text: ' and ', strong: false },
+    { text: last, strong: true },
+  ];
+}
+
+/**
+ * The words of a grouped system line (Figma Widgets "System messages"):
+ * "Meera, Ravi and 2 others joined", "Kunal added Vikram, Priya and 2
+ * others". `rawMetadatas` are the grouped messages' metadata, oldest first.
+ * Null when there is nothing to fold: one message naming at most two people
+ * keeps its own line, as do notices of different kinds or without names.
+ */
+export function groupedEventSegments(
+  rawMetadatas: readonly (string | null | undefined)[],
+): SystemEventSegment[] | null {
+  const records = rawMetadatas.map(parseJsonRecord);
+  const operation = operationOf(records[0] ?? null);
+  if (!operation || records.some(record => operationOf(record) !== operation)) return null;
+  const names = [...new Set(records.flatMap(record => (record ? participantNames(record) : [])))];
+  // One person (even joining twice) or one message naming two keeps its own lines.
+  if (names.length < 2 || (records.length === 1 && names.length === 2)) return null;
+  const verb = operation.slice('participants_'.length);
+  if (operation === 'participants_joined') {
+    return [...peopleSegments(names), { text: ` ${verb}`, strong: false }];
+  }
+  const [admin] = namesIn([records[0]?.['adminUserName']]);
+  if (!admin) return null;
+  return [
+    { text: admin, strong: true },
+    { text: ` ${verb} `, strong: false },
+    ...peopleSegments(names),
+  ];
+}
+
+/**
+ * How a row in a run of grouped notices draws: the first draws the group, the
+ * rest nothing. A run holding the message an open lands on stays ungrouped,
+ * so that message has its own line for the list to scroll to and light.
+ */
+export function runRowRole(
+  index: number,
+  conversationIds: readonly string[],
+  targetConversationId: string | undefined,
+): 'group' | 'hidden' | 'single' {
+  if (targetConversationId !== undefined && conversationIds.includes(targetConversationId)) {
+    return 'single';
+  }
+  return index === 0 ? 'group' : 'hidden';
 }
 
 const LETTER = /\p{L}/u;
