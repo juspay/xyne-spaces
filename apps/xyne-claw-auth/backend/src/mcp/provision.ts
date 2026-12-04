@@ -13,6 +13,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { createLogger } from "../logger.js";
+import { childBaseEnv } from "./child-env.js";
 const log = createLogger("provision");
 const execFileAsync = promisify(execFile);
 
@@ -171,6 +172,16 @@ function publish(tmp: string, dir: string, name: string): void {
   }
 }
 
+/**
+ * What `npm install` of a third-party MCP package may see: the same harmless
+ * parent variables as a running MCP child, never the whole process.env. A
+ * package's install scripts (its own and those of everything it depends on) run
+ * with this environment, so claw-auth's keys and database URLs must not be in it.
+ */
+export function installEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return { ...childBaseEnv(source), npm_config_update_notifier: "false" };
+}
+
 /** Install `name[@version]` into its isolated store dir (temp → atomic rename). */
 async function install(name: string, version: string | undefined, dir: string): Promise<void> {
   mkdirSync(TMP_ROOT, { recursive: true });
@@ -198,7 +209,7 @@ async function install(name: string, version: string | undefined, dir: string): 
       ],
       {
         timeout: INSTALL_TIMEOUT_MS,
-        env: { ...process.env, npm_config_update_notifier: "false" },
+        env: installEnv(),
       },
     );
 
