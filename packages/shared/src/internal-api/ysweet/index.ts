@@ -21,5 +21,6 @@ export const ysweet = route('/ysweet', {
     path: '/storage-key',
     body: z.unknown(),
     response: z.object({ wrappedKey: z.string(), grant: z.string() }),
+    answerAsStored: true,
   },
 });
