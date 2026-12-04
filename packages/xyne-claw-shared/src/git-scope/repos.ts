@@ -1,4 +1,4 @@
-import { normalizeRepoUrl, repoAddressProblem } from "../tools/sandbox/repo-url.js";
+import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
 
 /** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
 export class GitScopeError extends Error {
@@ -52,10 +52,9 @@ export interface GitScopeProfileRepos {
  * The repositories of a profile: `repoUrl` plus every `auxRepos[].url`, each as
  * its canonical `host/path`, without repeats, sorted.
  *
- * Throws GitScopeError when an address carries a login, a query or a fragment,
- * or cannot be reduced to a canonical entry: a profile must not silently lose a
- * repository. The error names the field, not the address, because an address
- * can carry a credential.
+ * Throws GitScopeError when an address cannot be reduced to a canonical entry:
+ * a profile must not silently lose a repository. The error names the field,
+ * not the address, because an address can carry a credential.
  */
 export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] {
   const profile = typeof config.slug === "string" && config.slug ? `profile "${config.slug}"` : "profile";
@@ -64,12 +63,6 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
   const add = (address: unknown, field: string): void => {
     // Printable ASCII only: lower-casing turns a few other characters (the Kelvin sign) into ASCII letters.
     const usable = typeof address === "string" && !NOT_PRINTABLE_ASCII_RE.test(address.trim());
-    const problem = usable ? repoAddressProblem(address) : null;
-    if (problem !== null && problem !== "is empty") {
-      throw new GitScopeError(
-        `${profile}: ${field} ${problem}; a repository address must not carry a login, a query or a fragment`,
-      );
-    }
     const repo = usable ? normalizeRepoUrl(address) : null;
     if (repo === null) {
       throw new GitScopeError(`${profile}: ${field} is not a repository address that can be reduced to host/path`);

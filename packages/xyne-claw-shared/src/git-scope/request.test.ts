@@ -149,6 +149,7 @@ describe("one repository, every address form, one name", () => {
         "https://bitbucket.example.net/proj/service.git",
         "https://bitbucket.example.net/proj/service/",
         "HTTPS://BITBUCKET.EXAMPLE.NET/PROJ/SERVICE.git",
+        "https://user@bitbucket.example.net/proj/service.git",
         "https://bitbucket.example.net/scm/proj/service.git",
         "https://bitbucket.example.net/scm/PROJ/service",
         "https://bitbucket.example.net/projects/PROJ/repos/service/browse",
