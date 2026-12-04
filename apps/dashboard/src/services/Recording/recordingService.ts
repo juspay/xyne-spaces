@@ -4,7 +4,7 @@
  */
 
 import { apiInstance } from '../clients/apiClient';
-import axios, { AxiosResponse } from 'axios';
+import type { AxiosResponse } from 'axios';
 import { waitFor } from 'xstate';
 import { openSealedTranscript, type OpenedTranscript, type SealedTranscriptGrant } from '@xyne/shared';
 import { encryptionActor, getEncryptionState } from '../../machines/encryptionMachine';
@@ -239,14 +239,9 @@ export interface RecordingParticipantShare {
   channelId: string | null;
 }
 
-/** 409 TRANSCRIPT_SEALED: the call's transcript is end-to-end encrypted (opened in the browser). */
-export function isTranscriptSealedError(err: unknown): boolean {
-  return (
-    axios.isAxiosError(err) &&
-    err.response?.status === 409 &&
-    (err.response.data as { error?: string } | undefined)?.error === 'TRANSCRIPT_SEALED'
-  );
-}
+import { isTranscriptSealedError } from './sealedTranscriptError';
+
+export { isTranscriptSealedError };
 
 export class SealedTranscriptTranslationError extends Error {
   constructor() {
