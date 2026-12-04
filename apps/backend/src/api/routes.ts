@@ -247,6 +247,7 @@ import {
   internalContentExtract,
   internalContentExtractBatch,
   internalConversationAccess,
+  internalDeadTransitKeyOwners,
   internalDeskCanvasCallback,
   internalDeskReportCallback,
   internalGetOrCreateDm,
@@ -1731,6 +1732,7 @@ export const routes = implement(api, {
     autodraftCallback: internalAutodraftCallback,
     deskReportCallback: internalDeskReportCallback,
     deskCanvasCallback: internalDeskCanvasCallback,
+    deadTransitKeyOwners: internalDeadTransitKeyOwners,
   },
   externalSourceSync: {
     sources: listChannelSources,

@@ -17,7 +17,11 @@ jest.mock('@/utils/ysweetUtils', () => ({
   YSweetHttpError: class extends Error {},
   ysweetCloseSessions: jest.fn(async () => undefined),
 }));
-jest.mock('@/database/client', () => ({ db: {} }));
+const db = {
+  authSession: { findMany: jest.fn() },
+  authSessionWorkspaceAccess: { findMany: jest.fn() },
+};
+jest.mock('@/database/client', () => ({ db }));
 jest.mock('@/config/env', () => ({
   config: { env: 'test', session: { expiryDays: 30 }, jwt: { expirationSeconds: 900 } },
 }));
@@ -145,5 +149,36 @@ describe('revoking sessions deletes their transit keys', () => {
     store.revokeAuthSessionByIdTx.mockResolvedValue({ sessionIds: [], workspaceAccessIds: [] });
     await expect(authSessionService.revokeById('s-gone', AuthSessionRevokeReason.LOGOUT)).resolves.toBe(false);
     expect(deleteTransitClientKeys).not.toHaveBeenCalled();
+  });
+});
+
+describe('deadTransitKeyOwners', () => {
+  it('answers only the ids with no live row', async () => {
+    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([{ id: 'wa-live' }]);
+    db.authSession.findMany.mockResolvedValue([{ id: 's-live' }]);
+    await expect(
+      authSessionService.deadTransitKeyOwners({ workspaceAccessIds: ['wa-live', 'wa-gone', 'wa-gone'], sessionIds: ['s-live', 's-gone'] }),
+    ).resolves.toEqual({ workspaceAccessIds: ['wa-gone'], sessionIds: ['s-gone'] });
+  });
+
+  it('counts a login live only while its own row and its session are active and unexpired', async () => {
+    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([]);
+    db.authSession.findMany.mockResolvedValue([]);
+    await authSessionService.deadTransitKeyOwners({ workspaceAccessIds: ['wa-1'], sessionIds: ['s-1'] });
+    const live = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: expect.any(Date) } };
+    expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['wa-1'] }, status: AuthSessionStatus.ACTIVE, authSession: live },
+      select: { id: true },
+    });
+    expect(db.authSession.findMany).toHaveBeenCalledWith({ where: { id: { in: ['s-1'] }, ...live }, select: { id: true } });
+  });
+
+  it('skips the query for an empty kind', async () => {
+    db.authSession.findMany.mockResolvedValue([]);
+    await expect(authSessionService.deadTransitKeyOwners({ workspaceAccessIds: [], sessionIds: ['s-1'] })).resolves.toEqual({
+      workspaceAccessIds: [],
+      sessionIds: ['s-1'],
+    });
+    expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
   });
 });

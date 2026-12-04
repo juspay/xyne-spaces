@@ -72,6 +72,12 @@ export interface AuthSessionIdentity {
   workspaceId: string;
 }
 
+/** Transit key owners by kind: workspace logins (the JWT `wsa`) and, legacy, auth sessions (the JWT `sid`). */
+export interface TransitKeyOwnerIds {
+  workspaceAccessIds: string[];
+  sessionIds: string[];
+}
+
 /**
  * What a login flow needs from the auth session it just created: the JWT `sid` claim, the
  * landing workspace's access row, and the cap on JWT lifetime.
@@ -331,6 +337,35 @@ export class AuthSessionService {
       return null;
     }
     return access.id;
+  }
+
+  /**
+   * Of these workspace logins and auth sessions, the ones that are no longer live: deleted
+   * (revoked), expired, or a legacy REVOKED row. The encryption service asks before deleting
+   * registered transit keys and deletes only these, so a forged delete cannot drop a live
+   * login's key. Every id not returned is live.
+   */
+  async deadTransitKeyOwners(ids: TransitKeyOwnerIds): Promise<TransitKeyOwnerIds> {
+    const workspaceAccessIds = [...new Set(ids.workspaceAccessIds)];
+    const sessionIds = [...new Set(ids.sessionIds)];
+    const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
+    const [liveAccess, liveSessions] = await Promise.all([
+      workspaceAccessIds.length === 0
+        ? []
+        : db.authSessionWorkspaceAccess.findMany({
+            where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
+            select: { id: true },
+          }),
+      sessionIds.length === 0
+        ? []
+        : db.authSession.findMany({ where: { id: { in: sessionIds }, ...liveSession }, select: { id: true } }),
+    ]);
+    const liveAccessIds = new Set(liveAccess.map(row => row.id));
+    const liveSessionIds = new Set(liveSessions.map(row => row.id));
+    return {
+      workspaceAccessIds: workspaceAccessIds.filter(id => !liveAccessIds.has(id)),
+      sessionIds: sessionIds.filter(id => !liveSessionIds.has(id)),
+    };
   }
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
