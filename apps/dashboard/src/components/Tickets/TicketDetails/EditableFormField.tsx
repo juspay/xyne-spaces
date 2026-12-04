@@ -64,13 +64,18 @@ const normalizeBooleanSaveValue = (value: string): 'true' | 'false' | null => {
   return null;
 };
 
-// Turn URLs in a text value into links. Clicks/keys stop at the link so they don't open the editor.
+// An https:// or www. link (not http://). Brackets stay in the link only when balanced, so
+// ".../Mercury_(planet)" keeps its ")" but "(see https://x.com)" doesn't; trailing punctuation is dropped.
+const LINK_REGEX =
+  /((?:https:\/\/|(?<![\w./:@-])www\.)(?:[^\s<()[\]]|\([^\s<()]*\)|\[[^\s<[\]]*\])*(?:[^\s<()[\].,:;"'!?]|\([^\s<()]*\)|\[[^\s<[\]]*\]))/i;
+
+// Turn links in a text value into anchors. Clicks/keys stop at the link so they don't open the editor.
 const renderWithLinks = (text: string): React.ReactNode[] =>
-  text.split(/(https:\/\/[^\s<]+[^<.,:;"')\]\s])/i).map((part, i) =>
+  text.split(LINK_REGEX).map((part, i) =>
     i % 2 === 1 ? (
       <a
         key={i}
-        href={part}
+        href={/^https:\/\//i.test(part) ? part : `https://${part}`}
         target='_blank'
         rel='noopener noreferrer'
         className='text-primary hover:underline'
