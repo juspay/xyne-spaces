@@ -3,8 +3,8 @@ import { api } from '@xyne/shared';
 import { CommandAccessibility, CommandType } from '@/database/repositories/appCommandRepository';
 import { appCommandRepository, internal } from '../dashboard.helpers';
 
-/** GET /apps/channel/:channelId/commands: commands or shortcuts available in a channel (shortcuts carry appName). */
-export const listChannelCommands = controller(api.apps.channel.commands, async (input) => {
+/** GET /app-management/channel/:channelId/commands: commands or shortcuts available in a channel (shortcuts carry appName). */
+export const listChannelCommands = controller(api.appManagement.channel.commands, async (input) => {
   const { commandType, commandAccessibility } = input.query;
   const filter: { commandType: CommandType; commandAccessibility?: CommandAccessibility } = { commandType: commandType as CommandType };
   if (commandAccessibility && Object.values(CommandAccessibility).includes(commandAccessibility as CommandAccessibility)) {

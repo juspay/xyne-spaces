@@ -115,7 +115,7 @@ import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 import { initStorage } from '@/services/storage';
 
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
-import { appRoutes } from '@/apps';
+import { appManagementRoutes, appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
 import { mountApi, mountInternalApi } from '@/framework/api';
@@ -310,6 +310,9 @@ export class App {
     // With the ingress transit proxy deployed, every /api/apps call must come through it.
     // (Typed /apps routes get the same check from the framework.)
     this.app.use('/api/apps', requireTransitProxyIngress, appRoutes);
+    // The dashboard side of Xyne Apps (a user's login): kept out of /api/apps, which goes through the ingress
+    // transit proxy (bot traffic only). The typed ones are under api.appManagement.
+    this.app.use('/api/app-management', appManagementRoutes);
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
     // Internal S2S endpoints (trusted service-to-service calls)
