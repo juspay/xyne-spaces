@@ -29,7 +29,10 @@ const STATUS: Record<
 };
 
 const TOKEN_STEPS: Array<{ text: string; note: string }> = [
-  { text: 'In Notion, open notion.so/developers/tokens', note: ' · signed in with your own account' },
+  {
+    text: 'In Notion, open notion.so/developers/tokens',
+    note: ' · signed in with your own account',
+  },
   { text: 'New token → turn on Notion API access', note: '' },
   { text: 'Pick this workspace and an expiry, then Create token', note: ' · 7 days is enough' },
   { text: 'Copy the token and paste it here', note: ' · it reads every page you can see' },
@@ -199,7 +202,8 @@ function HistoryRow({
   const summary = job.summary;
   const failed = summary?.failed ?? [];
   const canvases = summary?.canvases ?? [];
-  const count = (pred: (c: (typeof canvases)[number]) => boolean): number => canvases.filter(pred).length;
+  const count = (pred: (c: (typeof canvases)[number]) => boolean): number =>
+    canvases.filter(pred).length;
   const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
   const movedCount = count(c => Boolean(c.moved));
   const unchangedCount = count(c => c.status === 'unchanged');
@@ -326,7 +330,9 @@ function HistoryRow({
                   <span
                     className={cn(
                       'truncate',
-                      c.status === 'created' || c.moved ? 'text-foreground' : 'text-muted-foreground',
+                      c.status === 'created' || c.moved
+                        ? 'text-foreground'
+                        : 'text-muted-foreground',
                     )}
                   >
                     {RESULT_LABEL[c.status]}
