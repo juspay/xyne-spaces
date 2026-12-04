@@ -9,8 +9,9 @@
  * - Gateway off: a direct call with the text the boxes hold (nothing is encrypted then).
  */
 import { config } from '@/config/env';
-import { type SealedChatMessage, chatMessages, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
-import { getEncryptionProvider } from '@/services/encryption/provider';
+import { type ExternalResponse, type SealedChatMessage, chatMessages, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts, gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
+import type { FieldFacts, GatewayAnswerName, UnreadableString } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 
 export interface LlmCredential {
@@ -38,16 +39,30 @@ export interface ChatCompletionResult {
 
 const CHAT_PATH = '/chat/completions';
 
-export async function chatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionResult> {
+/**
+ * The model's reply as it came: encrypted for this lane (every string) through the gateway, plain
+ * when it is off. The URL and key come from the backend for now (the caller's org credential);
+ * they move to the encryption service later, and then the backend sends neither.
+ */
+async function requestChat(request: ChatCompletionRequest): Promise<{ response: ExternalResponse; content: unknown; usage?: ChatCompletionResult['usage'] }> {
   const viaGateway = isEgressGatewayOn();
   const baseUrl = request.credential.baseUrl.replace(/\/+$/, '');
+  const timeoutMs = request.timeoutMs ?? config.llm?.requestTimeoutMs;
   const response = await sendExternal({
     operation: request.operation,
-    encryptReply: true,
     direct: { url: `${baseUrl}${CHAT_PATH}`, headers: { Authorization: `Bearer ${request.credential.apiKey}` } },
+    // Through the gateway: the AI target every AI call uses (Call AI too), with this org's URL and
+    // key for now; they move to the encryption service later, and then the backend sends neither.
+    target: {
+      type: 'ai-call',
+      path: CHAT_PATH,
+      baseUrl,
+      apiKey: request.credential.apiKey,
+      ...(timeoutMs ? { timeoutSecs: Math.min(900, Math.max(1, Math.ceil(timeoutMs / 1000))) } : {}),
+    },
     body: { model: request.model, stream: false, ...request.options, messages: chatMessages(request.messages, viaGateway) },
     ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
-    timeoutMs: request.timeoutMs ?? config.llm?.requestTimeoutMs,
+    timeoutMs,
   });
   if (response.status < 200 || response.status >= 300) {
     // Through the gateway the error body comes back encrypted; only the status is reported.
@@ -58,16 +73,63 @@ export async function chatCompletion(request: ChatCompletionRequest): Promise<Ch
     choices?: { message?: { content?: unknown } }[];
     usage?: ChatCompletionResult['usage'];
   } | null;
-  let content = answer?.choices?.[0]?.message?.content;
-  if (viaGateway && typeof content === 'string') {
-    // The proxy encrypts the answer for this lane; the caller parses it, so it is opened here.
-    ({ content } = await getEncryptionProvider().decryptRequest(
-      { content },
-      { proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } },
-    ));
-  }
+  // Token counts are numbers: never encrypted.
+  return { response, content: answer?.choices?.[0]?.message?.content, ...(answer?.usage ? { usage: answer.usage } : {}) };
+}
+
+/**
+ * For callers that only decide on the answer: the reply is never opened here. The encryption
+ * service parses it with the answer's contract (GATEWAY_ANSWERS[answer]) and returns bounded facts
+ * only (numbers, booleans, id-shaped strings); with the gateway off the same extractors run here.
+ */
+export async function chatCompletionFacts(
+  request: ChatCompletionRequest,
+  answer: GatewayAnswerName,
+): Promise<{ facts: FieldFacts; usage?: ChatCompletionResult['usage'] }> {
+  const { response, content, usage } = await requestChat(request);
   if (typeof content !== 'string') {
     throw new Error(`LLM ${request.operation} returned no content`);
   }
-  return { content, ...(answer?.usage ? { usage: answer.usage } : {}) };
+  if (response.viaGateway && !request.workspaceId) {
+    throw new Error(`LLM ${request.operation}: a gateway answer is read under a workspace's keys (workspaceId)`);
+  }
+  const facts = await gatewayAnswerFacts(answer, { ...response, body: { content } }, request.workspaceId ?? '');
+  return { facts: facts.content ?? {}, ...(usage ? { usage } : {}) };
+}
+
+/**
+ * For callers that store the answer: the reply as the workspace stores it (a box of workspace-DEK
+ * ciphertext; the text as it came with the gateway off), never opened here. Stored values are
+ * built from it with compose (e.g. recapSummary).
+ */
+export async function chatCompletionSealed(
+  request: ChatCompletionRequest,
+  answer: GatewayAnswerName,
+): Promise<{ reply: UnreadableString; facts: FieldFacts; usage?: ChatCompletionResult['usage'] }> {
+  const { response, content, usage } = await requestChat(request);
+  if (typeof content !== 'string') {
+    throw new Error(`LLM ${request.operation} returned no content`);
+  }
+  if (response.viaGateway && !request.workspaceId) {
+    throw new Error(`LLM ${request.operation}: a gateway answer is stored under a workspace's keys (workspaceId)`);
+  }
+  const { facts, sealed } = await gatewayAnswerSealed(answer, { ...response, body: { content } }, request.workspaceId ?? '');
+  if (!sealed.content) {
+    throw new Error(`LLM ${request.operation}: the encryption service returned no sealed reply`);
+  }
+  return { reply: sealed.content, facts: facts.content ?? {}, ...(usage ? { usage } : {}) };
+}
+
+/**
+ * The reply as it came. With the egress gateway on, that is the backend lane's ciphertext (GEK):
+ * nothing opens it here, so a caller that parses it does not work until it moves to
+ * chatCompletionFacts / chatCompletionSealed (radar, nudges, email classification, ticket
+ * cleaning: out of scope for now). With the gateway off, it is the model's text.
+ */
+export async function chatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionResult> {
+  const { content, usage } = await requestChat(request);
+  if (typeof content !== 'string') {
+    throw new Error(`LLM ${request.operation} returned no content`);
+  }
+  return { content, ...(usage ? { usage } : {}) };
 }

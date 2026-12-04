@@ -1,5 +1,5 @@
 /**
- * Compose templates added for area 2 of the unreadable-db conversion. Each one:
+ * Compose templates for unknown group mentions in sealed message HTML (probe and rewrite). Each one:
  * `export const fooTemplate = defineComposeTemplate({ name: 'foo', inputs: z.object({ … }), build })`
  * and an entry `foo: fooTemplate` below; compose.ts registers them all (COMPOSE_TEMPLATES).
  */
@@ -14,8 +14,8 @@ import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from '../../utils/u
  * (replaceUnknownGroupMentions). `groups` are the resolved groups in order of first appearance in
  * the original Slack text, each with its mention count there.
  */
-export const area2UnknownGroupMentionsTemplate = defineComposeTemplate({
-  name: 'area2UnknownGroupMentions',
+export const unknownGroupMentionsTemplate = defineComposeTemplate({
+  name: 'unknownGroupMentions',
   inputs: z.object({
     html: unreadableString(),
     groups: z.array(
@@ -37,13 +37,13 @@ export const area2UnknownGroupMentionsTemplate = defineComposeTemplate({
  * `unchanged` exactly when the marker is absent. The value itself is never stored. The marker is
  * fixed here (not an input) so the template answers only this one question.
  */
-export const area2UnknownGroupProbeTemplate = defineComposeTemplate({
-  name: 'area2UnknownGroupProbe',
+export const unknownGroupProbeTemplate = defineComposeTemplate({
+  name: 'unknownGroupProbe',
   inputs: z.object({ html: unreadableString() }),
   build: (inputs) => inputs.html.split(UNKNOWN_GROUP_MARKER).join(''),
 });
 
-export const AREA_2_TEMPLATES = {
-  area2UnknownGroupMentions: area2UnknownGroupMentionsTemplate,
-  area2UnknownGroupProbe: area2UnknownGroupProbeTemplate,
+export const MENTION_TEMPLATES = {
+  unknownGroupMentions: unknownGroupMentionsTemplate,
+  unknownGroupProbe: unknownGroupProbeTemplate,
 } as const;

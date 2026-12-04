@@ -43,8 +43,8 @@ export async function composeSafe<T extends ComposeTemplate>(
   return result;
 }
 
-/** `compose` for many values, in one encryption-service call; one result per request, in order. */
- async function composeBatch(
+/** `composeSafe` for many values, in one encryption-service call; one result per request, in order. */
+export async function composeBatch(
   requests: readonly ComposeRequest[],
   options: { workspaceId: string },
 ): Promise<ComposeResult[]> {

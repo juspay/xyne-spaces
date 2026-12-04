@@ -787,14 +787,17 @@ const MetricCard = ({ label, value }: { label: string; value: string }): ReactEl
   </div>
 );
 
-
 /**
  * An imported canvas's title. It is sealed, so the history API does not send it: it is read
  * through Zero, which decrypts it here, as every canvas title is.
  */
 function ImportedCanvasTitle({ canvasId }: { canvasId: string }): ReactElement {
   const [canvas] = useCachedQuery(queries.getCanvas({ canvasId }));
-  return <p className='truncate text-sm font-medium text-foreground'>{canvas?.title || 'Untitled'}</p>;
+  return (
+    <p className='truncate text-sm font-medium text-foreground'>
+      {(canvas as { title?: string } | undefined)?.title || 'Untitled'}
+    </p>
+  );
 }
 
 export default ConfluenceMigrationScreen;

@@ -1,7 +1,7 @@
 import type { JsonValue } from '@openfeature/server-sdk';
 import {
   type UnreadableString,
-  area1QuotedCandidateQuestionTemplate,
+  quotedCandidateQuestionTemplate,
   isRelatedDraftWorthLookingUp,
   normalizeRelatedDraft,
 } from '@xyne/shared';
@@ -162,7 +162,7 @@ const quoteText = (kind: CandidateKind, text: string): string => {
 /**
  * One question about a candidate: the candidate quoted, then `question`. Text holding sealed
  * values (a chat thread's messages, a hit's message or description) is quoted by a compose
- * (area1QuotedCandidateQuestion, the same quoting) and goes out as one sealed value.
+ * (quotedCandidateQuestion, the same quoting) and goes out as one sealed value.
  */
 const candidateQuestion = async (
   candidate: Candidate,
@@ -172,7 +172,7 @@ const candidateQuestion = async (
   if (typeof candidate.text === 'string') return `${quoteText(candidate.kind, candidate.text)}\n${question}`;
   const result = await composeSafe(
     {
-      template: area1QuotedCandidateQuestionTemplate,
+      template: quotedCandidateQuestionTemplate,
       inputs: {
         header: `Candidate ${KIND_NAMES[candidate.kind]}`,
         question,

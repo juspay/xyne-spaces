@@ -1,6 +1,6 @@
 /**
  * Pure text helpers for AI prompts built from sealed values (compose templates in
- * enc-contracts/templates/area1.ts). They run next to the plaintext, inside the encryption
+ * enc-contracts/templates/aiPrompts.ts). They run next to the plaintext, inside the encryption
  * service, so the backend never reads the text they shape.
  */
 

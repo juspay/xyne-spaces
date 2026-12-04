@@ -15,7 +15,7 @@
  *   extension, and the copy of a box is `{}`. Middleware gets the args as the caller passed them,
  *   before every query extension, so encryption gets the text.
  *
- * Raw queries ($queryRaw / $executeRaw) are not models and pass through untouched.
+ * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { UnreadableString } from '@xyne/shared';

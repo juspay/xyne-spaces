@@ -7,8 +7,8 @@ import { WebClient } from '@slack/web-api';
 import { getBotConfigByWorkspaceId } from '@/migration/slack/slackMigrationBotConfig';
 import { composeSafe } from '@/services/encryption/compose';
 import {
-  area2UnknownGroupMentionsTemplate,
-  area2UnknownGroupProbeTemplate,
+  unknownGroupMentionsTemplate,
+  unknownGroupProbeTemplate,
   type ComposeInputs,
   type UnreadableString,
 } from '@xyne/shared';
@@ -20,7 +20,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 /** Compose calls in flight at once while scanning a batch (one per stored value probed). */
 const PROBE_CONCURRENCY = 20;
 
-type ResolvedGroups = ComposeInputs<typeof area2UnknownGroupMentionsTemplate>['groups'];
+type ResolvedGroups = ComposeInputs<typeof unknownGroupMentionsTemplate>['groups'];
 
 /**
  * The groups an imported Slack message mentions, resolved to Xyne groups, in order of first
@@ -79,7 +79,7 @@ async function resolveMentionedGroups(
 
 /**
  * storedHtml (sealed) with its <span>@unknown group</span> instances replaced by the groups'
- * spans: composed (area2UnknownGroupMentions, which skips groups already resolved in the HTML),
+ * spans: composed (unknownGroupMentions, which skips groups already resolved in the HTML),
  * since the server cannot read the HTML. Null when nothing changed.
  */
 async function resolveUnknownGroupsInContent(
@@ -89,7 +89,7 @@ async function resolveUnknownGroupsInContent(
 ): Promise<UnreadableString | null> {
   if (groups.length === 0) return null;
   const result = await composeSafe(
-    { template: area2UnknownGroupMentionsTemplate, inputs: { html: storedHtml, groups }, current: storedHtml },
+    { template: unknownGroupMentionsTemplate, inputs: { html: storedHtml, groups }, current: storedHtml },
     { workspaceId },
   );
   return result.unchanged ? null : result.value;
@@ -103,7 +103,7 @@ async function resolveUnknownGroupsInContent(
 async function holdsUnknownGroup(html: UnreadableString | null, workspaceId: string): Promise<boolean> {
   if (!html) return false;
   const probe = await composeSafe(
-    { template: area2UnknownGroupProbeTemplate, inputs: { html }, current: html },
+    { template: unknownGroupProbeTemplate, inputs: { html }, current: html },
     { workspaceId },
   );
   return !probe.unchanged;

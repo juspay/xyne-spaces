@@ -33,7 +33,7 @@ import {
   FormFieldType,
   OrgLLMServiceAccountPurpose,
   UnreadableString,
-  area1PriorityPromptTemplate,
+  priorityPromptTemplate,
   derive,
 } from '@xyne/shared';
 import {
@@ -253,7 +253,7 @@ export class EmailClassificationService {
 
   /**
    * The priority prompt with the email filled in; every engine gets exactly this. The desk's own
-   * prompt is sealed, so it is filled by the area1PriorityPrompt template (which falls back to
+   * prompt is sealed, so it is filled by the priorityPrompt template (which falls back to
    * the default prompt when it has no text) and comes back sealed, one whole value.
    */
   private async buildPriorityPrompt(
@@ -268,7 +268,7 @@ export class EmailClassificationService {
     if (!workspaceId) throw new Error('Priority prompt: the desk workspace is required for its custom prompt');
     const result = await composeSafe(
       {
-        template: area1PriorityPromptTemplate,
+        template: priorityPromptTemplate,
         inputs: { customPrompt, defaultPrompt: DEFAULT_PRIORITY_PROMPT, subject: emailSubject, body: emailBody },
       },
       { workspaceId },
@@ -823,7 +823,6 @@ export class EmailClassificationService {
     // Parse and validate priority
     const priorityStr = String(priorityRaw).trim().toUpperCase();
     logger.info('[PriorityClassification] Parsed priority string', {
-      original: priorityRaw,
       parsed: priorityStr,
     });
 

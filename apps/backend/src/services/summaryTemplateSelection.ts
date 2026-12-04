@@ -194,18 +194,3 @@ export async function pickSummaryTemplateWithXor(
   return answer?.type === 'choice' ? answer.choice : null;
 }
 
-export function parseSelectedSummaryTemplate(
-  content: string,
-  templates: SummaryTemplateCandidate[]
-): SummaryTemplateCandidate | null {
-  const jsonMatch = content.match(/\{[\s\S]*?\}/);
-  if (!jsonMatch) return null;
-
-  try {
-    const parsed = JSON.parse(jsonMatch[0]) as { templateId?: unknown };
-    if (typeof parsed.templateId !== 'string') return null;
-    return templates.find((template) => template.id === parsed.templateId) ?? null;
-  } catch {
-    return null;
-  }
-}

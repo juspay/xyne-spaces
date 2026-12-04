@@ -1,6 +1,6 @@
 import { conversationService } from '@/services/conversationService';
 import { AttachmentEntityType, MessageType, derive, joinTextTemplate, type DerivedFacts, type UnreadableString } from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/compose';
+import { composeBatch, composeSafe } from '@/services/encryption/compose';
 import { logger } from '@/utils/logger';
 import { ChatEventType, ChatActionResponse, ChannelHistoryResponse, ChannelHistoryCursor, ChannelHistoryItem, ConversationRepliesResponse, ConversationRepliesCursor, ConversationRepliesItem } from '../types';
 import { UploadedFileResult } from '@/services/fileUploadService';
@@ -32,6 +32,25 @@ import { deleteConversationMessageTx } from '@/bypassAcl/transactions/conversati
  * @param createdAt - Custom creation timestamp (optional)
  * @returns The result containing conversation and message IDs
  */
+/**
+ * Each message's `cleanContent`: its content with the HTML tags removed (joinText's `stripTags`),
+ * sealed, in one compose call for the whole list. The text is never read here.
+ */
+async function cleanContents(
+  messages: readonly { messageId: string; content: UnreadableString }[],
+  workspaceId: string,
+): Promise<Map<string, UnreadableString>> {
+  const results = await composeBatch(
+    messages.map((m) => ({ template: joinTextTemplate, inputs: { parts: [{ sealed: m.content, steps: ['stripTags'] }] } })),
+    { workspaceId },
+  );
+  const byId = new Map<string, UnreadableString>();
+  results.forEach((result, i) => {
+    if (!result.unchanged) byId.set(messages[i].messageId, result.value);
+  });
+  return byId;
+}
+
 export async function findOrCreateConversation(
     channelId: string,
     userId: string,
@@ -315,6 +334,7 @@ export async function getChannelHistory(
       : [];
     const textIsEmptyById = new Map(initialMessages.map((m, i) => [m.messageId, contentFacts[i]?.content?.textIsEmpty ?? true]));
     const sentAnAttachment = workspaceId && initialMessages.some((m) => m.hasAttachment) ? await attachmentOnlyText(workspaceId) : null;
+    const cleanById = workspaceId ? await cleanContents(initialMessages, workspaceId) : new Map<string, UnreadableString>();
 
     const validItems: ChannelHistoryItem[] = [];
     for (const conversation of conversations) {
@@ -334,10 +354,10 @@ export async function getChannelHistory(
         continue;
       }
 
-      // TODO(sealed): cleanContent stripped HTML tags; no compose template does that yet, so it
-      // carries the content as stored.
       const cleanContent =
-        textIsEmptyById.get(message.messageId) && message.hasAttachment && sentAnAttachment ? sentAnAttachment : message.content;
+        textIsEmptyById.get(message.messageId) && message.hasAttachment && sentAnAttachment
+          ? sentAnAttachment
+          : (cleanById.get(message.messageId) ?? message.content);
 
       const attachments = message.hasAttachment
         ? (attachmentsByMessageId.get(message.messageId) ?? [])
@@ -438,15 +458,15 @@ export async function getConversationReplies(
     const attachmentsFor = new Map<string, Awaited<ReturnType<typeof appAttachments>>>();
     for (const [messageId, atts] of attachmentsByMessageId) attachmentsFor.set(messageId, await appAttachments(atts, conversation.workspaceId));
 
+    const cleanById = await cleanContents(messages, conversation.workspaceId);
     const itemsResults: ConversationRepliesItem[] = messages.map((message, index) => {
       const attachments = message.hasAttachment
         ? (attachmentsByMessageId.get(message.messageId) ?? [])
         : [];
 
-      // TODO(sealed): cleanContent stripped HTML tags; no compose template does that yet, so it
-      // carries the content as stored.
       const textIsEmpty = contentFacts[index]?.content?.textIsEmpty ?? true;
-      const cleanContent = textIsEmpty && message.hasAttachment && sentAnAttachment ? sentAnAttachment : message.content;
+      const cleanContent =
+        textIsEmpty && message.hasAttachment && sentAnAttachment ? sentAnAttachment : (cleanById.get(message.messageId) ?? message.content);
 
       const item: ConversationRepliesItem = {
         messageId: message.messageId,

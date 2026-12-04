@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import {
   OrgLLMServiceAccountPurpose,
   isHumanApplied,
@@ -7,15 +6,16 @@ import {
   type AppliedTag,
   type ThreadTypeEntry,
   derive,
+  type ThreadTypeCitation,
 } from '@xyne/shared';
 import { readFacts } from '@/database/readFacts';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';
 import type { SealedChatMessage } from '@/services/encryption/egress';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { logLLMCallStart, logLLMError, logLLMSuccess } from '@/agents/agentLogger';
+import { logLLMCallStart, logLLMError } from '@/agents/agentLogger';
 import {
   orgLLMCredentialService,
   type OrgLLMCredential,
@@ -470,7 +470,7 @@ async function callLiteLLM(
   model: string,
   messages: SealedChatMessage[],
   workspaceId: string,
-): Promise<string> {
+): Promise<ThreadTypeCitation[] | null> {
   // OpenAI 400s on unrecognised body params, so the toggle is gated on the model.
   const supportsThinkingToggle = /glm/i.test(model);
 
@@ -479,7 +479,8 @@ async function callLiteLLM(
 
   for (let attempt = 0; ; attempt++) {
     try {
-      const { content } = await chatCompletion({
+      // The reply is never opened here: the extractor parses it into thread types and ids.
+      const { facts } = await chatCompletionFacts({
         credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
         model,
         messages,
@@ -491,9 +492,10 @@ async function callLiteLLM(
         },
         timeoutMs: REQUEST_TIMEOUT_MS,
         operation: AGENT_NAME,
-      });
-      logLLMSuccess(AGENT_NAME, content);
-      return content;
+      }, 'threadTypes');
+      const citations = facts.threadTypeCitations ?? null;
+      logger.info(`[${AGENT_NAME}] Success`, { threadTypes: citations?.length ?? 0 });
+      return citations;
     } catch (error) {
       const rateLimited = error instanceof Error && error.message.endsWith('answered 429');
       if (rateLimited && attempt < RATE_LIMIT_MAX_RETRIES) {
@@ -545,25 +547,8 @@ interface Classification {
 /** No more than this many citations per type, matching what the prompt asks for. */
 const MAX_SOURCES_PER_TYPE = 3;
 
-// Lenient on purpose: the model's raw shape is untrusted. Anything unrecognised is dropped
-// rather than failing the whole job. Both the current object form and a bare list of names
-// are accepted — a smaller model asked for objects will sometimes answer with strings.
-const RawTypeSchema = z.union([
-  z.string(),
-  z.object({
-    name: z.string().nullish(),
-    // Tolerate a bare string as well as an array: models collapse single-element arrays
-    // even when the schema asks for one.
-    sourceMessageIds: z.union([z.string(), z.array(z.string())]).nullish(),
-  }),
-]);
-
-const RawOutputSchema = z.object({
-  threadTypes: z.union([RawTypeSchema, z.array(RawTypeSchema)]).nullish(),
-});
-
-const asArray = <T,>(value: T | T[] | null | undefined): T[] =>
-  Array.isArray(value) ? value : value == null ? [] : [value];
+// The model's raw shape (a list of { name, sourceMessageIds } or bare names) is read by the
+// threadTypeCitations extractor, leniently: anything unrecognised is dropped there.
 
 /**
  * Coerce onto the closed vocabulary. Near-misses (case, hyphens, whitespace) are worth
@@ -619,11 +604,9 @@ async function classifyThread(
     workspaceId,
   );
 
-  // Strip reasoning blocks and pull the first JSON object out — models wrap output in
-  // prose or fences no matter how firmly the prompt says not to.
-  const cleaned = output.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-  const parsed = RawOutputSchema.parse(JSON.parse(jsonMatch ? jsonMatch[0] : cleaned));
+  // The extractor pulled the JSON out of the reply (reasoning blocks and prose dropped) and
+  // normalised the names; null when the reply held no JSON object.
+  if (output === null) throw new Error('Message classifier reply held no JSON object');
 
   // Only ids that were actually sent. Blocks a hallucinated citation, which would otherwise
   // become a Prisma update against a message that does not exist.
@@ -633,24 +616,24 @@ async function classifyThread(
   const threadTypes: ClassifiedType[] = [];
   const seen = new Set<string>();
 
-  for (const raw of asArray(parsed.threadTypes)) {
-    const rawName = typeof raw === 'string' ? raw : raw.name;
+  for (const raw of output) {
+    const rawName = raw.name;
     const name = coerce(rawName, validThreadTypes);
     if (!name) {
-      logger.warn('[MessageClassifier] Unusable thread type; dropping', { returned: rawName });
+      logger.warn('[MessageClassifier] Unusable thread type; dropping', { returnedChars: String(rawName ?? '').length });
       continue;
     }
     // A model asked for several types will sometimes repeat one; first citation wins.
     if (seen.has(name)) continue;
     seen.add(name);
 
-    const cited = typeof raw === 'string' ? [] : asArray(raw.sourceMessageIds);
+    const cited = raw.sourceMessageIds;
     const sourceMessageIds = [...new Set(cited)]
       .filter(id => {
         if (sentIds.has(id)) return true;
         logger.warn('[MessageClassifier] Type cited an unknown message id; dropping citation', {
           type: name,
-          returned: id,
+          returnedIdChars: String(id).length,
         });
         return false;
       })
@@ -661,7 +644,7 @@ async function classifyThread(
 
   if (threadTypes.length === 0) {
     logger.warn('[MessageClassifier] Model returned no usable thread type', {
-      returned: parsed.threadTypes,
+      returnedCount: output.length,
     });
   }
 

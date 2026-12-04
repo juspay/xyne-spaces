@@ -324,7 +324,8 @@ function tryParseJson(raw: string): { ok: true; value: unknown } | { ok: false; 
     const sliced = attempt(cleaned.slice(start, end + 1));
     if (sliced) return sliced;
   }
-  return { ok: false, error: cleaned.slice(0, 200) || '(empty response)' };
+  // Never the reply itself (it is logged and fed back as the error): its size only.
+  return { ok: false, error: cleaned ? `no JSON object in ${cleaned.length} chars` : '(empty response)' };
 }
 
 class RadarParser {

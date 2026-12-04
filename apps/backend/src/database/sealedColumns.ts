@@ -35,6 +35,11 @@ export const SEALED_COLUMNS = {
   Dashboard: ['description'],
   // Claw's set-meta stores it as workspace-key ciphertext (POST /dashboard/claw/set-meta).
   DynamicDashboard: ['description'],
+  // The recap's JSON, built from the summariser's reply by compose (recapSummary).
+  Recap: ['summary'],
+  // A nudge's title and description (model text). Its `actions` JSON still holds the model's
+  // suggestions in plain form: sealed whole once the nudge mutator and engine read it as facts.
+  SurfaceNudge: ['title', 'description'],
   DelayedMessage: ['content'],
   DraftMessage: ['content'],
   EmailChannelPreference: ['classificationPrompt', 'priorityClassificationPrompt'],

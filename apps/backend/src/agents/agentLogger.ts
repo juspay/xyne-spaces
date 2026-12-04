@@ -16,7 +16,6 @@
 import type { TraceEvent } from '@/agents/llmClient';
 import { logger } from '../utils/logger.js';
 
-const MAX_OUTPUT_LOG_LENGTH = 1000;
 
 /**
  * Creates an onEvent handler that logs LLM call activity for a JAF agent.
@@ -86,18 +85,14 @@ export function logLLMCallStart(
  * Log successful LLM response for direct framework calls.
  *
  * @param agentName - Short label shown in brackets
- * @param content - Raw LLM output content
+ * @param content - Raw LLM output content (only its length is logged)
  */
 export function logLLMSuccess(
   agentName: string,
   content: string,
 ): void {
-  const prefix = `[${agentName}]`;
-  const truncated =
-    content.length > MAX_OUTPUT_LOG_LENGTH
-      ? `${content.slice(0, MAX_OUTPUT_LOG_LENGTH)}… [truncated]`
-      : content;
-  logger.info(`${prefix} Success: ${truncated}`);
+  // The model's answer can hold what it was given (sealed text): only its size is logged.
+  logger.info(`[${agentName}] Success`, { chars: content.length });
 }
 
 /**

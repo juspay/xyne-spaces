@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
 import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, parseGenericQuery, normalizeValueForOperator, FieldType, PARTIAL_MATCH_OPERATORS } from './types';
 import { GenericFieldRegistry } from './genericFieldRegistry';
 import { GenericQueryBuilder } from './genericQueryBuilder';

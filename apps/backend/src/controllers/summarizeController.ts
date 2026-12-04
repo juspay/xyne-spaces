@@ -5,12 +5,13 @@ import {
   summarizeStream,
   type ThreadSummaryInput,
   type SummarizerContext,
-  type StreamChunk,
 } from '@/agents/summariser';
 import { AgentsConfig } from '@/agents/config';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
+import { answerForCaller } from '@/framework/answerEncryption';
+import { openEventField } from '@/framework/unreadableResponse';
 import { redisService } from '@/services/redisService';
 import { convertToBase64 } from '@/utils/attachmentBase64';
 import { convertToJAFAttachment } from '@/agents/xyne-ai/utils/attachmentConverter';
@@ -119,7 +120,7 @@ export class SummarizeController {
       const dateFrom = threadMessages.length > 0 ? getISOString(threadMessages[0].createdAt) : undefined;
       const dateTo = threadMessages.length > 0 ? getISOString(threadMessages[threadMessages.length - 1].createdAt) : undefined;
 
-      await this.streamSummarization(res, inputWithMapping, context, {
+      await this.streamSummarization(req, res, inputWithMapping, context, {
         type: 'thread',
         conversationId,
         channelId: conversation.channelId,
@@ -193,7 +194,7 @@ export class SummarizeController {
             const cachedData = JSON.parse(cached);
             if (cachedData.emailCount === emailCount) {
               logger.info(`Serving cached email summary for conversation: ${conversationId}`);
-              return this.sendCachedSummary(res, cachedData);
+              return this.sendCachedSummary(req, res, cachedData);
             }
             logger.info(`Cache stale for conversation ${conversationId}: emailCount ${cachedData.emailCount} → ${emailCount}`);
           }
@@ -323,7 +324,7 @@ export class SummarizeController {
       const dateFrom = threadMessages.length > 0 ? getISOString(threadMessages[0].createdAt) : undefined;
       const dateTo = threadMessages.length > 0 ? getISOString(threadMessages[threadMessages.length - 1].createdAt) : undefined;
 
-      await this.streamSummarization(res, inputWithMapping, context, {
+      await this.streamSummarization(req, res, inputWithMapping, context, {
         type: 'emailThread',
         conversationId,
         channelId: conversation.channelId,
@@ -478,7 +479,7 @@ export class SummarizeController {
         conversationIdMapping,
       };
 
-      await this.streamSummarization(res, inputWithMapping, context, {
+      await this.streamSummarization(req, res, inputWithMapping, context, {
         type: 'channel',
         channelId,
         channelName: channel.name,
@@ -624,7 +625,7 @@ summarizeSearchMessage = async (req: Request, res: Response): Promise<void> => {
     const dateTo = new Date(Math.max(...timestamps)).toISOString();
 
     // Stream the response
-    await this.streamSummarization(res, inputWithMapping, context, {
+    await this.streamSummarization(req, res, inputWithMapping, context, {
       type: 'searchMessage',
       searchQuery,
       messageCount: searchMessages.length,
@@ -640,11 +641,8 @@ summarizeSearchMessage = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-  /**
-   * Helper method to stream summarization response
-   * Uses appropriate stream function based on type (thread vs channel)
-   */
-  private sendCachedSummary(res: Response, cachedData: { output: Record<string, any> }): void {
+  /** A cached summary, sent as the stream would send it. */
+  private async sendCachedSummary(req: Request, res: Response, cachedData: { output: unknown }): Promise<void> {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -654,12 +652,28 @@ summarizeSearchMessage = async (req: Request, res: Response): Promise<void> => {
     res.flushHeaders();
 
     res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`);
-    res.write(`data: ${JSON.stringify({ type: 'complete', output: cachedData.output })}\n\n`);
+    // The cached output is the summary's stored ciphertext: re-encrypted for this caller.
+    res.write(`data: ${await this.eventForCaller(req, { type: 'complete', output: cachedData.output })}\n\n`);
     res.write(`data: ${JSON.stringify({ type: 'end' })}\n\n`);
     res.end();
   }
 
+  /**
+   * One SSE event as JSON for the caller of `req`: storage ciphertext in it (the summary's JSON,
+   * sealed) re-encrypted to the caller's transit key (answerForCaller); an error event when the
+   * request names no key to encrypt it to.
+   */
+  private async eventForCaller(req: Request, event: Record<string, unknown>): Promise<string> {
+    const answer = await answerForCaller(req, event);
+    if (answer.kind === 'no-key') {
+      logger.warn('[Summarize] summary holds stored ciphertext but the request names no transit key; not sent');
+      return JSON.stringify({ type: 'error', error: 'This summary is encrypted for its caller, and the request names no transit key' });
+    }
+    return JSON.stringify(answer.body);
+  }
+
   private async streamSummarization(
+    req: Request,
     res: Response,
     input: ThreadSummaryInput,
     context: SummarizerContext,
@@ -691,32 +705,38 @@ summarizeSearchMessage = async (req: Request, res: Response): Promise<void> => {
     res.write(`data: ${JSON.stringify(startEvent)}\n\n`);
     if (typeof (res as any).flush === 'function') (res as any).flush();
 
-    const streamGenerator = summarizeStream(input, context);
+    const streamGenerator = summarizeStream(input, context, {
+      messageCount: metadata.messageCount,
+      participantCount: metadata.participants?.length,
+    });
 
     for await (const chunk of streamGenerator) {
       let eventData: string;
       
       if (chunk.type === 'complete') {
-        const completeData: Record<string, any> = { ...chunk };
-        if (metadata.conversationIdMapping) completeData.conversationIdMapping = metadata.conversationIdMapping;
-        if (metadata.messageIdMapping) completeData.messageIdMapping = metadata.messageIdMapping;
-        if (completeData.output) {
-          completeData.output = {
-            ...completeData.output,
-            messageCount: completeData.output.messageCount || metadata.messageCount || 0,
-            participantCount: completeData.output.participantCount || metadata.participants?.length || 0,
-          };
-        }
-        eventData = JSON.stringify(completeData);
+        // The summary's JSON is sealed: opened at the response boundary, then re-encrypted for
+        // the caller (the dashboard decrypts and parses it).
+        const completeData = openEventField(
+          {
+            type: 'complete',
+            output: chunk.output,
+            ...(metadata.conversationIdMapping ? { conversationIdMapping: metadata.conversationIdMapping } : {}),
+            ...(metadata.messageIdMapping ? { messageIdMapping: metadata.messageIdMapping } : {}),
+          },
+          'output',
+        );
+        eventData = await this.eventForCaller(req, completeData);
 
         if (cacheKey && completeData.output) {
+          // Cached as stored: the summary's ciphertext, re-encrypted per caller when served.
           const cacheValue = JSON.stringify({ output: completeData.output, emailCount, cachedAt: Date.now() });
           redisService.set(cacheKey, cacheValue, EMAIL_SUMMARY_CACHE_TTL).catch((err) => {
             logger.warn(`Failed to cache email summary for ${cacheKey}:`, err);
           });
         }
       } else {
-        eventData = JSON.stringify(chunk);
+        // Only errors besides `complete`: the sealed output is never in them.
+        eventData = JSON.stringify({ type: chunk.type, error: chunk.error });
       }
 
       res.write(`data: ${eventData}\n\n`);
@@ -739,7 +759,7 @@ summarizeSearchMessage = async (req: Request, res: Response): Promise<void> => {
         error: error instanceof Error ? error.message : 'Unknown error occurred',
       });
     } else {
-      const errorChunk: StreamChunk = {
+      const errorChunk = {
         type: 'error',
         error: error instanceof Error ? error.message : 'Unknown error occurred',
       };

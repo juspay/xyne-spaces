@@ -779,6 +779,7 @@ export class MicrosoftDeskService {
       },
       workspaceId,
       operation: 'graph.attachments.createUploadSession',
+      answer: 'outlookUploadSession',
     });
     if (!sessionRes.ok) {
       const errBody = await sessionRes.text();
@@ -929,6 +930,7 @@ export class MicrosoftDeskService {
             },
             workspaceId,
             operation: 'graph.messages.createReply',
+            answer: 'outlookDraft',
           });
 
           if (!createReplyResponse.ok) {

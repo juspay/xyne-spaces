@@ -47,6 +47,13 @@ export const EXTRACTORS = [
   'flowAppId',
   'stageMoveTo',
   'markupFormat',
+  'externalId',
+  'httpsUrl',
+  'decisionAnswers',
+  'templateChoice',
+  'threadTypeCitations',
+  'duplicateVerdict',
+  'messageRef',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -165,6 +172,24 @@ export interface ExtractorOutput {
   stageMoveTo: string | null;
   /** HTML (has tags) or markdown (starts with a heading); null when neither. */
   markupFormat: 'html' | 'markdown' | null;
+  /**
+   * The value when it is identifier-shaped (letters, digits and `-_.:@`, at most 256): an id a
+   * remote API answered (an event id, a message id). Null for anything else, so free text never
+   * comes back as a fact.
+   */
+  externalId: string | null;
+  /** The value when it is an https URL (at most 2048 characters); null otherwise. */
+  httpsUrl: string | null;
+  /** An LLM decision reply: per question id, its probability, integer level and id-shaped option. */
+  decisionAnswers: Record<string, { noul?: number; level?: number; choice?: string }> | null;
+  /** A summary template selection reply: the id-shaped template id. */
+  templateChoice: string | null;
+  /** A message classification reply: thread type names (upper snake case) and cited message ids. */
+  threadTypeCitations: { name: string; sourceMessageIds: string[] }[] | null;
+  /** A duplicate analysis reply: the verdict, without the model's reason. */
+  duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
+  /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
+  messageRef: string | null;
 }
 
 /**
@@ -240,6 +265,18 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
   emojiShortcodes: z.array(z.string()).optional(),
   textHash: z.string().nullable().optional(),
+  textDigest: z.string().optional(),
+  titleKeyDigest: z.string().optional(),
+  flowAppId: z.string().nullable().optional(),
+  stageMoveTo: z.string().nullable().optional(),
+  markupFormat: z.enum(['html', 'markdown']).nullable().optional(),
+  externalId: z.string().nullable().optional(),
+  httpsUrl: z.string().nullable().optional(),
+  decisionAnswers: z.record(z.string(), z.object({ noul: z.number().optional(), level: z.number().optional(), choice: z.string().optional() })).nullable().optional(),
+  templateChoice: z.string().nullable().optional(),
+  threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
+  duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
+  messageRef: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

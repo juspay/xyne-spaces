@@ -102,8 +102,6 @@ export interface ExternalRequest {
    * through the gateway or direct. The gateway is generic: nothing in it is per feature.
    */
   direct: { url: string; method?: string; headers?: Record<string, string> };
-  /** Through the gateway: encrypt every string of the answer for this lane (AI answers). */
-  encryptReply?: boolean;
   /**
    * One of our own in-cluster services (Claw): always sent direct, never through the gateway,
    * which only delivers to public https hosts. The body's boxes go as the values they hold, as
@@ -112,7 +110,7 @@ export interface ExternalRequest {
    * calling it; that flow is separate work.
    */
   inCluster?: boolean;
-  /** Only for the older named targets (webhook, call-litellm, gmail); otherwise built from `direct`. */
+  /** Only for the named targets (webhook, ai-call, gmail); otherwise built from `direct`. */
   target?: SealEventTarget;
   /** The JSON body, boxes included. */
   body: unknown;
@@ -141,7 +139,6 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
       url: request.direct.url,
       method: request.direct.method ?? 'POST',
       headers: { 'Content-Type': 'application/json', ...request.direct.headers },
-      ...(request.encryptReply ? { encryptReply: true } : {}),
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
     };
     const { sealed } = await getEncryptionProvider().sealEvent({

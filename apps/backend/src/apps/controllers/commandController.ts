@@ -344,8 +344,8 @@ export class CommandController {
           timeoutMs: 30_000,
           operation: 'app-command-dispatch',
         });
+        // The app's answer comes back encrypted for the backend's lane: only its status is read.
         appStatus = delivered.status;
-        if (typeof delivered.body === 'string') errorBody = delivered.body;
       } else {
         const dispatchInit: RequestInit = {
           method: 'POST',
@@ -364,7 +364,7 @@ export class CommandController {
       if (appStatus < 200 || appStatus >= 300) {
         logger.error('[COMMAND-DISPATCH] App webhook returned error', {
           status: appStatus,
-          body: errorBody.slice(0, 300),
+          bodyChars: errorBody.length,
         });
         if (userId) {
           await sendErrorNotice({

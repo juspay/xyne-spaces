@@ -1,8 +1,8 @@
 import {
   renderCallInvitationHtml,
   buildCallInvitationIcs,
-  area3CallInvitationHtmlTemplate,
-  area3CallInvitationIcsTemplate,
+  callInvitationHtmlTemplate,
+  callInvitationIcsTemplate,
   type UnreadableString,
 } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/compose';
@@ -103,7 +103,7 @@ async function buildInvitationPayload(params: CallInvitationParams) {
     composed(
       composeSafe(
         {
-          template: area3CallInvitationHtmlTemplate,
+          template: callInvitationHtmlTemplate,
           inputs: {
             ...htmlInput,
             startsAt: params.startsAt.getTime(),
@@ -118,7 +118,7 @@ async function buildInvitationPayload(params: CallInvitationParams) {
     composed(
       composeSafe(
         {
-          template: area3CallInvitationIcsTemplate,
+          template: callInvitationIcsTemplate,
           inputs: {
             ...icsInput,
             startsAt: params.startsAt.getTime(),
@@ -362,7 +362,7 @@ export async function sendCallChangeEmails(params: CallChangeEmailParams): Promi
     html = await composed(
       composeSafe(
         {
-          template: area3CallInvitationHtmlTemplate,
+          template: callInvitationHtmlTemplate,
           inputs: {
             ...htmlInput,
             startsAt: params.startsAt.getTime(),

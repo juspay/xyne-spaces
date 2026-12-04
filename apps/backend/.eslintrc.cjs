@@ -58,9 +58,9 @@ const REVEAL_IMPORT_PATTERNS = [{ group: ['**/enc-contracts/unreadable-string', 
 // `string` for the sealed columns, which `db` returns as UnreadableString.
 const SEALED_MODELS = [
   'Call', 'Canvas', 'CanvasComment', 'CanvasCommentThread', 'Channel', 'ChannelUserStatus', 'COE',
-  'Collection', 'Conversation', 'Dashboard', 'DelayedMessage', 'DraftMessage', 'EmailChannelPreference',
+  'Collection', 'Conversation', 'Dashboard', 'DynamicDashboard', 'DelayedMessage', 'DraftMessage', 'EmailChannelPreference',
   'EmailDraft', 'EmailSignature', 'Impact', 'Link', 'Message', 'MessageArtifact', 'MessageAttachment',
-  'RCA', 'Role', 'ScheduledMessage', 'SdlcTrack', 'SubTicket', 'Ticket', 'TicketDescription', 'User',
+  'RCA', 'Recap', 'Role', 'ScheduledMessage', 'SdlcTrack', 'SubTicket', 'SurfaceNudge', 'Ticket', 'TicketDescription', 'User',
   'UserPresence', 'Workspace',
 ];
 const DB_TYPES_MESSAGE =

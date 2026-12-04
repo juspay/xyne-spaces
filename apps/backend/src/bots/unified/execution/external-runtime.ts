@@ -15,6 +15,7 @@ import type {
 import type { ExecutionRequest } from '../orchestrator/execution-orchestrator.js';
 import {
   createContentEvent,
+  createSealedContentEvent,
   createToolOutputEvent,
   createDoneEvent,
   createErrorEvent,
@@ -22,8 +23,9 @@ import {
 } from '../types/index.js';
 import { sseParserRegistry } from '../adapters/index.js';
 import { logger } from '@/utils/logger';
-import { UnreadableString, joinTextTemplate } from '@xyne/shared';
-import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { UnreadableString, botStreamTextTemplate, joinTextTemplate } from '@xyne/shared';
+import { type ExternalResponse, externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
 import { composeSafe } from '@/services/encryption/compose';
 
 /**
@@ -105,11 +107,40 @@ class ExternalBotRuntime {
       timeoutMs: 120_000,
       operation: `external-bot:${definition.id}`,
     });
-    const text = typeof delivered.body === 'string' ? delivered.body : JSON.stringify(delivered.body ?? null);
     if (delivered.status < 200 || delivered.status >= 300) {
-      throw new Error(`External API error: ${delivered.status} - ${text}`);
+      // The status only: the bot's answer is encrypted for the backend's lane.
+      throw new Error(`External API error: ${delivered.status}`);
     }
-    yield* this.consumeResponse(new Response(text), definition);
+    // The answer comes back encrypted for the backend's lane and is never opened here: it is
+    // turned into the workspace's ciphertext and stored as the bot's message (sealed_content).
+    // Tool outputs and in-stream errors are not read through the gateway.
+    const workspaceId = context.triggerMessage?.workspaceId;
+    if (!workspaceId) throw new Error('External bot reply: no workspace to store it under');
+    const content = await this.sealedReply(definition, delivered, workspaceId);
+    yield createSealedContentEvent(content);
+    yield createDoneEvent();
+  }
+
+  /** The bot's reply text, sealed: the SSE stream joined by compose, or a JSON reply's text field. */
+  private async sealedReply(
+    definition: ExternalBotDefinition,
+    delivered: ExternalResponse,
+    workspaceId: string,
+  ): Promise<UnreadableString> {
+    const body = delivered.body;
+    if (definition.externalApi.responseType === 'streaming' || typeof body === 'string') {
+      // An SSE stream (or any non-JSON answer, a JSON string too) comes back as one string.
+      const { sealed } = await gatewayAnswerSealed('botStreamReply', { ...delivered, body: { content: body } }, workspaceId);
+      if (!sealed.content) throw new Error('External bot reply: no content');
+      if (definition.externalApi.responseType !== 'streaming') return sealed.content;
+      const built = await composeSafe({ template: botStreamTextTemplate, inputs: { reply: sealed.content } }, { workspaceId });
+      if (built.unchanged) throw new Error('External bot reply: botStreamText compose returned unchanged');
+      return built.value;
+    }
+    const { sealed } = await gatewayAnswerSealed('botJsonReply', delivered, workspaceId);
+    const content = sealed.content ?? sealed.message ?? sealed.response ?? sealed.text;
+    if (!content) throw new Error('External bot reply: no content, message, response or text field');
+    return content;
   }
 
   private async *consumeResponse(response: Response, definition: ExternalBotDefinition): AsyncGenerator<BotEvent> {

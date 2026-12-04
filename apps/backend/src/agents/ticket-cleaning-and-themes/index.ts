@@ -201,7 +201,7 @@ async function runJsonPrompt(
       options: { temperature: 0 },
       operation,
     });
-    logger.info(`[${operation}] LLM output`, { length: content.length, output: content });
+    logger.info(`[${operation}] LLM output`, { length: content.length });
     return content;
   } catch (error) {
     logger.error(`[${operation}] LLM run failed`, { error: error instanceof Error ? error.message : error });

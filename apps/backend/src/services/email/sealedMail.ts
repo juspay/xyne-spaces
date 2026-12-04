@@ -3,14 +3,14 @@
  * attachment's name). The backend never reads that text, so:
  * - Gmail: the whole message is built by the `mailMime` compose template and sent as
  *   `{ raw: <box> }`, which the egress gateway opens as one whole value.
- * - Microsoft Graph: JSON; each sealed field is a box built by `area3MailText`, sent as a whole value
+ * - Microsoft Graph: JSON; each sealed field is a box built by `mailText`, sent as a whole value
  *   through `sendExternal` (`microsoft-graph`).
  * Mail with no sealed part is built here with the same builder and sent as before.
  */
 import { randomBytes, randomUUID } from 'crypto';
 import {
   UnreadableString,
-  area3MailTextTemplate,
+  mailTextTemplate,
   buildMailMime,
   mailMimeTemplate,
   toBase64Url,
@@ -20,10 +20,11 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/compose';
 import { sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
 export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem';
 
-/** One part of a mail text: plain, a sealed value, or a sealed value with steps (see area3MailText). */
+/** One part of a mail text: plain, a sealed value, or a sealed value with steps (see mailText). */
 export type MailPart =
   | string
   | UnreadableString
@@ -221,17 +222,19 @@ export async function sendSealedGmailRaw(params: {
 }): Promise<{ id: string; threadId: string }> {
   const authorization = `Bearer ${params.accessToken}`;
   const response = await sendExternal({
-    target: { type: 'gmail', path: GMAIL_SEND_PATH, authorization },
+    // The answer comes back encrypted for this lane: its ids are read as facts.
+    target: { type: 'gmail', path: GMAIL_SEND_PATH, authorization, encryptReply: true },
     direct: { url: `https://gmail.googleapis.com${GMAIL_SEND_PATH}`, headers: { Authorization: authorization } },
     body: { raw: params.raw, ...(params.threadId && { threadId: params.threadId }) },
     workspaceId: params.workspaceId,
     operation: 'gmail.messages.send',
   });
-  const body = parseJsonBody(response.body) as { id?: string; threadId?: string; error?: { message?: string } } | null;
   if (response.status < 200 || response.status >= 300) {
-    throw new Error(`Gmail send failed (${response.status}): ${body?.error?.message ?? 'unknown error'}`);
+    // The status only: Google's error message is encrypted with the rest of the answer.
+    throw new Error(`Gmail send failed (${response.status})`);
   }
-  return { id: body?.id ?? '', threadId: body?.threadId ?? params.threadId ?? '' };
+  const facts = await gatewayAnswerFacts('gmailSendResult', { ...response, body: parseJsonBody(response.body) }, params.workspaceId);
+  return { id: facts.id?.externalId ?? '', threadId: facts.threadId?.externalId ?? params.threadId ?? '' };
 }
 
 function parseJsonBody(body: unknown): unknown {
@@ -245,7 +248,7 @@ function parseJsonBody(body: unknown): unknown {
 
 /**
  * One JSON field of a Graph request: the text when it is plain (base64 of its UTF-8 bytes with
- * `encoding: 'base64'`), else a box built by `area3MailText`, sent whole.
+ * `encoding: 'base64'`), else a box built by `mailText`, sent whole.
  */
 export async function graphMailField(
   text: MailText,
@@ -256,10 +259,10 @@ export async function graphMailField(
   if (plain !== null) return encoding === 'base64' ? Buffer.from(plain, 'utf8').toString('base64') : plain;
   if (!workspaceId) throw new Error('A mail with protected text needs its workspace');
   const result = await composeSafe(
-    { template: area3MailTextTemplate, inputs: { parts: mailTextParts(text), encoding } },
+    { template: mailTextTemplate, inputs: { parts: mailTextParts(text), encoding } },
     { workspaceId },
   );
-  if (result.unchanged) throw new Error('area3MailText compose returned no value');
+  if (result.unchanged) throw new Error('mailText compose returned no value');
   return result.value;
 }
 
@@ -292,6 +295,11 @@ export async function graphJsonRequest(params: {
   body: unknown;
   workspaceId?: string;
   operation: string;
+  /**
+   * The answer's fields the caller reads (GATEWAY_ANSWERS): through the gateway the answer comes
+   * back encrypted, so `json()` gives only these, as facts (ids, links), and `text()` only the status.
+   */
+  answer?: 'outlookDraft' | 'outlookUploadSession';
 }): Promise<GraphAnswer> {
   const authorization = `Bearer ${params.accessToken}`;
   if (!holdsBox(params.body)) {
@@ -311,11 +319,32 @@ export async function graphJsonRequest(params: {
   });
   const parsed = parseJsonBody(response.body);
   const ok = response.status >= 200 && response.status < 300;
+  if (!response.viaGateway) {
+    return {
+      ok,
+      status: response.status,
+      text: async () => (typeof parsed === 'string' ? parsed : JSON.stringify(parsed ?? null)),
+      json: async () => parsed,
+    };
+  }
+  // Through the gateway the answer is encrypted for this lane: never opened here.
+  const workspaceId = params.workspaceId;
+  const answer = params.answer;
   return {
     ok,
     status: response.status,
-    text: async () => (typeof parsed === 'string' ? parsed : JSON.stringify(parsed ?? null)),
-    json: async () => parsed,
+    text: async () => `HTTP ${response.status}`,
+    json: async () => {
+      if (!answer || !ok) return {};
+      const facts = await gatewayAnswerFacts(answer, { ...response, body: parsed }, workspaceId);
+      return answer === 'outlookDraft'
+        ? {
+            id: facts.id?.messageRef ?? undefined,
+            internetMessageId: facts.internetMessageId?.messageRef ?? undefined,
+            conversationId: facts.conversationId?.messageRef ?? undefined,
+          }
+        : { uploadUrl: facts.uploadUrl?.httpsUrl ?? undefined };
+    },
   };
 }
 

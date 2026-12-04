@@ -5,7 +5,8 @@ import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForPlaintext } from '@/services/callAi/gatewayLlm';
+import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForFacts, runLlmOnGatewayForPlaintext, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import type { FieldFacts, GatewayAnswerName } from '@xyne/shared';
 import { isDirectLlmConfigured, runLlmDirect } from '@/services/callAi/directLlm';
 import type { SealedText } from '@/services/encryption/egress';
 
@@ -33,6 +34,11 @@ export type StreamingLlmFailureReason =
 
 export type StreamingLlmResult =
   | { ok: true; content: string }
+  | { ok: false; reason: StreamingLlmFailureReason; error?: string };
+
+/** executeLlmFacts' result: the reply's facts, never its text. */
+export type LlmFactsResult =
+  | { ok: true; facts: FieldFacts }
   | { ok: false; reason: StreamingLlmFailureReason; error?: string };
 
 // Per-user recording-summary model tier. 'fast' (default) uses
@@ -210,15 +216,49 @@ export async function executeStreamingLlmRequest(
 }
 
 /**
- * With the transit proxy, the detailed-summary canvas (and the template choice it uses) runs on
- * the egress gateway like the summary, but its reply is decrypted here: the canvas, marked items
- * and notifications are built from the text.
+ * The reply's facts (GATEWAY_ANSWERS[answer]) for an output the backend only decides on (the
+ * summary template choice). Through the egress gateway the reply is never opened here: the
+ * extractor parses it into bounded values. Direct (no gateway), the same extractor runs here.
  */
-const PLAINTEXT_GATEWAY_OPERATIONS = new Set([
-  'detailed_summary_generation',
-  'summary_template_selection',
-  'recording_summary_template_selection',
-]);
+export async function executeLlmFacts(options: ExecuteStreamingLlmOptions, answer: GatewayAnswerName): Promise<LlmFactsResult> {
+  const callId = options.callId || 'unknown';
+  const prompt = {
+    userPrompt: options.userPrompt,
+    ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+    model: resolveSummaryModel(options.modelType),
+    ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+  };
+  try {
+    if (isGatewayLlmEnabled()) {
+      const call = options.callId ? await repositories.calls.findByExternalId(options.callId) : null;
+      if (!call?.workspaceId) {
+        logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'no_workspace' });
+        return { ok: false, reason: 'litellm_credentials_missing' };
+      }
+      const facts = await runLlmOnGatewayForFacts({ ...prompt, operation: options.operation, callId, workspaceId: call.workspaceId }, answer);
+      return { ok: true, facts };
+    }
+    if (!isDirectLlmConfigured()) {
+      logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
+      return { ok: false, reason: 'litellm_credentials_missing' };
+    }
+    const content = await runLlmDirect(prompt);
+    const facts = await gatewayAnswerFacts(answer, { status: 200, body: { content }, viaGateway: false }, '');
+    return { ok: true, facts: facts.content ?? {} };
+  } catch (error) {
+    if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
+    const message = errorMessage(error);
+    logger.warn(`[${callId}] ${options.operation}_facts_failed`, { error: message });
+    return { ok: false, reason: 'exception', error: message };
+  }
+}
+
+/**
+ * With the transit proxy, the detailed-summary canvas runs on the egress gateway like the
+ * summary, but its reply is decrypted here: the canvas, marked items and notifications are built
+ * from the text (to move to the extractor, as the template choice did: executeLlmFacts).
+ */
+const PLAINTEXT_GATEWAY_OPERATIONS = new Set(['detailed_summary_generation']);
 
 async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';

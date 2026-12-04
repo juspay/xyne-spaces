@@ -8,6 +8,7 @@
 import { type GCalEvent, type GCalListResponse } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
 import { sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
 
@@ -168,23 +169,22 @@ export async function writeGoogleEventSealed(params: {
     body: params.body,
     workspaceId: params.workspaceId,
     timeoutMs: 30_000,
+    // The answer comes back encrypted for this lane: only its id and link are read, as facts.
     operation: params.eventId ? 'google-calendar.events.patch' : 'google-calendar.events.insert',
   });
   if (params.eventId && (res.status === 404 || res.status === 410)) {
     throw new GoogleCalendarEventGoneError(params.eventId);
   }
-  let answer: unknown = res.body;
-  if (typeof answer === 'string') {
-    try {
-      answer = answer ? JSON.parse(answer) : null;
-    } catch {
-      // Not JSON: kept as text for the error below.
-    }
-  }
   if (res.status < 200 || res.status >= 300) {
-    throw new Error(`Google Calendar API ${res.status}: ${typeof answer === 'string' ? answer : JSON.stringify(answer)}`);
+    // The status only: the answer can echo the sealed event.
+    throw new Error(`Google Calendar API ${res.status}`);
   }
-  return (answer ?? {}) as Pick<GCalEvent, 'id' | 'htmlLink'>;
+  const facts = await gatewayAnswerFacts('googleCalendarEvent', res, params.workspaceId);
+  const event: Pick<GCalEvent, 'id' | 'htmlLink'> = {
+    id: facts.id?.externalId ?? undefined,
+    htmlLink: facts.htmlLink?.httpsUrl ?? undefined,
+  };
+  return event;
 }
 
 /**

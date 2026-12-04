@@ -239,6 +239,10 @@ function formatEventForSSE(event: BotEvent): Record<string, unknown> {
         messageId: event.messageId,
       };
 
+    case 'sealed_content':
+      // The reply is stored sealed; the client gets the message through Zero, never its text here.
+      return { type: 'sealed_content', messageId: event.messageId };
+
     case 'message_created':
       return {
         type: 'message_created',

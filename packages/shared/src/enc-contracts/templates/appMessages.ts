@@ -1,5 +1,6 @@
 /**
- * Compose templates added for area 0 of the unreadable-db conversion. Each one:
+ * Compose templates for app and bot message content (app shortcuts, ticket suggestions, Pulse
+ * items and merchants, app actions, bot mentions, stored message content). Each one:
  * `export const fooTemplate = defineComposeTemplate({ name: 'foo', inputs: z.object({ … }), build })`
  * and an entry `foo: fooTemplate` below; compose.ts registers them all (COMPOSE_TEMPLATES).
  */
@@ -111,7 +112,49 @@ export const storedMessageContentTemplate = defineComposeTemplate({
   },
 });
 
-export const AREA_0_TEMPLATES = {
+/**
+ * An external bot's streamed (SSE) reply as the message it posts, read as the bot runtime's
+ * default SSE parser reads it: blank-line separated messages; each `data:` that is JSON adds its
+ * `content` string, any other `data:` (except `[DONE]`) adds itself.
+ */
+export const botStreamTextTemplate = defineComposeTemplate({
+  name: 'botStreamText',
+  inputs: z.object({ reply: unreadableString() }),
+  build: ({ reply }) => {
+    let full = '';
+    const flush = (lines: string[]) => {
+      let data: string | undefined;
+      for (const line of lines) {
+        if (line.startsWith('data:')) data = line.slice(5).trim();
+      }
+      if (data === undefined || data === '' || data === '[DONE]') return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        full += data;
+        return;
+      }
+      if (parsed && typeof parsed === 'object' && typeof (parsed as { content?: unknown }).content === 'string') {
+        full += (parsed as { content: string }).content;
+      }
+    };
+    let message: string[] = [];
+    for (const raw of (reply as unknown as string).split('\n')) {
+      const line = raw.trim();
+      if (!line) {
+        if (message.length > 0) flush(message);
+        message = [];
+        continue;
+      }
+      if (line.startsWith('event:') || line.startsWith('data:')) message.push(line);
+    }
+    if (message.length > 0) flush(message);
+    return full;
+  },
+});
+
+export const APP_MESSAGE_TEMPLATES = {
   storedMessageContent: storedMessageContentTemplate,
   appShortcutFlowJson: appShortcutFlowJsonTemplate,
   appShortcutText: appShortcutTextTemplate,
@@ -120,4 +163,5 @@ export const AREA_0_TEMPLATES = {
   pulseMerchant: pulseMerchantTemplate,
   appActionActioned: appActionActionedTemplate,
   botMentionQuestionHtml: botMentionQuestionHtmlTemplate,
+  botStreamText: botStreamTextTemplate,
 } as const;

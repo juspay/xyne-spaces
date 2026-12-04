@@ -24,10 +24,10 @@ import { parseLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData 
 
 export { defineComposeTemplate, type ComposeTemplate, type ComposeInputs, type ComposeResult } from './composeDefine.js';
 import { defineComposeTemplate, type ComposeTemplate } from './composeDefine.js';
-import { AREA_0_TEMPLATES } from './templates/area0.js';
-import { AREA_1_TEMPLATES } from './templates/area1.js';
-import { AREA_2_TEMPLATES } from './templates/area2.js';
-import { AREA_3_TEMPLATES } from './templates/area3.js';
+import { APP_MESSAGE_TEMPLATES } from './templates/appMessages.js';
+import { AI_PROMPT_TEMPLATES } from './templates/aiPrompts.js';
+import { MENTION_TEMPLATES } from './templates/mentions.js';
+import { MAIL_TEMPLATES } from './templates/mail.js';
 
 /**
  * A forwarded message's content (`ForwardedMessage` XML): built from the original message as the
@@ -338,8 +338,11 @@ const joinTextPartSchema = z.union([
   z.string(),
   z.object({
     sealed: unreadableString().nullable(),
-    /** Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml (HTML to plain text). */
-    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml'])).optional(),
+    /**
+     * Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml
+     * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was).
+     */
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags'])).optional(),
     /** Cut to this many characters after the steps. */
     maxLength: z.number().int().positive().optional(),
     /** Used when the sealed value is null or empty after the steps. */
@@ -381,7 +384,13 @@ export const joinTextTemplate = defineComposeTemplate({
       .map(part => {
         if (typeof part === 'string') return part;
         let value = (part.sealed as unknown as string | null) ?? '';
-        for (const step of part.steps ?? []) value = step === 'trim' ? value.trim() : step === 'stripHtml' ? stripHtmlText(value) : escapeHtmlText(value);
+        for (const step of part.steps ?? []) {
+          value =
+            step === 'trim' ? value.trim()
+            : step === 'stripHtml' ? stripHtmlText(value)
+            : step === 'stripTags' ? value.replace(/<[^>]*>/g, '')
+            : escapeHtmlText(value);
+        }
         if (part.maxLength !== undefined) value = value.slice(0, part.maxLength);
         return value === '' && part.fallback !== undefined ? part.fallback : value;
       })
@@ -500,10 +509,10 @@ export const COMPOSE_TEMPLATES = {
   slashArtifactEndedCall: slashArtifactEndedCallTemplate,
   slashArtifactPreview: slashArtifactPreviewTemplate,
   messagePreviewMd: messagePreviewMdTemplate,
-  ...AREA_0_TEMPLATES,
-  ...AREA_1_TEMPLATES,
-  ...AREA_2_TEMPLATES,
-  ...AREA_3_TEMPLATES,
+  ...APP_MESSAGE_TEMPLATES,
+  ...AI_PROMPT_TEMPLATES,
+  ...MENTION_TEMPLATES,
+  ...MAIL_TEMPLATES,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

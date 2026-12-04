@@ -1,3 +1,4 @@
+import { isCiphertextValue } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { config as envConfig } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
@@ -90,6 +91,16 @@ const readScore = (
 };
 
 /** The answer to `question`, or null when Jev's reply for it is unusable. */
+/** The option of `question` with the highest probability; null when none has one. */
+const mostLikelyOption = (question: { criteria: Record<string, string> }, probabilities: Record<string, number>): string | null => {
+  let best: string | null = null;
+  for (const option of Object.keys(question.criteria)) {
+    const p = probabilities[option];
+    if (p !== undefined && (best === null || p > probabilities[best])) best = option;
+  }
+  return best;
+};
+
 const readAnswer = (question: DecisionQuestion, raw: unknown): DecisionAnswer | null => {
   if (!raw || typeof raw !== 'object') return null;
   const answer = raw as Record<string, unknown>;
@@ -100,17 +111,20 @@ const readAnswer = (question: DecisionQuestion, raw: unknown): DecisionAnswer | 
 
   if (question.type === 'score') return readScore(question, answer);
 
-  const choice = answer.choice;
-  // Own keys only: `in` would also accept "constructor" and the like.
-  const isOption =
-    typeof choice === 'string' && Object.prototype.hasOwnProperty.call(question.criteria, choice);
-  if (!isOption) return null;
   const probabilities: Record<string, number> = {};
   if (answer.probabilities && typeof answer.probabilities === 'object') {
     for (const [option, p] of Object.entries(answer.probabilities as Record<string, unknown>)) {
       if (isProbability(p)) probabilities[option] = p;
     }
   }
+  // Through the egress gateway the answer comes back encrypted for this lane: its strings (the
+  // `choice`) are ciphertext, never opened here. Numbers and keys are not encrypted, so the
+  // choice is the option with the highest probability (as the engine picks it).
+  const choice = isCiphertextValue(answer.choice) ? mostLikelyOption(question, probabilities) : answer.choice;
+  // Own keys only: `in` would also accept "constructor" and the like.
+  const isOption =
+    typeof choice === 'string' && Object.prototype.hasOwnProperty.call(question.criteria, choice);
+  if (!isOption) return null;
   const confidence = isProbability(answer.confidence) ? answer.confidence : probabilities[choice];
   return {
     type: 'choice',
@@ -197,6 +211,7 @@ export const requestClassifierAnswers = async (
       operation: `decision:${engine}`,
       direct: { url, headers: { Authorization: `Bearer ${apiKey}` } },
       body: { model, state, questions },
+      // Its strings come back encrypted for this lane; the backend reads its numbers only.
       ...(workspaceId ? { workspaceId } : {}),
       timeoutMs,
     });

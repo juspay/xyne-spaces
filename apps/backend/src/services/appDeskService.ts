@@ -1,3 +1,4 @@
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { Prisma, Email, ExternalSource } from '@prisma/client';
 import {
   EmailType,
@@ -157,10 +158,9 @@ export class AppDeskService {
       ? await sendWebhookNotification(installedApp.webhookUrl!, event, decrypt(signingSecret!))
       : null;
 
-    const ackExternalId =
-      ack?.body && typeof ack.body === 'object' && typeof (ack.body as { externalId?: unknown }).externalId === 'string'
-        ? (ack.body as { externalId: string }).externalId
-        : externalMessageId;
+    // The app's id for the message, as a fact: its ack comes back encrypted through the gateway.
+    const ackFacts = ack ? await gatewayAnswerFacts('appWebhookAck', ack, conversation.workspaceId) : {};
+    const ackExternalId = ackFacts.externalId?.externalId ?? externalMessageId;
 
     // Stored form of the app's id. The webhook payload above carries the bare id —
     // that is the wire contract — while storage namespaces it by source, identically

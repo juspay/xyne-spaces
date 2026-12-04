@@ -17,7 +17,7 @@ import {
   SUMMARY_MAX_INPUT_CHARS,
   UnreadableString,
   UserType,
-  area1PromptTextTemplate,
+  promptTextTemplate,
   derive,
   joinTextTemplate,
   type ComposeInputs,
@@ -44,7 +44,6 @@ import {
   MAX_MEETING_TITLE_CHARS,
   buildSummaryTemplateSelectionPrompt,
   formatSummaryTemplateSections,
-  parseSelectedSummaryTemplate,
   pickSummaryTemplateWithXor,
   type SummaryTemplateCandidate,
 } from './summaryTemplateSelection';
@@ -93,7 +92,7 @@ interface CanvasSideEffectContext {
   workspaceId: string;
 }
 
-import { executeStreamingLlmRequest, type SummaryModelType } from './callLlmRetry';
+import { executeLlmFacts, executeStreamingLlmRequest, type SummaryModelType } from './callLlmRetry';
 import { initializeYSweetDoc, syncToYSweet } from '@/utils/ysweetUtils.js';
 import { updateCallMessageMetadataTx } from '@/bypassAcl/transactions/callDocumentService';
 
@@ -109,13 +108,13 @@ async function composeNew(parts: JoinParts, workspaceId: string): Promise<Unread
   return result.value;
 }
 
-/** A sealed value made ready for a prompt (area1PromptText): trimmed, cleaned, cut. */
+/** A sealed value made ready for a prompt (promptText): trimmed, cleaned, cut. */
 async function promptText(
   text: UnreadableString,
   workspaceId: string,
   options: { trim?: boolean; stripControl?: boolean; maxLength?: number; ellipsis?: boolean },
 ): Promise<UnreadableString> {
-  const result = await composeSafe({ template: area1PromptTextTemplate, inputs: { text, ...options } }, { workspaceId });
+  const result = await composeSafe({ template: promptTextTemplate, inputs: { text, ...options } }, { workspaceId });
   if (result.unchanged) throw new Error('compose returned unchanged without a current value');
   return result.value;
 }
@@ -1062,11 +1061,12 @@ export class CallDocumentService {
       return null;
     }
 
-    const result = await executeStreamingLlmRequest({
+    // The reply is read as a fact (the chosen template's id), never as text.
+    const result = await executeLlmFacts({
       userPrompt: buildSummaryTemplateSelectionPrompt(transcript, templates),
       operation: 'summary_template_selection',
       callId,
-    });
+    }, 'summaryTemplate');
 
     if (!result.ok) {
       logger.error(`[${callId}] summary_template_selection_failed`, {
@@ -1076,7 +1076,8 @@ export class CallDocumentService {
       return null;
     }
 
-    const selectedTemplate = parseSelectedSummaryTemplate(result.content, templates);
+    const chosenId = result.facts.templateChoice;
+    const selectedTemplate = chosenId ? templates.find((template) => template.id === chosenId) : undefined;
     if (!selectedTemplate) {
       logger.error(`[${callId}] summary_template_selection_invalid`, {
         fallback: 'hardcoded_default',
@@ -1197,18 +1198,17 @@ export class CallDocumentService {
       }
     }
 
-    const result = await executeStreamingLlmRequest({
+    // The reply is read as a fact (the chosen template's id), never as text.
+    const result = await executeLlmFacts({
       userPrompt: buildSummaryTemplateSelectionPrompt(transcript, templates, meetingTitle),
       operation: 'recording_summary_template_selection',
       callId,
       ...(credentialUserId ? { userId: credentialUserId } : {}),
-    });
+    }, 'summaryTemplate');
 
     if (result.ok) {
-      const selected = parseSelectedSummaryTemplate(result.content, templates);
-      const template = selected
-        ? templates.find(candidate => candidate.id === selected.id)
-        : undefined;
+      const chosenId = result.facts.templateChoice;
+      const template = chosenId ? templates.find(candidate => candidate.id === chosenId) : undefined;
       if (template) {
         logger.info(`[${callId}] recording_summary_template_selected`, {
           template_id: template.id,

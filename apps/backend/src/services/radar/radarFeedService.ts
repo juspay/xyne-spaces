@@ -6,7 +6,7 @@ import {
 } from '@/services/radar/radarAcl';
 import { radarScopeFor, scopeKeyFor, type RadarScope } from '@/services/radar/radarScope';
 import { explainItemMute, mutedItemIds } from '@/services/radar/radarRuleEvaluator';
-import { type UnreadableString, area1RadarThreadPreviewTemplate } from '@xyne/shared';
+import { type UnreadableString, radarThreadPreviewTemplate } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/compose';
 import { shapedText } from '@/services/llm/sealedPrompt';
 
@@ -26,7 +26,7 @@ const MAX_DEBUG_RUNS = 50;
 const MESSAGE_PREVIEW_CHARS = 300;
 
 /**
- * A thread's opening message as a one-line headline (the area1RadarThreadPreview template:
+ * A thread's opening message as a one-line headline (the radarThreadPreview template:
  * a forwarded `:::initialMessage` snapshot unwrapped, HTML to text, cut). The md is sealed, so
  * the headline is built next to the plaintext and comes back sealed.
  */
@@ -35,7 +35,7 @@ const threadPreviewOf = async (
   workspaceId: string
 ): Promise<UnreadableString | null> => {
   if (!md) return null;
-  const result = await composeSafe({ template: area1RadarThreadPreviewTemplate, inputs: { md } }, { workspaceId });
+  const result = await composeSafe({ template: radarThreadPreviewTemplate, inputs: { md } }, { workspaceId });
   return result.unchanged ? null : result.value;
 };
 

@@ -271,7 +271,7 @@ async function threadTexts(conversationIds: string[]): Promise<Map<string, Unrea
       select: { content: true },
     });
     // The content is sealed: stripping, dropping empty ones and labelling happen in the
-    // question's compose (area1RelatedThreadQuestion).
+    // question's compose (quotedCandidateQuestion).
     if (messages.length > 0) texts.set(conversationId, messages.map((m) => m.content));
   };
   for (let i = 0; i < conversationIds.length; i += THREAD_QUERY_CONCURRENCY) {

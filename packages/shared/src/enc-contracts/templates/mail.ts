@@ -1,11 +1,11 @@
 /**
- * Compose templates added for area 3 of the unreadable-db conversion (outbound mail). Each one:
+ * Compose templates for outbound mail (mail text, call invitation HTML and ICS, MIME). Each one:
  * `export const fooTemplate = defineComposeTemplate({ name: 'foo', inputs: z.object({ … }), build })`
  * and an entry `foo: fooTemplate` below; compose.ts registers them all (COMPOSE_TEMPLATES).
  *
  * Mail leaves the backend with sealed text in it (a call's title in an invite, a canvas title in
  * an attachment name). Gmail takes the whole message as one `raw` value, so `mailMime` builds all
- * of it here; Graph takes JSON, so its sealed fields are built one by one (`area3MailText`).
+ * of it here; Graph takes JSON, so its sealed fields are built one by one (`mailText`).
  */
 import { z } from 'zod';
 import { defineComposeTemplate } from '../composeDefine.js';
@@ -64,8 +64,8 @@ function joinMailText(parts: z.input<typeof mailTextSchema>): string {
  * One sealed field of a JSON mail request (Graph): a subject, a body, an attachment's name, or an
  * attachment's `contentBytes` (`encoding: 'base64'`, the text's UTF-8 bytes).
  */
-export const area3MailTextTemplate = defineComposeTemplate({
-  name: 'area3MailText',
+export const mailTextTemplate = defineComposeTemplate({
+  name: 'mailText',
   inputs: z.object({ parts: mailTextSchema, encoding: z.enum(['text', 'base64']).optional() }),
   build: (inputs) => {
     const text = joinMailText(inputs.parts);
@@ -74,8 +74,8 @@ export const area3MailTextTemplate = defineComposeTemplate({
 });
 
 /** A call invite / change mail's HTML (renderCallInvitationHtml) with a sealed title or body lines. */
-export const area3CallInvitationHtmlTemplate = defineComposeTemplate({
-  name: 'area3CallInvitationHtml',
+export const callInvitationHtmlTemplate = defineComposeTemplate({
+  name: 'callInvitationHtml',
   inputs: z.object({
     title: mailTextSchema,
     startsAt: z.number(),
@@ -107,8 +107,8 @@ export const area3CallInvitationHtmlTemplate = defineComposeTemplate({
 });
 
 /** A call invite's `invite.ics` (buildCallInvitationIcs) with a sealed title. */
-export const area3CallInvitationIcsTemplate = defineComposeTemplate({
-  name: 'area3CallInvitationIcs',
+export const callInvitationIcsTemplate = defineComposeTemplate({
+  name: 'callInvitationIcs',
   inputs: z.object({
     uid: z.string(),
     title: mailTextSchema,
@@ -193,9 +193,9 @@ export const mailMimeTemplate = defineComposeTemplate({
   },
 });
 
-export const AREA_3_TEMPLATES = {
-  area3MailText: area3MailTextTemplate,
-  area3CallInvitationHtml: area3CallInvitationHtmlTemplate,
-  area3CallInvitationIcs: area3CallInvitationIcsTemplate,
+export const MAIL_TEMPLATES = {
+  mailText: mailTextTemplate,
+  callInvitationHtml: callInvitationHtmlTemplate,
+  callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
 } as const;

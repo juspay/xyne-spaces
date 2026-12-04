@@ -7,6 +7,7 @@ import {
 } from '@xyne/shared';
 import { randomUUID } from 'crypto';
 import { sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { DatabaseClient } from '@/database/client';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
@@ -329,12 +330,15 @@ export class SlackDeskService {
           thread_ts: threadTs,
         },
         workspaceId,
+        // The answer comes back encrypted for this lane: `ok` (a boolean) is read as it is, the
+        // error code as a fact.
         operation: 'slack.files.completeUploadExternal',
       });
       const rawComplete = completeResp.body;
-      const completeData = (typeof rawComplete === 'string' ? JSON.parse(rawComplete || '{}') : rawComplete ?? {}) as { ok: boolean; error?: string };
-      if (!completeData.ok) {
-        throw new Error(`files.completeUploadExternal failed: ${completeData.error ?? 'unknown'}`);
+      const completeData = (typeof rawComplete === 'string' ? JSON.parse(rawComplete || '{}') : rawComplete ?? {}) as { ok?: unknown };
+      if (completeData.ok !== true) {
+        const facts = await gatewayAnswerFacts('slackApiResult', completeResp, workspaceId);
+        throw new Error(`files.completeUploadExternal failed: ${facts.error?.externalId ?? 'unknown'}`);
       }
       logger.info(`${TAG} Uploaded attachment to Slack thread`, { name: uploadName, threadTs });
     }

@@ -1,7 +1,7 @@
 /**
  * Thread Summarizer: summarizes thread / channel / email messages in Xyne Spaces.
  *
- * Message bodies are sealed: the user message is built by the area1SummaryPrompt compose
+ * Message bodies are sealed: the user message is built by the summaryPrompt compose
  * template (HTML stripped next to the plaintext) and goes out as one sealed part through
  * chatCompletion. A user's custom focus (a sealed recap prompt) is a SealedText part of the system
  * prompt. chatCompletion does not stream: the stream yields the whole answer once.
@@ -10,7 +10,7 @@
 import { z } from 'zod';
 
 import type { Attachment, Message, TraceEvent } from '@/agents/llmClient';
-import { UnreadableString, area1SummaryPromptTemplate } from '@xyne/shared';
+import { UnreadableString, summaryOutputTemplate, summaryPromptTemplate } from '@xyne/shared';
 
 // Import langfuse for prompt management
 import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.js';
@@ -20,7 +20,7 @@ import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/compose';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { chatCompletionSealed, type ChatCompletionRequest } from '@/services/llm/llmTransport';
 
 // Import and re-export shared types from helpers
 import type { EnhancedEntityMetadata } from '../xyne-ai/tools/helpers.js';
@@ -125,7 +125,8 @@ export interface SummaryOutput {
 export interface StreamChunk {
   type: 'delta' | 'complete' | 'error' | 'tool_start' | 'tool_end';
   content?: string;
-  output?: SummaryOutput;
+  /** The summary's JSON (SummaryOutput), sealed: built by the summaryOutput compose, never opened here. */
+  output?: UnreadableString;
   error?: string;
   toolName?: string;
   toolResult?: string;
@@ -199,99 +200,6 @@ async function resolveSummarizerPrompt(
 /** The summarizer's sampling temperature, as the agent had it. */
 const SUMMARIZER_TEMPERATURE = 0.3;
 
-/**
- * Parse simplified agent output (summary, keypoints, citations)
- * Converts to structured format with deterministic counts
- */
-function parseAgentOutput(
-  content: string,
-  messageIdMapping?: Map<number, string>,
-  messageCount: number = 0,
-  participantCount: number = 0,
-  entityMapping?: Map<number, EnhancedEntityMetadata>  // NEW: Enhanced entity mapping
-): SummaryOutput {
-  // Remove <think>...</think> blocks (used by some reasoning models)
-  let jsonContent = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  
-  // Try to find JSON object in the content
-  const jsonMatch = jsonContent.match(/\{[\s\S]*\}/);
-  if (jsonMatch) {
-    jsonContent = jsonMatch[0];
-  }
-  
-  try {
-    const parsed = JSON.parse(jsonContent) as AgentRawOutput;
-
-    let keyPoints: KeyPointWithCitation[] = [];
-
-    // Support both formats:
-    //  - "points": [...] array  (recap prompt format)
-    //  - "keypoints": "..."     newline-separated string (legacy format)
-    const rawPointsArray: string[] = (() => {
-      const anyParsed = parsed as any;
-      if (Array.isArray(anyParsed.points) && anyParsed.points.length > 0) {
-        return anyParsed.points as string[];
-      }
-      if (anyParsed.keypoints && typeof anyParsed.keypoints === 'string') {
-        return anyParsed.keypoints
-          .split('\n')
-          .map((p: string) => p.trim())
-          .filter((p: string) => p.length > 0);
-      }
-      return [];
-    })();
-
-    if (rawPointsArray.length > 0) {
-      const citations = (parsed as any).citations || {};
-
-      keyPoints = rawPointsArray.map((rawPoint: string, index: number) => {
-        // Strip leading bullet characters (•, -, *)
-        const point = rawPoint.replace(/^[•\-*]\s*/, '').trim();
-
-        const pointNum = index + 1;
-        const rawCitation = citations[pointNum] ?? citations[String(pointNum)];
-        const citationMsgIndex = typeof rawCitation === 'number' ? rawCitation : (typeof rawCitation === 'string' ? parseInt(rawCitation, 10) : 1);
-
-        if (entityMapping && entityMapping.has(citationMsgIndex)) {
-          const entity = entityMapping.get(citationMsgIndex)!;
-          return {
-            point,
-            citation: {
-              messageIndex: citationMsgIndex,
-              messageId: entity.messageId || '',
-              conversationId: entity.conversationId,
-              channelId: entity.channelId,
-              entityType: entity.entityType,
-              entityId: entity.entityId,
-              canvasId: entity.canvasId,
-              callId: entity.callId,
-              ticketId: entity.ticketId,
-              isTicket: entity.entityType === 'ticket',
-            },
-          };
-        }
-
-        return {
-          point,
-          citation: {
-            messageIndex: citationMsgIndex,
-            messageId: messageIdMapping?.get(citationMsgIndex) || '',
-          },
-        };
-      });
-    }
-
-    return {
-      summary: parsed.summary || '',
-      keyPoints,
-      participantCount,
-      messageCount,
-    };
-  } catch (error) {
-    throw new Error(`Failed to parse agent output: ${error instanceof Error ? error.message : 'Unknown error'}`);
-  }
-}
-
 // ============================================================================
 // Model call
 // ============================================================================
@@ -312,7 +220,7 @@ async function resolveCredential(context: SummarizerContext): Promise<{ baseUrl:
 
 /**
  * The user message: the formatted messages, built next to the plaintext by the
- * area1SummaryPrompt template, as one sealed value.
+ * summaryPrompt template, as one sealed value.
  */
 async function buildUserMessage(
   messages: readonly ThreadMessage[],
@@ -322,7 +230,7 @@ async function buildUserMessage(
 ): Promise<UnreadableString> {
   const result = await composeSafe(
     {
-      template: area1SummaryPromptTemplate,
+      template: summaryPromptTemplate,
       inputs: {
         summarizationType,
         ...(searchQuery !== undefined ? { searchQuery } : {}),
@@ -341,12 +249,13 @@ async function buildUserMessage(
 }
 
 /** One chat completion with the summarizer's prompt; the model's raw answer. */
-async function callSummarizer(
+/** The summariser's chat request (prompts built next to the plaintext, as sealed values). */
+async function summarizerRequest(
   input: ThreadSummaryInput,
   context: SummarizerContext,
   summarizationType: NonNullable<SummarizerContext['summarizationType']>,
   searchQuery?: string,
-): Promise<string> {
+): Promise<ChatCompletionRequest> {
   const credential = await resolveCredential(context);
   logger.info(`[Summariser] Calling "${context.modelName}" with "ORG_LITELLM_SERVICE_ACCOUNT"`);
   if (input.jafAttachments?.length) {
@@ -358,20 +267,65 @@ async function callSummarizer(
     resolveSummarizerPrompt(context.summarizationType, context.customPrompt),
     buildUserMessage(input.messages, context, summarizationType, searchQuery),
   ]);
-  const { content } = await chatCompletion({
+  return {
     credential,
     model: context.modelName ?? '',
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userMessage },
     ],
-    workspaceId: context.workspaceId,
+    ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
     options: { temperature: SUMMARIZER_TEMPERATURE },
     operation: 'summariser',
-  });
-  const truncated = content.length > 1000 ? `${content.slice(0, 1000)}… [truncated]` : content;
-  logger.info(`[Summariser] Success: ${truncated}`);
-  return content;
+  };
+}
+
+/**
+ * A thread's summary to store (a recap): the model's reply as the workspace stores it, never
+ * opened here, with what the recap's JSON is built from (recapSummary compose): the message
+ * count and where each cited message number points.
+ */
+export async function summarizeThreadSealed(
+  input: ThreadSummaryInput,
+  context: SummarizerContext,
+): Promise<{ reply: UnreadableString; messageCount: number; targets: Record<string, CitationTarget> }> {
+  const { messageCount } = calculateCounts(input.messages);
+  const { reply } = await chatCompletionSealed(await summarizerRequest(input, context, 'thread'), 'summary');
+  logger.info('[Summariser] Success (sealed reply)');
+  return { reply, messageCount, targets: citationTargets(input.messageIdMapping, input.entityMapping) };
+}
+
+/** Where a cited message number points, as the parse resolved it: the entity's ids, else the message id. */
+export type CitationTarget = {
+  messageId?: string;
+  conversationId?: string;
+  channelId?: string;
+  entityType?: string;
+  entityId?: string;
+  canvasId?: string;
+  callId?: string;
+  ticketId?: string;
+};
+
+function citationTargets(
+  messageIdMapping?: Map<number, string>,
+  entityMapping?: Map<number, EnhancedEntityMetadata>,
+): Record<string, CitationTarget> {
+  const targets: Record<string, CitationTarget> = {};
+  for (const [index, messageId] of messageIdMapping ?? []) targets[String(index)] = { messageId };
+  for (const [index, entity] of entityMapping ?? []) {
+    targets[String(index)] = {
+      ...(entity.messageId ? { messageId: entity.messageId } : {}),
+      ...(entity.conversationId ? { conversationId: entity.conversationId } : {}),
+      ...(entity.channelId ? { channelId: entity.channelId } : {}),
+      ...(entity.entityType ? { entityType: entity.entityType } : {}),
+      ...(entity.entityId ? { entityId: entity.entityId } : {}),
+      ...(entity.canvasId ? { canvasId: entity.canvasId } : {}),
+      ...(entity.callId ? { callId: entity.callId } : {}),
+      ...(entity.ticketId ? { ticketId: entity.ticketId } : {}),
+    };
+  }
+  return targets;
 }
 
 /**
@@ -390,31 +344,46 @@ function calculateCounts(messages: readonly ThreadMessage[]): { messageCount: nu
 // ============================================================================
 
 /**
- * Unified summarize stream for thread and channel summarization. The model's answer comes in
- * one piece (chatCompletion does not stream): one delta, then the parsed output.
+ * Unified summarize stream for thread and channel summarization. The model's reply stays sealed
+ * (the gateway's answer, turned to workspace-key ciphertext): one `complete` chunk with the
+ * summary's JSON built from it by compose (summaryOutput), no delta (the reply is never opened
+ * here). The controller re-encrypts it for the caller.
  *
  * @param input - The messages and options
  * @param context - The execution context (must include summarizationType)
- * @yields StreamChunk - The answer, then the parsed output (or an error)
+ * @param fallbackCounts - Counts used when the messages give none (the controller's metadata)
+ * @yields StreamChunk - The sealed output (or an error)
  */
 export async function* summarizeStream(
   input: ThreadSummaryInput,
-  context: SummarizerContext
+  context: SummarizerContext,
+  fallbackCounts: { messageCount?: number; participantCount?: number } = {},
 ): AsyncGenerator<StreamChunk, void, unknown> {
   const isSearchMessage = context.summarizationType === 'searchMessage';
-  const idMapping = isSearchMessage ? undefined : input.messageIdMapping;
-  const entityMapping = isSearchMessage ? undefined : input.entityMapping;
-
-  // Calculate deterministic counts from input messages
-  const { messageCount, participantCount } = calculateCounts(input.messages);
+  const counts = calculateCounts(input.messages);
 
   try {
-    const content = await callSummarizer(input, context, context.summarizationType || 'thread', context.searchQuery);
-    yield { type: 'delta', content };
-    yield {
-      type: 'complete',
-      output: parseAgentOutput(content, idMapping, messageCount, participantCount, entityMapping),
-    };
+    const request = await summarizerRequest(input, context, context.summarizationType || 'thread', context.searchQuery);
+    const { reply } = await chatCompletionSealed(request, 'summary');
+    logger.info('[Summariser] Success (sealed reply)');
+    const targets = isSearchMessage ? {} : citationTargets(undefined, input.entityMapping);
+    const messageIds = isSearchMessage ? {} : Object.fromEntries([...(input.messageIdMapping ?? [])].map(([n, id]) => [String(n), id]));
+    const { workspaceId } = context;
+    const built = await composeSafe(
+      {
+        template: summaryOutputTemplate,
+        inputs: {
+          reply,
+          messageIds,
+          entities: targets,
+          messageCount: counts.messageCount || fallbackCounts.messageCount || 0,
+          participantCount: counts.participantCount || fallbackCounts.participantCount || 0,
+        },
+      },
+      { workspaceId },
+    );
+    if (built.unchanged) throw new Error('summaryOutput compose returned unchanged');
+    yield { type: 'complete', output: built.value };
   } catch (error) {
     logger.error(`[Summariser] Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
     yield {
@@ -422,27 +391,6 @@ export async function* summarizeStream(
       error: error instanceof Error ? error.message : 'Unknown error occurred',
     };
   }
-}
-
-// ============================================================================
-// Non-Streaming Execution Function
-// ============================================================================
-
-/**
- * Summarize a thread of messages (non-streaming)
- *
- * @param input - The thread messages and options
- * @param context - The execution context
- * @returns The thread summary
- */
-export async function summarizeThread(
-  input: ThreadSummaryInput,
-  context: SummarizerContext,
-): Promise<SummaryOutput> {
-  const { messageCount, participantCount } = calculateCounts(input.messages);
-  // The prompt is chosen by the context's type; the messages are formatted as a thread.
-  const content = await callSummarizer(input, context, 'thread');
-  return parseAgentOutput(content, input.messageIdMapping, messageCount, participantCount, input.entityMapping);
 }
 
 // ============================================================================

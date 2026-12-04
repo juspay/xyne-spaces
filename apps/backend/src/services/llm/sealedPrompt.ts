@@ -3,7 +3,7 @@
  * is shaped by compose templates next to the plaintext (area1 templates in @xyne/shared), so
  * the backend never reads it; what comes back is one box, sent as one whole message part.
  */
-import { UnreadableString, area1SealedJsonTemplate, joinTextTemplate } from '@xyne/shared';
+import { UnreadableString, sealedJsonTemplate, joinTextTemplate } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/compose';
 import type { SealedPart, SealedText } from '@/services/encryption/egress';
 
@@ -99,7 +99,7 @@ function split(value: unknown, path: (string | number)[], leaves: Leaf[]): unkno
 
 /**
  * JSON.stringify(value, null, indent) for a value holding sealed values (boxes, or `shaped`
- * ones): plain text when it holds none, else one box built by the area1SealedJson template.
+ * ones): plain text when it holds none, else one box built by the sealedJson template.
  */
 export async function sealedJson(
   value: unknown,
@@ -110,7 +110,7 @@ export async function sealedJson(
   if (leaves.length === 0) return JSON.stringify(value, null, options.indent);
   const result = await composeSafe(
     {
-      template: area1SealedJsonTemplate,
+      template: sealedJsonTemplate,
       inputs: { skeleton, sealed: leaves, ...(options.indent !== undefined ? { indent: options.indent } : {}) },
     },
     { workspaceId: options.workspaceId },

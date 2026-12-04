@@ -249,7 +249,7 @@ export const scheduleCallFromThread: NudgeDefinition<
 
     logger.info('[SCHEDULE_CALL_FROM_THREAD] Nudge created', {
       conversationId: context.message.conversationId,
-      suggestedTitle,
+      suggestedTitleChars: suggestedTitle?.length ?? 0,
     });
 
     return [candidate];

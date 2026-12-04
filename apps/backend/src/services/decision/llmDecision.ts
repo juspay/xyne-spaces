@@ -1,7 +1,7 @@
 import { UnreadableString } from '@xyne/shared';
 import { config as envConfig } from '@/config/env';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { sealedJson } from '@/services/llm/sealedPrompt';
 import type { DecisionAnswer, DecisionQuestion, DecisionState, LlmReply } from './types';
 
@@ -61,21 +61,14 @@ const readAnswer = (question: DecisionQuestion, raw: unknown): DecisionAnswer | 
     : null;
 };
 
-/** The usable answers in the LLM's reply, keyed like `questions`; null when there are none. */
-export const parseLlmAnswers = (
-  content: string,
+/**
+ * The usable answers, keyed like `questions`, from the reply's facts (`decisionAnswers`: per
+ * question its probability, level and option, parsed by the extractor); null when there are none.
+ */
+export const answersFromFacts = (
+  raw: Record<string, unknown> | null | undefined,
   questions: Record<string, DecisionQuestion>
 ): Record<string, DecisionAnswer> | null => {
-  const cleaned = content.replace(/<think>[\s\S]*?<\/think>/gi, '');
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  let raw: Record<string, unknown> | undefined;
-  try {
-    raw = (JSON.parse(cleaned.slice(start, end + 1)) as { answers?: Record<string, unknown> }).answers;
-  } catch {
-    return null;
-  }
   const answers: Record<string, DecisionAnswer> = {};
   for (const [id, question] of Object.entries(questions)) {
     const answer = readAnswer(question, raw?.[id]);
@@ -107,7 +100,8 @@ export async function requestLlmAnswers(
     ...(index > 0 ? ['\n'] : []),
     ...renderQuestion(id, question),
   ]);
-  const { content, usage } = await chatCompletion({
+  // The reply is never opened here: the extractor parses it into bounded facts.
+  const { facts, usage } = await chatCompletionFacts({
     credential: { baseUrl, apiKey },
     model: LLM_DECISION_MODEL,
     messages: [
@@ -118,9 +112,9 @@ export async function requestLlmAnswers(
     options: { temperature: 0, chat_template_kwargs: { enable_thinking: false } },
     timeoutMs,
     operation: 'decision:llm',
-  });
+  }, 'llmDecision');
   return {
-    answer: parseLlmAnswers(content, questions),
+    answer: answersFromFacts(facts.decisionAnswers, questions),
     model: LLM_DECISION_MODEL,
     ...(usage ? { usage: { promptTokens: usage.prompt_tokens ?? 0, completionTokens: usage.completion_tokens ?? 0 } } : {}),
   };

@@ -1,4 +1,5 @@
 import { extractTextDigest, extractTitleKeyDigest, extractFlowAppId, extractStageMoveTo, extractMarkupFormat } from './digest.js';
+import { extractDecisionAnswers, extractDuplicateVerdict, extractExternalId, extractHttpsUrl, extractMessageRef, extractTemplateChoice, extractThreadTypeCitations } from './answerValues.js';
 import { EXTRACTORS } from '../enc-contracts/extractors.js';
 import type { DerivedFacts, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts } from '../enc-contracts/extractors.js';
 import { extractMentions } from './mentions.js';
@@ -46,6 +47,8 @@ export type { ForwardedRefs } from './forwarded.js';
 export { extractFlowJsonPresent } from './flow.js';
 export { extractFileExtension, extractIsHeic } from './files.js';
 export { sha256Hex, extractTextDigest, extractTitleKeyDigest, extractFlowAppId, extractStageMoveTo, extractMarkupFormat } from './digest.js';
+export { extractDecisionAnswers, extractDuplicateVerdict, extractExternalId, extractHttpsUrl, extractMessageRef, extractTemplateChoice, extractThreadTypeCitations, outermostJsonObject } from './answerValues.js';
+export type { DecisionAnswerFact, DuplicateVerdict, ThreadTypeCitation } from './answerValues.js';
 
 /**
  * The parsers the facts come from, each run at most once per text however many of its facts
@@ -114,6 +117,13 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   flowAppId: g => extractFlowAppId(g.raw),
   stageMoveTo: g => extractStageMoveTo(g.raw),
   markupFormat: g => extractMarkupFormat(g.raw),
+  externalId: g => extractExternalId(g.raw),
+  httpsUrl: g => extractHttpsUrl(g.raw),
+  decisionAnswers: g => extractDecisionAnswers(g.raw),
+  templateChoice: g => extractTemplateChoice(g.raw),
+  threadTypeCitations: g => extractThreadTypeCitations(g.raw),
+  duplicateVerdict: g => extractDuplicateVerdict(g.raw),
+  messageRef: g => extractMessageRef(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */

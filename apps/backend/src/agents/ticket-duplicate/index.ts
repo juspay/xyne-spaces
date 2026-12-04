@@ -2,15 +2,14 @@
  * Ticket duplicate detection agent — Framework LLM Client
  */
 
-import { z } from 'zod';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { AgentsConfig } from '../config.js';
-import { logLLMCallStart, logLLMSuccess, logLLMError } from '../agentLogger.js';
+import { logLLMCallStart, logLLMError } from '../agentLogger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { OrgLLMServiceAccountPurpose, UnreadableString, area1QuotedCandidateQuestionTemplate } from '@xyne/shared';
+import { OrgLLMServiceAccountPurpose, UnreadableString, quotedCandidateQuestionTemplate } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/compose';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { shapedText } from '@/services/llm/sealedPrompt';
 import { logger } from '@/utils/logger';
 import { superpositionClient } from '@/services/superpositionClient';
@@ -78,12 +77,8 @@ export interface TicketDuplicateOutput {
 // Schema & Constants
 // ============================================================================
 
-const TicketDuplicateOutputSchema = z.object({
-  isDuplicate: z.boolean(),
-  duplicateTicketId: z.string().nullable(),
-  confidence: z.number().min(0).max(1),
-  reason: z.string(),
-});
+/** The analysis' reason when the verdict came from the model (its own reason text is not read). */
+const MODEL_VERDICT_REASON = 'Duplicate check by the model.';
 
 const SYSTEM_INSTRUCTIONS = `You are a support triage assistant. Determine whether the new ticket is a duplicate of any candidate tickets.
 Only mark as duplicate if the issue and root cause are effectively the same.
@@ -165,35 +160,6 @@ ${candidateList}
 </candidate_tickets>`;
 };
 
-const extractJson = (content: string): string | null => {
-  const sanitized = content.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '').trim();
-  const match = sanitized.match(/\{[\s\S]*\}/);
-  return match ? match[0] : null;
-};
-
-function parseAgentOutput(content: string): TicketDuplicateOutput {
-  const jsonContent = extractJson(content);
-  if (!jsonContent) {
-    throw new Error('No JSON payload found in duplicate analysis response.');
-  }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(jsonContent);
-  } catch (error) {
-    throw new Error('Failed to parse JSON from agent response.');
-  }
-
-  const parsed = TicketDuplicateOutputSchema.safeParse(parsedJson);
-  if (!parsed.success) {
-    throw new Error(
-      `Duplicate analysis response failed validation: ${parsed.error.message}`,
-    );
-  }
-
-  return parsed.data;
-}
-
 // ============================================================================
 // Jev
 // ============================================================================
@@ -254,7 +220,7 @@ const quotedPart = (value: string | UnreadableString, maxLength: number) =>
 /**
  * A question about one existing ticket, quoting it first: its title, status and description as
  * text, runs of quote marks and backticks taken out. With sealed text in the candidate the quote
- * is built by a compose (area1QuotedCandidateQuestion, the same quoting) and is sealed.
+ * is built by a compose (quotedCandidateQuestion, the same quoting) and is sealed.
  */
 const candidateQuestion = async (
   candidate: TicketDuplicateCandidateInput,
@@ -278,7 +244,7 @@ const candidateQuestion = async (
   }
   if (!workspaceId) throw new Error('Duplicate analysis: the workspace is required for sealed ticket text');
   const result = await composeSafe(
-    { template: area1QuotedCandidateQuestionTemplate, inputs: { header: 'Existing ticket', question, lines } },
+    { template: quotedCandidateQuestionTemplate, inputs: { header: 'Existing ticket', question, lines } },
     { workspaceId },
   );
   if (result.unchanged) throw new Error('Duplicate analysis: compose returned unchanged without a current value');
@@ -464,7 +430,8 @@ export async function analyzeTicketDuplicates(
   logLLMCallStart(AGENT_NAME, modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
 
   try {
-    const response = await chatCompletion({
+    // The reply is never opened here: the extractor parses it into the verdict (no reason text).
+    const response = await chatCompletionFacts({
       credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
       model: modelName,
       messages: [
@@ -474,12 +441,15 @@ export async function analyzeTicketDuplicates(
       ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
       options: { temperature: 0.2, chat_template_kwargs: { enable_thinking: false } },
       operation: AGENT_NAME,
-    });
+    }, 'ticketDuplicate');
 
-    // Log success
-    logLLMSuccess(AGENT_NAME, response.content);
-
-    const parsed = parseAgentOutput(response.content);
+    const verdict = response.facts.duplicateVerdict;
+    if (!verdict) {
+      throw new Error('Duplicate analysis response failed validation.');
+    }
+    logger.info(`[${AGENT_NAME}] Success`, { isDuplicate: verdict.isDuplicate });
+    // The model's free-text reason stays in the encrypted reply: never read, never shown.
+    const parsed: TicketDuplicateOutput = { ...verdict, reason: MODEL_VERDICT_REASON };
     const isDuplicate =
       parsed.isDuplicate && Boolean(parsed.duplicateTicketId) && parsed.confidence >= LLM_MIN_CONFIDENCE;
     const result: TicketDuplicateOutput = {

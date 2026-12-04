@@ -1,7 +1,7 @@
 import { DatabaseClient, db } from '@/database/client';
 import { typingService } from '@/services/typingService';
 import { redisService } from '@/services/redisService';
-import { MessageType, UserType, area1ProactivityTextTemplate, derive, type UnreadableString } from '@xyne/shared';
+import { MessageType, UserType, proactivityTextTemplate, derive, type UnreadableString } from '@xyne/shared';
 import { readFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/compose';
 import type { ProactivityConfig } from './config';
@@ -45,10 +45,10 @@ const VISIBLE = {
   msgType: { in: [MessageType.USER, MessageType.BOT, MessageType.FORWARDED] },
 };
 
-/** One form of a message's text, built next to the plaintext (area1ProactivityText). */
+/** One form of a message's text, built next to the plaintext (proactivityText). */
 async function shapeText(content: UnreadableString, form: 'clip' | 'clean', workspaceId: string): Promise<UnreadableString> {
   const result = await composeSafe(
-    { template: area1ProactivityTextTemplate, inputs: { content, form, max: MAX_TEXT } },
+    { template: proactivityTextTemplate, inputs: { content, form, max: MAX_TEXT } },
     { workspaceId }
   );
   if (result.unchanged) throw new Error('proactivity text: compose returned unchanged without a current value');

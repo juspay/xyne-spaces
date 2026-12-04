@@ -97,3 +97,18 @@ function openMarked(contract: AnyRouteContract, answer: unknown): unknown {
 export function openResponseFields(contract: AnyRouteContract, answer: unknown, check: (opened: unknown) => unknown): unknown {
   return openMarked(contract, check(openMarked(contract, answer)));
 }
+
+/**
+ * A server-sent event (a stream has no route contract) with its one sealed field opened, right
+ * before answerForCaller re-encrypts it for the caller: the stream's counterpart of the marked
+ * response fields. Anything else in the event holding an UnreadableString is refused.
+ */
+export function openEventField<E extends Record<string, unknown>>(event: E, field: keyof E & string): Record<string, unknown> {
+  const opened: Record<string, unknown> = { ...event };
+  const value = event[field];
+  if (value instanceof UnreadableString) opened[field] = reveal(value);
+  else if (value !== undefined && value !== null) throw new UnreadableResponseError(field, 'expected an UnreadableString');
+  const stray = strayBox({ ...opened, [field]: null }, []);
+  if (stray) throw new UnreadableResponseError(stray, 'an UnreadableString outside the sealed field');
+  return opened;
+}

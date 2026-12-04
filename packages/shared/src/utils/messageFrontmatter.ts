@@ -53,14 +53,14 @@ export function replaceTicketSuggestionWithCreated(
   const frontmatter = parseMessageFrontmatter(markdown);
   if (!frontmatter || !frontmatter.data) return markdown;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const data = frontmatter.data as any;
+  const data = frontmatter.data;
   const { end } = frontmatter;
 
   // Remove suggestion from suggestions array
   const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const updatedSuggestions = suggestions.filter((s: any) => s.suggestionId !== suggestionId);
+  const updatedSuggestions = suggestions.filter(
+    (s: unknown) => !(s && typeof s === 'object' && (s as { suggestionId?: unknown }).suggestionId === suggestionId),
+  );
 
   // Add to created array
   const created = Array.isArray(data.created) ? data.created : [];
@@ -77,8 +77,7 @@ export function replaceTicketSuggestionWithCreated(
   ];
 
   // Reconstruct YAML frontmatter
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const updatedData: any = { ...data };
+  const updatedData: Record<string, unknown> = { ...data };
   if (updatedSuggestions.length > 0) {
     updatedData.suggestions = updatedSuggestions;
   } else {
