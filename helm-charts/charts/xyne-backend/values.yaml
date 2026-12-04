@@ -78,6 +78,11 @@ secretEnv:
   JWT_SECRET:
     name: xyne-backend-secrets
     key: JWT_SECRET
+  # Optional so pods still start before the key is added; only guest tokens fail without it.
+  GUEST_TOKEN_SECRET:
+    name: xyne-backend-secrets
+    key: GUEST_TOKEN_SECRET
+    optional: true
   ZERO_AUTH_SECRET:
     name: xyne-backend-secrets
     key: ZERO_AUTH_SECRET
