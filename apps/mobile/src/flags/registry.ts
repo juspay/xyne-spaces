@@ -69,6 +69,13 @@ export const FLAGS = {
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
   },
+  'ui.createChannel': {
+    label: 'New channel creation',
+    description:
+      'Create a channel on full screens, picking people first, in place of the bottom sheet.',
+    default: false,
+    removeBy: '2027-03-31',
+  },
 } as const satisfies Record<string, FlagDefinition>;
 
 export type FlagKey = keyof typeof FLAGS;
