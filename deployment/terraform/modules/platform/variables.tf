@@ -51,6 +51,7 @@ variable "postgres_password" {
 variable "app_secrets" {
   type = object({
     jwt_secret                  = string
+    guest_token_secret          = string
     zero_auth_secret            = string
     zero_admin_password         = string
     encryption_key              = string
@@ -76,13 +77,19 @@ variable "app_secrets" {
   validation {
     condition = alltrue([
       length(var.app_secrets.jwt_secret) >= 32,
+      length(var.app_secrets.guest_token_secret) >= 32,
       length(var.app_secrets.zero_auth_secret) >= 32,
       length(var.app_secrets.zero_admin_password) >= 16,
       length(var.app_secrets.internal_s2s_key) >= 32,
       length(var.app_secrets.claw_s2s_key) >= 32,
       length(var.app_secrets.transcription_agent_api_key) >= 32,
     ])
-    error_message = "jwt_secret, zero_auth_secret, internal_s2s_key, claw_s2s_key and transcription_agent_api_key need at least 32 characters; zero_admin_password at least 16."
+    error_message = "jwt_secret, guest_token_secret, zero_auth_secret, internal_s2s_key, claw_s2s_key and transcription_agent_api_key need at least 32 characters; zero_admin_password at least 16."
+  }
+
+  validation {
+    condition     = var.app_secrets.guest_token_secret != var.app_secrets.jwt_secret
+    error_message = "guest_token_secret must differ from jwt_secret: it signs the tokens handed to apps, kept apart from session tokens."
   }
 
   validation {

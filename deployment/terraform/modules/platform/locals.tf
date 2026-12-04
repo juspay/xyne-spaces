@@ -65,6 +65,7 @@ locals {
       REDIS_URL                      = local.redis_url
       REDIS_PASSWORD                 = local.redis_auth
       JWT_SECRET                     = var.app_secrets.jwt_secret
+      GUEST_TOKEN_SECRET             = var.app_secrets.guest_token_secret
       ZERO_AUTH_SECRET               = var.app_secrets.zero_auth_secret
       ENCRYPTION_KEY                 = var.app_secrets.encryption_key
       INTERNAL_S2S_KEY               = var.app_secrets.internal_s2s_key

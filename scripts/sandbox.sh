@@ -236,7 +236,7 @@ generate_compose() {
   # fast on the essential ones so we never bake empty auth secrets into a sandbox.
   local _env_local="$PROJECT_ROOT/backend/.env.local"
   local _v _line
-  for _v in ZERO_AUTH_SECRET JWT_SECRET GOOGLE_CLIENT_SECRET; do
+  for _v in ZERO_AUTH_SECRET JWT_SECRET GUEST_TOKEN_SECRET GOOGLE_CLIENT_SECRET; do
     if [ -z "$(eval "printf '%s' \"\${$_v:-}\"")" ] && [ -f "$_env_local" ]; then
       _line=$(grep -m1 "^$_v=" "$_env_local" || true)
       if [ -n "$_line" ]; then export "$_v=${_line#*=}"; fi
@@ -318,6 +318,7 @@ services:
       - SLACK_FRONTEND_URL=http://${name}.localhost
       - ZERO_PORT=4848
       - JWT_SECRET=${JWT_SECRET}
+      - GUEST_TOKEN_SECRET=${GUEST_TOKEN_SECRET}
       - ZERO_AUTH_SECRET=${ZERO_AUTH_SECRET}
       - CORS_ORIGIN=http://${name}.localhost
       - ENABLE_DEV_AUTH=true

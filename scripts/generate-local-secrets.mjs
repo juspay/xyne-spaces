@@ -62,6 +62,7 @@ function randomBase64(bytes) {
 }
 
 setValue(backendPath, "JWT_SECRET", randomHex(48));
+setValue(backendPath, "GUEST_TOKEN_SECRET", randomHex(48));
 
 setValue(backendPath, "ZERO_AUTH_SECRET", randomHex(48));
 setValue(backendPath, "ENCRYPTION_KEY", randomHex(32));
