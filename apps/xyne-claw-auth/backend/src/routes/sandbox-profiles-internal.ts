@@ -112,7 +112,7 @@ sandboxProfilesInternalRouter.put(
     const workspaceId = str(body["workspaceId"]);
     const actorUserId = str(body["actorUserId"]);
     if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
-    const parsed = parseRepoSetupConfigForSave(body["config"]);
+    const parsed = parseRepoSetupConfigForSave(body["config"], key);
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`, "invalid_config");
     const config = parsed.config as unknown as Prisma.InputJsonValue;
 

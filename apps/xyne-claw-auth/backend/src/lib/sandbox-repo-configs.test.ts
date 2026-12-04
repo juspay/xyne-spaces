@@ -52,4 +52,23 @@ describe("parseRepoSetupConfigForSave", () => {
   it("reading a stored row is unchanged: a row saved earlier with a login still loads", () => {
     expect(parseRepoSetupConfig({ ...base, repoUrl: "https://x-access-token:old@github.com/acme/app.git" })).toMatchObject({ ok: true });
   });
+
+  it("template rule: refuses a profile whose template holds repos it does not list, naming them; allows it once it does", () => {
+    const builtIns = {
+      lotus: { ...base, slug: "lotus", repoUrl: "ssh://git@ssh.bitbucket.example.net/lp/torana.git", template: "lotus-workspace-template", auxRepos: undefined },
+    } as never;
+    const refused = parseRepoSetupConfigForSave({ ...base, template: "lotus-workspace-template" }, "mine", builtIns);
+    expect(refused).toMatchObject({ ok: false });
+    expect(JSON.stringify(refused)).toContain('sandbox profile \\"mine\\"');
+    expect(JSON.stringify(refused)).toContain("bitbucket.example.net/lp/torana");
+
+    const allowed = parseRepoSetupConfigForSave(
+      { ...base, template: "lotus-workspace-template", auxRepos: [{ name: "torana", url: "ssh://git@ssh.bitbucket.example.net/lp/torana.git", defaultBranch: "master", workDir: "/workspace/torana" }] },
+      "mine",
+      builtIns,
+    );
+    expect(allowed).toMatchObject({ ok: true });
+    // a template with nothing baked in stays open
+    expect(parseRepoSetupConfigForSave({ ...base, template: "kata-workspace-template" }, "mine", builtIns)).toMatchObject({ ok: true });
+  });
 });

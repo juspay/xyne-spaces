@@ -63,7 +63,7 @@ adminSandboxReposRouter.put(
       throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
     }
     const body = (req.body ?? {}) as { config?: unknown; enabled?: unknown; workspaceId?: unknown };
-    const parsed = parseRepoSetupConfigForSave(body.config);
+    const parsed = parseRepoSetupConfigForSave(body.config, key);
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`);
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") throw badRequest("enabled must be a boolean");
     const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
