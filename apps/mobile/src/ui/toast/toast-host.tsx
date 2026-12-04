@@ -29,7 +29,10 @@ export function ToastHost(): null {
     void AccessibilityInfo.isScreenReaderEnabled().then(enabled => {
       if (active) setToastScreenReaderEnabled(enabled);
     });
-    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', setToastScreenReaderEnabled);
+    const subscription = AccessibilityInfo.addEventListener(
+      'screenReaderChanged',
+      setToastScreenReaderEnabled,
+    );
     return (): void => {
       active = false;
       subscription.remove();

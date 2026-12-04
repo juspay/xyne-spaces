@@ -7,12 +7,19 @@ const PRESET_PATHS = {
   check: ['M20 6 9 17l-5-5'],
   success: [CIRCLE, 'm9 12 2 2 4-4'],
   error: [CIRCLE, 'm15 9-6 6', 'm9 9 6 6'],
-  warning: ['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3', 'M12 9v4', 'M12 17h.01'],
+  warning: [
+    'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3',
+    'M12 9v4',
+    'M12 17h.01',
+  ],
   info: [CIRCLE, 'M12 16v-4', 'M12 8h.01'],
   star: [
     'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z',
   ],
-  lock: ['M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z', 'M7 11V7a5 5 0 0 1 10 0v4'],
+  lock: [
+    'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z',
+    'M7 11V7a5 5 0 0 1 10 0v4',
+  ],
   copy: [
     'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z',
     'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2',
@@ -89,13 +96,24 @@ export type ToastIcon =
 
 export function resolveToastIcon(icon: ToastIcon): NativeToastIcon {
   if (typeof icon === 'string') {
-    return { kind: 'vector', paths: PRESET_PATHS[icon], viewBox: 24, style: 'stroke', strokeWidth: 2 };
+    return {
+      kind: 'vector',
+      paths: PRESET_PATHS[icon],
+      viewBox: 24,
+      style: 'stroke',
+      strokeWidth: 2,
+    };
   }
   if ('spinner' in icon) {
     return { kind: 'spinner' };
   }
   if ('uri' in icon) {
-    return { kind: 'image', uri: icon.uri, tint: icon.tint ?? false, shape: icon.shape ?? 'circle' };
+    return {
+      kind: 'image',
+      uri: icon.uri,
+      tint: icon.tint ?? false,
+      shape: icon.shape ?? 'circle',
+    };
   }
   return {
     kind: 'vector',

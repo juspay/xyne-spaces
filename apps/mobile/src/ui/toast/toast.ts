@@ -208,7 +208,10 @@ function resolveDuration(options: ToastOptions): number {
     duration = -1;
   } else {
     const length = (options.title?.length ?? 0) + (options.description?.length ?? 0);
-    duration = options.action || length > LONG_READ_CHARACTERS ? TOAST_DURATIONS.prolonged : TOAST_DURATIONS.long;
+    duration =
+      options.action || length > LONG_READ_CHARACTERS
+        ? TOAST_DURATIONS.prolonged
+        : TOAST_DURATIONS.long;
   }
 
   if (duration >= 0 && screenReaderEnabled) {
@@ -240,7 +243,9 @@ export function buildToastPayload(id: string, options: ToastOptions): NativeToas
   if (!title && !rawDescription) return null;
 
   const parsed =
-    rawDescription && options.markup !== false ? parseToastMarkup(rawDescription) : { text: rawDescription, bold: [] };
+    rawDescription && options.markup !== false
+      ? parseToastMarkup(rawDescription)
+      : { text: rawDescription, bold: [] };
   const description = parsed.text || undefined;
 
   const tone = options.tone ?? 'default';
@@ -268,7 +273,8 @@ export function buildToastPayload(id: string, options: ToastOptions): NativeToas
     colors: resolveColors(options.colors),
     titleLines: Math.max(1, options.titleLines ?? 2),
     descriptionLines: Math.max(1, options.descriptionLines ?? 3),
-    announcement: options.accessibilityAnnouncement ?? [title, description].filter(Boolean).join('. '),
+    announcement:
+      options.accessibilityAnnouncement ?? [title, description].filter(Boolean).join('. '),
   };
 }
 
@@ -281,10 +287,15 @@ function hapticFor(options: ToastOptions): HapticScenario | null {
 function warnIfStuck(id: string, options: ToastOptions, payload: NativeToastPayload): void {
   if (!__DEV__) return;
   const userCanDismiss =
-    payload.swipeToDismiss || payload.closeButton || payload.dismissOnPress || (options.action && payload.actionDismisses);
+    payload.swipeToDismiss ||
+    payload.closeButton ||
+    payload.dismissOnPress ||
+    (options.action && payload.actionDismisses);
   if (payload.duration < 0 && !userCanDismiss && options.tone !== 'loading') {
     // eslint-disable-next-line no-console
-    console.warn(`[toast] "${id}" is persistent and cannot be dismissed by the user; only hide() will remove it.`);
+    console.warn(
+      `[toast] "${id}" is persistent and cannot be dismissed by the user; only hide() will remove it.`,
+    );
   }
 }
 
@@ -382,11 +393,14 @@ type ToneShortcut = (
 function withTone(tone: ToastTone): ToneShortcut {
   return (titleOrOptions, options) =>
     showToast(
-      typeof titleOrOptions === 'string' ? { ...options, title: titleOrOptions, tone } : { ...titleOrOptions, tone },
+      typeof titleOrOptions === 'string'
+        ? { ...options, title: titleOrOptions, tone }
+        : { ...titleOrOptions, tone },
     );
 }
 
-type PromiseStage<T> = string | Omit<ToastOptions, 'id'> | ((value: T) => string | Omit<ToastOptions, 'id'>);
+type PromiseStage<T> =
+  string | Omit<ToastOptions, 'id'> | ((value: T) => string | Omit<ToastOptions, 'id'>);
 
 function stageOptions<T>(stage: PromiseStage<T>, value: T): Omit<ToastOptions, 'id'> {
   const resolved = typeof stage === 'function' ? stage(value) : stage;

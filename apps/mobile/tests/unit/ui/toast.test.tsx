@@ -29,7 +29,9 @@ jest.mock('uniwind', () => ({
   useCSSVariable: () => '#abcdef',
   useUniwind: () => ({ theme: 'light' }),
 }));
-jest.mock('@/src/utils/haptics', () => ({ triggerHaptic: (scenario: string) => mockHaptic(scenario) }));
+jest.mock('@/src/utils/haptics', () => ({
+  triggerHaptic: (scenario: string) => mockHaptic(scenario),
+}));
 
 import { toast } from '@/src/ui/toast';
 import { parseToastMarkup } from '@/src/ui/toast/markup';
@@ -71,7 +73,9 @@ describe('buildToastPayload', () => {
 
   it('picks the duration from what the toast holds', () => {
     expect(buildToastPayload('a', { title: 'Copied' })?.duration).toBe(2750);
-    expect(buildToastPayload('a', { title: 'Deleted', action: { label: 'Undo' } })?.duration).toBe(5000);
+    expect(buildToastPayload('a', { title: 'Deleted', action: { label: 'Undo' } })?.duration).toBe(
+      5000,
+    );
     expect(buildToastPayload('a', { title: 'Uploading', tone: 'loading' })?.duration).toBe(-1);
     expect(buildToastPayload('a', { title: 'Copied', duration: 'short' })?.duration).toBe(1500);
     expect(buildToastPayload('a', { title: 'Stay', duration: 'persistent' })?.duration).toBe(-1);
@@ -84,17 +88,30 @@ describe('buildToastPayload', () => {
       closeButton: true,
       dismissOnPress: true,
     });
-    expect(payload).toMatchObject({ swipeToDismiss: false, closeButton: false, dismissOnPress: false, pressable: false });
+    expect(payload).toMatchObject({
+      swipeToDismiss: false,
+      closeButton: false,
+      dismissOnPress: false,
+      pressable: false,
+    });
   });
 
   it('shows the tone icon unless told otherwise', () => {
-    expect(buildToastPayload('a', { title: 'Saved', tone: 'success' })?.icon).toMatchObject({ kind: 'vector' });
-    expect(buildToastPayload('a', { title: 'Saved', tone: 'success', icon: null })?.icon).toBeUndefined();
-    expect(buildToastPayload('a', { title: 'Wait', tone: 'loading' })?.icon).toEqual({ kind: 'spinner' });
+    expect(buildToastPayload('a', { title: 'Saved', tone: 'success' })?.icon).toMatchObject({
+      kind: 'vector',
+    });
+    expect(
+      buildToastPayload('a', { title: 'Saved', tone: 'success', icon: null })?.icon,
+    ).toBeUndefined();
+    expect(buildToastPayload('a', { title: 'Wait', tone: 'loading' })?.icon).toEqual({
+      kind: 'spinner',
+    });
   });
 
   it('is pressable once it has a press handler', () => {
-    expect(buildToastPayload('a', { title: 'Open', onPress: () => undefined })?.pressable).toBe(true);
+    expect(buildToastPayload('a', { title: 'Open', onPress: () => undefined })?.pressable).toBe(
+      true,
+    );
   });
 });
 
@@ -172,7 +189,11 @@ describe('toast', () => {
   });
 
   it('does not bring back a promise toast the user dismissed', async () => {
-    const result = toast.promise(Promise.resolve(1), { loading: 'Working', success: 'Done', error: 'Failed' });
+    const result = toast.promise(Promise.resolve(1), {
+      loading: 'Working',
+      success: 'Done',
+      error: 'Failed',
+    });
     emit(lastShown()['id'] as string, 'dismiss', 'swipe');
     await result;
     await Promise.resolve();
