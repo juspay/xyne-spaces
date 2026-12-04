@@ -227,10 +227,11 @@ function ConnectInstructions({ option }: { option: (typeof SETUP_OPTIONS)[number
   if (option === 'In the xyne-spaces repo') {
     return (
       <Text>
-        Nothing to do. The repo&apos;s <InlineCode>.mcp.json</InlineCode> registers the server and{' '}
-        <InlineCode>pnpm install</InlineCode> builds it from{' '}
-        <InlineCode>packages/xyne-spaces-mcp</InlineCode>, so an agent opened at the repo root
-        already has it, running the latest code. Go straight to signing in.
+        Nothing to do. The repo&apos;s <InlineCode>.mcp.json</InlineCode> registers the server,
+        running the latest release from npm, so an agent opened at the repo root already has it.
+        It uses the Spaces address saved in <InlineCode>~/.xyne/agent/spaces.json</InlineCode>,
+        which signing in from the desktop app sets; otherwise start your agent with{' '}
+        <InlineCode>XYNE_SPACES_BASE_URL={baseUrl}</InlineCode> set.
       </Text>
     );
   }
@@ -307,9 +308,11 @@ export function McpDoc(): ReactElement {
   return (
     <>
       <Callout>
-        <strong>A new version is coming soon.</strong> It moves the Spaces MCP to Spaces API v3,
-        which encrypts what your agents read and send between them and Spaces. The setup below runs
-        the latest release from npm, so it picks the new version up with nothing to change.
+        <strong>A new version is available.</strong> The Spaces MCP now uses Spaces API v3, so what
+        your agents read and send is encrypted between them and Spaces, and its sign-in is kept in
+        your computer&apos;s credential store instead of a file. The setup below runs the latest
+        release from npm: restart your agent to pick it up. A sign-in from an earlier version moves
+        across by itself the first time the new one starts.
       </Callout>
 
       <StatRow

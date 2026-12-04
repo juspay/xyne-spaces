@@ -35,15 +35,15 @@ const RESOURCES: { name: string; description: string }[] = [
 export function SdkDoc(): ReactElement {
   const baseUrl = spacesBaseUrl();
 
-  const quickStart = `import { createClient, xyneSsoLoginAndWait } from '@xyne/spaces-sdk';
+  const quickStart = `import { createClient } from '@xyne/spaces-sdk';
 
-const baseUrl = '${baseUrl}';
+const sdk = createClient({ baseUrl: '${baseUrl}' });
 
-// Prints a link and a short code; the user approves in the browser.
-const session = await xyneSsoLoginAndWait({ baseUrl, openBrowser: true });
+// The first time only: prints a link and a short code; the user approves in the browser.
+if (!(await sdk.credentials.isSignedIn())) {
+  await sdk.credentials.login({ openBrowser: true });
+}
 
-// The client renews the session by itself; save each renewal for next time.
-const sdk = createClient({ baseUrl, session, onSessionRefreshed: saveSession });
 const me = await sdk.users.me();
 console.log(\`Signed in as \${me.email}\`);`;
 
@@ -103,8 +103,9 @@ console.log(\`Signed in as \${me.email}\`);`;
           <Step n={1} title='Install from npm'>
             <CodeBlock code='pnpm add @xyne/spaces-sdk' trackName='Spaces SDK: copy install' />
             <Text>
-              Version 0.3.0 or later: it speaks Spaces API v3, which encrypts sensitive data between
-              your app and Spaces. Earlier versions use an API that is switched off.
+              Version 0.3.3 or later: it speaks Spaces API v3, which encrypts what your app reads and
+              sends between it and Spaces, and keeps the sign-in in the computer&apos;s credential
+              store. Versions before 0.3 use an API that is switched off.
             </Text>
           </Step>
           <Step n={2} title='Sign the user in with Xyne SSO'>
@@ -115,23 +116,28 @@ console.log(\`Signed in as \${me.email}\`);`;
             </Text>
             <CodeBlock code={quickStart} trackName='Spaces SDK: copy quick start' />
           </Step>
-          <Step n={3} title='Keep the session'>
+          <Step n={3} title='The sign-in keeps itself'>
             <Text>
-              <InlineCode>session</InlineCode> holds the user&apos;s session cookie and a refresh
-              token. The client sends the cookie as a <InlineCode>Cookie</InlineCode> header and
-              renews it by itself, for as long as a Spaces browser login lasts. Each renewal
-              replaces the refresh token, so save every new session from{' '}
-              <InlineCode>onSessionRefreshed</InlineCode> and reuse the latest one next time.
+              The client keeps the sign-in, the session and its encryption key, in the
+              computer&apos;s credential store: the macOS Keychain, Windows DPAPI or the Linux
+              keyring in Node.js, and IndexedDB in a browser. Nothing is written to a file. The
+              next run uses it without signing in again, and the client renews it for as long as a
+              Spaces browser login lasts. Every process on the computer with the same{' '}
+              <InlineCode>credentialScope</InlineCode> shares one sign-in.
+            </Text>
+            <Text>
+              Choose the store with <InlineCode>credentialStore</InlineCode>, for example{' '}
+              <InlineCode>&apos;memory&apos;</InlineCode> in tests (CI uses memory by itself), or
+              pass your own, such as a vault. A store the computer does not have is an error, never
+              swapped for another. <InlineCode>sdk.credentials.logout()</InlineCode> ends the
+              sign-in and removes it.
             </Text>
             <Callout>
-              Treat the session like a password: it can do anything the user can. Sign out with{' '}
-              <InlineCode>xyneSsoLogout</InlineCode> to stop it being renewed.
-            </Callout>
-            <Callout>
-              Use one client per session at a time. The client registers an encryption key for the
-              session, and Spaces encrypts for the key registered last, so two processes sharing one
-              saved session would each fail to read the other&apos;s responses. Sign each process in
-              with its own session.
+              Treat the sign-in like a password: it can do anything the user can. Managing a{' '}
+              <InlineCode>session</InlineCode> yourself instead? Pass it to{' '}
+              <InlineCode>createClient</InlineCode> and save each renewal from{' '}
+              <InlineCode>onSessionRefreshed</InlineCode>; such a client keeps its encryption key in
+              memory, so use one client per session at a time.
             </Callout>
           </Step>
         </div>
