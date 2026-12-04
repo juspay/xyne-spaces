@@ -289,13 +289,22 @@ export const CODE_FRAME_FONT_SIZE = 14;
  */
 export const CARD_UNDER_HEADER_OFFSET = 2;
 /**
- * Call card (Figma Widgets "Calls"): a grey frame of radius 16. Live: one row,
- * 12 / 10 padding, a white 32 icon tile (radius 11, a 16 phone, a 10 green
- * dot) 10 from a 14 / 18 title over a 12 / 16 line. Ended: a 36 head of a 15
- * icon, "Call ended" and the title, 6 apart, over a white panel (radius 12,
- * 12 padding, 12 gaps) with the length (16 / 20) over the times, then 40 tall
- * outlined buttons 8 apart.
+ * Call card (Figma Widgets "Calls"), drawn as a message from whoever started
+ * the call: their 32 face and the name and time header, then the card 4 under
+ * it (the header's 2, then `CARD_UNDER_HEADER_OFFSET`).
+ *
+ * Live and you're in: one grey row of radius 16, 12 / 10 / 10 padding, 10
+ * gaps: a white 32 icon tile (radius 11, a 16 phone, a 10 green dot), a 14 /
+ * 18 title over a 12 / 16 line, 20 faces 14 apart (radius 7), and, live, a
+ * 32 tall green Join button with 16 at its sides.
+ *
+ * Ended and missed: a grey frame (radius 16, 4 at the sides and bottom) round
+ * a 36 head (8 at the sides, 6 gaps: a 15 phone-cancel, "Call ended", the
+ * title) over a white panel (radius 12, 12 padding, 12 gaps): the length (16
+ * / 20) over a 12 / 16 line beside 24 faces 17 apart (radius 8), then 40 tall
+ * buttons 8 apart with 20 at their sides and a 1.5 outline.
  */
+export const CALL_HEADER_HEIGHT = 20 + 2 + CARD_UNDER_HEADER_OFFSET;
 export const CALL_CARD_RADIUS = 16;
 export const CALL_LIVE_PADDING_LEFT = 12;
 export const CALL_LIVE_PADDING_RIGHT = 10;
@@ -305,9 +314,19 @@ export const CALL_ICON_TILE_SIZE = 32;
 export const CALL_ICON_TILE_RADIUS = 11;
 export const CALL_ICON_SIZE = 16;
 export const CALL_LIVE_DOT_SIZE = 10;
-/** The dot hangs 3 over the tile's top right corner, ringed 1.5 in white. */
+/** The dot hangs 3 over the tile's top right corner, cut clear of the tile by the avatar's gap. */
 export const CALL_LIVE_DOT_OFFSET = -3;
-export const CALL_LIVE_DOT_RING = 1.5;
+export const CALL_TITLE_LINE_HEIGHT = 18;
+export const CALL_DETAIL_LINE_HEIGHT = 16;
+export const CALL_LIVE_FACE_SIZE = 20;
+export const CALL_LIVE_FACE_OVERLAP = 6;
+export const CALL_LIVE_FACE_RADIUS = 7;
+/** Three faces at most; anyone past them is the "+N" tile. */
+export const CALL_MAX_FACES = 3;
+export const CALL_JOIN_HEIGHT = 32;
+export const CALL_JOIN_PADDING_X = 16;
+/** 6 above and below grows the 32 Join button's touch to 44. */
+export const CALL_JOIN_HIT_SLOP = 6;
 export const CALL_ENDED_HEAD_HEIGHT = 36;
 export const CALL_ENDED_HEAD_PADDING_X = 8;
 export const CALL_ENDED_HEAD_GAP = 6;
@@ -315,10 +334,17 @@ export const CALL_ENDED_ICON_SIZE = 15;
 export const CALL_ENDED_PANEL_RADIUS = 12;
 export const CALL_ENDED_PANEL_PADDING = 12;
 export const CALL_ENDED_PANEL_GAP = 12;
+export const CALL_ENDED_SUMMARY_GAP = 12;
+export const CALL_LENGTH_LINE_HEIGHT = 20;
+export const CALL_ENDED_FACE_SIZE = 24;
+export const CALL_ENDED_FACE_OVERLAP = 7;
+export const CALL_ENDED_FACE_RADIUS = 8;
 export const CALL_BUTTON_HEIGHT = 40;
 export const CALL_BUTTON_PADDING_X = 20;
 export const CALL_BUTTON_GAP = 8;
 export const CALL_BUTTON_BORDER = 1.5;
+/** 2 above and below grows a 40 button's touch to 44. */
+export const CALL_BUTTON_HIT_SLOP = 2;
 /**
  * A system event (Figma Widgets "System messages"): one centred 12 on 16
  * line, 8 above and below, 16 at the sides; names in Text/Low medium, the

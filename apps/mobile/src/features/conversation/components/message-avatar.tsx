@@ -60,6 +60,8 @@ type SenderFaceProps = {
   fallbackUser?: AvatarFallbackUser | undefined;
   /** The message row's 32 by default; the initials scale with it. */
   size?: number | undefined;
+  /** Corner radius; the avatar squircle's by default. */
+  radius?: number | undefined;
 };
 
 /**
@@ -73,9 +75,17 @@ export const SenderFace = memo(function SenderFace({
   isSelf,
   fallbackUser,
   size = MESSAGE_AVATAR_SIZE,
+  radius,
 }: SenderFaceProps): ReactElement {
   if (!isSelf) {
-    return <PersonFace userId={userId} size={size} fallbackUser={fallbackUser} />;
+    return (
+      <PersonFace
+        userId={userId}
+        size={size}
+        {...(radius === undefined ? {} : { radius })}
+        fallbackUser={fallbackUser}
+      />
+    );
   }
   return (
     <View
@@ -83,7 +93,7 @@ export const SenderFace = memo(function SenderFace({
       style={{
         width: size,
         height: size,
-        borderRadius: size / AVATAR_GEOMETRY.radiusDivisor,
+        borderRadius: radius ?? size / AVATAR_GEOMETRY.radiusDivisor,
       }}
     >
       <Text

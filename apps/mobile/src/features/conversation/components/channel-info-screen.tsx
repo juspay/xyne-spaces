@@ -171,7 +171,6 @@ export function ChannelInfoScreen(): ReactElement {
       userIds={info.memberFaces}
       size={CHANNEL_INFO_FACE_SIZE}
       overlap={CHANNEL_INFO_FACE_OVERLAP}
-      ringClassName='border-spaces-surface'
       self={self}
     />
   ) : (
