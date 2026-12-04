@@ -718,7 +718,7 @@ const AppRoot = (): ReactElement => {
     {
       id: 'browser',
       isActive: showBrowserPanel,
-      size: { default: 35, min: 0, max: 50 },
+      size: { default: 35, min: 25, max: 50 },
       panelRef: browserPanelRightRef,
       content: (
         <div className='h-full'>
