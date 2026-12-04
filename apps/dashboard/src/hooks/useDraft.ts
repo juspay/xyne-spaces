@@ -262,25 +262,13 @@ export function useDraftAttachments() {
       // Get draft content to pass to mutator
       const currentContent = getDraft(channelId, conversationId ?? null) || '';
 
-      // Create draft and attachment entries via mutator (batch operation)
-      zero.mutate(
-        mutators.draft.createAttachments({
-          draftMessageId,
-          attachments: attachmentsData,
-          channelId,
-          conversationId,
-          content: currentContent,
-          timestamp,
-        }),
-      );
-
       // Store files in local map
       processedFiles.forEach(({ attachmentId, file }) => {
         filesMapRef[attachmentId] = file;
       });
 
-      // Registered before the request goes out, so a chip discarded mid-upload can
-      // take itself off the batch.
+      // Registered before anything is awaited, so a chip discarded while the row is
+      // still being persisted can still cancel.
       const batch: UploadBatch = {
         controller: new AbortController(),
         pending: new Set(attachmentIds),
@@ -293,6 +281,42 @@ export function useDraftAttachments() {
           if (uploadBatchByAttachmentId[id] === batch) delete uploadBatchByAttachmentId[id];
         });
       };
+
+      // The upload reads a missing row as "discarded from the composer", so it must not
+      // start before the row is on the server. Disconnected, this waits for reconnect.
+      const created = await zero.mutate(
+        mutators.draft.createAttachments({
+          draftMessageId,
+          attachments: attachmentsData,
+          channelId,
+          conversationId,
+          content: currentContent,
+          timestamp,
+        }),
+      ).server;
+
+      // A transient (`zero`) rejection stops the upload too: Zero re-sends it, but we get
+      // no handle on that retry and must not upload unconfirmed. It also leaves the
+      // optimistic row in place, so drop the rows or a chip is stranded mid-upload
+      // forever. deleteMany (not delete) — it tolerates ids a rollback already removed.
+      if (created.type === 'error') {
+        releaseBatch();
+        removeDroppedFiles(attachmentIds);
+        logger.error(Event.ATTACHMENT_UPLOAD_FAILED, {
+          fileCount: filesArray.length,
+          error: created.error.message,
+          errorType: created.error.type,
+          channelId,
+          conversationId,
+          draftMessageId,
+        });
+        throw new Error(created.error.message || 'Could not save the attachment');
+      }
+
+      if (batch.controller.signal.aborted) {
+        releaseBatch();
+        return [];
+      }
 
       // Upload all files to API in a single batch request
       const uploadStartTime = Date.now();

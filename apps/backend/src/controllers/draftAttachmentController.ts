@@ -2,9 +2,10 @@ import { Request, Response } from 'express';
 import { DatabaseClient } from '../database/client';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository';
 import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
+import { storageService } from '../services/storage';
 import { logger } from '../utils/logger';
 import { Prisma } from '@prisma/client';
-import { api, AttachmentUploadStatus } from '@xyne/shared';
+import { api, AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
 import { uploadMultiple } from '@/middleware/upload';
@@ -270,20 +271,27 @@ export class DraftAttachmentController {
             uploadStatus: AttachmentUploadStatus.COMPLETED,
           };
 
-          // Update only, never create. Zero's draft.createAttachments writes this row
-          // before the upload starts, so a missing row means the composer discarded the
-          // attachment mid-upload — creating it here would put it back on the draft,
-          // and from there onto the next message sent.
+          // Update only, never create: the client awaits the Zero insert before
+          // uploading, so a missing row means the composer discarded the attachment and
+          // creating it here would put it back on the next message sent. Scoped so a
+          // client cannot aim this at its own already-sent attachment.
           const { count } = await this.db.messageAttachment.updateMany({
-            where: { id: attachmentId },
+            where: {
+              id: attachmentId,
+              entityType: AttachmentEntityType.DRAFT,
+              channelId,
+              uploadedByUserId: userId,
+            },
             data: attachmentData,
           });
 
           if (count === 0) {
-            logger.warn(
-              `Draft attachment ${attachmentId} discarded while uploading, skipping`,
-              { channelId, draftMessageId: finalDraftMessageId },
-            );
+            logger.warn('Draft attachment discarded while uploading, skipping', {
+              attachmentId,
+              channelId,
+              draftMessageId: finalDraftMessageId,
+            });
+            await this.discardStoredFile(uploadedFile);
             continue;
           }
 
@@ -344,6 +352,21 @@ export class DraftAttachmentController {
       });
     } catch (error) {
       logger.error('Failed to mark attachments as failed:', error);
+    }
+  };
+
+  /**
+   * Best-effort: drop a stored file whose attachment row no longer exists. Never throws —
+   * the file is already orphaned and failing here would turn that into a failed upload.
+   */
+  private discardStoredFile = async (uploaded: UploadedFileResult): Promise<void> => {
+    for (const path of [uploaded.fileUrl, uploaded.thumbnailUrl]) {
+      if (!path) continue;
+      try {
+        await storageService.deleteFile(path);
+      } catch (error) {
+        logger.warn('Failed to discard orphaned draft attachment file', { path, error });
+      }
     }
   };
 }
