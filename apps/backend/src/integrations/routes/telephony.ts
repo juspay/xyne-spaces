@@ -302,7 +302,7 @@ router.get(
   }),
 );
 
-router.put(
+router.post(
   '/desks/:channelId/call-settings',
   handle(async (req, res, workspaceId) => {
     const channelId = String(req.params.channelId);

@@ -206,7 +206,7 @@ export async function saveDeskCallSettings(
   channelId: string,
   input: DeskCallSettingsInput,
 ): Promise<DeskCallSettings> {
-  const res = await apiInstance.put<{ settings: DeskCallSettings }>(
+  const res = await apiInstance.post<{ settings: DeskCallSettings }>(
     `${BASE}/desks/${channelId}/call-settings`,
     input,
   );
