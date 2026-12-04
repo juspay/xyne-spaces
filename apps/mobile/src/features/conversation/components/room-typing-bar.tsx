@@ -97,9 +97,14 @@ const FIELD_METRICS: ComposerFieldMetrics = {
   lineHeight: TYPING_BAR_LINE_HEIGHT,
   maxLines: TYPING_BAR_MAX_LINES,
 };
-/** The card draws the surface, edge and shadow; the field and the schedule host inside it are bare. */
+/** The card draws the edge and shadow; the field and the schedule host inside it are bare. */
 const PILL_CLASS = 'shadow-none';
-const FIELD_SURFACE_CLASS = 'bg-transparent';
+/**
+ * The field is filled with the card's own colour, not left clear: the same
+ * class backs the blurred draft's one-line preview, which has to hide the
+ * native text under it or both show, a pixel apart, and the draft reads bold.
+ */
+const FIELD_SURFACE_CLASS = 'bg-spaces-background dark:bg-spaces-surface';
 const FIELD_HOST_CLASS = 'bg-transparent shadow-none';
 const FIELD_HOST_STYLE = { borderRadius: TYPING_BAR_CARD_RADIUS - TYPING_BAR_CARD_BORDER } as const;
 const CARD_CLASS = 'border border-spaces-outline bg-spaces-background dark:bg-spaces-surface';
