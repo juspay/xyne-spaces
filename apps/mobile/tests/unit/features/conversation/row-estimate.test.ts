@@ -243,7 +243,7 @@ describe('estimateSystemRowHeight', () => {
   it('sizes a call, which the paint builder already makes taller, as its ended card', () => {
     assert.equal(
       estimateSystemRowHeight(system('Arjun started a call', SPECIAL_SYSTEM), 300),
-      PAD * 2 + callCardHeight('ended'),
+      PAD * 2 + callCardHeight('ended', true),
     );
   });
 });
