@@ -29,7 +29,7 @@ import {
   useChatInputText,
   type ConversationInput,
 } from '@/src/components/input-composer';
-import type { ComposerFieldMetrics } from '@/src/components/input-composer/composer-input-typography';
+import type { ComposerFieldMetrics } from '@/src/components/input-composer/input-composer-input';
 import { AgentProgressIndicator } from '@/src/components/chat/agent-progress-indicator';
 import { OfflineComposerBanner } from '@/src/components/chat/offline-composer-banner';
 import { ComposerScheduleHost } from '@/src/components/input-composer/composer-schedule-host';
