@@ -98,6 +98,8 @@ const isValidBase64 = (str: string): boolean => {
 };
 
 export interface XyneAIInputBoxProps {
+  /** Replaces the composer's rotating placeholder (e.g. the agent builder's own prompt). */
+  placeholder?: string;
   channelId?: string | null;
   threadInfo?: ThreadInfo | null | undefined;
   canvasInfo?: CanvasInfo | null | undefined;
@@ -213,6 +215,7 @@ export const XyneAIInputBox = forwardRef<XyneAIInputBoxHandle, XyneAIInputBoxPro
       canvasInfo,
       selectionInfos = EMPTY_SELECTION_INFOS,
       inputValue,
+      placeholder,
       onInputChange,
       onSubmit,
       onEnterVoiceMode,
@@ -958,6 +961,7 @@ export const XyneAIInputBox = forwardRef<XyneAIInputBoxHandle, XyneAIInputBoxPro
         />
         <Composer
           ref={composerRef}
+          {...(placeholder === undefined ? {} : { placeholder })}
           value={inputValue}
           onValueChange={onInputChange}
           isStreaming={isStreaming}

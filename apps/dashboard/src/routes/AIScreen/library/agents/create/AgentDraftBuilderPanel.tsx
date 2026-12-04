@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import type { AgentDraftProps, FlowDefinition } from '@xyne/shared';
 import { toast } from 'sonner';
+import { FollowUpSuggestions } from '@/components/AIScreen/FollowUpSuggestions';
 import XyneAISidebar from '@/components/Chat/XyneAISidebar/XyneAISidebar';
+import { XyneAIStar } from '@/components/icons/xyne-ai';
 import type { PendingAction } from '@/components/Chat/XyneAISidebar/utils/XyneAITypes';
 import { FlowDraftScopeContext, type FlowDraftScope } from '@/components/flowUI/FlowContext';
 import { EDITS_STATE_KEY } from '@/components/flowUI/nodes/agent/useDraftAgentEditor';
@@ -9,7 +11,7 @@ import { useClawAvailableTools } from '@/hooks/useClawAvailableTools';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { effectiveSlug, type WizardState } from '../../../../ClawAgentsScreen/create/wizardState';
 import { wizardStateFromAgent } from './agentDraft';
-import { buildHiddenContext, buildSeedQuery } from './agentBuilderPrompt';
+import { buildHiddenContext } from './agentBuilderPrompt';
 import { bareToolSlug, paramsToDraftPatch, type DraftPatchContext } from './agentDraftPatch';
 import { BUILDER_DRIVER_SLUG } from '../detail/AgentBuilderPanel';
 
@@ -65,9 +67,54 @@ function parseFlowParams(raw: unknown): Record<string, unknown> | null {
   }
 }
 
+/** The next step of building an agent, for people who don't know what to ask; one click sends it. */
+const WELCOME_PROMPTS = [
+  'What kinds of agents can I build?',
+  'Help me work out what my agent should do',
+  'Write the instructions from what I’ve filled in',
+  'Which tools does this agent need?',
+];
+
+/** Shown before the first message: how building with Xyne AI works, and where to start. */
+function BuilderWelcome({ onAsk }: { onAsk: (query: string) => void }): ReactElement {
+  return (
+    <div className='flex flex-col gap-4 px-6 py-6'>
+      <div className='flex items-start gap-2.5'>
+        <span className='mt-0.5 shrink-0'>
+          <XyneAIStar size={18} />
+        </span>
+        <div className='flex flex-col gap-2 text-sm leading-relaxed text-foreground'>
+          <p>Hi! Let&apos;s build your agent together. Here&apos;s how it works:</p>
+          <ol className='list-decimal space-y-1 pl-5'>
+            <li>Tell me the job you want it to do, in your own words.</li>
+            <li>I&apos;ll fill in its name, instructions and tools on the left.</li>
+            <li>
+              Check it, change anything you like, then choose{' '}
+              <span className='font-medium'>Create agent</span>.
+            </li>
+          </ol>
+          <p className='text-muted-foreground'>
+            Already filled in part of the form? I&apos;ll build on what&apos;s there.
+          </p>
+        </div>
+      </div>
+      <FollowUpSuggestions
+        className='mt-0 pl-6'
+        title='Try asking'
+        suggestions={WELCOME_PROMPTS}
+        onSelect={onAsk}
+        messageId='agent-builder-welcome'
+        trackContext={{ surface: 'agent-builder' }}
+      />
+    </div>
+  );
+}
+
 interface AgentDraftBuilderPanelProps {
   draft: WizardState;
-  intent: string;
+  /** A message to send for the user (a welcome pick, or the form's Write with Xyne AI). */
+  ask: { query: string; nonce: number } | null;
+  onAsk: (query: string) => void;
   onApplyPatch: (patch: Partial<WizardState>) => void;
   onBusyChange?: (busy: boolean) => void;
   onAgentCreated?: (slug: string) => void;
@@ -78,7 +125,8 @@ interface AgentDraftBuilderPanelProps {
 
 export function AgentDraftBuilderPanel({
   draft,
-  intent,
+  ask,
+  onAsk,
   onApplyPatch,
   onBusyChange,
   onAgentCreated,
@@ -93,16 +141,8 @@ export function AgentDraftBuilderPanel({
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
-  const intentRef = useRef(intent);
-  intentRef.current = intent;
-
-  const seed = useMemo(
-    () =>
-      catalogPending
-        ? null
-        : { query: buildSeedQuery(draftRef.current, intentRef.current), nonce: Date.now() },
-    [catalogPending],
-  );
+  // Nothing is sent on open: the chat waits for the user. An `ask` made before the tool
+  // catalogue loads is held until it does, so the AI sees what it can grant.
 
   const createdSlugRef = useRef(createdSlug);
   createdSlugRef.current = createdSlug;
@@ -120,7 +160,6 @@ export function AgentDraftBuilderPanel({
     () =>
       buildHiddenContext(
         draftRef.current,
-        intentRef.current,
         catalogRef.current,
         createdSlugRef.current,
         savedStateRef.current,
@@ -227,12 +266,17 @@ export function AgentDraftBuilderPanel({
             variant='sidebar'
             forcedAgentSlug={BUILDER_DRIVER_SLUG}
             startFreshChat
-            initialQuery={seed?.query ?? ''}
-            {...(seed ? { autoSendNonce: seed.nonce } : {})}
+            initialQuery={ask?.query ?? ''}
+            {...(ask && !catalogPending ? { autoSendNonce: ask.nonce } : {})}
+            emptyState={<BuilderWelcome onAsk={onAsk} />}
             hiddenContext={hiddenContext}
             onInterceptPendingAction={onInterceptPendingAction}
             {...(onBusyChange ? { onStreamingChange: onBusyChange } : {})}
-            composerPlaceholder='Ask Xyne AI to update this agent…'
+            composerPlaceholder={
+              createdSlug
+                ? 'Ask Xyne AI to change this agent…'
+                : 'Describe what your agent should do…'
+            }
             showAgentHeader
             hideAgentName
             roomyContent
