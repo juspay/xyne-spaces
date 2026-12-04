@@ -59,7 +59,7 @@ class CallSession:
 
 
 def _open_transcript_key(room_name: str, transit: Optional[AgentTransit], data: dict) -> Optional[TranscriptKey]:
-    """The transcript key from `/session`'s `transcriptKey: {wrappedKey, grant, keyVersion}`, if sent.
+    """The transcript key from `/session`'s `transcriptKey: {wrappedKeyBase64, grant, keyVersion}`, if sent.
 
     A grant that doesn't open is an error, not "no key": the backend meant this call to be sealed.
     """
@@ -69,9 +69,13 @@ def _open_transcript_key(room_name: str, transit: Optional[AgentTransit], data: 
         return None
     if transit is None:
         raise CallSessionError("transcript key sent but the agent transit key is not configured")
-    wrapped_key, sealed_grant, version = grant.get("wrappedKey"), grant.get("grant"), grant.get("keyVersion")
-    if not isinstance(wrapped_key, str) or not isinstance(sealed_grant, str) or not isinstance(version, int):
+    encoded, sealed_grant, version = grant.get("wrappedKeyBase64"), grant.get("grant"), grant.get("keyVersion")
+    if not isinstance(encoded, str) or not isinstance(sealed_grant, str) or not isinstance(version, int):
         raise CallSessionError("invalid transcript key in session response")
+    try:
+        wrapped_key = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise CallSessionError("invalid transcript key in session response") from None
     try:
         key = transit.open_call_storage_grant(room_name, sealed_grant, version, wrapped_key)
     except AgentTransitError as e:  # messages carry no key material

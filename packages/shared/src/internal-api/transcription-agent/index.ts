@@ -40,7 +40,9 @@ export const transcriptionAgent = route('/transcription-agent', {
       encryptedKey: z.string().optional(),
       sealedKey: z.object({ ephemeralPublicKey: z.string(), nonce: z.string(), ciphertext: z.string() }).optional(),
       /** TRANSCRIPT_SEALING_ENABLED: the call's transcript key, a grant only the agent's pinned key opens. */
-      transcriptKey: z.object({ wrappedKey: z.string(), grant: z.string(), keyVersion: z.number() }).optional(),
+      // `wrappedKeyBase64`: the wrapped key (storage ciphertext, opened only by the encryption
+      // service) as base64, so the answer step does not take it for stored data to convert.
+      transcriptKey: z.object({ wrappedKeyBase64: z.string(), grant: z.string(), keyVersion: z.number() }).optional(),
     }),
   },
   /** Tickets assigned to `userId` (a participant of the call); optional `status`, `limit` (≤ 50). */

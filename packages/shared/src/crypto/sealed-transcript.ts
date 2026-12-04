@@ -21,7 +21,6 @@ export interface SealedTranscriptGrant {
   sealed: string;
   grant: string;
   keyVersion: number;
-  wrappedKey: string;
 }
 
 export interface SealedTranscriptStats {

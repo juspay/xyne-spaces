@@ -239,7 +239,6 @@ export const call = route('', {
       sealed: z.string(),
       grant: z.string(),
       keyVersion: z.number(),
-      wrappedKey: z.string(),
     }),
   },
   /** Its starter renames a recording. */

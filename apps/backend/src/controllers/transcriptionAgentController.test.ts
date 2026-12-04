@@ -76,6 +76,8 @@ describe('POST /transcriptionAgent/:callId/session', () => {
 
 describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABLED', () => {
   const transcriptKey = { wrappedKey: 'ENC:v1|dek|w', grant: 'g', keyVersion: 1 };
+  // As the agent gets it: the wrapped key base64-encoded, so the answer holds no stored ciphertext.
+  const relayed = { wrappedKeyBase64: Buffer.from('ENC:v1|dek|w').toString('base64'), grant: 'g', keyVersion: 1 };
 
   beforeEach(() => {
     mockConfig.internal.transcriptSealingEnabled = true;
@@ -92,15 +94,19 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     });
     expect(res).toEqual({
       status: 200,
-      body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', transcriptKey },
+      body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', transcriptKey: relayed },
     });
+    // The typed answer step refuses storage (non-`tk-`) ciphertext to the agent, which names no
+    // transit key (framework/answerEncryption.ts): the answer must hold none.
+    const values = JSON.stringify(res.body).match(/"ENC:v\d+\|[^"]*"/g) ?? [];
+    expect(values.filter(v => !v.startsWith('"ENC:v1|tk-'))).toEqual([]);
   });
 
   it('relays it for an unencrypted call too: the transcript is sealed either way', async () => {
     credentialsForAgent.mockResolvedValue(undefined);
     sealCallStorageKey.mockResolvedValue(transcriptKey);
     const res = await session(body);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: false, transcriptKey } });
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: false, transcriptKey: relayed } });
   });
 
   it('refuses an agent without a pinned transit key (it could only store plaintext)', async () => {

@@ -883,7 +883,6 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
     sealed: sealed.sealed,
     grant: key.grant,
     keyVersion: key.keyVersion,
-    wrappedKey: key.wrappedKey,
   };
 });
 

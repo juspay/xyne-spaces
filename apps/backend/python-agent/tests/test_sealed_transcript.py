@@ -435,3 +435,31 @@ def _report(s):
     handler.storage = s
     handler.additional_storages = []
     return handler._transcript_report()
+
+
+# --- /session answer: the wrapped key travels base64-encoded --------------------------------
+
+
+def test_session_answer_opens_the_transcript_key():
+    from infra.call_session import _open_transcript_key
+
+    svc = FakeService()
+    data = {"transcriptKey": {
+        "wrappedKeyBase64": base64.b64encode(WRAPPED.encode()).decode(),
+        "grant": svc.grant(),
+        "keyVersion": 3,
+    }}
+    k = _open_transcript_key(CALL, svc.transit(), data)
+    assert k.wrapped_key == WRAPPED
+
+
+@pytest.mark.parametrize("bad", [
+    {"wrappedKey": WRAPPED},  # the old field: never accepted
+    {"wrappedKeyBase64": "not base64!"},
+])
+def test_session_answer_with_a_bad_wrapped_key_is_refused(bad):
+    from infra.call_session import CallSessionError, _open_transcript_key
+
+    svc = FakeService()
+    with pytest.raises(CallSessionError, match="invalid transcript key"):
+        _open_transcript_key(CALL, svc.transit(), {"transcriptKey": {**bad, "grant": svc.grant(), "keyVersion": 3}})

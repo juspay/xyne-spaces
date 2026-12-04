@@ -206,7 +206,18 @@ class TranscriptionAgentController {
           return { status: 503, body: { success: false, error: 'Transcript key unavailable' } };
         }
       }
-      const sealing = transcriptKey ? { transcriptKey } : {};
+      // `wrappedKey` is storage (DEK) ciphertext; the typed answer step refuses that to a caller with
+      // no transit key (framework/answerEncryption.ts). The agent only stores it beside the object
+      // (the encryption service alone unwraps it), so it travels base64-encoded, as opaque bytes.
+      const sealing = transcriptKey
+        ? {
+            transcriptKey: {
+              wrappedKeyBase64: Buffer.from(transcriptKey.wrappedKey, 'utf8').toString('base64'),
+              grant: transcriptKey.grant,
+              keyVersion: transcriptKey.keyVersion,
+            },
+          }
+        : {};
       logger.info(`[${callId}] e2ee: backend_agent_key_relayed`, {
         transcriptSealing: transcriptKey ? 'on' : 'off',
         keyVersion: transcriptKey?.keyVersion,
