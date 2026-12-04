@@ -282,3 +282,15 @@ export const getArtifactPanelState = (): ArtifactPanelState => view;
 
 export const useArtifactPanelState = (): ArtifactPanelState =>
   useSyncExternalStore(subscribe, getArtifactPanelState);
+
+export const useArtifactPanelSelector = <Selected extends boolean | number | string | null>(
+  select: (state: ArtifactPanelState) => Selected,
+): Selected => useSyncExternalStore(subscribe, () => select(view));
+
+export const selectArtifactPanelShowing = (state: ArtifactPanelState): boolean =>
+  state.tabs.length > 0 && !state.collapsed;
+
+export const selectArtifactPanelExpanded = (state: ArtifactPanelState): boolean => state.expanded;
+
+export const selectArtifactPanelCollapsedWithTabs = (state: ArtifactPanelState): boolean =>
+  state.tabs.length > 0 && state.collapsed;

@@ -178,7 +178,9 @@ import {
   openWebTab,
   restoreArtifactPanelsAfterOtherPanel,
   setArtifactPanelScope,
-  useArtifactPanelState,
+  selectArtifactPanelExpanded,
+  selectArtifactPanelShowing,
+  useArtifactPanelSelector,
 } from '../components/ArtifactPanel/artifactPanelStore';
 import { getArtifactScope } from '../components/ArtifactPanel/conversationChannel';
 import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
@@ -590,7 +592,8 @@ const AppRoot = (): ReactElement => {
   const showWindowXyneAI = isSdlcWindow() && isXyneAIDrawerOpen && !isMobile && !isOnAIPage;
   const showBrowserPanel = browserPanelState === 'open' && !location.pathname.endsWith('/browser');
 
-  const artifactPanel = useArtifactPanelState();
+  const isArtifactPanelShowing = useArtifactPanelSelector(selectArtifactPanelShowing);
+  const isArtifactPanelExpanded = useArtifactPanelSelector(selectArtifactPanelExpanded);
   const canHostArtifactPanel = isElectronApp() && !isInPanelWebview && !isOnboarding;
   useEffect(() => {
     if (!canHostArtifactPanel) return undefined;
@@ -604,8 +607,7 @@ const AppRoot = (): ReactElement => {
     };
   }, [canHostArtifactPanel]);
   useArtifactLinkClicks(canHostArtifactPanel);
-  const showArtifactPanel =
-    !isMobile && canHostArtifactPanel && artifactPanel.tabs.length > 0 && !artifactPanel.collapsed;
+  const showArtifactPanel = !isMobile && canHostArtifactPanel && isArtifactPanelShowing;
 
   const otherRightPanelsRef = useRef({
     ai: isXyneAIDrawerOpen,
@@ -645,7 +647,7 @@ const AppRoot = (): ReactElement => {
       isActive: showArtifactPanel,
       size: { default: 40, min: 25, max: 60 },
       content: <ArtifactPanel />,
-      maximized: artifactPanel.expanded,
+      maximized: isArtifactPanelExpanded,
     },
     {
       id: 'xyneai',

@@ -4,12 +4,16 @@ import { Button } from '../ui/Button';
 import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../utils/classNames';
 import { useArtifactPanelHostAvailable } from '../../utils/artifactOpenMode';
-import { setArtifactPanelCollapsed, useArtifactPanelState } from './artifactPanelStore';
+import {
+  selectArtifactPanelCollapsedWithTabs,
+  setArtifactPanelCollapsed,
+  useArtifactPanelSelector,
+} from './artifactPanelStore';
 
 export const ArtifactPanelToggle = ({ className }: { className?: string }): ReactElement | null => {
   const canShowPanel = useArtifactPanelHostAvailable();
-  const { tabs, collapsed } = useArtifactPanelState();
-  if (!canShowPanel || tabs.length === 0 || !collapsed) return null;
+  const isCollapsedWithTabs = useArtifactPanelSelector(selectArtifactPanelCollapsedWithTabs);
+  if (!canShowPanel || !isCollapsedWithTabs) return null;
 
   return (
     <Tooltip content='Show side panel' side='bottom'>
