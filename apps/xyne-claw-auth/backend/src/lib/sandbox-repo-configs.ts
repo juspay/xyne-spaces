@@ -2,9 +2,11 @@ import { z } from "zod";
 import {
   DEFAULT_REPO_CONFIGS,
   GitScopeError,
+  bakedReposMissingFromProfile,
   buildEffectiveRepoConfigs,
   gitScopeReposForProfile,
   repoAddressProblem,
+  templateRuleMessage,
   type RepoConfigMap,
   type RepoConfigOverride,
   type RepoSetupConfig,
@@ -102,10 +104,16 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
  *  - every address must be one the signer can put on a list (reducible to
  *    host/path), so a profile that could never be signed is refused when it is
  *    written and not later at sandbox creation.
+ *  - the template rule: the profile's template must hold no code other than
+ *    this profile's repos (the signer repeats it for rows saved before the rule).
  * Both save routes use this. Stored rows are still read with
  * parseRepoSetupConfig, so nothing already saved disappears.
  */
-export function parseRepoSetupConfigForSave(input: unknown): RepoConfigParseResult {
+export function parseRepoSetupConfigForSave(
+  input: unknown,
+  key = "",
+  builtIns: RepoConfigMap = DEFAULT_REPO_CONFIGS,
+): RepoConfigParseResult {
   const parsed = parseRepoSetupConfig(input);
   if (!parsed.ok) return parsed;
   const refuse = (field: string, problem: string): RepoConfigParseResult => ({
@@ -120,6 +128,11 @@ export function parseRepoSetupConfigForSave(input: unknown): RepoConfigParseResu
   }
   try {
     gitScopeReposForProfile(parsed.config);
+    // the template rule: a sandbox must hold no code other than its profile's repos
+    const missing = bakedReposMissingFromProfile(builtIns, parsed.config);
+    if (missing.length > 0) {
+      return { ok: false, error: templateRuleMessage(key || parsed.config.slug, parsed.config.template, missing) };
+    }
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, error: err.message };
     throw err;

@@ -80,5 +80,6 @@
  * n - s). A token is a list, not an identifier; do not key anything on its bytes.
  */
 export * from "./repos.js";
+export * from "./template-rule.js";
 export * from "./token.js";
 export * from "./request.js";

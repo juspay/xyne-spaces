@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { GitScopeError, bakedReposMissingFromProfile, templateBakedRepos, templateRuleMessage, type TemplateRuleProfile } from "./index.js";
+
+const aux = (name: string, url: string) => ({ name, url });
+const BUILT_INS: Record<string, TemplateRuleProfile> = {
+  lotus: {
+    template: "lotus-workspace-template",
+    repoUrl: "ssh://git@ssh.bitbucket.example.net/lp/torana.git",
+    auxRepos: [aux("pluto", "ssh://git@ssh.bitbucket.example.net/lp/pluto.git")],
+  },
+  // two built-ins on one template: its disk holds both
+  ardra: { template: "ardra-workspace-template", repoUrl: "ssh://git@ssh.bitbucket.example.net/jbiz/ardra.git" },
+  "ardra-dashboard": { template: "ardra-workspace-template", repoUrl: "ssh://git@ssh.bitbucket.example.net/jbiz/ardra-dashboard.git" },
+  // a built-in with no repository bakes nothing
+  browser: { template: "agent-workspace-browser-template" },
+};
+
+describe("templateBakedRepos", () => {
+  it("is every repo of the built-in profiles that name the template, sorted", () => {
+    expect(templateBakedRepos(BUILT_INS, "lotus-workspace-template")).toEqual(["bitbucket.example.net/lp/pluto", "bitbucket.example.net/lp/torana"]);
+    expect(templateBakedRepos(BUILT_INS, "ardra-workspace-template")).toEqual(["bitbucket.example.net/jbiz/ardra", "bitbucket.example.net/jbiz/ardra-dashboard"]);
+  });
+
+  it("counts a copy of the template (base name plus one letter) as the same template, listed for rotation or not", () => {
+    const base = templateBakedRepos(BUILT_INS, "lotus-workspace-template");
+    expect(templateBakedRepos(BUILT_INS, "lotus-workspace-template-a")).toEqual(base);
+    expect(templateBakedRepos(BUILT_INS, "lotus-workspace-template-f")).toEqual(base);
+    // not a copy: two letters, a digit, an upper-case letter, no dash
+    for (const other of ["lotus-workspace-template-ab", "lotus-workspace-template-1", "lotus-workspace-template-A", "lotus-workspace-templatea"]) {
+      expect(templateBakedRepos(BUILT_INS, other), other).toEqual([]);
+    }
+  });
+
+  it("is empty for a template no built-in names, and for one whose built-in has no repo", () => {
+    expect(templateBakedRepos(BUILT_INS, "kata-workspace-template")).toEqual([]);
+    expect(templateBakedRepos(BUILT_INS, "agent-workspace-browser-template")).toEqual([]);
+    // a name that only starts like a known one is a different template
+    expect(templateBakedRepos(BUILT_INS, "lotus-workspace-template-extra")).toEqual([]);
+  });
+});
+
+describe("bakedReposMissingFromProfile", () => {
+  const mine = "https://github.com/acme/app.git";
+
+  it("allows any profile on a template with nothing baked in", () => {
+    expect(bakedReposMissingFromProfile(BUILT_INS, { template: "kata-workspace-template", repoUrl: mine })).toEqual([]);
+    expect(bakedReposMissingFromProfile(BUILT_INS, { template: "agent-workspace-browser-template" })).toEqual([]);
+  });
+
+  it("refuses a profile that picks a template holding repos it does not list, and names them", () => {
+    expect(bakedReposMissingFromProfile(BUILT_INS, { template: "lotus-workspace-template", repoUrl: mine })).toEqual([
+      "bitbucket.example.net/lp/pluto",
+      "bitbucket.example.net/lp/torana",
+    ]);
+    // listing one of the two is not enough
+    expect(
+      bakedReposMissingFromProfile(BUILT_INS, { template: "lotus-workspace-template", repoUrl: "ssh://git@ssh.bitbucket.example.net/lp/torana.git" }),
+    ).toEqual(["bitbucket.example.net/lp/pluto"]);
+    // the same through a rotation copy of the template
+    expect(bakedReposMissingFromProfile(BUILT_INS, { template: "lotus-workspace-template-b", repoUrl: mine })).toHaveLength(2);
+  });
+
+  it("allows a profile that lists every baked repo, in any address form, with repos of its own on top", () => {
+    expect(
+      bakedReposMissingFromProfile(BUILT_INS, {
+        template: "lotus-workspace-template",
+        repoUrl: mine,
+        auxRepos: [aux("t", "https://bitbucket.example.net/scm/LP/torana.git"), aux("p", "git@ssh.bitbucket.example.net:lp/pluto.git")],
+      }),
+    ).toEqual([]);
+  });
+
+  it("holds the built-in profiles to the same rule: two built-ins sharing a template must both list all of it", () => {
+    expect(bakedReposMissingFromProfile(BUILT_INS, BUILT_INS["lotus"]!)).toEqual([]);
+    expect(bakedReposMissingFromProfile(BUILT_INS, BUILT_INS["ardra"]!)).toEqual(["bitbucket.example.net/jbiz/ardra-dashboard"]);
+    expect(bakedReposMissingFromProfile(BUILT_INS, BUILT_INS["ardra-dashboard"]!)).toEqual(["bitbucket.example.net/jbiz/ardra"]);
+  });
+
+  it("fails loudly when a profile or a built-in cannot be listed", () => {
+    expect(() => bakedReposMissingFromProfile(BUILT_INS, { template: "lotus-workspace-template", repoUrl: "not-a-repo" })).toThrow(GitScopeError);
+    const broken = { ...BUILT_INS, bad: { template: "lotus-workspace-template", repoUrl: "not-a-repo-either" } };
+    expect(() => bakedReposMissingFromProfile(broken, { template: "lotus-workspace-template", repoUrl: mine })).toThrow(GitScopeError);
+  });
+});
+
+describe("templateRuleMessage", () => {
+  it("names the profile, the template and the repositories", () => {
+    const text = templateRuleMessage("mine", "lotus-workspace-template", ["bitbucket.example.net/lp/pluto"]);
+    expect(text).toContain('"mine"');
+    expect(text).toContain('"lotus-workspace-template"');
+    expect(text).toContain("bitbucket.example.net/lp/pluto");
+  });
+});

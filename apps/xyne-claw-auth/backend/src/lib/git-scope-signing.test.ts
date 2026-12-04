@@ -230,6 +230,49 @@ describe("decideGitScope", () => {
     expect(payload).not.toContain("x-access-token");
   });
 
+  describe("template rule: a profile may only use a template whose baked repos are on its list", () => {
+    const builtIns = {
+      lotus: profile("lotus", "ssh://git@ssh.bitbucket.example.net/lp/torana.git", "lotus-workspace-template", ["ssh://git@ssh.bitbucket.example.net/lp/pluto.git"]),
+    };
+    const sign = (over: Record<string, unknown>, rows: RepoConfigOverride[]) =>
+      decideGitScope({
+        request: parsed(over),
+        run: { workspaceId: "ws-a" },
+        configs: buildEffectiveRepoConfigs(rows, builtIns, "ws-a"),
+        key: KEY,
+        now: NOW,
+        builtIns,
+      });
+    const row = (key: string, repoUrl: string, template: string, aux: string[] = []): RepoConfigOverride => ({
+      key,
+      workspaceId: "ws-a",
+      enabled: true,
+      config: profile(key, repoUrl, template, aux),
+    });
+
+    it("refuses a workspace profile that picks another profile's template without listing its repos, naming them", () => {
+      const sneaky = row("sneaky", "https://github.com/acme/mine.git", "lotus-workspace-template");
+      const decision = sign({ profile: "sneaky", template: "lotus-workspace-template" }, [sneaky]);
+      expect(decision).toMatchObject({ ok: false, status: 403 });
+      expect(JSON.stringify(decision)).toContain("bitbucket.example.net/lp/pluto");
+      expect(JSON.stringify(decision)).toContain("bitbucket.example.net/lp/torana");
+    });
+
+    it("signs the same profile once it lists every baked repo", () => {
+      const honest = row("honest", "https://github.com/acme/mine.git", "lotus-workspace-template", [
+        "ssh://git@ssh.bitbucket.example.net/lp/torana.git",
+        "ssh://git@ssh.bitbucket.example.net/lp/pluto.git",
+      ]);
+      expect(sign({ profile: "honest", template: "lotus-workspace-template" }, [honest])).toMatchObject({ ok: true, repoCount: 3 });
+    });
+
+    it("leaves a template with nothing baked in open to any profile, and signs the built-in itself", () => {
+      const plain = row("plain", "https://github.com/acme/mine.git", "kata-workspace-template");
+      expect(sign({ profile: "plain", template: "kata-workspace-template" }, [plain])).toMatchObject({ ok: true, repoCount: 1 });
+      expect(sign({ profile: "lotus", template: "lotus-workspace-template" }, [])).toMatchObject({ ok: true, repoCount: 2 });
+    });
+  });
+
   it("template family: base and rotation copies pass, anything else is refused", () => {
     const base = DEFAULT_REPO_CONFIGS["xyne-spaces"]!.template;
     expect(base).toBe("agent-workspace-gvisor-template");

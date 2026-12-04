@@ -14,11 +14,14 @@
  */
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import {
+  DEFAULT_REPO_CONFIGS,
   GitScopeError,
   SHARED_SANDBOX_PROFILE_KEY,
+  bakedReposMissingFromProfile,
   gitScopeReposForProfile,
   isSameTemplateFamily,
   signGitScope,
+  templateRuleMessage,
   type RepoConfigMap,
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
@@ -125,6 +128,8 @@ export function decideGitScope(input: {
   configs: RepoConfigMap;
   key: GitScopeSigningKey;
   now: number;
+  /** The profiles that ship in code: the record of what each template's disk holds. Defaults to the built-ins. */
+  builtIns?: RepoConfigMap;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
   const config = Object.hasOwn(configs, request.profile) ? configs[request.profile] : undefined;
@@ -133,11 +138,17 @@ export function decideGitScope(input: {
     return { ok: false, status: 400, error: `template is not the template of profile "${request.profile}"` };
   }
   let repos: string[];
+  let missing: string[];
   try {
     repos = gitScopeReposForProfile({ ...config, slug: request.profile });
+    // every repo baked into the profile's template must be on the profile's own list
+    missing = bakedReposMissingFromProfile(input.builtIns ?? DEFAULT_REPO_CONFIGS, { ...config, slug: request.profile });
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, status: 500, error: err.message };
     throw err;
+  }
+  if (missing.length > 0) {
+    return { ok: false, status: 403, error: templateRuleMessage(request.profile, config.template, missing) };
   }
   const access = request.profile === SHARED_SANDBOX_PROFILE_KEY ? ("r" as const) : ("rw" as const);
   const token = signGitScope(
