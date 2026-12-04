@@ -5,7 +5,8 @@ import { type UnreadableString } from '@xyne/spec';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
 import { config } from '../config/env';
-import { newAttachmentId, uploadAttachmentBuffer } from './attachmentNaming';
+import { randomUUID } from 'node:crypto';
+import { uploadAttachmentBuffer } from './attachmentNaming';
 
 export interface UploadedFileResult {
   /** Row id the file is stored under; create (or update) the row with it. */
@@ -78,7 +79,7 @@ export async function uploadFiles(
       // Streamed files carry their row id; otherwise the caller's, or a new one.
       const attachmentId: string | undefined = existingStoragePath
         ? file.attachmentId
-        : options.rowIds?.[fileIndex] ?? newAttachmentId();
+        : options.rowIds?.[fileIndex] ?? randomUUID();
 
       // The multipart Content-Type is the browser's extension-based guess —
       // wrong for HEIC on Chrome/Linux (application/octet-stream) and for

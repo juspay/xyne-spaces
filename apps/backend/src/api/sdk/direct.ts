@@ -63,7 +63,7 @@ import {
   ConnectorRateLimitedError,
   ConnectorWriteToolError,
 } from '@/services/clawConnectorsService';
-import { uploadMultiple, uploadSingle } from '@/middleware/upload';
+import { uploadDraftAttachmentFiles, uploadMultiple, uploadSingle } from '@/middleware/upload';
 import { config } from '@/config/env';
 import { SdkApiError } from './errors';
 import { handle } from './handler';
@@ -349,7 +349,7 @@ const ROUTES: readonly DirectRoute[] = [
   {
     method: 'post',
     path: '/draft-attachments',
-    middleware: [uploadMultiple],
+    middleware: [uploadDraftAttachmentFiles],
     controller: draftAttachmentController.uploadDraftAttachment.bind(draftAttachmentController),
   },
 

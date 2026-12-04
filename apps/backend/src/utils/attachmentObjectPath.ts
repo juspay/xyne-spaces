@@ -13,8 +13,6 @@ const SAFE_ROW_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MULTI_EXT = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst', '.tar.lz4'];
 /** Extensions kept; anything else means no extension. */
 const SAFE_EXT = /^\.[A-Za-z0-9_-]{1,16}$/;
-/** GCS object names are at most 1024 bytes. */
-const MAX_NAME_BYTES = 1024;
 
 export function isSafeRowId(rowId: unknown): rowId is string {
   return typeof rowId === 'string' && SAFE_ROW_ID.test(rowId);
@@ -59,9 +57,5 @@ export function attachmentObjectPath(input: AttachmentObjectPathInput): string {
   const { ext } = splitExtension(sanitizeFilename(input.filename));
   parts.push(`${input.rowId}${input.thumb ? '_thumb' : ''}${ext}`);
 
-  const name = parts.join('/');
-  if (Buffer.byteLength(name, 'utf8') > MAX_NAME_BYTES) {
-    throw new Error(`object name is longer than ${MAX_NAME_BYTES} bytes`);
-  }
-  return name;
+  return parts.join('/');
 }

@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { randomUUID } from 'node:crypto';
 import { PassThrough, Writable, type Readable } from 'node:stream';
 import { Parse as parseZipStream, type Entry as ZipEntry } from 'unzipper';
 import { logger } from '../utils/logger';
@@ -10,7 +11,7 @@ import { db } from '../database/client';
 import { runInRequestContext } from '../database/tenant/context';
 import { AttachmentUploadStatus, isHeicBuffer } from '@xyne/shared';
 import { workflowStorage } from '@/workflowsV2/adapters/storage';
-import { newAttachmentId, uploadAttachmentStream } from '../services/attachmentNaming';
+import { uploadAttachmentStream } from '../services/attachmentNaming';
 
 export const MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024; // 1GB max file size
 const MAX_FILE_FIELDS = 20; // Supports files + thumbnails in one multipart request
@@ -676,7 +677,7 @@ async function rowIdForFile(req: any, file: Express.Multer.File, source: RowIdSo
 
   const rowId =
     source === 'server'
-      ? Promise.resolve<string | undefined>(newAttachmentId())
+      ? Promise.resolve<string | undefined>(randomUUID())
       : (state.clientIds ??= usableClientAttachmentIds(req)).then((ids) => ids[index]);
   state.fileRowIds.set(index, rowId);
   return rowId;
@@ -738,29 +739,18 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
 
       const isThumbnail = file.fieldname === 'thumbnails';
       const rowId = await rowIdForFile(req, file, rowIdSource);
+      // Named after the row when there is one, else the legacy name. The original filename stays
+      // on the row only (as after the migration).
       const store = (storedBody: Readable) =>
-        rowIdSource !== 'off'
-          ? // Named after the row; the file name stays on the row only (as after the migration).
-            uploadAttachmentStream(storedBody, {
-              rowId,
-              ...(isThumbnail && { thumb: true }),
-              filename: originalName,
-              contentType: effectiveContentType,
-              metadata: { uploadedAt: new Date().toISOString(), proxied: 'true' },
-              scopeType: 'CONVERSATION',
-              scopeId: 'temp',
-            })
-          : storageService.uploadStream(storedBody, {
-              filename: originalName,
-              contentType: effectiveContentType,
-              metadata: {
-                originalName,
-                uploadedAt: new Date().toISOString(),
-                proxied: 'true',
-              },
-              scopeType: 'CONVERSATION',
-              scopeId: 'temp',
-            });
+        uploadAttachmentStream(storedBody, {
+          rowId,
+          ...(isThumbnail && { thumb: true }),
+          filename: originalName,
+          contentType: effectiveContentType,
+          metadata: { uploadedAt: new Date().toISOString(), proxied: 'true' },
+          scopeType: 'CONVERSATION',
+          scopeId: 'temp',
+        });
       const result = clientEncrypted
         ? await store(body)
         : await uploadScreened(body, originalName, file.mimetype, store);
@@ -799,7 +789,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
   },
 });
 
-const streamingStorage = makeStreamingStorage('off');
 
 // Common multer configuration for file uploads
 export const uploadConfig = multer({
@@ -965,8 +954,8 @@ export const officeConversionUpload = multer({
 
 const createUploadStreamConfig = (fileSizeBytes: number, maxFiles: number, rowIdSource: RowIdSource = 'off') =>
   multer({
-    storage: inRequestContext(rowIdSource === 'off' ? streamingStorage : makeStreamingStorage(rowIdSource)),
-    fileFilter: rowIdSource === 'off' ? uploadFileFilter : withArrivalIndex(uploadFileFilter!),
+    storage: inRequestContext(makeStreamingStorage(rowIdSource)),
+    fileFilter: withArrivalIndex(uploadFileFilter!),
     limits: {
       fileSize: fileSizeBytes,
       files: maxFiles,
