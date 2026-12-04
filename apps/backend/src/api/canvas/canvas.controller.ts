@@ -1003,6 +1003,7 @@ export async function uploadCanvasFile(
       originalFilename: uploadedFile.originalName,
       size: uploadedFile.fileSize,
       mimetype: uploadedFile.mimeType,
+      ...(uploadedFile.attachmentId && { id: uploadedFile.attachmentId }),
       url: uploadedFile.fileUrl,
       thumbnailUrl: uploadedFile.thumbnailUrl,
       width: finalWidth,
