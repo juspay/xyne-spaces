@@ -2802,6 +2802,7 @@ export async function handleAutomationWebhook(
           : {}),
     };
     await registerRunRecovery({
+      originActor: { kind: "automation", userId: userId!, orgId: agent.orgId },
       rootSessionId: runSessionId,
       maxRetries: CONFIG.runRecoveryMaxRetries,
       timeoutMs: CONFIG.runRecoveryTimeoutMs,
@@ -3953,6 +3954,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               channelId: ctx.channelId,
             };
             await registerRunRecovery({
+              originActor: { kind: "continuation", userId: ctx.senderId, orgId: failureOrgId },
               rootSessionId: runBody.sessionId,
               maxRetries: CONFIG.runRecoveryMaxRetries,
               timeoutMs: CONFIG.runRecoveryTimeoutMs,
@@ -5036,6 +5038,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               channelId: ctx.channelId,
             };
             await registerRunRecovery({
+              originActor: { kind: "continuation", userId: ctx.senderId, orgId: targetAgentRow.orgId },
               rootSessionId: runBody.sessionId,
               maxRetries: CONFIG.runRecoveryMaxRetries,
               timeoutMs: CONFIG.runRecoveryTimeoutMs,

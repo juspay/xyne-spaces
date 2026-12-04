@@ -6,6 +6,7 @@ import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
 import { enqueueMessage, type QueuedMessage } from "../lib/message-queue.js";
+import type { SpacesActor } from "../surfaces/spaces/identity.js";
 
 import { systemNote } from "../lib/notice-format.js";
 import { createLogger } from "../logger.js";
@@ -148,6 +149,23 @@ interface RunRecoveryState {
   dispatchPayload: RecoveryDispatchPayload;
   sessionContext: RecoverySessionContext;
   sessionHistory: string[];
+  /**
+   * The actor the ORIGINAL dispatch used, captured at registration from the same
+   * expressions the boundary already accepted — never read back out of
+   * dispatchPayload, whose identity fields have no provenance by the time a
+   * replay reads them.
+   *
+   * PHASE A (this change) only persists it. The worker still dispatches over HTTP
+   * and ignores this field, so there is no behaviour change. Phase B moves the
+   * replay onto the shared run layer and derives capabilities from `kind` — which
+   * is why `kind` is a literal at each write site rather than something mapped
+   * from stored text such as AgentRun.triggerSource.
+   *
+   * Optional because records written before this change cannot carry it. Phase B
+   * ships only after a full RECOVERY_TTL_SECONDS drain, so every live record has
+   * one by then and no legacy dispatch branch is needed.
+   */
+  originActor?: { kind: SpacesActor["kind"]; userId: string; orgId?: string };
 }
 
 type RunRecoveryJobData =
@@ -878,6 +896,7 @@ export async function registerRunRecovery(params: {
   retryBackoffMs: number;
   dispatchPayload: RecoveryDispatchPayload;
   sessionContext: RecoverySessionContext;
+  originActor?: { kind: SpacesActor["kind"]; userId: string; orgId?: string };
 }): Promise<void> {
   const state: RunRecoveryState = {
     rootSessionId: params.rootSessionId,
@@ -895,6 +914,7 @@ export async function registerRunRecovery(params: {
     dispatchPayload: { ...params.dispatchPayload, idempotencyKey: params.dispatchPayload.idempotencyKey ?? params.rootSessionId },
     sessionContext: params.sessionContext,
     sessionHistory: [params.rootSessionId],
+    ...(params.originActor ? { originActor: params.originActor } : {}),
   };
 
   await saveState(state);

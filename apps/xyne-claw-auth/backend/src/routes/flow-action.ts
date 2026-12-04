@@ -2011,6 +2011,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         };
         await setSession(runBody.sessionId, sessionContext);
         await registerRunRecovery({
+            originActor: { kind: "agentCall", userId: callerUserId! },
           rootSessionId: runBody.sessionId,
           maxRetries: CONFIG.runRecoveryMaxRetries,
           timeoutMs: CONFIG.runRecoveryTimeoutMs,
