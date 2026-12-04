@@ -93,6 +93,7 @@ import {
   ChannelType,
   ChannelScopeType,
   ChannelFilterMode,
+  ChannelSortOrder,
   isDeskChannelType,
   NotificationLevel,
   DEFAULT_ACTIVE_WINDOW_DAYS,
@@ -297,8 +298,6 @@ const CHAT_NAV_SHORTCUTS: Partial<Record<InboxItemKey, ShortcutId>> = {
   threads: 'global.openThreads',
 };
 
-const NO_SECTIONS: ChannelSection[] = [];
-
 const ChatDirectory = ({
   channelData,
   allChannelsUserStatus,
@@ -382,6 +381,30 @@ const ChatDirectory = ({
     activeChannelId,
     currentUserId: context.userID,
   });
+  // Rows and sections get this flag rather than channelSections: the list gets a new identity on
+  // every section write (collapsing one included), which would re-render every row in the sidebar.
+  const hasSections = (channelSections?.length ?? 0) > 0;
+  // Stable so the memoized SortableSection doesn't re-render for a new function each time.
+  const openNewSectionForm = useCallback((): void => {
+    setAddSectionSource('channels');
+    setShowAddSectionForm(true);
+  }, []);
+  const setSectionSortOrder = useCallback(
+    (sectionId: string, order: ChannelSortOrder | null): void => {
+      void zero.mutate(
+        mutators.channelSection.update({ id: sectionId, sortOrder: order, timestamp: Date.now() }),
+      );
+    },
+    [zero],
+  );
+  const setSectionFilterMode = useCallback(
+    (sectionId: string, mode: ChannelFilterMode): void => {
+      void zero.mutate(
+        mutators.channelSection.update({ id: sectionId, filterMode: mode, timestamp: Date.now() }),
+      );
+    },
+    [zero],
+  );
 
   const [suggestionDismissed, setSuggestionDismissed] = useState(() =>
     readFlag(SECTION_SUGGESTION_DISMISSED_KEY),
@@ -1431,7 +1454,7 @@ const ChatDirectory = ({
                               channel={channel}
                               unreadCount={unreadCounts[channel.id] ?? 0}
                               isActive={activeChannelId === channel.id}
-                              sections={channelSections ?? NO_SECTIONS}
+                              hasSections={hasSections}
                               onMoveToSection={moveChannelToSection}
                             />
                           ))
@@ -1452,36 +1475,17 @@ const ChatDirectory = ({
                     key={section.id}
                     section={section}
                     channels={sectionChannels}
-                    sections={channelSections ?? NO_SECTIONS}
+                    hasSections={hasSections}
                     unreadCounts={unreadCounts}
                     sectionUnreadCount={sectionUnreadCounts[section.id] ?? 0}
                     activeChannelId={activeChannelId}
                     onRename={setSectionToRename}
                     onDelete={setSectionToDelete}
                     onManageChannels={setSectionToManage}
-                    onCreateSection={() => {
-                      setAddSectionSource('channels');
-                      setShowAddSectionForm(true);
-                    }}
+                    onCreateSection={openNewSectionForm}
                     onMoveChannelToSection={moveChannelToSection}
-                    onSetSortOrder={(sectionId, order) => {
-                      void zero.mutate(
-                        mutators.channelSection.update({
-                          id: sectionId,
-                          sortOrder: order,
-                          timestamp: Date.now(),
-                        }),
-                      );
-                    }}
-                    onSetFilterMode={(sectionId, mode) => {
-                      void zero.mutate(
-                        mutators.channelSection.update({
-                          id: sectionId,
-                          filterMode: mode,
-                          timestamp: Date.now(),
-                        }),
-                      );
-                    }}
+                    onSetSortOrder={setSectionSortOrder}
+                    onSetFilterMode={setSectionFilterMode}
                   />
                 ))}
               </SortableContext>
@@ -1632,7 +1636,7 @@ const ChatDirectory = ({
                         channel={channel}
                         unreadCount={unreadCounts[channel.id] ?? 0}
                         isActive={activeChannelId === channel.id}
-                        sections={channelSections ?? NO_SECTIONS}
+                        hasSections={hasSections}
                         onMoveToSection={moveChannelToSection}
                       />
                     ))}
@@ -1727,7 +1731,7 @@ const ChatDirectory = ({
                         channel={channel}
                         unreadCount={unreadCounts[channel.id] ?? 0}
                         isActive={activeChannelId === channel.id}
-                        sections={channelSections ?? NO_SECTIONS}
+                        hasSections={hasSections}
                         onMoveToSection={moveChannelToSection}
                       />
                     ))}
