@@ -56,14 +56,14 @@ const MENTION_OPEN_TAG =
 
 /**
  * Persist visible gaps between consecutive mentions. Runs after normalizeMessageHtmlForSend,
- * which collapses `>\s+<` and would otherwise store flush `</span><span>` pairs.
+ * which keeps at most a plain space between inline tags; store a visible `&nbsp;` instead.
  * `&nbsp;` survives sanitization and renders on web; native bubbles also read it via htmlToMD.
  */
 export function ensureSpacesBetweenMentionSpans(html: string): string {
   if (!html) return html;
   return html
-    .replace(new RegExp(`<\\/mention>(?=${MENTION_OPEN_TAG})`, 'gi'), '</mention>&nbsp;')
-    .replace(new RegExp(`<\\/span>(?=${MENTION_OPEN_TAG})`, 'gi'), '</span>&nbsp;');
+    .replace(new RegExp(`<\\/mention>\\s*(?=${MENTION_OPEN_TAG})`, 'gi'), '</mention>&nbsp;')
+    .replace(new RegExp(`<\\/span>\\s*(?=${MENTION_OPEN_TAG})`, 'gi'), '</span>&nbsp;');
 }
 
 export function userMentionLabelFromSpan(attrs: string, inner: string): string {
