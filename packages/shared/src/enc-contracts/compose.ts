@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { Unreadable, unreadable, unreadableFieldKinds } from './unreadable.js';
-import { decodePlaintext, encodePlaintext, type KindValue, type UnreadableKind } from './unreadable-kind.js';
+import { AnyUnreadable, unreadable, unreadableFieldKinds, type Unreadable } from './unreadable.js';
+import { decodePlaintext, encodePlaintext, type KindOf, type KindValue, type UnreadableKind, type UnreadableValue } from './unreadable-kind.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from '../forwardedMessage.js';
 import {
   addReplyToData,
@@ -30,32 +30,33 @@ import { applyCustomEmojis, type CustomEmojiRef } from '../utils/customEmoji.js'
  * `inputs` is the shape of what the backend sends: `unreadable.<kind>()` marks the values it holds
  * as `Unreadable` (ciphertext, or plaintext while it is not encrypted); every other field is
  * plain data (ids, timestamps). `build` gets the same fields with the unreadable ones as their
- * plain values and returns a value of the template's `output` kind (a string unless it says
- * otherwise). It must be pure: same inputs, same output, so a rebuild of an unchanged value can
+ * plain values and returns a value of the template's output type `V` (a string unless it says
+ * otherwise; any other type names its `output` kind, `json`). It must be pure: same inputs, same output, so a rebuild of an unchanged value can
  * be recognised.
  */
-export interface ComposeTemplate<S extends z.ZodObject = z.ZodObject, O extends UnreadableKind = UnreadableKind> {
+export interface ComposeTemplate<S extends z.ZodObject = z.ZodObject, V extends UnreadableValue = UnreadableValue> {
   name: string;
   inputs: S;
   /** The kind of value `build` returns. */
-  output: O;
+  output: KindOf<V>;
   /** The fields `inputs` marks `unreadable.<kind>()`. */
   unreadableFields: readonly string[];
   /** The kind of each of `unreadableFields`. */
   fieldKinds: Readonly<Record<string, UnreadableKind>>;
-  build: (inputs: z.input<S>) => KindValue[O];
+  build: (inputs: z.input<S>) => V;
 }
 
-export function defineComposeTemplate<S extends z.ZodObject, O extends UnreadableKind = 'string'>(template: {
-  name: string;
-  inputs: S;
-  output?: O;
-  build: (inputs: z.input<S>) => KindValue[O];
-}): ComposeTemplate<S, O> {
+export function defineComposeTemplate<S extends z.ZodObject, V extends UnreadableValue = string>(
+  template: {
+    name: string;
+    inputs: S;
+    build: (inputs: z.input<S>) => V;
+  } & ([V] extends [string] ? { output?: 'string' } : { output: 'json' }),
+): ComposeTemplate<S, V> {
   const fieldKinds = unreadableFieldKinds(template.inputs.shape);
   return {
     ...template,
-    output: (template.output ?? 'string') as O,
+    output: (template.output ?? 'string') as KindOf<V>,
     unreadableFields: Object.keys(fieldKinds),
     fieldKinds,
   };
@@ -64,12 +65,15 @@ export function defineComposeTemplate<S extends z.ZodObject, O extends Unreadabl
 /** A template's inputs as the backend holds them: its unreadable fields as `Unreadable`. */
 export type ComposeInputs<T> = T extends ComposeTemplate<infer S> ? z.output<S> : never;
 
+/** The type of value template `T` builds. */
+export type ComposeOutput<T> = T extends ComposeTemplate<z.ZodObject, infer V> ? V : never;
+
 /**
  * What a compose gives back: the new value, encrypted the way the column stores it, or
  * `unchanged` when it equals the `current` value the caller passed (so it skips the write: two
  * encryptions of the same text never compare equal, the plaintexts do).
  */
-export type ComposeResult = { unchanged: true } | { unchanged: false; value: Unreadable };
+export type ComposeResult<V extends UnreadableValue> = { unchanged: true } | { unchanged: false; value: Unreadable<V> };
 
 /**
  * A forwarded message's content (`ForwardedMessage` XML): built from the original message as the
@@ -87,8 +91,8 @@ export const forwardedMessageTemplate = defineComposeTemplate({
     originalConversationId: z.string(),
     originalChannelId: z.string().nullable(),
     originalMsgType: z.string().nullable(),
-    originalContent: unreadable.string(),
-    optionalText: unreadable.string().nullable(),
+    originalContent: unreadable.text(),
+    optionalText: unreadable.text().nullable(),
   }),
   build: inputs =>
     buildForwardedMessageContent({
@@ -115,8 +119,8 @@ export const forwardedMessageTemplate = defineComposeTemplate({
 export const forwardedMessageEditTemplate = defineComposeTemplate({
   name: 'forwardedMessageEdit',
   inputs: z.object({
-    storedContent: unreadable.string(),
-    optionalText: unreadable.string().nullable(),
+    storedContent: unreadable.text(),
+    optionalText: unreadable.text().nullable(),
   }),
   build: inputs => {
     const stored = parseForwardedMessageXml(inputs.storedContent);
@@ -133,7 +137,7 @@ export const initialMessageMdTemplate = defineComposeTemplate({
     conversationId: z.string(),
     workspaceId: z.string().nullable().optional(),
     senderId: z.string(),
-    content: unreadable.string(),
+    content: unreadable.text(),
     msgType: z.string(),
     createdAt: z.number(),
     hasAttachment: z.boolean().optional(),
@@ -145,7 +149,7 @@ export const initialMessageMdTemplate = defineComposeTemplate({
     nudgeCount: z.number().nullable().optional(),
     isSent: z.boolean().optional(),
     reactions_md: z.string().nullable().optional(),
-    link_preview_md: unreadable.string().nullable().optional(),
+    link_preview_md: unreadable.text().nullable().optional(),
     childConversationId: z.string().nullable().optional(),
   }),
   build: inputs => {
@@ -163,7 +167,7 @@ export const parentMessageMdTemplate = defineComposeTemplate({
     conversationId: z.string().nullable().optional(),
     channelId: z.string().nullable().optional(),
     senderId: z.string(),
-    content: unreadable.string(),
+    content: unreadable.text(),
     msgType: z.string(),
     createdAt: z.number(),
     anchorType: z.string().nullable().optional(),
@@ -183,7 +187,7 @@ export const parentMessageMdTemplate = defineComposeTemplate({
 export const repliesMdAddReplierTemplate = defineComposeTemplate({
   name: 'repliesMdAddReplier',
   inputs: z.object({
-    repliesMd: unreadable.string().nullable(),
+    repliesMd: unreadable.text().nullable(),
     replierId: z.string().min(1),
   }),
   build: inputs => {
@@ -322,7 +326,7 @@ export const botMessageContentTemplate = defineComposeTemplate({
   name: 'botMessageContent',
   inputs: z.object({
     style: z.enum(['apps', 'slack']),
-    text: unreadable.string().nullable(),
+    text: unreadable.text().nullable(),
     attachments: z.array(z.any()).nullable(),
     blocks: z.array(z.any()).nullable(),
     mrkdwn: z.boolean().nullable(),
@@ -371,7 +375,7 @@ export const botMessageContentTemplate = defineComposeTemplate({
  */
 export const markdownContentTemplate = defineComposeTemplate({
   name: 'markdownContent',
-  inputs: z.object({ markdown: unreadable.string(), emojis: z.array(customEmojiSchema) }),
+  inputs: z.object({ markdown: unreadable.text(), emojis: z.array(customEmojiSchema) }),
   build: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
 });
 
@@ -415,7 +419,7 @@ export function runComposeTemplate(name: string, inputs: unknown): string {
   const parsed = { ...(template.inputs.parse(plain) as Record<string, unknown>) };
   // `build` takes the unreadable fields as their plain values, not the parsed wrappers.
   for (const field of template.unreadableFields) {
-    if (parsed[field] instanceof Unreadable) parsed[field] = plain[field];
+    if (parsed[field] instanceof AnyUnreadable) parsed[field] = plain[field];
   }
-  return encodePlaintext(template.output, template.build(parsed as z.input<typeof template.inputs>));
+  return encodePlaintext(template.output, template.build(parsed as z.input<typeof template.inputs>) as KindValue[typeof template.output]);
 }

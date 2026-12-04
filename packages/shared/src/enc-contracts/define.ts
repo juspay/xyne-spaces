@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { Derivable, ExtractorName, ExtractorOfKind, ExtractorOutput } from './extractors.js';
-import { Unreadable, unreadableFieldKinds, type KindOfUnreadable } from './unreadable.js';
+import { AnyUnreadable, Unreadable, unreadableFieldKinds, type KindOfUnreadable, type ValueOfUnreadable } from './unreadable.js';
 import type { UnreadableKind } from './unreadable-kind.js';
 
 declare const encryptedBrand: unique symbol;
@@ -98,7 +98,7 @@ type UnreadableFieldName<S extends z.ZodObject> = {
 }[keyof z.output<S>];
 
 /** Field `K` of `S` as its `Unreadable`, keeping `null` / `undefined` of `T` as they are. */
-type Wrapped<S extends z.ZodObject, K, T> = Unreadable<KindOfUnreadable<z.output<S>[K & keyof z.output<S>]>> | Extract<T, null | undefined>;
+type Wrapped<S extends z.ZodObject, K, T> = Unreadable<ValueOfUnreadable<z.output<S>[K & keyof z.output<S>]>> | Extract<T, null | undefined>;
 
 /**
  * The body as the client sends it (the schema's input type, before transforms such as
@@ -132,9 +132,9 @@ export function makeUnreadable<C extends RequestContract, B extends object>(cont
   const wrapped = { ...body } as Record<string, unknown>;
   for (const [field, kind] of Object.entries(contract.fieldKinds)) {
     const value = wrapped[field];
-    if (value !== undefined && value !== null && !(value instanceof Unreadable)) {
+    if (value !== undefined && value !== null && !(value instanceof AnyUnreadable)) {
       // Whatever arrived is wrapped as it is, never left readable; the schema checked its shape.
-      wrapped[field] = Unreadable.make(kind, value as string);
+      wrapped[field] = Unreadable.ofKind(kind, value);
     }
   }
   return wrapped as UnreadableBody<C, B>;

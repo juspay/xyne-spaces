@@ -26,7 +26,7 @@ import { decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } f
  * 2. transformRequest: transit ciphertext (CEK) in the body becomes workspace-DEK ciphertext
  *    (encryption service /internal/transit/transform-request); the handler never sees
  *    plaintext of a MASTER_DEK field.
- * 3. makeBodyUnreadable: the contract's `unreadable.string()` fields are wrapped in
+ * 3. makeBodyUnreadable: the contract's `unreadable.text()` fields are wrapped in
  *    `Unreadable`, whatever they hold by now (ciphertext or plaintext), so the handler
  *    reads them only through reveal().
  * 4. transformResponse: the JSON response's storage ciphertext becomes transit ciphertext

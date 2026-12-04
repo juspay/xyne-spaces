@@ -10,19 +10,19 @@ import type {
   UpdateValue,
   UpsertValue,
 } from '@rocicorp/zero';
-import { Unreadable, encodePlaintext, isCiphertextValue, reveal, runExtractorsOn } from '@xyne/shared';
-import type { DerivedSpec, DerivedSpecFor, ExtractorName, FieldDerived, FieldFacts, KindValue, Plaintext, UnreadableKind } from '@xyne/shared';
+import { AnyUnreadable, Unreadable, encodePlaintext, isCiphertextValue, reveal, runExtractorsOn } from '@xyne/shared';
+import type { DerivedSpec, DerivedSpecFor, ExtractorName, FieldDerived, FieldFacts, KindValue, Plaintext, UnreadableKind, UnreadableValue } from '@xyne/shared';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
-import { type UnreadableColumn, type UnreadableColumnKind, unreadableColumnKinds, unreadableColumnsOf } from './unreadableColumns';
+import { type UnreadableColumn, type UnreadableColumnKind, type UnreadableColumnValue, unreadableColumnKinds, unreadableColumnsOf } from './unreadableColumns';
 import { recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
 
 type Tx = Transaction<DefaultSchema, DefaultWrappedTransaction>;
 type TableName = keyof DefaultSchema['tables'] & string;
 
 /** Column `K` of table `T` as its `Unreadable`, keeping `null` / `undefined` of `V` as they are. */
-type Wrapped<T, K, V> = Unreadable<UnreadableColumnKind<T, K>> | Extract<V, null | undefined>;
+type Wrapped<T, K, V> = Unreadable<UnreadableColumnValue<T, K>> | Extract<V, null | undefined>;
 
 /** Row `R` of table `T` with its unreadable columns as `Unreadable`. */
 type UnreadableRow<T, R> = { [K in keyof R]: K extends UnreadableColumn<T> ? Wrapped<T, K, R[K]> : R[K] };
@@ -58,7 +58,7 @@ export type ReadResult<T, R, S> = R extends undefined
     : RowWithFacts<T, R, S>;
 
 /** A write's value for table `T`: its unreadable columns also take their `Unreadable`. */
-type AcceptUnreadable<T, V> = { [K in keyof V]: K extends UnreadableColumn<T> ? V[K] | Unreadable<UnreadableColumnKind<T, K>> : V[K] };
+type AcceptUnreadable<T, V> = { [K in keyof V]: K extends UnreadableColumn<T> ? V[K] | Unreadable<UnreadableColumnValue<T, K>> : V[K] };
 
 /** `tx.mutate` where the unreadable columns can be written as they were read or received. */
 type UnreadableMutate = {
@@ -119,7 +119,7 @@ function wrapRow(table: string, kinds: Readonly<Record<string, UnreadableKind>>,
   for (const [column, kind] of Object.entries(kinds)) {
     const value = wrapped[column];
     if (value !== undefined && value !== null) {
-      wrapped[column] = Unreadable.make(kind, value as string);
+      wrapped[column] = Unreadable.ofKind(kind, value);
       wrappedColumns.push(column);
     }
   }
@@ -157,7 +157,7 @@ function logDerivedFacts(table: string, source: FactsSource): void {
 /** Where inside `value` (a nested object or array) an `Unreadable` sits, if anywhere. */
 function nestedUnreadablePath(value: unknown, path: string, seen = new Set<object>()): string | undefined {
   if (!value || typeof value !== 'object' || seen.has(value)) return undefined;
-  if (value instanceof Unreadable) return path;
+  if (value instanceof AnyUnreadable) return path;
   seen.add(value);
   for (const [key, child] of Object.entries(value)) {
     const found = nestedUnreadablePath(child, `${path}.${key}`, seen);
@@ -177,7 +177,7 @@ export function unwrapForWrite(table: string, value: unknown): unknown {
   const columns = unreadableColumnsOf(table);
   let unwrapped: Record<string, unknown> | undefined;
   for (const [column, field] of Object.entries(value as Record<string, unknown>)) {
-    if (!(field instanceof Unreadable)) {
+    if (!(field instanceof AnyUnreadable)) {
       // Inside a JSON column it would be stored as its toJSON ("<redacted>"), silently.
       const nested = nestedUnreadablePath(field, `${table}.${column}`);
       if (nested) throw new Error(`${nested} is an Unreadable inside a value; it cannot be stored there`);
@@ -187,7 +187,7 @@ export function unwrapForWrite(table: string, value: unknown): unknown {
       throw new Error(`${table}.${column} is not an unreadable column; it cannot be written from an Unreadable`);
     }
     unwrapped ??= { ...(value as Record<string, unknown>) };
-    unwrapped[column] = reveal(field);
+    unwrapped[column] = reveal(field as Unreadable<UnreadableValue>);
   }
   return unwrapped ?? value;
 }

@@ -38,8 +38,8 @@ type StoredMessage = {
 
 type TargetConversation = { conversationId: string; workspaceId: string };
 
-function seal(value: string | null | undefined): Unreadable | null | undefined {
-  return value === null || value === undefined ? value : Unreadable.make('string', value);
+function seal(value: string | null | undefined): Unreadable<string> | null | undefined {
+  return value === null || value === undefined ? value : Unreadable.text(value);
 }
 
 /** Rebuilds `conversation.initial_message_md` from `message`; writes it only when it changed. */
@@ -56,7 +56,7 @@ export async function composeInitialMessageMd(
         conversationId: message.conversationId,
         workspaceId: message.workspaceId,
         senderId: message.senderId,
-        content: Unreadable.make('string', message.content),
+        content: Unreadable.text(message.content),
         msgType: message.msgType,
         createdAt: message.createdAt,
         hasAttachment: message.hasAttachment,
@@ -96,7 +96,7 @@ export async function composeParentMessageMd(
         messageId: message.messageId,
         conversationId: message.conversationId,
         senderId: message.senderId,
-        content: Unreadable.make('string', message.content),
+        content: Unreadable.text(message.content),
         msgType: message.msgType,
         createdAt: message.createdAt,
       },
@@ -147,7 +147,7 @@ export async function composeSubTicketAnchorMd(
         conversationId: parent.conversationId,
         channelId: parent.channelId ?? null,
         senderId: parent.createdBy,
-        content: Unreadable.make('string', `${parent.xyneId} · ${parent.title}`),
+        content: Unreadable.text(`${parent.xyneId} · ${parent.title}`),
         msgType: 'SYSTEM',
         createdAt: parent.createdAt,
         anchorType: 'SUBTICKET',

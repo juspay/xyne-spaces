@@ -10,7 +10,7 @@ import type {
 export function transformPostMessageResponse(
 	result: ChatActionResponse,
 	channelId: string,
-	text: Unreadable,
+	text: Unreadable<string>,
 	appId: string,
 	username?: string,
 ): SlackChatPostMessageResponse {
@@ -39,7 +39,7 @@ export function transformPostEphemeralResponse(
 export function transformUpdateResponse(
 	result: ChatActionResponse,
 	channelId: string,
-	text: Unreadable,
+	text: Unreadable<string>,
 	userId: string,
 ): SlackChatUpdateResponse {
 	return {

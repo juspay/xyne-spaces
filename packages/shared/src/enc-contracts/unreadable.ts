@@ -1,38 +1,29 @@
 import { z } from 'zod';
 import { isCiphertextValue } from '../crypto/field-decrypt.js';
-import { encodePlaintext, type KindValue, type UnreadableKind } from './unreadable-kind.js';
+import { encodePlaintext, type KindOf, type KindValue, type UnreadableKind, type UnreadableValue } from './unreadable-kind.js';
 
 const REDACTED = '<redacted>';
 
-/**
- * What an `Unreadable` holds: the value as stored (ciphertext, whatever the kind), or the
- * plaintext of its kind while it is not encrypted.
- */
-export type HeldValue<K extends UnreadableKind = UnreadableKind> = string | KindValue[K];
+/** What an `Unreadable<T>` holds: the value as stored (ciphertext, whatever `T`), or `T` while it is not encrypted. */
+export type HeldValue<T extends UnreadableValue> = string | T;
 
 /** The wrapped values, keyed by wrapper: nothing on the wrapper itself holds or shows them. */
 const held = new WeakMap<object, { kind: UnreadableKind; value: unknown }>();
 
 /**
- * A value code may carry but not read. Printing, concatenating, JSON-serializing or inspecting
- * it gives `<redacted>`, and it has none of the value's members, so reading it without
- * `reveal()` is a compile error. This guards against accidental exposure (logs, error payloads,
- * responses); it is not a boundary against code that calls `reveal()`.
+ * Any `Unreadable`, whatever it holds: for code that only carries or detects one (redaction, the
+ * write and response boundaries). `reveal()` does not take it; `revealAsPlaintext()` does.
  *
- * `K` is the kind of value it holds. Code that only carries the value writes `Unreadable` and
- * never needs to know it; the contracts and column lists that create one set it.
+ * Printing, concatenating, JSON-serializing or inspecting one gives `<redacted>`, and it has none
+ * of the value's members, so reading it without `reveal()` is a compile error. This guards
+ * against accidental exposure (logs, error payloads, responses); it is not a boundary against
+ * code that calls `reveal()`.
  */
-export class Unreadable<K extends UnreadableKind = UnreadableKind> {
-  /** Makes the type nominal per kind; never set. */
-  declare private readonly unreadableKind: K;
+export abstract class AnyUnreadable {
+  /** Makes the type nominal; never set. */
+  declare private readonly anyUnreadable: true;
 
-  private constructor() {}
-
-  static make<K extends UnreadableKind>(kind: K, value: HeldValue<K>): Unreadable<K> {
-    const wrapper = new Unreadable<K>();
-    held.set(wrapper, { kind, value });
-    return wrapper;
-  }
+  protected constructor() {}
 
   toString(): string {
     return REDACTED;
@@ -47,27 +38,65 @@ export class Unreadable<K extends UnreadableKind = UnreadableKind> {
   }
 }
 
+/**
+ * A value code may carry but not read, of type `T`: `Unreadable<string>` for text,
+ * `Unreadable<{ amount: number }>` for JSON of that shape. `T` is required and exact: an
+ * `Unreadable` of one type is not one of another, wider or narrower. Code that holds any of them
+ * writes `AnyUnreadable`.
+ */
+export class Unreadable<in out T extends UnreadableValue> extends AnyUnreadable {
+  /** Makes the type nominal per `T`; never set. */
+  declare private readonly unreadableValue: T;
+
+  private constructor() {
+    super();
+  }
+
+  /** Text: the stored ciphertext, or the plaintext while it is not encrypted. */
+  static text(value: string): Unreadable<string> {
+    return Unreadable.ofKind('string', value) as Unreadable<string>;
+  }
+
+  /**
+   * JSON of type `T`: the stored ciphertext, or the value while it is not encrypted. `T` is
+   * written at the call (`Unreadable.json<Sections>(value)`); without it the call does not compile.
+   */
+  static json<T extends Exclude<UnreadableValue, string> = never>(value: [T] extends [never] ? never : HeldValue<NoInfer<T>>): Unreadable<T> {
+    return Unreadable.ofKind('json', value) as Unreadable<T>;
+  }
+
+  /**
+   * An `Unreadable` of a kind known only at runtime (a contract's or column list's kinds): the
+   * caller's types say what it holds.
+   */
+  static ofKind(kind: UnreadableKind, value: unknown): AnyUnreadable {
+    const wrapper = new Unreadable<never>();
+    held.set(wrapper, { kind, value });
+    return wrapper;
+  }
+}
+
 // What console.log and util.inspect print in Node; looked up by name so this file has no Node import.
-Object.defineProperty(Unreadable.prototype, Symbol.for('nodejs.util.inspect.custom'), {
+Object.defineProperty(AnyUnreadable.prototype, Symbol.for('nodejs.util.inspect.custom'), {
   value: () => `Unreadable(${REDACTED})`,
 });
 
-function heldBy(wrapper: Unreadable): { kind: UnreadableKind; value: unknown } {
+function heldBy(wrapper: AnyUnreadable): { kind: UnreadableKind; value: unknown } {
   const entry = held.get(wrapper);
   if (!entry) throw new TypeError('reveal() needs an Unreadable');
   return entry;
 }
 
 /** The wrapped value. The one way to read an `Unreadable`; each call site is a place the value is exposed. */
-export function reveal<K extends UnreadableKind>(wrapper: Unreadable<K>): HeldValue<K> {
-  return heldBy(wrapper).value as HeldValue<K>;
+export function reveal<T extends UnreadableValue>(wrapper: Unreadable<T>): HeldValue<T> {
+  return heldBy(wrapper).value as HeldValue<T>;
 }
 
 /**
  * The wrapped value as text for the encryption service: ciphertext as it is, plaintext encoded
  * by its kind (`encodePlaintext`), so the service can carry it without knowing the kind.
  */
-export function revealAsPlaintext(wrapper: Unreadable): string {
+export function revealAsPlaintext(wrapper: AnyUnreadable): string {
   const { kind, value } = heldBy(wrapper);
   if (isCiphertextValue(value)) return value;
   return encodePlaintext(kind, value as KindValue[typeof kind]);
@@ -78,8 +107,8 @@ export function revealAsPlaintext(wrapper: Unreadable): string {
  * required" checks: `!!value` would be true for every `Unreadable`, even an empty one.
  * Reads only the length, never the content (a ciphertext of "" is not empty, as before).
  */
-export function hasText(value: string | Unreadable<'string'> | null | undefined): boolean {
-  if (value instanceof Unreadable) return ((held.get(value)?.value as string | undefined) ?? '').length > 0;
+export function hasText(value: string | Unreadable<string> | null | undefined): boolean {
+  if (value instanceof AnyUnreadable) return ((held.get(value)?.value as string | undefined) ?? '').length > 0;
   return !!value;
 }
 
@@ -95,23 +124,25 @@ function mark<S extends object>(schema: S, kind: UnreadableKind): S {
 const ciphertextSchema = z.string().refine(isCiphertextValue);
 
 /**
- * Marks a contract field as unreadable, by the kind of value it holds:
+ * Marks a contract field as unreadable, by the type of value it holds:
  *
- *   content: unreadable.string(),
+ *   content: unreadable.text(),
  *   sections: unreadable.json(sectionsSchema),
  *
- * The field is validated as its schema and handed to the handler as `Unreadable<kind>` (see
- * `makeUnreadable`). A JSON field also accepts ciphertext, the form it arrives in once the client
- * encrypts it. Chain `.optional()` / `.nullable()` after it.
+ * The field is validated as its schema and handed to the handler as `Unreadable<string>`, or as
+ * `Unreadable<the schema's output>` for JSON (see `makeUnreadable`). A JSON field also accepts
+ * ciphertext, the form it arrives in once the client encrypts it. Chain `.optional()` /
+ * `.nullable()` after it.
  */
 export const unreadable = {
-  string(schema: z.ZodType<string, string> = z.string()) {
-    return mark(schema.transform(value => Unreadable.make('string', value)), 'string');
+  text(schema: z.ZodType<string, string> = z.string()) {
+    return mark(schema.transform(value => Unreadable.text(value)), 'string');
   },
-  json<S extends z.ZodType<KindValue['json']>>(schema: S) {
-    const marked = z.union([ciphertextSchema, schema]).transform(value => Unreadable.make('json', value as HeldValue<'json'>));
+  /** `schema` gives the field's exact type; it cannot be a bare string (that is `text()`). */
+  json<S extends z.ZodType<Exclude<UnreadableValue, string>>>(schema: S) {
+    const marked = z.union([ciphertextSchema, schema]).transform(value => Unreadable.ofKind('json', value));
     // Callers send the plain value; the ciphertext form is the client encryption's, not theirs.
-    return mark(marked as unknown as z.ZodType<Unreadable<'json'>, z.input<S>>, 'json');
+    return mark(marked as unknown as z.ZodType<Unreadable<z.output<S>>, z.input<S>>, 'json');
   },
 };
 
@@ -138,11 +169,14 @@ export function unreadableFieldKinds(shape: Readonly<Record<string, unknown>>): 
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
-/** The kind of `V` when it is an `Unreadable` (nulls aside), else never. */
-export type KindOfUnreadable<V> = IsAny<V> extends true
+/** The type `V` holds when it is an `Unreadable` (nulls aside), else never. */
+export type ValueOfUnreadable<V> = IsAny<V> extends true
   ? never
   : [NonNullable<V>] extends [never]
     ? never
-    : [NonNullable<V>] extends [Unreadable<infer K>]
-      ? K
+    : [NonNullable<V>] extends [Unreadable<infer T extends UnreadableValue>]
+      ? T
       : never;
+
+/** The kind of `V` when it is an `Unreadable` (nulls aside), else never. */
+export type KindOfUnreadable<V> = [ValueOfUnreadable<V>] extends [never] ? never : KindOf<ValueOfUnreadable<V>>;

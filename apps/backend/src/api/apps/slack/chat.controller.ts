@@ -22,7 +22,7 @@ import { transformPostEphemeralResponse, transformPostMessageResponse, transform
 const XYNE_MESSAGE_CONTENT_MAX_LENGTH = 10000;
 
 /** The echoed `text` when the bot sent none: an empty string, as before. */
-const NO_TEXT = Unreadable.make('string', "");
+const NO_TEXT = Unreadable.text("");
 
 type SlackWriteInput<B> = {
 	body: B;
