@@ -745,6 +745,8 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
         uploadAttachmentStream(storedBody, {
           rowId,
           ...(isThumbnail && { thumb: true }),
+          // Client ids can be reused by a retry after a failed upload left the object behind.
+          ...(rowIdSource === 'client' && { checkExisting: true }),
           filename: originalName,
           contentType: effectiveContentType,
           metadata: { uploadedAt: new Date().toISOString(), proxied: 'true' },
