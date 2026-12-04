@@ -171,6 +171,28 @@ function publish(tmp: string, dir: string, name: string): void {
   }
 }
 
+/**
+ * The parent settings `npm install` of a third-party MCP package may see: what
+ * npm needs to run, reach the registry (proxy, certificates) and cache.
+ * Everything else the runtime holds stays out, because the package's install
+ * scripts, and those of everything it depends on, run with this environment.
+ */
+const INSTALL_ENV_ALLOWLIST = [
+  "PATH", "HOME", "USER", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR", "NODE_ENV",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "NODE_USE_ENV_PROXY",
+  "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+  "XDG_CACHE_HOME", "npm_config_cache",
+] as const;
+
+export function installEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = { npm_config_update_notifier: "false" };
+  for (const name of INSTALL_ENV_ALLOWLIST) {
+    const value = source[name];
+    if (typeof value === "string") out[name] = value;
+  }
+  return out;
+}
+
 /** Install `name[@version]` into its isolated store dir (temp → atomic rename). */
 async function install(name: string, version: string | undefined, dir: string): Promise<void> {
   await mkdir(TMP_ROOT, { recursive: true });
@@ -198,8 +220,8 @@ async function install(name: string, version: string | undefined, dir: string): 
         timeout: INSTALL_TIMEOUT_MS,
         // npm install output can exceed the 1MB default and abort with ENOBUFS.
         maxBuffer: 16 * 1024 * 1024,
-        // Install scripts run third-party code: never hand them the runtime's signing key.
-        env: (() => { const e: NodeJS.ProcessEnv = { ...process.env, npm_config_update_notifier: "false" }; delete e["CLAW_RUNTIME_PRIVATE_KEY"]; return e; })(),
+        // Install scripts run third-party code: they get the allowed settings only.
+        env: installEnv(),
       },
     );
 
