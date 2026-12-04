@@ -108,11 +108,13 @@ import { ArtifactPanel } from '../components/ArtifactPanel/ArtifactPanel';
 import {
   artifactPanelOpenRouter,
   getArtifactPanelState,
+  openWebTab,
   setArtifactPanelCollapsed,
   useArtifactPanelState,
 } from '../components/ArtifactPanel/artifactPanelStore';
 import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
-import { registerArtifactPanelHost } from '../utils/artifactOpenMode';
+import { registerArtifactPanelHost, setArtifactLinkOpener } from '../utils/artifactOpenMode';
+import { useArtifactLinkClicks } from '../components/ArtifactPanel/useArtifactLinkClicks';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
 import { ThreadCitationModal } from '../components/xyne-desk/ThreadCitationModal/ThreadCitationModal';
 import { UserGroupDialog } from '../components/UserGroup/UserGroupDialog/UserGroupDialog';
@@ -684,11 +686,14 @@ const AppRoot = (): ReactElement => {
     if (!canHostArtifactPanel) return undefined;
     const unregisterHost = registerArtifactPanelHost();
     setAttachmentOpenRouter(artifactPanelOpenRouter);
+    setArtifactLinkOpener(openWebTab);
     return (): void => {
+      setArtifactLinkOpener(null);
       setAttachmentOpenRouter(null);
       unregisterHost();
     };
   }, [canHostArtifactPanel]);
+  useArtifactLinkClicks(canHostArtifactPanel);
   const showArtifactPanel =
     !isMobile && canHostArtifactPanel && artifactPanel.tabs.length > 0 && !artifactPanel.collapsed;
 

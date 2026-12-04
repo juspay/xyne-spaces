@@ -49,6 +49,23 @@ const getArtifactPanelHostAvailable = (): boolean =>
 export const getEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
   getArtifactPanelHostAvailable() ? readStoredMode() : 'dialog';
 
+type ArtifactLinkOpener = (url: string) => void;
+
+let artifactLinkOpener: ArtifactLinkOpener | null = null;
+
+export const setArtifactLinkOpener = (opener: ArtifactLinkOpener | null): void => {
+  artifactLinkOpener = opener;
+};
+
+export const artifactPanelTakesLinks = (): boolean =>
+  artifactLinkOpener !== null && getEffectiveArtifactOpenMode() === 'side-panel';
+
+export const openUrlInArtifactPanel = (url: string): boolean => {
+  if (!artifactLinkOpener || !artifactPanelTakesLinks()) return false;
+  artifactLinkOpener(url);
+  return true;
+};
+
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
   const onStorage = (event: StorageEvent): void => {
