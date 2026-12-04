@@ -95,6 +95,16 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
 }
 
 /**
+ * What each template's disk holds, for the template rule. The one place that
+ * knows where that comes from: the save check and the list signer both ask
+ * here, so they cannot disagree. Today it is the built-in profiles that ship
+ * in code (a template holds the repos of the built-ins that name it).
+ */
+export function templateDiskRecord(): RepoConfigMap {
+  return DEFAULT_REPO_CONFIGS;
+}
+
+/**
  * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
  * shape:
  *  - no repo address may carry a login, a query or a fragment. The profile
@@ -112,7 +122,7 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
 export function parseRepoSetupConfigForSave(
   input: unknown,
   key = "",
-  builtIns: RepoConfigMap = DEFAULT_REPO_CONFIGS,
+  builtIns: RepoConfigMap = templateDiskRecord(),
 ): RepoConfigParseResult {
   const parsed = parseRepoSetupConfig(input);
   if (!parsed.ok) return parsed;
