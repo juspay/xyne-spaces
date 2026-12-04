@@ -96,6 +96,11 @@
       "types": "./dist/automations/variable-ref.d.ts",
       "import": "./dist/automations/variable-ref.js",
       "default": "./dist/automations/variable-ref.js"
+    },
+    "./crypto/*": {
+      "types": "./dist/crypto/*.d.ts",
+      "import": "./dist/crypto/*.js",
+      "default": "./dist/crypto/*.js"
     }
   },
   "files": [
@@ -123,7 +128,8 @@
   "peerDependencies": {
     "@tanstack/react-query": ">=5.0.0",
     "@xstate/react": ">=4.0.0",
-    "react": ">=18.0.0"
+    "react": ">=18.0.0",
+    "yjs": ">=13.6.0"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -133,6 +139,9 @@
       "optional": true
     },
     "@tanstack/react-query": {
+      "optional": true
+    },
+    "yjs": {
       "optional": true
     }
   },
@@ -147,6 +156,7 @@
     "eslint": "8.57.1",
     "eslint-plugin-local-rules": "3.0.2",
     "eslint-plugin-react-hooks": "4.6.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "yjs": "13.6.31"
   }
 }

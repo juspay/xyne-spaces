@@ -41,7 +41,7 @@ import { calculateRecordingElapsedMs, formatElapsedTime } from '../../../utils/r
 import { useAudioPlayback } from '../../../components/ui/AudioPlayer/useAudioPlayback';
 import type { RecordingDetail } from '../../../services/Recording/recordingService';
 import type { MarkedMoment } from '../../../stores/recordingStore';
-import { parseMarkedItems, type MarkedItem } from '../../../components/CallTimeline/markedItems';
+import { useMarkedItems, type MarkedItem } from '../../../components/CallTimeline/markedItems';
 import {
   MARKER_NOUN,
   MarkerDot,
@@ -401,7 +401,8 @@ const RecordedTimelineBar = ({
   // a moment after the recording ends, which the bar rides out rather than unmounting.
   const durationMs = playback.duration > 0 ? playback.duration * 1000 : (fallbackDurationMs ?? 0);
   // Markers are positioned as a fraction of the duration, so they wait for one.
-  const markedItems = durationMs > 0 ? parseMarkedItems(recording.markedItems) : [];
+  const allMarkedItems = useMarkedItems(recording.markedItems);
+  const markedItems = durationMs > 0 ? allMarkedItems : [];
   const markedTypes = new Set(markedItems.map(item => item.type));
   const elapsedMs = playback.currentTime * 1000;
   const progressPercent = durationMs > 0 ? Math.min((elapsedMs / durationMs) * 100, 100) : 0;

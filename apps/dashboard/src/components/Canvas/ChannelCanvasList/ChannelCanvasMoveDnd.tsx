@@ -114,6 +114,7 @@ export const DraggableChannelCanvas: React.FC<DraggableChannelCanvasProps> = ({
             type='button'
             className='flex touch-none shrink-0 cursor-grab items-center justify-center rounded p-0.5 text-muted-foreground hover:bg-muted active:cursor-grabbing'
             aria-label={`Move ${canvas.title || 'Untitled canvas'}`}
+            data-track-label='Move canvas'
             title='Drag to move canvas'
             onClick={event => event.stopPropagation()}
             data-track-category='CANVAS'

@@ -493,6 +493,7 @@ export async function getCanvasById(canvasId: string) {
     id: true,
     title: true,
     content: true,
+    isCollaborative: true,
     metadata: true,
     createdBy: true,
     createdAt: true,

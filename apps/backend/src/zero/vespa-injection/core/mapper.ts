@@ -1,4 +1,5 @@
-import { readFromYSweetStrict } from '@/utils/ysweetUtils';
+import { readCanvasContent } from '@/utils/canvasContentWriter';
+import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { extractMentionsFromContent } from '@/utils/mentionUtils';
 import { extractChannelMentions, extractGroupMentions } from '@/utils/mentionParser';
 import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument, samTranscriptSchema } from '@/vespa/src/types';
@@ -1004,21 +1005,22 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
   }
 
   let chunks: string[] = [];
+  // a keyed canvas goes as its blob; the vespa gateway decrypts and chunks it.
+  let canvasContent: CanvasBlob | undefined;
 
-  // Collaborative canvases store their content in Y-Sweet; legacy canvases use DB JSON.
   try {
-    const content = args.isCollaborative
-      ? await readFromYSweetStrict(args.id, args.lastEditedBy || args.createdBy)
-      : args.content;
+    const read = await readCanvasContent(args, { strict: true });
+    const content = read.encrypted ? [] : read.blocks;
+    if (read.encrypted) canvasContent = read.blob;
 
-    if (Array.isArray(content) && content.length > 0) {
+    if (content.length > 0) {
       const markdown = await convertBlockNoteToMarkdown(content);
       const textStrategy = new TextStrategy();
       const result = await textStrategy.parse(Buffer.from(markdown), args.id);
       chunks = result.chunks;
 
       logger.info(`[Mapper] Extracted ${chunks.length} chunks from canvas ${args.id} using TextStrategy`);
-    } else {
+    } else if (!canvasContent) {
       logger.warn(`[Mapper] Canvas ${args.id} has no content to index`);
     }
   } catch (error) {
@@ -1053,7 +1055,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
       lastEditedBy: args.lastEditedBy,
       lastEditedAt: args.lastEditedAt,
       docType: args.docType,
-      contentIndexed: chunks.length > 0
+      contentIndexed: chunks.length > 0 || Boolean(canvasContent)
     }),
     createdBy: args.createdBy,
     createdAt: toTimestamp(args.createdAt),
@@ -1071,6 +1073,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
     conversationId: undefined,
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
+    ...(canvasContent ? { canvasContent } : {}),
   };
 };
 
