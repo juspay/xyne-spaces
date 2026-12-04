@@ -234,9 +234,33 @@ export const setArtifactPanelExpanded = (expanded: boolean): void => {
   writeActiveSession({ ...session, collapsed: false, collapsedForOtherPanel: false }, expanded);
 };
 
+const MAX_REMEMBERED_SESSIONS = 50;
+const scopeLastVisited = new Map<string, number>();
+
+const withinSessionLimit = (
+  sessions: Readonly<Record<string, ArtifactSession>>,
+  currentScope: string,
+): Readonly<Record<string, ArtifactSession>> => {
+  const scopes = Object.keys(sessions);
+  if (scopes.length <= MAX_REMEMBERED_SESSIONS) return sessions;
+  const forgotten = new Set(
+    scopes
+      .filter(scope => scope !== currentScope)
+      .sort((a, b) => (scopeLastVisited.get(a) ?? 0) - (scopeLastVisited.get(b) ?? 0))
+      .slice(0, scopes.length - MAX_REMEMBERED_SESSIONS),
+  );
+  forgotten.forEach(scope => {
+    disposeTabs(sessions[scope]?.tabs ?? []);
+    scopeLastVisited.delete(scope);
+  });
+  return Object.fromEntries(Object.entries(sessions).filter(([scope]) => !forgotten.has(scope)));
+};
+
 export const setArtifactPanelScope = (scope: string, anotherPanelOpen: boolean): void => {
   if (scope === store.scope) return;
   disposeTabs(activeSession().tabs);
+  scopeLastVisited.set(store.scope, Date.now());
+  scopeLastVisited.set(scope, Date.now());
   const arriving = store.sessions[scope];
   const sessions =
     arriving && anotherPanelOpen && !arriving.collapsed
@@ -245,7 +269,7 @@ export const setArtifactPanelScope = (scope: string, anotherPanelOpen: boolean):
           [scope]: { ...arriving, collapsed: true, collapsedForOtherPanel: true },
         }
       : store.sessions;
-  commit({ scope, sessions, expanded: false });
+  commit({ scope, sessions: withinSessionLimit(sessions, scope), expanded: false });
 };
 
 export const collapseArtifactPanelForOtherPanel = (): void => {

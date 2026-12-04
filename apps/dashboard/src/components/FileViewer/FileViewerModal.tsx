@@ -1028,6 +1028,7 @@ const AttachmentGalleryModalInner: React.FC<AttachmentGalleryInnerProps> = ({ pr
   const isMember = !!participationStatus;
 
   const shouldQueryThread =
+    !isPanel &&
     !!currentAttachment?.conversationId &&
     !!currentAttachment?.channelId &&
     (currentAttachment.replyCount ?? 0) > 0;
