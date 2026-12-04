@@ -170,6 +170,7 @@ import {
   // scope; this shared util is the single-source scheduled/automation check.
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
+  cleanRepoAddress,
 } from "xyne-claw-shared";
 import { SERVER, PATHS, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation } from "../chain-judge.js";
@@ -3905,7 +3906,7 @@ export async function processTask(
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${pinnedRepo.repoUrl}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`.` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`.` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
