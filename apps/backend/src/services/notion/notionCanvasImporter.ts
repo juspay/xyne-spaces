@@ -70,6 +70,7 @@ export interface NotionPageItem {
   canPlace: boolean; // the importer may choose where it goes (OAuth: they created it in Notion; token: always)
   owner?: string; // its Notion creator in Spaces, when that's someone else
   notionOwner?: string; // its Notion creator's name, when they have no Spaces account
+  rows?: number; // a database: how many of its rows (Notion pages) are written inside its canvas
   /** Already in Spaces: where it is now. */
   current?: { channelId: string | null; channelName?: string; folderId: string | null; folderName?: string; placedBy?: string };
 }
@@ -101,10 +102,12 @@ export interface NotionImportSummary {
   created: number;
   updated: number;
   joined: number;
-  skipped: number;
+  skipped: number; // existing canvases kept as they were because Notion didn't return all of the page
   folders: number;
   attachments: number;
   comments: number; // Notion comments imported as canvas comments this run
+  pagesRead?: number; // everything read from Notion (pages + databases, database rows included)
+  rowsInTables?: number; // of those, database rows written inside their database's canvas (not canvases of their own)
   accessRemoved: string[]; // OAuth re-import: links of the canvases this person can no longer see in Notion, so lost access to (links, not titles: titles are sealed and this summary is kept in Redis)
   warnings: string[];
   failed: Array<Omit<NotionCollectFailure, 'pageId'> & { kept?: boolean }>; // kept = existing canvas left as it was
@@ -112,7 +115,10 @@ export interface NotionImportSummary {
   canvases: Array<{
     title: string;
     url: string;
-    status: 'created' | 'updated' | 'joined';
+    status: 'created' | 'updated' | 'unchanged' | 'joined'; // unchanged = already in Spaces, Notion content the same
+    moved?: boolean; // an existing canvas this import moved to a new channel or folder
+    where?: string; // where it is now: "My Canvases" or "#channel › folder"
+    rows?: number; // a database: its rows, written inside this canvas
     access: 'public' | 'private';
     ownerEmail?: string;
     sharedWith?: string[]; // everyone who can open this canvas in Spaces right now (its participants)
@@ -128,6 +134,7 @@ interface NotionNode {
   canvasId?: string;
   created?: boolean;
   joinedOnly?: boolean; // a canvas already made public in Spaces — left as it is
+  moved?: boolean; // an existing canvas this import moved (Organise)
   rowOf?: string; // a database row: written into its database's canvas (this relPath), not a canvas of its own
 }
 
@@ -196,6 +203,7 @@ export async function listNotionPages(root: string, workspaceId: string, importe
       ...(owner && owner.id !== importerId ? { owner: owner.display || owner.email } : {}),
       ...(!owner && usersById.get(creatorId) ? { notionOwner: usersById.get(creatorId)!.name } : {}),
       ...(current ? { current } : {}),
+      ...(node.kind === 'database' ? { rows: nodes.filter(r => r.rowOf === node.relPath).length } : {}),
     });
   }
   // Each parent followed by its own subtree.
@@ -299,6 +307,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
   const { nodes, owners, createdBy, commentsByPage, usersById: notionUsers, failures } = await loadStaged(root, target.workspaceId);
   const summary: NotionImportSummary = {
     created: 0, updated: 0, joined: 0, skipped: 0, folders: 0, attachments: 0, comments: 0, accessRemoved: [], warnings: [],
+    pagesRead: nodes.length, rowsInTables: nodes.filter(n => n.rowOf).length,
     failed: failures.map(({ pageId: _page, ...f }) => f), unresolvedUsers: [], canvases: [],
   };
   const incomplete = new Set(failures.flatMap(f => (f.pageId ? [f.pageId] : [])));
@@ -368,6 +377,23 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
       folderId: placeFolders.get(node.key) ?? null,
     };
   };
+  // A database's rows are written inside its canvas: say how many, for History.
+  const rowsOf = (node: NotionNode) => (node.kind === 'database' ? { rows: nodes.filter(r => r.rowOf === node.relPath).length } : {});
+  // Where a canvas is now, for History: "My Canvases" or "#channel › folder".
+  const channelNames = new Map<string, string>();
+  const folderNames = new Map<string, string>();
+  const whereOf = async (canvasId: string): Promise<string> => {
+    const c = await db.canvas.findUnique({ where: { id: canvasId }, select: { channelId: true, folderId: true } });
+    if (!c?.channelId) return 'My Canvases';
+    if (!channelNames.has(c.channelId)) {
+      channelNames.set(c.channelId, (await db.channel.findFirst({ where: { id: c.channelId, workspaceId: target.workspaceId }, select: { name: true } }))?.name ?? 'channel');
+    }
+    if (c.folderId && !folderNames.has(c.folderId)) {
+      folderNames.set(c.folderId, (await db.canvasFolder.findFirst({ where: { id: c.folderId, workspaceId: target.workspaceId }, select: { name: true } }))?.name ?? '');
+    }
+    const folder = c.folderId ? folderNames.get(c.folderId) : '';
+    return `#${channelNames.get(c.channelId)}${folder ? ` › ${folder}` : ''}`;
+  };
   const accessList = async (canvasId: string): Promise<string[]> => {
     const ids = (await db.canvasParticipant.findMany({ where: { canvasId }, select: { userId: true } })).map(p => p.userId).filter((id): id is string => Boolean(id));
     return (await db.user.findMany({ where: { id: { in: ids } }, select: { email: true } })).map(u => u.email).sort();
@@ -381,6 +407,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
     node.canvasId = result.id;
     node.created = result.created;
     node.joinedOnly = result.joinedOnly;
+    node.moved = result.moved;
   }
 
   // Links to a row land on its database's canvas.
@@ -395,7 +422,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
       // The canvas isn't rewritten, but a person was just added — keep search access in step.
       await enqueueCanvasPermissionRefresh(canvasId).catch(err => summary.warnings.push(`Search access refresh failed for "${node.title}": ${String(err)}`));
       summary.joined++;
-      summary.canvases.push({ title: node.title, url: getCanvasUrl(canvasId, target.workspaceId), status: 'joined', access: 'public', ownerEmail, sharedWith: await accessList(canvasId) });
+      summary.canvases.push({ title: node.title, url: getCanvasUrl(canvasId, target.workspaceId), status: 'joined', access: 'public', ownerEmail, ...rowsOf(node), where: await whereOf(canvasId), sharedWith: await accessList(canvasId) });
       continue;
     }
     // Notion didn't give us all of this page (or one of a database's rows): never overwrite an existing
@@ -476,7 +503,18 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         return false;
       });
       if (unchanged) {
-        summary.skipped++;
+        // Already in Spaces with the same Notion content: not rewritten, but still listed (and shown as moved if it was).
+        summary.canvases.push({
+          title: node.title,
+          url: getCanvasUrl(canvasId, target.workspaceId),
+          status: 'unchanged',
+          ...(node.moved ? { moved: true } : {}),
+          ...rowsOf(node),
+          access: 'private',
+          ownerEmail,
+          where: await whereOf(canvasId),
+          sharedWith: await accessList(canvasId),
+        });
         continue;
       }
       const ysweetOk = node.created
@@ -493,8 +531,11 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         title: node.title,
         url: getCanvasUrl(canvasId, target.workspaceId),
         status: node.created ? 'created' : 'updated',
+        ...(node.moved ? { moved: true } : {}),
+        ...rowsOf(node),
         access: 'private',
         ownerEmail,
+        where: await whereOf(canvasId),
         sharedWith: await accessList(canvasId),
       });
     } catch (error) {
@@ -1000,7 +1041,7 @@ async function findOrCreateCanvas(
   p: Placement,
   t: NotionImportTarget,
   organise: Organiser,
-): Promise<{ id: string; created: boolean; joinedOnly?: boolean }> {
+): Promise<{ id: string; created: boolean; joinedOnly?: boolean; moved?: boolean }> {
   // Two people importing this page together can't both create a canvas: the second waits, then finds the first one's.
   return withPageLock(t.workspaceId, node.key, () => findOrCreateCanvasLocked(node, folderId, p, t, organise));
 }
@@ -1026,7 +1067,7 @@ async function findOrCreateCanvasLocked(
   p: Placement,
   t: NotionImportTarget,
   organise: Organiser,
-): Promise<{ id: string; created: boolean; joinedOnly?: boolean }> {
+): Promise<{ id: string; created: boolean; joinedOnly?: boolean; moved?: boolean }> {
   const existing = await db.canvas.findFirst({
     where: { workspaceId: t.workspaceId, ...byNotionKey(node.key) },
     select: { id: true, visibility: true, createdBy: true, channelId: true, folderId: true, metadata: true },
@@ -1034,9 +1075,9 @@ async function findOrCreateCanvasLocked(
 
   if (existing && p.placed) {
     // Placed on Organise (OAuth: by its Notion creator; token: by the importer): the choice decides where it lives.
-    await placeExisting(existing, folderId, p);
+    const moved = await placeExisting(existing, folderId, p);
     await ensureOwners(existing.id, p.ownerIds, t.workspaceId);
-    return { id: existing.id, created: false };
+    return { id: existing.id, created: false, moved };
   }
 
   if (existing) {
@@ -1096,9 +1137,10 @@ async function findOrCreateCanvasLocked(
 }
 
 /** Move an existing canvas to where its owner placed it in Organise. Who can open it doesn't change. */
-async function placeExisting(existing: { id: string }, folderId: string | null, p: Placement): Promise<void> {
+/** Moves an existing canvas to its Organise place. Returns whether it actually moved. */
+async function placeExisting(existing: { id: string }, folderId: string | null, p: Placement): Promise<boolean> {
   const canvas = await db.canvas.findUnique({ where: { id: existing.id }, select: { channelId: true, folderId: true, metadata: true } });
-  if (canvas?.channelId === p.channelId && canvas?.folderId === folderId) return;
+  if (canvas?.channelId === p.channelId && canvas?.folderId === folderId) return false;
   const meta = (canvas?.metadata ?? {}) as { notionImport?: StoredNotionMeta } & Record<string, unknown>;
   await db.canvas.update({
     where: { id: existing.id },
@@ -1110,6 +1152,7 @@ async function placeExisting(existing: { id: string }, folderId: string | null, 
       metadata: toJsonSafeValue({ ...meta, notionImport: { ...meta.notionImport, placedBy: p.ownerIds[0] } }) as unknown as Prisma.InputJsonValue,
     },
   });
+  return true;
 }
 
 /** A folder in a channel by name — the one already there, or a new one the importer creates. */

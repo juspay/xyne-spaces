@@ -14,7 +14,7 @@ import { openLink } from '../utils/openLink';
 const POLL_MS = 2000;
 const MINE_QUERY_KEY = ['notion-migration', 'mine'];
 const CONSENT_WAIT_MS = 10 * 60 * 1000;
-const TOKEN_PATTERN = /^(ntn_|secret_).{4,}/;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,}$/;
 
 const STATUS: Record<
   NotionImportJob['status'],
@@ -29,13 +29,10 @@ const STATUS: Record<
 };
 
 const TOKEN_STEPS: Array<{ text: string; note: string }> = [
-  { text: 'Settings → Connections → Develop → New connection', note: ' · API token, read-only' },
-  { text: 'Enable “Read user information including emails”', note: ' · sets page owners' },
-  {
-    text: 'Content access → add pages to migrate',
-    note: ' · sub-pages included; Enterprise: use Content search for private pages',
-  },
-  { text: 'Share the token (starts with ntn_) securely', note: '' },
+  { text: 'In Notion, open notion.so/developers/tokens', note: ' · signed in with your own account' },
+  { text: 'New token → turn on Notion API access', note: '' },
+  { text: 'Pick this workspace and an expiry, then Create token', note: ' · 7 days is enough' },
+  { text: 'Copy the token and paste it here', note: ' · it reads every page you can see' },
 ];
 
 const errorMessage = (e: unknown, fallback: string): string =>
@@ -59,7 +56,7 @@ const isRunning = (job: NotionImportJob): boolean =>
   job.status === 'collecting' || job.status === 'ingesting';
 
 // ---------------------------------------------------------------------------------------------
-// Token import (a pasted Notion integration token)
+// Token import (the user's own pasted Notion personal access token)
 // ---------------------------------------------------------------------------------------------
 function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }): React.JSX.Element {
   const [token, setToken] = useState('');
@@ -84,22 +81,22 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
   return (
     <section className='flex flex-col gap-4 rounded-xl border border-border bg-card p-5'>
       <div className='flex flex-col gap-1'>
-        <div className='text-sm font-semibold'>Import with a Notion token</div>
+        <div className='text-sm font-semibold'>Import with a personal access token</div>
         <div className='text-[13px] text-muted-foreground'>
-          Every page added to the token’s integration is imported.
+          Every page you can see in Notion is imported — no need to connect pages one by one.
         </div>
       </div>
 
       <div className='flex flex-col gap-2'>
         <label htmlFor='notion-token' className='text-[13px] font-medium'>
-          Integration token
+          Personal access token
         </label>
         <div className='flex flex-wrap gap-2'>
           <div className='min-w-0 flex-[1_1_280px]'>
             <Input
               id='notion-token'
               type='password'
-              placeholder='ntn_…'
+              placeholder='Paste your token'
               value={token}
               onChange={e => setToken(e.target.value)}
               className='font-mono'
@@ -118,8 +115,9 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
         </div>
         {error && <div className='text-xs text-destructive'>{error}</div>}
         <div className='text-xs text-muted-foreground'>
-          You’ll choose where the pages go before anything is created. Each page stays private to
-          its Notion owner. Token is used once, never stored.
+          Use a token created with your own Notion account. You’ll choose where the pages go before
+          anything is created. Each page stays private to its Notion owner. Token is used once,
+          never stored.
         </div>
       </div>
 
@@ -136,9 +134,6 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
         </button>
         {stepsOpen && (
           <div className='flex flex-col gap-0.5 text-[13px]'>
-            <div className='pb-1.5 pl-[18px] text-xs text-muted-foreground'>
-              Send to the Notion workspace owner
-            </div>
             {TOKEN_STEPS.map((s, i) => (
               <div
                 key={s.text}
@@ -162,7 +157,16 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
 // History
 // ---------------------------------------------------------------------------------------------
 const HISTORY_COLS = 'grid-cols-[20px_minmax(0,1fr)_100px_64px_64px_150px]';
-const PAGE_COLS = 'grid-cols-[20px_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.2fr)]';
+const PAGE_COLS =
+  'grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1fr)]';
+
+/** What an import did to one canvas, in words. */
+const RESULT_LABEL = {
+  created: 'Created',
+  updated: 'Updated',
+  unchanged: 'No changes',
+  joined: 'Access added',
+} as const;
 
 function HistoryRow({
   job,
@@ -194,10 +198,20 @@ function HistoryRow({
   const name = `${job.kind === 'oauth' ? 'Notion (OAuth)' : 'Notion (token)'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
   const summary = job.summary;
   const failed = summary?.failed ?? [];
+  const canvases = summary?.canvases ?? [];
+  const count = (pred: (c: (typeof canvases)[number]) => boolean): number => canvases.filter(pred).length;
+  const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const movedCount = count(c => Boolean(c.moved));
+  const unchangedCount = count(c => c.status === 'unchanged');
   const notes = [
+    // How N things read from Notion became these canvases: a database's rows live inside its canvas.
+    summary?.pagesRead
+      ? `${summary.pagesRead} read from Notion → ${canvases.length} canvas${canvases.length === 1 ? '' : 'es'}${summary.rowsInTables ? ` (${plural(summary.rowsInTables, 'database row')} are inside their table)` : ''}`
+      : '',
+    movedCount ? `${movedCount} moved` : '',
+    unchangedCount ? `${unchangedCount} already in Spaces, no changes` : '',
     summary?.comments ? `${summary.comments} comment${summary.comments === 1 ? '' : 's'}` : '',
-    summary?.joined ? `${summary.joined} already in Spaces` : '',
-    summary?.skipped ? `${summary.skipped} skipped` : '',
+    summary?.skipped ? `${summary.skipped} kept as they were` : '',
     summary?.accessRemoved?.length ? `access removed: ${summary.accessRemoved.join(', ')}` : '',
     summary?.unresolvedUsers.length
       ? `no Spaces account: ${summary.unresolvedUsers.map(u => u.email ?? u.name).join(', ')}`
@@ -285,8 +299,9 @@ function HistoryRow({
                   PAGE_COLS,
                 )}
               >
-                <span />
                 <span>Page</span>
+                <span>What happened</span>
+                <span>Where</span>
                 <span>Owner</span>
                 <span>Access</span>
               </div>
@@ -298,10 +313,26 @@ function HistoryRow({
                     PAGE_COLS,
                   )}
                 >
-                  <span className='text-[hsl(142_60%_40%)]'>✓</span>
-                  <Link to={c.url} className='truncate hover:underline'>
-                    {c.title}
-                  </Link>
+                  <span className='flex min-w-0 items-baseline gap-1.5'>
+                    <Link to={c.url} className='truncate hover:underline'>
+                      {c.title}
+                    </Link>
+                    {c.rows !== undefined && (
+                      <span className='shrink-0 text-xs text-muted-foreground'>
+                        table · {plural(c.rows, 'row')}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      'truncate',
+                      c.status === 'created' || c.moved ? 'text-foreground' : 'text-muted-foreground',
+                    )}
+                  >
+                    {RESULT_LABEL[c.status]}
+                    {c.moved && ' · moved'}
+                  </span>
+                  <span className='truncate text-muted-foreground'>{c.where ?? '—'}</span>
                   <span className='truncate text-muted-foreground'>{c.ownerEmail ?? '—'}</span>
                   <span className='truncate text-muted-foreground'>
                     {(c.sharedWith ?? []).map(shortName).join(', ') || '—'}

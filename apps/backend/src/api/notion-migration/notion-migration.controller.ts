@@ -75,22 +75,31 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
   }
 });
 
-/** Token import: collect with the pasted integration token, then wait for Organise. */
+/**
+ * Token import: collect with the pasted personal access token, then wait for Organise. Only the
+ * paster's own personal access token is accepted — it reads exactly what they can see in Notion.
+ */
 export const notionTokenImport = controller(api.notionMigration.tokenImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input, reply) => {
   const token = typeof input.body.token === 'string' ? input.body.token.trim() : '';
-  if (!/^(ntn_|secret_)[A-Za-z0-9]{20,}$/.test(token)) {
-    throw new ContractError(400, { error: 'VALIDATION_ERROR', message: 'Paste a Notion integration token (starts with ntn_ or secret_).' });
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) {
+    throw new ContractError(400, { error: 'VALIDATION_ERROR', message: 'Paste a Notion personal access token.' });
   }
-  let me: { name: string; workspace?: string };
+  let me: Awaited<ReturnType<NotionApiCollector['whoAmI']>>;
   try {
     me = await new NotionApiCollector(token).whoAmI();
   } catch {
-    throw new ContractError(400, { error: 'TOKEN_REJECTED', message: 'Notion rejected this token — check it was copied in full and the integration still exists.' });
+    throw new ContractError(400, { error: 'TOKEN_REJECTED', message: 'Notion rejected this token — check it was copied in full and hasn’t expired or been revoked.' });
+  }
+  if (!me.personal) {
+    throw new ContractError(400, { error: 'NOT_A_PERSONAL_TOKEN', message: 'This is an integration token. Create a personal access token at notion.so/developers/tokens and paste that instead.' });
   }
   const user = input.user!;
+  if (!me.ownerEmail || me.ownerEmail !== user.email.toLowerCase()) {
+    throw new ContractError(403, { error: 'TOKEN_NOT_YOURS', message: `This token belongs to ${me.ownerEmail ?? 'another Notion account'}. Paste a personal access token created with your own Notion account (${user.email}).` });
+  }
   const job = await startJob({
     kind: 'token', userId: user.id, userEmail: user.email, workspaceId: user.workspaceId!, notionWorkspace: me.workspace,
-    firstLog: `Using integration "${me.name}" in Notion workspace "${me.workspace ?? '?'}" (token pasted by ${user.email})`,
+    firstLog: `Using the personal access token "${me.name}" of ${me.ownerEmail} in Notion workspace "${me.workspace ?? '?'}"`,
   }, token);
   reply.status(202);
   return publicView(job);
@@ -127,35 +136,30 @@ export const notionChannelFolders = controller(api.notionMigration.channelFolder
 const MAX_FOLDER_NAME = 100;
 
 /**
- * Sub-pages go wherever their top-level page goes: a sub-page can't be placed on its own. The top-level
- * page is the highest one above it that this user created (pages owned by others in between are skipped,
- * as in the Organise list). It goes where the user chose, or stays where it is now if they didn't move it.
- * What was sent for a sub-page is replaced. Mutates `placements`.
+ * A page tree stays in one place: all of it in Canvases, or all of it in one channel (folders may
+ * differ). Returns the title of a page this import would move out of its tree's channel, or null.
+ * Only pages this import places, or whose top-level page it places, are checked — a split that
+ * already exists and isn't touched is left alone. Trees are the importer's own pages (as on Organise).
  */
-function subPagesFollowTopPage(pages: NotionPageItem[], placements: Record<string, OAuthPlacement>, myChannels: Set<string>): void {
-  const byKey = new Map(pages.map(p => [p.key, p]));
-  const topOf = (page: NotionPageItem): NotionPageItem => {
-    let top = page;
-    for (let up = page.parentKey ? byKey.get(page.parentKey) : undefined; up; up = up.parentKey ? byKey.get(up.parentKey) : undefined) {
-      if (up.canPlace) top = up;
+function treeSplitBy(pages: NotionPageItem[], placements: Record<string, OAuthPlacement>): string | null {
+  const own = pages.filter(p => p.canPlace);
+  const byKey = new Map(own.map(p => [p.key, p]));
+  const all = new Map(pages.map(p => [p.key, p]));
+  const rootOf = (page: NotionPageItem): NotionPageItem => {
+    let root = page;
+    for (let up = page.parentKey ? all.get(page.parentKey) : undefined; up; up = up.parentKey ? all.get(up.parentKey) : undefined) {
+      if (byKey.has(up.key)) root = up;
     }
-    return top;
+    return root;
   };
-  const where = (top: NotionPageItem): OAuthPlacement | undefined => {
-    if (placements[top.key]) return placements[top.key];
-    const now = top.current;
-    if (!now?.channelId) return { channelId: null }; // new, or in My Canvases
-    // Left where it is: follow it there, unless that's a channel this user isn't in.
-    return myChannels.has(now.channelId) ? { channelId: now.channelId, ...(now.folderId ? { folderId: now.folderId } : {}) } : undefined;
-  };
-  for (const page of pages) {
-    if (!page.canPlace) continue;
-    const top = topOf(page);
-    if (top === page) continue;
-    const placement = where(top);
-    if (placement) placements[page.key] = placement;
-    else delete placements[page.key];
+  const finalChannel = (page: NotionPageItem): string | null =>
+    page.key in placements ? placements[page.key]!.channelId : (page.current?.channelId ?? null);
+  for (const page of own) {
+    const root = rootOf(page);
+    if (root === page || !(page.key in placements || root.key in placements)) continue;
+    if (finalChannel(page) !== finalChannel(root)) return page.title;
   }
+  return null;
 }
 
 /**
@@ -196,7 +200,8 @@ async function approveOrganised(job: ImportJob, sent: Record<string, { channelId
     if (folderId && !(await foldersIn(channelId)).has(folderId)) refuse('FOLDER_NOT_ALLOWED', `That folder isn't in the channel chosen for "${page.title}".`);
     placements[page.key] = { channelId, ...(folderId ? { folderId } : {}), ...(newFolder ? { newFolder } : {}) };
   }
-  subPagesFollowTopPage(job.pages ?? [], placements, mine);
+  const split = treeSplitBy(job.pages ?? [], placements);
+  if (split) refuse('TREE_SPLIT', `"${split}" would end up in a different channel from its top-level page. A page and the pages under it stay together: all in Canvases, or all in one channel.`);
   if (!(await notionJobStore.claim(job.id))) {
     throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import was already started.' });
   }
