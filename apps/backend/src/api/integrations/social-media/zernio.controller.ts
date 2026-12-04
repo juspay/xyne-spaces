@@ -1,9 +1,17 @@
 /**
- * Facebook Page / Instagram account connect through Zernio (Zernio's approved Meta app), used
- * while META_CONNECT_PROVIDER=zernio. The desk's existing Connect / Add / Reconnect buttons call
- * the Facebook and Instagram start routes, which hand off to startZernioConnect; Zernio then
- * sends the browser back to zernioConnectCallback. The resulting sources are ordinary
- * facebook/instagram sources named `zernio-{accountId}`.
+ * Facebook Page / Instagram account connect through Zernio (Zernio's approved Meta app). The
+ * desk's existing Connect / Add / Reconnect buttons call the Facebook and Instagram start routes,
+ * which hand off to startZernioConnect; Zernio then sends the browser back to
+ * zernioConnectCallback. The resulting sources are ordinary facebook/instagram sources named
+ * `zernio-{accountId}`.
+ *
+ * A desk and its accounts never change provider:
+ * - a new desk uses META_CONNECT_PROVIDER;
+ * - Add account uses the provider of the desk's existing accounts (deskUsesZernio);
+ * - Reconnect uses the account's own provider (isZernioSourceName);
+ * - while an account is connected (active) through one provider, it cannot be connected through
+ *   the other. To move a customer from Meta to Zernio: disconnect the account on its Meta desk,
+ *   then create a new desk (which follows META_CONNECT_PROVIDER). The old desk keeps its history.
  */
 import { Prisma } from '@prisma/client';
 import { api } from '@xyne/shared';
@@ -32,6 +40,52 @@ import { controller, redirect } from '@/framework/api';
 const TAG = '[ZernioConnect]';
 
 export const isZernioConnectEnabled = (): boolean => config.META_CONNECT_PROVIDER === 'zernio';
+
+export const isZernioSourceName = (name: string): boolean => name.startsWith('zernio-');
+
+/**
+ * Whether this Page/account is connected (active) on any other source, through either provider.
+ * A disconnected one does not count, so an account can move to a new desk after a disconnect.
+ */
+export async function isActiveElsewhere(
+  sourceType: ExternalSourcePlatform,
+  externalIdentifier: string,
+  exceptSourceId?: string,
+): Promise<boolean> {
+  const other = await db.externalSource.findFirst({
+    where: {
+      sourceType,
+      externalIdentifier,
+      isActive: true,
+      ...(exceptSourceId && { NOT: { id: exceptSourceId } }),
+    },
+    select: { id: true },
+  });
+  return !!other;
+}
+
+/** Whether this Page/account is connected (active) through Zernio. Used by the Meta reconnects. */
+export async function isActiveOnZernio(sourceType: ExternalSourcePlatform, externalIdentifier: string): Promise<boolean> {
+  const zernio = await db.externalSource.findFirst({
+    where: { sourceType, externalIdentifier, isActive: true, name: { startsWith: 'zernio-' } },
+    select: { id: true },
+  });
+  return !!zernio;
+}
+
+/** The provider a desk already uses for this platform; a desk with no account yet follows the setting. */
+export async function deskUsesZernio(
+  channelId: string,
+  workspaceId: string,
+  sourceType: ExternalSourcePlatform,
+): Promise<boolean> {
+  const existing = await db.externalSource.findFirst({
+    where: { channelId, workspaceId, sourceType },
+    orderBy: { createdAt: 'asc' },
+    select: { name: true },
+  });
+  return existing ? isZernioSourceName(existing.name) : isZernioConnectEnabled();
+}
 
 type ConnectInput = Omit<ZernioConnectState, 'purpose' | 'codeVerifier' | 'createdAt' | 'profileId'>;
 
@@ -193,11 +247,19 @@ export const zernioConnectCallback = controller(api.integrations.socialMedia.zer
           error: provider === 'facebook' ? `facebook_page_mismatch:${label}` : `instagram_account_mismatch:${label}`,
         });
       }
-      // Also moves a source connected directly with Meta over to Zernio (its name changes).
+      if (await isActiveElsewhere(sourceType, platformId, state.sourceId)) {
+        return redirectToDesk(input, state, { error: errorCode(provider, 'already') });
+      }
+      // Only an account that is already a Zernio one, and the same Zernio account.
       const updated = await db.externalSource.updateMany({
-        where: { id: state.sourceId, channelId: state.channelId, workspaceId: state.workspaceId, sourceType },
-        data: {
+        where: {
+          id: state.sourceId,
+          channelId: state.channelId,
+          workspaceId: state.workspaceId,
+          sourceType,
           name: deskSource.name,
+        },
+        data: {
           credentials: deskSource.encryptedCredentials,
           displayName: deskSource.displayName,
           isActive: true,
@@ -207,12 +269,13 @@ export const zernioConnectCallback = controller(api.integrations.socialMedia.zer
       return redirectToDesk(input, state);
     }
 
-    // One account must feed one desk, however it was connected (Meta directly or Zernio).
-    const existing = await db.externalSource.findFirst({
-      where: { OR: [{ sourceType, externalIdentifier: platformId }, { name: deskSource.name }] },
-      select: { id: true },
-    });
-    if (existing) return redirectToDesk(input, state, { error: errorCode(provider, 'already') });
+    // One account feeds one desk: refuse it while it is connected anywhere, through either
+    // provider. A Zernio account that was disconnected keeps its row (and name), so it is
+    // reconnected on its desk rather than connected again.
+    const sameZernioAccount = await db.externalSource.findUnique({ where: { name: deskSource.name }, select: { id: true } });
+    if (sameZernioAccount || (await isActiveElsewhere(sourceType, platformId))) {
+      return redirectToDesk(input, state, { error: errorCode(provider, 'already') });
+    }
 
     if (state.mode === 'add' && state.channelId) {
       await addMetaSourcesToChannelTx(state.channelId, state.workspaceId, state.userId, state.boardId, sourceType, [deskSource]);

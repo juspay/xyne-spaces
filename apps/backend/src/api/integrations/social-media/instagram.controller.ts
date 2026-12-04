@@ -20,7 +20,7 @@ import { authorizeSocialMediaManager, canAccessSocialMediaChannel } from '@/inte
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { ContractError, controller, redirect } from '@/framework/api';
-import { isZernioConnectEnabled, startZernioConnect } from './zernio.controller';
+import { deskUsesZernio, isActiveOnZernio, isZernioConnectEnabled, isZernioSourceName, startZernioConnect } from './zernio.controller';
 import { html } from '@/framework/api';
 
 const TAG = '[InstagramRoutes]';
@@ -134,7 +134,7 @@ export const reconnectInstagramDesk = controller(api.integrations.socialMedia.in
         }),
         db.externalSource.findFirst({
           where: { channelId, workspaceId, sourceType: ExternalSourcePlatform.INSTAGRAM },
-          select: { id: true, externalIdentifier: true },
+          select: { id: true, name: true, externalIdentifier: true },
         }),
       ]);
 
@@ -142,7 +142,7 @@ export const reconnectInstagramDesk = controller(api.integrations.socialMedia.in
         throw new ContractError(404, { error: 'Instagram desk configuration not found' });
       }
 
-      if (isZernioConnectEnabled()) {
+      if (isZernioSourceName(existingSource.name)) {
         if (!existingSource.externalIdentifier) {
           throw new ContractError(404, { error: 'Instagram desk configuration not found' });
         }
@@ -227,7 +227,7 @@ export const addInstagramAccount = controller(api.integrations.socialMedia.insta
         throw new ContractError(404, { error: 'Instagram desk configuration not found' });
       }
 
-      if (isZernioConnectEnabled()) {
+      if (await deskUsesZernio(channelId, workspaceId, ExternalSourcePlatform.INSTAGRAM)) {
         return {
           authorizationUrl: await startZernioConnect(input, {
             provider: 'instagram',
@@ -396,6 +396,15 @@ export const oauthCallback = controller(api.integrations.socialMedia.instagramOA
             error: `instagram_account_mismatch:${expectedHandle}`,
           });
         }
+        // Connected meanwhile through Zernio on another desk: one account feeds one desk.
+        if (await isActiveOnZernio(ExternalSourcePlatform.INSTAGRAM, igUserId)) {
+          return redirectToDesk(input, {
+            workspaceId: state.workspaceId,
+            channelId: state.channelId,
+            platform: state.platform,
+            error: 'instagram_account_already_connected',
+          });
+        }
       }
 
       // Subscribe to webhooks so Meta delivers DMs to our endpoint.
@@ -465,9 +474,10 @@ export const oauthCallback = controller(api.integrations.socialMedia.instagramOA
       if (state.mode === 'add-account' && state.channelId) {
         const existingSource = await db.externalSource.findFirst({
           where: {
-            workspaceId: state.workspaceId,
             sourceType: ExternalSourcePlatform.INSTAGRAM,
             externalIdentifier: igUserId,
+            // Also an account connected (active) through Zernio, in any workspace.
+            OR: [{ workspaceId: state.workspaceId }, { name: { startsWith: 'zernio-' }, isActive: true }],
           },
           select: { id: true },
         });
@@ -497,9 +507,10 @@ export const oauthCallback = controller(api.integrations.socialMedia.instagramOA
       // ── New connection: check for duplicates then create channel + source ──
       const existingSource = await db.externalSource.findFirst({
         where: {
-          workspaceId: state.workspaceId,
           sourceType: ExternalSourcePlatform.INSTAGRAM,
           externalIdentifier: igUserId,
+          // Also an account connected (active) through Zernio, in any workspace.
+          OR: [{ workspaceId: state.workspaceId }, { name: { startsWith: 'zernio-' }, isActive: true }],
         },
         select: { id: true },
       });
@@ -629,7 +640,7 @@ export const reconnectInstagramAccount = controller(api.integrations.socialMedia
         }),
         db.externalSource.findFirst({
           where: { id: sourceId, channelId, workspaceId, sourceType: ExternalSourcePlatform.INSTAGRAM },
-          select: { externalIdentifier: true, displayName: true },
+          select: { name: true, externalIdentifier: true, displayName: true },
         }),
       ]);
 
@@ -637,7 +648,7 @@ export const reconnectInstagramAccount = controller(api.integrations.socialMedia
         throw new ContractError(404, { error: 'Instagram desk configuration not found' });
       }
 
-      if (isZernioConnectEnabled()) {
+      if (isZernioSourceName(source.name)) {
         return {
           authorizationUrl: await startZernioConnect(input, {
             provider: 'instagram',

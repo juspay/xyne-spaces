@@ -27,7 +27,7 @@ import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { ContractError, controller, redirect } from '@/framework/api';
-import { isZernioConnectEnabled, startZernioConnect } from './zernio.controller';
+import { deskUsesZernio, isActiveOnZernio, isZernioConnectEnabled, isZernioSourceName, startZernioConnect } from './zernio.controller';
 
 const TAG = '[FacebookRoutes]';
 
@@ -188,7 +188,7 @@ export const addFacebookPage = controller(api.integrations.socialMedia.facebookA
         throw new ContractError(404, { error: 'Facebook desk configuration not found' });
       }
 
-      if (isZernioConnectEnabled()) {
+      if (await deskUsesZernio(channelId, workspaceId, ExternalSourcePlatform.FACEBOOK)) {
         return {
           authorizationUrl: await startZernioConnect(input, { provider: 'facebook', mode: 'add', userId, workspaceId, platform, ...desk }),
         };
@@ -223,14 +223,15 @@ export const reconnectFacebookPage = controller(api.integrations.socialMedia.fac
         existingDeskState(channelId, workspaceId),
         db.externalSource.findFirst({
           where: { id: sourceId, channelId, workspaceId, sourceType: ExternalSourcePlatform.FACEBOOK },
-          select: { externalIdentifier: true },
+          select: { name: true, externalIdentifier: true },
         }),
       ]);
       if (!desk || !source?.externalIdentifier) {
         throw new ContractError(404, { error: 'Facebook desk configuration not found' });
       }
 
-      if (isZernioConnectEnabled()) {
+      // An account is reconnected through the provider it was connected with.
+      if (isZernioSourceName(source.name)) {
         return {
           authorizationUrl: await startZernioConnect(input, {
             provider: 'facebook',
@@ -319,6 +320,10 @@ export const oauthCallback = controller(api.integrations.socialMedia.facebookOAu
             error: `facebook_page_mismatch:${stored?.displayName ?? 'the original Page'}`,
           });
         }
+        // Connected meanwhile through Zernio on another desk: one account feeds one desk.
+        if (await isActiveOnZernio(ExternalSourcePlatform.FACEBOOK, page.id)) {
+          return redirectToDesk(input, state, { error: 'facebook_page_already_connected' });
+        }
         if ((await subscribePages([page])).length === 0) {
           return redirectToDesk(input, state, { error: 'facebook_subscription_failed' });
         }
@@ -349,6 +354,8 @@ export const oauthCallback = controller(api.integrations.socialMedia.facebookOAu
         where: {
           sourceType: ExternalSourcePlatform.FACEBOOK,
           externalIdentifier: { in: pages.map(p => p.id) },
+          // A Page disconnected on a Zernio desk is free to connect here.
+          NOT: { AND: [{ name: { startsWith: 'zernio-' } }, { isActive: false }] },
         },
         select: {
           externalIdentifier: true,

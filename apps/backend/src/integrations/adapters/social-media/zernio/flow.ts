@@ -108,7 +108,7 @@ export class ZernioFlow extends BaseFlow {
         return item ? [item] : [];
       }
       case 'mention.received': {
-        const item = event.mention && this.mapMention(event.mention, isFacebook);
+        const item = event.mention && this.mapMention(event.mention, isFacebook, ownId);
         return item ? [item] : [];
       }
       default:
@@ -205,7 +205,7 @@ export class ZernioFlow extends BaseFlow {
     return item;
   }
 
-  private mapMention(mention: ZernioWebhookMention, isFacebook: boolean): ZernioItem | null {
+  private mapMention(mention: ZernioWebhookMention, isFacebook: boolean, ownId: string): ZernioItem | null {
     const timestamp = toMs(mention.publishedAt);
     const text = mention.content ?? '';
     logger.info(`${TAG} Incoming mention`, { mentionId: mention.id, type: mention.type });
@@ -214,8 +214,16 @@ export class ZernioFlow extends BaseFlow {
       const postId = mention.postId ?? undefined;
       const key = mention.commentId ?? postId;
       if (!key) return null;
-      // Zernio cannot reply to Facebook mentions.
-      const item: FacebookWebhookComment & { zernioReplyTarget: { kind: 'none'; key: string } } = {
+      // A comment on the Page's own post also arrives as comment.received, which threads it
+      // correctly; taking the mention too would open a second ticket (as the Meta adapter skips).
+      if (mention.commentId && ownId && postId?.startsWith(`${ownId}_`)) return null;
+      // Zernio's mention-reply API is Instagram-only, but a mention made in a comment is answered
+      // like any comment (tested). A mention in a post itself has no comment to answer.
+      const zernioReplyTarget =
+        postId && mention.commentId
+          ? { kind: 'comment' as const, postId, commentId: mention.commentId }
+          : { kind: 'none' as const, key };
+      const item: FacebookWebhookComment & { zernioReplyTarget: typeof zernioReplyTarget } = {
         type: 'mention',
         senderName: mention.authorName ?? FACEBOOK_UNKNOWN_AUTHOR,
         senderId: '',
@@ -224,7 +232,7 @@ export class ZernioFlow extends BaseFlow {
         postId,
         ...(mention.permalink && { permalink: mention.permalink }),
         timestamp,
-        zernioReplyTarget: { kind: 'none', key },
+        zernioReplyTarget,
       };
       return item;
     }
