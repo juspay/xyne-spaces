@@ -1,7 +1,6 @@
 import { type ComponentType, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from '@/src/components/ui/safe-area-view';
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
+import { useRouter, type Href } from 'expo-router';
 import {
   ChevronRight,
   SlidersHorizontal,
@@ -10,9 +9,9 @@ import {
   Bell,
   BellOff,
 } from 'lucide-react-native';
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { useCSSVariable } from 'uniwind';
 
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
 import { useSetting } from '@/src/machines/settingsMachine';
 import { haptics } from '@/src/utils/haptics';
 import { NOTIFICATION_SOUND_OPTIONS } from '@/src/notifications/soundMetadata';
@@ -47,69 +46,34 @@ export default function NotificationSettingsScreen(): ReactElement {
   const { isPaused, pausedUntil } = usePauseNotifications();
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
-      <Stack.Screen
-        options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-      />
-
-      <Header colors={colors} onBack={() => router.back()} title='Notifications' />
-
-      <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28, paddingTop: 20 }}
-        showsVerticalScrollIndicator={false}
-      >
-        <View className='overflow-hidden rounded-2xl bg-settings-section-bg'>
-          <SettingsRow
-            colors={colors}
-            icon={SlidersHorizontal}
-            label='Notification Preferences'
-            onPress={() => router.push('/settings/notifications/preferences' as Href)}
-          />
-          <View className='ml-[58px] h-px' style={{ backgroundColor: colors.divider }} />
-          <SettingsRow
-            colors={colors}
-            icon={Volume2}
-            label='Notification Sound'
-            value={selectedSound?.label ?? 'Default'}
-            onPress={() => router.push('/settings/notifications/sound')}
-          />
-          <View className='ml-[58px] h-px' style={{ backgroundColor: colors.divider }} />
-          <SettingsRow
-            colors={colors}
-            icon={isPaused ? BellOff : Bell}
-            label='Pause Notifications'
-            value={isPaused && pausedUntil ? formatPauseUntilLabel(pausedUntil) : undefined}
-            onPress={() => router.push('/settings/notifications/pause' as Href)}
-          />
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+    <SettingsScreen title='Notifications' contentContainerStyle={{ paddingTop: 20 }}>
+      <View className='overflow-hidden rounded-2xl bg-settings-section-bg'>
+        <SettingsRow
+          colors={colors}
+          icon={SlidersHorizontal}
+          label='Notification Preferences'
+          onPress={() => router.push('/settings/notifications/preferences' as Href)}
+        />
+        <View className='ml-[58px] h-px' style={{ backgroundColor: colors.divider }} />
+        <SettingsRow
+          colors={colors}
+          icon={Volume2}
+          label='Notification Sound'
+          value={selectedSound?.label ?? 'Default'}
+          onPress={() => router.push('/settings/notifications/sound')}
+        />
+        <View className='ml-[58px] h-px' style={{ backgroundColor: colors.divider }} />
+        <SettingsRow
+          colors={colors}
+          icon={isPaused ? BellOff : Bell}
+          label='Pause Notifications'
+          value={isPaused && pausedUntil ? formatPauseUntilLabel(pausedUntil) : undefined}
+          onPress={() => router.push('/settings/notifications/pause' as Href)}
+        />
+      </View>
+    </SettingsScreen>
   );
 }
-
-const Header = ({
-  colors,
-  onBack,
-  title,
-}: {
-  colors: SettingsColors;
-  onBack: () => void;
-  title: string;
-}): ReactElement => (
-  <View
-    className='min-h-14 flex-row items-center gap-2 border-b px-2'
-    style={{ borderColor: colors.divider }}
-  >
-    <HeaderBackButton liquidGlass onPress={onBack} iconColor={colors.label} />
-    <Text
-      className='flex-1 text-[20px] font-semibold'
-      style={{ color: colors.label }}
-      numberOfLines={1}
-    >
-      {title}
-    </Text>
-  </View>
-);
 
 function SettingsRow({
   colors,

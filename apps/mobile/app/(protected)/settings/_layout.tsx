@@ -21,6 +21,7 @@ export default function SettingsLayout(): ReactElement {
       <Stack.Screen name='notifications/sound' options={{ title: 'Sound' }} />
       <Stack.Screen name='notifications/pause' options={{ title: 'Pause Notifications' }} />
       <Stack.Screen name='beta' options={{ title: 'Beta' }} />
+      <Stack.Screen name='power-saving' options={{ title: 'Power saving' }} />
     </Stack>
   );
 }

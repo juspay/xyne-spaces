@@ -28,7 +28,8 @@ import {
 import { showMessageToast } from '@/src/utils/toast';
 import { mutators } from '@/src/zero/mutators';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
+import { SettingsScreen, useSettingsScreenScroll } from '@/src/features/settings/settings-screen';
+import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 
 import {
   calculateExpiryTime,
@@ -77,8 +78,8 @@ type UpdateStatusSheetProps = {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   currentStatus: CurrentStatus | null;
+  /** `page` fills a screen under the glass header, whose back button leaves it. */
   presentation?: 'sheet' | 'page';
-  onBack?: (() => void) | undefined;
 };
 
 async function loadRecentStatuses(): Promise<RecentStatus[]> {
@@ -115,48 +116,15 @@ type SheetChromeProps = {
   title: string;
   handleSave: () => void;
   disabled: boolean;
-  presentation?: 'sheet' | 'page';
-  onBack?: (() => void) | undefined;
 };
 
-function StatusSheetHeader({
-  title,
-  handleSave,
-  disabled,
-  presentation = 'sheet',
-  onBack,
-}: SheetChromeProps): ReactElement {
-  const foreground = useCSSVariable('--color-foreground') as string;
-
-  // Both presentations render their own Save button; share one haptic wrapper
-  // so saving feels identical in the sheet and the full-page variant.
+/** The sheet's title and Save. The page has the glass header instead. */
+function StatusSheetHeader({ title, handleSave, disabled }: SheetChromeProps): ReactElement {
+  // The page's Save gives the same haptic, so saving feels identical in both.
   const handleSaveWithHaptic = (): void => {
     void haptics.success();
     handleSave();
   };
-
-  if (presentation === 'page') {
-    return (
-      <View className='min-h-14 flex-row items-center gap-2 border-b border-settings-row-divider px-2'>
-        <HeaderBackButton liquidGlass onPress={() => onBack?.()} iconColor={foreground} />
-        <Text
-          className='min-w-0 flex-1 text-[20px] font-semibold text-foreground'
-          numberOfLines={1}
-        >
-          {title}
-        </Text>
-        <Pressable
-          onPress={handleSaveWithHaptic}
-          accessibilityRole='button'
-          accessibilityLabel='Save status'
-          disabled={disabled}
-          className={`rounded-full px-3 py-2 ${disabled ? 'opacity-40' : 'active:opacity-60'}`}
-        >
-          <Text className='text-sm font-semibold text-foreground'>Save</Text>
-        </Pressable>
-      </View>
-    );
-  }
 
   return (
     <View className='mb-4 mt-1 flex-row items-center justify-between'>
@@ -435,6 +403,26 @@ function StatusExpiryPicker({
   );
 }
 
+/** The page's editor, scrolling under the glass header and clear of the keyboard. */
+function StatusPageScroll({ children }: { children: ReactElement }): ReactElement {
+  const { onScroll, contentTop, contentBottom } = useSettingsScreenScroll();
+  return (
+    <KeyboardAwareScrollView
+      onScroll={onScroll}
+      bottomOffset={24}
+      keyboardShouldPersistTaps='handled'
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        paddingHorizontal: 16,
+        paddingTop: contentTop + 20,
+        paddingBottom: contentBottom,
+      }}
+    >
+      {children}
+    </KeyboardAwareScrollView>
+  );
+}
+
 // --- Root modal ---
 
 const UpdateStatusSheet = ({
@@ -442,7 +430,6 @@ const UpdateStatusSheet = ({
   onOpenChange,
   currentStatus,
   presentation = 'sheet',
-  onBack,
 }: UpdateStatusSheetProps): ReactElement => {
   const zero = useZero();
   const clearOwnStatus = useClearOwnStatus();
@@ -513,6 +500,7 @@ const UpdateStatusSheet = ({
     void loadRecentStatuses().then(setRecentStatuses);
   }, [isOpen, currentStatus]);
 
+  const glassForeground = useGlassColors().foreground;
   const hasComposerChanges = useMemo(
     () =>
       statusText.trim() !== composerBaseline.text.trim() ||
@@ -700,29 +688,29 @@ const UpdateStatusSheet = ({
 
   if (presentation === 'page') {
     return (
-      <View className='flex-1'>
-        <StatusSheetHeader
-          title='Set status'
-          handleSave={() => {
-            void handleSave();
-          }}
-          disabled={!hasComposerChanges}
-          presentation='page'
-          onBack={onBack}
-        />
-        <KeyboardAwareScrollView
-          bottomOffset={24}
-          keyboardShouldPersistTaps='handled'
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28, paddingTop: 20 }}
-        >
-          {editorBody}
-        </KeyboardAwareScrollView>
+      <SettingsScreen
+        title='Set status'
+        layout='list'
+        trailing={
+          <GlassIconButton
+            accessibilityLabel='Save status'
+            disabled={!hasComposerChanges}
+            onPress={() => {
+              void haptics.success();
+              void handleSave();
+            }}
+          >
+            <Check size={24} color={glassForeground} strokeWidth={2.4} />
+          </GlassIconButton>
+        }
+      >
+        <StatusPageScroll>{editorBody}</StatusPageScroll>
         <EmojiPickerBottomSheet
           isOpen={emojiPickerOpen}
           onOpenChange={setEmojiPickerOpen}
           onSelect={handleSelectEmoji}
         />
-      </View>
+      </SettingsScreen>
     );
   }
 

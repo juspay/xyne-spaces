@@ -1,6 +1,6 @@
 import { Button, Host, Menu, RNHostView } from '@expo/ui/swift-ui';
 import { disabled } from '@expo/ui/swift-ui/modifiers';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { GlassView } from 'expo-glass-effect';
 import { StyleSheet, View } from 'react-native';
 import { useCSSVariable, useUniwind } from 'uniwind';
@@ -53,7 +53,7 @@ export function ThreadHeaderOverflowMenu({ overflow }: ThreadHeaderOverflowMenuP
                     className='items-center justify-center overflow-hidden rounded-full border border-foreground/15'
                     style={styles.glassSurface}
                   >
-                    <BlurView
+                    <EffectBlurView
                       intensity={GLASS_INTENSITY}
                       tint={blurTint}
                       blurMethod='dimezisBlurView'

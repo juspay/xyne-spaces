@@ -44,3 +44,40 @@ export const blue = {
 export const coral = {
   500: '#F0716A',
 } as const;
+
+/**
+ * Black and white at a fixed opacity, keyed by that opacity in percent: for
+ * what has to show the surface beneath it, like a press highlight or a shadow.
+ */
+export const black = {
+  6: 'rgba(0, 0, 0, 0.06)',
+  12: 'rgba(0, 0, 0, 0.125)',
+  100: '#000000',
+} as const;
+
+export const white = {
+  2: 'rgba(255, 255, 255, 0.016)',
+  8: 'rgba(255, 255, 255, 0.08)',
+} as const;
+
+/**
+ * Two-stop fills for the small rounded icon tiles that mark a row's kind, as
+ * [top, bottom]. Each is one hue, a touch lighter at the top. The same in
+ * light and dark, because a tile carries its own white glyph.
+ */
+export const tileGradient = {
+  blue: ['#1CA5ED', '#1488E1'],
+  blueDeep: ['#4F85F6', '#3568E8'],
+  cyan: ['#32C0CE', '#1D9CC6'],
+  green: ['#55CA47', '#27B434'],
+  orange: ['#F09F1B', '#E18A11'],
+  orangeDeep: ['#F28B31', '#E26314'],
+  red: ['#F45255', '#DF3955'],
+  purple: ['#C46EF4', '#9F55DF'],
+  gray: ['#8699AA', '#6E8397'],
+} as const satisfies Record<string, readonly [string, string]>;
+
+export type TileGradient = keyof typeof tileGradient;
+
+/** The glyph on a `tileGradient` tile. */
+export const tileGlyph = neutral[0];

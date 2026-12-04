@@ -13,6 +13,11 @@ export const SettingsSchema = z
         // hydrate() falls back to this when the key is absent from storage,
         // so no SCHEMA_VERSION bump or migrator is needed.
         haptics: z.boolean().default(true),
+        // Visual effects, off to save battery. Blur frosts headers, bars and
+        // menus; liquid glass is the glass material on the bottom bar and
+        // glass buttons. Absent keys fall back to these defaults, as above.
+        blur: z.boolean().default(true),
+        liquidGlass: z.boolean().default(false),
       })
       .prefault({}),
     chatTheme: z

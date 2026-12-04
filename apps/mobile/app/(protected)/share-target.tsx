@@ -16,7 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { KeyboardGestureArea } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
@@ -899,7 +899,7 @@ function ShareComposer({
         className='rounded-[22px] border-[0.5px] border-border'
         style={shareComposerStyles.clip}
       >
-        <BlurView
+        <EffectBlurView
           pointerEvents='none'
           intensity={52}
           tint={isDark ? 'dark' : 'light'}

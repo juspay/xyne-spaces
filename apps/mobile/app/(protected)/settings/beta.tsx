@@ -1,10 +1,8 @@
 import { Fragment, type ReactElement, useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
 import { Switch } from '@/src/components/ui/switch';
 import { betaFlags } from '@/src/features/beta-flags';
 import {
@@ -20,9 +18,6 @@ import { haptics } from '@/src/utils/haptics';
 const flags = betaFlags();
 
 export default function BetaSettingsScreen(): ReactElement {
-  const router = useRouter();
-
-  const bg = useCSSVariable('--color-settings-bg') as string;
   const sectionBg = useCSSVariable('--color-settings-section-bg') as string;
   const divider = useCSSVariable('--color-settings-row-divider') as string;
   const label = useCSSVariable('--color-settings-label') as string;
@@ -45,91 +40,74 @@ export default function BetaSettingsScreen(): ReactElement {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: bg }} edges={['top', 'bottom']}>
-      <Stack.Screen options={{ headerShown: false, contentStyle: { backgroundColor: bg } }} />
+    <SettingsScreen title='Beta'>
+      <Text className='px-1 pb-2 pt-6 text-[13px]' style={{ color: description }}>
+        Unfinished work, off by default. Changing {FLAGS['ui.shell'].label} restarts the app screen;
+        the others apply in place.
+      </Text>
 
-      <View
-        className='min-h-14 flex-row items-center gap-2 border-b px-2'
-        style={{ borderColor: divider }}
-      >
-        <HeaderBackButton liquidGlass onPress={(): void => router.back()} iconColor={label} />
-        <Text className='flex-1 text-[20px] font-semibold' style={{ color: label }}>
-          Beta
-        </Text>
-      </View>
+      {flags.length === 0 ? (
+        <View
+          className='overflow-hidden rounded-2xl px-4 py-5'
+          style={{ backgroundColor: sectionBg }}
+        >
+          <Text className='text-[15px]' style={{ color: description }}>
+            No beta features in this build.
+          </Text>
+        </View>
+      ) : null}
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }}
-      >
-        <Text className='px-1 pb-2 pt-6 text-[13px]' style={{ color: description }}>
-          Unfinished work, off by default. Changing {FLAGS['ui.shell'].label} restarts the app
-          screen; the others apply in place.
-        </Text>
+      {flags.length > 0 ? (
+        <View className='overflow-hidden rounded-2xl' style={{ backgroundColor: sectionBg }}>
+          {flags.map((flag, index) => {
+            const key = flag.key;
+            const parent = parentFlag(key);
+            const isBlocked = parent !== undefined && !switchPosition(parent);
+            const isOn = switchPosition(key);
 
-        {flags.length === 0 ? (
-          <View
-            className='overflow-hidden rounded-2xl px-4 py-5'
-            style={{ backgroundColor: sectionBg }}
-          >
-            <Text className='text-[15px]' style={{ color: description }}>
-              No beta features in this build.
-            </Text>
-          </View>
-        ) : null}
-
-        {flags.length > 0 ? (
-          <View className='overflow-hidden rounded-2xl' style={{ backgroundColor: sectionBg }}>
-            {flags.map((flag, index) => {
-              const key = flag.key;
-              const parent = parentFlag(key);
-              const isBlocked = parent !== undefined && !switchPosition(parent);
-              const isOn = switchPosition(key);
-
-              return (
-                <Fragment key={key}>
-                  <Pressable
-                    onPress={(): void => {
-                      if (!isBlocked) {
-                        toggleFlag(key, !isOn);
-                      }
-                    }}
-                    disabled={isBlocked}
-                    accessibilityRole='switch'
-                    accessibilityState={{ checked: isOn, disabled: isBlocked }}
-                    accessibilityLabel={flag.label}
-                    android_ripple={isBlocked ? undefined : { color: divider }}
-                    style={({ pressed }): { opacity: number } => ({
-                      opacity: isBlocked ? 0.45 : pressed ? 0.58 : 1,
-                    })}
-                  >
-                    <View className='min-h-[68px] flex-row items-center gap-3 px-4 py-3'>
-                      <View className='min-w-0 flex-1'>
-                        <Text className='text-[17px]' style={{ color: label }}>
-                          {flag.label}
-                        </Text>
-                        <Text className='mt-0.5 text-[13px]' style={{ color: description }}>
-                          {isBlocked ? `Needs ${FLAGS[parent].label}` : flag.description}
-                        </Text>
-                      </View>
-                      <Switch
-                        isSelected={isOn}
-                        isDisabled={isBlocked}
-                        onSelectedChange={(next: boolean): void => {
-                          toggleFlag(key, next);
-                        }}
-                      />
+            return (
+              <Fragment key={key}>
+                <Pressable
+                  onPress={(): void => {
+                    if (!isBlocked) {
+                      toggleFlag(key, !isOn);
+                    }
+                  }}
+                  disabled={isBlocked}
+                  accessibilityRole='switch'
+                  accessibilityState={{ checked: isOn, disabled: isBlocked }}
+                  accessibilityLabel={flag.label}
+                  android_ripple={isBlocked ? undefined : { color: divider }}
+                  style={({ pressed }): { opacity: number } => ({
+                    opacity: isBlocked ? 0.45 : pressed ? 0.58 : 1,
+                  })}
+                >
+                  <View className='min-h-[68px] flex-row items-center gap-3 px-4 py-3'>
+                    <View className='min-w-0 flex-1'>
+                      <Text className='text-[17px]' style={{ color: label }}>
+                        {flag.label}
+                      </Text>
+                      <Text className='mt-0.5 text-[13px]' style={{ color: description }}>
+                        {isBlocked ? `Needs ${FLAGS[parent].label}` : flag.description}
+                      </Text>
                     </View>
-                  </Pressable>
-                  {index < flags.length - 1 ? (
-                    <View className='h-px' style={{ backgroundColor: divider }} />
-                  ) : null}
-                </Fragment>
-              );
-            })}
-          </View>
-        ) : null}
-      </ScrollView>
-    </SafeAreaView>
+                    <Switch
+                      isSelected={isOn}
+                      isDisabled={isBlocked}
+                      onSelectedChange={(next: boolean): void => {
+                        toggleFlag(key, next);
+                      }}
+                    />
+                  </View>
+                </Pressable>
+                {index < flags.length - 1 ? (
+                  <View className='h-px' style={{ backgroundColor: divider }} />
+                ) : null}
+              </Fragment>
+            );
+          })}
+        </View>
+      ) : null}
+    </SettingsScreen>
   );
 }

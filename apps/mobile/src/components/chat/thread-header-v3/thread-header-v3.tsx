@@ -4,7 +4,7 @@ import { ThreadCallSheet } from '@/src/features/chat/thread-header/thread-call-s
 import { ThreadTagsSheet } from '@/src/features/chat/thread-header/thread-tags-sheet';
 import React, { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { useUniwind } from 'uniwind';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -140,7 +140,7 @@ const ThreadHeaderV3: React.FC<ThreadHeaderV3Props> = ({ channelId, threadId, on
           under it — a backdrop blur would only double-blur the pill.
         */}
         {SUPPORTS_LIQUID_GLASS ? null : (
-          <BlurView
+          <EffectBlurView
             intensity={GLASS_INTENSITY}
             tint={blurTint}
             blurMethod='dimezisBlurView'

@@ -5,6 +5,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import android.view.animation.PathInterpolator
 import androidx.annotation.RequiresApi
 import kotlin.math.max
 
@@ -152,6 +153,56 @@ internal object XyneBlurSpec {
         return half4(tint) + below * (1.0 - half(tint.a));
       }
     """
+  }
+
+  /**
+   * The fading header: a light blur under a tint, both fading out towards the
+   * surface's bottom edge, so the content seems to soften as it slides under
+   * the header rather than meet a hard-edged bar.
+   *
+   * It is one blur, not a blur that gets stronger: the blurred copy is masked
+   * by a gradient, and the tint fades on its own, longer gradient over it.
+   */
+  object Fade {
+    /**
+     * The content is captured at 1/4 size. 4 divides the capture's 16px grid,
+     * so a resting header samples the same pixels from frame to frame.
+     */
+    const val DOWNSCALE = 4
+
+    /** Light enough that text under the header still reads as text, only soft. */
+    const val RADIUS_DP = 7f
+
+    /** About three sigmas of the blur, so its edge mixes in real content. */
+    const val CAPTURE_MARGIN_DP = 24f
+
+    /** The blur fades in over this much, up from the surface's bottom edge. */
+    const val BLUR_RANGE_DP = 32f
+
+    /** The tint fades in over this much, up from the surface's bottom edge. */
+    const val TINT_RANGE_DP = 56f
+
+    /** Without a blur (before API 31): a stronger tint alone, over this much. */
+    const val FALLBACK_RANGE_DP = 48f
+    const val FALLBACK_ALPHA = 210f / 255f
+
+    /** Stops along each gradient; enough that the eased ramp shows no bands. */
+    private const val STOPS = 8
+
+    private val EASE = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+
+    /** Where each stop sits along a ramp, 0 at its clear end and 1 at its full end. */
+    val RAMP_POSITIONS = FloatArray(STOPS) { it / (STOPS - 1f) }
+
+    /** How opaque each stop is: an ease-in-out from clear to full. */
+    val RAMP_ALPHAS = FloatArray(STOPS) { EASE.getInterpolation(RAMP_POSITIONS[it]) }
+
+    /** A blur and nothing else: no colour boost, so the content keeps its own colours. */
+    @RequiresApi(Build.VERSION_CODES.S)
+    fun createEffect(density: Float): RenderEffect {
+      val radius = downscaledRadius(RADIUS_DP * density, DOWNSCALE)
+      return RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+    }
   }
 
   /** The radius to use on a copy shrunk by [downscale] for a given full-size radius. */
