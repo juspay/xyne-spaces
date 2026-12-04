@@ -942,8 +942,8 @@ model AuthSession {
 }
 
 // Child of AuthSession: one row per workspace the auth session has entered (login landing
-// workspace + every switch). Its id is the access JWT's `wsa` claim; status follows the
-// parent (revoked together with it), and a revoked row is never reactivated.
+// workspace + every switch). Write-only until workspace-level 2FA reads it; status follows
+// the parent (revoked together with it).
 model AuthSessionWorkspaceAccess {
   id            String   @id @default(cuid())
   authSessionId String

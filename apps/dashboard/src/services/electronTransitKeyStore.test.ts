@@ -15,17 +15,17 @@ function desktopApp(transitKey: TransitKeyApi | undefined): void {
 
 function deviceKeyApi(): TransitKeyApi {
   return {
-    getPublicKey: vi.fn(async () => DEVICE_KEY),
-    deriveSharedSecret: vi.fn(async () => new Uint8Array(32).fill(7)),
+    getPublicKey: vi.fn(() => Promise.resolve(DEVICE_KEY)),
+    deriveSharedSecret: vi.fn(() => Promise.resolve(new Uint8Array(32).fill(7))),
   };
 }
 
 function scopedKeyApi(): TransitKeyApi {
   return {
     ...deviceKeyApi(),
-    getScopedPublicKey: vi.fn(async () => SCOPED_KEY),
-    deriveScopedSharedSecret: vi.fn(async () => new Uint8Array(32).fill(9)),
-    clearScopedKeys: vi.fn(async () => undefined),
+    getScopedPublicKey: vi.fn(() => Promise.resolve(SCOPED_KEY)),
+    deriveScopedSharedSecret: vi.fn(() => Promise.resolve(new Uint8Array(32).fill(9))),
+    clearScopedKeys: vi.fn(() => Promise.resolve()),
   };
 }
 
@@ -69,12 +69,14 @@ describe('electronTransitKeyStore', () => {
 
   it("turns the main process's failure back into its store and reason", async () => {
     const api = scopedKeyApi();
-    api.getScopedPublicKey = vi.fn(async () => {
-      throw new Error(
-        "Error invoking remote method 'transit-key:get-scoped-public-key': Error: Transit key " +
-          'unavailable (tpm): busy',
-      );
-    });
+    api.getScopedPublicKey = vi.fn(() =>
+      Promise.reject(
+        new Error(
+          "Error invoking remote method 'transit-key:get-scoped-public-key': Error: Transit key " +
+            'unavailable (tpm): busy',
+        ),
+      ),
+    );
     desktopApp(api);
 
     const failure = electronTransitKeyStore.getOrCreate('workspace-1');
