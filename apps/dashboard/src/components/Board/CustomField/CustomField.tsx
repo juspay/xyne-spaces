@@ -45,6 +45,7 @@ interface PendingOptionDecision {
 
 const fieldTypeOptions = [
   { value: 'text', label: 'String' },
+  { value: 'number', label: 'Number' },
   { value: 'select', label: 'Single Select' },
   { value: 'multiselect', label: 'Multi Select' },
   { value: 'boolean', label: 'Boolean' },

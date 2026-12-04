@@ -330,6 +330,12 @@ const CreateTicketModal = ({
                     </p>
                   )}
 
+                  {field.type === 'number' && (
+                    <p className='text-[14px] font-medium text-muted-foreground leading-[18px] tracking-[-0.2px]'>
+                      42
+                    </p>
+                  )}
+
                   {field.type === 'board' && (
                     <>
                       <LayoutGrid size={14} className='text-muted-foreground' />
