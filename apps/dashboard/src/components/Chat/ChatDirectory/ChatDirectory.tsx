@@ -895,6 +895,17 @@ const ChatDirectory = ({
     unreadSectionIds,
   );
 
+  // The current user's status per channel, indexed once. The two memos below run on every
+  // sidebar change; a `.find()` per channel made them quadratic in the channel count.
+  const myStatusByChannelId = useMemo(() => {
+    const map = new Map<string, (typeof allChannelsUserStatus)[number]>();
+    for (const s of allChannelsUserStatus) {
+      // First match wins, as `.find()` did.
+      if (s.userId === context.userID && !map.has(s.channelId)) map.set(s.channelId, s);
+    }
+    return map;
+  }, [allChannelsUserStatus, context.userID]);
+
   const unreadActivityStats = useMemo(() => {
     const allOrdered = [...starred, ...channels, ...directMessages];
     let hasUnread = false;
@@ -908,9 +919,7 @@ const ChatDirectory = ({
 
       const count = unreadCounts[c.id] ?? 0;
 
-      const status = allChannelsUserStatus.find(
-        s => s.channelId === c.id && s.userId === context.userID,
-      );
+      const status = myStatusByChannelId.get(c.id);
       const isDM = c.scopeType === ChannelScopeType.DM || c.scopeType === ChannelScopeType.GROUP_DM;
 
       if (count > 0) {
@@ -926,7 +935,7 @@ const ChatDirectory = ({
       }
     }
     return { hasUnread };
-  }, [starred, channels, directMessages, unreadCounts, allChannelsUserStatus, context.userID]);
+  }, [starred, channels, directMessages, unreadCounts, myStatusByChannelId]);
 
   // Unread subset of flatSidebarChannels — recomputed reactively so that once a
   // channel is auto-marked-read on open, it drops from this list and indexes
@@ -940,9 +949,7 @@ const ChatDirectory = ({
         c.type === ChannelType.SDLC
       )
         continue;
-      const status = allChannelsUserStatus.find(
-        s => s.channelId === c.id && s.userId === context.userID,
-      );
+      const status = myStatusByChannelId.get(c.id);
       const isDM = c.scopeType === ChannelScopeType.DM || c.scopeType === ChannelScopeType.GROUP_DM;
       const hasUnreadCount = (unreadCounts[c.id] ?? 0) > 0;
       if (status?.desktopNotificationLevel === NotificationLevel.NONE && !hasUnreadCount) continue;
@@ -957,7 +964,7 @@ const ChatDirectory = ({
       if (isUnread) ids.add(c.id); // For DM channels, unread count is single source of truth
     }
     return ids;
-  }, [flatSidebarChannels, unreadCounts, allChannelsUserStatus, context.userID]);
+  }, [flatSidebarChannels, unreadCounts, myStatusByChannelId]);
 
   const navigateRelativeUnreadChannel = useCallback(
     (delta: number): void => {
