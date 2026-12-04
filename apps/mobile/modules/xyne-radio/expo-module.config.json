@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["XyneRadioModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.xyneradio.XyneRadioModule"]
+  }
+}
