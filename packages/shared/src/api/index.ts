@@ -257,6 +257,7 @@ export const auth = defineAuth(api, {
     byMessage: 'session',
     agentProgress: 'session',
     agentCancel: 'session',
+    reply: 'session',
   },
   dailyBrief: 'session',
   health: {
@@ -507,7 +508,7 @@ export const auth = defineAuth(api, {
   linkPreview: 'session',
   searchMetrics: 'session',
   merchants: 'session',
-  tickets: { claw: 'app', emails: 'session' },
+  tickets: { claw: 'app', create: 'session', update: 'session', emails: 'session' },
   query: { claw: 'app' },
   meet: 'sam-service',
   externalSourceSync: 'session',
@@ -613,5 +614,10 @@ export const auth = defineAuth(api, {
     autodraftCallback: 'public',
     deskReportCallback: 'public',
     deskCanvasCallback: 'public',
+    automationClawCallback: 'public',
+    workflowClawCallback: 'public',
+    callAiClawCallback: 'public',
+    // XYNE_CLAW_S2S_KEY only: the controller's access check (clawS2sKey).
+    clawUserProfile: 'public',
   },
 });

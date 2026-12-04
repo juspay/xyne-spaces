@@ -1,11 +1,14 @@
 import { route } from '../../enc-contracts/api-route.js';
+import { derive } from '../../enc-contracts/extractors.js';
+import { unreadableString } from '../../enc-contracts/unreadable-string.js';
 import { z } from 'zod';
-import { claw } from './claw/index.js';
+import { MessageType } from '../../zero/types.js';
+import { claw, replyAnswer } from './claw/index.js';
 
 // ─── Conversations (/conversations/...): dashboard login. ───────────────────────────────
 // The caller's thread list, recently visited conversations, a conversation or message looked
-// up for mobile prefetch, Twin reply drafts, and a conversation's agent progress and cancel.
-// Replying with files (POST /:conversationId/messages, multipart) is not here.
+// up for mobile prefetch, Twin reply drafts, a conversation's agent progress and cancel, and a
+// reply in a thread (multipart, with files).
 
 const conversationId = z.object({ conversationId: z.string() });
 const draftId = z.object({ draftId: z.string() });
@@ -81,5 +84,44 @@ export const conversations = route('/conversations', {
     params: conversationId,
     body: z.object({ agentSlug: z.unknown().optional() }),
     response: z.unknown(),
+  },
+  /**
+   * A reply in a thread, JSON or multipart (`files` and their `thumbnails`; `fileMetadata` is a
+   * JSON string mapping each file to its thumbnail and size). `content` is encrypted: the client
+   * encrypts it under its transit key (manifest rule `POST /conversations/:conversationId/messages`
+   * revision 4), the encryption service turns it into workspace-DEK ciphertext and derives the
+   * facts below, which the reply decides on (length, bot command) and its side effects read.
+   * The answer echoes the stored content, re-encrypted for the caller.
+   */
+  reply: {
+    method: 'POST',
+    path: '/:conversationId/messages',
+    params: z.object({ conversationId: z.string() }),
+    body: z.object({
+      content: unreadableString().optional(),
+      msgType: z.enum([MessageType.USER, MessageType.BOT]).optional(),
+      visibleTo: z.string().nullable().optional(),
+      fileMetadata: z.string().optional(),
+      showInChannel: z
+        .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
+        .optional(),
+    }),
+    sourceToDerived: {
+      content: {
+        textLength: derive.textLength,
+        isBotCommand: derive.isBotCommand,
+        commandName: derive.commandName,
+        commandArgs: derive.commandArgs,
+        userIds: derive.userIds,
+        groupIds: derive.groupIds,
+        handles: derive.handles,
+        mentionsChannel: derive.mentionsChannel,
+        mentionsHere: derive.mentionsHere,
+        firstUrl: derive.firstUrl,
+        prLinks: derive.prLinks,
+        meetLinks: derive.meetLinks,
+      },
+    },
+    response: replyAnswer,
   },
 });

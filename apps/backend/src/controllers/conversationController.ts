@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
-import type { replyToConversationClient } from '@xyne/shared';
-import type { AuthenticatedUser, ContractRequest } from '@/types/express';
-import { api, isEncryptedField, type RouteResponse } from '@xyne/shared';
+import type { AuthenticatedUser } from '@/types/express';
+import { api, isEncryptedField, UnreadableString, type RouteResponse } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
 import type { DerivedFacts, FieldFacts } from '@xyne/shared';
 import { keepMentionsWithin } from '@/utils/mentionParser';
@@ -71,6 +70,7 @@ import {
 import { getCallTicketsCreatedFromSuggestionsTotal } from '@/services/otel/suggestionMetrics';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
+import { unwrapForWrite } from '@/zero/unreadableTransaction';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
 import {
@@ -1042,61 +1042,69 @@ export class ConversationController {
     }
   };
 
-  // POST /api/conversations/{conversationId}/messages - Reply to conversation (with optional file attachments)
-  replyToConversation = async (
-    req: ContractRequest<typeof replyToConversationClient>,
-    res: Response,
-  ): Promise<void> => {
-    try {
-      const { conversationId } = req.params;
-      const { content, msgType, visibleTo, fileMetadata: fileMetadataJson } = req.body;
-      const reqFiles =
-        (req as Express.Request & { files?: { [fieldname: string]: Express.Multer.File[] } })
-          .files || {};
-      const files = reqFiles['files'] || [];
-      const thumbnails = reqFiles['thumbnails'] || [];
-      const showInChannel = req.body.showInChannel === true || req.body.showInChannel === 'true';
+  /**
+   * POST /api/conversations/{conversationId}/messages: a reply in a thread, with optional files
+   * (multipart `files`, and `thumbnails` for videos). `content` arrives as workspace-DEK
+   * ciphertext (the encryption service transformed the client's) with its facts in `derived`, or
+   * as plaintext where client encryption is off; it is stored as it is.
+   */
+  replyToConversation = controller(
+    api.conversations.reply,
+    {
+      upload: uploadMultiple,
+      // The message is stored under the caller's workspace DEK.
+      encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId },
+    },
+    async ({ params, body, files, user, derived }, reply) => {
+      if (!user) throw new ContractError(401, { error: 'Unauthorized' });
+      const uploaded = files ?? [];
 
       // Parse file metadata if present
       let fileMetadata:
         | Array<{ fileIndex: number; hasThumbnail: boolean; thumbnailIndex?: number }>
         | undefined;
-      if (fileMetadataJson) {
+      if (body.fileMetadata) {
         try {
-          const parsedMetadata = JSON.parse(fileMetadataJson);
+          const parsedMetadata = JSON.parse(body.fileMetadata);
           fileMetadata = fileMetadataSchema.parse(parsedMetadata);
           logger.info('Received valid file metadata', { metadata: fileMetadata });
         } catch (error) {
           logger.error('Failed to parse or validate fileMetadata', { error });
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'Invalid file metadata format',
-            details:
-              error instanceof z.ZodError
-                ? error.issues
-                : 'File metadata must be a valid JSON array',
+            details: error instanceof z.ZodError ? error.issues : 'File metadata must be a valid JSON array',
           });
-          return;
         }
       }
 
-      const outcome = await this.reply({
-        conversationId,
-        content,
-        msgType,
-        visibleTo,
-        showInChannel,
-        files,
-        thumbnails,
-        fileMetadata,
-        user: req.user!,
-        derived: req.derived,
-      });
-      res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-      logger.error('Error replying to conversation:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
+      let outcome: ReplyOutcome;
+      try {
+        outcome = await this.reply({
+          conversationId: params.conversationId,
+          content:
+            body.content === undefined
+              ? undefined
+              : (unwrapForWrite('messages', { content: body.content }) as { content: string }).content,
+          msgType: body.msgType,
+          visibleTo: body.visibleTo,
+          showInChannel: body.showInChannel === true,
+          files: uploaded.filter((file) => file.fieldname === 'files'),
+          thumbnails: uploaded.filter((file) => file.fieldname === 'thumbnails'),
+          fileMetadata,
+          user,
+          derived: derived as DerivedFacts | undefined,
+        });
+      } catch (error) {
+        logger.error('Error replying to conversation:', error);
+        throw new ContractError(500, { error: 'Internal server error' });
+      }
+      if (outcome.status >= 400) throw new ContractError(outcome.status, outcome.body as ContractError['body']);
+      reply.status(outcome.status);
+      const answer = outcome.body as Omit<RouteResponse<typeof api.conversations.reply>, 'content'> & { content: string };
+      // The stored content, opened only as the answer goes out (re-encrypted for the caller).
+      return { ...answer, content: UnreadableString.make(answer.content) };
+    },
+  );
 
   /**
    * A reply in a thread, from the checked request: the dashboard's POST
