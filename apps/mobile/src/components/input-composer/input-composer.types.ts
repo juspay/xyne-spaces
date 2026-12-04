@@ -3,7 +3,7 @@ import type {
   EnrichedTextInputInstance,
   OnChangeSelectionEvent,
   OnChangeStateEvent,
-} from 'react-native-enriched';
+} from 'react-native-enriched-html';
 import type { EmojiPickerSelection } from '@/src/components/emoji-picker';
 
 export type ComposerAttachmentSource = 'gallery' | 'camera' | 'file' | 'recent';
@@ -76,6 +76,10 @@ export type ChatInputConversation = {
   isTwinEditing: boolean;
   /** One-shot HTML for native `defaultValue` when entering edit mode. */
   editDefaultValue?: string;
+  /** The draft as native `defaultValue`, for the field's first frame (`paintDraftOnMount`). */
+  draftDefaultValue?: string;
+  /** Root's `paintDraftOnMount`: the field keeps the last edit text as its defaultValue. */
+  paintDraftOnMount?: boolean;
 };
 
 /**
@@ -180,6 +184,16 @@ export type ChatInputRootProps = {
   editingMessage?: ChatInputEditingMessage | null;
   onCancelEdit?: () => void;
   attachments?: ComposerAttachment[];
+  /**
+   * Opt-in for a composer that must never show a stale or empty field (the
+   * redesigned conversation). The field mounts showing the draft as its native
+   * defaultValue; an empty `onChangeText` soon after we write a value (Android's
+   * echo) waits a beat for the text before it clears anything, on every
+   * platform, so a real clear in that window lands a beat late; and leaving an
+   * edit writes the draft back and re-syncs its attachments. Read once per
+   * mount. Off, the classic paths run unchanged.
+   */
+  paintDraftOnMount?: boolean;
 };
 
 export type ChatInputActionProps = {

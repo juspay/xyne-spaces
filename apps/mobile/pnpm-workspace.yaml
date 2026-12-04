@@ -88,7 +88,7 @@ patchedDependencies:
   'expo-modules-core@57.0.25': 'patches/expo-modules-core+57.0.25.patch'
   'expo-video@57.0.2': 'patches/expo-video+57.0.2.patch'
   'react-native-callkeep@4.3.16': 'patches/react-native-callkeep+4.3.16.patch'
+  'react-native-enriched-html@1.3.0': 'patches/react-native-enriched-html+1.3.0.patch'
   'react-native-enriched-markdown@0.7.4': 'patches/react-native-enriched-markdown+0.7.4.patch'
-  'react-native-enriched@0.8.1': 'patches/react-native-enriched+0.8.1.patch'
   'react-native-notify-kit@10.5.0': 'patches/react-native-notify-kit+10.5.0.patch'
   'react-native-webview@13.16.1': 'patches/react-native-webview+13.16.1.patch'

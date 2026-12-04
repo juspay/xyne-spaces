@@ -16,12 +16,16 @@ import {
 import { parseCustomEmojiFromImgAttrs } from './customEmoji';
 import { stripHtmlTags } from './htmlText';
 
+/**
+ * Parse key="value" or key='value', decoded, since `escapeAttr` escapes the value again.
+ * Each quote ends only its own kind, so a name with an apostrophe stays whole.
+ */
 function parseAttrs(attrString: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*["']([^"']*)["']/g;
+  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let m: RegExpExecArray | null;
   while ((m = pairRegex.exec(attrString)) !== null) {
-    attrs[m[1] ?? ''] = m[2] ?? '';
+    attrs[m[1] ?? ''] = decodeBasicEntities(m[2] ?? m[3] ?? '');
   }
   return attrs;
 }

@@ -1,0 +1,177 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt b/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt
+index c3babc3..65f4bec 100644
+--- a/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt
++++ b/android/src/main/java/com/swmansion/enriched/textinput/EnrichedTextInputView.kt
+@@ -256,7 +256,9 @@ class EnrichedTextInputView :
+     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+ 
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-      breakStrategy = LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
++      // SIMPLE fills each line. HIGH_QUALITY balances every row and leaves
++      // short lines that reflow on the next keystroke.
++      breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+     }
+ 
+     setPadding(0, 0, 0, 0)
+diff --git a/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt b/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt
+index b3f868f..6a2b293 100644
+--- a/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt
++++ b/android/src/main/java/com/swmansion/enriched/textinput/MeasurementStore.kt
+@@ -98,7 +98,7 @@ object MeasurementStore {
+         .setLineSpacing(0f, 1f)
+ 
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-      builder.setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY)
++      builder.setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE)
+     }
+ 
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+diff --git a/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSelection.kt b/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSelection.kt
+index f8d7e55..73e4257 100644
+--- a/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSelection.kt
++++ b/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSelection.kt
+@@ -87,32 +87,35 @@ class EnrichedSelection(
+   fun validateStyles() {
+     val state = view.spanState ?: return
+ 
+-    // We don't validate inline styles when removing many characters at once
+-    // We don't want to remove styles on auto-correction
+-    // If user removes many characters at once, we want to keep the styles config
+-    if (!view.isRemovingMany) {
+-      for ((style, config) in EnrichedSpans.inlineSpans) {
+-        state.setStart(style, getInlineStyleStart(config.clazz))
++    // One state event for the whole pass, not one per style.
++    state.batchUpdates {
++      // We don't validate inline styles when removing many characters at once
++      // We don't want to remove styles on auto-correction
++      // If user removes many characters at once, we want to keep the styles config
++      if (!view.isRemovingMany) {
++        for ((style, config) in EnrichedSpans.inlineSpans) {
++          state.setStart(style, getInlineStyleStart(config.clazz))
++        }
++        validateCustomStyles()
++      } else {
++        view.isRemovingMany = false
+       }
+-      validateCustomStyles()
+-    } else {
+-      view.isRemovingMany = false
+-    }
+ 
+-    for ((style, config) in EnrichedSpans.paragraphSpans) {
+-      state.setStart(style, getParagraphStyleStart(config.clazz))
+-    }
++      for ((style, config) in EnrichedSpans.paragraphSpans) {
++        state.setStart(style, getParagraphStyleStart(config.clazz))
++      }
+ 
+-    for ((style, config) in EnrichedSpans.listSpans) {
+-      state.setStart(style, getListStyleStart(config.clazz))
+-    }
++      for ((style, config) in EnrichedSpans.listSpans) {
++        state.setStart(style, getListStyleStart(config.clazz))
++      }
+ 
+-    for ((style, config) in EnrichedSpans.parametrizedStyles) {
+-      state.setStart(style, getParametrizedStyleStart(config.clazz))
+-    }
++      for ((style, config) in EnrichedSpans.parametrizedStyles) {
++        state.setStart(style, getParametrizedStyleStart(config.clazz))
++      }
+ 
+-    val currentAlignment = view.alignmentStyles?.getCurrentAlignment() ?: "auto"
+-    state.setAlignment(currentAlignment)
++      val currentAlignment = view.alignmentStyles?.getCurrentAlignment() ?: "auto"
++      state.setAlignment(currentAlignment)
++    }
+   }
+ 
+   fun getInlineSelection(): Pair<Int, Int> {
+diff --git a/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSpanState.kt b/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSpanState.kt
+index 1d7fb4a..5abe2a9 100644
+--- a/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSpanState.kt
++++ b/android/src/main/java/com/swmansion/enriched/textinput/utils/EnrichedSpanState.kt
+@@ -14,7 +14,25 @@ import com.swmansion.enriched.textinput.spans.EnrichedSpans
+ class EnrichedSpanState(
+   private val view: EnrichedTextInputView,
+ ) {
+-  private var previousPayload: WritableMap? = null
++  // What the last emitted payload was built from. Comparing these is cheap; comparing the
++  // payload maps copies both over JNI, and validateStyles emits once per style per keystroke.
++  private var previousSignature: List<Any?>? = null
++  private var batchDepth = 0
++  private var emitPending = false
++
++  /** Runs [block] and emits one state event at the end instead of one per change. */
++  fun batchUpdates(block: () -> Unit) {
++    batchDepth++
++    try {
++      block()
++    } finally {
++      batchDepth--
++      if (batchDepth == 0 && emitPending) {
++        emitPending = false
++        emitStateChangeEvent()
++      }
++    }
++  }
+ 
+   var boldStart: Int? = null
+     private set
+@@ -224,9 +242,8 @@ class EnrichedSpanState(
+     }
+   }
+ 
+-  fun getStyleStatePayload(): WritableMap {
+-    val activeStyles =
+-      listOfNotNull(
++  private fun getActiveStyles(): List<String> =
++    listOfNotNull(
+         if (boldStart != null) EnrichedSpans.BOLD else null,
+         if (italicStart != null) EnrichedSpans.ITALIC else null,
+         if (underlineStart != null) EnrichedSpans.UNDERLINE else null,
+@@ -247,6 +264,10 @@ class EnrichedSpanState(
+         if (imageStart != null) EnrichedSpans.IMAGE else null,
+         if (mentionStart != null) EnrichedSpans.MENTION else null,
+       )
++
++  fun getStyleStatePayload(): WritableMap = buildPayload(getActiveStyles())
++
++  private fun buildPayload(activeStyles: List<String>): WritableMap {
+     val payload = Arguments.createMap()
+     payload.putMap("bold", getStyleState(activeStyles, EnrichedSpans.BOLD))
+     payload.putMap("italic", getStyleState(activeStyles, EnrichedSpans.ITALIC))
+@@ -274,6 +295,10 @@ class EnrichedSpanState(
+   }
+ 
+   private fun emitStateChangeEvent() {
++    if (batchDepth > 0) {
++      emitPending = true
++      return
++    }
+     val context = view.context as ReactContext
+     val surfaceId = UIManagerHelper.getSurfaceId(context)
+     val dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, view.id)
+@@ -285,17 +310,16 @@ class EnrichedSpanState(
+     dispatcher: EventDispatcher?,
+     surfaceId: Int,
+   ) {
+-    val payload = getStyleStatePayload()
++    val activeStyles = getActiveStyles()
++    val signature = listOf(activeStyles, currentAlignment, customStyle, System.identityHashCode(view.htmlStyle))
+ 
+     // Do not emit event if payload is the same
+-    if (previousPayload == payload) {
++    if (previousSignature == signature) {
+       return
+     }
+ 
+-    previousPayload =
+-      Arguments.createMap().apply {
+-        merge(payload)
+-      }
++    previousSignature = signature
++    val payload = buildPayload(activeStyles)
+     dispatcher?.dispatchEvent(
+       OnChangeStateEvent(
+         surfaceId,

@@ -42,13 +42,26 @@ function escapeAttr(s: string): string {
 /** Match <mention ...>inner</mention> and capture attributes string + inner content */
 const MENTION_TAG_REGEX = /<\s*mention\s+([^>]+)\s*>([\s\S]*?)<\s*\/\s*mention\s*>/gi;
 
-/** Parse key="value" or key='value' from opening tag. */
+/** Undo the editor's attribute escaping, so `escapeAttr` does not escape it twice. */
+function decodeAttr(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Parse key="value" or key='value' from opening tag. Each quote ends only its
+ * own kind, so a name with an apostrophe inside double quotes stays whole.
+ */
 function parseMentionAttrs(attrString: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*["']([^"']*)["']/g;
+  const pairRegex = /(\w+(?:-\w+)*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let m: RegExpExecArray | null;
   while ((m = pairRegex.exec(attrString)) !== null) {
-    attrs[m[1] ?? ''] = m[2] ?? '';
+    attrs[m[1] ?? ''] = decodeAttr(m[2] ?? m[3] ?? '');
   }
   return attrs;
 }
