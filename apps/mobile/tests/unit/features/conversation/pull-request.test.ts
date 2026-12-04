@@ -9,6 +9,7 @@ import {
   parsePullRequestUrl,
   pullRequestCardHeight,
   pullRequestCardModel,
+  pullRequestTitle,
 } from '@/src/features/conversation/model/pull-request';
 
 describe('parsePullRequestUrl', () => {
@@ -55,6 +56,19 @@ describe('pullRequestCardModel', () => {
     assert.equal(
       pullRequestCardModel(ref, { title: 'GitHub Actions: cache pnpm', host: 'github.com' }).title,
       'GitHub Actions: cache pnpm',
+    );
+  });
+});
+
+describe('pullRequestTitle', () => {
+  it('is null while only a placeholder is known, as a chip then shows no title', () => {
+    assert.equal(pullRequestTitle({ title: 'github.com', host: 'github.com' }), null);
+    assert.equal(
+      pullRequestTitle({
+        title: 'reuse the payment ID by priya · Pull Request #5621 · a/b',
+        host: 'github.com',
+      }),
+      'reuse the payment ID',
     );
   });
 });
