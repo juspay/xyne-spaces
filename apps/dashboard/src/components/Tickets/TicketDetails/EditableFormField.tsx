@@ -64,6 +64,28 @@ const normalizeBooleanSaveValue = (value: string): 'true' | 'false' | null => {
   return null;
 };
 
+// Turn URLs in a text value into links. Clicks/keys stop at the link so they don't open the editor.
+const renderWithLinks = (text: string): React.ReactNode[] =>
+  text.split(/(https:\/\/[^\s<]+[^<.,:;"')\]\s])/i).map((part, i) =>
+    i % 2 === 1 ? (
+      <a
+        key={i}
+        href={part}
+        target='_blank'
+        rel='noopener noreferrer'
+        className='text-primary hover:underline'
+        onClick={e => e.stopPropagation()}
+        onKeyDown={e => e.stopPropagation()}
+        data-track-category='TicketDetails'
+        data-track-name='ClickFieldLink'
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+
 // Helper to extract array from JSON value for MULTI_SELECT
 const jsonToArray = (value: ReadonlyJSONValue): string[] => {
   if (Array.isArray(value)) {
@@ -565,7 +587,9 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
         trackMetadata={JSON.stringify({ fieldName, fieldType, fieldValue })}
       >
         {displayValue ? (
-          <span className='font-medium text-foreground'>{displayValue}</span>
+          <span className='font-medium text-foreground'>
+            {fieldType === FormFieldType.STRING ? renderWithLinks(displayValue) : displayValue}
+          </span>
         ) : (
           <span className='text-muted-foreground/60'>Empty</span>
         )}
