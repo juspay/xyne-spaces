@@ -12,6 +12,8 @@ const importSummary = z.object({
   folders: z.number(),
   attachments: z.number(),
   comments: z.number(),
+  pagesRead: z.number().optional(),
+  rowsInTables: z.number().optional(),
   accessRemoved: z.array(z.string()),
   warnings: z.array(z.string()),
   failed: z.array(z.object({
@@ -24,7 +26,10 @@ const importSummary = z.object({
   canvases: z.array(z.object({
     title: z.string(),
     url: z.string(),
-    status: z.enum(['created', 'updated', 'joined']),
+    status: z.enum(['created', 'updated', 'unchanged', 'joined']),
+    moved: z.boolean().optional(),
+    where: z.string().optional(),
+    rows: z.number().optional(),
     access: z.enum(['public', 'private']),
     ownerEmail: z.string().optional(),
     sharedWith: z.array(z.string()).optional(),
@@ -42,6 +47,8 @@ const notionPage = z.object({
   canPlace: z.boolean(),
   owner: z.string().optional(),
   notionOwner: z.string().optional(),
+  /** A database: how many of its rows are written inside its canvas. */
+  rows: z.number().optional(),
   /** Already in Spaces: where it is now. */
   current: z.object({
     channelId: z.string().nullable(),

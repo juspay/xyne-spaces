@@ -34,6 +34,8 @@ export interface NotionPageItem {
   owner?: string;
   /** Its Notion creator's name, when they have no Spaces account. */
   notionOwner?: string;
+  /** A database: how many of its rows are written inside its canvas. */
+  rows?: number;
   /** Already in Spaces: where it is now. */
   current?: {
     channelId: string | null;
@@ -57,7 +59,7 @@ export interface NotionChannel {
 
 export interface NotionImportJob {
   id: string;
-  /** token = token import (a pasted Notion integration token); oauth = OAuth import (Connect Notion, the user's own pages) */
+  /** token = token import (the user's own pasted Notion personal access token); oauth = OAuth import (Connect Notion, the user's own pages) */
   kind: 'token' | 'oauth';
   userId: string;
   status: NotionImportStatus;
@@ -73,6 +75,10 @@ export interface NotionImportJob {
     folders: number;
     attachments: number;
     comments: number;
+    /** Everything read from Notion (pages + databases, database rows included). */
+    pagesRead?: number;
+    /** Of those, database rows written inside their database's canvas. */
+    rowsInTables?: number;
     /** Canvases this person lost access to because they can no longer see the page in Notion. */
     accessRemoved: string[];
     warnings: string[];
@@ -87,7 +93,14 @@ export interface NotionImportJob {
     canvases: Array<{
       title: string;
       url: string;
-      status: 'created' | 'updated' | 'joined';
+      /** unchanged = already in Spaces, same Notion content (not rewritten). */
+      status: 'created' | 'updated' | 'unchanged' | 'joined';
+      /** An existing canvas this import moved to a new channel or folder. */
+      moved?: boolean;
+      /** Where it is now: "My Canvases" or "#channel › folder". */
+      where?: string;
+      /** A database: its rows, written inside this canvas. */
+      rows?: number;
       access: 'public' | 'private';
       ownerEmail?: string;
       /** Everyone who can open the canvas in Spaces right now. */
@@ -104,7 +117,7 @@ export const notionMigrationApi = {
   connectUrl: async (): Promise<string> =>
     (await apiInstance.get<{ url: string }>(`${BASE}/connect?format=json`)).data.url,
 
-  /** Start an import from the merchant's Notion integration token. */
+  /** Start an import from the user's own Notion personal access token. */
   startWithToken: async (token: string): Promise<NotionImportJob> =>
     (await apiInstance.post<NotionImportJob>(`${BASE}/token-import`, { token })).data,
 

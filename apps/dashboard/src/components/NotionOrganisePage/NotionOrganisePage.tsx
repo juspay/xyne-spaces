@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, TriangleAlert, X } from 'lucide-react';
 import { notionMigrationApi, type NotionPageItem } from '../../api/notionMigrationApi';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
@@ -17,12 +17,17 @@ import type {
 import {
   CANVASES,
   CANVASES_HINT,
+  channelSplitFromParent,
+  moveScope,
+  notMemberDestinations,
+  pagesToMove,
   channelLabel,
   descendantsOf,
   destinationLabel,
   initialDestinations,
   ownPages,
   placementsFor,
+  rootOf,
   visibleRows,
 } from './NotionOrganisePage.utils';
 
@@ -68,8 +73,11 @@ export function NotionOrganisePage({
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const fadeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Rows by page key, to scroll one into view; and the page a warning asked to show.
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const [showing, setShowing] = useState<string | null>(null);
   const { isMobile } = usePlatform();
-  const { data: channels = [] } = useQuery({
+  const { data: channels = [], isSuccess: channelsLoaded } = useQuery({
     queryKey: ['notion-migration', 'channels'],
     queryFn: notionMigrationApi.listChannels,
   });
@@ -79,6 +87,15 @@ export function NotionOrganisePage({
     queryFn: () => notionMigrationApi.listFolders(folderChannel!),
     enabled: folderChannel !== null,
   });
+
+  // Once the row is rendered (its tree opened), bring it into view.
+  useEffect(() => {
+    if (!showing) return;
+    rowRefs.current.get(showing)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    highlight([showing]);
+    setShowing(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per request to show a page
+  }, [showing]);
 
   useEffect(
     () => (): void => {
@@ -91,8 +108,8 @@ export function NotionOrganisePage({
 
   // —— Derived values ———
   const rows = visibleRows(pages, expanded, query);
-  // Only top-level pages are picked and moved; the pages under them go along.
-  const placeable = rows.filter(p => p.canPlace && !p.parentKey).map(p => p.key);
+  // Every page can be picked: ticking a page also ticks the pages under it (untick any to leave it behind).
+  const placeable = rows.filter(p => p.canPlace).map(p => p.key);
   const allChecked = placeable.length > 0 && placeable.every(k => selected.has(k));
   const someChecked = !allChecked && placeable.some(k => selected.has(k));
   const childrenOf = useMemo(() => {
@@ -101,17 +118,44 @@ export function NotionOrganisePage({
       if (p.parentKey) map.set(p.parentKey, [...(map.get(p.parentKey) ?? []), p]);
     return map;
   }, [pages]);
+  // Sub-pages already in a different channel than their parent page (from before): warned about.
+  const splitFromParent = useMemo(() => channelSplitFromParent(pages, dests), [pages, dests]);
+  // Pages headed for a channel the user isn't in: Import would be refused, so warn and block it.
+  // Only once the user's channels have loaded, so nothing is flagged by mistake while they load.
+  const notMember = useMemo(
+    () =>
+      channelsLoaded
+        ? notMemberDestinations(pages, dests, new Set(channels.map(c => c.id)))
+        : new Set<string>(),
+    [channelsLoaded, pages, dests, channels],
+  );
+  // Named channels the not-a-member pages are headed for (unknown ones are just "a channel you're not in").
+  const notMemberChannels = [
+    ...new Set(
+      [...notMember].flatMap(key => {
+        const name =
+          channels.find(c => c.id === dests[key]?.channelId)?.name ??
+          pages.find(p => p.key === key)?.current?.channelName;
+        return name ? [`#${name}`] : [];
+      }),
+    ),
+  ];
+  // Where the selection may go: a page tree stays in Canvases or in one channel.
+  const scope = useMemo(() => moveScope(pages, dests, selected), [pages, dests, selected]);
   const hover = (classes: string): string => (!isMobile ? classes : '');
 
   // —— Handlers ———
   const toggleRow = (page: NotionPageItem, on: boolean): void => {
+    // A page takes the pages under it along; untick a sub-page afterwards to leave it where it is.
+    const keys = [page.key, ...descendantsOf(pages, page.key)].filter(
+      k => pages.find(p => p.key === k)?.canPlace,
+    );
     setSelected(sel => {
       const next = new Set(sel);
-      if (on) next.add(page.key);
-      else next.delete(page.key);
+      keys.forEach(k => (on ? next.add(k) : next.delete(k)));
       return next;
     });
-    // Open it, so they can see the sub-pages that move with it.
+    // Open it, so they can see the sub-pages that were picked with it.
     if (on && childrenOf.has(page.key)) setExpanded(e => new Set(e).add(page.key));
   };
 
@@ -131,36 +175,45 @@ export function NotionOrganisePage({
     });
 
   const apply = (dest: Destination, folders?: Record<string, string[]>): void => {
-    const tops = [...selected];
-    // Sub-pages go wherever their top-level page goes.
-    const ids = [...new Set(tops.flatMap(k => [k, ...descendantsOf(pages, k)]))];
+    // Moving a top-level page to another channel (or to/from Canvases) takes its whole tree along.
+    const ids = pagesToMove(pages, dests, selected, dest);
     const undo: UndoState = { dests, selected, newFolders };
     setDests(d => ({ ...d, ...Object.fromEntries(ids.map(k => [k, dest])) }));
     if (folders) setNewFolders(folders);
     setPicker(null);
     // Moved: clear the selection right away so the next selection starts fresh; keep a brief highlight.
     setSelected(new Set());
-    setFlash(new Set(ids));
     const where = dest.channelId
       ? `${channelLabel(dest.channelId, channels)}${(dest.newFolder ?? dest.folderName) ? ` › ${dest.newFolder ?? dest.folderName}` : ''}`
       : CANVASES;
-    const subPages = ids.length - tops.length;
     setToast({
-      text: `Moved ${tops.length} page${tops.length === 1 ? '' : 's'}${subPages > 0 ? ` and ${subPages} sub-page${subPages === 1 ? '' : 's'}` : ''} to ${where}`,
+      text: `Moved ${ids.length} page${ids.length === 1 ? '' : 's'} to ${where}`,
       ids,
       undo,
     });
-    clearTimeout(flashTimer.current);
     clearTimeout(toastTimer.current);
+    highlight(ids);
+    toastTimer.current = setTimeout(() => setToast(null), 6000);
+  };
+
+  /** Briefly highlight rows: shown at once, held, then faded out. */
+  const highlight = (ids: string[]): void => {
+    clearTimeout(flashTimer.current);
     clearTimeout(fadeTimer.current);
     setFading(new Set());
-    // Show the highlight, hold it briefly, then fade it out smoothly.
+    setFlash(new Set(ids));
     flashTimer.current = setTimeout(() => {
       setFlash(new Set());
       setFading(new Set(ids));
       fadeTimer.current = setTimeout(() => setFading(new Set()), FADE_MS);
     }, HOLD_MS);
-    toastTimer.current = setTimeout(() => setToast(null), 6000);
+  };
+
+  /** From a warning: open the page's tree, clear the search, then scroll to the row and highlight it. */
+  const showPage = (key: string): void => {
+    setQuery('');
+    setExpanded(e => new Set(e).add(rootOf(pages, key)));
+    setShowing(key);
   };
 
   const undoMove = (): void => {
@@ -266,12 +319,16 @@ export function NotionOrganisePage({
               const kids = childrenOf.get(page.key) ?? [];
               const isTop = !page.parentKey;
               const open = isTop && (expanded.has(page.key) || query.trim() !== '');
-              // Collapsed top-level page: say how many pages move with it.
+              // Collapsed top-level page: say how many pages are under it.
               const subCount = isTop && !open ? descendantsOf(pages, page.key).length : 0;
               const dest = dests[page.key] ?? { channelId: null, folderId: null };
               return (
                 <div
                   key={page.key}
+                  ref={el => {
+                    if (el) rowRefs.current.set(page.key, el);
+                    else rowRefs.current.delete(page.key);
+                  }}
                   className={cn(
                     GRID,
                     'min-h-9 border-b border-border px-4 py-2 last:border-b-0',
@@ -282,20 +339,15 @@ export function NotionOrganisePage({
                         : cn('transition-colors', selected.has(page.key) && 'bg-primary/[0.06]'),
                   )}
                 >
-                  {isTop ? (
-                    <Checkbox
-                      label=''
-                      checked={selected.has(page.key)}
-                      onChange={on => toggleRow(page, on)}
-                      disabled={!page.canPlace}
-                      ariaLabel={page.title}
-                      data-track-category='NOTION_MIGRATION'
-                      data-track-name='ORGANISE_SELECT_PAGE'
-                    />
-                  ) : (
-                    // Sub-pages move with their top-level page, so they can't be picked on their own.
-                    <span />
-                  )}
+                  <Checkbox
+                    label=''
+                    checked={selected.has(page.key)}
+                    onChange={on => toggleRow(page, on)}
+                    disabled={!page.canPlace}
+                    ariaLabel={page.title}
+                    data-track-category='NOTION_MIGRATION'
+                    data-track-name='ORGANISE_SELECT_PAGE'
+                  />
                   <div
                     className='flex min-w-0 items-center gap-1'
                     style={{ paddingLeft: `${page.depth * 32}px` }}
@@ -323,6 +375,12 @@ export function NotionOrganisePage({
                       isTop && <span className='inline-block w-7' />
                     )}
                     <span className='truncate'>{page.title}</span>
+                    {/* A database: its rows become a table inside this one canvas. */}
+                    {page.rows !== undefined && (
+                      <span className='ml-1.5 shrink-0 text-xs text-muted-foreground'>
+                        table · {page.rows} row{page.rows === 1 ? '' : 's'}
+                      </span>
+                    )}
                     {/* Token import: someone else's page — say whose it stays. */}
                     {isTop && (page.owner ?? page.notionOwner) && (
                       <span className='ml-1.5 shrink-0 truncate text-xs text-muted-foreground'>
@@ -335,15 +393,35 @@ export function NotionOrganisePage({
                       </span>
                     )}
                   </div>
-                  <span
-                    className={cn(
-                      'truncate text-[13px]',
-                      dest.channelId && page.canPlace ? 'text-foreground' : 'text-muted-foreground',
+                  <span className='flex min-w-0 items-center gap-1.5 text-[13px]'>
+                    <span
+                      className={cn(
+                        'truncate',
+                        dest.channelId && page.canPlace
+                          ? 'text-foreground'
+                          : 'text-muted-foreground',
+                      )}
+                      title={dest.channelId ? undefined : CANVASES_HINT}
+                    >
+                      {destinationLabel(page, dest, channels)}
+                      {dest.newFolder && ' (new)'}
+                    </span>
+                    {notMember.has(page.key) && (
+                      <TriangleAlert
+                        className='size-3.5 shrink-0 text-destructive'
+                        aria-label='You’re not in this channel'
+                      >
+                        <title>You’re not in this channel — move it before importing</title>
+                      </TriangleAlert>
                     )}
-                    title={dest.channelId ? undefined : CANVASES_HINT}
-                  >
-                    {destinationLabel(page, dest, channels)}
-                    {dest.newFolder && ' (new)'}
+                    {splitFromParent.has(page.key) && (
+                      <TriangleAlert
+                        className='size-3.5 shrink-0 text-amber-600'
+                        aria-label='In a different channel from its parent page'
+                      >
+                        <title>In a different channel from its parent page</title>
+                      </TriangleAlert>
+                    )}
                   </span>
                 </div>
               );
@@ -365,18 +443,56 @@ export function NotionOrganisePage({
             ` ${othersCount} page${othersCount === 1 ? '' : 's'} owned by others will be imported where their owners put them.`}
         </p>
 
+        {notMember.size > 0 && (
+          <div className='flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[13px] text-destructive'>
+            <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+            <span>
+              {notMember.size} page{notMember.size === 1 ? ' is' : 's are'} headed for a channel
+              you&apos;re not in
+              {notMemberChannels.length > 0 && ` (${notMemberChannels.join(', ')})`}:{' '}
+              <WarningPages keys={[...notMember]} pages={pages} onShow={showPage} />. Move{' '}
+              {notMember.size === 1 ? 'it, or its' : 'them, or their'} top-level page, to a channel
+              you&apos;re in or to Canvases, to import.
+            </span>
+          </div>
+        )}
+
+        {splitFromParent.size > 0 && (
+          <div className='flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[13px] text-amber-700 dark:text-amber-400'>
+            <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+            <span>
+              {splitFromParent.size} sub-page{splitFromParent.size === 1 ? ' is' : 's are'} already
+              in a different channel from {splitFromParent.size === 1 ? 'its' : 'their'} parent
+              page: <WarningPages keys={[...splitFromParent]} pages={pages} onShow={showPage} />.
+              Move the top-level page to bring the whole page together in one place.
+            </span>
+          </div>
+        )}
+
         <div className='sticky bottom-0 z-30 flex flex-wrap items-center justify-between gap-2 bg-background py-4'>
           <div className='flex min-w-0 items-center gap-3'>
             <Popover
               open={picker !== null}
-              onOpenChange={open => setPicker(open ? { step: 'channel', query: '' } : null)}
+              onOpenChange={open => {
+                if (!open) setPicker(null);
+                // Sub-pages on their own stay in their tree's channel: go straight to its folders.
+                else if (scope.kind === 'channel')
+                  setPicker({
+                    step: 'folder',
+                    channelId: scope.channelId,
+                    query: '',
+                    creating: false,
+                    name: '',
+                  });
+                else setPicker({ step: 'channel', query: '' });
+              }}
               side='top'
               align='start'
               className='w-[300px] p-1.5'
               trigger={
                 <Button
                   variant='outline'
-                  disabled={selected.size === 0}
+                  disabled={selected.size === 0 || scope.kind === 'blocked'}
                   aria-haspopup='menu'
                   data-track-category='NOTION_MIGRATION'
                   data-track-name='ORGANISE_MOVE_TO'
@@ -411,7 +527,9 @@ export function NotionOrganisePage({
                   folders={folders}
                   created={newFolders[picker.channelId] ?? []}
                   onPicker={setPicker}
-                  onBack={() => setPicker({ step: 'channel', query: '' })}
+                  {...(scope.kind === 'channel'
+                    ? {}
+                    : { onBack: () => setPicker({ step: 'channel', query: '' }) })}
                   onRoot={() => apply({ channelId: picker.channelId, folderId: null })}
                   onFolder={f =>
                     apply({ channelId: picker.channelId, folderId: f.id, folderName: f.name })
@@ -421,11 +539,17 @@ export function NotionOrganisePage({
                 />
               )}
             </Popover>
-            {selected.size === 0 && (
+            {selected.size === 0 ? (
               <span className='whitespace-nowrap text-[13px] text-muted-foreground'>
                 Select pages to move them
               </span>
-            )}
+            ) : scope.kind === 'blocked' ? (
+              <span className='text-[13px] text-muted-foreground'>{scope.reason}</span>
+            ) : scope.kind === 'channel' ? (
+              <span className='text-[13px] text-muted-foreground'>
+                Sub-pages stay in {channelLabel(scope.channelId, channels)} — pick a folder there
+              </span>
+            ) : null}
             {error && <span className='text-[13px] text-destructive'>{error}</span>}
           </div>
           <div className='flex gap-2'>
@@ -438,7 +562,7 @@ export function NotionOrganisePage({
               Cancel
             </Button>
             <Button
-              disabled={busy}
+              disabled={busy || notMember.size > 0}
               loading={busy}
               trackId='notion_migration_organise_import'
               onClick={() => void startImport()}
@@ -480,6 +604,63 @@ export function NotionOrganisePage({
         </div>
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pages named in a warning: each title jumps to its row; with many, "Show next" steps through them
+// ---------------------------------------------------------------------------------------------
+const NAMED = 3;
+const LINK = 'font-medium underline underline-offset-2 hover:opacity-80';
+
+function WarningPages({
+  keys,
+  pages,
+  onShow,
+}: {
+  keys: string[];
+  pages: NotionPageItem[];
+  onShow: (key: string) => void;
+}): React.JSX.Element {
+  const [next, setNext] = useState(0);
+  const title = (key: string): string => pages.find(p => p.key === key)?.title || 'Untitled';
+  const showNext = (): void => {
+    const key = keys[next % keys.length];
+    if (key) onShow(key);
+    setNext(n => (n + 1) % keys.length);
+  };
+  return (
+    <>
+      {keys.slice(0, NAMED).map((key, i) => (
+        <span key={key}>
+          {i > 0 && ', '}
+          <button
+            type='button'
+            className={LINK}
+            onClick={() => onShow(key)}
+            title='Show this page in the list'
+            data-track-category='NOTION_MIGRATION'
+            data-track-name='ORGANISE_WARNING_SHOW_PAGE'
+          >
+            {title(key)}
+          </button>
+        </span>
+      ))}
+      {keys.length > NAMED && (
+        <>
+          {` +${keys.length - NAMED} more · `}
+          <button
+            type='button'
+            className={LINK}
+            onClick={showNext}
+            data-track-category='NOTION_MIGRATION'
+            data-track-name='ORGANISE_WARNING_SHOW_NEXT'
+          >
+            Show next ({(next % keys.length) + 1}/{keys.length})
+          </button>
+        </>
+      )}
+    </>
   );
 }
 
@@ -569,7 +750,8 @@ function FolderStep({
   folders: Array<{ id: string; name: string }>;
   created: string[];
   onPicker: (p: MovePicker) => void;
-  onBack: () => void;
+  /** Back to the channel list; absent when the channel is fixed (sub-pages stay in their tree's channel). */
+  onBack?: () => void;
   onRoot: () => void;
   onFolder: (f: { id: string; name: string }) => void;
   onCreate: (name: string) => void;
@@ -628,16 +810,22 @@ function FolderStep({
 
   return (
     <div className='flex flex-col'>
-      <button
-        type='button'
-        onClick={onBack}
-        className={cn(OPTION, 'justify-start gap-1.5 font-semibold', hover('hover:bg-accent'))}
-        data-track-category='NOTION_MIGRATION'
-        data-track-name='ORGANISE_FOLDER_BACK'
-      >
-        <ChevronLeft className='size-3' />
-        <span className='truncate'>{channelName}</span>
-      </button>
+      {onBack ? (
+        <button
+          type='button'
+          onClick={onBack}
+          className={cn(OPTION, 'justify-start gap-1.5 font-semibold', hover('hover:bg-accent'))}
+          data-track-category='NOTION_MIGRATION'
+          data-track-name='ORGANISE_FOLDER_BACK'
+        >
+          <ChevronLeft className='size-3' />
+          <span className='truncate'>{channelName}</span>
+        </button>
+      ) : (
+        <span className={cn(OPTION, 'justify-start font-semibold')}>
+          <span className='truncate'>{channelName}</span>
+        </span>
+      )}
       <Input
         id='notion-organise-folder-search'
         autoFocus

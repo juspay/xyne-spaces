@@ -87,7 +87,7 @@ export interface NotionCollectResult {
   manifest: NotionManifest;
 }
 
-/** Where the collector gets its access token. A plain string never changes (integration tokens). */
+/** Where the collector gets its access token. A plain string never changes (personal access tokens). */
 export interface NotionTokenSource {
   /** The current access token — refreshed first if it's known to expire within a few minutes. */
   get(): Promise<string>;
@@ -173,10 +173,19 @@ export class NotionApiCollector {
     return out;
   }
 
-  /** Who the token belongs to (bot) — used to verify the token before a long run. */
-  async whoAmI(): Promise<{ name: string; workspace?: string }> {
+  /**
+   * Who the token belongs to — checked before a long run. A personal access token's bot is owned by
+   * the person who created it (`bot.owner.user`); an integration token's by the workspace.
+   */
+  async whoAmI(): Promise<{ name: string; workspace?: string; personal: boolean; ownerEmail?: string }> {
     const me = await this.request('GET', '/users/me');
-    return { name: me.name ?? 'integration', workspace: me.bot?.workspace_name };
+    const owner = me.bot?.owner;
+    const personal = owner?.type === 'user' && Boolean(owner.user?.id);
+    let ownerEmail: string | undefined = owner?.user?.person?.email;
+    if (personal && !ownerEmail) {
+      ownerEmail = (await this.request('GET', `/users/${owner.user.id}`).catch(() => undefined))?.person?.email;
+    }
+    return { name: me.name ?? 'token', workspace: me.bot?.workspace_name, personal, ownerEmail: ownerEmail?.toLowerCase() };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -278,7 +287,10 @@ export class NotionApiCollector {
       onProgress?.(`Collected ${done}/${queue.length}: ${item.title}`);
     }
 
-    const users = await this.listUsers();
+    const users = await this.listUsers([
+      ...[...items.values()].map(item => item.raw.created_by?.id),
+      ...[...this.commentsByPage.values()].flat().map(c => c.authorId),
+    ].filter((id): id is string => Boolean(id)).map(bare));
     await this.stopIfAuthLost(dir);
 
     const manifest: NotionManifest = {
@@ -355,15 +367,29 @@ export class NotionApiCollector {
     throw this.authError;
   }
 
-  private async listUsers(): Promise<NotionUser[]> {
+  /**
+   * The people we need (page creators, comment authors). Lists the workspace when the token may;
+   * a personal access token can't, so each one is looked up by id instead.
+   */
+  private async listUsers(ids: string[]): Promise<NotionUser[]> {
+    const toUser = (u: Json): NotionUser => ({ id: bare(u.id), name: u.name ?? 'Unknown', email: u.person?.email?.toLowerCase() });
     try {
-      const users = await this.paginate('GET', '/users');
-      return users
-        .filter(u => u.type === 'person')
-        .map(u => ({ id: bare(u.id), name: u.name ?? 'Unknown', email: u.person?.email?.toLowerCase() }));
-    } catch (error) {
-      this.failures.push({ what: 'users', title: 'Notion users', reason: `Owners won't be mapped: ${errorText(error)}` });
-      return [];
+      return (await this.paginate('GET', '/users')).filter(u => u.type === 'person').map(toUser);
+    } catch (listError) {
+      const found: NotionUser[] = [];
+      let lastError: unknown = ids.length ? undefined : listError;
+      for (const id of new Set(ids)) {
+        try {
+          const u = await this.request('GET', `/users/${id}`);
+          if (u.type === 'person') found.push(toUser(u));
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (lastError) {
+        this.failures.push({ what: 'users', title: 'Notion users', reason: `Some owners won't be mapped: ${errorText(lastError)}` });
+      }
+      return found;
     }
   }
 

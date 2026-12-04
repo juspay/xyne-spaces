@@ -17,17 +17,26 @@ const currentDestination = (p: NotionPageItem): Destination =>
     : nowhere;
 
 /**
- * A top-level page starts where it is now (Canvases if it's new). Sub-pages always go wherever their
- * top-level page goes, so they start with its destination.
+ * A page already in Spaces starts where it is now. A new page starts where its parent goes (so a new
+ * sub-page lands next to its parent), or in Canvases when it's top-level. Parents come first in `pages`.
  */
 export function initialDestinations(pages: NotionPageItem[]): Destinations {
-  const byKey = new Map(pages.map(p => [p.key, p]));
-  return Object.fromEntries(
-    pages.map(p => {
-      const root = byKey.get(rootOf(pages, p.key)) ?? p;
-      return [p.key, currentDestination(root)];
-    }),
-  );
+  const out: Destinations = {};
+  for (const p of pages) {
+    if (p.current) {
+      out[p.key] = currentDestination(p);
+      continue;
+    }
+    // A new page goes next to its parent — unless that parent sits outside its tree's channel (an old
+    // split), then with the top-level page, so the tree stays in one channel.
+    const parent = p.parentKey ? out[p.parentKey] : undefined;
+    const root = out[rootOf(pages, p.key)];
+    out[p.key] =
+      parent && root && (parent.channelId ?? null) !== (root.channelId ?? null)
+        ? root
+        : (parent ?? nowhere);
+  }
+  return out;
 }
 
 /** Every page under `key`, at any depth. */
@@ -140,4 +149,90 @@ export function placementsFor(
     else out[page.key] = { channelId: dest.channelId, folderId: dest.folderId };
   }
   return out;
+}
+
+/**
+ * Sub-pages headed for a different channel than their parent page (including one going to Canvases
+ * while its parent goes to a channel, or the other way round). Allowed, but worth a warning.
+ */
+export function channelSplitFromParent(pages: NotionPageItem[], dests: Destinations): Set<string> {
+  const split = new Set<string>();
+  for (const page of pages) {
+    if (!page.parentKey) continue;
+    const parent = dests[page.parentKey];
+    const own = dests[page.key];
+    if (parent && own && (own.channelId ?? null) !== (parent.channelId ?? null))
+      split.add(page.key);
+  }
+  return split;
+}
+
+/**
+ * Where the current selection may be moved. A page tree stays in one place: all of it in Canvases, or
+ * all of it in one channel (folders may differ).
+ * - free: only top-level pages (with or without pages under them) — anywhere; their trees follow.
+ * - channel: sub-pages on their own — only folders (or the root) of their tree's channel.
+ * - blocked: sub-pages whose tree is in Canvases, or sub-pages from trees in different channels.
+ */
+export type MoveScope =
+  | { kind: 'free' }
+  | { kind: 'channel'; channelId: string }
+  | { kind: 'blocked'; reason: string };
+
+export function moveScope(
+  pages: NotionPageItem[],
+  dests: Destinations,
+  selected: ReadonlySet<string>,
+): MoveScope {
+  // Sub-pages picked without their top-level page: they must stay in that page's channel.
+  const loose = [...selected].filter(key => {
+    const root = rootOf(pages, key);
+    return root !== key && !selected.has(root);
+  });
+  if (loose.length === 0) return { kind: 'free' };
+  const channels = new Set([...selected].map(key => dests[rootOf(pages, key)]?.channelId ?? null));
+  if (channels.size > 1) {
+    return { kind: 'blocked', reason: 'Pick pages from one channel to move sub-pages' };
+  }
+  const [channelId] = [...channels];
+  if (!channelId) {
+    return { kind: 'blocked', reason: 'Sub-pages in Canvases stay with their top-level page' };
+  }
+  return { kind: 'channel', channelId };
+}
+
+/**
+ * The pages a move to `dest` changes: the selection, plus every page under a selected top-level page
+ * whose tree changes channel (or goes to/from Canvases) — a tree never splits across channels.
+ */
+export function pagesToMove(
+  pages: NotionPageItem[],
+  dests: Destinations,
+  selected: ReadonlySet<string>,
+  dest: Destination,
+): string[] {
+  const out = new Set(selected);
+  for (const key of selected) {
+    if (rootOf(pages, key) !== key) continue;
+    const changesChannel = (dests[key]?.channelId ?? null) !== (dest.channelId ?? null);
+    if (changesChannel) descendantsOf(pages, key).forEach(k => out.add(k));
+  }
+  return [...out];
+}
+
+/**
+ * Pages this import would send (new or moved) to a channel the user isn't a member of — Import would
+ * be refused for them, so Organise warns and blocks Import until they're moved. Pages that stay where
+ * they already are aren't sent, so they don't count.
+ */
+export function notMemberDestinations(
+  pages: NotionPageItem[],
+  dests: Destinations,
+  myChannelIds: ReadonlySet<string>,
+): Set<string> {
+  const blocked = new Set<string>();
+  for (const [key, placement] of Object.entries(placementsFor(pages, dests))) {
+    if (placement.channelId && !myChannelIds.has(placement.channelId)) blocked.add(key);
+  }
+  return blocked;
 }
