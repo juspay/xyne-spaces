@@ -172,6 +172,17 @@ export type SpacesActor =
    */
   | { kind: "dailyBriefRun"; userId: string; orgId?: string; agentSlug: string }
   /**
+   * A local-harness run failing over to the server — either the watchdog giving
+   * up on the device (local-harness.ts) or an approval continuation that can no
+   * longer reach it (local-harness-approval.ts).
+   *
+   * Identity is the LocalHarnessRun row, NOT the stashed body: `userId` is a
+   * non-null FK to User and `orgId` was recorded when the run started. The body
+   * is a replay of whatever run-stream or agent-chat originally sent, so its
+   * identity fields are stripped and never read back.
+   */
+  | { kind: "harnessFallback"; userId: string; orgId: string; agentSlug: string }
+  /**
    * A provider-capacity retry re-dispatching a run after the model came back.
    * Identity is replayed from the BullMQ job row captured at failure time, so
    * nothing here is re-derived — the owner stays whoever the original run

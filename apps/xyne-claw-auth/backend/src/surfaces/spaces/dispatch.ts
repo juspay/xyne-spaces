@@ -272,6 +272,24 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         eventTypes: [DAILY_BRIEF_EVENT],
         triggerSources: [],
       };
+    // A harness run failing over to the server. The body is a replay of
+    // run-stream's runRequestBody or agent-chat's forwardBody, so the grant is
+    // exactly what those two actually carry: callbackUrl, progressUrl and
+    // agentConfig. No eventType and no triggerSource — neither producer sets
+    // one. No skills, recordingRefs or delivery fields either.
+    //
+    // providerConfigs is DELIBERATELY NOT granted, even though the stashed body
+    // carries it: those are decrypted provider keys. The caller strips the field
+    // (withoutProviderCredentials) and prepareRun re-resolves the keys from the
+    // agent row at dispatch time, so a failover never replays credential
+    // material. Selection still comes from the body, which prepareRun honours.
+    case "harnessFallback":
+      return {
+        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
+        privilegedFields: [CALLBACK, PROGRESS, AGENT_CONFIG],
+        eventTypes: [],
+        triggerSources: [],
+      };
     // A provider-capacity retry, firing once the model serves again. Its own
     // kind rather than "retry" despite both replaying a stored row: that actor
     // replays a queued Spaces MESSAGE and also carries recordingRefs and the

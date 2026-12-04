@@ -1,11 +1,16 @@
 import type { LocalHarnessRun } from "@prisma/client";
 import type { LocalHarnessProvider, LocalHarnessRunEnvelope } from "xyne-claw-shared";
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
-import { dispatchLocalHarnessRun, isLocalHarnessProvider, readServerFallback } from "./local-harness.js";
-import { selfAuthHeaders } from "./internal-call.js";
+import {
+  dispatchLocalHarnessRun,
+  isLocalHarnessProvider,
+  readServerFallback,
+  withoutProviderCredentials,
+} from "./local-harness.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 
 const log = createLogger("local-harness-approval");
 
@@ -99,21 +104,26 @@ async function fallbackToServerRun(run: LocalHarnessRun, task: string, toolResul
   };
 
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: run.userId }),
+    // Identity is the run ROW, not the stashed body: userId is a non-null FK to
+    // User and orgId was recorded when the run started. Credential material is
+    // dropped — see withoutProviderCredentials.
+    const dispatched = await dispatchSpacesRun({
+      actor: {
+        kind: "harnessFallback",
+        userId: run.userId,
+        orgId: run.orgId,
+        agentSlug: run.agentSlug,
       },
-      body: JSON.stringify(resumeBody),
-      signal: AbortSignal.timeout(30_000),
+      body: stripIdentityFields(withoutProviderCredentials(resumeBody)),
     });
-    const parsed = (await res.json().catch(() => ({}))) as { success?: boolean; sessionId?: string; error?: string };
-    if (!res.ok || !parsed.success || !parsed.sessionId) {
-      throw new Error(parsed.error ?? `HTTP ${res.status}`);
+    // The HTTP path threw on a non-2xx or a body without a sessionId; the run
+    // layer returns its refusal instead. Thrown here so the catch below logs and
+    // returns false exactly as before.
+    if (!dispatched.ok) {
+      throw new Error(dispatched.error || `HTTP ${dispatched.status}`);
     }
-    await carryOverSpacesSession(run, parsed.sessionId);
-    log.info(`[local-harness] approval continuation ran on the server run=${run.id} newSession=${parsed.sessionId}`);
+    await carryOverSpacesSession(run, dispatched.sessionId);
+    log.info(`[local-harness] approval continuation ran on the server run=${run.id} newSession=${dispatched.sessionId}`);
     return true;
   } catch (err) {
     log.error(`[local-harness] approval continuation server fallback failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);

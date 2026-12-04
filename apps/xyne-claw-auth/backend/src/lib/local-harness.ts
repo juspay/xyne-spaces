@@ -11,6 +11,8 @@ import { CONFIG } from "../config.js";
 import { observeStoredPayload } from "./stored-payload-observe.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { createLogger } from "../logger.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
@@ -350,6 +352,22 @@ export async function readServerFallbackRaw(runId: string): Promise<string | nul
   return raw;
 }
 
+/**
+ * Drops credential material from a stashed fallback body.
+ *
+ * `providerConfigs` holds DECRYPTED provider keys (for codex/claude a live OAuth
+ * access token), so a replay must not carry it: the harness-fallback actor is not
+ * granted the field and the boundary would refuse the body outright. Selection is
+ * deliberately kept — `provider`, `providerOrder`, `providerOverride` and
+ * `subagentProviders` are not credentials, and prepareRun honours a body-supplied
+ * `provider`/`providerOrder` while re-resolving the keys itself (start-run.ts:1202).
+ */
+export function withoutProviderCredentials(body: Record<string, unknown>): Record<string, unknown> {
+  if (!("providerConfigs" in body)) return body;
+  const { providerConfigs: _credentials, ...rest } = body;
+  return rest;
+}
+
 export async function readServerFallback(runId: string): Promise<Record<string, unknown> | null> {
   const raw = await readServerFallbackRaw(runId);
   if (!raw) return null;
@@ -366,27 +384,34 @@ export async function failOverToServerRun(run: LocalHarnessRun, reason: string):
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
-  const raw = await readServerFallbackRaw(run.id);
-  if (!raw) {
+  // Parsed rather than forwarded verbatim: the stashed body carries decrypted
+  // provider keys that must not be replayed, and the boundary takes an object.
+  // A malformed blob is reported the same way a missing one is.
+  const stashed = await readServerFallback(run.id);
+  if (!stashed) {
     log.warn(`[local-harness] no stashed server fallback for run=${run.id} — cannot recover (${reason})`);
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
 
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
+    // Identity is the run ROW, never the stashed body — this call previously sent
+    // no user at all and let /run read userId out of the payload.
+    const dispatched = await dispatchSpacesRun({
+      actor: {
+        kind: "harnessFallback",
+        userId: run.userId,
+        orgId: run.orgId,
+        agentSlug: run.agentSlug,
       },
-      body: raw,
-      signal: AbortSignal.timeout(30_000),
+      body: stripIdentityFields(withoutProviderCredentials(stashed)),
     });
-    const body = (await res.json().catch(() => ({}))) as { success?: boolean; sessionId?: string; error?: string };
-    if (!res.ok || !body.success || !body.sessionId) {
-      throw new Error(body.error ?? `HTTP ${res.status}`);
+    // Same failure shape the HTTP path threw, so the catch below still settles
+    // the fallback as unsuccessful.
+    if (!dispatched.ok) {
+      throw new Error(dispatched.error || `HTTP ${dispatched.status}`);
     }
+    const body = { sessionId: dispatched.sessionId };
 
     await redisService.getConnection().del(fallbackKey(run.id)).catch(() => {});
     await localHarnessRepository.settleFallback(run.id, true, reason);
