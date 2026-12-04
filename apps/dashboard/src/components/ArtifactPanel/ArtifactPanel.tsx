@@ -1,7 +1,8 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode } from 'react';
 import { Maximize2, Minimize2, PanelRightClose, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Tooltip } from '../ui/Tooltip';
+import { useKeptAlive } from '../InAppBrowser';
 import { cn } from '../../utils/classNames';
 import { APP_DRAG_STYLE, APP_NO_DRAG_STYLE, isElectronApp } from '../../utils/electronApp';
 import { isMac } from '../../hooks/usePlatform';
@@ -48,6 +49,25 @@ const ToolbarButton = ({
 export const ArtifactPanel = (): ReactElement | null => {
   const { tabs, activeTabId, expanded } = useArtifactPanelState();
   const activeTab = tabs.find(tab => tab.id === activeTabId) ?? null;
+  const webTabIds = useMemo(
+    () => tabs.filter(tab => tab.kind === 'web').map(tab => tab.id),
+    [tabs],
+  );
+  const playingWebTabs = useRef(new Set<string>());
+  const isWebTabPlaying = useCallback((id: string): boolean => playingWebTabs.current.has(id), []);
+  const aliveWebTabs = useKeptAlive(
+    webTabIds,
+    activeTab?.kind === 'web' ? activeTab.id : null,
+    isWebTabPlaying,
+  );
+
+  useEffect(() => {
+    const open = new Set(webTabIds);
+    playingWebTabs.current.forEach(id => {
+      if (!open.has(id)) playingWebTabs.current.delete(id);
+    });
+  }, [webTabIds]);
+
   if (!activeTab) return null;
 
   return (
@@ -100,13 +120,20 @@ export const ArtifactPanel = (): ReactElement | null => {
       </div>
       <div className='relative flex-1 min-h-0'>
         {tabs.map(tab =>
-          tab.kind === 'web' ? (
+          tab.kind === 'web' && (tab.id === activeTab.id || aliveWebTabs.has(tab.id)) ? (
             <div
               key={tab.id}
               role='tabpanel'
               className={cn('absolute inset-0', tab.id !== activeTab.id && 'hidden')}
             >
-              <ArtifactWebTab tab={tab} isActive={tab.id === activeTab.id} />
+              <ArtifactWebTab
+                tab={tab}
+                isActive={tab.id === activeTab.id}
+                onPlayingChange={playing => {
+                  if (playing) playingWebTabs.current.add(tab.id);
+                  else playingWebTabs.current.delete(tab.id);
+                }}
+              />
             </div>
           ) : null,
         )}

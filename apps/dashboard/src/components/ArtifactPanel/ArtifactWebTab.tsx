@@ -64,9 +64,11 @@ const BrowseEmptyState = (): ReactElement => (
 export const ArtifactWebTab = ({
   tab,
   isActive,
+  onPlayingChange,
 }: {
   tab: WebTab;
   isActive: boolean;
+  onPlayingChange: (playing: boolean) => void;
 }): ReactElement => {
   const pageRef = useRef<WebviewElement | null>(null);
   const addressRef = useRef<HTMLInputElement | null>(null);
@@ -289,6 +291,7 @@ export const ArtifactWebTab = ({
               syncNavigation();
             }}
             onLive={setLive}
+            onPlaying={onPlayingChange}
           />
         ) : (
           <BrowseEmptyState />
