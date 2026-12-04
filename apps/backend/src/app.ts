@@ -58,7 +58,6 @@ import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // import adminBackfillRoutes from '@/routes/adminBackfill';
 import canvasRoutes from '@/routes/canvas';
 import { dashboardRouter } from '@/routes/dashboard';
-import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
 // Disabled (LLM)
 // import emailClassificationRoutes from '@/routes/emailClassification';
 // Disabled (LLM)
@@ -267,7 +266,6 @@ export class App {
 
     // Apply general rate limiter to all API routes from this point onward
     // /api/join-requests and the legacy /api/community join request paths are typed (api/join-requests).
-    this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
 
     // Protected routes (auth first, then ACL middleware)
     // Claw ticket create (app login), the one /api/tickets/claw route still on Express (the rest are

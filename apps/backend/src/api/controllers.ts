@@ -184,6 +184,7 @@ export {
   clawSaveWhiteboard,
 } from '@/api/calls/claw/claw.controller';
 export { transcribeCallRecording } from '@/api/tickets/emails/emails.controller';
+export { ticketAttachmentsFromConversation, ticketBoardFields, ticketBulkTags, ticketCanvasFromThread, ticketFlowGroupBacklog, ticketFlowGroupSkip, ticketFlowRunExportPdf, ticketKanbanCounts, ticketKanbanTrackCounts, ticketLatestEmailTags, ticketMerge, ticketMyBoardIds, ticketReleaseReportPublish, ticketUnmerge, ticketWorkflowMetrics } from '@/api/tickets/tickets.controller';
 export { cancelRecurringSeries, createRecurringSeries, updateRecurringSeries } from '@/api/calls/series/series.controller';
 export { scheduleCall } from '@/api/calls/schedule/schedule.controller';
 export { bulkDeleteRecordings, deleteRecording, getRecordingDetail, listRecordings, manageRecordingParticipants, updateRecording } from '@/api/calls/recordings/recordings.controller';

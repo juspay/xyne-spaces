@@ -99,7 +99,7 @@ export const clawBoardFields = controller(api.tickets.claw.boardFields, { invali
 
 // ─── Workflow metrics ────────────────────────────────────────────────────────
 
-/** GET /tickets/claw/workflow-metrics: workflow runs by type and status (AnalyticsController.getWorkflowMetrics). */
+/** GET /tickets/claw/workflow-metrics: workflow runs by type and status (analyticsRepository.getWorkflowMetrics). */
 export const clawWorkflowMetrics = controller(
   api.tickets.claw.workflowMetrics,
   { checks: { workspace: analyticsWorkspace() } },
