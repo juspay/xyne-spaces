@@ -1,0 +1,86 @@
+/**
+ * Sealed call transcripts on the backend: the transcript only ever travels as the agent's sealed
+ * object, to the encryption service inside sealEvent, and the prompt carries its placeholder.
+ */
+const sealEvent = jest.fn();
+const mockConfig = {
+  env: 'development',
+  llm: { callRecordingFastLitellmModel: 'fast', callRecordingThinkingLitellmModel: 'thinking' },
+  internal: { transitProxyEnabled: true, transitProxyEgressUrl: 'http://egress', transitProxyEgressKeyVersion: 1 },
+};
+
+jest.mock('@/config/env', () => ({ config: mockConfig }));
+jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() } }));
+jest.mock('@/database/repositories', () => ({ repositories: {} }));
+jest.mock('@/services/encryption', () => ({
+  getEncryptionProvider: () => ({
+    sealEvent,
+    transformRequest: jest.fn().mockResolvedValue({ body: { content: 'ENC:v1|dek-1|reply' } }),
+  }),
+}));
+const runLlmDirect = jest.fn();
+jest.mock('@/services/callAi/directLlm', () => ({ isDirectLlmConfigured: () => true, runLlmDirect }));
+
+import { runLlmOnGateway } from '@/services/callAi/gatewayLlm';
+import { executeCallLlmWithRetry } from '@/services/callLlmRetry';
+
+const SEALED = JSON.stringify({ header: '{"format":"xyne.sealed-transcript.v1","callId":"room-1"}', iv: 'aXY=', ciphertext: 'Y3Q=' });
+const transcript = { callId: 'room-1', sealed: SEALED };
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockConfig.internal.transitProxyEnabled = true;
+  sealEvent.mockResolvedValue({ sealed: 'ENC:v1|tk-1|sealed' });
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ status: 200, body: { choices: [{ message: { content: 'ENC:v1|tk-1|cek' } }] } }),
+  }) as unknown as typeof fetch;
+});
+
+describe('gateway request with a sealed transcript', () => {
+  it('hands sealEvent the sealed object and the workspace; the body has only the placeholder', async () => {
+    const reply = await runLlmOnGateway({
+      operation: 'call_summary',
+      callId: 'room-1',
+      userPrompt: 'Summarise:\n{{xyne:transcript}}',
+      model: 'm',
+      workspaceId: 'ws-1',
+      transcript,
+    });
+    expect(reply).toBe('ENC:v1|dek-1|reply');
+    const input = sealEvent.mock.calls[0][0];
+    expect(input.workspaceId).toBe('ws-1');
+    expect(input.transcript).toEqual(transcript);
+    expect(input.target).toEqual({ type: 'call-litellm', path: '/chat/completions' });
+    expect(JSON.parse(input.body).messages[0].content).toBe('Summarise:\n{{xyne:transcript}}');
+    // The egress proxy gets only the sealed request, never the transcript object.
+    const delivered = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(delivered).toEqual({ sealed: 'ENC:v1|tk-1|sealed' });
+  });
+
+  it('sends no transcript field without one (unchanged request)', async () => {
+    await runLlmOnGateway({ operation: 'call_title', callId: 'room-1', userPrompt: 'p', model: 'm', workspaceId: 'ws-1' });
+    expect(sealEvent.mock.calls[0][0]).not.toHaveProperty('transcript');
+    expect(sealEvent.mock.calls[0][0]).not.toHaveProperty('workspaceId');
+  });
+});
+
+describe('executeCallLlmWithRetry with a sealed transcript', () => {
+  it('runs it on the gateway', async () => {
+    const result = await executeCallLlmWithRetry(() => null, () => '{{xyne:transcript}}', 'call_summary', 'room-1', undefined, {
+      sealed: { workspaceId: 'ws-1', transcript },
+    });
+    expect(result.ok).toBe(true);
+    expect(sealEvent.mock.calls[0][0].transcript).toEqual(transcript);
+  });
+
+  it('never goes to LiteLLM directly: there is no plaintext to send', async () => {
+    mockConfig.internal.transitProxyEnabled = false;
+    const result = await executeCallLlmWithRetry(() => null, () => '{{xyne:transcript}}', 'call_summary', 'room-1', undefined, {
+      sealed: { workspaceId: 'ws-1', transcript },
+    });
+    expect(result.ok).toBe(false);
+    expect(runLlmDirect).not.toHaveBeenCalled();
+    expect(sealEvent).not.toHaveBeenCalled();
+  });
+});

@@ -136,6 +136,13 @@ export type SealEventInput = {
   /** Whose workspace-DEK values `body` may carry; they are decrypted inside the seal. */
   workspaceId?: string;
   target: SealEventTarget;
+  /**
+   * A call's sealed transcript (`call-litellm` only, needs `workspaceId`): the agent's object as
+   * stored, which the backend cannot open. The encryption service opens it with the call's key
+   * and fills it into `body`'s strings at `{{xyne:transcript}}` (formatted lines) and
+   * `{{xyne:transcript_numbered}}` (numbered for citations).
+   */
+  transcript?: { callId: string; sealed: string };
 };
 
 /** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */

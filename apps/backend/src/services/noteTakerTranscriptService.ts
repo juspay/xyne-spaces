@@ -6,7 +6,13 @@ import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { transcriptService, type TranscriptEntry } from '@/services/transcriptService';
+import {
+  SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
+  SEALED_TRANSCRIPT_PLACEHOLDER,
+  transcriptService,
+  type SealedTranscript,
+  type TranscriptEntry,
+} from '@/services/transcriptService';
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
@@ -110,6 +116,14 @@ class NoteTakerTranscriptService {
       // same lock, so `call` may predate it.
       if (isTranscriptUnlinked(await repositories.calls.findByExternalId(callId))) {
         logger.info(`[${callId}] note_taker_process_skipped`, { reason: 'transcript_unlinked' });
+        return;
+      }
+
+      // A sealed transcript (TRANSCRIPT_SEALING_ENABLED) is never read here: only its stats.
+      const sealedTranscript = await transcriptService.loadSealedTranscript(callId);
+      if (sealedTranscript) {
+        await this.processSealedTranscript(call, sealedTranscript);
+        await this.shareThreadRecordingIfLinked(call);
         return;
       }
 
@@ -238,11 +252,51 @@ class NoteTakerTranscriptService {
    * detailed-summary canvas runs as on the direct engine; its reply is decrypted here (executeStreamingLlmRequest).
    * Labels and title syncs are skipped.
    */
-  private async generateSealedAiOutputs(call: Call, formattedTranscript: string, entryCount: number): Promise<void> {
+  /**
+   * processTranscript for a sealed transcript: the backend sees only the header's counts. The
+   * prompts carry the transcript's placeholders, filled in by the encryption service on the
+   * gateway. The plaintext transcript attachment, the detailed-summary canvas (built here from a
+   * plaintext reply), labels, marked items and search indexing are not done.
+   */
+  private async processSealedTranscript(call: Call, sealedTranscript: SealedTranscript): Promise<void> {
     const callId = call.externalId;
-    const sealed = { workspaceId: call.workspaceId };
+    const { entryCount } = sealedTranscript.stats;
+    if (entryCount === 0) {
+      logger.warn(`[${callId}] note_taker_process_skipped`, { reason: 'no_transcript_entries', transcript: 'sealed' });
+      return;
+    }
+    const storedEntryCount = this.getStoredEntryCount(call);
+    if (entryCount <= storedEntryCount) {
+      logger.info(`[${callId}] note_taker_process_skipped`, {
+        reason: 'already_processed',
+        current_entry_count: entryCount,
+        stored_entry_count: storedEntryCount,
+        transcript: 'sealed',
+      });
+      return;
+    }
+    if (!isGatewayLlmEnabled()) {
+      logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', path: 'note_taker' });
+      return;
+    }
+    await this.generateSealedAiOutputs(call, SEALED_TRANSCRIPT_PLACEHOLDER, entryCount, sealedTranscript);
+    logger.info(`[${callId}] transcript_indexing_skipped`, { reason: 'sealed_transcript', path: 'note_taker' });
+  }
+
+  private async generateSealedAiOutputs(
+    call: Call,
+    formattedTranscript: string,
+    entryCount: number,
+    sealedTranscript?: SealedTranscript,
+  ): Promise<void> {
+    const callId = call.externalId;
+    const sealed = {
+      workspaceId: call.workspaceId,
+      ...(sealedTranscript ? { transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed } } : {}),
+    };
     const modelType = await this.getSummaryModelPreference(call);
-    const { numbered } = numberTranscriptSegments(formattedTranscript);
+    // A sealed transcript's numbered form is filled in by the encryption service too.
+    const numbered = sealedTranscript ? SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER : numberTranscriptSegments(formattedTranscript).numbered;
     const threw = (event: string) => (error: unknown): null => {
       logger.error(`[${callId}] ${event}`, {
         path: 'note_taker',
@@ -257,7 +311,9 @@ class NoteTakerTranscriptService {
         : transcriptService
             .generateRecordingTitle(formattedTranscript, callId, modelType, { sealed })
             .catch(threw('generate_title_threw')),
-      this.generateDetailedSummaryCanvas(call, formattedTranscript, undefined, modelType),
+      sealedTranscript
+        ? (logger.info(`[${callId}] detailed_summary_skipped`, { reason: 'sealed_transcript', path: 'note_taker' }), null)
+        : this.generateDetailedSummaryCanvas(call, formattedTranscript, undefined, modelType),
     ]);
 
     // Re-read the title so a user rename made while the LLM was working wins. (The title is

@@ -104,6 +104,11 @@ class TranscriptionAgentController {
       // Validate request body
       const transcriptReadySchema = z.object({
         hasTranscript: z.boolean().optional(),
+        // A sealed transcript: where it is and its counts. Processing reads the object's own header.
+        sealed: z
+          .object({ path: z.string(), stats: z.object({ entryCount: z.number() }).passthrough().optional() })
+          .passthrough()
+          .optional(),
       });
 
       const validationResult = transcriptReadySchema.safeParse(body);
@@ -112,8 +117,8 @@ class TranscriptionAgentController {
         return { status: 400, body: { success: false, error: 'hasTranscript must be a boolean if provided' } };
       }
 
-      const { hasTranscript } = validationResult.data;
-      logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} for call ${callId}`);
+      const { hasTranscript, sealed } = validationResult.data;
+      logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} sealed=${!!sealed} entries=${sealed?.stats?.entryCount ?? 'n/a'} for call ${callId}`);
 
       // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message —
       // route straight to their own pipeline, skipping the message lookup entirely.

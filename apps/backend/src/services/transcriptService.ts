@@ -21,6 +21,7 @@ import {
   executeCallLlmOnce,
   executeCallLlmWithRetry,
   executeStreamingLlmRequest,
+  type CallLlmOptions,
   type SummaryModelType,
 } from './callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
@@ -64,6 +65,39 @@ export interface TranscriptAttachmentMetadata {
 
 // Consolidation gap: if same speaker speaks within this gap, merge into single entry
 const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
+
+/** Where the prompt takes a sealed transcript (filled in by the encryption service, never here). */
+export const SEALED_TRANSCRIPT_PLACEHOLDER = '{{xyne:transcript}}';
+/** Same, numbered `[n] [mm:ss] Speaker: text` for citations (numberTranscriptSegments). */
+export const SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER = '{{xyne:transcript_numbered}}';
+const SEALED_TRANSCRIPT_FORMAT = 'xyne.sealed-transcript.v1';
+
+/** Counts the agent writes in the sealed object's header: nothing about what was said. */
+export interface SealedTranscriptStats {
+  entryCount: number;
+  speakerCount: number;
+  charCount: number;
+  durationSeconds: number;
+  firstTimestamp: number | null;
+  lastTimestamp: number | null;
+}
+
+/**
+ * A call's sealed transcript (python-agent transcription/sealed.py): `sealed` is the object as
+ * stored, relayed to the encryption service as-is. The backend reads only the header's stats.
+ */
+/** The entry count of the sealed transcript last processed for a call (`calls.metadata`). */
+export function sealedEntryCountProcessed(call: Pick<Call, 'metadata'> | null | undefined): number {
+  const meta = call?.metadata;
+  const value = meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as Record<string, unknown>).sealedTranscriptEntryCount : undefined;
+  return typeof value === 'number' ? value : -1;
+}
+
+export interface SealedTranscript {
+  callId: string;
+  sealed: string;
+  stats: SealedTranscriptStats;
+}
 
 // AI Summary prompt for call transcripts - Markdown format
 const CALL_SUMMARY_PROMPT = `
@@ -587,6 +621,45 @@ export class TranscriptService {
    *
    * TEST MODE: Set USE_TEST_TRANSCRIPT=true to use local transcript.json file
    */
+  sealedTranscriptPath(callId: string): string {
+    return `transcriptions/${callId}.sealed.json`;
+  }
+
+  /**
+   * The call's sealed transcript, or null when the agent wrote none (an unsealed call, or the
+   * plaintext .jsonl before sealing). Read raw: the object is the agent's ciphertext, not one this
+   * process encrypted, and nothing here can or tries to open it. Throws on a malformed object.
+   */
+  async loadSealedTranscript(callId: string): Promise<SealedTranscript | null> {
+    const path = this.sealedTranscriptPath(callId);
+    if (!(await this.transcriptStorage.fileExists(path))) return null;
+    const sealed = (await this.transcriptStorage.getFileBuffer(path)).toString('utf-8');
+    let header: { format?: unknown; callId?: unknown; stats?: Partial<SealedTranscriptStats> };
+    try {
+      header = JSON.parse((JSON.parse(sealed) as { header: string }).header);
+    } catch {
+      throw new Error(`Sealed transcript is malformed: ${path}`);
+    }
+    if (header.format !== SEALED_TRANSCRIPT_FORMAT || header.callId !== callId) {
+      throw new Error(`Sealed transcript has an unknown format or another call: ${path}`);
+    }
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const stats = header.stats ?? {};
+    logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: sealed.length, entry_count: n(stats.entryCount) });
+    return {
+      callId,
+      sealed,
+      stats: {
+        entryCount: n(stats.entryCount),
+        speakerCount: n(stats.speakerCount),
+        charCount: n(stats.charCount),
+        durationSeconds: n(stats.durationSeconds),
+        firstTimestamp: typeof stats.firstTimestamp === 'number' ? stats.firstTimestamp : null,
+        lastTimestamp: typeof stats.lastTimestamp === 'number' ? stats.lastTimestamp : null,
+      },
+    };
+  }
+
   async retrieveTranscript(callId: string): Promise<string | null> {
     const storagePath = `transcriptions/${callId}.jsonl`;
     try {
@@ -894,11 +967,12 @@ export class TranscriptService {
 
   async transcriptExists(callId: string): Promise<boolean> {
     try {
-      const [formatted, raw] = await Promise.all([
+      const [formatted, raw, sealed] = await Promise.all([
         this.transcriptStorage.fileExists(`attachments/${callId}_formatted.txt`),
         this.transcriptStorage.fileExists(`transcriptions/${callId}.jsonl`),
+        this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId)),
       ]);
-      return formatted || raw;
+      return formatted || raw || sealed;
     } catch (error) {
       logger.error(`Failed to check transcript existence for ${callId}:`, error);
       return false;
@@ -1118,7 +1192,7 @@ export class TranscriptService {
     callId?: string,
     modelType?: SummaryModelType,
     workspaceId?: string,
-    options: { sealed?: { workspaceId: string } } = {},
+    options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
     const callCreator = await this.getCallCreatorName(callId);
     const prompt = CALL_SUMMARY_PROMPT
@@ -1166,7 +1240,7 @@ export class TranscriptService {
     callId?: string,
     promptTemplate = CALL_TITLE_PROMPT,
     modelType?: SummaryModelType,
-    options: { sealed?: { workspaceId: string } } = {},
+    options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
     const prompt = promptTemplate.replace('{transcript}', transcript);
 
@@ -1195,7 +1269,7 @@ export class TranscriptService {
     transcript: string,
     callId?: string,
     modelType?: SummaryModelType,
-    options: { sealed?: { workspaceId: string } } = {},
+    options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
     return this.generateCallTitle(transcript, callId, RECORDING_TITLE_PROMPT, modelType, options);
   }
@@ -1470,9 +1544,16 @@ export class TranscriptService {
     titleInput: string,
     conversationId: string,
     callMessageId: string,
+    sealedTranscript?: SealedTranscript,
   ): Promise<void> {
     const callId = call.externalId;
-    const sealed = { workspaceId: call.workspaceId };
+    // A sealed transcript goes to the encryption service as the agent stored it; the prompts
+    // carry only its placeholder. The detailed-summary canvas is built here from a plaintext
+    // reply, which the backend must not have for a sealed call, so it is skipped.
+    const sealed = {
+      workspaceId: call.workspaceId,
+      ...(sealedTranscript ? { transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed } } : {}),
+    };
     const threw = (event: string) => (error: unknown): null => {
       logger.error(`[${callId}] ${event}`, { path: 'live_call', error: error instanceof Error ? error.message : String(error) });
       return null;
@@ -1482,10 +1563,12 @@ export class TranscriptService {
       call.title || call.callType === CallType.HEADLESS
         ? null
         : this.generateCallTitle(titleInput, callId, undefined, undefined, { sealed }).catch(threw('generate_title_threw')),
-      callDocumentService.generateAndPostDetailedSummary(callId, formattedTranscript, conversationId).catch((error) => {
-        logDetailedSummaryFailed(callId, 'unexpected_error', error);
-        return null;
-      }),
+      sealedTranscript
+        ? (logger.info(`[${callId}] detailed_summary_skipped`, { reason: 'sealed_transcript', path: 'live_call' }), null)
+        : callDocumentService.generateAndPostDetailedSummary(callId, formattedTranscript, conversationId).catch((error) => {
+          logDetailedSummaryFailed(callId, 'unexpected_error', error);
+          return null;
+        }),
     ]);
 
     // A rename made while the LLM was working wins.
@@ -1536,7 +1619,8 @@ export class TranscriptService {
       path: 'live_call',
       summary: aiSummary ? 'ok' : 'failed',
       title: call.title ? 'kept' : title ? 'ok' : generatedTitle ? 'discarded' : 'failed',
-      detailedSummary: detailedOk ? 'ok' : 'failed',
+      detailedSummary: sealedTranscript ? 'skipped_sealed' : detailedOk ? 'ok' : 'failed',
+      transcript: sealedTranscript ? 'sealed' : 'plaintext',
     });
     if (detailedOk && detailedSummary.rawSummary) {
       await emitCallSummaryReadyToApp(callId, detailedSummary.rawSummary);
@@ -1806,6 +1890,26 @@ export class TranscriptService {
         return;
       }
 
+      // A sealed transcript: compare the header's count with what was last processed.
+      const sealed = await this.loadSealedTranscript(callId).catch((error) => {
+        logger.error(`[${callId}] transcript_reconcile_retrieve_failed`, { error, transcript: 'sealed' });
+        return null;
+      });
+      if (sealed) {
+        const processed = sealedEntryCountProcessed(await repositories.calls.findByExternalId(callId));
+        if (sealed.stats.entryCount <= processed) {
+          logger.info(`[${callId}] transcript_reconcile_skipped`, {
+            reason: 'already_processed',
+            gcs_entry_count: sealed.stats.entryCount,
+            stored_entry_count: processed,
+            transcript: 'sealed',
+          });
+          return;
+        }
+        await this.processCallWithSummary(callId, callMessage.messageId, true);
+        return;
+      }
+
       // What GCS currently holds (whatever the agent streamed before it stopped).
       // Treat a missing/failed fetch as "nothing to reconcile" rather than an error.
       let content: string | null = null;
@@ -1863,6 +1967,8 @@ export class TranscriptService {
     const paths = [
       `transcriptions/${callId}.jsonl`,
       `transcriptions/${callId}_identified.jsonl`,
+      this.sealedTranscriptPath(callId),
+      `transcriptions/${callId}_identified.sealed.json`,
       `attachments/${callId}_formatted.txt`,
       `attachments/${callId}_identified_formatted.txt`,
     ];
@@ -1901,6 +2007,87 @@ export class TranscriptService {
    * Best-effort: a queue failure is logged, never thrown, so it can run from
    * both the normal tail of processing and the solo-call early exit.
    */
+  /**
+   * processCallWithSummary for a sealed transcript. The backend sees only the header's counts:
+   * the summary and title prompts carry the transcript's placeholder and the encryption service
+   * fills it in while sealing the request for the egress proxy, so this needs the gateway. What
+   * would need the text here is not done: the plaintext transcript attachment, the detailed
+   * summary canvas, ticket suggestions, labels, Pulse and search indexing.
+   */
+  private async processSealedTranscript(
+    call: Call,
+    conversationId: string,
+    messageId: string,
+    sealedTranscript: SealedTranscript,
+  ): Promise<void> {
+    const callId = call.externalId;
+    const { stats } = sealedTranscript;
+    logger.info(`[${callId}] sealed_transcript_processing`, {
+      entry_count: stats.entryCount,
+      speaker_count: stats.speakerCount,
+      duration_seconds: stats.durationSeconds,
+      chars: stats.charCount,
+    });
+    if (stats.entryCount === 0) {
+      logger.warn(`[${callId}] ai_summary_skipped`, { reason: 'no_transcript_entries', transcript: 'sealed' });
+      return;
+    }
+    // The webhook fires twice and the reconcile once more: only a longer transcript reprocesses.
+    const fresh = await repositories.calls.findByExternalId(callId);
+    const processed = sealedEntryCountProcessed(fresh);
+    if (stats.entryCount <= processed) {
+      logger.info(`[${callId}] transcript_processing_skipped`, {
+        reason: 'already_processed',
+        entry_count: stats.entryCount,
+        stored_entry_count: processed,
+        transcript: 'sealed',
+      });
+      return;
+    }
+    const aiSkip = await repositories.calls.getPostCallAiSkipReason(call);
+    if (aiSkip.reason) {
+      logger.info(`[${callId}] ai_summary_skipped`, {
+        reason: aiSkip.reason,
+        joined_count: aiSkip.joinedCount,
+        duration_seconds: aiSkip.durationSeconds,
+        transcript: 'sealed',
+      });
+      return;
+    }
+    if (!isGatewayLlmEnabled()) {
+      logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', transcript: 'sealed' });
+      return;
+    }
+
+    let titleInput = SEALED_TRANSCRIPT_PLACEHOLDER;
+    if (call.callOrigin === CallOrigin.CONVERSATION && conversationId) {
+      const conversationMessages = await this.formatConversationMessagesForTitle(conversationId).catch(() => null);
+      if (conversationMessages) {
+        titleInput = `CONVERSATION CONTEXT:\n${conversationMessages}\n\nCALL TRANSCRIPT:\n${SEALED_TRANSCRIPT_PLACEHOLDER}`;
+      }
+    }
+    await this.generateSealedCallOutputs(
+      call,
+      SEALED_TRANSCRIPT_PLACEHOLDER,
+      titleInput,
+      conversationId,
+      messageId,
+      sealedTranscript,
+    );
+    await this.recordSealedEntryCount(call.id, callId, stats.entryCount);
+    logger.info(`[${callId}] transcript_indexing_skipped`, { reason: 'sealed_transcript' });
+  }
+
+  private async recordSealedEntryCount(id: string, callId: string, entryCount: number): Promise<void> {
+    try {
+      const fresh = await repositories.calls.findByExternalId(callId);
+      const meta = fresh?.metadata && typeof fresh.metadata === 'object' && !Array.isArray(fresh.metadata) ? fresh.metadata : {};
+      await repositories.calls.update(id, { metadata: { ...(meta as Record<string, unknown>), sealedTranscriptEntryCount: entryCount } });
+    } catch (error) {
+      logger.error(`[${callId}] sealed_entry_count_save_failed`, { error });
+    }
+  }
+
   private async queueTranscriptIndexing(
     call: Pick<Call, 'id' | 'externalId' | 'channelId' | 'createdByUserId'>,
   ): Promise<void> {
@@ -2003,6 +2190,13 @@ export class TranscriptService {
 
       if (!hasTranscript) {
         logger.warn('transcript_processing_skipped', { call_id: callId, reason: 'agent_reported_no_transcript' });
+        return;
+      }
+
+      // A sealed transcript (TRANSCRIPT_SEALING_ENABLED) is never read here: only its stats.
+      const sealedTranscript = await this.loadSealedTranscript(callId);
+      if (sealedTranscript) {
+        await this.processSealedTranscript(call, callMessage.conversationId, messageId, sealedTranscript);
         return;
       }
 

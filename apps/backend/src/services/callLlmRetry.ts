@@ -76,8 +76,16 @@ export interface CallLlmOptions {
    * The caller only stores the reply. With the transit proxy it then comes back as
    * workspace-DEK ciphertext of `workspaceId`.
    */
-  sealed?: { workspaceId: string };
+  sealed?: { workspaceId: string; transcript?: SealedTranscriptInput };
 }
+
+/**
+ * A call's sealed transcript for the prompt: the agent's object as stored, which the backend
+ * cannot open. The prompt carries `{{xyne:transcript}}` / `{{xyne:transcript_numbered}}` where it
+ * goes, and the encryption service fills them inside the seal (gatewayLlm). Gateway only: there is
+ * no plaintext to send LiteLLM directly.
+ */
+export type SealedTranscriptInput = { callId: string; sealed: string };
 
 const failedResult = (status: string): ExtractedContent =>
   ({
@@ -106,8 +114,11 @@ export async function executeCallLlmWithRetry(
   const userPrompt = buildPrompt();
   if (isGatewayLlmEnabled()) {
     return options.sealed
-      ? runSealedOnGateway(operation, callId, userPrompt, systemPrompt, options.sealed.workspaceId, options.modelType)
+      ? runSealedOnGateway(operation, callId, userPrompt, systemPrompt, options.sealed.workspaceId, options.modelType, options.sealed.transcript)
       : llmUnavailable(operation, callId, 'needs_plaintext_reply');
+  }
+  if (options.sealed?.transcript) {
+    return llmUnavailable(operation, callId, 'sealed_transcript_needs_gateway');
   }
   return runDirect(operation, callId, userPrompt, systemPrompt, options.modelType);
 }
@@ -119,6 +130,7 @@ async function runSealedOnGateway(
   systemPrompt: string | undefined,
   workspaceId: string,
   modelType: SummaryModelType | undefined,
+  transcript?: SealedTranscriptInput,
 ): Promise<ExtractedContent> {
   try {
     const content = await runLlmOnGateway({
@@ -128,6 +140,7 @@ async function runSealedOnGateway(
       systemPrompt,
       model: resolveSummaryModel(modelType),
       workspaceId,
+      transcript,
     });
     return { ok: true, content };
   } catch (error) {
