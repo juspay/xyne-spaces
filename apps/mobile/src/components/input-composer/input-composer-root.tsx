@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { EnrichedTextInputInstance, OnChangeStateEvent } from 'react-native-enriched';
+import type { EnrichedTextInputInstance, OnChangeStateEvent } from 'react-native-enriched-html';
 import { useZeroOfflineState } from '@xyne/shared/hooks';
 import { v4 as uuidv4 } from 'uuid';
 

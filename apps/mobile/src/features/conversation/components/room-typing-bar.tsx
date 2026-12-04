@@ -15,7 +15,7 @@ import {
   type FocusEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import type { OnChangeTextEvent } from 'react-native-enriched';
+import type { OnChangeTextEvent } from 'react-native-enriched-html';
 import Animated, { Easing, FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
