@@ -24,7 +24,7 @@ import {
   auth as apiAuth } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
 import { workspaceScopedRoute } from '@/database/tenant/context';
-import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
+import { encryptedAnswer, encryptedSessionAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { getEncryptionProvider } from '@/services/encryption';
 import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
@@ -323,11 +323,12 @@ export type ControllerOptions<C, A extends AccessChecks> = {
    * The answer carries stored content (rows, search hits) but the request has no encrypted field:
    * a call through the ingress transit proxy runs with DEK passthrough and gets its answer
    * re-encrypted for the proxy (encryptedAnswer). Other calls are answered as before.
+   * `'session'` explicitly opts a session route into DEK passthrough and transit delivery too.
    * `seal` lists answer fields that hold stored-encrypted content as plaintext under a name the
    * encryption service does not know (search hits' `context`, a transcript): for those calls they
    * are encrypted under the workspace DEK first, so the re-encryption covers them too.
    */
-  encryptAnswer?: boolean | { seal: readonly SealPath[] };
+  encryptAnswer?: boolean | 'session' | { seal: readonly SealPath[] };
 } & (HasEncryptedFields<C> extends true ? { encryption: EncryptionImpl } : { encryption?: never });
 
 /** Everything one mounted route runs: its login (from the auth map), its steps, its controller. */
@@ -338,7 +339,7 @@ type RouteImpl = {
   checks?: AccessChecks;
   invalidRequest?: InvalidRequest;
   encryption?: EncryptionImpl;
-  encryptAnswer?: boolean | { seal: readonly SealPath[] };
+  encryptAnswer?: boolean | 'session' | { seal: readonly SealPath[] };
   run: ControllerFn<AnyRouteContract, AccessChecks>;
 };
 
@@ -853,6 +854,9 @@ function isAppsAddress(path: string): boolean {
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): MountedRoute<C> {
   const auth = impl.auth;
   const encryption = impl.encryption;
+  if (impl.encryptAnswer === 'session' && (auth !== 'session' || requestContractOf(contract))) {
+    throw new Error(`[api] ${contract.key}: session answers require session auth and no encrypted request fields`);
+  }
   if (requestContractOf(contract) && !encryption) {
     throw new Error(`[api] ${contract.key} has encrypted fields but its controller sets no \`encryption\``);
   }
@@ -868,7 +872,9 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
     ...encryptionSteps(contract, encryption, auth),
-    ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
+    ...(impl.encryptAnswer === 'session'
+      ? encryptedSessionAnswer()
+      : impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
     respond(contract, impl),
     // Last: an error any step passes on (anything not a ContractError) is answered here, in the
     // route itself, so a typed request never reaches anything app.ts adds.

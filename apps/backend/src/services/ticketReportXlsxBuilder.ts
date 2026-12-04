@@ -1,8 +1,9 @@
 import * as XLSX from 'xlsx';
-import { convert as htmlToText } from 'html-to-text';
+import { UnreadableString, isCiphertextValue, runComposeTemplate } from '@xyne/shared';
 import type { Ticket, Board, Project, Channel, User } from '@prisma/client';
 
-export interface TicketExportTicket extends Ticket {
+export interface TicketExportTicket extends Omit<Ticket, 'description'> {
+  description: string | UnreadableString | null;
   board: Board & { project: Project | null };
   project: Project | null;
   channel: Channel | null;
@@ -93,13 +94,11 @@ export function redactOpaqueExportIdentifier(value: string): string {
     : value;
 }
 
-// Excel caps a cell at 32,767 characters.
-const XLSX_MAX_CELL_CHARS = 32767;
-
-function descriptionToText(html: string | null | undefined): string | null {
+function descriptionToText(html: string | UnreadableString | null | undefined): string | null {
   if (!html) return null;
-  const text = htmlToText(html, { wordwrap: false }).trim();
-  return text ? text.slice(0, XLSX_MAX_CELL_CHARS - 1) : null;
+  if (html instanceof UnreadableString || isCiphertextValue(html)) throw new Error('Unreadable descriptions require structured delivery');
+  const text = runComposeTemplate('ticketExportDescription', { description: html });
+  return text || null;
 }
 
 function sanitizeCell(value: unknown): string | number | Date | null {
@@ -119,8 +118,15 @@ function buildRow(values: unknown[]): (string | number | Date | null)[] {
   return values.map(sanitizeCell);
 }
 
+export interface DescriptionCell {
+  worksheet: XLSX.WorkSheet;
+  address: string;
+  ticket: TicketExportTicket;
+}
+
 export class TicketReportXlsxBuilder {
-  buildWorkbook(input: ExportWorkbookInput): XLSX.WorkBook {
+  // Collect opaque description slots instead of ever reading them in structured downloads.
+  buildWorkbook(input: ExportWorkbookInput, descriptionCells?: DescriptionCell[]): XLSX.WorkBook {
     const wb = XLSX.utils.book_new();
     const usedSheetNames = new Set<string>();
 
@@ -133,6 +139,7 @@ export class TicketReportXlsxBuilder {
         board,
         tickets,
         input.columnsByBoard?.[board.id],
+        descriptionCells,
       );
       this.appendSheet(
         wb,
@@ -154,6 +161,7 @@ export class TicketReportXlsxBuilder {
           board,
           tickets,
           input.columnsByBoard?.[board.id],
+          descriptionCells,
         );
         this.appendSheet(
           wb,
@@ -196,6 +204,7 @@ export class TicketReportXlsxBuilder {
     board: TicketExportTicket['board'],
     tickets: TicketExportTicket[],
     selectedColumnKeys?: string[],
+    descriptionCells?: DescriptionCell[],
   ): XLSX.WorkSheet {
     const customFieldKeys = new Set<string>();
     for (const t of tickets) {
@@ -207,7 +216,7 @@ export class TicketReportXlsxBuilder {
     const standardColumns = [
       { key: 'ticketKey', label: 'Ticket Key', value: (t: TicketExportTicket): unknown => t.xyneId },
       { key: 'title', label: 'Title', value: (t: TicketExportTicket): unknown => t.title },
-      { key: 'description', label: 'Description', value: (t: TicketExportTicket): unknown => descriptionToText(t.description) },
+      { key: 'description', label: 'Description', value: (t: TicketExportTicket): unknown => descriptionCells ? null : descriptionToText(t.description) },
       { key: 'workspace', label: 'Workspace', value: (): unknown => workspaceName },
       { key: 'project', label: 'Project', value: (t: TicketExportTicket): unknown => t.project?.name ?? board.project?.name ?? null },
       { key: 'board', label: 'Board', value: (): unknown => board.name },
@@ -244,7 +253,16 @@ export class TicketReportXlsxBuilder {
       buildRow(columns.map(column => column.value(t))),
     );
 
-    return XLSX.utils.aoa_to_sheet([buildRow(headers), ...rows]);
+    const worksheet = XLSX.utils.aoa_to_sheet([buildRow(headers), ...rows]);
+    const descriptionColumn = columns.findIndex(column => column.key === 'description');
+    if (descriptionCells && descriptionColumn >= 0) {
+      tickets.forEach((ticket, index) => descriptionCells.push({
+        worksheet,
+        address: XLSX.utils.encode_cell({ r: index + 1, c: descriptionColumn }),
+        ticket,
+      }));
+    }
+    return worksheet;
   }
 
   private buildLinksSheet(links: TicketExportLink[]): XLSX.WorkSheet {

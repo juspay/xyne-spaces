@@ -1,4 +1,6 @@
 import { apiInstance } from '../services/clients/apiClient';
+import type { TicketReportDownloadWire } from '@xyne/shared';
+import { createTicketReportBlob } from '../utils/ticketReportDownload';
 
 export type TicketExportStatus =
   | 'PENDING'
@@ -54,16 +56,13 @@ export const ticketReportsApi = {
     request: TicketExportDownloadRequest,
   ): Promise<{ blob: Blob; fileName: string }> => {
     try {
-      const res = await apiInstance.post('/ticket-reports/exports/download', request, {
-        responseType: 'blob',
-      });
-      const disposition = String(res.headers['content-disposition'] || '');
-      const match = disposition.match(/filename="?([^"]+)"?/);
-      const fileName =
-        match?.[1] ?? `ticket-export-${'exportId' in request ? request.exportId : Date.now()}.xlsx`;
-      return { blob: res.data as Blob, fileName };
+      // JSON must pass through the transit response interceptor before XLSX serialization.
+      const res = await apiInstance.post<TicketReportDownloadWire>('/ticket-reports/exports/data', request);
+      return { blob: await createTicketReportBlob(res.data), fileName: res.data.fileName };
     } catch (error) {
       const data = (error as { response?: { data?: unknown } })?.response?.data;
+      const message = getErrorMessage(data);
+      if (message) throw new Error(message);
       if (data instanceof Blob) {
         try {
           const parsed: unknown = JSON.parse(await data.text());

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { convert as htmlToText } from 'html-to-text';
 import { UnreadableString, isUnreadableSchema, reveal, unreadableString } from './unreadable-string.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from '../forwardedMessage.js';
 import {
@@ -368,7 +369,15 @@ export const markdownContentTemplate = defineComposeTemplate({
 });
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
+/** Description conversion runs next to plaintext, never on ciphertext in the report service. */
+export const ticketExportDescriptionTemplate = defineComposeTemplate({
+  name: 'ticketExportDescription',
+  inputs: z.object({ description: unreadableString() }),
+  build: ({ description }) => htmlToText(description, { wordwrap: false }).trim().slice(0, 32766),
+});
+
 export const COMPOSE_TEMPLATES = {
+  ticketExportDescription: ticketExportDescriptionTemplate,
   forwardedMessage: forwardedMessageTemplate,
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,

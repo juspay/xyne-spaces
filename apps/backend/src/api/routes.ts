@@ -1248,6 +1248,7 @@ export const routes = implement(api, {
   },
   ticketReports: {
     downloadExport: ticketReportController.downloadExport,
+    downloadData: ticketReportController.downloadData,
   },
   notionMigration: {
     oauthCallback: notionOAuthCallback,

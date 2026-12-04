@@ -2,7 +2,7 @@ export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './extr
 export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts } from './extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './define.js';
 export { UnreadableString, hasText, reveal, unreadableString } from './unreadable-string.js';
-export { COMPOSE_TEMPLATES, defineComposeTemplate, forwardedMessageEditTemplate, forwardedMessageTemplate, initialMessageMdTemplate, isComposeTemplateName, parentMessageMdTemplate, repliesMdAddReplierTemplate, runComposeTemplate, botMessageContentTemplate, markdownContentTemplate, slackMentionTargetsSchema } from './compose.js';
+export { ticketExportDescriptionTemplate, COMPOSE_TEMPLATES, defineComposeTemplate, forwardedMessageEditTemplate, forwardedMessageTemplate, initialMessageMdTemplate, isComposeTemplateName, parentMessageMdTemplate, repliesMdAddReplierTemplate, runComposeTemplate, botMessageContentTemplate, markdownContentTemplate, slackMentionTargetsSchema } from './compose.js';
 export type { ComposeInputs, ComposeResult, ComposeTemplate, ComposeTemplateName } from './compose.js';
 export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './define.js';
 export { matchesRoute, normalizeRequestPath } from './route-match.js';
@@ -22,3 +22,6 @@ export { activityPayloadSchema } from '../api/activity/index.js';
 export { authUser } from '../api/auth/index.js';
 export { deskMetricsQuery, deskMetricsResponse } from '../api/desk-metrics/index.js';
 export { TagMethodSchema, CreateTagBodySchema, UpdateTagBodySchema, DeleteTagBodySchema, SetManualTagsBodySchema, CreateTagsConfigBodySchema, UpdateTagsConfigBodySchema } from '../api/tags/index.js';
+
+export { ticketReportDownloadSchema } from '../api/ticket-reports/index.js';
+export type { TicketReportDownload, TicketReportDownloadWire } from '../api/ticket-reports/index.js';

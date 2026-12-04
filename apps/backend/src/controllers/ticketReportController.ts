@@ -22,6 +22,22 @@ function toExportUser(user: AuthenticatedUser | undefined) {
 }
 
 export class TicketReportController {
+  downloadData = controller(api.ticketReports.downloadData, {
+    checks: { acl: routeAcl() },
+    encryptAnswer: 'session',
+  }, async input => {
+    try {
+      const body = downloadTicketExportRequestSchema.parse(input.body);
+      return await ticketReportService.downloadExportData(body, toExportUser(input.user));
+    } catch (error) {
+      const statusCode = error instanceof z.ZodError ? 400 : error instanceof AppError ? error.statusCode : 500;
+      throw new ContractError(statusCode, {
+        success: false,
+        error: error instanceof z.ZodError ? (error.issues as unknown as Record<string, unknown>) : error instanceof AppError ? error.message : 'Failed to download export',
+      });
+    }
+  });
+
   /** POST /api/ticket-reports/exports/download: the export as an .xlsx file. */
   downloadExport = controller(api.ticketReports.downloadExport, { checks: { acl: routeAcl() } }, async (input, reply) => {
     try {

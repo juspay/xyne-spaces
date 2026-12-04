@@ -2,6 +2,7 @@ import { z } from 'zod';
 import * as XLSX from 'xlsx';
 import {
   AccessType,
+  type TicketReportDownload,
   ProjectType,
   TicketPriority,
   TicketStatusV2,
@@ -22,6 +23,9 @@ import {
   TicketExportActivity,
 } from '@/services/ticketReportXlsxBuilder';
 import { logger } from '@/utils/logger';
+import { config } from '@/config/env';
+import { buildTicketReportDownload } from './ticketReportDownload';
+import type { DescriptionCell } from './ticketReportXlsxBuilder';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -259,10 +263,13 @@ export class TicketReportService {
     };
   }
 
+  private async generateExport(exportId: string, workspaceId: string, structured: true): Promise<TicketReportDownload>;
+  private async generateExport(exportId: string, workspaceId: string, structured?: false): Promise<{ buffer: Buffer; fileName: string }>;
   private async generateExport(
     exportId: string,
     workspaceId: string,
-  ): Promise<{ buffer: Buffer; fileName: string }> {
+    structured = false,
+  ): Promise<TicketReportDownload | { buffer: Buffer; fileName: string }> {
     const exportRecord = await prisma.ticketExport.findFirst({
       where: { id: exportId, workspaceId },
     });
@@ -353,6 +360,7 @@ export class TicketReportService {
       }
 
       const generatedAt = new Date();
+      const descriptionCells: DescriptionCell[] | undefined = structured ? [] : undefined;
       const workbook = ticketReportXlsxBuilder.buildWorkbook({
         exportId,
         workspaceName: workspace.name,
@@ -369,20 +377,19 @@ export class TicketReportService {
         linkedTicketsByBoard,
         activities,
         columnsByBoard: filters.columnsByBoard,
-      });
+      }, descriptionCells);
 
-      const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
-      if (buffer.length === 0) {
-        throw new Error('Generated workbook is empty');
-      }
-
-      const fileName = `ticket-report-${workspace.name}-${formatFileStamp(new Date())}.xlsx`.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const fileName = `ticket-report-${formatFileStamp(generatedAt)}.xlsx`;
+      const result = structured
+        ? await buildTicketReportDownload(workbook, descriptionCells!, workspaceId, fileName)
+        : { buffer: XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }) as Buffer, fileName };
+      if ('buffer' in result && result.buffer.length === 0) throw new Error('Generated workbook is empty');
       await prisma.ticketExport.updateMany({
         where: { id: exportId, workspaceId },
         data: { status: 'READY', updatedAt: new Date() },
       });
-      logger.info(`[TicketReportService] Export ${exportId} generated for direct download: ${buffer.length} bytes`);
-      return { buffer, fileName };
+      logger.info(`[TicketReportService] Export ${exportId} generated for direct download`);
+      return result;
     } catch (error) {
       await prisma.ticketExport.updateMany({
         where: { id: exportId, workspaceId },
@@ -416,6 +423,19 @@ export class TicketReportService {
   }
 
   async downloadExport(input: DownloadTicketExportRequestInput, user: AuthenticatedUser) {
+    if (config.enc.apiClientEncryptionEnabled) {
+      throw badRequest('Use the encrypted report data endpoint with an updated client');
+    }
+    const record = await this.resolveDownloadExport(input, user);
+    return this.generateExport(record.id, record.workspaceId);
+  }
+
+  async downloadExportData(input: DownloadTicketExportRequestInput, user: AuthenticatedUser) {
+    const record = await this.resolveDownloadExport(input, user);
+    return this.generateExport(record.id, record.workspaceId, true);
+  }
+
+  private async resolveDownloadExport(input: DownloadTicketExportRequestInput, user: AuthenticatedUser) {
     const record =
       'exportId' in input
         ? await prisma.ticketExport.findFirst({
@@ -433,7 +453,7 @@ export class TicketReportService {
 
     const filters = this.normalizeFilters(record.filters);
     await this.assertCanAccessExport(user, record.workspaceId, filters.projectId ?? null);
-    return this.generateExport(record.id, record.workspaceId);
+    return record;
   }
 
   private async assertCanCreateExport(

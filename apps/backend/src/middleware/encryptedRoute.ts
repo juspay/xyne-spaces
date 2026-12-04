@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction, type RequestHandler } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { logger } from '@/utils/logger';
@@ -63,6 +63,20 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
  */
 export function encryptedAnswer() {
   return [enterDekPassthrough, transformResponse];
+}
+
+/** Session downloads must fail closed rather than read database plaintext without a caller. */
+export function encryptedSessionAnswer(): RequestHandler[] {
+  return [
+    (req, _res, next) => {
+      if (config.enc.apiClientEncryptionEnabled &&
+          (!config.enc.enableDbEncryption || !req.user?.sid || !hasTransitCaller(transitCaller(req)))) {
+        return next(new AppError('Encrypted download requires database encryption and a transit session', 400));
+      }
+      next();
+    },
+    ...encryptedAnswer(),
+  ];
 }
 
 export type EncryptedRouteOptions = {
