@@ -9,7 +9,7 @@ import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
-import { findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
+import { cleanRepoAddress, findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
 // asks claw-auth for a sandbox's signed repo list
 import { gitScopeForProfile, SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
 import {
@@ -815,7 +815,8 @@ export function buildRepoCloneCommand(
     "git clone",
     config.cloneDepth ? `--depth ${config.cloneDepth}` : "",
     `--branch ${baseBranch}`,
-    config.repoUrl,
+    // without any login: a profile's address is plain text, a credential in it must not reach the sandbox
+    cleanRepoAddress(config.repoUrl),
     config.workDir,
   ]
     .filter(Boolean)
@@ -2484,7 +2485,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         // prebakes the clone), but kept as a safety net for older / bare
         // sandbox templates that haven't been migrated.
         const cloneCmd = buildRepoCloneCommand(config, baseBranch);
-        log.push(`No baked clone — cloning ${config.repoUrl} (${baseBranch})...`);
+        log.push(`No baked clone — cloning ${cleanRepoAddress(config.repoUrl ?? "")} (${baseBranch})...`);
         const cloneJobId = await session.commands.runDetached(cloneCmd);
         await pollUntilDone(cloneJobId, "git clone", config.cloneTimeoutMs ?? 5 * 60_000);
         log.push("Cutting branch: " + branchName);

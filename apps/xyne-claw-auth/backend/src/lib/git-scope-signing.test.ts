@@ -185,6 +185,94 @@ describe("decideGitScope", () => {
   });
 
 
+  it("the shared read-only sandbox's list is fetch-only; every other profile stays fetch-and-push", () => {
+    const access = (decision: ReturnType<typeof decide>, tpl: string) => {
+      if (!decision.ok) throw new Error(decision.error);
+      const verified = verifyGitScope(decision.token, {
+        keys: { "git-scope-test": publicPem },
+        expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: tpl },
+        now: NOW + 10,
+      });
+      if (!verified.ok) throw new Error(verified.reason);
+      return verified.scope.repos;
+    };
+    const sbx: RepoConfigOverride = {
+      key: "sbx-git",
+      workspaceId: "ws-a",
+      enabled: true,
+      config: profile("sbx-git", undefined, "sbx-git-template", ["https://github.com/acme/alpha.git", "ssh://git@ssh.bitbucket.example.net/lp/torana.git"]),
+    };
+    expect(access(decide({ profile: "sbx-git", template: "sbx-git-template" }, { workspaceId: "ws-a" }, [sbx]), "sbx-git-template")).toEqual([
+      { repo: "bitbucket.example.net/lp/torana", access: "r" },
+      { repo: "github.com/acme/alpha", access: "r" },
+    ]);
+    // the same repos on any other profile key are signed as before
+    const other: RepoConfigOverride = { ...sbx, key: "sbx-git-like", config: { ...sbx.config, slug: "sbx-git-like" } };
+    expect(access(decide({ profile: "sbx-git-like", template: "sbx-git-template" }, { workspaceId: "ws-a" }, [other]), "sbx-git-template")).toEqual([
+      { repo: "bitbucket.example.net/lp/torana", access: "rw" },
+      { repo: "github.com/acme/alpha", access: "rw" },
+    ]);
+  });
+
+  it("a profile saved earlier with a login in its address is still signed, and the list carries no login", () => {
+    const old: RepoConfigOverride = { key: "old", workspaceId: "ws-a", enabled: true, config: profile("old", "https://x-access-token:ghs_SECRET@github.com/acme/alpha.git") };
+    const decision = decide({ profile: "old" }, { workspaceId: "ws-a" }, [old]);
+    if (!decision.ok) throw new Error(decision.error);
+    const verified = verifyGitScope(decision.token, {
+      keys: { "git-scope-test": publicPem },
+      expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: "ws-template" },
+      now: NOW + 10,
+    });
+    if (!verified.ok) throw new Error(verified.reason);
+    expect(verified.scope.repos).toEqual([{ repo: "github.com/acme/alpha", access: "rw" }]);
+    const payload = Buffer.from(decision.token.split(".")[1] ?? "", "base64url").toString("utf8");
+    expect(payload).not.toContain("ghs_SECRET");
+    expect(payload).not.toContain("x-access-token");
+  });
+
+  describe("template rule: a profile may only use a template whose baked repos are on its list", () => {
+    const builtIns = {
+      lotus: profile("lotus", "ssh://git@ssh.bitbucket.example.net/lp/torana.git", "lotus-workspace-template", ["ssh://git@ssh.bitbucket.example.net/lp/pluto.git"]),
+    };
+    const sign = (over: Record<string, unknown>, rows: RepoConfigOverride[]) =>
+      decideGitScope({
+        request: parsed(over),
+        run: { workspaceId: "ws-a" },
+        configs: buildEffectiveRepoConfigs(rows, builtIns, "ws-a"),
+        key: KEY,
+        now: NOW,
+        builtIns,
+      });
+    const row = (key: string, repoUrl: string, template: string, aux: string[] = []): RepoConfigOverride => ({
+      key,
+      workspaceId: "ws-a",
+      enabled: true,
+      config: profile(key, repoUrl, template, aux),
+    });
+
+    it("refuses a workspace profile that picks another profile's template without listing its repos, naming them", () => {
+      const sneaky = row("sneaky", "https://github.com/acme/mine.git", "lotus-workspace-template");
+      const decision = sign({ profile: "sneaky", template: "lotus-workspace-template" }, [sneaky]);
+      expect(decision).toMatchObject({ ok: false, status: 403 });
+      expect(JSON.stringify(decision)).toContain("bitbucket.example.net/lp/pluto");
+      expect(JSON.stringify(decision)).toContain("bitbucket.example.net/lp/torana");
+    });
+
+    it("signs the same profile once it lists every baked repo", () => {
+      const honest = row("honest", "https://github.com/acme/mine.git", "lotus-workspace-template", [
+        "ssh://git@ssh.bitbucket.example.net/lp/torana.git",
+        "ssh://git@ssh.bitbucket.example.net/lp/pluto.git",
+      ]);
+      expect(sign({ profile: "honest", template: "lotus-workspace-template" }, [honest])).toMatchObject({ ok: true, repoCount: 3 });
+    });
+
+    it("leaves a template with nothing baked in open to any profile, and signs the built-in itself", () => {
+      const plain = row("plain", "https://github.com/acme/mine.git", "kata-workspace-template");
+      expect(sign({ profile: "plain", template: "kata-workspace-template" }, [plain])).toMatchObject({ ok: true, repoCount: 1 });
+      expect(sign({ profile: "lotus", template: "lotus-workspace-template" }, [])).toMatchObject({ ok: true, repoCount: 2 });
+    });
+  });
+
   it("template family: base and rotation copies pass, anything else is refused", () => {
     const base = DEFAULT_REPO_CONFIGS["xyne-spaces"]!.template;
     expect(base).toBe("agent-workspace-gvisor-template");

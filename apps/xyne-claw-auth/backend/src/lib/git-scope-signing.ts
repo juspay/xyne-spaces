@@ -15,13 +15,16 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import {
   GitScopeError,
+  SHARED_SANDBOX_PROFILE_KEY,
+  bakedReposMissingFromProfile,
   gitScopeReposForProfile,
   isSameTemplateFamily,
   signGitScope,
+  templateRuleMessage,
   type RepoConfigMap,
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
-import { SANDBOX_REPO_KEY_PATTERN } from "./sandbox-repo-configs.js";
+import { SANDBOX_REPO_KEY_PATTERN, templateDiskRecord } from "./sandbox-repo-configs.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 
@@ -124,6 +127,8 @@ export function decideGitScope(input: {
   configs: RepoConfigMap;
   key: GitScopeSigningKey;
   now: number;
+  /** What each template's disk holds. Defaults to templateDiskRecord(); tests pass their own. */
+  builtIns?: RepoConfigMap;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
   const config = Object.hasOwn(configs, request.profile) ? configs[request.profile] : undefined;
@@ -132,12 +137,19 @@ export function decideGitScope(input: {
     return { ok: false, status: 400, error: `template is not the template of profile "${request.profile}"` };
   }
   let repos: string[];
+  let missing: string[];
   try {
     repos = gitScopeReposForProfile({ ...config, slug: request.profile });
+    // every repo baked into the profile's template must be on the profile's own list
+    missing = bakedReposMissingFromProfile(input.builtIns ?? templateDiskRecord(), { ...config, slug: request.profile });
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, status: 500, error: err.message };
     throw err;
   }
+  if (missing.length > 0) {
+    return { ok: false, status: 403, error: templateRuleMessage(request.profile, config.template, missing) };
+  }
+  const access = request.profile === SHARED_SANDBOX_PROFILE_KEY ? ("r" as const) : ("rw" as const);
   const token = signGitScope(
     {
       v: 1,
@@ -147,8 +159,8 @@ export function decideGitScope(input: {
       profile: request.profile,
       iat: now,
       exp: request.endTime,
-      // Every repo read-write for now; the gateway decides public vs private.
-      repos: repos.map((repo) => ({ repo, access: "rw" as const })),
+      // The shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push.
+      repos: repos.map((repo) => ({ repo, access })),
     },
     key.privateKeyPem,
     key.kid,
