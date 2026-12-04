@@ -239,7 +239,7 @@ router.get(
   }),
 );
 
-router.patch(
+router.post(
   '/connections/:connectionId',
   supportAdminAuth,
   handle(async (req, res, workspaceId) => {
@@ -256,8 +256,8 @@ router.patch(
   }),
 );
 
-router.delete(
-  '/connections/:connectionId',
+router.post(
+  '/connections/:connectionId/delete',
   supportAdminAuth,
   handle(async (req, res, workspaceId) => {
     await callConnectionService.remove(workspaceId, String(req.params.connectionId));
@@ -302,7 +302,7 @@ router.get(
   }),
 );
 
-router.put(
+router.post(
   '/desks/:channelId/call-settings',
   handle(async (req, res, workspaceId) => {
     const channelId = String(req.params.channelId);
@@ -322,8 +322,8 @@ router.put(
   }),
 );
 
-router.delete(
-  '/desks/:channelId/call-settings',
+router.post(
+  '/desks/:channelId/call-settings/delete',
   handle(async (req, res, workspaceId) => {
     const channelId = String(req.params.channelId);
     if (!(await authorizeAppDeskManager(channelId, req.user!.id, workspaceId, res))) return;
