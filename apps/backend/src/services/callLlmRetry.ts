@@ -203,6 +203,7 @@ export async function executeStreamingLlmRequest(
     // Never direct to LiteLLM: there is no plaintext transcript here to send.
     if (!isGatewayLlmEnabled() || !PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) || !options.callId) {
       logger.warn(`[${callId}] ${options.operation}_skipped`, { reason: 'sealed_transcript_needs_gateway' });
+      logger.warn(`[${callId}] e2ee: backend_llm_refused`, { operation: options.operation, reason: 'needs_gateway_or_not_allowed' });
       return { ok: false, reason: 'litellm_credentials_missing' };
     }
     return runPlaintextOnGateway(options);

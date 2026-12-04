@@ -119,6 +119,10 @@ class TranscriptionAgentController {
 
       const { hasTranscript, sealed } = validationResult.data;
       logger.info(`[TranscriptReady] hasTranscript=${hasTranscript} sealed=${!!sealed} entries=${sealed?.stats?.entryCount ?? 'n/a'} for call ${callId}`);
+      logger.info(`[${callId}] e2ee: backend_transcript_ready`, {
+        transcript: sealed ? 'sealed' : hasTranscript ? 'PLAINTEXT' : 'none',
+        entries: sealed?.stats?.entryCount,
+      });
 
       // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message —
       // route straight to their own pipeline, skipping the message lookup entirely.
@@ -203,6 +207,12 @@ class TranscriptionAgentController {
         }
       }
       const sealing = transcriptKey ? { transcriptKey } : {};
+      logger.info(`[${callId}] e2ee: backend_agent_key_relayed`, {
+        transcriptSealing: transcriptKey ? 'on' : 'off',
+        keyVersion: transcriptKey?.keyVersion,
+        // The backend only relays: the grant opens with the agent's own key, never here.
+        backendHoldsKey: false,
+      });
 
       const encryption = await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {

@@ -1639,6 +1639,15 @@ export class TranscriptService {
       detailedSummary: detailedOk ? 'ok' : 'failed',
       transcript: sealedTranscript ? 'sealed' : 'plaintext',
     });
+    if (sealedTranscript) {
+      logger.info(`[${callId}] e2ee: backend_outputs_stored`, {
+        path: 'live_call',
+        transcriptReadByBackend: false,
+        aiSummaryStored: aiSummary ? (/^ENC:v\d+\|/.test(aiSummary) ? 'ciphertext' : 'PLAINTEXT') : 'none',
+        titleStored: title ? (/^ENC:v\d+\|/.test(title) ? 'ciphertext' : 'PLAINTEXT') : 'none',
+        detailedSummaryCanvas: detailedOk ? 'written' : 'failed',
+      });
+    }
     if (detailedOk && detailedSummary.rawSummary) {
       await emitCallSummaryReadyToApp(callId, detailedSummary.rawSummary);
     }

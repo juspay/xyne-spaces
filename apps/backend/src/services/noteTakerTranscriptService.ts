@@ -381,6 +381,15 @@ class NoteTakerTranscriptService {
       detailedSummaryCanvasId: detailedSummary?.canvasId,
       markedItems: detailedSummary?.markedItems.length ?? 0,
     });
+    if (sealedTranscript) {
+      logger.info(`[${callId}] e2ee: backend_outputs_stored`, {
+        path: 'note_taker',
+        transcriptReadByBackend: false,
+        aiSummaryStored: aiSummary ? (/^ENC:v\d+\|/.test(aiSummary) ? 'ciphertext' : 'PLAINTEXT') : 'none',
+        titleStored: title ? (/^ENC:v\d+\|/.test(title) ? 'ciphertext' : 'PLAINTEXT') : 'none',
+        detailedSummaryCanvas: detailedSummary ? 'written' : 'failed',
+      });
+    }
     // Notified once everything is stored, as on the direct path.
     if (detailedSummary) {
       await this.notifySummaryReady(call, detailedSummary.rawSummary);

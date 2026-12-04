@@ -157,6 +157,16 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
     egressKeyVersion: config.internal.transitProxyEgressKeyVersion,
     sealedTranscript: task.transcript ? task.transcript.sealed.length : 0,
   });
+  if (task.transcript) {
+    const prompt = messages.map(m => m.content).join('\n');
+    run.log('e2ee: backend_llm_request_sealed', {
+      transcriptInPrompt: 'placeholder_only',
+      placeholders: (prompt.match(/\{\{xyne:transcript(?:_numbered)?\}\}/g) ?? []).length,
+      sealedObjectBytes: task.transcript.sealed.length,
+      // replyAs (in every line): 'dek' = stored as workspace ciphertext; 'plaintext' = read here
+      // to build the detailed-summary canvas.
+    });
+  }
 
   // 1. Seal the chat-completions request for the proxy: the encryption service adds LiteLLM's URL
   // and key and encrypts it all to the proxy's key, so from here on it is ciphertext.

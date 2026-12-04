@@ -496,7 +496,15 @@ class RecordingService {
     await waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 });
     const { keyring } = getEncryptionState();
     if (!keyring) throw new Error('Transit keys are not ready to open this transcript');
-    return openSealedTranscript(keyring, response.data);
+    const opened = await openSealedTranscript(keyring, response.data);
+    // Counts only: the text never leaves this tab.
+    console.info('[e2ee] transcript opened in this browser', {
+      callId,
+      keyVersion: response.data.keyVersion,
+      entries: opened.stats?.entryCount,
+      chars: opened.formatted.length,
+    });
+    return opened;
   }
 
   /**

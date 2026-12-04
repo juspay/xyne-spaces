@@ -869,6 +869,13 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
     throw new ContractError(503, { success: false, error: 'Transcript key unavailable' });
   }
   logger.info(`[${callId}] sealed_transcript_granted`, { userId, key_version: key.keyVersion, bytes: sealed.sealed.length });
+  logger.info(`[${callId}] e2ee: backend_viewer_grant_relayed`, {
+    userId,
+    keyVersion: key.keyVersion,
+    sealedObjectBytes: sealed.sealed.length,
+    // Relayed as stored: opened only by this session's browser.
+    transcriptReadByBackend: false,
+  });
   reply.header('Cache-Control', 'no-store');
   return {
     success: true as const,

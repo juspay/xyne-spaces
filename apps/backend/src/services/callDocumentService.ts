@@ -2761,6 +2761,13 @@ A comprehensive detailed summary has been generated from this call.
         await flushLatest();
       }
 
+      if (sealed && detailedSummaryMarkdown) {
+        logger.info(`[${callId}] e2ee: backend_detailed_summary_sealed`, {
+          citations: (detailedSummaryMarkdown.match(/\[clf-\d+\]/g) ?? []).length,
+          chips: 'segment_number_only',
+          transcriptReadByBackend: false,
+        });
+      }
       if (!detailedSummaryMarkdown) {
         logDetailedSummaryFailed(callId, 'generation_failed');
         if (newCanvasId) {

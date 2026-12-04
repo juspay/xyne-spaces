@@ -567,6 +567,10 @@ class TranscriptionStorage:
                 f"transcript_uploaded | stage={stage}, sealed=true, file={self.storage_filename}, "
                 f"entries={stats['entryCount']}"
             )
+            logger.info(
+                f"e2ee: agent_sealed_upload | stage={stage}, entries={stats['entryCount']}, "
+                f"bytes={len(envelope)}, plaintext_written=false"
+            )
             return
 
         await asyncio.to_thread(

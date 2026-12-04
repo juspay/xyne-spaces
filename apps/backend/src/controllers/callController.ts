@@ -1312,6 +1312,7 @@ export class CallController {
     // A sealed transcript is never read here: the browser opens it (POST /calls/:callId/sealed-transcript).
     if (!isTranscriptUnlinked(call) && (await transcriptService.transcriptIsSealed(callId))) {
       logger.info(`[${callId}] download_transcript_sealed | user_id=${userId}`);
+      logger.info(`[${callId}] e2ee: backend_download_refused_sealed`, { userId, openedIn: 'browser' });
       return { ok: false, status: 409, body: { success: false, error: 'TRANSCRIPT_SEALED' } };
     }
 

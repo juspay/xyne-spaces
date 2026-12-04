@@ -65,6 +65,7 @@ def _open_transcript_key(room_name: str, transit: Optional[AgentTransit], data: 
     """
     grant = data.get("transcriptKey")
     if not grant:
+        logger.info("e2ee: agent_transcript_key_absent | transcript=plaintext_unless_required")
         return None
     if transit is None:
         raise CallSessionError("transcript key sent but the agent transit key is not configured")
@@ -76,7 +77,9 @@ def _open_transcript_key(room_name: str, transit: Optional[AgentTransit], data: 
     except AgentTransitError as e:  # messages carry no key material
         raise CallSessionError(f"transcript key: {e}") from None
     try:
-        return TranscriptKey(room_name, wrapped_key, key)
+        transcript_key = TranscriptKey(room_name, wrapped_key, key)
+        logger.info(f"e2ee: agent_transcript_key_opened | key_version={version}")
+        return transcript_key
     except SealedTranscriptError as e:
         raise CallSessionError(f"transcript key: {e}") from None
 
