@@ -81,7 +81,9 @@ type RowState =
 interface AddExistingCanvasPickerProps {
   folder: CanvasFolder;
   channelId: string;
-  onAdd: (canvases: PickerCanvas[]) => Promise<void>;
+  isChannelAdmin: boolean;
+  /** Resolves with the ids of the canvases that couldn't be added. */
+  onAdd: (canvases: PickerCanvas[]) => Promise<string[]>;
   onClose: () => void;
   /** Fits the space under the row, so the popover opens downwards. */
   maxHeight: number;
@@ -96,6 +98,7 @@ interface AddExistingCanvasPickerProps {
 const AddExistingCanvasPicker = ({
   folder,
   channelId,
+  isChannelAdmin,
   onAdd,
   onClose,
   maxHeight,
@@ -120,7 +123,10 @@ const AddExistingCanvasPicker = ({
   // Searching starts at one batch and grows while full batches come back; a new tab starts over.
   const isSearching = debouncedSearch.length > 0;
   const [searchLimit, setSearchLimit] = useState({ tab, limit: PICKER_SEARCH_PAGE });
-  if (searchLimit.tab !== tab) setSearchLimit({ tab, limit: PICKER_SEARCH_PAGE });
+  // Clearing the search starts the next one over too, so it doesn't reload every canvas.
+  if (searchLimit.tab !== tab || (!isSearching && searchLimit.limit !== PICKER_SEARCH_PAGE)) {
+    setSearchLimit({ tab, limit: PICKER_SEARCH_PAGE });
+  }
   const limit = isSearching ? searchLimit.limit : PICKER_LIMIT;
 
   const [rows, details] = useCachedQuery(
@@ -131,7 +137,15 @@ const AddExistingCanvasPicker = ({
       withLocation: true,
     }),
   );
-  const loaded = (rows ?? []) as unknown as PickerCanvas[];
+  // The query pages by updatedAt, which a move or star also bumps; the list groups by when
+  // a canvas was last edited, so sort by that too or the date headers repeat.
+  const loaded = useMemo(
+    () =>
+      ((rows ?? []) as unknown as PickerCanvas[])
+        .slice()
+        .sort((a, b) => getCanvasActivityTime(b) - getCanvasActivityTime(a)),
+    [rows],
+  );
   const isComplete = details.type === 'complete';
   // A full batch came back, so there may be older canvases beyond it.
   const mayHaveMore = loaded.length >= limit;
@@ -152,10 +166,12 @@ const AddExistingCanvasPicker = ({
   }, [isComplete, isSearching, limit, mayHaveMore]);
   const isLoading = !isComplete && loaded.length === 0;
 
-  // Same rule as the server's move check (canvas.update): the creator or a direct Editor
-  // or Owner. Access through a group or a channel doesn't count there.
+  // Same rule as the server's move check (canvas.update): the creator, a direct Editor or
+  // Owner, or an admin of the channel the canvas is in now. Access through a group or a
+  // channel doesn't count there.
   const canEdit = (canvas: PickerCanvas): boolean =>
     canvas.createdBy === currentUserId ||
+    (isChannelAdmin && (canvas.channelId ?? canvas.folder?.channelId) === channelId) ||
     (canvas.participants ?? []).some(
       participant =>
         participant.userId === currentUserId &&
@@ -206,8 +222,14 @@ const AddExistingCanvasPicker = ({
     }
     setIsAdding(true);
     try {
-      await onAdd(Array.from(selected.values()));
-      onClose();
+      const failedIds = new Set(await onAdd(Array.from(selected.values())));
+      if (failedIds.size === 0) {
+        onClose();
+        return;
+      }
+      // Stay open with only the canvases that failed still picked, to retry or leave.
+      setIsConfirmingMove(false);
+      setSelected(previous => new Map([...previous].filter(([id]) => failedIds.has(id))));
     } finally {
       setIsAdding(false);
     }
@@ -443,9 +465,12 @@ const AddExistingCanvasPicker = ({
 interface FolderAddCanvasRowProps {
   folder: CanvasFolder;
   channelId: string;
+  /** Channel admins can move any canvas in the channel (canvas.update). */
+  isChannelAdmin?: boolean;
   disabled?: boolean;
   onCreateCanvas?: (folder: CanvasFolder) => void;
-  onAddExistingCanvases?: (folder: CanvasFolder, canvases: PickerCanvas[]) => Promise<void>;
+  /** Resolves with the ids of the canvases that couldn't be added. */
+  onAddExistingCanvases?: (folder: CanvasFolder, canvases: PickerCanvas[]) => Promise<string[]>;
 }
 
 /**
@@ -455,6 +480,7 @@ interface FolderAddCanvasRowProps {
 export const FolderAddCanvasRow = ({
   folder,
   channelId,
+  isChannelAdmin = false,
   disabled = false,
   onCreateCanvas,
   onAddExistingCanvases,
@@ -575,6 +601,7 @@ export const FolderAddCanvasRow = ({
             <AddExistingCanvasPicker
               folder={folder}
               channelId={channelId}
+              isChannelAdmin={isChannelAdmin}
               onAdd={canvases => onAddExistingCanvases(folder, canvases)}
               onClose={() => setIsPickerOpen(false)}
               maxHeight={pickerMaxHeight}

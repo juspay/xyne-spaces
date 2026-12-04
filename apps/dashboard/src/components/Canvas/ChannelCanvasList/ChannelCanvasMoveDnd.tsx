@@ -24,6 +24,13 @@ const channelCanvasCollisionDetection: CollisionDetection = args => {
   return pointerCollisions.length > 0 ? pointerCollisions : closestCenter(args);
 };
 
+/**
+ * Whole-row drags start after a few pixels and every folder row is a target, so the
+ * nearest-target fallback would move a canvas dropped outside the list. Only a target
+ * under the pointer counts.
+ */
+const rowDragCollisionDetection: CollisionDetection = args => pointerWithin(args);
+
 interface ChannelCanvasMoveDndProviderProps {
   children: React.ReactNode;
   onMoveCanvas?: ((canvas: Canvas, folderId: string | null) => void | Promise<void>) | undefined;
@@ -68,7 +75,9 @@ export const ChannelCanvasMoveDndProvider: React.FC<ChannelCanvasMoveDndProvider
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={channelCanvasCollisionDetection}
+      collisionDetection={
+        dragWholeRow ? rowDragCollisionDetection : channelCanvasCollisionDetection
+      }
       onDragEnd={handleDragEnd}
     >
       {children}

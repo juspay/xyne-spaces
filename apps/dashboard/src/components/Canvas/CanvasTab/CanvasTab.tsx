@@ -881,10 +881,10 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
   // "+ Add canvas" → "Add existing canvas": move each picked canvas into the folder (and so
   // into this channel). The server re-checks every one (edit access, channel membership).
   const handleAddExistingCanvases = useCallback(
-    async (folder: CanvasFolder, picked: PickerCanvas[]): Promise<void> => {
+    async (folder: CanvasFolder, picked: PickerCanvas[]): Promise<string[]> => {
       if (isChannelArchived) {
         toast.error('Cannot add canvases', { description: 'This channel is archived.' });
-        return;
+        return picked.map(target => target.id);
       }
       const results = await Promise.allSettled(
         picked.map(async target => {
@@ -908,6 +908,9 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
       const failed = results.flatMap(result =>
         result.status === 'rejected' ? [result.reason as unknown] : [],
       );
+      const failedIds = picked.flatMap((target, index) =>
+        results[index]?.status === 'rejected' ? [target.id] : [],
+      );
       // Private canvases the channel isn't shared on stay hidden from its members.
       const hiddenFromChannel = added.filter(
         target =>
@@ -928,6 +931,7 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
           description: first instanceof Error ? first.message : 'Please try again.',
         });
       }
+      return failedIds;
     },
     [channelId, isChannelArchived, z],
   );

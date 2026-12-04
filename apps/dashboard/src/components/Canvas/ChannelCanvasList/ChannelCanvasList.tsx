@@ -107,7 +107,8 @@ interface ChannelCanvasListProps {
   /** The channel these canvases belong to (for adding existing canvases to a folder). */
   channelId?: string;
   /** Add existing canvases to a folder (moves them into this channel). */
-  onAddExistingCanvases?: (folder: CanvasFolder, canvases: PickerCanvas[]) => Promise<void>;
+  /** Resolves with the ids of the canvases that couldn't be added. */
+  onAddExistingCanvases?: (folder: CanvasFolder, canvases: PickerCanvas[]) => Promise<string[]>;
   /** Whether the viewer may move this canvas (no drag grip otherwise). Default: yes. */
   canMoveCanvas?: (canvas: Canvas) => boolean;
   moveDisabled?: boolean;
@@ -627,6 +628,7 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
                         <FolderAddCanvasRow
                           folder={folderGroup.folder}
                           channelId={channelId ?? ''}
+                          isChannelAdmin={canManageAllFolders}
                           disabled={isCreatingCanvas || moveDisabled}
                           {...(onCreateCanvasInFolder && {
                             onCreateCanvas: onCreateCanvasInFolder,
