@@ -25,6 +25,8 @@ export const getFieldTypeLabel = (fieldType: TicketField['type']): string => {
   switch (fieldType) {
     case 'text':
       return 'String';
+    case 'number':
+      return 'Number';
     case 'select':
       return 'Single Select';
     case 'multiselect':

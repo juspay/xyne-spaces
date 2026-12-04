@@ -64,6 +64,33 @@ const normalizeBooleanSaveValue = (value: string): 'true' | 'false' | null => {
   return null;
 };
 
+// An https:// or www. link (not http://). Brackets stay in the link only when balanced, so
+// ".../Mercury_(planet)" keeps its ")" but "(see https://x.com)" doesn't; trailing punctuation is dropped.
+const LINK_REGEX =
+  /((?:https:\/\/|(?<![\w./:@-])www\.)(?:[^\s<()[\]]|\([^\s<()]*\)|\[[^\s<[\]]*\])*(?:[^\s<()[\].,:;"'!?]|\([^\s<()]*\)|\[[^\s<[\]]*\]))/i;
+
+// Turn links in a text value into anchors. Clicks/keys stop at the link so they don't open the editor.
+const renderWithLinks = (text: string): React.ReactNode[] =>
+  text.split(LINK_REGEX).map((part, i) =>
+    i % 2 === 1 ? (
+      <a
+        key={i}
+        href={/^https:\/\//i.test(part) ? part : `https://${part}`}
+        target='_blank'
+        rel='noopener noreferrer'
+        className='text-primary hover:underline'
+        onClick={e => e.stopPropagation()}
+        onKeyDown={e => e.stopPropagation()}
+        data-track-category='TicketDetails'
+        data-track-name='ClickFieldLink'
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+
 // Helper to extract array from JSON value for MULTI_SELECT
 const jsonToArray = (value: ReadonlyJSONValue): string[] => {
   if (Array.isArray(value)) {
@@ -565,7 +592,9 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
         trackMetadata={JSON.stringify({ fieldName, fieldType, fieldValue })}
       >
         {displayValue ? (
-          <span className='font-medium text-foreground'>{displayValue}</span>
+          <span className='font-medium text-foreground'>
+            {fieldType === FormFieldType.STRING ? renderWithLinks(displayValue) : displayValue}
+          </span>
         ) : (
           <span className='text-muted-foreground/60'>Empty</span>
         )}
