@@ -47,6 +47,7 @@ flowchart LR
 ```
 tools/ming-call-sandbox/
 ├── Dockerfile, entrypoint.sh   the "laptop": Xvfb, fluxbox, Chromium, PulseAudio, noVNC
+├── setup.sh                    one-time setup: .env, bot login, LiveKit, image
 ├── run.sh                      build + (re)start the container, settings from .env
 ├── autojoin.sh                 send the bot into every new local call
 ├── .env.example                settings (copy to .env)
@@ -77,28 +78,27 @@ tools/ming-call-sandbox/
 
 ## Setup (once)
 
-You need Docker (tested on OrbStack, Apple silicon), the dev stack running
+You need Docker (tested on OrbStack, Apple silicon), `psql`, the dev stack running
 (`docker-compose.dev.yml`, backend on :3001, dashboard on :5173), and the company VPN for the
-Ming server.
+Ming server. Then:
 
-1. **LiveKit that works locally.** The stock `docker/livekit.yaml` sends media over UDP ports that
-   aren't published, so browsers fail with "PC manager is closed". Recreate the container with
-   working settings:
-   ```bash
-   tools/ming-call-sandbox/livekit/up.sh
-   ```
-2. **A bot account.** From `apps/backend`:
-   ```bash
-   pnpm exec dotenv -e .env.local -- pnpm exec tsx scripts/create-dev-login.ts ming-bot@xyne.ai '<password>'
-   ```
-3. **Settings.** `cp .env.example .env`, then set `MING_HOST` and `BOT_PASSWORD`.
-4. **Start it.**
-   ```bash
-   ./run.sh          # builds the image (a few minutes the first time) and starts the bot
-   ./autojoin.sh     # leave running: joins every new call
-   ```
-   Watch the bot's screen at http://localhost:6080/vnc.html?autoconnect=1&resize=scale and its
-   logs with `docker logs -f ming-call-sandbox`.
+```bash
+cd tools/ming-call-sandbox
+./setup.sh        # asks for the Ming server address; safe to re-run
+./run.sh          # start the bot: it signs in, then waits for a call
+./autojoin.sh     # leave running: sends the bot into every new call
+```
+
+`setup.sh` checks the prerequisites, writes `.env` (generating a bot password), creates the bot's
+Xyne login with `apps/backend/scripts/create-dev-login.ts`, recreates the dev LiveKit container
+with `livekit/livekit-local.yaml`, and builds the image. If your backend runs from another
+checkout, point it there: `BACKEND_DIR=/path/to/apps/backend ./setup.sh`.
+
+Why LiveKit is recreated: the stock `docker/livekit.yaml` sends media over UDP ports that aren't
+published, so browsers fail with "PC manager is closed" and calls stay pending.
+
+Watch the bot's screen at http://localhost:6080/vnc.html?autoconnect=1&resize=scale and its
+logs with `docker logs -f ming-call-sandbox`.
 
 ## Using it
 
