@@ -14,6 +14,14 @@ import aiofiles
 
 from config import set_call_id, get_logger
 from infra.storage_base import StorageBucket
+from transcription.sealed import (
+    CONTENT_TYPE as SEALED_CONTENT_TYPE,
+    SealedTranscriptError,
+    TranscriptKey,
+    legacy_path,
+    parse_jsonl,
+    sealed_path,
+)
 
 logger = get_logger(__name__)
 
@@ -250,6 +258,8 @@ class TranscriptionStorage:
         flush_every_n: int = 5,
         base_load_max_retries: int = 5,
         base_load_backoff_cap_s: float = 5.0,
+        transcript_key: Optional[TranscriptKey] = None,
+        require_sealed: bool = False,
     ):
         """
         Initialize transcription storage.
@@ -266,18 +276,37 @@ class TranscriptionStorage:
                 data loss and overwriting it. A definitive "does not exist" never retries.
             base_load_backoff_cap_s: Upper bound on the exponential backoff between
                 base-load retries.
+            transcript_key: The call's transcript key. When set, the only thing written
+                anywhere is the sealed object (transcription.sealed); no plaintext .jsonl,
+                no local file. A plaintext .jsonl left by an earlier session is folded in
+                and deleted.
+            require_sealed: Never store plaintext: without a transcript_key nothing is
+                stored at all.
         """
         self.call_id = call_id
         self.safe_call_id = safe_call_id
         self.bucket = bucket
-        self.use_buffer = use_buffer
-        
-        # Local storage path (fallback only)
-        self.local_path = f"transcriptions/{safe_call_id}.jsonl"
-        
+        self.transcript_key = transcript_key
+        self.require_sealed = require_sealed
+        self.sealed = transcript_key is not None
+        # Sealed objects are rewritten whole on each upload, so sealed storage always buffers.
+        self.use_buffer = use_buffer or self.sealed
+        use_buffer = self.use_buffer
+        # Stats of the last sealed upload (counts only), for transcript-ready.
+        self.last_stats: Optional[dict] = None
+        self._legacy_filename = legacy_path(safe_call_id)
+        self._delete_legacy = False
+
+        # Local storage path (plaintext fallback, only when not sealed and not required)
+        self.local_path = legacy_path(safe_call_id)
+
         # Cloud storage settings
-        self.storage_filename = f"transcriptions/{safe_call_id}.jsonl" if bucket else None
+        if bucket:
+            self.storage_filename = sealed_path(safe_call_id) if self.sealed else legacy_path(safe_call_id)
+        else:
+            self.storage_filename = None
         self.storage_buffer = [] if use_buffer else None
+        self._dropped_unsealed = 0
 
         # Cloud streamer for production mode (real-time streaming)
         self.cloud_streamer: Optional[CloudStreamer] = None
@@ -311,7 +340,11 @@ class TranscriptionStorage:
         self._base_load_max_retries = max(1, base_load_max_retries)
         self._base_load_backoff_cap_s = base_load_backoff_cap_s
 
-        if use_buffer:
+        if self.sealed:
+            logger.info(f"storage_sealed | mode=buffered, cloud_available={bucket is not None}")
+        elif require_sealed:
+            logger.error("storage_unsealed_refused | reason=no_transcript_key, transcript_stored=false")
+        elif use_buffer:
             logger.info(f"storage_buffering_enabled | mode=buffered, cloud_available=true")
         elif bucket:
             logger.info(f"storage_streaming_enabled | mode=streaming, cloud_available=true")
@@ -329,6 +362,13 @@ class TranscriptionStorage:
         # buffering them where they would never be flushed and would leak memory.
         if self._closed:
             logger.warning(f"transcription_write_after_close | call_id={self.call_id}, dropped=true")
+            return
+
+        # Plaintext is never stored once sealing is required and there is no key.
+        if self.require_sealed and not self.sealed:
+            self._dropped_unsealed += 1
+            if self._dropped_unsealed == 1:
+                logger.error("transcription_unsealed_dropped | reason=no_transcript_key")
             return
 
         # Streaming mode: write directly to cloud via background thread
@@ -354,8 +394,9 @@ class TranscriptionStorage:
                     task.add_done_callback(self._on_flush_task_done)
             return
 
-        # Local storage fallback (only when cloud storage is not configured)
-        if self.bucket is None:
+        # Local storage fallback (only when cloud storage is not configured, and never
+        # for a sealed call: plaintext on the pod's disk is what sealing exists to avoid)
+        if self.bucket is None and not self.sealed:
             try:
                 json_line = json.dumps(event) + "\n"
                 os.makedirs("transcriptions", exist_ok=True)
@@ -425,6 +466,19 @@ class TranscriptionStorage:
         for attempt in range(1, self._base_load_max_retries + 1):
             try:
                 exists = await asyncio.to_thread(self.bucket.blob_exists, self.storage_filename)
+                if not exists and self.sealed:
+                    # A plaintext transcript from a session before sealing: fold it in, then
+                    # delete it once the sealed object holding it is written.
+                    legacy = await asyncio.to_thread(self.bucket.blob_exists, self._legacy_filename)
+                    if legacy:
+                        raw = await asyncio.to_thread(self.bucket.download_as_bytes, self._legacy_filename)
+                        base = raw.decode("utf-8")
+                        if base and not base.endswith("\n"):
+                            base += "\n"
+                        logger.info(f"[STORAGE:APPEND] Folding in plaintext transcript | size={len(base)} bytes")
+                        self._base_content = base
+                        self._delete_legacy = True
+                        return
                 if not exists:
                     # Definitive: nothing to append to. Safe to start fresh.
                     logger.info(f"[STORAGE:APPEND] No existing transcript found, starting fresh")
@@ -432,7 +486,14 @@ class TranscriptionStorage:
                     return
 
                 raw = await asyncio.to_thread(self.bucket.download_as_bytes, self.storage_filename)
-                base = raw.decode("utf-8")
+                if self.sealed:
+                    # Same call, same key: the agent reopens what it sealed in an earlier session.
+                    # A sealed object that doesn't open is not retried and not overwritten blindly:
+                    # it raises out of the upload, so this session's transcript can't destroy it.
+                    entries = self.transcript_key.open_transcript(raw)
+                    base = "".join(json.dumps(e) + "\n" for e in entries)
+                else:
+                    base = raw.decode("utf-8")
                 if base and not base.endswith("\n"):
                     base += "\n"
                 line_count = len(base.strip().split("\n")) if base.strip() else 0
@@ -442,6 +503,8 @@ class TranscriptionStorage:
                 )
                 self._base_content = base
                 return
+            except SealedTranscriptError:
+                raise
             except Exception as e:
                 # The object may well exist — we just couldn't read it. Retry rather than
                 # risk overwriting a prior session's transcript with an empty base.
@@ -481,6 +544,33 @@ class TranscriptionStorage:
         # so concurrent appends to the buffer can't be observed half-written.
         content = (self._base_content or "") + "".join(self.storage_buffer or [])
         if not content:
+            return
+
+        if self.sealed:
+            envelope, stats = self.transcript_key.seal_transcript(parse_jsonl(content))
+            await asyncio.to_thread(
+                self.bucket.upload_from_string,
+                self.storage_filename,
+                envelope,
+                SEALED_CONTENT_TYPE,
+            )
+            self.last_stats = stats
+            self._has_uploaded = True
+            if self._delete_legacy:
+                try:
+                    await asyncio.to_thread(self.bucket.delete_blob, self._legacy_filename)
+                    self._delete_legacy = False
+                    logger.info("legacy_plaintext_transcript_deleted")
+                except Exception:
+                    logger.error("legacy_plaintext_transcript_delete_failed", exc_info=True)
+            logger.info(
+                f"transcript_uploaded | stage={stage}, sealed=true, file={self.storage_filename}, "
+                f"entries={stats['entryCount']}"
+            )
+            logger.info(
+                f"e2ee: agent_sealed_upload | stage={stage}, entries={stats['entryCount']}, "
+                f"bytes={len(envelope)}, plaintext_written=false"
+            )
             return
 
         await asyncio.to_thread(

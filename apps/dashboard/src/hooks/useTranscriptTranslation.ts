@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import type { TranscriptTranslation } from '@xyne/shared';
-import { recordingService } from '../services/Recording/recordingService';
+import {
+  recordingService,
+  SealedTranscriptTranslationError,
+} from '../services/Recording/recordingService';
 import { logRecordingError } from '../utils/recordingUtils';
 
 export interface UseTranscriptTranslationOptions {
@@ -88,9 +91,12 @@ export function useTranscriptTranslation({
         .catch((err: unknown) => {
           if (cancelled) return;
           logRecordingError('useTranscriptTranslation', err);
-          const message = axios.isAxiosError(err)
-            ? (err.response?.data as { error?: string } | undefined)?.error
-            : undefined;
+          const message =
+            err instanceof SealedTranscriptTranslationError
+              ? err.message
+              : axios.isAxiosError(err)
+                ? (err.response?.data as { error?: string } | undefined)?.error
+                : undefined;
           setErrors(current => new Map(current).set(language, message ?? 'Please try again.'));
           setTranslatingLanguage(current => (current === language ? null : current));
         });

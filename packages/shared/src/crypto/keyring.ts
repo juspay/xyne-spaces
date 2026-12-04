@@ -47,6 +47,8 @@ export class TransitKeyUnavailableError extends Error {
 const TRANSIT_KEY_ID_PREFIX = 'tk-';
 const DERIVE_INFO = 'transit/v1';
 const SOCKET_DERIVE_INFO = 'ysweet-ws/v1';
+/** Must match CALL_VIEW_STORAGE_INFO in encryption-rust transit_keys.rs. */
+const CALL_VIEW_DERIVE_INFO = 'call-view-storage/v1';
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
 
 export function transitKeyId(version: number): string {
@@ -190,6 +192,26 @@ export class TransitKeyring {
     }
     const server = this.serverKeys.keys.find(k => k.version === version)!;
     return deriveSocketKey(this.pair, server.publicKey, fromBase64(nonce), docId);
+  }
+
+  /**
+   * The key a call-transcript grant for this session is under (encryption service
+   * `/transcription/session-grant`): the same ECDH secret and salt as the transit key, with info
+   * "call-view-storage/v1" || callId.
+   */
+  async callViewKey(version: number, callId: string): Promise<TransitAesKey> {
+    if (!this.has(version)) {
+      await this.refetch();
+      if (!this.has(version))
+        throw new Error(`Server transit key version ${version} is not available`);
+    }
+    const server = this.serverKeys.keys.find(k => k.version === version)!;
+    const label = new TextEncoder().encode(CALL_VIEW_DERIVE_INFO);
+    const call = new TextEncoder().encode(callId);
+    const info = new Uint8Array(label.length + call.length);
+    info.set(label, 0);
+    info.set(call, label.length);
+    return deriveFromShared(this.pair, server.publicKey, info);
   }
 
   private has(version: number): boolean {
