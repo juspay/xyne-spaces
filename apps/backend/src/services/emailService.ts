@@ -77,11 +77,16 @@ import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger
 import { v4 as uuidv4 } from 'uuid';
 import { marked } from 'marked';
 import { findDuplicateEmailConversation } from '@/utils/vespaDuplicateDetector';
-import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import {
+  CLASSIFICATION_PRIORITY,
+  emailClassificationQueue,
+  type IngestOrigin,
+} from '@/queues/emailClassificationQueue';
 // Disabled (LLM)
 // import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { tagGenerationPipeline } from '@/tags/pipeline';
+
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
 import { runClawAgent } from '@/services/clawAgentService';
@@ -97,6 +102,10 @@ import { updateExternalInteractionTx } from '@/bypassAcl/transactions/emailServi
 import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailService';
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationFromEmailTx } from '@/bypassAcl/transactions/emailService';
+
+// Tag-generation queue priorities, kept apart from classification's: the tag
+// pipeline already used 2 for live mail and 10 for history fetches.
+const TAG_GENERATION_PRIORITY: Record<IngestOrigin, number> = { live: 2, backfill: 10 };
 
 export function stripCitationBlock(text: string): string {
   if (!text) return text;
@@ -157,6 +166,9 @@ export interface CreateConversationWithEmailParams {
   // → the duplicate check is skipped, never widened to project-wide.
   scopeFieldValues?: DuplicateScopeFieldValue[];
   deferChannelSideEffects?: boolean;
+  // 'backfill' for history fetches: their AI classification and tag jobs queue
+  // behind live mail's. Defaults to 'live'.
+  ingestOrigin?: IngestOrigin;
   // Called once the conversation/email/ticket/thread-link transaction commits,
   // before the slower post-create side effects run.
   onThreadCommitted?: () => Promise<void>;
@@ -184,6 +196,8 @@ export interface AddEmailToConversationParams {
   receivedAt?: Date;
   /** See CreateConversationWithEmailParams.deferChannelSideEffects. */
   deferChannelSideEffects?: boolean;
+  /** See CreateConversationWithEmailParams.ingestOrigin. */
+  ingestOrigin?: IngestOrigin;
 }
 
 export interface UpdateExternalInteractionParams {
@@ -1237,6 +1251,7 @@ export class EmailService {
       // Disabled (LLM)
       // scopeFieldValues,
       deferChannelSideEffects = false,
+      ingestOrigin = 'live',
       onThreadCommitted,
     } = params;
     const normalizedRfcMessageId = normalizeRfcMessageId(rfcMessageId);
@@ -1402,12 +1417,12 @@ export class EmailService {
       channelId,
       emailId: email.id,
       groupId: groupId ?? null,
-    }).catch((err: unknown) => {
+    }, { priority: CLASSIFICATION_PRIORITY[ingestOrigin] }).catch((err: unknown) => {
       logger.error(`[Classification] Failed to enqueue classification job for ticket ${ticket.id}`, err);
     });
 
     // Enqueue tag generation for this email (fire-and-forget — must not block ingestion).
-    // Priority 1 (high) so live inbound emails are always processed before bulk historical fetches.
+    // Live mail is prioritized over history fetches (see TAG_GENERATION_PRIORITY).
     // Skip social media channels — DMs and reviews are short texts that don't benefit from LLM tagging.
     if (config.enableTagGenerationPipeline && channel.type !== ChannelType.SOCIAL_MEDIA) {
       void tagGenerationPipeline.addGenerationJob({
@@ -1415,7 +1430,7 @@ export class EmailService {
         sourceType: DESK_EMAIL_SOURCE_TYPE,
         workspaceId: channel.workspaceId,
         configKey: deskEmailConfigKey(channelId),
-      }, 2).then((jobId) => {
+      }, TAG_GENERATION_PRIORITY[ingestOrigin]).then((jobId) => {
         logger.info(`[TagFramework] Enqueued tag generation job ${jobId} for email ${email.id}`);
       }).catch((err: unknown) => {
         logger.error(`[TagFramework] Failed to enqueue tag generation job for email ${email.id}`, err);
@@ -1561,6 +1576,7 @@ export class EmailService {
         uploadedFiles = [],
         receivedAt,
         deferChannelSideEffects = false,
+        ingestOrigin = 'live',
       } = params;
 
       // Validate conversation exists
@@ -1677,7 +1693,7 @@ export class EmailService {
           sourceType: DESK_EMAIL_SOURCE_TYPE,
           workspaceId: channel.workspaceId,
           configKey: deskEmailConfigKey(conversation.channelId),
-        }, 2).then((jobId) => {
+        }, TAG_GENERATION_PRIORITY[ingestOrigin]).then((jobId) => {
           logger.info(`[TagFramework] Enqueued tag generation job ${jobId} for email ${email.id}`);
         }).catch((err: unknown) => {
           logger.error(`[TagFramework] Failed to enqueue tag generation for email ${email.id}`, err);
@@ -2330,7 +2346,7 @@ export class EmailService {
     }
 
     // Bulk-enqueue tag generation for every inserted email (fire-and-forget — must not block ingestion).
-    // Priority 10 (low) so real-time inbound emails (priority 1) always jump ahead in the queue.
+    // Backfill priority so live inbound emails always jump ahead in the queue.
     if (config.enableTagGenerationPipeline && insertedEmails.length > 0) {
       void tagGenerationPipeline.addGenerationJobs(
         insertedEmails.map(e => ({
@@ -2339,7 +2355,7 @@ export class EmailService {
           workspaceId: channel.workspaceId,
           configKey: deskEmailConfigKey(channelId),
         })),
-        10,
+        TAG_GENERATION_PRIORITY.backfill,
       ).then((count) => {
         logger.info(`[TagFramework] Enqueued ${count} tag generation jobs for thread in channel ${channelId}`);
       }).catch((err: unknown) => {
@@ -2380,13 +2396,14 @@ export class EmailService {
       //   });
       // }
 
-      // Enqueue AI classification as a Redis worker job
+      // Enqueue AI classification as a Redis worker job. Only history fetches
+      // (Gmail/Outlook refetch) ingest through here, so it queues as backfill.
       await emailClassificationQueue.getQueue().add('classify', {
         ticketId: txResult.ticketId,
         channelId,
         emailId: insertedEmails[0]!.id,
         groupId: groupId ?? null,
-      }).catch((err: unknown) => {
+      }, { priority: CLASSIFICATION_PRIORITY.backfill }).catch((err: unknown) => {
         logger.error(`[Classification] Failed to enqueue classification job for ticket ${txResult.ticketId}`, err);
       });
     }

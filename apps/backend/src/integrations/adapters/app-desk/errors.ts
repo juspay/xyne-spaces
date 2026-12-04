@@ -13,10 +13,10 @@ export class AppDeskExportError extends Error {
 }
 
 /**
- * The app is throttling us and asked for a wait this run's budget cannot
- * absorb. Distinct from a plain AppDeskExportError so the page loop can stop
- * the export *cleanly* — park the resume cursor, report `partial` — instead of
- * failing the job and letting Bull retry straight back into the same limit.
+ * The app is throttling us longer than a pull will wait. Distinct from a plain
+ * AppDeskExportError so the page loop can stop the export *cleanly* — keep the
+ * saved position, report `stopped` — instead of failing the job and letting
+ * Bull retry straight back into the same limit.
  */
 export class AppDeskExportThrottledError extends AppDeskExportError {
   constructor(

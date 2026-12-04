@@ -7,6 +7,7 @@ import type { ExternalSource } from '@prisma/client';
 import type { EmailType, FormFieldType } from '@xyne/shared';
 import { RefetchOptions, RefetchResult } from './baseRefetch';
 import type { DownloadedAttachment } from '@/services/externalAttachmentService';
+import type { IngestOrigin } from '@/queues/emailClassificationQueue';
 export type { RefetchOptions, RefetchResult };
 
 /**
@@ -35,6 +36,11 @@ export interface IngestionOptions {
   ignoreSyncCursor?: boolean;
   /** User-chosen backfill window. The only thing allowed to reach past the normal floor. */
   backfill?: { startDate: Date; endDate: Date };
+  /**
+   * Who is ingesting: a history pull passes 'backfill' so its classification
+   * and tag jobs queue behind live mail. Defaults to 'live'.
+   */
+  ingestOrigin?: IngestOrigin;
 }
 
 /**
