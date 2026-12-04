@@ -39,6 +39,8 @@ export interface EmbeddedBrowserProps {
   shown?: boolean;
   /** Told when the page starts or stops playing a video or a sound. */
   onPlaying?: (playing: boolean) => void;
+  /** Told the page's live state — loading, zoom, find results — as it changes. */
+  onLive?: (live: PageLive) => void;
 }
 
 /** A right-click in the page: the menu, where the click was, and the page's own point. */
@@ -73,6 +75,7 @@ function EmbeddedBrowserView({
   onNavigate,
   shown = true,
   onPlaying,
+  onLive,
 }: EmbeddedBrowserProps): ReactElement {
   const [view, setView] = useState<WebviewElement | null>(null);
   const viewRef = useRef<WebviewElement | null>(null);
@@ -85,6 +88,12 @@ function EmbeddedBrowserView({
   onNavigateRef.current = onNavigate;
   const onPlayingRef = useRef(onPlaying);
   onPlayingRef.current = onPlaying;
+  const onLiveRef = useRef(onLive);
+  onLiveRef.current = onLive;
+
+  useEffect(() => {
+    onLiveRef.current?.(live);
+  }, [live]);
 
   const releaseFocus = useCallback((): void => {
     void window.electronAPI?.focusHostWebContents?.();

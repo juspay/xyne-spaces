@@ -1,5 +1,5 @@
 import React, { JSX, useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Download, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Download, X, ChevronLeft, ChevronRight, PanelRightOpen } from 'lucide-react';
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../hooks/useClipboard';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -24,13 +24,15 @@ import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useGetChannelUserStatus } from '../../hooks/useChannels';
 import { queries } from '../../zero/queries';
 import { QueryResultType } from '@rocicorp/zero';
-import {
-  AttachmentRef,
-  attachmentViewerActor,
-  AttachmentViewerState,
-} from '../../machines/attachmentViewerMachine';
+import { AttachmentRef, AttachmentViewerState } from '../../machines/attachmentViewerMachine';
 import { ZoomState } from './utils';
 import { FileSearchControls, FileSearchProvider, useFileSearchContext } from './search';
+import { useAttachmentViewer } from './attachmentViewerContext';
+import { openAttachmentsInArtifactPanel } from '../ArtifactPanel/artifactPanelStore';
+import {
+  useArtifactPanelHostAvailable,
+  useEffectiveArtifactOpenMode,
+} from '../../utils/artifactOpenMode';
 
 export interface FileItem {
   fileName: string;
@@ -944,8 +946,17 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = props => {
 };
 
 // Global modal instance - connected to attachment viewer machine
-const AttachmentGalleryModalInner: React.FC = () => {
-  const state = useSelector(attachmentViewerActor, (s: AttachmentViewerState) => s);
+type GalleryPresentation = 'dialog' | 'panel';
+
+interface AttachmentGalleryInnerProps {
+  presentation: GalleryPresentation;
+}
+
+const AttachmentGalleryModalInner: React.FC<AttachmentGalleryInnerProps> = ({ presentation }) => {
+  const isPanel = presentation === 'panel';
+  const canUseSidePanel = useArtifactPanelHostAvailable();
+  const viewer = useAttachmentViewer();
+  const state = useSelector(viewer, (s: AttachmentViewerState) => s);
   const context = state.context;
   const location = useLocation();
   const search = useFileSearchContext();
@@ -1057,13 +1068,13 @@ const AttachmentGalleryModalInner: React.FC = () => {
 
   // Close modal on route change (including hash changes for canvas overlay navigation)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isPanel) return;
 
     const currentPath = location.pathname + location.hash;
     if (initialPathRef.current !== null && currentPath !== initialPathRef.current) {
-      attachmentViewerActor.send({ type: 'CLOSE' });
+      viewer.send({ type: 'CLOSE' });
     }
-  }, [location.pathname, location.hash, isOpen]);
+  }, [location.pathname, location.hash, isOpen, isPanel, viewer]);
 
   // Update machine with full thread attachments when loaded
   useEffect(() => {
@@ -1127,7 +1138,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
     setThreadDataLoaded(true);
 
     // Update machine with full thread attachments
-    attachmentViewerActor.send({
+    viewer.send({
       type: 'UPDATE',
       attachments: allAttachments,
       startIndex,
@@ -1193,19 +1204,20 @@ const AttachmentGalleryModalInner: React.FC = () => {
   }, [isOpen, hasStackNavigation, currentFileIndex, totalFiles]);
 
   // Push viewer scope for keyboard shortcuts
-  useScope('viewer', isOpen);
+  const viewerKeysActive = isOpen && !isPanel;
+  useScope('viewer', viewerKeysActive);
 
   // Navigation handlers
   const handlePrevious = useCallback(() => {
     if (!hasStackNavigation || currentFileIndex <= 0) return;
     isProgrammaticScrollRef.current = true;
-    attachmentViewerActor.send({ type: 'PREV' });
+    viewer.send({ type: 'PREV' });
   }, [hasStackNavigation, currentFileIndex]);
 
   const handleNext = useCallback(() => {
     if (!hasStackNavigation || currentFileIndex >= totalFiles - 1) return;
     isProgrammaticScrollRef.current = true;
-    attachmentViewerActor.send({ type: 'NEXT' });
+    viewer.send({ type: 'NEXT' });
   }, [hasStackNavigation, currentFileIndex, totalFiles]);
 
   // Keyboard shortcuts
@@ -1217,7 +1229,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
     },
     {
       scope: 'viewer',
-      enabled: Boolean(isOpen && hasStackNavigation && currentFileIndex > 0),
+      enabled: Boolean(viewerKeysActive && hasStackNavigation && currentFileIndex > 0),
       preventDefault: true,
       priority: 200,
     },
@@ -1231,7 +1243,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
     },
     {
       scope: 'viewer',
-      enabled: Boolean(isOpen && hasStackNavigation && currentFileIndex < totalFiles - 1),
+      enabled: Boolean(viewerKeysActive && hasStackNavigation && currentFileIndex < totalFiles - 1),
       preventDefault: true,
       priority: 200,
     },
@@ -1273,7 +1285,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
               source={null}
               fileName={currentFileName}
               attachmentId={currentAttachmentId}
-              onExpand={() => attachmentViewerActor.send({ type: 'CLOSE' })}
+              {...(isPanel ? {} : { onExpand: (): void => viewer.send({ type: 'CLOSE' }) })}
               autoPlay={shouldAutoPlayVideo}
               {...(initialTime !== undefined && { initialTime })}
             />
@@ -1305,7 +1317,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
       return (
         <ErrorState
           error={machineError}
-          onRetry={() => attachmentViewerActor.send({ type: 'RETRY' })}
+          onRetry={() => viewer.send({ type: 'RETRY' })}
           onDownload={() => void handleDownload()}
         />
       );
@@ -1364,8 +1376,8 @@ const AttachmentGalleryModalInner: React.FC = () => {
     const slideWidth = container.clientWidth;
     const newIndex = Math.round(container.scrollLeft / slideWidth);
     if (newIndex !== currentFileIndex && newIndex >= 0 && newIndex < totalFiles) {
-      if (newIndex > currentFileIndex) attachmentViewerActor.send({ type: 'NEXT' });
-      else attachmentViewerActor.send({ type: 'PREV' });
+      if (newIndex > currentFileIndex) viewer.send({ type: 'NEXT' });
+      else viewer.send({ type: 'PREV' });
     }
   }, [hasStackNavigation, currentFileIndex, totalFiles]);
 
@@ -1462,7 +1474,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
               <SlideContent
                 file={file}
                 isActive={index === currentFileIndex}
-                onExpand={() => attachmentViewerActor.send({ type: 'CLOSE' })}
+                {...(isPanel ? {} : { onExpand: (): void => viewer.send({ type: 'CLOSE' }) })}
                 {...(disableCarouselGestures && { disableGestures: true })}
                 // Pass initialTime to active video
                 initialTime={initialTime}
@@ -1492,6 +1504,17 @@ const AttachmentGalleryModalInner: React.FC = () => {
     window.setTimeout(() => setCopiedGallery(false), 1200);
   };
 
+  const handleOpenInSidePanel = (): void => {
+    const { attachments: openAttachments, currentIndex: openIndex } = viewer.getSnapshot().context;
+    openAttachmentsInArtifactPanel(openAttachments, openIndex);
+    viewer.send({ type: 'CLOSE' });
+  };
+
+  const fileSummary = `${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`;
+  const fileMetaText = hasStackNavigation
+    ? `${currentFileIndex + 1} of ${totalFiles} • ${fileSummary}`
+    : fileSummary;
+
   // Floating top bar
   const renderFloatingTopBar = (includeCloseButton: boolean): JSX.Element => (
     <div
@@ -1506,9 +1529,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
             {currentFileName}
           </Dialog.Title>
           <Dialog.Description className='text-xs text-white/90 mt-0.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]'>
-            {hasStackNavigation
-              ? `${currentFileIndex + 1} of ${totalFiles} • ${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`
-              : `${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`}
+            {fileMetaText}
           </Dialog.Description>
         </div>
         <div className='flex items-center gap-3'>
@@ -1528,6 +1549,18 @@ const AttachmentGalleryModalInner: React.FC = () => {
               )}
             </button>
           )}
+          {canUseSidePanel && (
+            <button
+              onClick={handleOpenInSidePanel}
+              data-track-category='FileViewer'
+              data-track-name='OpenInSidePanel'
+              title='Open in side panel'
+              aria-label='Open in side panel'
+              className='inline-flex items-center gap-2 justify-center w-9 h-9 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors'
+            >
+              <PanelRightOpen className='h-4 w-4' />
+            </button>
+          )}
           <button
             aria-label='Download file'
             onClick={() => void handleDownload()}
@@ -1540,7 +1573,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
           {includeCloseButton && (
             <Dialog.Close asChild>
               <button
-                onClick={() => attachmentViewerActor.send({ type: 'CLOSE' })}
+                onClick={() => viewer.send({ type: 'CLOSE' })}
                 data-track-category='FileViewer'
                 data-track-name='Close'
                 className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors'
@@ -1663,7 +1696,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
 
     return (
       <PreviewThreadPanel
-        onClose={() => attachmentViewerActor.send({ type: 'CLOSE' })}
+        onClose={() => viewer.send({ type: 'CLOSE' })}
         {...(currentAttachment?.channelId ? { channelId: currentAttachment.channelId } : {})}
         {...(currentAttachment?.conversationId
           ? { conversationId: currentAttachment.conversationId }
@@ -1690,7 +1723,7 @@ const AttachmentGalleryModalInner: React.FC = () => {
               : 'overflow-auto bg-background',
       )}
     >
-      {renderFloatingTopBar(!showThreadPanel)}
+      {!isPanel && renderFloatingTopBar(!showThreadPanel)}
       <FileSearchControls />
       <div
         className={cn(
@@ -1704,13 +1737,63 @@ const AttachmentGalleryModalInner: React.FC = () => {
     </div>
   );
 
+  const panelActionClassName =
+    'inline-flex items-center justify-center w-8 h-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors';
+
+  if (isPanel) {
+    if (!isOpen) return null;
+    return (
+      <div
+        className='h-full w-full flex flex-col bg-background'
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+      >
+        <div className='flex items-center gap-3 px-4 py-3 border-b border-border'>
+          <div className='flex-1 min-w-0'>
+            <p className='text-sm font-medium text-foreground truncate'>{currentFileName}</p>
+            <p className='text-xs text-muted-foreground mt-0.5 truncate'>{fileMetaText}</p>
+          </div>
+          <div className='flex items-center gap-1'>
+            {isImage && (
+              <button
+                onClick={() => void handleCopyImageGallery()}
+                data-track-category='FileViewer'
+                data-track-name='CopyImageGallery'
+                title='Copy Image'
+                aria-label='Copy Image'
+                className={panelActionClassName}
+              >
+                {copiedGallery ? (
+                  <CopyCopied className='h-4 w-4' />
+                ) : (
+                  <CopyDefault className='h-4 w-4' />
+                )}
+              </button>
+            )}
+            <button
+              onClick={() => void handleDownload()}
+              data-track-category='FileViewer'
+              data-track-name='DownloadFile'
+              title='Download file'
+              aria-label='Download file'
+              className={panelActionClassName}
+            >
+              <Download className='h-4 w-4' />
+            </button>
+          </div>
+        </div>
+        <div className='flex-1 min-h-0'>{attachmentPanel}</div>
+      </div>
+    );
+  }
+
   // Shared preview shell (also used by the plan preview). It owns the dialog,
   // the resize group, and the resize-aware dismiss guard; we just hand it the
   // attachment as the main panel and the thread as the (optional) side panel.
   return (
     <PreviewSplitDialog
       open={isOpen}
-      onClose={() => attachmentViewerActor.send({ type: 'CLOSE' })}
+      onClose={() => viewer.send({ type: 'CLOSE' })}
       idPrefix='attachment-viewer'
       isMobile={isMobile}
       left={attachmentPanel}
@@ -1740,27 +1823,30 @@ const AttachmentGalleryModalInner: React.FC = () => {
   );
 };
 
-export const AttachmentGalleryModal: React.FC = () => {
-  const currentIndex = useSelector(
-    attachmentViewerActor,
-    (s: AttachmentViewerState) => s.context.currentIndex,
-  );
+const AttachmentGallery: React.FC<AttachmentGalleryInnerProps> = ({ presentation }) => {
+  const viewer = useAttachmentViewer();
+  const currentIndex = useSelector(viewer, (s: AttachmentViewerState) => s.context.currentIndex);
   const attachmentId = useSelector(
-    attachmentViewerActor,
+    viewer,
     (s: AttachmentViewerState) => s.context.attachments[s.context.currentIndex]?.attachmentId,
   );
-  const isOpen = useSelector(
-    attachmentViewerActor,
-    (s: AttachmentViewerState) => s.value !== 'closed',
-  );
+  const isOpen = useSelector(viewer, (s: AttachmentViewerState) => s.value !== 'closed');
 
   return (
     <FileSearchProvider
       resetKey={`${isOpen ? 'open' : 'closed'}|${currentIndex}|${attachmentId ?? ''}`}
     >
-      <AttachmentGalleryModalInner />
+      <AttachmentGalleryModalInner presentation={presentation} />
     </FileSearchProvider>
   );
 };
+
+export const AttachmentGalleryModal: React.FC = () => {
+  const mode = useEffectiveArtifactOpenMode();
+  if (mode === 'side-panel') return null;
+  return <AttachmentGallery presentation='dialog' />;
+};
+
+export const AttachmentSidePanel: React.FC = () => <AttachmentGallery presentation='panel' />;
 
 export default FilePreviewModal;

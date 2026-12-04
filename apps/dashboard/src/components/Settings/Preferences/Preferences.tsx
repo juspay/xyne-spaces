@@ -56,6 +56,11 @@ import { cn } from '../../../utils/classNames';
 import { isElectronApp } from '../../../utils/electronApp';
 import { detectReactNativeWebView, reactNativeBridge } from '../../../utils/reactNativeBridge';
 import { linkOpenPrefIsRelevant } from '../../../utils/openLink';
+import {
+  artifactOpenModeIsRelevant,
+  setArtifactOpenMode,
+  useArtifactOpenMode,
+} from '../../../utils/artifactOpenMode';
 import { logger } from '../../../utils/logger';
 
 import { MeetingDetectionToggle } from '../MeetingDetectionToggle';
@@ -989,9 +994,33 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
         />
       </div>
     )}
+    {artifactOpenModeIsRelevant() && <ArtifactOpenModePreference />}
     <RelatedContextPreference />
   </div>
 );
+
+const ArtifactOpenModePreference: FC = () => {
+  const mode = useArtifactOpenMode();
+  return (
+    <div className='p-3 rounded-lg border border-border bg-muted/30 space-y-3'>
+      <div>
+        <p className='text-sm font-medium text-foreground'>Open files and canvases in&hellip;</p>
+        <p className='text-xs text-muted-foreground mt-0.5'>
+          Applies to attachments and canvases shared in channels and DMs
+        </p>
+      </div>
+      <RadioGroup
+        value={`artifact-open-${mode}`}
+        onChange={value =>
+          setArtifactOpenMode(value === 'artifact-open-side-panel' ? 'side-panel' : 'dialog')
+        }
+      >
+        <Radio value='artifact-open-dialog'>A dialog over the conversation</Radio>
+        <Radio value='artifact-open-side-panel'>A side panel next to the conversation</Radio>
+      </RadioGroup>
+    </div>
+  );
+};
 
 /**
  * Related conversations while writing — kept on this device (userPreferencesMachine),

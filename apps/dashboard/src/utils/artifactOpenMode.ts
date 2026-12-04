@@ -1,0 +1,71 @@
+import { useSyncExternalStore } from 'react';
+import { isElectronApp } from './electronApp';
+
+export type ArtifactOpenMode = 'dialog' | 'side-panel';
+
+const ARTIFACT_OPEN_MODE_KEY = 'xyne:artifact-open-mode';
+
+const listeners = new Set<() => void>();
+let panelHostCount = 0;
+
+const notify = (): void => {
+  listeners.forEach(listener => listener());
+};
+
+const readStoredMode = (): ArtifactOpenMode => {
+  try {
+    return localStorage.getItem(ARTIFACT_OPEN_MODE_KEY) === 'side-panel' ? 'side-panel' : 'dialog';
+  } catch {
+    return 'dialog';
+  }
+};
+
+export const artifactOpenModeIsRelevant = (): boolean => isElectronApp();
+
+export const getArtifactOpenMode = (): ArtifactOpenMode =>
+  artifactOpenModeIsRelevant() ? readStoredMode() : 'dialog';
+
+export const setArtifactOpenMode = (mode: ArtifactOpenMode): void => {
+  try {
+    localStorage.setItem(ARTIFACT_OPEN_MODE_KEY, mode);
+  } catch {
+    return;
+  }
+  notify();
+};
+
+export const registerArtifactPanelHost = (): (() => void) => {
+  panelHostCount += 1;
+  notify();
+  return (): void => {
+    panelHostCount -= 1;
+    notify();
+  };
+};
+
+const getArtifactPanelHostAvailable = (): boolean =>
+  artifactOpenModeIsRelevant() && panelHostCount > 0;
+
+export const getEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
+  getArtifactPanelHostAvailable() ? readStoredMode() : 'dialog';
+
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key === ARTIFACT_OPEN_MODE_KEY) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return (): void => {
+    listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+};
+
+export const useArtifactOpenMode = (): ArtifactOpenMode =>
+  useSyncExternalStore(subscribe, getArtifactOpenMode);
+
+export const useEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
+  useSyncExternalStore(subscribe, getEffectiveArtifactOpenMode);
+
+export const useArtifactPanelHostAvailable = (): boolean =>
+  useSyncExternalStore(subscribe, getArtifactPanelHostAvailable);
