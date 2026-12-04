@@ -214,7 +214,7 @@ const BAR_STYLES = TICKET_PRIORITY_BAR_HEIGHTS.map(height => ({
 }));
 
 /** Figma "Ticket / Priority": three rising bars, as many lit as the priority is high. */
-function PriorityBars({ priority }: { priority: TicketPriorityMark }): ReactElement {
+export function PriorityBars({ priority }: { priority: TicketPriorityMark }): ReactElement {
   const litClass = priority.isUrgent ? 'bg-spaces-negative' : 'bg-spaces-foreground';
   return (
     <View className='flex-row items-end' style={BARS_STYLE}>

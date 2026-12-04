@@ -418,10 +418,14 @@ function RoomTypingBarComponent({
 export const RoomTypingBar = memo(RoomTypingBarComponent);
 RoomTypingBar.displayName = 'RoomTypingBar';
 
-/** The thread card's reply bar: the room bar with the thread placeholder ("Reply…") and the reply padding. */
+/**
+ * A thread's reply bar: the room bar with the thread placeholder ("Reply…").
+ * In the card (no screen safe area) it has the reply padding; on a full screen
+ * (the ticket's Thread tab) the room's, clear of the home indicator.
+ */
 export function ThreadTypingBar({
   placeholder: _classicPlaceholder,
   ...props
 }: ComponentProps<typeof ConversationInput>): ReactElement {
-  return <RoomTypingBar {...props} reply />;
+  return <RoomTypingBar {...props} reply={props.includeBottomSafeArea === false} />;
 }

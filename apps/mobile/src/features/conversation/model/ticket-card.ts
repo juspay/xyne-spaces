@@ -54,14 +54,31 @@ export function ticketStatusGlyph(statusV2: string | null | undefined): TicketSt
   return STATUS_GLYPH[(statusV2 ?? '').toUpperCase()] ?? 'todo';
 }
 
+/** The priority bars for a ticket's priority; null for none or an unknown one. */
+export function ticketPriorityMark(priority: string | null | undefined): TicketPriorityMark | null {
+  return PRIORITY_MARK[priority ?? ''] ?? null;
+}
+
 /** Timestamps below this are seconds, not milliseconds (it is 2001 in ms, 33658 in s). */
 const SECONDS_CUTOFF = 1e12;
 
+function dateOf(timestamp: number | null | undefined): Date | null {
+  if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) return null;
+  return new Date(timestamp < SECONDS_CUTOFF ? timestamp * 1000 : timestamp);
+}
+
 /** "15 Oct", in the device's zone; empty for a missing or non-positive time. */
 export function dayMonthLabel(timestamp: number | null | undefined): string {
-  if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) return '';
-  const date = new Date(timestamp < SECONDS_CUTOFF ? timestamp * 1000 : timestamp);
-  return dayMonthOf(date);
+  const date = dateOf(timestamp);
+  return date ? dayMonthOf(date) : '';
+}
+
+/** A due date: "15 Oct" this year, "15 Oct 2027" in another; empty for none. */
+export function dueDateLabel(timestamp: number | null | undefined, now = new Date()): string {
+  const date = dateOf(timestamp);
+  if (!date) return '';
+  const dayMonth = dayMonthOf(date);
+  return date.getFullYear() === now.getFullYear() ? dayMonth : `${dayMonth} ${date.getFullYear()}`;
 }
 
 /**
@@ -79,7 +96,7 @@ export function ticketCardModel(
     number: preview.ticketId,
     title: preview.title,
     status: { label: preview.statusLabel, glyph: ticketStatusGlyph(record?.statusV2) },
-    priority: PRIORITY_MARK[preview.priority ?? ''] ?? null,
+    priority: ticketPriorityMark(preview.priority),
     dueLabel: dueLabel || null,
   };
 }
