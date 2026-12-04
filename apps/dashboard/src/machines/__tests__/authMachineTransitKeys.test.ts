@@ -42,7 +42,14 @@ vi.mock('axios', () => {
 
 const { authMachine } = await import('../authMachine');
 
-const user = { id: 'u1', email: 'a@example.com', workspaceId: 'ws1', role: '', orgRole: '', memberId: 'm1' };
+const user = {
+  id: 'u1',
+  email: 'a@example.com',
+  workspaceId: 'ws1',
+  role: '',
+  orgRole: '',
+  memberId: 'm1',
+};
 const pendingUserData = { email: 'a@example.com', name: 'A' };
 
 /** The machine with its server calls answered here; the session check fails unless `valid`. */
