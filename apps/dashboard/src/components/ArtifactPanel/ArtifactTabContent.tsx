@@ -2,12 +2,16 @@ import type { ReactElement } from 'react';
 import CanvasScreen from '../Canvas/CanvasScreen';
 import { AttachmentSidePanel } from '../FileViewer/FileViewerModal';
 import { AttachmentViewerProvider } from '../FileViewer/attachmentViewerContext';
-import { setArtifactPanelExpanded, type ArtifactTab } from './artifactPanelStore';
+import {
+  getAttachmentTabViewer,
+  setArtifactPanelExpanded,
+  type ArtifactTab,
+} from './artifactPanelStore';
 
 type TabOf<Kind extends ArtifactTab['kind']> = Extract<ArtifactTab, { kind: Kind }>;
 
 const AttachmentTabContent = ({ tab }: { tab: TabOf<'attachment'> }): ReactElement => (
-  <AttachmentViewerProvider value={tab.viewer}>
+  <AttachmentViewerProvider value={getAttachmentTabViewer(tab)}>
     <AttachmentSidePanel />
   </AttachmentViewerProvider>
 );

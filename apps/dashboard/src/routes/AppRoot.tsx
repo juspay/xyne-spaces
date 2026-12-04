@@ -174,11 +174,13 @@ import { AttachmentGalleryModal } from '../components/FileViewer/FileViewerModal
 import { ArtifactPanel } from '../components/ArtifactPanel/ArtifactPanel';
 import {
   artifactPanelOpenRouter,
-  getArtifactPanelState,
+  collapseArtifactPanelForOtherPanel,
   openWebTab,
-  setArtifactPanelCollapsed,
+  restoreArtifactPanelsAfterOtherPanel,
+  setArtifactPanelScope,
   useArtifactPanelState,
 } from '../components/ArtifactPanel/artifactPanelStore';
+import { getArtifactScope } from '../components/ArtifactPanel/conversationChannel';
 import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
 import { registerArtifactPanelHost, setArtifactLinkOpener } from '../utils/artifactOpenMode';
 import { useArtifactLinkClicks } from '../components/ArtifactPanel/useArtifactLinkClicks';
@@ -605,7 +607,6 @@ const AppRoot = (): ReactElement => {
   const showArtifactPanel =
     !isMobile && canHostArtifactPanel && artifactPanel.tabs.length > 0 && !artifactPanel.collapsed;
 
-  const artifactAutoCollapsedRef = useRef(false);
   const otherRightPanelsRef = useRef({
     ai: isXyneAIDrawerOpen,
     calendar: isCalendarOpen,
@@ -624,22 +625,19 @@ const AppRoot = (): ReactElement => {
       (current.calendar && !previous.calendar) ||
       (current.browser && !previous.browser);
     if (anotherPanelOpened) {
-      const { tabs, collapsed } = getArtifactPanelState();
-      if (tabs.length > 0 && !collapsed) {
-        artifactAutoCollapsedRef.current = true;
-        setArtifactPanelCollapsed(true);
-      }
+      collapseArtifactPanelForOtherPanel();
       return;
     }
-    const anotherPanelOpen = current.ai || current.calendar || current.browser;
-    if (!anotherPanelOpen && artifactAutoCollapsedRef.current) {
-      artifactAutoCollapsedRef.current = false;
-      setArtifactPanelCollapsed(false);
+    if (!current.ai && !current.calendar && !current.browser) {
+      restoreArtifactPanelsAfterOtherPanel();
     }
   }, [isXyneAIDrawerOpen, isCalendarOpen, browserPanelState]);
+
+  const artifactScope = getArtifactScope(location.pathname);
   useEffect(() => {
-    if (!artifactPanel.collapsed) artifactAutoCollapsedRef.current = false;
-  }, [artifactPanel.collapsed]);
+    const { ai, calendar, browser } = otherRightPanelsRef.current;
+    setArtifactPanelScope(artifactScope, ai || calendar || browser);
+  }, [artifactScope]);
 
   const renderPanels: SidebarPanelDescriptor[] = [
     {

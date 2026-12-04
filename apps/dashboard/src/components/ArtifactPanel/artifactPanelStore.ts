@@ -1,16 +1,27 @@
 import { useSyncExternalStore } from 'react';
-import {
-  createAttachmentViewer,
-  type AttachmentOpenRouter,
-  type AttachmentRef,
-  type AttachmentViewerRef,
+import type {
+  AttachmentOpenRouter,
+  AttachmentRef,
+  AttachmentViewerRef,
 } from '../../machines/attachmentViewerMachine';
 import { getEffectiveArtifactOpenMode } from '../../utils/artifactOpenMode';
+import {
+  disposeAttachmentTabViewer,
+  ensureAttachmentTabViewer,
+  type AttachmentTabPosition,
+} from './attachmentTabViewers';
+import { GLOBAL_ARTIFACT_SCOPE } from './conversationChannel';
 
-export type ArtifactTab =
-  | { id: string; kind: 'attachment'; viewer: AttachmentViewerRef }
-  | { id: string; kind: 'canvas'; canvasId: string }
-  | { id: string; kind: 'web'; url: string | null; location: string | null; navigation: number };
+export type AttachmentTab = { id: string; kind: 'attachment' } & AttachmentTabPosition;
+export type CanvasTab = { id: string; kind: 'canvas'; canvasId: string };
+export type WebTab = {
+  id: string;
+  kind: 'web';
+  url: string | null;
+  location: string | null;
+  navigation: number;
+};
+export type ArtifactTab = AttachmentTab | CanvasTab | WebTab;
 
 export interface ArtifactPanelState {
   tabs: readonly ArtifactTab[];
@@ -19,36 +30,112 @@ export interface ArtifactPanelState {
   expanded: boolean;
 }
 
-const EMPTY_STATE: ArtifactPanelState = {
+interface ArtifactSession {
+  tabs: readonly ArtifactTab[];
+  activeTabId: string | null;
+  collapsed: boolean;
+  collapsedForOtherPanel: boolean;
+}
+
+interface StoreState {
+  scope: string;
+  sessions: Readonly<Record<string, ArtifactSession>>;
+  expanded: boolean;
+}
+
+const EMPTY_SESSION: ArtifactSession = {
   tabs: [],
   activeTabId: null,
   collapsed: false,
-  expanded: false,
+  collapsedForOtherPanel: false,
 };
 
-let state: ArtifactPanelState = EMPTY_STATE;
+const viewOf = (current: StoreState): ArtifactPanelState => {
+  const session = current.sessions[current.scope] ?? EMPTY_SESSION;
+  return {
+    tabs: session.tabs,
+    activeTabId: session.activeTabId,
+    collapsed: session.collapsed,
+    expanded: current.expanded && session.tabs.length > 0,
+  };
+};
+
+let store: StoreState = { scope: GLOBAL_ARTIFACT_SCOPE, sessions: {}, expanded: false };
+let view: ArtifactPanelState = viewOf(store);
 let webTabSequence = 0;
 const listeners = new Set<() => void>();
 
-const setState = (next: ArtifactPanelState): void => {
-  if (next === state) return;
-  state = next;
+const commit = (next: StoreState): void => {
+  if (next === store) return;
+  store = next;
+  view = viewOf(next);
   listeners.forEach(listener => listener());
 };
 
-const disposeTab = (tab: ArtifactTab): void => {
-  if (tab.kind === 'attachment') tab.viewer.stop();
+const activeSession = (): ArtifactSession => store.sessions[store.scope] ?? EMPTY_SESSION;
+
+const withSession = (
+  sessions: Readonly<Record<string, ArtifactSession>>,
+  scope: string,
+  session: ArtifactSession,
+): Readonly<Record<string, ArtifactSession>> => {
+  const next = { ...sessions };
+  if (session.tabs.length === 0) delete next[scope];
+  else next[scope] = session;
+  return next;
+};
+
+const writeActiveSession = (session: ArtifactSession, expanded = store.expanded): void => {
+  commit({
+    ...store,
+    sessions: withSession(store.sessions, store.scope, session),
+    expanded: session.tabs.length > 0 && expanded,
+  });
+};
+
+const disposeTabs = (tabs: readonly ArtifactTab[]): void => {
+  tabs.forEach(tab => {
+    if (tab.kind === 'attachment') disposeAttachmentTabViewer(tab.id);
+  });
 };
 
 const showTab = (tab: ArtifactTab): void => {
-  const isOpen = state.tabs.some(existing => existing.id === tab.id);
-  setState({
-    ...state,
-    tabs: isOpen ? state.tabs : [...state.tabs, tab],
+  const session = activeSession();
+  const isOpen = session.tabs.some(existing => existing.id === tab.id);
+  writeActiveSession({
+    ...session,
+    tabs: isOpen ? session.tabs : [...session.tabs, tab],
     activeTabId: tab.id,
     collapsed: false,
+    collapsedForOtherPanel: false,
   });
 };
+
+const updateTab = <Tab extends ArtifactTab>(
+  tabId: string,
+  isKind: (tab: ArtifactTab) => tab is Tab,
+  update: (tab: Tab) => Tab,
+): void => {
+  let changed = false;
+  const sessions = Object.fromEntries(
+    Object.entries(store.sessions).map(([scope, session]) => {
+      let sessionChanged = false;
+      const tabs = session.tabs.map(tab => {
+        if (tab.id !== tabId || !isKind(tab)) return tab;
+        const next = update(tab);
+        if (next !== tab) sessionChanged = true;
+        return next;
+      });
+      if (!sessionChanged) return [scope, session];
+      changed = true;
+      return [scope, { ...session, tabs }];
+    }),
+  );
+  if (changed) commit({ ...store, sessions });
+};
+
+const isAttachmentTab = (tab: ArtifactTab): tab is AttachmentTab => tab.kind === 'attachment';
+const isWebTab = (tab: ArtifactTab): tab is WebTab => tab.kind === 'web';
 
 export const openAttachmentsInArtifactPanel = (
   attachments: AttachmentRef[],
@@ -57,15 +144,16 @@ export const openAttachmentsInArtifactPanel = (
   const selected = attachments[startIndex] ?? attachments[0];
   if (!selected) return;
   const id = `attachment:${selected.attachmentId}`;
-  const existing = state.tabs.find(tab => tab.id === id);
-  if (existing) {
-    showTab(existing);
-    return;
-  }
-  const viewer = createAttachmentViewer();
-  viewer.send({ type: 'OPEN', attachments, startIndex: attachments.indexOf(selected) });
-  showTab({ id, kind: 'attachment', viewer });
+  const existing = activeSession().tabs.find(tab => tab.id === id);
+  showTab(
+    existing ?? { id, kind: 'attachment', attachments, index: attachments.indexOf(selected) },
+  );
 };
+
+export const getAttachmentTabViewer = (tab: AttachmentTab): AttachmentViewerRef =>
+  ensureAttachmentTabViewer(tab.id, tab, position =>
+    updateTab(tab.id, isAttachmentTab, current => ({ ...current, ...position })),
+  );
 
 export const openCanvasTab = (canvasId: string): void => {
   showTab({ id: `canvas:${canvasId}`, kind: 'canvas', canvasId });
@@ -81,7 +169,9 @@ export const openWebTab = (url: string | null = null): void => {
   const existing =
     url === null
       ? undefined
-      : state.tabs.find(tab => tab.kind === 'web' && (tab.url === url || tab.location === url));
+      : activeSession().tabs.find(
+          tab => tab.kind === 'web' && (tab.url === url || tab.location === url),
+        );
   if (existing) {
     showTab(existing);
     return;
@@ -90,60 +180,90 @@ export const openWebTab = (url: string | null = null): void => {
   showTab({ id: `web:${webTabSequence}`, kind: 'web', url, location: url, navigation: 0 });
 };
 
-const updateWebTab = (
-  tabId: string,
-  update: (tab: Extract<ArtifactTab, { kind: 'web' }>) => ArtifactTab,
-): void => {
-  setState({
-    ...state,
-    tabs: state.tabs.map(tab => (tab.id === tabId && tab.kind === 'web' ? update(tab) : tab)),
-  });
-};
-
 export const navigateWebTab = (tabId: string, url: string): void => {
-  updateWebTab(tabId, tab => ({ ...tab, url, location: url, navigation: tab.navigation + 1 }));
+  updateTab(tabId, isWebTab, tab => ({
+    ...tab,
+    url,
+    location: url,
+    navigation: tab.navigation + 1,
+  }));
 };
 
 export const setWebTabLocation = (tabId: string, location: string): void => {
-  updateWebTab(tabId, tab => (tab.location === location ? tab : { ...tab, location }));
+  updateTab(tabId, isWebTab, tab => (tab.location === location ? tab : { ...tab, location }));
 };
 
 export const activateArtifactTab = (tabId: string): void => {
-  if (state.activeTabId === tabId || !state.tabs.some(tab => tab.id === tabId)) return;
-  setState({ ...state, activeTabId: tabId });
+  const session = activeSession();
+  if (session.activeTabId === tabId || !session.tabs.some(tab => tab.id === tabId)) return;
+  writeActiveSession({ ...session, activeTabId: tabId });
 };
 
 export const closeArtifactTab = (tabId: string): void => {
-  const index = state.tabs.findIndex(tab => tab.id === tabId);
-  const closing = state.tabs[index];
+  const session = activeSession();
+  const index = session.tabs.findIndex(tab => tab.id === tabId);
+  const closing = session.tabs[index];
   if (!closing) return;
-  disposeTab(closing);
-  const tabs = state.tabs.filter(tab => tab.id !== tabId);
+  disposeTabs([closing]);
+  const tabs = session.tabs.filter(tab => tab.id !== tabId);
   const neighbour = tabs[index] ?? tabs[index - 1];
-  if (!neighbour) {
-    setState(EMPTY_STATE);
-    return;
-  }
-  setState({
-    ...state,
+  writeActiveSession({
+    ...session,
     tabs,
-    activeTabId: state.activeTabId === tabId ? neighbour.id : state.activeTabId,
+    activeTabId: session.activeTabId === tabId ? (neighbour?.id ?? null) : session.activeTabId,
   });
 };
 
 export const closeArtifactPanel = (): void => {
-  state.tabs.forEach(disposeTab);
-  setState(EMPTY_STATE);
+  disposeTabs(activeSession().tabs);
+  writeActiveSession(EMPTY_SESSION);
 };
 
 export const setArtifactPanelCollapsed = (collapsed: boolean): void => {
-  if (state.tabs.length === 0 || state.collapsed === collapsed) return;
-  setState({ ...state, collapsed, expanded: collapsed ? false : state.expanded });
+  const session = activeSession();
+  if (session.tabs.length === 0 || session.collapsed === collapsed) return;
+  writeActiveSession(
+    { ...session, collapsed, collapsedForOtherPanel: false },
+    collapsed ? false : store.expanded,
+  );
 };
 
 export const setArtifactPanelExpanded = (expanded: boolean): void => {
-  if (state.expanded === expanded) return;
-  setState({ ...state, expanded, collapsed: false });
+  const session = activeSession();
+  if (store.expanded === expanded && !session.collapsed) return;
+  writeActiveSession({ ...session, collapsed: false, collapsedForOtherPanel: false }, expanded);
+};
+
+export const setArtifactPanelScope = (scope: string, anotherPanelOpen: boolean): void => {
+  if (scope === store.scope) return;
+  disposeTabs(activeSession().tabs);
+  const arriving = store.sessions[scope];
+  const sessions =
+    arriving && anotherPanelOpen && !arriving.collapsed
+      ? {
+          ...store.sessions,
+          [scope]: { ...arriving, collapsed: true, collapsedForOtherPanel: true },
+        }
+      : store.sessions;
+  commit({ scope, sessions, expanded: false });
+};
+
+export const collapseArtifactPanelForOtherPanel = (): void => {
+  const session = activeSession();
+  if (session.tabs.length === 0 || session.collapsed) return;
+  writeActiveSession({ ...session, collapsed: true, collapsedForOtherPanel: true }, false);
+};
+
+export const restoreArtifactPanelsAfterOtherPanel = (): void => {
+  let changed = false;
+  const sessions = Object.fromEntries(
+    Object.entries(store.sessions).map(([scope, session]) => {
+      if (!session.collapsedForOtherPanel) return [scope, session];
+      changed = true;
+      return [scope, { ...session, collapsed: false, collapsedForOtherPanel: false }];
+    }),
+  );
+  if (changed) commit({ ...store, sessions });
 };
 
 export const artifactPanelOpenRouter: AttachmentOpenRouter = {
@@ -158,7 +278,7 @@ const subscribe = (listener: () => void): (() => void) => {
   };
 };
 
-export const getArtifactPanelState = (): ArtifactPanelState => state;
+export const getArtifactPanelState = (): ArtifactPanelState => view;
 
 export const useArtifactPanelState = (): ArtifactPanelState =>
   useSyncExternalStore(subscribe, getArtifactPanelState);

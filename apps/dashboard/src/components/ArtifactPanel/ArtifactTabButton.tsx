@@ -1,5 +1,4 @@
 import { useEffect, useRef, type MouseEvent, type ReactElement } from 'react';
-import { useSelector } from '@xstate/react';
 import {
   File,
   FileCode2,
@@ -17,9 +16,13 @@ import { queries } from '../../zero/queries';
 import { hostOf } from '../../utils/browserAddress';
 import { cn } from '../../utils/classNames';
 import { APP_NO_DRAG_STYLE } from '../../utils/electronApp';
-import type { AttachmentViewerRef } from '../../machines/attachmentViewerMachine';
 import type { Canvas } from '../Canvas/Canvas.types';
-import { activateArtifactTab, closeArtifactTab, type ArtifactTab } from './artifactPanelStore';
+import {
+  activateArtifactTab,
+  closeArtifactTab,
+  type ArtifactTab,
+  type AttachmentTab,
+} from './artifactPanelStore';
 
 interface TabLabel {
   title: string;
@@ -40,11 +43,8 @@ const iconForMimeType = (mimeType: string): LucideIcon => {
   return File;
 };
 
-const useAttachmentLabel = (viewer: AttachmentViewerRef): TabLabel => {
-  const current = useSelector(
-    viewer,
-    snapshot => snapshot.context.attachments[snapshot.context.currentIndex],
-  );
+const attachmentLabel = (tab: AttachmentTab): TabLabel => {
+  const current = tab.attachments[tab.index];
   return {
     title: current?.fileName || 'File',
     icon: iconForMimeType(current?.mimeType ?? ''),
@@ -67,10 +67,6 @@ const TabLabelContent = ({ title, icon }: TabLabel): ReactElement => {
   );
 };
 
-const AttachmentTabLabel = ({ viewer }: { viewer: AttachmentViewerRef }): ReactElement => (
-  <TabLabelContent {...useAttachmentLabel(viewer)} />
-);
-
 const CanvasTabLabel = ({ canvasId }: { canvasId: string }): ReactElement => (
   <TabLabelContent {...useCanvasLabel(canvasId)} />
 );
@@ -78,7 +74,7 @@ const CanvasTabLabel = ({ canvasId }: { canvasId: string }): ReactElement => (
 const renderLabel = (tab: ArtifactTab): ReactElement => {
   switch (tab.kind) {
     case 'attachment':
-      return <AttachmentTabLabel viewer={tab.viewer} />;
+      return <TabLabelContent {...attachmentLabel(tab)} />;
     case 'canvas':
       return <CanvasTabLabel canvasId={tab.canvasId} />;
     case 'web':
