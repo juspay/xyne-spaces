@@ -15,6 +15,14 @@ export type ChatMessageRowRendererProps = ChatMessageListRowProps & {
   previousPaint?: ChatPaintRow | undefined;
   /** The conversation behind `previousPaint`, once hydrated. */
   previousConversation?: ConversationItem | undefined;
+  /** The run of rows sharing this row's `groupKey`, when it is in one. */
+  run?: ChatMessageRun | undefined;
+};
+
+/** Two or more adjacent message rows with the same `groupKey`, top first, and this row's place in them. */
+export type ChatMessageRun = {
+  members: readonly { paint: ChatPaintRow; conversation: ConversationItem | undefined }[];
+  index: number;
 };
 
 export type ThreadMessageRowProps = {
@@ -50,6 +58,13 @@ export type ThreadMessageRowProps = {
 export type ChatRowRenderers = {
   /** Replaces ChatMessageListRow in ChatList. */
   MessageRow?: ComponentType<ChatMessageRowRendererProps> | undefined;
+  /**
+   * Groups adjacent message rows with the same non-null key into a `run` for
+   * the custom `MessageRow` (ChatList). A date or unread divider breaks a run.
+   */
+  groupKey?:
+    | ((paint: ChatPaintRow, conversation: ConversationItem | undefined) => string | null)
+    | undefined;
   /** Replaces the message content of each ChatThread row (date/reply dividers stay). */
   ThreadMessageRow?: ComponentType<ThreadMessageRowProps> | undefined;
   /**

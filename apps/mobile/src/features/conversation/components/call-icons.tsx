@@ -7,6 +7,7 @@ import {
   CODE_HEADER_ICON_SIZE,
   CODE_SHOW_MORE_ICON_SIZE,
   SMART_LINK_ICON_SIZE,
+  SYSTEM_GROUP_CHEVRON_SIZE,
 } from '../constants';
 
 type IconProps = {
@@ -75,6 +76,23 @@ export const ChevronBigDownIcon = ({ color }: IconProps): ReactElement => (
   >
     <Path
       d='M3 4.5C3.7885 5.5904 4.71147 6.5682 5.74494 7.40858C5.89484 7.53047 6.10516 7.53047 6.25506 7.40858C7.28853 6.5682 8.2115 5.5904 9 4.5'
+      stroke={color}
+      strokeLinecap='round'
+      strokeLinejoin='round'
+    />
+  </Svg>
+);
+
+/** Figma "chevron-down": folds and unfolds a grouped system line. */
+export const ChevronDownIcon = ({ color }: IconProps): ReactElement => (
+  <Svg
+    width={SYSTEM_GROUP_CHEVRON_SIZE}
+    height={SYSTEM_GROUP_CHEVRON_SIZE}
+    viewBox='0 0 12 12'
+    fill='none'
+  >
+    <Path
+      d='M4 5.06958C4.53103 5.80052 5.15354 6.45522 5.85106 7.01668C5.93869 7.08721 6.06131 7.08721 6.14894 7.01668C6.84646 6.45522 7.46897 5.80052 8 5.06958'
       stroke={color}
       strokeLinecap='round'
       strokeLinejoin='round'

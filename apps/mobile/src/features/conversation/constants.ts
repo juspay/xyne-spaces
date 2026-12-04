@@ -425,6 +425,9 @@ export const CALL_BUTTON_HIT_SLOP = 2;
 export const SYSTEM_EVENT_PADDING_X = 16;
 export const SYSTEM_EVENT_PADDING_Y = 8;
 export const SYSTEM_EVENT_LINE_HEIGHT = 16;
+/** A grouped event line: the words, a 12 chevron in Text/Lowest, 2, then " · time". */
+export const SYSTEM_GROUP_CHEVRON_SIZE = 12;
+export const SYSTEM_GROUP_GAP = 2;
 /**
  * A link in the words as a smart link (Figma "Embeds", 1927:26055): the
  * line's words and chips wrap 6 apart, centred on each other, and the line

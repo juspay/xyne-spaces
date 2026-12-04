@@ -7,6 +7,7 @@ import {
   type PressableProps,
 } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
+import { parseInitialMessageMd } from '@xyne/shared';
 import { getStatus, usePendingByMessageId } from '@xyne/shared/messages';
 
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
@@ -29,6 +30,7 @@ import { useHoldSource } from '../hooks/use-hold-source';
 import type { AgentPlan } from '../model/agent-plan';
 import { callCardModel, callPeopleLabel, parseCallMetadata } from '../model/call-card';
 import { isRestyledRow, isUnreadableMessage } from '../model/row-policy';
+import { runRowRole } from '../model/system-event';
 import { systemRowKind } from '../model/system-row';
 import { swipeDirections, type SwipeActionId } from '../model/swipe-actions';
 import { useConversationCanReact } from './conversation-palette';
@@ -37,13 +39,14 @@ import { FlatMessage, type FlatMessageContentProps } from './flat-message';
 import { getMessageRowStyle, MESSAGE_ROW_STYLE } from './message-row-style';
 import { SwipeActions } from './swipe-actions';
 import { useRunSwipeAction } from './swipe-action-runner';
-import { SystemEventRow } from './system-event-row';
+import { SystemEventGroup } from './system-event-row';
 
 /**
  * The channel list's message row in the redesigned layout.
  *
  * Calls and plain system notices are drawn as the flat layout's own system
- * rows (see `systemRowKind`). Other rows the flat layout does not restyle
+ * rows (see `systemRowKind`); a run of joins is drawn by its first row, the
+ * rest drawing nothing (see `runRowRole`). Other rows the flat layout does not restyle
  * (see `isRestyledRow`) are handed to the classic row untouched; everything
  * else is a `FlatMessage` driven by the classic row's own state and press
  * behaviour.
@@ -51,12 +54,22 @@ import { SystemEventRow } from './system-event-row';
 export const ConversationMessageRow = memo(function ConversationMessageRow({
   previousPaint,
   previousConversation,
+  run,
   ...props
-}: ChatMessageRowRendererProps): ReactElement {
+}: ChatMessageRowRendererProps): ReactElement | null {
   const { item, conversation } = props;
   const facts = useInitialMessageFacts(conversation);
   const { initialMessageSummary } = facts;
   const { plan, isClassicFlow } = useRowFlow(facts);
+
+  const runRole = run
+    ? runRowRole(
+        run.index,
+        run.members.map(member => member.paint.conversationId),
+        props.targetConversationId,
+      )
+    : 'single';
+  if (runRole === 'hidden') return null;
 
   if (conversation && isUnreadableMessage(conversation.initial_message_md)) return <View />;
   const systemKind = conversation
@@ -75,6 +88,7 @@ export const ConversationMessageRow = memo(function ConversationMessageRow({
         conversation={conversation}
         kind={systemKind}
         metadata={initialMessageSummary?.metadata}
+        run={runRole === 'group' ? run : undefined}
       />
     );
   }
@@ -236,6 +250,8 @@ type SystemRowProps = Omit<ChatMessageListRowProps, 'conversation'> & {
   kind: 'call' | 'event';
   /** The message's raw metadata: the call's, or the names an event carries. */
   metadata: string | null | undefined;
+  /** The run of joins this row heads, drawn as one line. */
+  run: ChatMessageRowRendererProps['run'];
 };
 
 /**
@@ -251,6 +267,7 @@ function SystemRow({
   conversation,
   kind,
   metadata,
+  run,
   targetConversationId,
   animateEntrance,
   handleTargetRowReady,
@@ -262,6 +279,16 @@ function SystemRow({
     return callMetadata ? callCardModel(callMetadata, item.paint.createdAt) : null;
   }, [item.paint.createdAt, kind, metadata]);
   const call = useCallCard(callModel, item.paint.createdAt);
+  const events = useMemo(
+    () =>
+      run
+        ? run.members.map(member => ({
+            paint: member.paint,
+            metadata: parseInitialMessageMd(member.conversation?.initial_message_md)?.metadata,
+          }))
+        : [{ paint: item.paint, metadata }],
+    [item.paint, metadata, run],
+  );
   const { handlePress, handleLongPress } = useChatMessageRowInteractions({
     item,
     conversation,
@@ -315,7 +342,7 @@ function SystemRow({
           {content}
         </Pressable>
       ) : (
-        <SystemEventRow paintRow={item.paint} metadata={metadata} />
+        <SystemEventGroup events={events} />
       )}
     </ChatMessageRowShell>
   );
