@@ -61,3 +61,51 @@ describe("plan-approval staleness guard", () => {
     expect(webhookSrc).toContain("await upsertPlanBinding({");
   });
 });
+
+
+// ── Stale schedule-approval card ─────────────────────────────────────────────
+//
+// Scheduled jobs were switched off on 2026-11-12 but this card kept enqueueing,
+// so approving one answered "Scheduled." for a job that could never fire. The
+// feature has since been retired outright — worker, queue and router are gone —
+// so the card has no enqueue path at all, which is what these pin. Source-text
+// assertions for the same reason as the suite above: handleFlowAction has no
+// runtime harness here.
+describe("schedule-approval card after the scheduled-jobs retirement", () => {
+  const approval = flowActionSrc.slice(
+    flowActionSrc.indexOf('actionId === "schedule-approve"'),
+    flowActionSrc.indexOf("// ── 3. User question answer"),
+  );
+
+  // The worker, queue and router are gone, so there is no enqueue path at all —
+  // the card cannot arm a job even by accident. Previously this branch answered
+  // "Scheduled." for a job that could never fire.
+  it("has no enqueue path left to call", () => {
+    expect(flowActionSrc).not.toContain("enqueueDelayedJob");
+    expect(flowActionSrc).not.toContain("enqueueCronJob");
+    expect(flowActionSrc).not.toContain("scheduled-jobs-queue");
+  });
+
+  it("tells the user the job was NOT scheduled", () => {
+    expect(approval).toContain("Scheduled jobs are turned off, so this job was not scheduled.");
+    expect(approval).toContain("**Scheduled jobs are turned off — this job was not scheduled.**");
+  });
+
+  it("never claims success", () => {
+    expect(approval).not.toContain("✓ Scheduled.");
+    expect(approval).not.toContain("now scheduled to post to the channel");
+  });
+
+  it("leaves the row at pending_approval — it never arms one", () => {
+    expect(approval).not.toContain('status: "active"');
+  });
+
+  it("still cancels on decline, which is unrelated to the retirement", () => {
+    const decline = flowActionSrc.slice(
+      flowActionSrc.indexOf('actionId === "schedule-decline"'),
+      flowActionSrc.indexOf('actionId === "schedule-approve"'),
+    );
+    expect(decline).toContain('status: "cancelled"');
+    expect(decline).toContain("Channel post declined");
+  });
+});

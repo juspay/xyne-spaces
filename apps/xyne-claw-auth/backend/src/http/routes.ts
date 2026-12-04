@@ -79,7 +79,6 @@ import { firefliesRemoteOAuthRouter, firefliesRemoteCallbackRouter } from "../ro
 import { atlassianRemoteOAuthRouter, atlassianRemoteCallbackRouter } from "../routes/atlassian-remote-oauth.js";
 import { oauthTokenRouter } from "../routes/oauth-token.js";
 import { rapidApiLinkedInRouter } from "../routes/rapidapi-linkedin.js";
-import { scheduledJobsRouter } from "../routes/scheduled-jobs.js";
 import { dailyBriefRouter } from "../routes/daily-brief.js";
 import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
 import { pendingQuestionsRouter } from "../routes/pending-questions.js";
@@ -329,7 +328,6 @@ function mountRunAndWebhooks(app: Express): void {
   app.use(`${BASE}/flow/agent`, agentFlowActionRouter);
   app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
   // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(`${BASE}/scheduled-jobs`, requireAuth, requireNoAccessToken, scheduledJobsRouter);
   // Runtime only: the ask-question tool stores questions here (service assertion);
   // flow-action consumes them through the module's atomic Redis helper.
   app.use(`${BASE}/pending-questions`, requireRuntime, pendingQuestionsRouter);

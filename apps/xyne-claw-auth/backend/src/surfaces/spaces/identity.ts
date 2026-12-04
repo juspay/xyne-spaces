@@ -150,16 +150,6 @@ export type SpacesActor =
    */
   | { kind: "agentCall"; userId: string; orgId?: string; agentSlug: string }
   /**
-   * A cron or one-shot scheduled job firing. Identity is the job row's owner, so
-   * it is relational rather than replayed from a blob — but it is still trusted
-   * at fire time without re-checking that the owner retains access.
-   *
-   * `orgId` is omitted for the same reason as the flow-card arms: this worker
-   * sends no x-org-id, so the agent lookup resolves from the owner's record. The
-   * job row's own org is NOT the value to pin here.
-   */
-  | { kind: "scheduledJob"; userId: string; orgId?: string; agentSlug: string }
-  /**
    * The scheduled daily brief, fanned out by dailyBriefCron once per opted-in
    * user. Consumes the SSE stream itself rather than registering a callbackUrl,
    * so it owns closing the chat turn — see closeBriefTurn in dailyBrief.ts.

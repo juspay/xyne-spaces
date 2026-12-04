@@ -58,7 +58,6 @@ const ALL_ACTORS = [
   { kind: "spacesMention" as const, userId: "u", orgId: "o", agentSlug: "a", verifiedSenderId: "sender-1" },
   { kind: "flowCard" as const, userId: "u", agentSlug: "a" },
   { kind: "agentCall" as const, userId: "u", agentSlug: "a" },
-  { kind: "scheduledJob" as const, userId: "u", agentSlug: "a" },
   { kind: "providerRetry" as const, userId: "u", agentSlug: "a" },
   { kind: "agentTrigger" as const, userId: "u", agentSlug: "a" },
   { kind: "experimentRun" as const, userId: "u", agentSlug: "a" },
@@ -339,16 +338,8 @@ describe("actor capabilities — derived centrally, never caller-supplied", () =
       eventTypes: ["APP_MENTIONED"],
       triggers: [],
     }],
-    // Separate from retry even though that arm also allows scheduled_job: this is
-    // a job row firing fresh, and it never sends recordingRefs.
-    ["scheduledJob", {
-      runShaping: true, bodyTrust: true, skip: true,
-      fields: ["callbackUrl", "progressUrl", "eventType", "agentConfig", "providerConfigs"],
-      eventTypes: ["scheduled_job"],
-      triggers: [],
-    }],
-    // Narrower than both scheduledJob and retry: no agentConfig, no
-    // providerConfigs, no recordingRefs, and one permitted event value.
+    // Narrower than retry: no agentConfig, no providerConfigs, no
+    // recordingRefs, and one permitted event value.
     ["providerRetry", {
       runShaping: true, bodyTrust: true, skip: true,
       fields: ["callbackUrl", "progressUrl", "eventType"],
@@ -633,55 +624,6 @@ describe("flow-card and agent-call actors — the narrowest grants in the model"
   });
 });
 
-describe("scheduled-job actor — the scheduler firing a cron or one-shot job", () => {
-  const job = ALL_ACTORS.find((a) => a.kind === "scheduledJob")!;
-  const send = (body: Record<string, unknown>) =>
-    dispatchSpacesRun({ actor: job, body: { task: "hi", ...body } });
-
-  it("accepts the five fields the worker sends", async () => {
-    state.startRunInputs = [];
-    const res = await send({
-      eventType: "scheduled_job",
-      callbackUrl: "http://auth.local/cb",
-      progressUrl: "http://auth.local/pr",
-      agentConfig: { x: 1 },
-      providerConfigs: { claude: {} },
-    });
-    expect(res.ok).toBe(true);
-    expect(state.startRunInputs).toHaveLength(1);
-  });
-
-  it("accepts only scheduled_job as the event type", async () => {
-    for (const value of ["automation", "APP_MENTIONED", "USER_MENTIONED", "DIRECT_MESSAGE", "artifact_app"]) {
-      state.startRunInputs = [];
-      const res = await send({ eventType: value });
-      expect(res).toMatchObject({ ok: false, status: 400 });
-      expect(state.startRunInputs).toHaveLength(0);
-    }
-  });
-
-  it("refuses the fields it never sends, including recordingRefs", async () => {
-    // retry carries recordingRefs; this actor must not, which is one reason the
-    // two are separate arms rather than one shared grant.
-    for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening",
-                         "skills", "triggerSource", "sessionToken"]) {
-      state.startRunInputs = [];
-      const res = await send({ [field]: {} });
-      expect(res).toMatchObject({ ok: false, status: 400 });
-      if (!res.ok) expect(res.error).toContain(field);
-      expect(state.startRunInputs).toHaveLength(0);
-    }
-  });
-
-  it("pins no org, so the agent lookup resolves from the owner's record", async () => {
-    state.startRunInputs = [];
-    const res = await send({ callbackUrl: "http://auth.local/cb" });
-    expect(res.ok).toBe(true);
-    expect(state.startRunInputs[0]).toMatchObject({ authenticatedUserId: "u" });
-    expect((state.startRunInputs[0] as { headerOrgId?: unknown }).headerOrgId).toBeUndefined();
-  });
-});
-
 describe("provider-retry actor — re-running a run after the model came back", () => {
   const retry = ALL_ACTORS.find((a) => a.kind === "providerRetry")!;
   const send = (body: Record<string, unknown>) =>
@@ -729,7 +671,7 @@ describe("provider-retry actor — re-running a run after the model came back", 
   });
 
   it("refuses every gated field the retry payload never carries", async () => {
-    // agentConfig and providerConfigs separate this from scheduledJob;
+    // agentConfig and providerConfigs are what separate this arm;
     // recordingRefs separates it from retry.
     for (const field of ["recordingRefs", "slackDelivery", "channelDelivery", "awakening", "skills",
                          "agentConfig", "providerConfigs", "triggerSource", "sessionToken"]) {

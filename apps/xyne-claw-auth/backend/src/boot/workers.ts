@@ -5,8 +5,6 @@ import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift
 import { ERROR_PIPELINE } from "../config.js";
 import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
-import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
-import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
 import { closeDailyBriefQueue } from "../queue/daily-brief-queue.js";
 import { initDailyBriefCron } from "../services/dailyBriefCron.js";
@@ -58,11 +56,8 @@ const WORKERS: WorkerEntry[] = [
   // connections return idle and the pod can exit without dropping a run.
   { name: "local-harness-bridge", closeSync: beginLocalHarnessDrain },
   { name: "bitbucket-stats", closeSync: stopBitbucketStatsBackgroundRefresh },
-  { name: "scheduled-jobs-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initScheduledJobsWorker,
-    close: closeWorker },
   { name: "eval-sweeper", init: initEvalSweeper, close: closeEvalSweeper },
   { name: "fast-drift-sweeper", init: initFastDriftSweeper, close: closeFastDriftSweeper },
-  { name: "scheduled-jobs-queue", close: closeQueue },
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
   { name: "agent-run-queue", init: initAgentRunQueue, closeSync: closeAgentRunQueue },
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
@@ -108,7 +103,6 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "local-harness-bridge",
   "messaging-account-manager",
   "bitbucket-stats",
-  "scheduled-jobs-worker",
   "run-recovery-worker",
   "provider-retry-worker",
   "experiment-supervisor",
@@ -124,7 +118,6 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "usage-pattern-queue",
   "proactive-workers",
   "proactive-queues",
-  "scheduled-jobs-queue",
   "daily-brief-worker",
   "daily-brief-queue",
   "digital-twin-backfill-queue",
@@ -167,11 +160,6 @@ export function bootWorkers(): void {
   startMcpRestartListener();
 
   void bootstrapCustomTools();
-  // Jobs persist in Redis. A full Redis wipe loses schedulers; there is no
-  // auto-reconcile from Postgres. If that ever happens, restore by iterating
-  // active ScheduledJob rows and calling enqueueCronJob / enqueueDelayedJob.
-  // Warm the Bitbucket-author stats cache (PR/commit counts for xyne-doctor)
-  // so the admin dashboard's stat cards never serve a cold fetch.
   startBitbucketStatsBackgroundRefresh();
   extension?.start?.();
 }

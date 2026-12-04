@@ -69,7 +69,6 @@ import { isClawAdmin } from "../middleware/agent-acl.js";
 import { applyAgentToolAction, AGENT_TOOL_SLUGS } from "../lib/agent-tools-apply.js";
 import { applyConversationFork } from "../lib/conversation-fork.js";
 import { registerRunRecovery } from "../queue/run-recovery-worker.js";
-import { enqueueDelayedJob, enqueueCronJob, type ScheduledJobData } from "../queue/scheduled-jobs-queue.js";
 import { retryNowByToken, cancelProviderRetry } from "../queue/provider-retry-worker.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
@@ -1512,36 +1511,27 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      const jobData: ScheduledJobData = {
-        scheduledJobId: row.id,
-        userId: row.userId,
-        agentSlug: row.agentSlug,
-        task: row.task,
-        ...(row.context ? { context: row.context } : {}),
-        ...(row.channelId ? { channelId: row.channelId } : {}),
-        ...(row.conversationId ? { conversationId: row.conversationId } : {}),
+      // Scheduled jobs were RETIRED: the worker, queue and router are gone, so
+      // there is no enqueue path left to call. An old approval card can still
+      // reach here, so refuse explicitly rather than answer "Scheduled." for a
+      // job that can never fire — the bug this branch used to have.
+      //
+      // The row is deliberately left at pending_approval. Nothing was armed, and
+      // what becomes of rows stranded by the retirement is a data-retention
+      // decision, not this card's to make.
+      resp = {
+        type: "close_screen",
+        finalMessage: "Scheduled jobs are turned off, so this job was not scheduled.",
       };
-
-      try {
-        if (row.type === "once") {
-          // Preserve the originally intended fire time; if it has already passed
-          // (approval came late), fire almost immediately.
-          const delay = row.nextRunAt ? Math.max(1000, row.nextRunAt.getTime() - Date.now()) : Number(row.delayMs ?? 0n);
-          const bullJobId = await enqueueDelayedJob(jobData, delay);
-          await prisma.scheduledJob.update({ where: { id: row.id }, data: { status: "active", bullJobId } });
-        } else {
-          const schedulerId = `cron-${row.id}`;
-          await enqueueCronJob(schedulerId, jobData, row.cronExpression!);
-          await prisma.scheduledJob.update({ where: { id: row.id }, data: { status: "active", bullSchedulerId: schedulerId } });
-        }
-        resp = { type: "close_screen", finalMessage: "✓ Scheduled." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, cardAgentSlug, "✓ **Approved — this job is now scheduled to post to the channel.**", conversationId, undefined, cardSpacesAppId);
-      } catch (err) {
-        log.error("[flow-action] schedule-approval enqueue error:", err);
-        resp = { type: "error", message: "Failed to schedule the job" } satisfies AppActionResponse;
-        res.json(resp);
-      }
+      res.json(resp);
+      void replaceFlowCardWithText(
+        messageId,
+        cardAgentSlug,
+        "**Scheduled jobs are turned off — this job was not scheduled.**",
+        conversationId,
+        undefined,
+        cardSpacesAppId,
+      );
       return;
     }
 

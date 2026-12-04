@@ -233,20 +233,6 @@ export function capabilitiesFor(actor: SpacesActor): ActorCapabilities {
         eventTypes: ["APP_MENTIONED"],
         triggerSources: [],
       };
-    // The scheduler firing a cron or one-shot job. Separate from "retry" even
-    // though that arm also allows scheduled_job: retry's justification is a
-    // queued message replayed from a stored row, this is a job row firing fresh,
-    // and retry additionally carries recordingRefs which this never sends.
-    //
-    // The skip is equivalence — this call site already minted a run token for the
-    // row's owner, so the backstop's outcome is unchanged.
-    case "scheduledJob":
-      return {
-        runShaping: true, bodyTrust: true, skipOwnershipBackstop: true,
-        privilegedFields: [CALLBACK, PROGRESS, EVENT_TYPE, AGENT_CONFIG, PROVIDER_CONFIGS],
-        eventTypes: [SCHEDULED_EVENT],
-        triggerSources: [],
-      };
     // The scheduled daily brief. Narrower than every other headless actor here:
     // it sends no callbackUrl or progressUrl (it consumes the SSE stream itself),
     // no agentConfig and no providerConfigs — so eventType is the only gated
