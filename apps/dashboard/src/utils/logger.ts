@@ -129,6 +129,7 @@ export const Event = {
   ATTACHMENT_UPLOAD_STARTED: 'attachment_upload_started',
   ATTACHMENT_UPLOAD_SUCCESS: 'attachment_upload_success',
   ATTACHMENT_UPLOAD_FAILED: 'attachment_upload_failed',
+  ATTACHMENT_UPLOAD_ABORTED: 'attachment_upload_aborted',
   DRAFT_ATTACHMENTS_LOAD_FAILED: 'draft_attachments_load_failed',
   MESSAGE_SENT: 'message_sent',
   MESSAGE_SEND_FAILED: 'message_send_failed',

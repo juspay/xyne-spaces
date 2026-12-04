@@ -1,11 +1,10 @@
 import { Request, Response } from 'express';
 import { DatabaseClient } from '../database/client';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository';
-import { ChannelRepository } from '../database/repositories/channelRepository';
 import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { logger } from '../utils/logger';
 import { Prisma } from '@prisma/client';
-import { api, AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { api, AttachmentUploadStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
 import { uploadMultiple } from '@/middleware/upload';
@@ -32,11 +31,9 @@ function filesOf(files: Express.Multer.File[] | undefined, field: string): Expre
 export class DraftAttachmentController {
   private db = DatabaseClient.getInstance();
   private channelParticipantRepository: ChannelParticipantRepository;
-  private channelRepository: ChannelRepository;
 
   constructor() {
     this.channelParticipantRepository = new ChannelParticipantRepository();
-    this.channelRepository = new ChannelRepository();
   }
 
   /**
@@ -151,10 +148,8 @@ export class DraftAttachmentController {
         });
       }
 
-      // The attachmentIds are client-supplied and the upsert below keys on them
-      // (create branch pins `id`, but a colliding existing row falls through to an
-      // update). Reject any id that already resolves to a row the caller does not own
-      // as a DRAFT.
+      // The attachmentIds are client-supplied and the update below keys on them alone.
+      // Reject any id that resolves to a row the caller does not own.
       if (attachmentIdsArray.length > 0) {
         const existingAttachments = await this.db.messageAttachment.findMany({
           where: { id: { in: attachmentIdsArray } },
@@ -212,9 +207,6 @@ export class DraftAttachmentController {
       }
 
       logger.info(`Uploading ${files.length} draft attachments using fileUploadService`);
-
-      // Fetch workspaceId from channel
-      const draftWorkspaceId = await this.channelRepository.getWorkspaceId(channelId);
 
       // Prepare fileMetadata array format for fileUploadService
       const fileMetadataArray = parsedFileMetadata.map((metadata, index) => ({
@@ -278,40 +270,21 @@ export class DraftAttachmentController {
             uploadStatus: AttachmentUploadStatus.COMPLETED,
           };
 
-          try {
-            await this.db.messageAttachment.upsert({
-              where: { id: attachmentId },
-              update: attachmentData,
-              create: {
-                id: attachmentId,
-                entityId: finalDraftMessageId,
-                entityType: AttachmentEntityType.DRAFT,
-                uploadedByUserId: userId,
-                createdBy: userId,
-                conversationId: conversationId || null,
-                channelId,
-                workspaceId: draftWorkspaceId,
-                ...attachmentData,
-              },
-            });
-          } catch (upsertError) {
-            // With relationMode="prisma", upsert is a non-atomic SELECT-then-write.
-            // Zero's optimistic insert of the same attachment id can land between
-            // the SELECT and the INSERT, so the create branch fails with P2002.
-            // The row already exists — fall back to an update so the uploaded url
-            // is never lost (otherwise the attachment stays url-less and silently
-            // never ingests). More likely on larger/slower uploads.
-            if (
-              upsertError instanceof Prisma.PrismaClientKnownRequestError &&
-              upsertError.code === 'P2002'
-            ) {
-              await this.db.messageAttachment.update({
-                where: { id: attachmentId },
-                data: attachmentData,
-              });
-            } else {
-              throw upsertError;
-            }
+          // Update only, never create. Zero's draft.createAttachments writes this row
+          // before the upload starts, so a missing row means the composer discarded the
+          // attachment mid-upload — creating it here would put it back on the draft,
+          // and from there onto the next message sent.
+          const { count } = await this.db.messageAttachment.updateMany({
+            where: { id: attachmentId },
+            data: attachmentData,
+          });
+
+          if (count === 0) {
+            logger.warn(
+              `Draft attachment ${attachmentId} discarded while uploading, skipping`,
+              { channelId, draftMessageId: finalDraftMessageId },
+            );
+            continue;
           }
 
           logger.info(`Successfully processed draft attachment ${attachmentId}: ${fileUrl}`);

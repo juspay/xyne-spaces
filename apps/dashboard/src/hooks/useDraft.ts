@@ -3,6 +3,7 @@ import { useSelector } from '@xstate/react';
 import { stateMachineActor } from '../machines/stateMachine';
 import { useZero } from './useZero';
 import { mutators } from '../zero/mutators';
+import { isAttachmentUploaded, isAttachmentUploadInFlight } from '@xyne/shared/zero/mutators';
 import { apiInstance } from '../services/clients/apiClient';
 import { queryClient } from '../services/clients/queryClient';
 import { v4 as uuidv4 } from 'uuid';
@@ -27,6 +28,15 @@ const getFileExtension = (name: string): string => {
 
 // Format: Record<attachmentId, File> - local cache of File objects for newly uploaded files
 const filesMapRef: Record<string, File> = {};
+
+type UploadBatch = { controller: AbortController; pending: Set<string> };
+
+// A pick uploads as one multipart POST, so discarding a single chip cannot cancel it.
+// Tracking which batch each id rides on lets the last discard abort the request.
+const uploadBatchByAttachmentId: Record<string, UploadBatch> = {};
+
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && (error.name === 'CanceledError' || error.name === 'AbortError');
 
 // Helper function to get image dimensions by loading the image
 async function getImageDimensions(file: File): Promise<{ width: number; height: number } | null> {
@@ -269,9 +279,24 @@ export function useDraftAttachments() {
         filesMapRef[attachmentId] = file;
       });
 
+      // Registered before the request goes out, so a chip discarded mid-upload can
+      // take itself off the batch.
+      const batch: UploadBatch = {
+        controller: new AbortController(),
+        pending: new Set(attachmentIds),
+      };
+      attachmentIds.forEach(id => {
+        uploadBatchByAttachmentId[id] = batch;
+      });
+      const releaseBatch = (): void => {
+        attachmentIds.forEach(id => {
+          if (uploadBatchByAttachmentId[id] === batch) delete uploadBatchByAttachmentId[id];
+        });
+      };
+
       // Upload all files to API in a single batch request
+      const uploadStartTime = Date.now();
       try {
-        const uploadStartTime = Date.now();
         const totalSizeBytes = filesArray.reduce((sum, f) => sum + f.size, 0);
 
         logger.info(Event.ATTACHMENT_UPLOAD_STARTED, {
@@ -324,7 +349,9 @@ export function useDraftAttachments() {
           }
         });
 
-        await apiInstance.post('/drafts/attachments/upload', formData);
+        await apiInstance.post('/drafts/attachments/upload', formData, {
+          signal: batch.controller.signal,
+        });
 
         logger.info(Event.ATTACHMENT_UPLOAD_SUCCESS, {
           fileCount: filesArray.length,
@@ -339,6 +366,16 @@ export function useDraftAttachments() {
           file,
         }));
       } catch (error) {
+        // Our own abort: every attachment was discarded, rows already deleted.
+        if (isAbortError(error)) {
+          logger.info(Event.ATTACHMENT_UPLOAD_ABORTED, {
+            fileCount: filesArray.length,
+            latency: Date.now() - uploadStartTime,
+            channelId,
+            draftMessageId,
+          });
+          return [];
+        }
         logger.error(Event.FRONTEND_ERROR, {
           type: 'migrated_console_error',
           message: String('Failed to upload files:'),
@@ -353,6 +390,8 @@ export function useDraftAttachments() {
         });
         removeDroppedFiles(attachmentIds);
         throw error;
+      } finally {
+        releaseBatch();
       }
     },
     [zero],
@@ -363,6 +402,14 @@ export function useDraftAttachments() {
     async (attachmentId: string) => {
       // Call mutator to delete the attachment
       zero.mutate(mutators.messageAttachment.delete({ attachmentId }));
+
+      // Take it off its batch upload, and abort once nothing on that batch is wanted.
+      const batch = uploadBatchByAttachmentId[attachmentId];
+      if (batch) {
+        batch.pending.delete(attachmentId);
+        delete uploadBatchByAttachmentId[attachmentId];
+        if (batch.pending.size === 0) batch.controller.abort();
+      }
 
       // Remove from local state
       delete filesMapRef[attachmentId];
@@ -465,6 +512,21 @@ export function useDraftAttachments() {
     [draftMessages],
   );
 
+  // Same predicate the send gate uses, so a chip spins exactly while it would block send.
+  const getUploadingAttachmentIds = useCallback(
+    (channelId: string, conversationId: string | null): Set<string> => {
+      const draftMessage = draftMessages.find(
+        d => d.channelId === channelId && d.conversationId === conversationId,
+      );
+      return new Set(
+        (draftMessage?.attachments ?? [])
+          .filter(a => !isAttachmentUploaded(a) && isAttachmentUploadInFlight(a))
+          .map(a => a.id),
+      );
+    },
+    [draftMessages],
+  );
+
   return useMemo(
     () => ({
       addDroppedFiles,
@@ -472,6 +534,7 @@ export function useDraftAttachments() {
       removeDroppedFiles,
       clearDroppedFiles,
       getDroppedFilesForEntity,
+      getUploadingAttachmentIds,
     }),
     [
       addDroppedFiles,
@@ -479,6 +542,7 @@ export function useDraftAttachments() {
       removeDroppedFiles,
       clearDroppedFiles,
       getDroppedFilesForEntity,
+      getUploadingAttachmentIds,
     ],
   );
 }

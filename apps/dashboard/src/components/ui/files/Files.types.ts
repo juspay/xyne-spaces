@@ -14,6 +14,8 @@ export interface AttachmentPreviewProps {
   onRemove: () => void;
   onPreview?: () => void;
   isUploading?: boolean;
+  /** Keep the remove button during an upload, where discarding is what cancels it. */
+  removableWhileUploading?: boolean;
   variant?: 'compact' | 'detailed';
 }
 
