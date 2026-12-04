@@ -1,12 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, type ReactElement, type ReactNode } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from '@/src/components/ui/safe-area-view';
-import { Stack, useRouter } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { Check } from 'lucide-react-native';
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { useCSSVariable } from 'uniwind';
 
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
 import { setSetting, useSetting } from '@/src/machines/settingsMachine';
 import { haptics } from '@/src/utils/haptics';
 import { NOTIFICATION_SOUNDS, type SoundOption } from '@/src/notifications/sound';
@@ -33,7 +31,6 @@ const useSettingsColors = (): ThemeColors => ({
 });
 
 export default function NotificationSoundSettingsScreen(): ReactElement {
-  const router = useRouter();
   const colors = useSettingsColors();
   const selectedSoundId = useSetting('notifications.soundId');
   const previewRef = useRef<AudioPlayer | null>(null);
@@ -107,59 +104,24 @@ export default function NotificationSoundSettingsScreen(): ReactElement {
   );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
-      <Stack.Screen
-        options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-      />
-
-      <Header colors={colors} onBack={() => router.back()} title='Sound' />
-
-      <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28, paddingTop: 20 }}
-        showsVerticalScrollIndicator={false}
-      >
-        <SectionLabel colors={colors}>Message sound</SectionLabel>
-        <SectionCard colors={colors}>
-          {NOTIFICATION_SOUNDS.map((option, index) => (
-            <Fragment key={option.id}>
-              <SoundRow
-                colors={colors}
-                option={option}
-                isSelected={option.id === selectedSoundId}
-                onPress={() => handleSelect(option)}
-              />
-              {index < NOTIFICATION_SOUNDS.length - 1 ? <Divider colors={colors} /> : null}
-            </Fragment>
-          ))}
-        </SectionCard>
-      </ScrollView>
-    </SafeAreaView>
+    <SettingsScreen title='Sound' contentContainerStyle={{ paddingTop: 20 }}>
+      <SectionLabel colors={colors}>Message sound</SectionLabel>
+      <SectionCard colors={colors}>
+        {NOTIFICATION_SOUNDS.map((option, index) => (
+          <Fragment key={option.id}>
+            <SoundRow
+              colors={colors}
+              option={option}
+              isSelected={option.id === selectedSoundId}
+              onPress={() => handleSelect(option)}
+            />
+            {index < NOTIFICATION_SOUNDS.length - 1 ? <Divider colors={colors} /> : null}
+          </Fragment>
+        ))}
+      </SectionCard>
+    </SettingsScreen>
   );
 }
-
-const Header = ({
-  colors,
-  onBack,
-  title,
-}: {
-  colors: ThemeColors;
-  onBack: () => void;
-  title: string;
-}): ReactElement => (
-  <View
-    className='min-h-14 flex-row items-center gap-2 border-b px-2'
-    style={{ borderColor: colors.rowDivider }}
-  >
-    <HeaderBackButton liquidGlass onPress={onBack} iconColor={colors.label} />
-    <Text
-      className='flex-1 text-[20px] font-semibold'
-      style={{ color: colors.label }}
-      numberOfLines={1}
-    >
-      {title}
-    </Text>
-  </View>
-);
 
 const SectionLabel = ({
   colors,

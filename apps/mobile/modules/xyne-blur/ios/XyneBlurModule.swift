@@ -23,6 +23,10 @@ public final class XyneBlurModule: Module {
         view.setMaterial(material)
       }
 
+      Prop("fadeEdge") { (view: XyneBlurSurfaceView, edge: String?) in
+        view.setFadeEdge(edge)
+      }
+
       Prop("cornerRadius") { (view: XyneBlurSurfaceView, radius: Double?) in
         view.setCornerRadius(CGFloat(max(radius ?? 0, 0)))
       }

@@ -18,6 +18,26 @@ export const SEMANTIC_ROLES = [
   /** Unread badge, and anything that has to read as "new". */
   'accent',
   'accent-foreground',
+  /**
+   * The floating glass controls: a header's round buttons and the menus they
+   * open. The bottom bar's colour, so glass at the top and the bar at the
+   * bottom read as one material.
+   */
+  'glass',
+  /** The tight shadow that lifts glass off the screen. */
+  'glass-shadow',
+  /** A pressed or picked row, laid over whatever surface it sits on. */
+  'highlight',
+  /** What dims the screen behind something that has to hold attention, like an open menu. */
+  'scrim',
+  /**
+   * A page of grouped cards, such as Settings: the page under the cards. Set
+   * apart from `background` so the cards on it can read as raised in both
+   * themes — darker than the cards in the dark, greyer than them in the light.
+   */
+  'grouped-background',
+  /** The cards on a `grouped-background`. */
+  'grouped-surface',
 ] as const;
 
 export type SemanticRole = (typeof SEMANTIC_ROLES)[number];

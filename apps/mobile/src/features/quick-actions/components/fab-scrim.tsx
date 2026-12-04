@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useIsDark } from '@/src/design-system';
+import { useVisualEffects } from '@/src/ui/chrome-blur';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AnimatedBlurView = Animated.createAnimatedComponent(BlurView);
@@ -27,9 +28,12 @@ type ScrimProps = { isOpen: SharedValue<boolean> };
  */
 export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
   const isDark = useIsDark();
+  // Where there is no blur (Android, or blur off in Settings) the dim is a plain fade.
+  const { blur } = useVisualEffects();
+  const isPlain = Platform.OS === 'android' || !blur;
 
   const blurProps = useAnimatedProps(() => {
-    if (Platform.OS !== 'ios') return { intensity: 0 };
+    if (isPlain) return { intensity: 0 };
     return { intensity: withTiming(isOpen.get() ? 60 : 0) };
   });
 
@@ -37,8 +41,8 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
     const open = isOpen.get();
     return {
       pointerEvents: open ? 'auto' : 'none',
-      // iOS draws its dim with the blur, so only Android fades this.
-      opacity: Platform.OS === 'android' ? withTiming(open ? 1 : 0) : 1,
+      // The blur draws its own dim, so only the plain dim fades this.
+      opacity: isPlain ? withTiming(open ? 1 : 0) : 1,
     };
   });
 
@@ -46,7 +50,7 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
     isOpen.set(false);
   };
 
-  if (Platform.OS === 'android') {
+  if (isPlain) {
     return (
       <AnimatedPressable
         onPress={close}
@@ -80,18 +84,20 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
  */
 export function FabOverlay({ isOpen }: ScrimProps): ReactElement | null {
   const isDark = useIsDark();
+  const { blur } = useVisualEffects();
+  const isShown = Platform.OS === 'ios' && blur;
 
   const containerStyle = useAnimatedStyle(() => {
-    if (Platform.OS !== 'ios') return { opacity: 0 };
+    if (!isShown) return { opacity: 0 };
     return { opacity: isOpen.get() ? withTiming(1) : withDelay(150, withTiming(0)) };
   });
 
   const blurProps = useAnimatedProps(() => {
-    if (Platform.OS !== 'ios') return { intensity: 0 };
+    if (!isShown) return { intensity: 0 };
     return { intensity: withTiming(isOpen.get() ? 0 : 40, { duration: 200 }) };
   });
 
-  if (Platform.OS !== 'ios') return null;
+  if (!isShown) return null;
 
   return (
     <Animated.View pointerEvents='none' style={[StyleSheet.absoluteFill, containerStyle]}>

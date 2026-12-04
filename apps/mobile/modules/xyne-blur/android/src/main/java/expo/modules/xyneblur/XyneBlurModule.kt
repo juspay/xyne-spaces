@@ -30,6 +30,11 @@ class XyneBlurModule : Module() {
           if (material == "glass") XyneBlurSurfaceView.Material.GLASS else XyneBlurSurfaceView.Material.FROST
       }
 
+      Prop("fadeEdge") { view: XyneBlurSurfaceView, edge: String? ->
+        view.fadeEdge =
+          if (edge == "bottom") XyneBlurSurfaceView.FadeEdge.BOTTOM else XyneBlurSurfaceView.FadeEdge.NONE
+      }
+
       // In dp, like every other length React hands over.
       Prop("cornerRadius") { view: XyneBlurSurfaceView, radius: Float? ->
         view.cornerRadius = (radius ?: 0f).coerceAtLeast(0f) * view.resources.displayMetrics.density

@@ -1,6 +1,6 @@
 import type { ThemeName } from 'uniwind';
 
-import { coral, neutral } from './primitives';
+import { black, coral, neutral, white } from './primitives';
 import type { RoleValues } from './roles';
 
 export type ThemeMode = 'light' | 'dark';
@@ -34,6 +34,12 @@ const PALETTES = {
       'surface-raised': neutral[0],
       accent: coral[500],
       'accent-foreground': neutral[0],
+      glass: neutral[0],
+      'glass-shadow': black[12],
+      highlight: black[6],
+      scrim: black[100],
+      'grouped-background': neutral[100],
+      'grouped-surface': neutral[0],
     },
     dark: {
       background: neutral[900],
@@ -48,6 +54,13 @@ const PALETTES = {
       'surface-raised': neutral[700],
       accent: coral[500],
       'accent-foreground': neutral[0],
+      glass: neutral[900],
+      /** Barely there: in the dark, a lighter edge does what a shadow can't. */
+      'glass-shadow': white[2],
+      highlight: white[8],
+      scrim: black[100],
+      'grouped-background': neutral[950],
+      'grouped-surface': neutral[900],
     },
   },
 } satisfies Record<string, Palette>;

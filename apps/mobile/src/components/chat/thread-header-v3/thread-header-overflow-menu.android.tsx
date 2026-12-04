@@ -1,6 +1,6 @@
 import { Mic, Tag, Link } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
 import { Bell, CallIcon, MoreHorizontal } from '@/src/components/icons';
@@ -29,7 +29,7 @@ export function ThreadHeaderOverflowMenu({ overflow }: ThreadHeaderOverflowMenuP
             className='items-center justify-center overflow-hidden rounded-full border border-foreground/15'
             style={styles.surface}
           >
-            <BlurView
+            <EffectBlurView
               intensity={GLASS_INTENSITY}
               tint={blurTint}
               blurMethod='dimezisBlurView'

@@ -3,6 +3,7 @@ import { View } from 'react-native';
 
 import { UserProfileContext } from './user-profile-context';
 import { useUserProfileData } from './utils/useUserProfileData';
+import { Account } from './user-profile-account';
 import { Header } from './user-profile-header';
 import { Identity } from './user-profile-identity';
 import { Status } from './user-profile-status';
@@ -24,7 +25,7 @@ const Root = ({ userId, children }: RootProps): ReactElement => {
   const memoValue = useMemo(() => value, [value]);
   return (
     <UserProfileContext.Provider value={memoValue}>
-      <View>{children}</View>
+      <View style={{ flex: 1 }}>{children}</View>
     </UserProfileContext.Provider>
   );
 };
@@ -32,6 +33,7 @@ Root.displayName = 'UserProfile.Root';
 
 const UserProfile = {
   Root,
+  Account,
   Header,
   Identity,
   Status,
