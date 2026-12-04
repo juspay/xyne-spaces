@@ -97,6 +97,8 @@ export { buildPrFlow, prScreenId, PR_COMPONENT_ID } from "./flow/pr-flow.js";
 export type { PrProvider, PrStatus, PrCardInput, PrIdentity } from "./flow/pr-flow.js";
 export { todoTools, todoWriteTool, todoReadTool, getPlan, clearPlan, PLAN_TOOL_SLUGS, isPlanToolSlug } from "./tools/todo/todo-tools.js";
 export { isReadOnlyJob } from "./tools/sandbox/repo-configs.js";
+// The profile key of the shared read-only sandbox; the signer signs its list fetch-only.
+export { SHARED_SANDBOX_PROFILE_KEY } from "./tools/sandbox/git-scope-signer.js";
 export * from "./sdlc/index.js";
 // The git-gateway's signed repository list: signer, runtime and gateway share one format.
 export * from "./git-scope/index.js";

@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
   DEFAULT_REPO_CONFIGS,
+  GitScopeError,
   buildEffectiveRepoConfigs,
+  gitScopeReposForProfile,
   type RepoConfigMap,
   type RepoConfigOverride,
   type RepoSetupConfig,
@@ -87,6 +89,27 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
   const issue = parsed.error.issues[0];
   const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
   return { ok: false, error: `${where}${issue?.message ?? "invalid config"}` };
+}
+
+/**
+ * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
+ * shape, every repo address must be one the signer can put on a list: no login,
+ * query or fragment in it, and reducible to host/path. Both save
+ * routes use this, so a profile that could never be signed is refused when it
+ * is written, with the field named. Stored rows are still read with
+ * parseRepoSetupConfig, so nothing already saved disappears; the signer applies
+ * the same address rules when it is asked for a list.
+ */
+export function parseRepoSetupConfigForSave(input: unknown): RepoConfigParseResult {
+  const parsed = parseRepoSetupConfig(input);
+  if (!parsed.ok) return parsed;
+  try {
+    gitScopeReposForProfile(parsed.config);
+  } catch (err) {
+    if (err instanceof GitScopeError) return { ok: false, error: err.message };
+    throw err;
+  }
+  return parsed;
 }
 
 export async function loadRepoConfigOverrides(): Promise<RepoConfigOverride[]> {

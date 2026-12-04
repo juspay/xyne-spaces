@@ -185,6 +185,42 @@ describe("decideGitScope", () => {
   });
 
 
+  it("the shared read-only sandbox's list is fetch-only; every other profile stays fetch-and-push", () => {
+    const access = (decision: ReturnType<typeof decide>, tpl: string) => {
+      if (!decision.ok) throw new Error(decision.error);
+      const verified = verifyGitScope(decision.token, {
+        keys: { "git-scope-test": publicPem },
+        expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: tpl },
+        now: NOW + 10,
+      });
+      if (!verified.ok) throw new Error(verified.reason);
+      return verified.scope.repos;
+    };
+    const sbx: RepoConfigOverride = {
+      key: "sbx-git",
+      workspaceId: "ws-a",
+      enabled: true,
+      config: profile("sbx-git", undefined, "sbx-git-template", ["https://github.com/acme/alpha.git", "ssh://git@ssh.bitbucket.example.net/lp/torana.git"]),
+    };
+    expect(access(decide({ profile: "sbx-git", template: "sbx-git-template" }, { workspaceId: "ws-a" }, [sbx]), "sbx-git-template")).toEqual([
+      { repo: "bitbucket.example.net/lp/torana", access: "r" },
+      { repo: "github.com/acme/alpha", access: "r" },
+    ]);
+    // the same repos on any other profile key are signed as before
+    const other: RepoConfigOverride = { ...sbx, key: "sbx-git-like", config: { ...sbx.config, slug: "sbx-git-like" } };
+    expect(access(decide({ profile: "sbx-git-like", template: "sbx-git-template" }, { workspaceId: "ws-a" }, [other]), "sbx-git-template")).toEqual([
+      { repo: "bitbucket.example.net/lp/torana", access: "rw" },
+      { repo: "github.com/acme/alpha", access: "rw" },
+    ]);
+  });
+
+  it("a stored profile whose address carries a login is refused at signing, and the error does not repeat it", () => {
+    const leaky: RepoConfigOverride = { key: "leaky", workspaceId: "ws-a", enabled: true, config: profile("leaky", "https://x-access-token:ghs_SECRET@github.com/acme/alpha.git") };
+    const decision = decide({ profile: "leaky" }, { workspaceId: "ws-a" }, [leaky]);
+    expect(decision).toMatchObject({ ok: false, status: 500 });
+    expect(JSON.stringify(decision)).not.toContain("ghs_SECRET");
+  });
+
   it("template family: base and rotation copies pass, anything else is refused", () => {
     const base = DEFAULT_REPO_CONFIGS["xyne-spaces"]!.template;
     expect(base).toBe("agent-workspace-gvisor-template");
