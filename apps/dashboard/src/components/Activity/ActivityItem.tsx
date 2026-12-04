@@ -25,6 +25,7 @@ import { RecordingSummaryActivity } from './RecordingSummaryActivity';
 // import { SummaryTemplateSharedActivity } from './SummaryTemplateSharedActivity';
 import { StageApprovalActivity } from './StageApprovalActivity';
 import { KbIngestionActivity } from './KbIngestionActivity';
+import { NotionImportActivity } from './NotionImportActivity';
 import { SlashCommandArtifactActivity } from './SlashCommandArtifactActivity';
 import { MaxWorkloadActivity } from './MaxWorkloadActivity';
 
@@ -164,6 +165,9 @@ export const ActivityItem = memo(function ActivityItem({
 
     case 'kb_ingestion_completed':
       return <KbIngestionActivity activity={activity} isExpanded={isExpanded} />;
+
+    case 'notion_import_ready':
+      return <NotionImportActivity activity={activity} isExpanded={isExpanded} />;
 
     case 'max_workload_reached':
       return <MaxWorkloadActivity activity={activity} isExpanded={isExpanded} />;

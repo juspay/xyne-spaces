@@ -11,10 +11,15 @@
  * 2. Member, OAuth — on any plan, a member brings their own private pages through Notion's page
  *    picker. Uses Xyne's Notion OAuth app (NOTION_CLIENT_ID / _SECRET / _REDIRECT_URI, set once):
  *      GET /connect                → Notion consent + page picker (signed, 10-min state)
- *      GET /oauth/callback         → token → email must match → collect → ingest private to them
- *    A member import never takes over an existing canvas (e.g. the admin's public import).
+ *      GET /oauth/callback         → token → email must match → collect → awaiting_review (Organise)
+ *      GET /channels               → channels they can put pages into
+ *      GET /channels/:id/folders   → folders in one of them
+ *      POST /jobs/:id/approve { placements } → ingest
+ *    Only a page's Notion creator chooses where it goes (a channel they're in and a folder there, or Canvases);
+ *    everyone else's pages keep their place. A member import never takes over someone else's canvas.
  *
  *   GET /mine, GET /jobs/:id      → the signed-in user's imports
+ *   POST /jobs/:id/cancel         → discard one that's still waiting (nothing was created)
  *
  * Tokens are used only while collecting and never stored. Jobs live in Redis (History survives
  * restarts; any pod answers /mine and Approve). Pages waiting for review are staged in the migration
@@ -31,8 +36,10 @@ import { runWithContext } from '@/database/tenant/context';
 import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionTokenSource } from '@/services/notion/notionApiCollector';
 import { NOTION_JOB_HEARTBEAT_MS, notionJobStore, type NotionImportJob } from '@/services/notion/notionJobStore';
 import { deleteStaging, downloadStaging, remoteStagingEnabled, uploadStaging } from '@/services/notion/notionStaging';
+import { notifyNotionImportReady } from '@/services/notion/notionImportNotifier';
 import {
   importNotionTree,
+  listNotionPages,
   listNotionSections,
   resolveNotionImportTarget,
   type NotionImportPlan,
@@ -234,12 +241,12 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
       ? 'No pages were selected in Notion’s page picker — connect again and tick your pages.'
       : 'The integration can see no pages. In Notion, add the pages to it (integration settings → Content access), then start again.');
   }
-  if (job.kind === 'member') {
-    await ingest(job, { sections: {}, member: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}) } });
-    return;
-  }
-  job.sections = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
-    listNotionSections(collected.dir, job.workspaceId));
+  // Both kinds wait here: a token import for its access review, a member import for Organise.
+  const top = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
+    if (job.kind !== 'member') return (job.sections = await listNotionSections(collected.dir, job.workspaceId)).length;
+    job.pages = await listNotionPages(collected.dir, job.workspaceId, job.userId);
+    return job.pages.filter(p => !p.parentKey).length;
+  });
   // The review can take days and Approve may reach another pod: keep the pages in the bucket.
   if (remoteStagingEnabled()) {
     job.stagingPrefix = await uploadStaging(collected.dir, job.id);
@@ -248,8 +255,10 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
     localStaging.set(job.id, collected.dir); // without the bucket, Approve must reach this pod
   }
   job.status = 'awaiting_review';
-  log(`Waiting for review: ${job.sections.length} top-level pages`);
+  log(job.kind === 'member' ? `Waiting for you to organise: ${top} top-level pages` : `Waiting for review: ${top} top-level pages`);
   await persist(job, true);
+  // They may have left the Notion page while it was reading: a toast and an Activity item bring them back.
+  if (job.kind === 'member') void notifyNotionImportReady(job, job.pages?.length ?? 0);
 }
 
 export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<void> {
@@ -286,7 +295,7 @@ async function fail(job: ImportJob, error: unknown): Promise<void> {
 }
 
 /** The pages and files read from Notion are only needed until the import ends. */
-async function removeStaging(job: ImportJob): Promise<void> {
+export async function removeStaging(job: ImportJob): Promise<void> {
   await removeLocalStaging(job);
   if (!job.stagingPrefix) return;
   const prefix = job.stagingPrefix;
