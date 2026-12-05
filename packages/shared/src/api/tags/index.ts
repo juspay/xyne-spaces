@@ -81,6 +81,8 @@ export const tags = route('/tags', {
   /** Sets the manual tags of one category on an entity (replaces them). */
   setManual: { method: 'PUT', path: '', body: SetManualTagsBodySchema, response: z.object({ tags: z.array(z.object({ tagCategory: z.string(), tag: z.string(), method: TagMethodSchema, reason: z.string().nullable().optional() })) }) },
   update: { method: 'PATCH', path: '', body: UpdateTagBodySchema, response: z.object({ tag: tagRow }) },
+  /** Accepts an AI-suggested tag: its method flips from llm to manual, same id. */
+  confirm: { method: 'PATCH', path: '/confirm', body: z.object({ tagId: z.string().min(1) }), response: z.object({ tag: tagRow }) },
   delete: { method: 'DELETE', path: '', body: DeleteTagBodySchema, response: z.object({ success: z.boolean() }) },
   configs: tagsConfigs,
   deskEmail: { method: 'GET', path: '/entity/desk-email/:emailId', params: emailId, response: z.object({

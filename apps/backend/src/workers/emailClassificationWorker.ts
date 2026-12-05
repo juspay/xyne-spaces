@@ -99,13 +99,10 @@ export class EmailClassificationWorker {
     }
     const systemActorId = await getAutomationsBotUserId(workspaceId);
     // If explicit flags provided (retrigger path), respect them; otherwise run both (normal ingestion path)
-    // const runClassification = job.data.runClassification ?? true;
-    const runClassification = false; // Disabled (LLM) --- IGNORE ---
-    // const runPriority = job.data.runPriority ?? true;
-    const runPriority = false; // Disabled (LLM) --- IGNORE ---
-    // Classification and priority are disabled above, so for flag-less jobs from normal
-    // ingestion the only meaningful task left is assignment — default it to true so new
-    // tickets get auto-assigned (the sweep passes explicit flags anyway).
+    const runClassification = job.data.runClassification ?? true;
+    const runPriority = job.data.runPriority ?? true;
+    // Assignment does not depend on classification: new tickets are auto-assigned even when
+    // classification fails or is off (the sweep passes explicit flags anyway).
     const runAssignment = job.data.runAssignment ?? true;
 
     logger.info(`[EMAIL-CLASSIFICATION-WORKER] Processing job ${job.id} — ticket ${ticketId} runClassification=${runClassification} runPriority=${runPriority} runAssignment=${runAssignment}`);
