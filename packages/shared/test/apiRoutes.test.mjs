@@ -313,6 +313,7 @@ test('organizations, reactions, channels and labels contracts keep the controlle
   assert.equal(api.messages.reactions.bulk.body.safeParse({ messageIds: Array.from({ length: 101 }, (_, i) => String(i)) }).success, false, 'at most 100');
   assert.equal(api.channels.search.query.safeParse({ q: '  ' }).success, false, 'q needs a character');
   assert.equal(api.channels.memberCounts.body.safeParse({ channelIds: Array.from({ length: 10001 }, (_, i) => String(i)) }).success, false);
+  assert.equal(api.channels.markRead.body.safeParse({ channelIds: Array.from({ length: 1001 }, (_, i) => String(i)) }).success, false, 'at most 1000');
   assert.equal(api.conversationLabels.unreadCounts.query.safeParse({}).success, false, 'channelId is required');
   assert.equal(api.analytics.activeUsers.query.safeParse({ groupBy: 'anything' }).success, true, 'groupBy is passed through, as before');
 });
@@ -375,7 +376,7 @@ test('the API table is a tree of routers: paths compose from the folders', () =>
   assert.equal(api.channels.tagsConfig.get.key, 'GET /channels/:channelId/tags-config');
   assert.equal(api.messages.reactions.bulk.key, 'POST /messages/reactions/bulk');
   assert.equal(api.organizations.list.key, 'GET /organizations');
-  assert.equal(routeContracts(api).length, 780);
+  assert.equal(routeContracts(api).length, 781);
 });
 
 test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', () => {
