@@ -336,6 +336,10 @@ pub struct Stats {
     /// Connections refused because the client's schema names what the
     /// server cannot serve (`SchemaVersionNotSupported`).
     pub connections_refused_schema: AtomicU64,
+    /// Connections refused because the application server did not vouch
+    /// for the user they claim, or their client group belongs to another
+    /// user (`Unauthorized`).
+    pub connections_refused_user: AtomicU64,
     /// Connections by what they were owed since their cookie: nothing
     /// (the cookie was the group's version), the group's whole state (no
     /// cookie, the group under way), the logged pokes after an older
@@ -508,6 +512,7 @@ impl Stats {
             connections_closed_by_error: AtomicU64::new(0),
             connections_closed_by_server: AtomicU64::new(0),
             connections_refused_schema: AtomicU64::new(0),
+            connections_refused_user: AtomicU64::new(0),
             connects_current: AtomicU64::new(0),
             connects_from_state: AtomicU64::new(0),
             connects_from_log: AtomicU64::new(0),
@@ -828,6 +833,10 @@ impl Stats {
                 "connections_refused_schema",
                 load(&self.connections_refused_schema),
             ),
+            (
+                "connections_refused_user",
+                load(&self.connections_refused_user),
+            ),
             ("connects_current", load(&self.connects_current)),
             ("connects_from_state", load(&self.connects_from_state)),
             ("connects_from_log", load(&self.connects_from_log)),
@@ -1139,7 +1148,7 @@ impl Stats {
                     "name": name,
                     "table": entry.table,
                     "rows": entry.rows,
-                    "percent_of_limit": if limit == 0 { 0 } else { entry.rows.saturating_mul(100) / limit },
+                    "percent_of_limit": entry.rows.saturating_mul(100).checked_div(limit).unwrap_or(0),
                     "count": entry.count,
                     "last_ms": entry.last_ms,
                 })
@@ -1713,6 +1722,10 @@ fn counter_name(name: &str, prefix: &str) -> (String, Vec<(&'static str, String)
             "connections",
             &[("event", "refused"), ("reason", "client_schema")],
         ),
+        "connections_refused_user" => (
+            "connections",
+            &[("event", "refused"), ("reason", "user")],
+        ),
         "connects_current" => ("connects", &[("owed", "nothing")]),
         "connects_from_state" => ("connects", &[("owed", "state")]),
         "connects_from_log" => ("connects", &[("owed", "log")]),
@@ -1773,7 +1786,8 @@ fn measure_help(name: &str) -> &'static str {
         | "connections_closed_by_client"
         | "connections_closed_by_error"
         | "connections_closed_by_server"
-        | "connections_refused_schema" => "client connections by event and reason",
+        | "connections_refused_schema"
+        | "connections_refused_user" => "client connections by event and reason",
         "connects_current" | "connects_from_state" | "connects_from_log" | "connects_reset" => {
             "connections by what they were owed since their cookie: nothing, the group's state, its logged pokes, or told to start over"
         }
@@ -1842,7 +1856,7 @@ mod tests {
         assert_eq!(bucket_of(5), 10);
         assert_eq!(bucket_of(7), 12);
         assert_eq!(bucket_of(8), 13);
-        let used = |index: usize| (index - 1) / 4 >= 2 || (index - 1) % 4 == 0;
+        let used = |index: usize| (index - 1) / 4 >= 2 || (index - 1).is_multiple_of(4);
         let mut previous = 0;
         for index in (1..BUCKETS).filter(|index| used(*index)) {
             assert!(lower_bound(index) > previous, "at {index}");
