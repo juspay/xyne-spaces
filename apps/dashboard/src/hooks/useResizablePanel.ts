@@ -10,6 +10,7 @@ interface UseResizablePanelOptions {
    * Skips ResizeObserver logic in mobile
    */
   isMobile?: boolean;
+  enabled?: boolean;
 }
 
 interface UseResizablePanelReturn {
@@ -38,13 +39,14 @@ interface UseResizablePanelReturn {
 export const useResizablePanel = (
   options: UseResizablePanelOptions = {},
 ): UseResizablePanelReturn => {
-  const { widthThreshold = 700, isMobile = false } = options;
+  const { widthThreshold = 700, isMobile = false, enabled = true } = options;
 
   const [isWideScreen, setIsWideScreen] = useState(!isMobile);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     const observeWidth = (): void => {
       if (containerRef.current) {
         const width = containerRef.current.getBoundingClientRect().width;
@@ -71,7 +73,7 @@ export const useResizablePanel = (
         observerRef.current = null;
       }
     };
-  }, [widthThreshold]);
+  }, [widthThreshold, enabled]);
 
   return { isWideScreen, containerRef };
 };

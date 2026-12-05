@@ -1,6 +1,6 @@
 import { readTrackSource } from '../../../services/Analytics/trackSource';
 import { ReactElement, useRef, useEffect } from 'react';
-import useMeasure from '../../../hooks/useMeasure';
+import { useIsNarrowerThan } from '../../../hooks/useIsNarrowerThan';
 import { ResizableGroup, Panel, Separator } from '../../ui/Resizable/Resizable';
 import {
   Navigate,
@@ -79,7 +79,7 @@ const ChatView = (): ReactElement => {
     channel ?? null,
     context.userID,
   );
-  const bounds = useMeasure({ ref: chatViewContainerRef, observeResize: true });
+  const isNarrowView = useIsNarrowerThan(chatViewContainerRef, 700);
 
   // When rendered inside the browser-panel webview, reflect the current
   // channel/DM name in `document.title`. The webview's host listens for
@@ -226,7 +226,7 @@ const ChatView = (): ReactElement => {
   // ConversationPanelV2 in the same PanelGroup > Panel position regardless of
   // shouldStack. The flag only controls how the *secondary* panel is shown
   // (overlay vs side-by-side). Original 700 px threshold restored.
-  const shouldStack = bounds.width < 700 || shouldStackThreadFromParent;
+  const shouldStack = isNarrowView || shouldStackThreadFromParent;
 
   // Percentages — bare numbers are read as pixels by react-resizable-panels.
   const defaultConversationPannelSize = '50%';
