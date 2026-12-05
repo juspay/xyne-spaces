@@ -265,14 +265,20 @@ function sendDeskReportView(res: Response, { html, filename }: DeskReportView, d
 }
 
 /** GET /desk-report/:channelId/view: the latest completed report's HTML (`download=1`: as an attachment). */
-export const deskReportView = controller(api.deskReport.view, { checks: { desk: deskMemberCheck } }, async ({ access, query }) => {
+const refusalText = (err: ContractError): string => {
+  const error = (err.body as { error?: unknown }).error;
+  return typeof error === 'string' ? error : err.message;
+};
+
+// The report opens in an iframe, so its refusals are plain text, not JSON.
+export const deskReportView = controller(api.deskReport.view, async ({ params, user, query }) => {
   try {
-    const report = await loadDeskReportView(access.desk);
+    const report = await loadDeskReportView(await deskMember(user, params.channelId));
     return stream(async (res) => sendDeskReportView(res, report, query.download === '1'));
   } catch (err) {
-    if (err instanceof ContractError) throw err;
-    logger.error('[DeskReportPanel] serveReport failed', { channelId: access.desk.channelId, error: err });
-    throw new ContractError(500, { error: 'Failed to load desk report' });
+    if (err instanceof ContractError) return stream(async (res) => void res.status(err.status).send(refusalText(err)));
+    logger.error('[DeskReportPanel] serveReport failed', { channelId: params.channelId, error: err });
+    return stream(async (res) => void res.status(500).send('Failed to load desk report'));
   }
 });
 
@@ -284,7 +290,7 @@ export async function serveDeskReportForSdk(req: Request, res: Response): Promis
     sendDeskReportView(res, report, req.query['download'] === '1');
   } catch (err) {
     if (err instanceof ContractError) {
-      res.status(err.status).send(err.message);
+      res.status(err.status).send(refusalText(err));
       return;
     }
     logger.error('[DeskReportPanel] serveReport failed', { channelId, error: err });

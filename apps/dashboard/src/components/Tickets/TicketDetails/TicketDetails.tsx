@@ -16,7 +16,7 @@ import {
   ChevronRight,
   LinkChainHorizontal as LinkIcon,
   MinimizeTwoArrow as Minimize2,
-  SparkleAi02 as Sparkles,
+  // SparkleAi02 as Sparkles,
   CalendarDefault as Calendar,
   ClockDefault as Clock,
   EyeOn as Eye,
@@ -1909,16 +1909,17 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
       trackMetadata: JSON.stringify(ticketTrackingMetadata(ticket)),
       onSelect: () => handleCopyTicketViewLink(),
     },
-    {
-      label: 'Summarize thread',
-      icon: <Sparkles size={18} />,
-      trackName: 'SUMMARIZE_THREAD',
-      trackMetadata: JSON.stringify({ ticketId: ticket?.id, channelId: ticket?.channelId }),
-      onSelect: () => {
-        if (!ticket) return;
-        void navigate(`${baseRoute}/${ticket.channelId}/${ticket.conversationId}#thread-summary`);
-      },
-    },
+    // Disabled (LLM)
+    // {
+    //   label: 'Summarize thread',
+    //   icon: <Sparkles size={18} />,
+    //   trackName: 'SUMMARIZE_THREAD',
+    //   trackMetadata: JSON.stringify({ ticketId: ticket?.id, channelId: ticket?.channelId }),
+    //   onSelect: () => {
+    //     if (!ticket) return;
+    //     void navigate(`${baseRoute}/${ticket.channelId}/${ticket.conversationId}#thread-summary`);
+    //   },
+    // },
   ];
 
   const archiveMenuItem: TicketMenuItem = {

@@ -17,7 +17,7 @@ import { vespaFileWorker } from './workers/vespaFileWorker'
 // import { messageClassificationQueue } from '@/queues/messageClassificationQueue'
 // import { proactiveNudgeWorker } from './workers/proactiveNudgeWorker'
 // import { activityClassificationWorkerService } from '@/services/activity/activityClassificationWorkerService'
-// import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
+import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
 import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
 import { notificationService } from '@/notification-service'
 import { redisService } from '@/services/redisService'
@@ -101,7 +101,7 @@ class WorkerService {
       // Disabled (LLM)
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
-      // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
+      const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
@@ -166,11 +166,10 @@ class WorkerService {
       //   await activityClassificationWorkerService.start()
       // }
 
-      // Disabled (LLM)
-      // if (ticketCleanupEnabled) {
-      //   logger.info('Starting ticket cleanup worker service...')
-      //   await ticketCleanupWorkerService.start()
-      // }
+      if (ticketCleanupEnabled) {
+        logger.info('Starting ticket cleanup worker service...')
+        await ticketCleanupWorkerService.start()
+      }
 
 
       // Disabled (LLM)
@@ -483,7 +482,7 @@ class WorkerService {
       // Disabled (LLM)
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
-      // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
+      const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
@@ -517,9 +516,9 @@ class WorkerService {
       // if (activityClassificationEnabled) {
       //   await activityClassificationWorkerService.stop()
       // }
-      // if (ticketCleanupEnabled) {
-      //   await ticketCleanupWorkerService.stop()
-      // }
+      if (ticketCleanupEnabled) {
+        await ticketCleanupWorkerService.stop()
+      }
 
       // Disabled (LLM)
       // if (proactiveNudgeWorkerEnabled) {

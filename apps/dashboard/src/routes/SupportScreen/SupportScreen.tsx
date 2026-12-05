@@ -920,7 +920,12 @@ const SupportScreen = (): ReactElement => {
   const [tagFilterConversationIds, setTagFilterConversationIds] = useState<string[] | null>(null);
 
   useEffect(() => {
-    if (!selectedChannelId || !filters.generatedTags || filters.generatedTags.length === 0) {
+    if (
+      !selectedChannelId ||
+      selectedChannelId === ALL_CHANNELS_ID ||
+      !filters.generatedTags ||
+      filters.generatedTags.length === 0
+    ) {
       setTagFilterConversationIds(null);
       return;
     }
@@ -1438,7 +1443,7 @@ const SupportScreen = (): ReactElement => {
           <GeneratedTagsSubmenu
             selectedTags={filters.generatedTags || []}
             onChange={(tags: string[]) => handleFilterChange('generatedTags', tags)}
-            channelId={selectedChannelId}
+            channelId={selectedChannelId !== ALL_CHANNELS_ID ? selectedChannelId : null}
           />
         );
       case 'userGroups':
@@ -5212,7 +5217,7 @@ const TicketMetaRow = ({
       {ticket.aiCategory && (
         <div className='flex items-center gap-1.5 pr-3 mr-1.5 border-r border-border'>
           <span
-            className='inline-flex items-center justify-center h-[18px] px-2 rounded-sm bg-blue-100 dark:bg-blue-950/50 text-[10px] font-medium text-blue-700 dark:text-blue-300 whitespace-nowrap'
+            className='inline-flex items-center justify-center h-[18px] px-2 rounded-sm bg-desk-accent-subtle text-[10px] font-medium text-desk-accent whitespace-nowrap'
             title={`AI Category: ${ticket.aiCategory}`}
           >
             {ticket.aiCategory}
@@ -6780,16 +6785,13 @@ export const SupportTicketDetail = ({
                         setShowEmailSummary(prev => !prev);
                       }
                     }}
-                    className='absolute right-6 z-10 flex size-11 items-center justify-center rounded-full text-white shadow-lg transition-transform hover:scale-105 active:scale-95'
-                    style={{
-                      bottom: composerOverlayHeight + 12,
-                      background: 'linear-gradient(135deg, #F87171, #FFB3B3)',
-                    }}
+                    className='absolute right-6 z-10 flex size-11 items-center justify-center rounded-full bg-desk-accent text-desk-accent-foreground shadow-lg transition-transform hover:scale-105 hover:bg-desk-accent-hover active:scale-95'
+                    style={{ bottom: composerOverlayHeight + 12 }}
                     data-track-category='Support'
                     data-track-name='SummarizeEmailThread'
                   >
                     {emailSummaryState === 'loading' && (
-                      <span className='absolute inset-0 rounded-full bg-[#F87171] opacity-40 animate-ping' />
+                      <span className='absolute inset-0 rounded-full bg-desk-accent opacity-40 animate-ping' />
                     )}
                     <Sparkles
                       size={20}

@@ -1,5 +1,6 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import { TicketPriority } from '../../../zero/types.js';
 
 // ─── A desk's AI classification (/channels/:channelId/...): dashboard login. ────────────
 // Category and priority previews, per-ticket corrections, and the AI re-trigger. A channel
@@ -14,7 +15,7 @@ const previewBody = z.object({
   emailBody: z.string({ message: 'emailSubject and emailBody are required' }).min(1, 'emailSubject and emailBody are required'),
 });
 
-const priority = z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+const priority = z.nativeEnum(TicketPriority);
 
 /** `/channels/:channelId/classification`: the AI category. Key order is the mount order. */
 export const classification = route('/:channelId/classification', {

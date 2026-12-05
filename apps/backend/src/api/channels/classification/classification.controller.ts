@@ -224,7 +224,7 @@ export const aiRetriggerStatus = controller(api.channels.aiRetrigger.status, { c
  */
 export const aiRetrigger = controller(
   api.channels.aiRetrigger.run,
-  { checks: { desk: deskAccess('Only the desk owner can retrigger AI') } },
+  { checks: { desk: deskAccess('Only the desk owner can retrigger AI') }, invalidRequest },
   async ({ params, body, access }) => {
     const { channelId } = params;
     const { userId } = access.desk;
