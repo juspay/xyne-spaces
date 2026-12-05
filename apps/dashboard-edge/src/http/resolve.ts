@@ -140,7 +140,11 @@ export function makeResolveHandler(
     headers['X-Edge-Version'] = keyVersion(resolution);
     headers['X-Edge-Object'] = encodeObject(resolution.object);
     headers['X-Edge-Cache-Mode'] = resolution.cache;
-    headers['X-Edge-Bypass'] = resolution.cache === 'never' ? '1' : '0';
+    // version.json is keyed by index.html's fingerprint like every object, so a
+    // poll landing between the two uploads would cache the old version under the
+    // new key. Always read it from the origin.
+    headers['X-Edge-Bypass'] =
+      resolution.cache === 'never' || resolution.object === 'version.json' ? '1' : '0';
     headers['X-Edge-Spa'] = isRouteLike(resolution.object) ? '1' : '0';
     res.writeHead(200, headers);
     res.end();
