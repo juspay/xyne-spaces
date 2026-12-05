@@ -219,6 +219,7 @@ function recordPreviews(records: UserMemoryRecord[]): PipelineRecordPreview[] {
     ...(r.channelId ? { channelId: r.channelId } : {}),
     ...(r.channelName ? { channelName: r.channelName } : {}),
     ...(r.title ? { title: r.title } : {}),
+    // TODO: canvas text kept in plaintext with the pipeline event (keyed canvases too) until it is pruned.
     textPreview: (r.text ?? "").slice(0, 300),
   }));
 }

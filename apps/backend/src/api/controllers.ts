@@ -103,7 +103,7 @@ export { executeBot } from '@/controllers/unifiedBotController';
 export { userManagementController } from '@/controllers/userManagementController';
 export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
-export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus } from '@/api/admin/admin.controller';
+export { sdlcRepoCredentialBackfillRun, sdlcRepoCredentialBackfillStatus, ysweetDocKeyBackfillRun } from '@/api/admin/admin.controller';
 export { backfillProvisionWorkspaces } from '@/api/encryption/encryption.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
 export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';
@@ -166,7 +166,7 @@ export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephon
 export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcRuntimeCredentialsBootstrap, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
-export { internalCanvasRead, internalCanvasUpdate } from '@/api/internal/canvas.controller';
+export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
 export { internalAutodraftCallback, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
@@ -176,7 +176,7 @@ export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-w
 export { samTranscript } from '@/api/sam/sam.controller';
 export { egressCallKey, egressStorageKey } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
-export { ysweetAuth, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
+export { canvasKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';

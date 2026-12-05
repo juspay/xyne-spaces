@@ -5,8 +5,10 @@ import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForPlaintext } from '@/services/callAi/gatewayLlm';
+import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForCanvas, runLlmOnGatewayForPlaintext } from '@/services/callAi/gatewayLlm';
 import { isDirectLlmConfigured, runLlmDirect } from '@/services/callAi/directLlm';
+import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
+import type { CanvasRefs } from '@/utils/canvasRef';
 
 /**
  * Call AI engines, picked by TRANSIT_PROXY_ENABLED:
@@ -68,7 +70,16 @@ export interface ExecuteStreamingLlmOptions {
    * throttling is the caller's responsibility.
    */
   onDelta?: (accumulatedContent: string) => void | Promise<void>;
+  /** canvasRef tokens in the prompt: the egress proxy fills in keyed canvas text. Gateway only. */
+  canvasRefs?: CanvasRefs;
+  replyCanvas?: SummaryReplyCanvas;
 }
+
+/**
+ * Gateway only: Enc builds the summary canvas from the reply and seals it. On success the
+ * result is set on `sealed` and `content` is '': the backend never gets the text.
+ */
+export type SummaryReplyCanvas = ReplyCanvas & { sealed?: SealedCanvasReply };
 
 export interface CallLlmOptions {
   modelType?: SummaryModelType;
@@ -176,6 +187,7 @@ export async function executeStreamingLlmRequest(
 ): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';
   if (isGatewayLlmEnabled()) {
+    if (options.replyCanvas) return runCanvasOnGateway(options, options.replyCanvas);
     if (PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) && options.callId) {
       return runPlaintextOnGateway(options);
     }
@@ -230,9 +242,34 @@ async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promi
       model: resolveSummaryModel(options.modelType),
       workspaceId: call.workspaceId,
       ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+      ...(options.canvasRefs ? { canvasRefs: options.canvasRefs } : {}),
     });
     await emitFinalDelta(options, content);
     return { ok: true, content };
+  } catch (error) {
+    if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
+    const message = errorMessage(error);
+    logger.warn(`[${callId}] ${options.operation}_gateway_failed`, { engine: 'gateway', error: message });
+    return { ok: false, reason: 'exception', error: `gateway: ${message}` };
+  }
+}
+
+async function runCanvasOnGateway(options: ExecuteStreamingLlmOptions, replyCanvas: SummaryReplyCanvas): Promise<StreamingLlmResult> {
+  const callId = options.callId || 'unknown';
+  try {
+    replyCanvas.sealed = await runLlmOnGatewayForCanvas({
+      operation: options.operation,
+      callId,
+      userPrompt: options.userPrompt,
+      ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+      model: resolveSummaryModel(options.modelType),
+      workspaceId: replyCanvas.workspaceId,
+      ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+      ...(options.canvasRefs ? { canvasRefs: options.canvasRefs } : {}),
+      // `sealed` is unset until this call succeeds, so only the canvas and its compose inputs go out.
+      replyCanvas,
+    });
+    return { ok: true, content: '' };
   } catch (error) {
     if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
     const message = errorMessage(error);

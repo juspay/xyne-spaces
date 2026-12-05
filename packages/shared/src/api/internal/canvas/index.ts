@@ -1,12 +1,54 @@
 import { route } from '../../../enc-contracts/api-route.js';
 import { z } from 'zod';
+import type { CanvasBlob } from '../../../crypto/canvasBlob.js';
 
 // ─── Internal canvas read/update (/internal/canvas/...): S2S key (Claw's MCP tools), acting ─────
-// ─── for the user named by `x-user-id`. The body is open: the controller checks it itself. ─────
+// ─── for the user named by `x-user-id`. ─────
 
 const canvasId = z.object({ canvasId: z.string() });
 
-/** `/internal/canvas`: a canvas's content as Markdown. Key order is the mount order. */
+/** A keyed canvas's DB JSON (CanvasBlob): ciphertext, opened only by claw-auth. */
+const canvasBlob: z.ZodType<CanvasBlob> = z.object({
+  _enc: z.literal('v1'),
+  keyVersion: z.number(),
+  data: z.string(),
+  stateHash: z.string().optional(),
+  contentHash: z.string().optional(),
+  apply: z.literal('markdown').optional(),
+  rev: z.number().optional(),
+});
+
+/** Who acts (`as=creator`: the canvas creator, else `x-user-id`) and under which SDLC rules. */
+const contentQuery = z.object({
+  as: z.literal('creator').optional(),
+  sdlc: z.enum(['artifact', 'wiki']).optional(),
+  channelId: z.string().optional(),
+  repoId: z.string().optional(),
+});
+
+/** claw-auth's edit body. `content` is ciphertext (keyed) or blocks (legacy). */
+const writeBody = z.object({
+  update: z.string().min(1),
+  content: z.union([canvasBlob, z.array(z.record(z.string(), z.json()))]),
+  title: z.string().optional(),
+  markdown: z.string().optional(),
+  sdlc: z
+    .union([
+      z.object({ artifact: z.literal(true) }),
+      z.object({
+        wiki: z.object({
+          channelId: z.string().min(1),
+          workspaceId: z.string().optional(),
+          repoId: z.string().optional(),
+          generationCommit: z.string().optional(),
+        }),
+      }),
+    ])
+    .optional(),
+  baseRev: z.number().int().min(0).optional(),
+});
+
+/** `/internal/canvas`: a canvas's content as Markdown, and keyed content for claw-auth. Key order is the mount order. */
 export const canvas = route('/canvas', {
   /** The canvas as Markdown, when the acting user can view it. */
   read: {
@@ -22,5 +64,43 @@ export const canvas = route('/canvas', {
     params: canvasId,
     body: z.unknown(),
     response: z.object({ id: z.string(), title: z.string(), url: z.string() }),
+  },
+  /**
+   * The DB JSON: `content` ciphertext (keyed) or `null` with `markdown` (legacy); `versionId` reads a
+   * version; `forEdit=1` checks edit access and adds the Y-Sweet `state` (base64). Keyed canvases only
+   * open in claw-auth.
+   */
+  content: {
+    method: 'GET',
+    path: '/:canvasId/content',
+    params: canvasId,
+    query: contentQuery.extend({ forEdit: z.literal('1').optional(), versionId: z.string().optional() }),
+    response: z.object({
+      id: z.string(),
+      workspaceId: z.string(),
+      title: z.string(),
+      url: z.string(),
+      content: canvasBlob.nullable(),
+      markdown: z.string().optional(),
+      migrating: z.literal(true).optional(),
+      state: z.string().optional(),
+    }),
+  },
+  /**
+   * claw-auth's edit: `update` (base64 Yjs) into Y-Sweet, then `content` (ciphertext when keyed, else
+   * blocks) into the DB at `baseRev`; `sdlc` routes it through the artifact or wiki store.
+   */
+  write: {
+    method: 'POST',
+    path: '/:canvasId/write',
+    params: canvasId,
+    query: z.object({ as: z.literal('creator').optional() }),
+    body: writeBody,
+    response: z.object({
+      id: z.string(),
+      title: z.string(),
+      url: z.string(),
+      artifact: z.object({ canvasId: z.string(), viewAccessId: z.string().optional(), url: z.string() }).optional(),
+    }),
   },
 });

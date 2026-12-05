@@ -5,13 +5,20 @@ import { canvasAuthService } from '../services/canvasAuthService.js';
 import { DatabaseClient } from '@/database/client';
 import { ContractError } from '@/framework/api';
 import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
-import { readFromYSweetStrict, syncToYSweet } from '../utils/ysweetUtils.js';
+import { readCanvasContent, writeCanvasContent } from '../utils/canvasContentWriter.js';
+import { isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
 import {
   convertMarkdownToBlockNote,
   convertBlockNoteToMarkdown,
   getCanvasUrl,
   getCanvasById,
 } from '../services/canvasService.js';
+
+/** Keyed canvases are read and written only by claw-auth ; the backend never decrypts. */
+const CANVAS_ENCRYPTED = {
+  error: 'Canvas content is encrypted: use the claw-auth canvas routes (/claw/api/v1/canvases/:id/markdown)',
+  code: 'CANVAS_ENCRYPTED',
+};
 
 export class CanvasController {
   private messageAttachmentRepository: MessageAttachmentRepository;
@@ -59,7 +66,7 @@ export class CanvasController {
 }
 
 /** A canvas read or update's answer: the canvas (200), or a refusal's status and error. */
-export type CanvasAnswer<T> = { status: 200; body: T } | { status: 400 | 403 | 404 | 500 | 503; body: { error: string } };
+export type CanvasAnswer<T> = { status: 200; body: T } | { status: 400 | 403 | 404 | 409 | 500 | 503; body: { error: string; code?: string } };
 
 /** Who acts on the canvas: the session user, or the internal route's `x-user-id`. */
 type CanvasActor = { id?: string; workspaceId?: string } | undefined;
@@ -92,10 +99,11 @@ export async function readCanvasAs(user: CanvasActor, canvasId: string | undefin
       return { status: 403, body: { error: 'Permission denied' } };
     }
 
-    // Read content from Y-Sweet
-    const { readFromYSweet } = await import('../utils/ysweetUtils.js');
-    const blocks = await readFromYSweet(canvas.id, userId);
-    const markdown = blocks.length > 0 ? await convertBlockNoteToMarkdown(blocks) : '';
+    const content = await readCanvasContent(canvas);
+    if (content.encrypted || isCanvasContentKeyed(canvas)) {
+      return { status: 409, body: CANVAS_ENCRYPTED };
+    }
+    const markdown = content.blocks.length > 0 ? await convertBlockNoteToMarkdown(content.blocks) : '';
 
     return {
       status: 200,
@@ -150,9 +158,9 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
     // current document is what the write restores it from. A read that fails
     // must stop the write: taken as an empty canvas it would restore nothing,
     // and the drawing would be gone for good behind a warning in a log.
-    let existingBlocks;
+    let existing;
     try {
-      existingBlocks = await readFromYSweetStrict(canvas.id, userId);
+      existing = await readCanvasContent(canvas, { strict: true });
     } catch (error) {
       logger.error(
         `[CANVAS-UPDATE] Could not read canvas ${canvas.id} before writing to it`,
@@ -160,12 +168,13 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
       );
       return { status: 503, body: { error: 'Could not read the canvas to update it. Please try again.' } };
     }
-    const blocks = await convertMarkdownToBlockNote(markdown, existingBlocks);
+    if (existing.encrypted || isCanvasContentKeyed(canvas)) {
+      return { status: 409, body: CANVAS_ENCRYPTED };
+    }
+    const blocks = await convertMarkdownToBlockNote(markdown, existing.blocks);
 
-    // Sync content to Y-Sweet for collaborative editing
-    const ysweetSynced = await syncToYSweet(canvas.id, blocks, userId);
-    if (!ysweetSynced) {
-      logger.warn(`[CANVAS-UPDATE] Y-Sweet sync failed for canvas ${canvas.id}`);
+    if (!(await writeCanvasContent(canvas.id, blocks, { markdown }))) {
+      logger.warn(`[CANVAS-UPDATE] Content write failed for canvas ${canvas.id}`);
     }
 
     // Update DB timestamp

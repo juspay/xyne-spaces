@@ -152,7 +152,12 @@ class VespaQueue {
 				: isKbFeed
 					? config.kbIngestion.queuePriority
 					: 5;
-			const jobOpts = { priority: jobType === 'delete' ? 1 : feedPriority };
+			// browser blob writes land every ~5 s; one delayed feed per canvas per minute reads the latest row.
+			const canvasFeed = jobType === 'feed' && vespaJob.app === SubApp.CANVAS && !vespaJob.nameOnly;
+			const jobOpts = {
+				priority: jobType === 'delete' ? 1 : feedPriority,
+				...(canvasFeed ? { jobId: `canvas-feed:${docId}:${Math.floor(Date.now() / 60_000)}`, delay: 60_000 } : {}),
+			};
 			if (isKbFeed) {
 				logger.info(
 					`[KB_PRIORITY] Prioritizing KB file feed ${schema}/${docId} with queue priority ${jobOpts.priority} (lower = higher)`
@@ -177,6 +182,14 @@ class VespaQueue {
 				if (targetQueues.length === 0) {
 					throw new Error(`No non-file queues available. File queue: '${fileQueueName}', Available: ${[...this.queues.keys()].join(', ')}`);
 				}
+			}
+
+			// a delayed canvas feed still pending would index the canvas again after this delete.
+			if (jobType === 'delete' && vespaJob.app === SubApp.CANVAS) {
+				const minute = Math.floor(Date.now() / 60_000);
+				await Promise.all(targetQueues.flatMap(q => [minute, minute - 1].map(async m => {
+					await (await q.getJob(`canvas-feed:${docId}:${m}`))?.remove().catch(() => undefined);
+				})));
 			}
 
 			// Broadcast to all target queues

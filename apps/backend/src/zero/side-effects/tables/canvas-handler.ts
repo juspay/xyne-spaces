@@ -52,9 +52,9 @@ export class CanvasSideEffectHandler extends BaseSideEffectHandler {
       }
 
       // Track canvas creation activity
+      // no title: it is stored under the workspace DEK, and activity events are plaintext.
       void userActivityTrackingService.trackCanvasCreated(this.ctx.userID, {
         canvasId: canvas.id,
-        title: canvas.title,
       });
 
       // Extract mentioned user IDs from metadata

@@ -1,5 +1,6 @@
 import { createOrUpdateTx } from '@/bypassAcl/transactions/releaseReportCanvas';
-import { syncToYSweet } from '@/utils/ysweetUtils';
+import { keyNewCanvas } from '@/utils/canvasContentWriter';
+import { writeCanvasThenCommit } from '@/sdlc/sdlcCanvasSync';
 import { Prisma, type User } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import type { ReleaseReport, ReleaseReportChange } from '@xyne/shared';
@@ -244,12 +245,13 @@ export class ReleaseReportCanvasService {
 
     const canvasId = existingCanvas?.id ?? uuidv4();
     // Persist before clearing legacy DB content or switching the editor to Y-Sweet.
-    const synced = await syncToYSweet(canvasId, content, owner.id);
-    if (!synced) {
-      throw new Error(`Failed to save release report canvas ${canvasId} to Y-Sweet`);
-    }
-
-    const result = await createOrUpdateTx(existingCanvas, title, report, owner, now, metadata, canvasId);
+    if (!existingCanvas) await keyNewCanvas(canvasId, { workspaceId: report.release.workspaceId });
+    const result = await writeCanvasThenCommit(
+      canvasId,
+      content,
+      (written) => createOrUpdateTx(existingCanvas, title, report, owner, now, metadata, canvasId, written.content, written.baseRev),
+      { workspaceId: report.release.workspaceId },
+    );
 
     await this.runSideEffects(result, owner);
     return result;

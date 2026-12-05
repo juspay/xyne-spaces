@@ -2,7 +2,10 @@ import type { Call } from '@prisma/client';
 import { repositories } from '@/database/repositories';
 import { decrypt } from '@/services/encryptionService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { readFromYSweetStrict } from '@/utils/ysweetUtils.js';
+import { readCanvasContent } from '@/utils/canvasContentWriter.js';
+import type { CanvasBlobEnvelope } from '@/services/encryption';
+import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import {
   AppEventType,
@@ -49,7 +52,7 @@ function readStringKey(metadata: Record<string, unknown>, key: string): string |
  */
 export async function emitCallSummaryReadyToApp(
   callExternalId: string,
-  rawSummary?: string,
+  rawSummary?: string | CanvasBlobEnvelope,
 ): Promise<void> {
   try {
     const call = await repositories.calls.findByExternalId(callExternalId);
@@ -77,12 +80,25 @@ export async function emitCallSummaryReadyToApp(
 
     // A bot-created call's summary is in its template's own format, so the model output is
     // delivered untouched: the canvas round trip would re-render it as Markdown.
-    let summary = rawSummary ?? '';
-    if (!summary.trim()) {
-      // Strict read: the lenient variant answers [] when Y-Sweet is unreachable,
-      // which would deliver an empty summary as though the call had nothing in it.
-      const blocks = await readFromYSweetStrict(canvasId, call.createdByUserId);
-      summary = blocks.length > 0 ? await convertBlockNoteToMarkdown(blocks) : '';
+    // a sealed raw summary goes out as a canvasRef too; egress opens it.
+    const raw = isEncryptedBlob(rawSummary) ? rawSummary : null;
+    const nonce = newCanvasRefNonce();
+    let summary = raw ? canvasRefToken(nonce, 0) : typeof rawSummary === 'string' ? rawSummary : '';
+    let canvasRefs: CanvasRefs | undefined = raw
+      ? { nonce, refs: [{ canvasId, workspaceId: call.workspaceId, content: raw, encode: 'json', aad: 'raw' }] }
+      : undefined;
+    const canvas = summary.trim() ? null : await repositories.calls.findSummaryCanvas(canvasId, call.workspaceId);
+    if (canvas) {
+      // Strict read: a lenient one answers [] when Y-Sweet is unreachable, which would deliver
+      // an empty summary as though the call had nothing in it.
+      const content = await readCanvasContent({ ...canvas, isCollaborative: true }, { strict: true });
+      if (content.encrypted) {
+        // egress fills in the text; the backend never reads it.
+        summary = canvasRefToken(nonce, 0);
+        canvasRefs = { nonce, refs: [{ canvasId: canvas.id, workspaceId: canvas.workspaceId, content: content.blob, encode: 'json' }] };
+      } else {
+        summary = content.blocks.length > 0 ? await convertBlockNoteToMarkdown(content.blocks) : '';
+      }
     }
     if (!summary.trim()) {
       logger.warn(`${TAG} [${callExternalId}] skipped | reason=empty_summary`, { installedAppId, canvasId });
@@ -95,7 +111,7 @@ export async function emitCallSummaryReadyToApp(
       timestamp: new Date().toISOString(),
     };
 
-    await sendWebhookNotification(installedApp.webhookUrl, event, decrypt(signingSecret));
+    await sendWebhookNotification(installedApp.webhookUrl, event, decrypt(signingSecret), canvasRefs);
 
     logger.info(`${TAG} [${callExternalId}] delivered`, {
       installedAppId,

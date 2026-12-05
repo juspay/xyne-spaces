@@ -8,7 +8,7 @@ export class AppError extends Error {
   public statusCode: number;
   public isOperational: boolean;
 
-  constructor(message: string, statusCode: number = 500) {
+  constructor(message: string, statusCode: number = 500, public readonly code?: string) {
     super(message);
     this.statusCode = statusCode;
     this.isOperational = true;
@@ -57,9 +57,10 @@ export const errorHandler = (
     userAgent: req.get('User-Agent'),
   });
 
-  const response: ApiResponse = {
+  const response: ApiResponse & { code?: string } = {
     success: false,
     error: appError.message,
+    ...(appError.code ? { code: appError.code } : {}),
     timestamp: new Date().toISOString(),
   };
 

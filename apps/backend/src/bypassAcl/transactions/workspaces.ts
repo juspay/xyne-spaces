@@ -28,6 +28,11 @@ export function createTx(self: WorkspaceRepository, data: Prisma.WorkspaceCreate
       orgId: workspace.orgId,
       entityType: 'WORKSPACE_CALLS',
     });
+    await getEncryptionProvider().provisionEntity({
+      entityId: workspace.id,
+      orgId: workspace.orgId,
+      entityType: 'WORKSPACE_CANVAS',
+    });
     return workspace;
   });
 }

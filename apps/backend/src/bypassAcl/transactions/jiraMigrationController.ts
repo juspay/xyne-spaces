@@ -1,4 +1,6 @@
 import { transaction } from '../base';
+import type { Channel, Prisma } from '@prisma/client';
+import type { CanvasContentWrite } from '@/bypassAcl/ysweetServices';
 import { db, JiraMigrationController } from '@/controllers/jiraMigrationController';
 import { CanvasVisibility, CanvasRole, MessageType, ConversationParticipation } from '@xyne/shared';
 import { JiraMigrationExecuteResult } from '@/services/jiraMigrationImportService';
@@ -91,14 +93,14 @@ export function runPurgeJobTx(chunk: string[]) {
     await tx.conversation.deleteMany({ where: { conversationId: { in: chunk } } });
   });
 }
-export function createMigrationReportCanvasTx(canvasId: string, canvasChannel: any, result: JiraMigrationExecuteResult, channelId: string, actorUserId: string, now: Date, self: JiraMigrationController, participantId: string, connectId: string) {
+export function createMigrationReportCanvasTx(canvasId: string, canvasChannel: Pick<Channel, 'workspaceId'>, result: JiraMigrationExecuteResult, channelId: string, actorUserId: string, now: Date, self: JiraMigrationController, participantId: string, connectId: string, content: CanvasContentWrite) {
   return transaction(['Canvas', 'CanvasParticipant', 'ConnectGroup'], 'createMigrationReportCanvas: migration report canvas plus participant rows must commit atomically; tx is not ACL-wrapped', db, async tx => {
     await tx.canvas.create({
       data: {
         id: canvasId,
         workspaceId: canvasChannel.workspaceId,
         title: `Jira Migration Report: ${result.jiraProjectKey}`,
-        content: [],
+        content: content as Prisma.InputJsonValue,
         channelId,
         createdBy: actorUserId,
         visibility: CanvasVisibility.PUBLIC,
