@@ -4,22 +4,21 @@
  * per-user index. Notion tokens are never part of a job.
  */
 import { createRedisClient } from '@/services/redisFactory';
-import type { NotionImportSummary, NotionSection } from './notionCanvasImporter';
+import type { NotionImportSummary, NotionPageItem } from './notionCanvasImporter';
 
-export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | 'completed' | 'failed';
+export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | 'completed' | 'failed' | 'cancelled';
 
 export interface NotionImportJob {
   id: string;
-  kind: 'token' | 'member';
+  kind: 'token' | 'oauth';
   userId: string;
   userEmail: string;
   workspaceId: string;
   status: NotionJobStatus;
-  channel?: string;
   notionWorkspace?: string;
-  notionWorkspaceId?: string; // member imports: scopes the access check to pages from this Notion workspace
+  notionWorkspaceId?: string; // OAuth imports: scopes the access check to pages from this Notion workspace
   log: string[];
-  sections?: NotionSection[]; // set when awaiting review
+  pages?: NotionPageItem[]; // waiting in Organise (token and OAuth)
   summary?: NotionImportSummary;
   error?: string;
   startedAt: number;

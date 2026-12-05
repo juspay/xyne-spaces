@@ -1,17 +1,8 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 
-// ── Notion migration (/notion-migration): OAuth callback, token import, history, approve ──
+// ── Notion migration (/notion-migration): OAuth callback, token import, history, Organise, import, discard ──
 // (GET /connect stays on Express: its redirect target, api.notion.com, is not an allowed redirect host.)
-
-const notionSection = z.object({
-  key: z.string(),
-  title: z.string(),
-  pages: z.number(),
-  databases: z.number(),
-  notionOwner: z.object({ name: z.string(), email: z.string().optional() }).optional(),
-  spacesOwner: z.object({ id: z.string(), name: z.string(), email: z.string(), display: z.string() }).optional(),
-});
 
 const importSummary = z.object({
   created: z.number(),
@@ -21,6 +12,8 @@ const importSummary = z.object({
   folders: z.number(),
   attachments: z.number(),
   comments: z.number(),
+  pagesRead: z.number().optional(),
+  rowsInTables: z.number().optional(),
   accessRemoved: z.array(z.string()),
   warnings: z.array(z.string()),
   failed: z.array(z.object({
@@ -33,26 +26,51 @@ const importSummary = z.object({
   canvases: z.array(z.object({
     title: z.string(),
     url: z.string(),
-    status: z.enum(['created', 'updated', 'joined']),
+    status: z.enum(['created', 'updated', 'unchanged', 'joined']),
+    moved: z.boolean().optional(),
+    where: z.string().optional(),
+    rows: z.number().optional(),
     access: z.enum(['public', 'private']),
     ownerEmail: z.string().optional(),
     sharedWith: z.array(z.string()).optional(),
   })),
 });
 
+/** One page or database in an OAuth import: a row in Organise. */
+const notionPage = z.object({
+  key: z.string(),
+  title: z.string(),
+  kind: z.enum(['page', 'database']),
+  parentKey: z.string().nullable(),
+  depth: z.number(),
+  /** The importer created it in Notion, so they choose where it goes. */
+  canPlace: z.boolean(),
+  owner: z.string().optional(),
+  notionOwner: z.string().optional(),
+  /** A database: how many of its rows are written inside its canvas. */
+  rows: z.number().optional(),
+  /** Already in Spaces: where it is now. */
+  current: z.object({
+    channelId: z.string().nullable(),
+    channelName: z.string().optional(),
+    folderId: z.string().nullable(),
+    folderName: z.string().optional(),
+    placedBy: z.string().optional(),
+  }).optional(),
+});
+
 /** An import as the dashboard sees it (no storage locations). */
 const importJob = z.object({
   id: z.string(),
-  kind: z.enum(['token', 'member']),
+  kind: z.enum(['token', 'oauth']),
   userId: z.string(),
   userEmail: z.string(),
   workspaceId: z.string(),
-  status: z.enum(['collecting', 'awaiting_review', 'ingesting', 'completed', 'failed']),
-  channel: z.string().optional(),
+  status: z.enum(['collecting', 'awaiting_review', 'ingesting', 'completed', 'failed', 'cancelled']),
   notionWorkspace: z.string().optional(),
   notionWorkspaceId: z.string().optional(),
   log: z.array(z.string()),
-  sections: z.array(notionSection).optional(),
+  pages: z.array(notionPage).optional(),
   summary: importSummary.optional(),
   error: z.string().optional(),
   startedAt: z.number(),
@@ -90,12 +108,32 @@ export const notionMigration = route('/notion-migration', {
     params: jobParams,
     response: importJob,
   },
-  /** Body: { channel?: string, sections: { [sectionKey]: 'public' | 'private-owner' | 'private-me' | 'skip' } }, checked by the handler. */
+  /** Organise: the channels the signed-in user can put their pages into. */
+  channels: {
+    method: 'GET',
+    path: '/channels',
+    response: z.object({ channels: z.array(z.object({ id: z.string(), name: z.string(), members: z.number() })) }),
+  },
+  /** Organise: folders in one of those channels (404 when they aren't in it). */
+  channelFolders: {
+    method: 'GET',
+    path: '/channels/:channelId/folders',
+    params: z.object({ channelId: z.string() }),
+    response: z.object({ folders: z.array(z.object({ id: z.string(), name: z.string() })) }),
+  },
+  /** Import, after Organise (token and OAuth): { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }. Checked by the handler. */
   approve: {
     method: 'POST',
     path: '/jobs/:id/approve',
     params: jobParams,
-    body: z.object({ channel: z.unknown().optional(), sections: z.unknown().optional() }),
+    body: z.object({ placements: z.unknown().optional() }),
+    response: importJob,
+  },
+  /** Discard an import still waiting for review or Organise: nothing was created. */
+  cancel: {
+    method: 'POST',
+    path: '/jobs/:id/cancel',
+    params: jobParams,
     response: importJob,
   },
 });

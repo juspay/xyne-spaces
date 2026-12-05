@@ -1,20 +1,25 @@
 /**
- * Notion migration (jobs, OAuth helpers, collect and ingest) — token import with an access review, member OAuth import, ingest (first cut).
+ * Notion migration (jobs, OAuth helpers, collect and ingest) — token import with an access review, OAuth import with Organise, ingest.
  *
  * Two ways in, one pipeline (collect → [review] → ingest):
  *
- * 1. Admin, token — the merchant's Notion owner creates an internal integration, adds the pages to
+ * 1. Token import — someone creates an internal integration in their Notion workspace, adds the pages to
  *    it (on Enterprise incl. members' private pages granted via Content search), shares the token:
- *      POST /token-import { token }                 → collect → awaiting_review
- *      POST /jobs/:id/approve { channel?, sections } → ingest (public / private-to-owner / skip)
+ *      POST /token-import { token }            → collect → awaiting_review (Organise: they place every page)
+ *      POST /jobs/:id/approve { placements }    → ingest (each canvas private to its Notion owner)
  *
- * 2. Member, OAuth — on any plan, a member brings their own private pages through Notion's page
+ * 2. OAuth import — on any plan, a user brings their own pages through Notion's page
  *    picker. Uses Xyne's Notion OAuth app (NOTION_CLIENT_ID / _SECRET / _REDIRECT_URI, set once):
  *      GET /connect                → Notion consent + page picker (signed, 10-min state)
- *      GET /oauth/callback         → token → email must match → collect → ingest private to them
- *    A member import never takes over an existing canvas (e.g. the admin's public import).
+ *      GET /oauth/callback         → token → email must match → collect → awaiting_review (Organise)
+ *      GET /channels               → channels they can put pages into
+ *      GET /channels/:id/folders   → folders in one of them
+ *      POST /jobs/:id/approve { placements } → ingest
+ *    Only a page's Notion creator chooses where it goes (a channel they're in and a folder there, or Canvases);
+ *    everyone else's pages keep their place. An OAuth import never takes over someone else's canvas.
  *
  *   GET /mine, GET /jobs/:id      → the signed-in user's imports
+ *   POST /jobs/:id/cancel         → discard one that's still waiting (nothing was created)
  *
  * Tokens are used only while collecting and never stored. Jobs live in Redis (History survives
  * restarts; any pod answers /mine and Approve). Pages waiting for review are staged in the migration
@@ -31,9 +36,10 @@ import { runWithContext } from '@/database/tenant/context';
 import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionTokenSource } from '@/services/notion/notionApiCollector';
 import { NOTION_JOB_HEARTBEAT_MS, notionJobStore, type NotionImportJob } from '@/services/notion/notionJobStore';
 import { deleteStaging, downloadStaging, remoteStagingEnabled, uploadStaging } from '@/services/notion/notionStaging';
+import { notifyNotionImportReady } from '@/services/notion/notionImportNotifier';
 import {
   importNotionTree,
-  listNotionSections,
+  listNotionPages,
   resolveNotionImportTarget,
   type NotionImportPlan,
 } from '@/services/notion/notionCanvasImporter';
@@ -230,16 +236,14 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
   collected.warnings.forEach(w => log(`! ${w}`));
   collected.failures.forEach(f => log(`✗ ${f.what} "${f.title}": ${f.reason}`));
   if (collected.pages + collected.databases === 0) {
-    throw new Error(job.kind === 'member'
+    throw new Error(job.kind === 'oauth'
       ? 'No pages were selected in Notion’s page picker — connect again and tick your pages.'
       : 'The integration can see no pages. In Notion, add the pages to it (integration settings → Content access), then start again.');
   }
-  if (job.kind === 'member') {
-    await ingest(job, { sections: {}, member: { userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}) } });
-    return;
-  }
-  job.sections = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
-    listNotionSections(collected.dir, job.workspaceId));
+  // Both kinds wait here for Organise. A token import's importer places every page; an OAuth import's, only their own.
+  job.pages = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
+    listNotionPages(collected.dir, job.workspaceId, job.userId, { placeAll: job.kind === 'token' }));
+  const top = job.pages.filter(p => !p.parentKey).length;
   // The review can take days and Approve may reach another pod: keep the pages in the bucket.
   if (remoteStagingEnabled()) {
     job.stagingPrefix = await uploadStaging(collected.dir, job.id);
@@ -248,8 +252,10 @@ async function collectAndStage(job: ImportJob, accessToken: string | NotionToken
     localStaging.set(job.id, collected.dir); // without the bucket, Approve must reach this pod
   }
   job.status = 'awaiting_review';
-  log(`Waiting for review: ${job.sections.length} top-level pages`);
+  log(`Waiting for you to organise: ${top} top-level pages`);
   await persist(job, true);
+  // They may have left the Notion page while it was reading: a toast and an Activity item bring them back.
+  void notifyNotionImportReady(job, job.pages.length);
 }
 
 export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<void> {
@@ -262,8 +268,7 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
       if (!job.stagingDir) throw new Error('The collected pages are no longer available — start the import again.');
       const dir = job.stagingDir;
       await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
-        const needsChannel = !plan.member && Object.values(plan.sections).some(s => s.mode === 'public');
-        const target = await resolveNotionImportTarget({ userId: job.userId, workspaceId: job.workspaceId, needsChannel, ...(job.channel ? { channelName: job.channel } : {}) });
+        const target = await resolveNotionImportTarget({ userId: job.userId, workspaceId: job.workspaceId });
         job.summary = await importNotionTree(dir, target, plan);
       });
     });
@@ -286,7 +291,7 @@ async function fail(job: ImportJob, error: unknown): Promise<void> {
 }
 
 /** The pages and files read from Notion are only needed until the import ends. */
-async function removeStaging(job: ImportJob): Promise<void> {
+export async function removeStaging(job: ImportJob): Promise<void> {
   await removeLocalStaging(job);
   if (!job.stagingPrefix) return;
   const prefix = job.stagingPrefix;
