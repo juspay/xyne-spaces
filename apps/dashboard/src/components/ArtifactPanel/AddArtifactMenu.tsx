@@ -114,7 +114,10 @@ const FilesPicker = ({
     { enabled: channelId !== null },
   );
   const visible = useMemo(
-    () => attachments.filter(attachment => matches(attachment.originalFilename, search)),
+    () =>
+      attachments.filter(
+        attachment => !attachment.isDeleted && matches(attachment.originalFilename, search),
+      ),
     [attachments, search],
   );
 
