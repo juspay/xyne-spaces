@@ -236,6 +236,7 @@ platform_secrets() {
 
   content="app_secrets = {
   jwt_secret                  = \"$(rand 48)\"
+  guest_token_secret          = \"$(rand 48)\"
   zero_auth_secret            = \"$(rand 48)\"
   zero_admin_password         = \"$(rand 24)\"
   encryption_key              = \"$(hex64)\"

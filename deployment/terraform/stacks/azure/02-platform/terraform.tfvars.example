@@ -35,6 +35,7 @@ workers = [
 
 app_secrets = {
   jwt_secret                  = "replace-with-32-or-more-random-characters"
+  guest_token_secret          = "replace-with-32-or-more-random-characters"
   zero_auth_secret            = "replace-with-32-or-more-random-characters"
   zero_admin_password         = "replace-with-16-or-more-chars"
   encryption_key              = "replace-with-64-hex-characters"

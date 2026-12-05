@@ -64,6 +64,8 @@ const envSchema = Joi.object({
   // Optional HTTP proxy for system email (e.g. http://proxy.internal:3128). Empty = direct.
   EMAIL_PROXY_URL: Joi.string().uri({ scheme: ['http'] }).allow('').default(''),
   JWT_SECRET: Joi.string().allow('').default(''),
+  // Signs only the app guest tokens (aud xyne-spaces-token); kept apart from JWT_SECRET so the two rotate independently.
+  GUEST_TOKEN_SECRET: Joi.string().allow('').default(''),
   JWT_EXPIRATION_SECONDS: Joi.number().default(900), // 15 minutes; clients renew via /auth/refresh-session
   FORCE_LOGOUT_BEFORE: Joi.number().optional(), // Unix timestamp (seconds) - reject tokens issued before this time
   SESSION_EXPIRY_DAYS: Joi.number().default(180), // Session + refresh-cookie expiry in days (default 1 year); also drives the xyne_last_workspace pointer
@@ -1437,6 +1439,9 @@ export const config = {
     secret: envVars.JWT_SECRET as string,
     expirationSeconds: envVars.JWT_EXPIRATION_SECONDS,
     forceLogoutBefore: envVars.FORCE_LOGOUT_BEFORE,
+  },
+  guestToken: {
+    secret: envVars.GUEST_TOKEN_SECRET as string,
   },
   session: {
     expiryDays: envVars.SESSION_EXPIRY_DAYS,

@@ -5,6 +5,7 @@ import { loadGuestTokenRows } from '@/bypassAcl/appGuestServices';
 import type { AuthenticatedUser } from '@/types/express';
 import { config } from '@/config/env';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
+import { logger } from '@/utils/logger';
 
 /**
  * The Spaces token an app gets for one of its guests. Its own audience keeps it off every route but
@@ -28,10 +29,17 @@ export class GuestTokenError extends Error {
   }
 }
 
-/** Read at call time, never at module load. */
+/**
+ * Guest tokens go to third-party apps, so they get their own key: a leak of it, or rotating it to
+ * revoke every guest token, never reaches user sessions or the other JWT_SECRET tokens.
+ * Read at call time, never at module load.
+ */
 function secret(): string {
-  const value = config.jwt.secret;
-  if (!value) throw new Error('JWT_SECRET environment variable is required');
+  const value = config.guestToken.secret;
+  if (!value || value.length < 32) {
+    throw new Error('GUEST_TOKEN_SECRET environment variable is required and must be at least 32 characters');
+  }
+  if (value === config.jwt.secret) throw new Error('GUEST_TOKEN_SECRET must differ from JWT_SECRET');
   return value;
 }
 
@@ -46,11 +54,31 @@ export function isGuestToken(token: string): boolean {
   return !!decoded && typeof decoded === 'object' && decoded.aud === AUDIENCE;
 }
 
+const VERIFY_OPTIONS: jwt.VerifyOptions = { algorithms: ['HS256'], audience: AUDIENCE, issuer: ISSUER };
+
+/**
+ * Verify with GUEST_TOKEN_SECRET. Transition only: a token whose signature fails is retried with
+ * JWT_SECRET, so guest tokens minted before the switch (or by a pod still on the old code during
+ * the rollout) keep working until they expire. Those live at most TTL_SECONDS, so remove this
+ * fallback one TTL after GUEST_TOKEN_SECRET is live everywhere.
+ */
+function verifyGuestToken(token: string): GuestTokenClaims {
+  try {
+    return jwt.verify(token, secret(), VERIFY_OPTIONS) as GuestTokenClaims;
+  } catch (err) {
+    const legacySecret = config.jwt.secret;
+    if (!(err instanceof jwt.JsonWebTokenError) || err.message !== 'invalid signature' || !legacySecret) throw err;
+    const claims = jwt.verify(token, legacySecret, VERIFY_OPTIONS) as GuestTokenClaims;
+    logger.warn('[guest-token] accepted a guest token signed with JWT_SECRET (pre-GUEST_TOKEN_SECRET)', { app: claims.app });
+    return claims;
+  }
+}
+
 /** The guest a token acts as: still the app's and active, and the app still installed with guests:write. */
 export async function resolveGuestToken(token: string): Promise<AuthenticatedUser> {
   let claims: GuestTokenClaims;
   try {
-    claims = jwt.verify(token, secret(), { algorithms: ['HS256'], audience: AUDIENCE, issuer: ISSUER }) as GuestTokenClaims;
+    claims = verifyGuestToken(token);
   } catch (err) {
     if (err instanceof jwt.TokenExpiredError) throw new GuestTokenError('The Spaces token has expired.', 'token_expired');
     throw new GuestTokenError('The Spaces token is invalid.', 'token_invalid');

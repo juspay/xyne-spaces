@@ -163,6 +163,7 @@ variable "overlay_sources" {
 variable "app_secrets" {
   type = object({
     jwt_secret                  = string
+    guest_token_secret          = string
     zero_auth_secret            = string
     zero_admin_password         = string
     encryption_key              = string
