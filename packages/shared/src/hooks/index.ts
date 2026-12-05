@@ -140,6 +140,19 @@ export type {
   EncryptionBootstrapSnapshot,
   EncryptionBootstrapCache,
 } from "./useEncryptionBootstrap.js";
+export {
+  CODE_LENGTH,
+  CODE_TTL_MS,
+  ENTER_FULL_CODE,
+  RESEND_COOLDOWN_MS,
+  formatCountdown,
+  normalizeCode,
+  resendAvailableAt,
+  resendOutcome,
+  thrownNotice,
+  verifyOutcome,
+} from "./transitKeyVerification.js";
+export type { VerificationNotice, VerificationOutcome } from "./transitKeyVerification.js";
 export { setCryptoLogger } from "../crypto/crypto-logger.js";
 
 export { useFallbackHydratedQuery } from "./useFallbackHydratedQuery.js";

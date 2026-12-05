@@ -22,7 +22,53 @@ export type TransitServerKey = {
 export type TransitServerKeys = {
   current: number;
   keys: TransitServerKey[];
+  /** From `server-keys` with the code mode on: the client seals it into its proof of possession. */
+  popNonce?: string;
 };
+
+/**
+ * The requesting device as the backend reads it from the request headers. The code email shows it,
+ * and the encryption service asks for a code only for `web` and `electron`: that scopes the
+ * rollout, it is not a security check (a client or the backend can misreport it).
+ */
+export type TransitKeyDevice = { platform?: string; userAgent?: string; ip?: string };
+
+/**
+ * `POST /internal/transit/register-key`: the encryption service checks the client's proof of
+ * possession and, unless the key is already the session's, emails a code (TRANSIT_KEY_OTP_MODE).
+ * The session, member and the address the code goes to come from `authToken`.
+ */
+export type RegisterTransitKeyInput = {
+  authToken: string;
+  /** Base64 P-256 point being registered. */
+  clientKey: string;
+  /** Proof of possession, opaque here. */
+  pop?: string;
+  device?: TransitKeyDevice;
+};
+
+export type RegisterTransitKeyResult =
+  | { status: 'registered'; serverKeys: TransitServerKeys }
+  | {
+      status: 'verification_required';
+      challengeId: string;
+      maskedEmail: string;
+      expiresAt: number;
+      /** Short form of the key being verified; the client compares it with its own key's. */
+      fingerprint: string;
+      /** The code email sealed to the egress transit proxy: post it to `/deliver`, it cannot be read here. */
+      sealedEmail?: string;
+    }
+  | { status: 'cooldown' | 'daily_cap' | 'email_failed' };
+
+export type VerifyTransitKeyResult =
+  | { status: 'verified'; serverKeys: TransitServerKeys }
+  | { status: 'wrong_code'; attemptsLeft: number }
+  | { status: 'expired' | 'locked' };
+
+export type ResendTransitKeyCodeResult =
+  | { status: 'sent'; challengeId: string; expiresAt: number; sealedEmail?: string }
+  | { status: 'expired' | 'cooldown' | 'daily_cap' | 'email_failed' };
 
 export type YSweetSocketKey = {
   nonce: string;
@@ -267,6 +313,16 @@ export interface EncryptionProvider {
    * stores it, for pushes that carry no key) and returns the service's public keys.
    */
   registerTransitClientKey(sessionId: string, clientKey: string): Promise<TransitServerKeys>;
+  /** Registration with proof of possession; a key not yet the session's needs an emailed code. */
+  registerTransitKey(input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult>;
+  /** The code for a challenge, sealed by the client with the key being verified. */
+  verifyTransitKey(input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
+  /** A new code for a challenge; the old one stops working. */
+  resendTransitKeyCode(input: { authToken: string; challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
+  /** Drops a challenge whose email could not be delivered. */
+  discardTransitKeyChallenge(input: { authToken: string; challengeId: string }): Promise<void>;
+  /** Forgets a revoked session's transit key; its next registration needs a code. */
+  revokeTransitSessionKey(sessionId: string): Promise<void>;
   /** The transit public key the auth session's client registered; `undefined` when none. */
   transitClientKey(sessionId: string): Promise<string | undefined>;
   /**

@@ -564,6 +564,8 @@ import {
   transcribeCallRecording,
   transitConfig,
   transitRegister,
+  transitRegisterResend,
+  transitRegisterVerify,
   transitServerKeys,
   translateTranscript,
   ttsSynthesize,
@@ -1570,6 +1572,8 @@ export const routes = implement(api, {
     config: transitConfig,
     serverKeys: transitServerKeys,
     register: transitRegister,
+    registerVerify: transitRegisterVerify,
+    registerResend: transitRegisterResend,
   },
   encryptionManifest: {
     get: encryptionManifest,
