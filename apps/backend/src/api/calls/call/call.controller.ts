@@ -22,6 +22,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { callNotesCanvasService } from '@/services/callNotesCanvasService';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callShareService } from '@/services/callShareService';
+import { getEncryptionProvider } from '@/services/encryption';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';
 import { livekitService } from '@/services/liveKitService';
@@ -834,6 +835,58 @@ export const processTranscript = controller(
 );
 
 /**
+ * POST /calls/:callId/sealed-transcript: a sealed transcript for the caller's own browser session
+ * to open. The backend checks access exactly as for translate-transcript, then relays the agent's
+ * object as stored and a grant of the call's transcript key that only this session's registered
+ * transit key opens (encryption service `/transcription/session-grant`). It never sees the text.
+ */
+export const sealedTranscript = controller(api.calls.call.sealedTranscript, async ({ params, user }, reply) => {
+  const { callId } = params;
+  const userId = user!.id;
+  const call = await repositories.calls.findByExternalId(callId);
+  if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
+  if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
+    throw new ContractError(403, { success: false, error: 'You do not have access to this call' });
+  }
+  if (!(await callController.assertCanViewCallRecordings(callId, userId))) {
+    throw new ContractError(403, { success: false, error: 'Access denied' });
+  }
+  if (isTranscriptUnlinked(call)) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
+
+  const sealed = await transcriptService.loadSealedTranscript(callId);
+  if (!sealed) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
+  const sessionId = user?.sid;
+  if (!sessionId) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+
+  let key;
+  try {
+    key = await getEncryptionProvider().sealCallViewKey({ workspaceId: call.workspaceId, callId, sessionId });
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    logger.warn(`[${callId}] sealed_transcript_grant_failed`, { status, userId });
+    if (status === 409) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+    if (status === 404) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
+    throw new ContractError(503, { success: false, error: 'Transcript key unavailable' });
+  }
+  logger.info(`[${callId}] sealed_transcript_granted`, { userId, key_version: key.keyVersion, bytes: sealed.sealed.length });
+  logger.info(`[${callId}] e2ee: backend_viewer_grant_relayed`, {
+    userId,
+    keyVersion: key.keyVersion,
+    sealedObjectBytes: sealed.sealed.length,
+    // Relayed as stored: opened only by this session's browser.
+    transcriptReadByBackend: false,
+  });
+  reply.header('Cache-Control', 'no-store');
+  return {
+    success: true as const,
+    callId,
+    sealed: sealed.sealed,
+    grant: key.grant,
+    keyVersion: key.keyVersion,
+  };
+});
+
+/**
  * POST /calls/:callId/translate-transcript: only ever the main transcript. 'original' returns it
  * as-is, synchronously (no LLM). Any other language is async: this starts the translation in the
  * background and answers 202 `pending`; the client asks again until the cached result is `ready`.
@@ -859,6 +912,12 @@ export const translateTranscript = controller(
       }
       if (!(await callController.assertCanViewCallRecordings(callId, userId))) {
         throw new ContractError(403, { success: false, error: 'Access denied' });
+      }
+
+      // A sealed transcript is never read here: the browser opens it (sealed-transcript), and the
+      // backend cannot translate what it cannot read.
+      if (!isTranscriptUnlinked(call) && (await transcriptService.transcriptIsSealed(callId))) {
+        throw new ContractError(409, { success: false, error: 'TRANSCRIPT_SEALED' });
       }
 
       // An admin-unlinked transcript still sits in storage (translations included); treat it as absent.

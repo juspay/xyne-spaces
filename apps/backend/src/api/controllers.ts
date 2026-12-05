@@ -153,7 +153,7 @@ export { manageCallSharing, manageRecordingSharing } from '@/api/calls/recording
 export { listCallBackgrounds } from '@/api/calls/backgrounds/backgrounds.controller';
 export { callChatMessages, callChatParticipants, sendCallChatMessage } from '@/api/calls/chat/chat.controller';
 export { otherUserCallParticipants, otherUserScheduledCalls } from '@/api/calls/user/user.controller';
-export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, getCallParticipants, getOrCreateNotesCanvas, hideCall, inviteUsers, listCallRecordings, muteAllParticipants, muteParticipant, processTranscript, renameCallRecording, startCallRecording, stopCallRecording, translateTranscript, updateCallLabels, updateMeetingStatus, updateRingStatus } from '@/api/calls/call/call.controller';
+export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, getCallParticipants, getOrCreateNotesCanvas, hideCall, inviteUsers, listCallRecordings, muteAllParticipants, muteParticipant, processTranscript, renameCallRecording, sealedTranscript, startCallRecording, stopCallRecording, translateTranscript, updateCallLabels, updateMeetingStatus, updateRingStatus } from '@/api/calls/call/call.controller';
 export { cancelScheduledCall, updateScheduledCall } from '@/api/calls/call/scheduled.controller';
 export { removeCallParticipant, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
 export { meetCallback } from '@/api/meet/meet.controller';

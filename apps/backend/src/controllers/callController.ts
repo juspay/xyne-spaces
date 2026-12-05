@@ -14,7 +14,7 @@ import { activityTrackingService } from '@/services/activityTrackingService';
 import { DatabaseClient, db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
-import { transcriptService } from '@/services/transcriptService';
+import { SEALED_TRANSCRIPT_PLACEHOLDER, transcriptService } from '@/services/transcriptService';
 import { Prisma } from '@prisma/client';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
@@ -1309,6 +1309,13 @@ export class CallController {
 
     logger.info(`[${callId}] download_transcript_call_found | call_status=${call.status}, created_by=${call.createdByUserId}`);
 
+    // A sealed transcript is never read here: the browser opens it (POST /calls/:callId/sealed-transcript).
+    if (!isTranscriptUnlinked(call) && (await transcriptService.transcriptIsSealed(callId))) {
+      logger.info(`[${callId}] download_transcript_sealed | user_id=${userId}`);
+      logger.info(`[${callId}] e2ee: backend_download_refused_sealed`, { userId, openedIn: 'browser' });
+      return { ok: false, status: 409, body: { success: false, error: 'TRANSCRIPT_SEALED' } };
+    }
+
     const transcriptPath = call.transcript;
 
     if (!transcriptPath || typeof transcriptPath !== 'string') {
@@ -1547,10 +1554,15 @@ export class CallController {
         return;
       }
 
-      // 3. Get transcript content
+      // 3. Get transcript content. A sealed one is summarised through its placeholders, never read here.
+      const sealedTranscript = isTranscriptUnlinked(call)
+        ? null
+        : await transcriptService.loadSealedTranscript(call.externalId);
       const transcriptContent = isTranscriptUnlinked(call)
         ? null
-        : await transcriptService.getTranscriptContent(call.externalId);
+        : sealedTranscript
+          ? SEALED_TRANSCRIPT_PLACEHOLDER
+          : await transcriptService.getTranscriptContent(call.externalId);
       if (!transcriptContent) {
         res.status(404).json({ success: false, error: 'Transcript not available for this call' });
         return;
@@ -1569,7 +1581,16 @@ export class CallController {
           callId,
           transcriptContent,
           callMessage.conversationId,
-          customPrompt
+          customPrompt,
+          sealedTranscript
+            ? {
+                sealed: {
+                  workspaceId: call.workspaceId,
+                  transcript: { callId: sealedTranscript.callId, sealed: sealedTranscript.sealed },
+                  entryCount: sealedTranscript.stats.entryCount,
+                },
+              }
+            : {},
         );
       } finally {
         await releaseLock(lockHandle);

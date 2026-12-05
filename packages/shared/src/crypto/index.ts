@@ -73,3 +73,13 @@ export { webCryptoTransitCrypto } from './transit-crypto.js';
 export type { TransitCrypto, TransitAesKey } from './transit-crypto.js';
 export { setTransitPlatform, getTransitPlatform } from './transit-platform.js';
 export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-platform.js';
+export {
+  openSealedTranscript,
+  SealedTranscriptError,
+  SEALED_TRANSCRIPT_FORMAT,
+} from './sealed-transcript.js';
+export type {
+  OpenedTranscript,
+  SealedTranscriptGrant,
+  SealedTranscriptStats,
+} from './sealed-transcript.js';

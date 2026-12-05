@@ -145,7 +145,7 @@ class CleanupManager:
         # Notify backend again if we had pending STT (transcript updated)
         if pending_tasks:
             try:
-                await self.webhook.notify_transcript_ready(self.call_id)
+                await self.webhook.notify_transcript_ready(self.call_id, **self._transcript_report())
                 logger.info(f"backend_webhook_retry | reason=transcript_updated")
             except Exception:
                 logger.error(f"backend_webhook_failed | stage=retry", exc_info=True)
@@ -174,10 +174,30 @@ class CleanupManager:
 
     async def _notify_backend(self):
         try:
-            await self.webhook.notify_transcript_ready(self.call_id)
+            await self.webhook.notify_transcript_ready(self.call_id, **self._transcript_report())
             logger.info(f"backend_webhook_sent | endpoint=transcript-ready")
         except Exception:
             logger.error(f"backend_webhook_failed | stage=initial", exc_info=True)
+
+    def _transcript_report(self) -> dict:
+        """What transcript-ready says about this call's transcript: for a sealed call the object's
+        path and stats, never its content. Nothing stored (sealing required, no key) = no transcript."""
+        storage = self.storage
+        if getattr(storage, "require_sealed", False) and not getattr(storage, "sealed", False):
+            return {"has_transcript": False}
+        if not getattr(storage, "sealed", False):
+            return {}
+        if storage.last_stats is None:
+            return {"has_transcript": False}
+        sealed = {
+            "path": storage.storage_filename,
+            "wrappedKey": storage.transcript_key.wrapped_key,
+            "stats": storage.last_stats,
+        }
+        for extra in self.additional_storages:
+            if getattr(extra, "sealed", False) and extra.last_stats is not None:
+                sealed["identifiedPath"] = extra.storage_filename
+        return {"has_transcript": storage.last_stats.get("entryCount", 0) > 0, "sealed": sealed}
 
     async def _cleanup_state(self):
         if not self.conversation_store:

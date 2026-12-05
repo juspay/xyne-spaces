@@ -128,6 +128,10 @@ class S3StorageBucket(StorageBucket):
             ContentType=content_type,
         )
 
+    def delete_blob(self, filename: str) -> None:
+        # S3 DeleteObject succeeds for a missing key.
+        self._s3.delete_object(Bucket=self._bucket_name, Key=filename)
+
     def open_writer(self, filename: str, content_type: str) -> BlobWriter:
         return S3BlobWriter(self._s3, self._bucket_name, filename, content_type)
 

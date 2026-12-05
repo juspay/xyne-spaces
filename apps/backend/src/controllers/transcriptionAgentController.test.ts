@@ -2,6 +2,8 @@ const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
 const sealKeyForAgent = jest.fn();
+const sealCallStorageKey = jest.fn();
+const mockConfig = { internal: { transcriptSealingEnabled: false } };
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({ repositories: { calls: { findByExternalId } } }));
@@ -19,6 +21,8 @@ jest.mock('@/services/callEncryptionService', () => ({
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
+jest.mock('@/config/env', () => ({ config: mockConfig }));
+jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ sealCallStorageKey }) }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', IN_PROGRESS: 'IN_PROGRESS', ENDED: 'ENDED' },
@@ -35,6 +39,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
+  mockConfig.internal.transcriptSealingEnabled = false;
 });
 
 describe('POST /transcriptionAgent/:callId/session', () => {
@@ -66,5 +71,62 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     const res = await session({ ...body, transitKeyVersion: 0 });
     expect(res.status).toBe(400);
     expect(credentialsForAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABLED', () => {
+  const transcriptKey = { wrappedKey: 'ENC:v1|dek|w', grant: 'g', keyVersion: 1 };
+  // As the agent gets it: the wrapped key base64-encoded, so the answer holds no stored ciphertext.
+  const relayed = { wrappedKeyBase64: Buffer.from('ENC:v1|dek|w').toString('base64'), grant: 'g', keyVersion: 1 };
+
+  beforeEach(() => {
+    mockConfig.internal.transcriptSealingEnabled = true;
+    credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
+  });
+
+  it("relays the call's transcript key grant for the agent's pinned key", async () => {
+    sealCallStorageKey.mockResolvedValue(transcriptKey);
+    const res = await session(body);
+    expect(sealCallStorageKey).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      callId: 'room-1',
+      proxyClient: { role: 'transcription', version: 2 },
+    });
+    expect(res).toEqual({
+      status: 200,
+      body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', transcriptKey: relayed },
+    });
+    // The typed answer step refuses storage (non-`tk-`) ciphertext to the agent, which names no
+    // transit key (framework/answerEncryption.ts): the answer must hold none.
+    const values = JSON.stringify(res.body).match(/"ENC:v\d+\|[^"]*"/g) ?? [];
+    expect(values.filter(v => !v.startsWith('"ENC:v1|tk-'))).toEqual([]);
+  });
+
+  it('relays it for an unencrypted call too: the transcript is sealed either way', async () => {
+    credentialsForAgent.mockResolvedValue(undefined);
+    sealCallStorageKey.mockResolvedValue(transcriptKey);
+    const res = await session(body);
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: false, transcriptKey: relayed } });
+  });
+
+  it('refuses an agent without a pinned transit key (it could only store plaintext)', async () => {
+    const res = await session({ publicKey: 'pk', dispatchId: 'd-1' });
+    expect(res.status).toBe(409);
+    expect(res.body.reason).toBe('transcript_key_unavailable');
+    expect(sealCallStorageKey).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 (the agent retries) when the encryption service fails', async () => {
+    sealCallStorageKey.mockRejectedValue(new Error('down'));
+    const res = await session(body);
+    expect(res.status).toBe(503);
+    expect(credentialsForAgent).not.toHaveBeenCalled();
+  });
+
+  it('sends no transcript key with the flag off', async () => {
+    mockConfig.internal.transcriptSealingEnabled = false;
+    const res = await session(body);
+    expect(res.body.transcriptKey).toBeUndefined();
+    expect(sealCallStorageKey).not.toHaveBeenCalled();
   });
 });

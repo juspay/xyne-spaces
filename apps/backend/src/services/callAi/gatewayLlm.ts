@@ -37,6 +37,11 @@ export interface GatewayLlmTask {
   model: string;
   /** The call's workspace: the prompt goes out (and the reply comes back) under its DEK. */
   workspaceId: string;
+  /**
+   * A call's sealed transcript, filled in by the encryption service at the prompt's
+   * `{{xyne:transcript}}` / `{{xyne:transcript_numbered}}` placeholders: the backend never has it.
+   */
+  transcript?: { callId: string; sealed: string };
   abortSignal?: AbortSignal;
 }
 
@@ -150,7 +155,18 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
     promptChars: messages.reduce((n, m) => n + m.content.length, 0),
     egressUrl: config.internal.transitProxyEgressUrl,
     egressKeyVersion: config.internal.transitProxyEgressKeyVersion,
+    sealedTranscript: task.transcript ? task.transcript.sealed.length : 0,
   });
+  if (task.transcript) {
+    const prompt = messages.map(m => m.content).join('\n');
+    run.log('e2ee: backend_llm_request_sealed', {
+      transcriptInPrompt: 'placeholder_only',
+      placeholders: (prompt.match(/\{\{xyne:transcript(?:_numbered)?\}\}/g) ?? []).length,
+      sealedObjectBytes: task.transcript.sealed.length,
+      // replyAs (in every line): 'dek' = stored as workspace ciphertext; 'plaintext' = read here
+      // to build the detailed-summary canvas.
+    });
+  }
 
   // 1. Seal the chat-completions request for the proxy: the encryption service adds LiteLLM's URL
   // and key and encrypts it all to the proxy's key, so from here on it is ciphertext.
@@ -161,6 +177,7 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
       proxyClient: proxyClient(),
       body: JSON.stringify({ model: task.model, stream: false, messages }),
       target: { type: 'call-litellm', path: LLM_PATH },
+      ...(task.transcript ? { workspaceId: task.workspaceId, transcript: task.transcript } : {}),
     }));
   } catch (error) {
     throw run.fail('seal_request', errorMessage(error), {

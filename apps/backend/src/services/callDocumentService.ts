@@ -85,7 +85,19 @@ interface CanvasSideEffectContext {
   workspaceId: string;
 }
 
-import { executeStreamingLlmRequest, type SummaryModelType } from './callLlmRetry';
+import {
+  expandCitations,
+  numberTranscriptSegments,
+  type CitationContext,
+  type CitationSegment,
+  type SealedSummaryInput,
+} from './callSummaryCitations';
+import {
+  executeStreamingLlmRequest,
+  SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
+  SEALED_TRANSCRIPT_PLACEHOLDER,
+  type SummaryModelType,
+} from './callLlmRetry';
 import { initializeYSweetDoc, syncToYSweet } from '@/utils/ysweetUtils.js';
 import { updateCallMessageMetadataTx } from '@/bypassAcl/transactions/callDocumentService';
 
@@ -146,164 +158,15 @@ function renderPromptTemplate(template: string, values: Record<string, string>):
   );
 }
 
-// ── Call-summary citations ───────────────────────────────────────────────────
-// Mirrors xyne-claw's `clf-` pattern: the summariser LLM emits a compact inline
-// token `[clf-<n>]` after a claim (never a link), where <n> is the transcript
-// SEGMENT number shown in the numbered transcript we feed it. Each token is
-// mapped to a self-contained BlockNote `citation` inline node whose props carry
-// the segment's metadata, so a citation survives canvas regeneration and the
-// frontend chip can open the transcript at that moment.
-const CITATION_TOKEN_RE = /\[clf-(\d+)\]/g;
-const MAX_CITATION_SNIPPET = 300;
 export const INITIAL_DETAILED_SUMMARY_CANVAS_VERSION = 1;
 
-export interface CitationSegment {
-  n: number;
-  timestamp: string; // "MM:SS" or "HH:MM:SS"
-  speaker: string;
-  speakerId?: string; // resolved participant userId (best-effort) → real avatar on the chip
-  text: string;
-}
-export interface CitationContext {
-  callId: string;
-  segments: Map<number, CitationSegment>;
-}
-
-// A single formatted transcript line: "[MM:SS] Speaker: text".
-const TRANSCRIPT_LINE_RE = /^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.+?):\s*([\s\S]*)$/;
-
-/**
- * Parse a formatted transcript ("[MM:SS] Speaker: text" lines) into numbered
- * segments AND produce a copy with each line prefixed by its segment number
- * (`[12] [03:24] Alice: …`) for the LLM to cite. Deterministic, so numbering for
- * the prompt and building the citation map from the SAME transcript string always
- * agree on segment ids. Non-matching lines pass through and are not numbered.
- */
-export function numberTranscriptSegments(formatted: string): { numbered: string; segments: CitationSegment[] } {
-  const numberedLines: string[] = [];
-  const segments: CitationSegment[] = [];
-  let n = 0;
-  for (const rawLine of formatted.split('\n')) {
-    const m = rawLine.trimEnd().match(TRANSCRIPT_LINE_RE);
-    if (!m) {
-      numberedLines.push(rawLine);
-      continue;
-    }
-    n += 1;
-    const [, timestamp, speaker, text] = m;
-    segments.push({ n, timestamp, speaker: speaker.trim(), text: text.trim() });
-    numberedLines.push(`[${n}] [${timestamp}] ${speaker}: ${text}`);
-  }
-  return { numbered: numberedLines.join('\n'), segments };
-}
-
-/**
- * Build one BlockNote `citation` inline node from one-or-more consecutive
- * segments. Top-level props mirror the FIRST segment (single-chip render + the
- * modal-open default + the server-spec textContent); the full run is carried as
- * a JSON `segments` array so the frontend can render a grouped "cluster" chip.
- */
-function buildCitationNode(callId: string, segs: CitationSegment[]): BlockNoteInlineContent {
-  const first = segs[0]!;
-  return {
-    type: 'citation',
-    props: {
-      callId,
-      segment: String(first.n),
-      timestamp: first.timestamp,
-      speaker: first.speaker,
-      speakerId: first.speakerId ?? '',
-      snippet: first.text.slice(0, MAX_CITATION_SNIPPET),
-      segments: JSON.stringify(
-        segs.map(s => ({
-          n: s.n,
-          timestamp: s.timestamp,
-          speaker: s.speaker,
-          speakerId: s.speakerId ?? '',
-          snippet: s.text.slice(0, MAX_CITATION_SNIPPET),
-        })),
-      ),
-    },
-  };
-}
-
-/**
- * Expand `[clf-<n>]` tokens in a text run into BlockNote `citation` inline nodes.
- * - a RUN of tokens separated only by whitespace → ONE grouped citation node
- * - known segment  → included in the group's metadata
- * - unknown segment / no context → dropped (never leaks as literal text); a group
- *   whose tokens are ALL unknown collapses to nothing
- * Returns the input as a single text node when there is nothing to expand, so
- * callers can splice the result unconditionally.
- */
-function expandCitations(
-  text: string,
-  styles: { bold?: boolean; italic?: boolean; code?: boolean },
-  citationCtx?: CitationContext,
-): BlockNoteInlineContent[] {
-  if (!text) return [];
-  if (text.indexOf('[clf-') === -1) return [{ type: 'text', text, styles }];
-
-  const out: BlockNoteInlineContent[] = [];
-  const re = new RegExp(CITATION_TOKEN_RE.source, 'g');
-  const matches: Array<{ index: number; end: number; n: number }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    matches.push({ index: m.index, end: m.index + m[0].length, n: Number(m[1]) });
-  }
-
-  let last = 0;
-  let i = 0;
-  while (i < matches.length) {
-    // Coalesce consecutive tokens separated ONLY by whitespace into one group.
-    let j = i;
-    while (j + 1 < matches.length && /^\s*$/.test(text.slice(matches[j]!.end, matches[j + 1]!.index))) {
-      j += 1;
-    }
-    const groupStart = matches[i]!.index;
-    const groupEnd = matches[j]!.end;
-    let pre = text.slice(last, groupStart);
-
-    const segs: CitationSegment[] = [];
-    for (let k = i; k <= j; k++) {
-      const seg = citationCtx?.segments.get(matches[k]!.n);
-      if (seg) segs.push(seg);
-    }
-
-    if (segs.length > 0) {
-      // Chip hugs the preceding word (drop the space before), KEEP the space after.
-      if (pre.endsWith(' ')) pre = pre.slice(0, -1);
-      if (pre) out.push({ type: 'text', text: pre, styles });
-      out.push(buildCitationNode(citationCtx!.callId, segs));
-      last = groupEnd;
-    } else {
-      // Whole group unknown → strip the token(s) and NORMALIZE the surrounding
-      // whitespace so no stray leading / doubled / pre-punctuation space is left
-      // (mirrors the resolved branch, which drops the space before the chip):
-      //   "in Q4 [clf-x]."  → "in Q4."      (drop space before punctuation)
-      //   "foo [clf-x] bar" → "foo bar"     (collapse the doubled space)
-      //   "[clf-x] bar"     → "bar"         (drop the leading space at run start)
-      if (pre.endsWith(' ')) {
-        pre = pre.slice(0, -1); // drop the space before the removed token; keep what follows
-        last = groupEnd;
-      } else if (text[groupEnd] === ' ') {
-        last = groupEnd + 1; // run start / after punctuation: drop the space AFTER instead
-      } else {
-        last = groupEnd;
-      }
-      if (pre) out.push({ type: 'text', text: pre, styles });
-    }
-    i = j + 1;
-  }
-
-  const tail = text.slice(last);
-  if (tail) out.push({ type: 'text', text: tail, styles });
-  // NOTE: `out` may be empty here — the whole run was citation token(s) that got
-  // stripped/converted. Returning the ORIGINAL text would leak the raw `[clf-n]`
-  // token as literal prose, so return `out` as-is (the early no-token guard
-  // already handled the nothing-to-expand case).
-  return out;
-}
+// Citation chips (`[clf-n]` → BlockNote `citation` nodes) live in callSummaryCitations.
+export {
+  numberTranscriptSegments,
+  type CitationContext,
+  type CitationSegment,
+  type SealedSummaryInput,
+} from './callSummaryCitations';
 
 /**
  * Parse text content to extract @mentions and convert to BlockNote inline content.
@@ -1005,6 +868,7 @@ export class CallDocumentService {
     workspaceId: string,
     userId: string,
     callId: string,
+    sealed?: SealedSummaryInput,
   ): Promise<SummaryTemplate | null> {
     const { templates, defaultTemplate } = await this.loadRecordingSummaryTemplateCandidates(
       workspaceId,
@@ -1015,6 +879,9 @@ export class CallDocumentService {
       templates,
       defaultTemplate,
       callId,
+      undefined,
+      undefined,
+      sealed,
     );
     return selection.template;
   }
@@ -1084,12 +951,14 @@ export class CallDocumentService {
     callId: string,
     credentialUserId?: string,
     meetingTitle?: string | null,
+    sealed?: SealedSummaryInput,
   ): Promise<RecordingSummaryTemplateSelection<T>> {
     if (templates.length === 0) {
       return { template: defaultTemplate, fellBack: true, reason: 'no_templates' };
     }
 
-    if ((await AgentsConfig.fetch()).summaryTemplateSelectionXorEnabled) {
+    // XOR gets the transcript itself; a sealed one only ever goes to the gateway.
+    if (!sealed && (await AgentsConfig.fetch()).summaryTemplateSelectionXorEnabled) {
       const xorId = await pickSummaryTemplateWithXor(transcript, templates, meetingTitle);
       const template = templates.find(candidate => candidate.id === xorId);
       if (template) {
@@ -1107,6 +976,7 @@ export class CallDocumentService {
       operation: 'recording_summary_template_selection',
       callId,
       ...(credentialUserId ? { userId: credentialUserId } : {}),
+      ...(sealed ? { sealedTranscript: sealed } : {}),
     });
 
     if (result.ok) {
@@ -1137,6 +1007,7 @@ export class CallDocumentService {
     call: Pick<Call, 'createdByUserId' | 'title'>,
     workspaceId: string,
     callId: string,
+    sealed?: SealedSummaryInput,
   ): Promise<SummaryTemplate | null> {
     try {
       const { templates, defaultTemplate } = await this.loadRecordingSummaryTemplateCandidates(
@@ -1150,6 +1021,7 @@ export class CallDocumentService {
         callId,
         undefined,
         call.title,
+        sealed,
       );
       if (selection.fellBack || !selection.template) return null;
       return await summaryTemplateService.ensureGeneratedSystemPrompt(selection.template);
@@ -1212,6 +1084,7 @@ export class CallDocumentService {
     call: Pick<Call, 'createdByUserId' | 'summaryTemplateId' | 'title'>,
     workspaceId: string,
     callId: string,
+    sealed?: SealedSummaryInput,
   ): Promise<SummaryTemplate | null> {
     try {
       if (call.summaryTemplateId) {
@@ -1238,6 +1111,7 @@ export class CallDocumentService {
         callId,
         undefined,
         call.title,
+        sealed,
       );
       return selection.fellBack ? null : selection.template;
     } catch (error) {
@@ -1260,6 +1134,7 @@ export class CallDocumentService {
     template: SummaryTemplate,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
     modelType?: SummaryModelType,
+    sealed?: SealedSummaryInput,
   ): Promise<string | null> {
     const context = sanitizeInput(template.autoTriggerPrompt).trim();
     const sections = sanitizeInput(formatSummaryTemplateSections(template.sections));
@@ -1278,6 +1153,7 @@ export class CallDocumentService {
       callId,
       ...(systemPrompt ? { systemPrompt } : {}),
       ...(modelType ? { modelType } : {}),
+      ...(sealed ? { sealedTranscript: sealed } : {}),
       onDelta,
     });
 
@@ -1298,6 +1174,7 @@ export class CallDocumentService {
     customPrompt: string | undefined,
     channelSummaryFields: string | undefined,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
+    sealed?: SealedSummaryInput,
   ): Promise<string | null> {
     if (!template) {
       return this.generateDetailedSummary(
@@ -1309,6 +1186,9 @@ export class CallDocumentService {
         DETAILED_SUMMARY_PROMPT,
         DEFAULT_SUMMARY_FIELDS,
         onDelta,
+        undefined,
+        undefined,
+        sealed,
       );
     }
 
@@ -1321,6 +1201,9 @@ export class CallDocumentService {
       buildRecordingDetailedSummaryPrompt(getMandatorySummarySectionState(template.sections)),
       DEFAULT_RECORDING_SUMMARY_FIELDS,
       onDelta ? accumulated => onDelta(normalizeDetailedSummaryMarkdown(accumulated)) : undefined,
+      undefined,
+      undefined,
+      sealed,
     );
     return rawSummary ? normalizeDetailedSummaryMarkdown(rawSummary) : null;
   }
@@ -1380,6 +1263,7 @@ export class CallDocumentService {
     citationSegments?: CitationContext['segments'],
     modelType?: SummaryModelType,
     unnumberedTranscript?: string,
+    sealed?: SealedSummaryInput,
   ): Promise<{
     summary: string;
     template: SummaryTemplate;
@@ -1406,6 +1290,7 @@ export class CallDocumentService {
             call,
             call.workspaceId,
             callId,
+            sealed,
           )
         : ((await this.resolveUserDefaultRecordingSummaryTemplate(call)) ??
           (await this.selectRecordingSummaryTemplateForTranscript(
@@ -1413,6 +1298,7 @@ export class CallDocumentService {
             call.workspaceId,
             call.createdByUserId,
             callId,
+            sealed,
           )));
 
     if (!selectedTemplate) {
@@ -1430,6 +1316,7 @@ export class CallDocumentService {
         selectedTemplate,
         onDelta,
         modelType,
+        sealed,
       );
       if (!rawSummary) return null;
       return {
@@ -1453,6 +1340,7 @@ export class CallDocumentService {
       onDelta,
       citationSegments,
       modelType,
+      ...(sealed ? { sealed } : {}),
     });
     return rendered ? { ...rendered, template } : null;
   }
@@ -1493,9 +1381,10 @@ export class CallDocumentService {
       citationSegments?: CitationContext['segments'];
       modelType?: SummaryModelType;
       credentialUserId?: string;
+      sealed?: SealedSummaryInput;
     },
   ): Promise<{ summary: string; markedItems: RecordingSummaryMarkedItem[] } | null> {
-    const { onDelta, citationSegments, modelType, credentialUserId } = options;
+    const { onDelta, citationSegments, modelType, credentialUserId, sealed } = options;
     // A Scribe admin may have switched off Decisions / Action Items on this template;
     // the prompt must then stop asking for those sections and their annotations.
     const mandatorySections = getMandatorySummarySectionState(template.sections);
@@ -1516,6 +1405,7 @@ export class CallDocumentService {
         : undefined,
       modelType,
       credentialUserId,
+      sealed,
     );
 
     if (!rawSummary) return null;
@@ -1547,12 +1437,16 @@ export class CallDocumentService {
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
     modelType?: SummaryModelType,
     credentialUserId?: string,
+    sealed?: SealedSummaryInput,
   ): Promise<string | null> {
     // Use people who actually spoke in the transcript. A channel roster can contain
     // members who never joined or contributed to this particular call.
     const call = await repositories.calls.findByExternalId(callId);
-    const spokenParticipantNames = extractTranscriptSpeakers(transcript);
     const callParticipants = await repositories.calls.getCallParticipantsWithUserDetails(callId);
+    // A sealed transcript's speakers are unknown here: list the people who joined the call.
+    const spokenParticipantNames = sealed
+      ? [...new Set(callParticipants.map(participant => participant.userName).filter(Boolean))]
+      : extractTranscriptSpeakers(transcript);
     const participantByName = new Map(
       callParticipants.map((participant) => [participant.userName.toLowerCase(), participant]),
     );
@@ -1619,6 +1513,7 @@ MANDATORY OUTPUT CONTRACT:
       ...(credentialUserId ? { userId: credentialUserId } : {}),
       ...(effectiveSystemPrompt ? { systemPrompt: effectiveSystemPrompt } : {}),
       ...(modelType ? { modelType } : {}),
+      ...(sealed ? { sealedTranscript: sealed } : {}),
       onDelta,
     });
 
@@ -2537,7 +2432,7 @@ A comprehensive detailed summary has been generated from this call.
     transcript: string,
     conversationId: string,
     customPrompt?: string,
-    options: { callTitlePromise?: Promise<string | null> } = {},
+    options: { callTitlePromise?: Promise<string | null>; sealed?: SealedSummaryInput } = {},
     // `rawSummary` is the untouched model output of a bot-created call's template summary.
   ): Promise<{ success: boolean; canvasUrl?: string; error?: string; rawSummary?: string }> {
     // Tracks a brand-new, lazily-created streaming canvas so any failure after
@@ -2568,21 +2463,27 @@ A comprehensive detailed summary has been generated from this call.
       // Number the transcript segments so the LLM can cite them, and build the
       // token→segment map used to turn `[clf-n]` tokens into canvas citation chips.
       // Both derive from the SAME transcript string, so segment ids always agree.
-      const { numbered: numberedTranscript, segments } = numberTranscriptSegments(transcript);
+      // A sealed transcript is never here: its placeholders go in the prompts, and the
+      // citation chips carry segment numbers only (CitationContext.sealedSegmentLimit).
+      const sealed = options.sealed;
+      if (sealed) transcript = SEALED_TRANSCRIPT_PLACEHOLDER;
+      const { numbered: numberedTranscript, segments } = sealed
+        ? { numbered: SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER, segments: [] as CitationSegment[] }
+        : numberTranscriptSegments(transcript);
       // A custom prompt is a deliberate override. A template pinned on the call (e.g. at
       // scheduling) is used as-is with no LLM selection, ahead of the channel's own sections.
       // A bot-created call always goes through a template, even past the channel's sections.
       const botCreated =
         !customPrompt && !isRecording(call) && (await this.isBotCreatedCall(call));
       const summaryTemplatePromise = botCreated
-        ? this.resolveBotCallSummaryTemplate(transcript, call, channel.workspaceId, callId)
+        ? this.resolveBotCallSummaryTemplate(transcript, call, channel.workspaceId, callId, sealed)
         : customPrompt || isRecording(call)
           ? Promise.resolve(null)
           : call.summaryTemplateId
             ? this.resolvePinnedCallSummaryTemplate(call, channel.workspaceId, callId)
             : channel.callSummaryPrompt
               ? Promise.resolve(null)
-              : this.selectCallSummaryTemplate(numberedTranscript, call, channel.workspaceId, callId);
+              : this.selectCallSummaryTemplate(numberedTranscript, call, channel.workspaceId, callId, sealed);
       // Best-effort: attach each speaker's participant userId (matched by name) so
       // the citation chip + hover can show the real user avatar. Unmatched speakers
       // fall back to initials on the frontend.
@@ -2603,6 +2504,7 @@ A comprehensive detailed summary has been generated from this call.
       const citationCtx: CitationContext = {
         callId,
         segments: new Map(segments.map(s => [s.n, s])),
+        ...(sealed ? { sealedSegmentLimit: sealed.entryCount } : {}),
       };
 
       // Get Xyne Automatic bot
@@ -2644,7 +2546,7 @@ A comprehensive detailed summary has been generated from this call.
         onDelta?: (accumulatedContent: string) => void | Promise<void>,
       ): Promise<string | null> =>
         botTemplate
-          ? this.generateBotCallSummary(transcript, callId, botTemplate, onDelta)
+          ? this.generateBotCallSummary(transcript, callId, botTemplate, onDelta, undefined, sealed)
           : this.generateAnnotatedCallSummary(
               numberedTranscript,
               callId,
@@ -2652,6 +2554,7 @@ A comprehensive detailed summary has been generated from this call.
               customPrompt,
               channel.callSummaryPrompt ?? undefined,
               onDelta,
+              sealed,
             );
 
       if (existingCanvas) {
@@ -2858,6 +2761,13 @@ A comprehensive detailed summary has been generated from this call.
         await flushLatest();
       }
 
+      if (sealed && detailedSummaryMarkdown) {
+        logger.info(`[${callId}] e2ee: backend_detailed_summary_sealed`, {
+          citations: (detailedSummaryMarkdown.match(/\[clf-\d+\]/g) ?? []).length,
+          chips: 'segment_number_only',
+          transcriptReadByBackend: false,
+        });
+      }
       if (!detailedSummaryMarkdown) {
         logDetailedSummaryFailed(callId, 'generation_failed');
         if (newCanvasId) {
