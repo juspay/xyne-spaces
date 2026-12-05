@@ -72,6 +72,15 @@ export class GenericQueryService {
       }
     }
 
+    // Only listed fields can be selected: never a relation, a JSON column or an unknown name.
+    if (query.select) {
+      for (const field of query.select) {
+        if (!this.findField(allFields, field)) {
+          errors.push(`Unknown field in select: '${field}'`);
+        }
+      }
+    }
+
     return { valid: errors.length === 0, errors };
   }
 
