@@ -85,6 +85,8 @@ export function litellmEndpoint(path: string, base: string = LITELLM.url): strin
 
 export const AGENT = {
   thinkingLevel: process.env["XYNE_CLAW_THINKING"] ?? "medium",
+  // Off where the pod can't reach npm: `npx` then hangs the MCP load ~60s on every run.
+  context7Enabled: process.env["CONTEXT7_ENABLED"] !== "false",
 } as const;
 
 // Session archive / attachment storage.
