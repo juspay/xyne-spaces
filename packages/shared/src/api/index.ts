@@ -26,6 +26,9 @@ import { userAssignmentState } from './user-assignment-state/index.js';
 import { userGroups } from './user-groups/index.js';
 import { forms } from './forms/index.js';
 import { deskMetrics } from './desk-metrics/index.js';
+import { deskReport } from './desk-report/index.js';
+import { ai } from './ai/index.js';
+import { summarize } from './summarize/index.js';
 import { users } from './users/index.js';
 import { userManagement } from './user-management/index.js';
 import { calendar } from './calendar/index.js';
@@ -127,6 +130,9 @@ export const api = route('', {
   userGroups,
   forms,
   deskMetrics,
+  deskReport,
+  ai,
+  summarize,
   users,
   userManagement,
   calendar,
@@ -277,6 +283,9 @@ export const auth = defineAuth(api, {
   userGroups: 'session',
   forms: 'session',
   deskMetrics: { claw: 'user-or-app', aggregate: 'session', desks: 'session' },
+  deskReport: 'session',
+  ai: 'session',
+  summarize: 'session',
   users: 'session',
   userManagement: 'session',
   calendar: {

@@ -1,6 +1,7 @@
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { tagsConfig } from './tags-config/index.js';
+import { aiRetrigger, classification, priorityClassification } from './classification/index.js';
 import { desk } from './desk/index.js';
 import { metrics } from './metrics/index.js';
 
@@ -203,4 +204,7 @@ export const channels = route('/channels', {
   tagsConfig,
   desk,
   metrics,
+  classification,
+  priorityClassification,
+  aiRetrigger,
 });

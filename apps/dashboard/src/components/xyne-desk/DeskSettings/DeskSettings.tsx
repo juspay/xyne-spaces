@@ -67,8 +67,7 @@ export const AI_FEATURES_SUB_TABS: { id: AIFeaturesSubTabId; label: string }[] =
   { id: 'knowledge', label: 'Knowledge' },
   { id: 'desk-report', label: 'Desk Report' },
   { id: 'attribution', label: 'Attribution' },
-  // Disabled (LLM)
-  // { id: 'ai-sync', label: 'AI Sync' },
+  { id: 'ai-sync', label: 'AI Sync' },
 ];
 
 /**
