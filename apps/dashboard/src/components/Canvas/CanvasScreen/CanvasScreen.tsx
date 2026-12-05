@@ -1285,10 +1285,29 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
           </span>
         ),
       });
+
+      // The home channel's share row (added on create from the Canvas tab, or
+      // via the share dialog). Hidden when the channel has no access.
+      const homeChannelRole = canvasParticipants?.find(
+        p => p.channelId === selectedCanvas.channelId,
+      )?.role;
+      if (homeChannelRole) {
+        const verb = homeChannelRole === CanvasRole.VIEWER ? 'view' : 'edit';
+        rows.push({
+          label: 'Access:',
+          // Wraps instead of truncating: the row's container is single-line, and
+          // "can view"/"can edit" is the part that matters.
+          value: (
+            <span className='block whitespace-normal break-words'>
+              {`Everyone in #${channelName} can ${verb}`}
+            </span>
+          ),
+        });
+      }
     }
 
     return rows;
-  }, [allUsers, selectedCanvas, user?.id, user?.name, visibleChannels]);
+  }, [allUsers, canvasParticipants, selectedCanvas, user?.id, user?.name, visibleChannels]);
 
   // A canvas carries no title above its content: the name lives in the chrome
   // around it.

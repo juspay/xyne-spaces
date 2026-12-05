@@ -433,7 +433,11 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
       };
     }
     const meta = p.channelId ? channelsById.get(p.channelId) : undefined;
-    return { kind: 'channel', name: meta?.name || p.channelId || 'Channel', sub: 'Channel' };
+    return {
+      kind: 'channel',
+      name: meta?.name || p.channelId || 'Channel',
+      sub: 'Everyone in this channel',
+    };
   };
 
   const accessList = useMemo(() => {
