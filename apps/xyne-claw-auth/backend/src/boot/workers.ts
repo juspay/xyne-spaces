@@ -155,7 +155,12 @@ export function bootWorkers(): void {
 
   startMcpRestartListener();
 
+  // Upsert custom tools from the shared registry so newly added tools (e.g.
+  // google-sheets-create, google-forms-create) show up in the agent UI on
+  // restart without needing a manual POST /tools/sync call.
   void bootstrapCustomTools();
+  // Warm the Bitbucket-author stats cache (PR/commit counts for xyne-doctor)
+  // so the admin dashboard's stat cards never serve a cold fetch.
   startBitbucketStatsBackgroundRefresh();
   extension?.start?.();
 }
