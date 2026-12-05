@@ -18,6 +18,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
+import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -89,6 +90,8 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       window.open(canvasUrl, '_blank');
       return;
     }
+
+    if (canvasId && openCanvasInArtifactPanel(canvasId)) return;
 
     if (canvasId && openCanvas) {
       openCanvas(canvasId);

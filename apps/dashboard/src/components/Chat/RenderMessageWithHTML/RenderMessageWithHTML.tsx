@@ -49,6 +49,7 @@ import { isUndecryptableMessage } from '../../../utils/undecryptableMessage';
 import { UndecryptableMessage } from '../UndecryptableMessage/UndecryptableMessage';
 import { isElectronApp, isElectronStandaloneWindow } from '../../../utils/electronApp';
 import { openLink } from '../../../utils/openLink';
+import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 import { logger, Event } from '../../../utils/logger';
 import { useZero } from '../../../hooks/useZero';
 import { queries } from '../../../zero/queries';
@@ -323,6 +324,11 @@ const CanvasLink = ({
 
     if (url.origin === window.location.origin && isSameWorkspace) {
       event.preventDefault();
+
+      if (canvasId && openCanvasInArtifactPanel(canvasId)) {
+        props.onClick?.(event);
+        return;
+      }
 
       if (canvasId && openCanvas) {
         openCanvas(canvasId);
