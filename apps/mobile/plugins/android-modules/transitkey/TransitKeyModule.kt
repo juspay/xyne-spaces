@@ -38,33 +38,36 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The transit key on Android, an ECDH P-256 key that needs no user authentication (so it never
- * prompts) and is per app, so each build flavor has its own. A phone has exactly one of:
+ * The transit keys on Android, ECDH P-256 keys that need no user authentication (so they never
+ * prompt) and are per app, so each build flavor has its own. There is one key per scope (a
+ * workspace id), created on first use and all deleted by clearScopedKeys, and one device key
+ * that clearScopedKeys keeps. Every key on a phone is of one kind:
  *
- * - The Keystore key, on a phone whose secure hardware does key agreement (Android 12+ with
- *   KeyMint): in StrongBox when that can make it, else the TEE. It cannot be exported and ECDH
- *   runs inside the Keystore; only the 32-byte shared secret comes out.
- * - The wrapped key, on a phone without that (Android 11 and older, or no KeyMint): a key made in
- *   software, stored in no-backup app storage encrypted with an AES key that lives in the
- *   Keystore. It is decrypted only for each ECDH and is useless off this phone.
+ * - Keystore keys, on a phone whose secure hardware does key agreement (Android 12+ with
+ *   KeyMint): each in StrongBox when that can make it, else the TEE. They cannot be exported and
+ *   ECDH runs inside the Keystore; only the 32-byte shared secret comes out.
+ * - Wrapped keys, on a phone without that (Android 11 and older, or no KeyMint): keys made in
+ *   software, stored in no-backup app storage encrypted with an AES key of their own that lives
+ *   in the Keystore. Each is decrypted only for each ECDH and is useless off this phone.
  *
- * Which one is decided by what the phone has, never by a failure: a Keystore key that cannot be
+ * Which kind is decided by what the phone has, never by a failure: a Keystore key that cannot be
  * made or used fails the call loudly (and is retried), it is never replaced by a wrapped key.
  */
 class TransitKeyModule(reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
 
   init {
-    wrappedKeyFile = File(reactContext.applicationContext.noBackupFilesDir, WRAPPED_KEY_FILE)
+    val filesDir = reactContext.applicationContext.noBackupFilesDir
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
+    deviceSlot = KeySlot(KEY_ALIAS, WRAPPING_KEY_ALIAS, File(filesDir, WRAPPED_KEY_FILE))
+    scopedKeyDir = File(filesDir, SCOPED_KEY_DIR)
     hardwareAgreement = hasHardwareAgreement(reactContext.packageManager)
   }
 
   override fun getName(): String = NAME
 
-  /**
-   * Resolves `{ publicKey: base64 65-byte point, storage }`, storage being
-   * "strongbox" | "tee" | "unknown_secure" (the Keystore key) or "wrapped".
-   */
+  /** The device key's public key, as getScopedPublicKey gives it. */
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
   @ReactMethod
   fun getPublicKey(promise: Promise) {
     executor.execute {
@@ -75,13 +78,13 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
         result.putString("storage", key.storage)
         promise.resolve(result)
       } catch (error: Throwable) {
-        // Throwable, not Exception: an Error must settle the promise too, not leave JS waiting.
         reject(promise, error)
       }
     }
   }
 
-  /** ECDH with a server's base64 uncompressed P-256 point; resolves the base64 32-byte secret. */
+  /** ECDH with the device key, as deriveScopedSharedSecret does it. */
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
   @ReactMethod
   fun deriveSharedSecret(serverPoint: String, promise: Promise) {
     executor.execute {
@@ -99,6 +102,69 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
       }
     }
   }
+
+  /**
+   * The key kept for `scope`, created on first use. Resolves `{ publicKey: base64 65-byte point,
+   * storage }`, storage being "strongbox" | "tee" | "unknown_secure" (a Keystore key) or
+   * "wrapped".
+   */
+  @ReactMethod
+  fun getScopedPublicKey(scope: String, promise: Promise) {
+    executor.execute {
+      try {
+        val key = scopedKey(scope)
+        val result = Arguments.createMap()
+        result.putString("publicKey", base64(key.publicPoint))
+        result.putString("storage", key.storage)
+        promise.resolve(result)
+      } catch (error: Throwable) {
+        // Throwable, not Exception: an Error must settle the promise too, not leave JS waiting.
+        reject(promise, error)
+      }
+    }
+  }
+
+  /**
+   * ECDH between the key kept for `scope` and a server's base64 uncompressed P-256 point;
+   * resolves the base64 32-byte secret.
+   */
+  @ReactMethod
+  fun deriveScopedSharedSecret(scope: String, serverPoint: String, promise: Promise) {
+    executor.execute {
+      try {
+        val key = scopedKey(scope)
+        val serverKey = serverPublicKey(Base64.decode(serverPoint, Base64.NO_WRAP))
+        val secret = key.agree(serverKey)
+        try {
+          promise.resolve(base64(secret))
+        } finally {
+          secret.fill(0)
+        }
+      } catch (error: Throwable) {
+        reject(promise, error)
+      }
+    }
+  }
+
+  /** Deletes every scoped key, with its wrapping key and file; the device key is kept. */
+  @ReactMethod
+  fun clearScopedKeys(promise: Promise) {
+    executor.execute {
+      try {
+        clearScoped()
+        promise.resolve(null)
+      } catch (error: Throwable) {
+        reject(promise, error)
+      }
+    }
+  }
+
+  /** Where one key is kept: its Keystore alias, or its file and the alias of its AES key. */
+  private class KeySlot(
+    val keyAlias: String,
+    val wrappingKeyAlias: String,
+    val wrappedKeyFile: File,
+  )
 
   private interface TransitKey {
     /** 0x04 ‖ X ‖ Y. */
@@ -128,12 +194,17 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     override val publicPoint: ByteArray,
     private val iv: ByteArray,
     private val ciphertext: ByteArray,
+    private val wrappingKeyAlias: String,
   ) : TransitKey {
     override val storage = "wrapped"
 
     override fun agree(serverKey: PublicKey): ByteArray {
       val cipher = Cipher.getInstance(AES_GCM)
-      cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+      cipher.init(
+        Cipher.DECRYPT_MODE,
+        wrappingKey(wrappingKeyAlias),
+        GCMParameterSpec(GCM_TAG_BITS, iv),
+      )
       // The public point is authenticated with the private key, so neither can be swapped.
       cipher.updateAAD(publicPoint)
       val encoded = cipher.doFinal(ciphertext)
@@ -166,9 +237,25 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     private const val TAG = "TransitKey"
     private const val ERROR_CODE = "TRANSIT_KEY_ERROR"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
     private const val KEY_ALIAS = "xyne_transit_key"
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
     private const val WRAPPING_KEY_ALIAS = "xyne_transit_wrapping_key"
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
     private const val WRAPPED_KEY_FILE = "transit-key.bin"
+
+    /**
+     * A scoped key's alias is the prefix and the scope, its AES key's the other prefix and the
+     * scope, and its file `<scope>.bin` in its own directory: clearScopedKeys finds them all by
+     * prefix and directory. A scope has no ".", so no two scopes' names meet.
+     */
+    private const val SCOPED_KEY_PREFIX = "xyne_transit_scoped_key."
+    private const val SCOPED_WRAPPING_KEY_PREFIX = "xyne_transit_scoped_wrapping_key."
+    private const val SCOPED_KEY_DIR = "transit-keys"
+
+    /** A workspace id, as JS checks it; nothing else becomes part of an alias or file name. */
+    private val SCOPE = Regex("[A-Za-z0-9_-]{1,48}")
+
     private const val WRAPPED_KEY_VERSION: Byte = 1
     private const val AES_GCM = "AES/GCM/NoPadding"
     private const val GCM_IV_LEN = 12
@@ -186,10 +273,17 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     /** One thread for every key call, so two calls never create the key twice. */
     private val executor = Executors.newSingleThreadExecutor()
 
-    /** The key, checked once per process; shared by every module instance (JS reloads). */
+    /** The device key, checked once per process; shared by every module instance (JS reloads). */
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
     @Volatile private var cached: TransitKey? = null
 
-    private lateinit var wrappedKeyFile: File
+    /** Scoped keys checked this process, by scope; used only on the executor. */
+    private val scopedCached = HashMap<String, TransitKey>()
+
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
+    private lateinit var deviceSlot: KeySlot
+
+    private lateinit var scopedKeyDir: File
 
     /** Whether this phone's secure hardware does key agreement; set when the module loads. */
     @Volatile private var hardwareAgreement = false
@@ -203,7 +297,7 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         packageManager.hasSystemFeature(PackageManager.FEATURE_HARDWARE_KEYSTORE, 100)
 
-    /** Rejections name the phone's store, "keystore" or "wrapped", ahead of the reason. */
+    /** Rejections name the phone's kind of store, "keystore" or "wrapped", ahead of the reason. */
     private fun reject(promise: Promise, error: Throwable) {
       val storage = if (hardwareAgreement) "keystore" else "wrapped"
       val reason = error.message ?: error.javaClass.simpleName
@@ -211,29 +305,72 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
       promise.reject(ERROR_CODE, "$storage: $reason", error)
     }
 
+    // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
     private fun checkedKey(): TransitKey {
       cached?.let { return it }
-      val key = selectKey()
+      val key = selectKey(deviceSlot)
       cached = key
       return key
     }
 
+    private fun scopedKey(scope: String): TransitKey {
+      require(SCOPE.matches(scope)) { "scope must be 1 to 48 letters, digits, - or _" }
+      scopedCached[scope]?.let { return it }
+      val key = selectKey(
+        KeySlot(
+          keyAlias = SCOPED_KEY_PREFIX + scope,
+          wrappingKeyAlias = SCOPED_WRAPPING_KEY_PREFIX + scope,
+          wrappedKeyFile = File(scopedKeyDir, "$scope.bin"),
+        )
+      )
+      scopedCached[scope] = key
+      return key
+    }
+
     /**
-     * The phone's one store. Any failure other than a stored key being broken fails this call
-     * with nothing cached, so the next call retries the same store.
+     * Deletes every scoped Keystore entry (the keys, and the AES keys without which their files
+     * cannot be read), then the files. Each deletion is tried; the first failure is thrown after.
+     */
+    private fun clearScoped() {
+      scopedCached.clear()
+      var failure: Exception? = null
+      val store = keyStore()
+      for (alias in store.aliases().toList()) {
+        if (!alias.startsWith(SCOPED_KEY_PREFIX) && !alias.startsWith(SCOPED_WRAPPING_KEY_PREFIX)) {
+          continue
+        }
+        try {
+          store.deleteEntry(alias)
+        } catch (error: Exception) {
+          if (failure == null) failure = error
+        }
+      }
+      for (file in scopedKeyDir.listFiles().orEmpty()) {
+        if (!file.delete() && file.exists() && failure == null) {
+          failure = IllegalStateException("Cannot delete a stored transit key")
+        }
+      }
+      failure?.let { throw it }
+    }
+
+    /**
+     * The phone's kind of store, for one key. Any failure other than the stored key being broken
+     * fails this call with nothing cached, so the next call retries the same store.
      * - Hardware key agreement: the stored Keystore key, else (none yet, or a broken one now
      *   deleted) a new one. A new one that cannot be made fails the call.
      * - Otherwise: the wrapped key.
      */
-    private fun selectKey(): TransitKey {
+    private fun selectKey(slot: KeySlot): TransitKey {
       // The SDK check is implied by hardwareAgreement; it is here for the API level lint.
-      if (!hardwareAgreement || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return wrappedKey()
-      storedKeystoreKeyChecked()?.let { return it }
+      if (!hardwareAgreement || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        return wrappedKey(slot)
+      }
+      storedKeystoreKeyChecked(slot)?.let { return it }
       return try {
-        newKeystoreKey()
+        newKeystoreKey(slot)
       } catch (error: Exception) {
         // A half-made key would otherwise be found, and fail, on every later launch.
-        runCatching { keyStore().deleteEntry(KEY_ALIAS) }
+        runCatching { keyStore().deleteEntry(slot.keyAlias) }
         throw error
       }
     }
@@ -275,44 +412,48 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
      * a passing error never replaces it.
      */
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun storedKeystoreKeyChecked(): TransitKey? {
-      val stored = storedKeystoreKey() ?: return null
+    private fun storedKeystoreKeyChecked(slot: KeySlot): TransitKey? {
+      val stored = storedKeystoreKey(slot) ?: return null
       return try {
         selfChecked(stored)
       } catch (error: Exception) {
         if (!isKeyFailure(error)) throw error
         Log.w(TAG, "Stored transit key is unusable; replacing it", error)
-        keyStore().deleteEntry(KEY_ALIAS)
+        keyStore().deleteEntry(slot.keyAlias)
         null
       }
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun storedKeystoreKey(): TransitKey? {
-      val entry = keyStore().getEntry(KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry ?: return null
+    private fun storedKeystoreKey(slot: KeySlot): TransitKey? {
+      val entry =
+        keyStore().getEntry(slot.keyAlias, null) as? KeyStore.PrivateKeyEntry ?: return null
       return keystoreKey(entry.privateKey, entry.certificate.publicKey)
     }
 
-    /** A new key in StrongBox, else the TEE: some StrongBox chips cannot do key agreement. */
+    /**
+     * A new key in StrongBox, else the TEE: some StrongBox chips cannot do key agreement, and
+     * some have no room for another key.
+     */
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun newKeystoreKey(): TransitKey {
+    private fun newKeystoreKey(slot: KeySlot): TransitKey {
       try {
-        return selfChecked(generateKeystoreKey(strongBox = true))
+        return selfChecked(generateKeystoreKey(slot, strongBox = true))
       } catch (error: Exception) {
         if (error !is StrongBoxUnavailableException) {
           Log.i(TAG, "StrongBox key unavailable; using the TEE", error)
         }
-        keyStore().deleteEntry(KEY_ALIAS)
+        keyStore().deleteEntry(slot.keyAlias)
       }
-      return selfChecked(generateKeystoreKey(strongBox = false))
+      return selfChecked(generateKeystoreKey(slot, strongBox = false))
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun generateKeystoreKey(strongBox: Boolean): TransitKey {
+    private fun generateKeystoreKey(slot: KeySlot, strongBox: Boolean): TransitKey {
       val generator =
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE_PROVIDER)
       generator.initialize(
-        KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_AGREE_KEY)
+        KeyGenParameterSpec.Builder(slot.keyAlias, KeyProperties.PURPOSE_AGREE_KEY)
           .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
           .setIsStrongBoxBacked(strongBox)
           .build()
@@ -337,12 +478,12 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
 
     // Wrapped key (no hardware key agreement)
 
-    private fun wrappedKey(): TransitKey {
+    private fun wrappedKey(slot: KeySlot): TransitKey {
       val stored = try {
-        readWrappedKey()
+        readWrappedKey(slot)
       } catch (error: CorruptKeyFile) {
         Log.w(TAG, "Stored transit key file is corrupt; creating a new one", error)
-        deleteWrappedKey()
+        deleteWrappedKey(slot)
         null
       }
       if (stored != null) {
@@ -351,26 +492,27 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
         } catch (error: Exception) {
           if (!isKeyFailure(error)) throw error
           Log.w(TAG, "Stored transit key is unusable; creating a new one", error)
-          deleteWrappedKey()
+          deleteWrappedKey(slot)
         }
       }
-      return selfChecked(createWrappedKey())
+      return selfChecked(createWrappedKey(slot))
     }
 
     /** File: version (1) ‖ public point (65) ‖ IV (12) ‖ AES-GCM ciphertext of the PKCS#8. */
-    private fun readWrappedKey(): WrappedKey? {
-      if (!wrappedKeyFile.exists()) return null
-      val bytes = wrappedKeyFile.readBytes()
+    private fun readWrappedKey(slot: KeySlot): WrappedKey? {
+      if (!slot.wrappedKeyFile.exists()) return null
+      val bytes = slot.wrappedKeyFile.readBytes()
       val header = 1 + POINT_LEN + GCM_IV_LEN
       if (bytes.size <= header || bytes[0] != WRAPPED_KEY_VERSION) throw CorruptKeyFile()
       return WrappedKey(
         publicPoint = bytes.copyOfRange(1, 1 + POINT_LEN),
         iv = bytes.copyOfRange(1 + POINT_LEN, header),
         ciphertext = bytes.copyOfRange(header, bytes.size),
+        wrappingKeyAlias = slot.wrappingKeyAlias,
       )
     }
 
-    private fun createWrappedKey(): WrappedKey {
+    private fun createWrappedKey(slot: KeySlot): WrappedKey {
       val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC)
       generator.initialize(ECGenParameterSpec("secp256r1"))
       val pair = generator.generateKeyPair()
@@ -378,7 +520,7 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
 
       val cipher = Cipher.getInstance(AES_GCM)
       // The Keystore picks a fresh random IV for every encryption.
-      cipher.init(Cipher.ENCRYPT_MODE, wrappingKey())
+      cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(slot.wrappingKeyAlias))
       cipher.updateAAD(point)
       val encoded = pair.private.encoded
       val ciphertext = try {
@@ -386,35 +528,40 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
       } finally {
         encoded.fill(0)
       }
-      val key = WrappedKey(point, cipher.iv, ciphertext)
+      val key = WrappedKey(point, cipher.iv, ciphertext, slot.wrappingKeyAlias)
 
       // Written whole and synced to disk, then renamed, so neither a crash nor a power loss
       // leaves a short key file behind.
-      val temp = File(wrappedKeyFile.parentFile, "$WRAPPED_KEY_FILE.tmp")
+      val file = slot.wrappedKeyFile
+      val directory = file.parentFile ?: throw IllegalStateException("Cannot store the transit key")
+      if (!directory.isDirectory && !directory.mkdirs()) {
+        throw IllegalStateException("Cannot store the transit key")
+      }
+      val temp = File(directory, "${file.name}.tmp")
       FileOutputStream(temp).use { out ->
         out.write(byteArrayOf(WRAPPED_KEY_VERSION) + point + cipher.iv + ciphertext)
         out.fd.sync()
       }
-      if (!temp.renameTo(wrappedKeyFile)) {
+      if (!temp.renameTo(file)) {
         temp.delete()
         throw IllegalStateException("Cannot store the transit key")
       }
       return key
     }
 
-    private fun deleteWrappedKey() {
-      wrappedKeyFile.delete()
-      keyStore().deleteEntry(WRAPPING_KEY_ALIAS)
+    private fun deleteWrappedKey(slot: KeySlot) {
+      slot.wrappedKeyFile.delete()
+      keyStore().deleteEntry(slot.wrappingKeyAlias)
     }
 
-    /** The Keystore AES-256-GCM key that encrypts the stored key; created on first use. */
-    private fun wrappingKey(): SecretKey {
-      (keyStore().getKey(WRAPPING_KEY_ALIAS, null) as? SecretKey)?.let { return it }
+    /** The Keystore AES-256-GCM key that encrypts one stored key; created on first use. */
+    private fun wrappingKey(alias: String): SecretKey {
+      (keyStore().getKey(alias, null) as? SecretKey)?.let { return it }
       val generator =
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
       generator.init(
         KeyGenParameterSpec.Builder(
-          WRAPPING_KEY_ALIAS,
+          alias,
           KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
           .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

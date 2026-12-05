@@ -613,5 +613,6 @@ export const auth = defineAuth(api, {
     autodraftCallback: 'public',
     deskReportCallback: 'public',
     deskCanvasCallback: 'public',
+    deadTransitKeyOwners: 'public',
   },
 });

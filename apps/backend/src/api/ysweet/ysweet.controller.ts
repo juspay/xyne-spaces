@@ -254,7 +254,11 @@ async function getClientToken(
     let socketKey: YSweetSocketKey | undefined;
     if (tokenType === 'ticket' && transitOn && sid) {
       try {
-        socketKey = await getEncryptionProvider().mintYSweetSocketKey(sid, canonicalDocId);
+        // Legacy (token without wsa): remove once every access token carries it.
+        socketKey = await getEncryptionProvider().mintYSweetSocketKey(
+          { sessionId: sid, workspaceAccessId: user?.wsa },
+          canonicalDocId,
+        );
       } catch (error) {
         // A plain ticket still works when y-sweet is plain. An encrypted y-sweet answers 409, sent
         // on as 503 SOCKET_KEY_UNAVAILABLE. Mint 503: socket encryption not configured.
