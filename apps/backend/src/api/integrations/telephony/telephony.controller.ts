@@ -287,7 +287,7 @@ export const telephonyConnection = controller(api.integrations.telephony.connect
   }),
 );
 
-/** PATCH /integrations/telephony/connections/:connectionId */
+/** POST /integrations/telephony/connections/:connectionId */
 export const telephonyConnectionUpdate = controller(
   api.integrations.telephony.connectionUpdate,
   { ...supportAdmin, invalidRequest: notAnObject },
@@ -305,7 +305,7 @@ export const telephonyConnectionUpdate = controller(
     }),
 );
 
-/** DELETE /integrations/telephony/connections/:connectionId */
+/** POST /integrations/telephony/connections/:connectionId/delete */
 export const telephonyConnectionDelete = controller(api.integrations.telephony.connectionDelete, supportAdmin, async ({ user, params }) =>
   telephony(user, async ({ workspaceId }) => {
     await callConnectionService.remove(workspaceId, params.connectionId);
@@ -346,7 +346,7 @@ export const deskCallSettings = controller(api.integrations.telephony.deskCallSe
   }),
 );
 
-/** PUT /integrations/telephony/desks/:channelId/call-settings */
+/** POST /integrations/telephony/desks/:channelId/call-settings */
 export const deskCallSettingsSet = controller(
   api.integrations.telephony.deskCallSettingsSet,
   { invalidRequest: notAnObject },
@@ -369,7 +369,7 @@ export const deskCallSettingsSet = controller(
     }),
 );
 
-/** DELETE /integrations/telephony/desks/:channelId/call-settings */
+/** POST /integrations/telephony/desks/:channelId/call-settings/delete */
 export const deskCallSettingsDelete = controller(api.integrations.telephony.deskCallSettingsDelete, async ({ user, params }) =>
   telephony(user, async (caller) => {
     const { workspaceId, userId } = caller;

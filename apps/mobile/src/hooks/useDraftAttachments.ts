@@ -300,8 +300,8 @@ export function useDraftAttachments() {
       }));
 
       // Create draft and attachment entries via mutator
-      // This mirrors dashboard's: zero.mutate(mutators.draft.createAttachments({...}))
-      zero.mutate(
+      // Awaited before uploading, for the reason in dashboard's useDraft.ts
+      const created = await zero.mutate(
         mutators.draft.createAttachments({
           draftMessageId,
           attachments: attachmentsData,
@@ -309,7 +309,22 @@ export function useDraftAttachments() {
           ...(conversationId && { conversationId }),
           timestamp,
         }),
-      );
+      ).server;
+
+      if (created.type === 'error') {
+        // A transient rejection leaves the optimistic row in place (Zero re-sends and
+        // confirms it), which would strand an attachment that can never finish uploading.
+        await cleanupLocalDraftAttachmentRows(attachmentIds);
+        logger.error(Event.ZERO_MUTATION_ERROR, {
+          context: 'draft_attachment_persist_failed',
+          attachmentIds,
+          error: created.error,
+        });
+        return toFailedDraftAttachmentUploadResults(
+          localAttachments,
+          'Could not save the attachment',
+        );
+      }
 
       // Upload files to API (matching dashboard's FormData pattern)
       try {

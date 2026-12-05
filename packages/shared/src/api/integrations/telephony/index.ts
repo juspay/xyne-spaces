@@ -126,7 +126,7 @@ export const telephony = route('/telephony', {
     response: z.object({ connection: connectionDetails }),
   },
   connectionUpdate: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/connections/:connectionId',
     params: connectionId,
     body: z.object({
@@ -137,8 +137,8 @@ export const telephony = route('/telephony', {
     response: z.object({ connection: connectionDetails, subscribe: subscribeResult }),
   },
   connectionDelete: {
-    method: 'DELETE',
-    path: '/connections/:connectionId',
+    method: 'POST',
+    path: '/connections/:connectionId/delete',
     params: connectionId,
     response: ok,
   },
@@ -163,7 +163,7 @@ export const telephony = route('/telephony', {
     response: z.object({ settings: deskCallSettings.nullable() }),
   },
   deskCallSettingsSet: {
-    method: 'PUT',
+    method: 'POST',
     path: '/desks/:channelId/call-settings',
     params: channelId,
     body: z.object({
@@ -176,8 +176,8 @@ export const telephony = route('/telephony', {
     response: z.object({ settings: deskCallSettings }),
   },
   deskCallSettingsDelete: {
-    method: 'DELETE',
-    path: '/desks/:channelId/call-settings',
+    method: 'POST',
+    path: '/desks/:channelId/call-settings/delete',
     params: channelId,
     response: ok,
   },

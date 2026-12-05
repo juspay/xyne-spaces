@@ -325,6 +325,15 @@ export class AuthSessionService {
     });
   }
 
+  /** Whether this session has entered `workspaceId` (an ACTIVE access row from login, switch or create). */
+  async hasWorkspaceAccess(authSessionId: string, workspaceId: string): Promise<boolean> {
+    const access = await db.authSessionWorkspaceAccess.findFirst({
+      where: { authSessionId, workspaceId, status: AuthSessionStatus.ACTIVE },
+      select: { workspaceId: true },
+    });
+    return access !== null;
+  }
+
   /**
    * Of these auth sessions, the ones that have entered `workspaceId` on their device (an
    * active access row: login landing, switch, refresh or workspace creation). Revoked
