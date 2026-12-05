@@ -1,3 +1,36 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * This file is the Claw chat surface — the HTTP routes behind the chat window
+ * in the Claw UI. One agent, one conversation, one turn at a time.
+ *
+ * The routes that matter :
+ *
+ * POST /:slug/chat                  -> send a message, stream the reply back
+ * POST /:slug/chat/cancel           -> stop a run that is still going
+ * POST /:slug/chat/approve-action   -> say yes/no to a write the agent wants to do
+ * POST /:slug/chat/attachments/...  -> upload files for a turn
+ * GET  /:slug/chat/:convId/messages -> read the transcript back
+ *
+ * How a turn actually works : the reply is NOT a JSON response. The route
+ * opens an SSE stream (`res.writeHead` with text/event-stream) and keeps
+ * writing to it while the run produces output. So the HTTP status is decided
+ * EARLY — once the stream is open we can no longer answer 400/403, we can only
+ * fail mid-stream. That is why every validation and permission check in the
+ * chat route happens before the stream opens.
+ *
+ * Where runs go : either to the shared run layer (the normal server path) or
+ * to a local-harness device — the user's own machine running the agent. The
+ * harness choice is made per turn, and several guards here exist only to keep
+ * a turn OFF the harness when the harness cannot carry what the turn needs.
+ *
+ * Identity : handlers never read a user id out of the request body. The id
+ * comes from the credential, via `chatUserId()` below. The one exception is a
+ * verified service-to-service caller, and that exception is spelled out there.
+ *
+ */
+
 import { s2sKeyMatches } from "../middleware/require-auth.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
@@ -60,7 +93,6 @@ import {
 import { getValidClaudeBearer } from "../lib/claude-oauth-refresh.js";
 import { prisma } from "../db.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
-import { cancelRunRecovery } from "../queue/run-recovery-worker.js";
 import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
@@ -220,6 +252,65 @@ function extractSlideJsonByFilename(toolInvocations: unknown): Map<string, unkno
 
 const router = Router();
 const internalRouter = Router();
+
+/**
+ * Who is making this request?
+ *
+ * Normally the answer is already on the request: requireAuth put the verified
+ * id in `x-user-id`, and `getRequesterId` reads it. That is the only answer a
+ * browser caller can ever get.
+ *
+ * The body fallback below exists for ONE case — an internal service calling
+ * us and saying "I am acting for this user". That claim is only believable if
+ * the caller also proves it holds the shared S2S key, so the key check gates
+ * it. Without that gate anyone could put `userId` in the JSON and become that
+ * person, which is what this guard was added to stop.
+ *
+ * Returns undefined when we cannot say who the caller is; every caller of this
+ * function turns that into a 400/401 rather than guessing.
+ */
+function chatUserId(req: Request): string | undefined {
+  const verified = getRequesterId(req);
+  if (verified) return verified;
+  // No verified identity. A body-supplied id is only acceptable from a caller
+  // that proves it is an internal service.
+  if (!s2sKeyMatches(req.headers["x-s2s-key"])) return undefined;
+  const bodyUserId = (req.body as { userId?: unknown } | undefined)?.userId;
+  return typeof bodyUserId === "string" && bodyUserId ? bodyUserId : undefined;
+}
+
+/**
+ * May this caller post into the conversation they named?
+ *
+ * The client picks its own `conversationId`, so without this check anyone
+ * could type someone else's id and join their thread — and Claw sessions are
+ * keyed by conversation, so that reaches the other person's session and tool
+ * results, not just their text.
+ *
+ * The rule has three outcomes, and the middle one is the subtle part :
+ *
+ *   no messages yet  -> allowed. A brand-new conversation looks exactly like
+ *                       this, and clients are allowed to choose the id of a
+ *                       conversation they are starting.
+ *   messages, yours  -> allowed.
+ *   messages, theirs -> denied.
+ *
+ * "Yours" is checked against the caller's alias set, not a single id, because
+ * one person can be two ids here (their canonical Claw id and their
+ * workspace-scoped Spaces id) and rows may be stored under either.
+ *
+ * Known gap this accepts: someone could write rows under an id a victim later
+ * chooses. Closing that needs server-minted ids, which would break clients
+ * that pick their own today.
+ */
+async function conversationAccessDenied(
+  conversationId: string | undefined,
+  requesterIds: string[],
+): Promise<boolean> {
+  if (!conversationId) return false;
+  const ownership = await chatMessageRepository.conversationOwnership(conversationId, requesterIds);
+  return ownership.exists && !ownership.owned;
+}
 
 // Placeholder shown to an admin viewing another user's run in place of a tool
 // RESULT body. We keep toolName/args/status/timing so the admin can audit WHAT
@@ -842,7 +933,7 @@ router.post(
   ]) as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
     try {
-      const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+      const userId = chatUserId(req);
       if (!userId) {
         res.status(400).json({ success: false, error: "userId or x-user-id header required" });
         return;
@@ -1332,7 +1423,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
       sandboxMode?: "local" | "remote" | "container";
     };
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+    const userId = chatUserId(req);
     const speedOverride: "standard" | "fast" | undefined =
       rawSpeed === "fast" || rawSpeed === "standard" ? rawSpeed : undefined;
     if (rawSpeed !== undefined && !speedOverride) {
@@ -1432,6 +1523,17 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       res.status(403).json({ success: false, error: `agent "${slug}" is restricted — you don't have access to it` });
       return;
     }
+    // Conversation access, checked AFTER the agent check above and BEFORE the
+    // stream opens. After, so someone who cannot use this agent cannot use the
+    // error to learn whether a conversation id exists; before, because once
+    // the SSE stream is open we can no longer answer 403.
+    // The id set is the caller's aliases, not just `userId` — see
+    // conversationAccessDenied.
+    if (await conversationAccessDenied(existingConvId, [...new Set([userId, ...getRequesterAliases(req)].filter(Boolean))])) {
+      log.warn(`[agent-chat/chat] conversation access denied slug=${slug} userId=${userId} conversationId=${existingConvId}`);
+      res.status(403).json({ success: false, error: "You don't have access to this conversation" });
+      return;
+    }
     const conversationId = existingConvId ?? `chat-${randomUUID()}`;
 
     const sdlcResolution = await resolveSdlcRepositoryForUser(userId, researchContext, conversationId, extractSpacesWorkspaceId(req));
@@ -1444,6 +1546,24 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
+    // Did the user pick a specific SERVER-SIDE model in the composer?
+    //
+    // The composer can pin two different kinds of thing, and they pull in
+    // opposite directions:
+    //   provider "local-harness" -> run on my own machine  (harnessPinned)
+    //   provider litellm/spaces  -> run server-side on THIS model
+    //
+    // The second one has to block the local-harness fallback below. A harness
+    // run replaces the model with whatever that device provides, so without
+    // this flag the user picks a model, a device happens to be online, and
+    // they silently get a different model with no error.
+    //
+    // Mutually exclusive by construction: serverPinned requires !harnessPinned,
+    // so an explicit harness pin still wins.
+    const serverPinned =
+      !harnessPinned &&
+      (providerOverride?.provider === "litellm" || providerOverride?.provider === "spaces") &&
+      Boolean(providerOverride?.model);
     const pinnedHarnessProvider = harnessPinned && typeof providerOverride?.model === "string"
       ? providerOverride.model.replace(/^local-harness:/, "")
       : undefined;
@@ -2076,28 +2196,68 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
 
     const harnessBlockedByCommand = isTaskCommandRun && !localSandboxRequested && !workspaceRun;
+    // Can this turn's attached context survive a trip to the harness?
+    //
+    // It cannot carry files. dispatchLocalHarnessRun takes `context` as a
+    // single string and has no contextFiles parameter at all, while the
+    // server path forwards contextFiles properly in the run body.
+    //
+    // That matters more than it sounds, because when context resolves to
+    // files the prompt we send says "Context written to <path>, use the Read
+    // tool". On the harness that file was never written, so the agent is told
+    // to read something that does not exist and answers without it.
+    //
+    // Two shapes are blocked, for the same reason — the agent would answer
+    // from context it cannot actually see:
+    //   files were produced   -> the harness cannot carry them
+    //   nothing came back     -> resolution failed or returned empty, so the
+    //                            server should resolve it, not the device
+    //
+    // Context that resolved to a prefix and no files is fine: a string the
+    // envelope can carry, so those turns still use the harness.
+    const contextBlocksHarness =
+      attachedContextItems.length > 0 &&
+      (resolvedContext.contextFiles.length > 0 || !resolvedContext.promptPrefix);
     if (harnessBlockedByCommand) {
       log.info(`[agent-chat] local-harness skipped for conv=${conversationId}: task command (sandboxMode=${sandboxMode ?? "remote"})`);
+    } else if (contextBlocksHarness) {
+      log.info(
+        `[agent-chat] local-harness skipped for conv=${conversationId}: attached context (files=${resolvedContext.contextFiles.length} prefix=${resolvedContext.promptPrefix ? "yes" : "no"})`,
+      );
     } else if (localSandboxRequested) {
       log.info(`[agent-chat] local sandbox requested for conv=${conversationId}: command=/${sandboxCommand}`);
     }
 
-    const pinnedHarnessTarget = !harnessBlockedByCommand && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
+    // Both reasons to stay off the harness, in one flag. It gates the pinned
+    // target too, not just the fallback: a user who explicitly pinned a
+    // harness device still cannot receive context files through it.
+    const harnessBlocked = harnessBlockedByCommand || contextBlocksHarness;
+    const pinnedHarnessTarget = !harnessBlocked && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch(() => undefined)
       : undefined;
-    if (!harnessBlockedByCommand && pinnedHarnessProvider && !pinnedHarnessTarget) {
+    if (!harnessBlocked && pinnedHarnessProvider && !pinnedHarnessTarget) {
       log.info(`[agent-chat] pinned local-harness provider=${pinnedHarnessProvider} has no online device — falling back`);
     }
 
-    const localTarget = harnessBlockedByCommand ? undefined : pinnedHarnessTarget ?? await resolveLocalHarnessTarget({
-      userId,
-      orgId: agent.orgId,
-      providerOrder: configuredProviderOrder,
-      personalProvider: rawPersonalProvider,
-    }).catch((err: unknown) => {
-      log.warn("[agent-chat] local-harness resolution failed — using server run:", err instanceof Error ? err.message : err);
-      return undefined;
-    });
+    const localTarget = harnessBlocked
+      ? undefined
+      // `&& !workspaceRun` is the one exemption: a turn attached to a local
+      // folder has nowhere else to run, so it keeps the harness even with a
+      // server pin. Mirrors the same rule in run-stream.ts.
+      : pinnedHarnessTarget ?? (serverPinned && !workspaceRun
+        ? undefined
+        : await resolveLocalHarnessTarget({
+          userId,
+          orgId: agent.orgId,
+          providerOrder: configuredProviderOrder,
+          personalProvider: rawPersonalProvider,
+        }).catch((err: unknown) => {
+          log.warn("[agent-chat] local-harness resolution failed — using server run:", err instanceof Error ? err.message : err);
+          return undefined;
+        }));
+    if (serverPinned && !workspaceRun) {
+      log.info(`[agent-chat] server-pinned provider=${providerOverride?.provider} — skipping local-harness resolution`);
+    }
 
     // Multi-agent direct chat: hand this agent the turns its own session has
     // not seen. Null whenever the path holds a single agent — those turns run
@@ -2345,7 +2505,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 // POST /agents/:slug/chat/cancel — cancel an in-flight chat run
 router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+    const userId = chatUserId(req);
     if (!userId) {
       res.status(400).json({ success: false, error: "userId or x-user-id header required" });
       return;
@@ -3318,53 +3478,6 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
 // replay. ACL matches /messages: scoped by agentSlug; non-admins only get events
 // for runs they triggered; tool results are redacted for admins viewing others.
 
-/**
- * Real cancel for an in-flight chat run. The input-bar Stop button previously
- * only aborted the CLIENT fetch — the run kept burning sandbox + LLM server-
- * side by design (req close ≠ cancel). This endpoint kills the run itself:
- * recovery first (so the watchdog can't resurrect it), then the runtime's
- * per-session cancel. Ownership: the AgentRun row must belong to the caller.
- */
-router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
-  try {
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
-    const sessionId = typeof (req.body as { sessionId?: unknown }).sessionId === "string"
-      ? ((req.body as { sessionId: string }).sessionId).trim()
-      : "";
-    if (!userId || !sessionId || sessionId.length > 200) {
-      res.status(400).json({ success: false, error: "userId and sessionId are required" });
-      return;
-    }
-    // run.userId may be keyed by either verified representation of this
-    // caller — match both, and forward the stored owner id (it is the key
-    // the pod's run was dispatched under).
-    const run = await prisma.agentRun.findFirst({
-      where: { sessionId, userId: { in: getRequesterAliases(req) } },
-      select: { sessionId: true, status: true, userId: true },
-    });
-    if (!run) {
-      res.status(404).json({ success: false, error: "Run not found" });
-      return;
-    }
-    await cancelRunRecovery(sessionId).catch(() => {});
-    const cancelRes = await fetch(
-      `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(CONFIG.xyneClawS2sKey ? { "x-s2s-key": CONFIG.xyneClawS2sKey } : {}),
-          "x-user-id": run.userId,
-        },
-      },
-    ).catch(() => null);
-    res.json({ success: true, data: { cancelled: cancelRes?.ok ?? false } });
-  } catch (err) {
-    log.error("[agent-chat] cancel failed", err);
-    res.status(500).json({ success: false, error: "Failed to cancel run" });
-  }
-});
-
 router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   if (!CONFIG.liveToolCallsEnabled) {
     res.status(404).json({ success: false, error: "Live streaming disabled" });
@@ -4323,7 +4436,7 @@ router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: R
  */
 router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>, res: Response) => {
   try {
-    const callerUserId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
+    const callerUserId = chatUserId(req);
     if (!callerUserId) {
       res.status(401).json({ success: false, error: "userId or x-user-id header required" });
       return;
