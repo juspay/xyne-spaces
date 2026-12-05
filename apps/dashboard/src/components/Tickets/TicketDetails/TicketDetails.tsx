@@ -16,8 +16,7 @@ import {
   ChevronRight,
   LinkChainHorizontal as LinkIcon,
   MinimizeTwoArrow as Minimize2,
-  // Disabled (LLM)
-  // SparkleAi02 as Sparkles,
+  SparkleAi02 as Sparkles,
   CalendarDefault as Calendar,
   ClockDefault as Clock,
   EyeOn as Eye,
@@ -161,10 +160,8 @@ import { isReleaseTicket, isDeskChannelType } from '@xyne/shared';
 // Disabled (LLM)
 // import { generateReleaseNotes } from '../../../services/ticketBoardService';
 import { searchService } from '../../../services/searchService';
-// Disabled (LLM)
-// import { AIClassificationPanel } from './AIClassificationPanel';
-// Disabled (LLM)
-// import type { TicketClassificationData } from '../../../types/classification';
+import { AIClassificationPanel } from './AIClassificationPanel';
+import type { TicketClassificationData } from '../../../types/classification';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import {
   resolveBoardAdditionalFields,
@@ -1912,17 +1909,16 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
       trackMetadata: JSON.stringify(ticketTrackingMetadata(ticket)),
       onSelect: () => handleCopyTicketViewLink(),
     },
-    // Disabled (LLM)
-    // {
-    //   label: 'Summarize thread',
-    //   icon: <Sparkles size={18} />,
-    //   trackName: 'SUMMARIZE_THREAD',
-    //   trackMetadata: JSON.stringify({ ticketId: ticket?.id, channelId: ticket?.channelId }),
-    //   onSelect: () => {
-    //     if (!ticket) return;
-    //     void navigate(`${baseRoute}/${ticket.channelId}/${ticket.conversationId}#thread-summary`);
-    //   },
-    // },
+    {
+      label: 'Summarize thread',
+      icon: <Sparkles size={18} />,
+      trackName: 'SUMMARIZE_THREAD',
+      trackMetadata: JSON.stringify({ ticketId: ticket?.id, channelId: ticket?.channelId }),
+      onSelect: () => {
+        if (!ticket) return;
+        void navigate(`${baseRoute}/${ticket.channelId}/${ticket.conversationId}#thread-summary`);
+      },
+    },
   ];
 
   const archiveMenuItem: TicketMenuItem = {
@@ -5034,8 +5030,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           </div>
         </DetailSection>
 
-        {/* Disabled (LLM) */}
-        {/*
         {ticket?.classificationData && channelId && (
           <DetailSection title='AI Classification' defaultOpen={false}>
             <div className='pt-2 pl-[21px]'>
@@ -5051,7 +5045,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             </div>
           </DetailSection>
         )}
-        */}
 
         <DetailSection
           title='Workflow'
