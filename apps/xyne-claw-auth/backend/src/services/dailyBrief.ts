@@ -21,8 +21,9 @@
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
+import { prepareSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { streamClawRunDirect } from "../lib/claw-fetch.js";
 import { createLogger } from "../logger.js";
-import { consumeClawStream } from "../lib/consume-claw-stream.js";
 import { buildThreadCitationMeta } from "../lib/citations.js";
 import { formatDayIST } from "../lib/ist-time.js";
 import {
@@ -38,7 +39,6 @@ import {
   recordScheduledDeliveryDelay,
   type DailyBriefTrigger,
 } from "../otel/daily-brief-metrics.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
 
 const log = createLogger("daily-brief");
 
@@ -240,12 +240,11 @@ export async function generateDailyBrief(
   };
 
   try {
-    const streamResult = await consumeClawStream({
-      url: `${CONFIG.internalUrl}/claw/api/v1/internal/run`,
-      // claw-auth calling its own /internal/run for this user: service assertion
-      // + a run token naming the user (never an x-user-id header).
-      extraHeaders: selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId, agentSlug }),
-      ...(opts.signal ? { signal: opts.signal } : {}),
+    // Identity goes as an argument, not in the body. No __persistedByCaller:
+    // persistRunStart must still create the AgentRun row, because closeBriefTurn
+    // finalizes onto it and would otherwise have nothing to update.
+    const prepared = await prepareSpacesRun({
+      actor: { kind: "dailyBriefRun", userId, agentSlug },
       body: {
         task: BRIEF_TASK,
         agentSlug,
@@ -256,6 +255,18 @@ export async function generateDailyBrief(
         __skipUserMessagePersist: true,
         ...(briefInstructions ? { additionalInstructions: briefInstructions } : {}),
       },
+    });
+    // consumeClawStream threw on a non-2xx from the loopback; the run layer
+    // returns its refusal instead. Thrown here so the catch below takes the
+    // identical path: markFailed + closeBriefTurn("failed") + metrics.
+    if (!prepared.ok) {
+      throw new Error(`Claw SSE upstream returned ${prepared.status}: ${prepared.error}`);
+    }
+
+    const streamResult = await streamClawRunDirect({
+      body: prepared.prepared.forwardBody,
+      label: "daily-brief",
+      ...(opts.signal ? { signal: opts.signal } : {}),
       handlers: {
         onStarted: (sid) => {
           sessionId = sid;

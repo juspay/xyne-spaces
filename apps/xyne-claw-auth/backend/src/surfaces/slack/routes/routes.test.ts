@@ -6,6 +6,16 @@ import { ORG_LEVEL_TENANT_ID } from "../store.js";
 vi.stubEnv("ENCRYPTION_KEY", "00".repeat(32));
 
 const mocks = vi.hoisted(() => ({
+  /** Bodies handed to the shared dispatch boundary — this replaced an
+   *  interception of the /internal/run fetch. */
+  dispatchCalls: [] as Array<Record<string, unknown>>,
+  dispatchResult: { ok: true, sessionId: "run-1" } as
+    | { ok: true; sessionId: string }
+    | { ok: false; status: number; error: string },
+  dispatchSpacesRun: vi.fn(async (input: { actor: Record<string, unknown>; body: Record<string, unknown> }) => {
+    mocks.dispatchCalls.push({ actor: input.actor, body: input.body });
+    return mocks.dispatchResult;
+  }),
   acceptedSecrets: new Set<string>(),
   connectedSigningSecret: null as string | null,
   parseInbound: vi.fn(() => null as Record<string, unknown> | null),
@@ -98,6 +108,7 @@ vi.mock("../../../lib/agent-provider-config.js", () => ({
 }));
 
 vi.mock("../../../lib/session-context.js", () => ({ setSession: mocks.setSession }));
+vi.mock("../../spaces/dispatch.js", () => ({ dispatchSpacesRun: mocks.dispatchSpacesRun }));
 
 // Hermetic Redis: oauth-state stores pending install context here.
 vi.mock("../../../redis.js", () => {
@@ -313,6 +324,9 @@ describe("Slack surfaces route", () => {
     mocks.rotateRefresh.mockClear();
     mocks.rotateStored.mockReset().mockResolvedValue("xoxe.xoxp-manifest");
     mocks.setSession.mockClear();
+    mocks.dispatchSpacesRun.mockClear();
+    mocks.dispatchCalls = [];
+    mocks.dispatchResult = { ok: true, sessionId: "run-1" };
     mocks.resolveProviders.mockClear();
     mocks.userByEmail = null;
     mocks.identityCreate.mockReset().mockResolvedValue({});
@@ -831,14 +845,10 @@ describe("Slack surfaces route", () => {
       eventId: "EvPerApp",
       raw: { event: { ts: "100.01" } },
     });
+    mocks.dispatchResult = { ok: true, sessionId: "session-1" };
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string | URL) => {
-        if (String(url).includes("/internal/run")) {
-          return new Response(JSON.stringify({ success: true, sessionId: "session-1" }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }),
+      vi.fn(async (_url: string | URL) => new Response(JSON.stringify({ ok: true }), { status: 200 })),
     );
     const response = await request("POST", "/events", {
       body: {
@@ -885,11 +895,16 @@ describe("Slack surfaces route", () => {
     const pendingRun = new Promise<globalThis.Response>((resolve) => {
       finishRun = resolve;
     });
-    const fetchMock = vi.fn(async (url: string | URL, _init?: RequestInit) => {
-      if (String(url).includes("/internal/run")) return pendingRun;
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    });
+    const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
+    // The run must still be in flight while we assert the ack came first, so the
+    // boundary is held open rather than the HTTP response being deferred.
+    mocks.dispatchSpacesRun.mockImplementationOnce(async (input) => {
+      mocks.dispatchCalls.push({ actor: input.actor, body: input.body });
+      await pendingRun;
+      return { ok: true, sessionId: "slack-session" };
+    });
 
     const response = await request("POST", "/events", {
       body: {
@@ -905,8 +920,7 @@ describe("Slack surfaces route", () => {
 
     finishRun(new Response(JSON.stringify({ success: true, sessionId: "slack-session" }), { status: 200 }));
     await vi.waitFor(() => expect(mocks.setSession).toHaveBeenCalledTimes(1));
-    const runCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/internal/run"))!;
-    const runBody = JSON.parse(String(runCall[1]?.body));
+    const runBody = mocks.dispatchCalls[0]!["body"] as Record<string, unknown>;
     expect(runBody).toMatchObject({
       task: "please help",
       conversationId: "slack-T123-C123-101_01",
@@ -958,12 +972,9 @@ describe("Slack surfaces route", () => {
       eventId: "EvEmailLink",
       raw: { event: { ts: "102.01" } },
     });
-    const fetchMock = vi.fn(async (url: string | URL, _init?: RequestInit) => {
-      if (String(url).includes("/internal/run")) {
-        return new Response(JSON.stringify({ success: true, sessionId: "email-session" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    });
+    mocks.dispatchResult = { ok: true, sessionId: "email-session" };
+    const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(
@@ -1031,7 +1042,9 @@ describe("Slack surfaces route", () => {
     await vi.waitFor(() =>
       expect(mocks.slack.postMessage).toHaveBeenCalled(),
     );
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/internal/run"))).toBe(false);
+    // Asserted on the boundary, not on fetch: with the dispatch in-process a
+    // fetch-based check would pass for the wrong reason.
+    expect(mocks.dispatchSpacesRun).not.toHaveBeenCalled();
     const [linkingPost] = mocks.slack.postMessage.mock.calls.at(-1)!;
     expect(linkingPost.text).toContain("isn't linked");
     expect(mocks.setSession).not.toHaveBeenCalled();
@@ -1045,16 +1058,10 @@ describe("Slack surfaces route", () => {
       config: {},
       agent: { id: "agent-1", slug: "helper", name: "Helper", orgId: "org-1", config: {} },
     };
-    const runBodies: Array<Record<string, unknown>> = [];
-    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
-      if (String(url).includes("/internal/run")) {
-        runBodies.push(JSON.parse(String(init?.body)));
-        return new Response(JSON.stringify({ success: true, sessionId: `session-${runBodies.length}` }), {
-          status: 200,
-        });
-      }
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    });
+    // One dispatch per case, read off the boundary rather than off fetch.
+    const runBodies = mocks.dispatchCalls;
+    const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const cases = [
       { id: "EvThread1", ts: "201.02", threadId: "200.01" },
@@ -1077,7 +1084,7 @@ describe("Slack surfaces route", () => {
       });
       await vi.waitFor(() => expect(runBodies).toHaveLength(cases.indexOf(item) + 1));
     }
-    expect(runBodies.map((body) => body["conversationId"])).toEqual([
+    expect(runBodies.map((call) => (call["body"] as Record<string, unknown>)["conversationId"])).toEqual([
       "slack-T123-C123-200_01",
       "slack-T123-C123-200_01",
       "slack-T123-C123-300_01",
@@ -1101,12 +1108,9 @@ describe("Slack surfaces route", () => {
       eventId: "EvDispatchFailure",
       raw: { event: { ts: "401.01" } },
     });
-    const fetchMock = vi.fn(async (url: string | URL, _init?: RequestInit) => {
-      if (String(url).includes("/internal/run")) {
-        return new Response(JSON.stringify({ success: false, error: "unavailable" }), { status: 503 });
-      }
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    });
+    mocks.dispatchResult = { ok: false, status: 503, error: "unavailable" };
+    const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(
@@ -1188,6 +1192,9 @@ describe("Slack slash commands", () => {
     mocks.rotateStored.mockClear().mockResolvedValue("xoxe.xoxp-manifest");
     mocks.surfaceAgentUpsert.mockClear();
     mocks.setSession.mockClear();
+    mocks.dispatchSpacesRun.mockClear();
+    mocks.dispatchCalls = [];
+    mocks.dispatchResult = { ok: true, sessionId: "run-1" };
     vi.stubEnv("SLACK_SIGNING_SECRET", "");
     vi.unstubAllGlobals();
   });
@@ -1270,12 +1277,7 @@ describe("Slack slash commands", () => {
       ok: true,
       user: { profile: { email: "worker@example.com" } },
     });
-    const fetchMock = vi.fn(async (url: string) => {
-      if (String(url).includes("/internal/run")) {
-        return new Response(JSON.stringify({ success: true, sessionId: "sess-cmd-1" }));
-      }
-      return new Response(JSON.stringify({ ok: true }));
-    });
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ ok: true })));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await request("POST", "/commands", {
@@ -1293,9 +1295,8 @@ describe("Slack slash commands", () => {
     expect(response.status).toBe(200);
     expect(response.body.response_type).toBe("ephemeral");
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const runCall = fetchMock.mock.calls.find((call) => String(call[0]).includes("/internal/run"));
-    expect(runCall).toBeDefined();
-    const runBody = JSON.parse((runCall as unknown as [string, { body: string }])[1].body);
+    expect(mocks.dispatchSpacesRun).toHaveBeenCalledTimes(1);
+    const runBody = mocks.dispatchCalls[0]!["body"] as Record<string, unknown>;
     expect(runBody).toMatchObject({
       task: "summarise today",
       agentSlug: "helper",

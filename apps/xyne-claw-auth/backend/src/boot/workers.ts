@@ -5,19 +5,12 @@ import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift
 import { ERROR_PIPELINE } from "../config.js";
 import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
-import { ensureTickScheduler, closeAwakeningQueues } from "../queue/awakening-queue.js";
-import { initAwakeningTickWorker, closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
-import { initAwakeningWindowWorker, closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
-import { initAwakeningReflexWorker, closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
-import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
-import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
 import { closeDailyBriefQueue } from "../queue/daily-brief-queue.js";
 import { initDailyBriefCron } from "../services/dailyBriefCron.js";
 import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-recovery-worker.js";
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
-import { initExperimentSupervisor, closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
 import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
@@ -62,16 +55,11 @@ const WORKERS: WorkerEntry[] = [
   // connections return idle and the pod can exit without dropping a run.
   { name: "local-harness-bridge", closeSync: beginLocalHarnessDrain },
   { name: "bitbucket-stats", closeSync: stopBitbucketStatsBackgroundRefresh },
-  { name: "scheduled-jobs-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initScheduledJobsWorker,
-    close: closeWorker },
   { name: "eval-sweeper", init: initEvalSweeper, close: closeEvalSweeper },
   { name: "fast-drift-sweeper", init: initFastDriftSweeper, close: closeFastDriftSweeper },
-  { name: "scheduled-jobs-queue", close: closeQueue },
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
   { name: "agent-run-queue", init: initAgentRunQueue, closeSync: closeAgentRunQueue },
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
-  { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
-    closeSync: closeExperimentSupervisor },
   { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
   { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
@@ -103,17 +91,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "usage-pattern-worker", init: initUsagePatternWorker, close: closeUsagePatternWorker },
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
   { name: "usage-pattern-cron", init: initUsagePatternCron, closeSync: closeUsagePatternCron },
-  // Awakened agents: one fleet-wide tick fans out to per-agent window jobs.
-  // ensureTickScheduler is idempotent, so every pod calling it converges on
-  // a single scheduler — which is also what makes a Redis wipe self-heal on
-  // the next boot instead of silently stopping every awakened agent.
-  { name: "awakening-tick-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningTickWorker,
-    close: closeAwakeningTickWorker },
-  { name: "awakening-window-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningWindowWorker,
-    close: closeAwakeningWindowWorker },
-  { name: "awakening-reflex-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningReflexWorker,
-    close: closeAwakeningReflexWorker },
-  { name: "awakening-queues", close: closeAwakeningQueues },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
   { name: "proactive-queues", close: closeProactiveQueues },
@@ -123,10 +100,8 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "local-harness-bridge",
   "messaging-account-manager",
   "bitbucket-stats",
-  "scheduled-jobs-worker",
   "run-recovery-worker",
   "provider-retry-worker",
-  "experiment-supervisor",
   "eval-import-worker",
   "eval-generation-worker",
   "eval-judge-worker",
@@ -137,13 +112,8 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "usage-pattern-cron",
   "usage-pattern-worker",
   "usage-pattern-queue",
-  "awakening-tick-worker",
-  "awakening-window-worker",
-  "awakening-reflex-worker",
-  "awakening-queues",
   "proactive-workers",
   "proactive-queues",
-  "scheduled-jobs-queue",
   "daily-brief-worker",
   "daily-brief-queue",
   "digital-twin-backfill-queue",
@@ -185,18 +155,10 @@ export function bootWorkers(): void {
 
   startMcpRestartListener();
 
-  // Off: Spaces thread mentions only (2026-11-12). Awakening reads Spaces as the
-  // agent itself, which has no read path yet.
-  // void ensureTickScheduler().catch((err) =>
-  //   log.error("[boot] awakening tick scheduler registration failed:", err),
-  // );
   // Upsert custom tools from the shared registry so newly added tools (e.g.
   // google-sheets-create, google-forms-create) show up in the agent UI on
   // restart without needing a manual POST /tools/sync call.
   void bootstrapCustomTools();
-  // Jobs persist in Redis. A full Redis wipe loses schedulers; there is no
-  // auto-reconcile from Postgres. If that ever happens, restore by iterating
-  // active ScheduledJob rows and calling enqueueCronJob / enqueueDelayedJob.
   // Warm the Bitbucket-author stats cache (PR/commit counts for xyne-doctor)
   // so the admin dashboard's stat cards never serve a cold fetch.
   startBitbucketStatsBackgroundRefresh();

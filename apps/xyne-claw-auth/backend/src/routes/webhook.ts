@@ -41,13 +41,14 @@ import { resolveProvidersForDispatch } from "../lib/provider-resolution.js";
 import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTarget } from "../lib/local-harness.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "../lib/mention-transform.js";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
-import { startRun } from "../lib/start-run.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
 import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
 import { handleTwinApprovalResult, withTwinSuffix } from "../services/twinResultDelivery.js";
 import { recordTwinApprovalPending } from "../services/twinResponseFeedback.js";
 import { buildSpacesMentionLookups } from "../lib/mention-lookups.js";
-import { mintSessionToken } from "../lib/session-tokens.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
+import { observeStoredPayload } from "../lib/stored-payload-observe.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { coerceAutomationForwardResult } from "../lib/automation-result.js";
 import { continueExperimentAfterResult } from "../loop-graph/specs/experiment.js";
@@ -1591,15 +1592,25 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         });
         body = { success: true, sessionId: dispatched.sessionId, status: 200 };
       } else {
-        const started = await startRun(
-          {
-            body: dispatchPayload as unknown as Record<string, unknown>,
-            isInternalRun: true,
-            isInternalS2SCaller: true,
-            wantsSse: false,
+        // Identity as an argument, not a body field. dispatchPayload itself is
+        // NOT modified — it is also stored for the queued-twin replay, the
+        // local-harness fallback and /goal turn-0 persistence, all of which
+        // still read userId/orgId out of it. Only the copy handed to the
+        // boundary has them stripped.
+        //
+        // userId is the run OWNER (the mentioned user on a twin run);
+        // verifiedSenderId is the sender the event token names. Both are
+        // resolved server-side above — never read back from the request body.
+        const started = await dispatchSpacesRun({
+          actor: {
+            kind: "spacesMention",
+            userId: targetUserId,
+            orgId: agent.orgId,
+            agentSlug: runAgentSlug,
+            verifiedSenderId: clawSenderId,
           },
-          {},
-        );
+          body: stripIdentityFields(dispatchPayload as unknown as Record<string, unknown>),
+        });
         body = started.ok
           ? {
               success: true,
@@ -1978,7 +1989,6 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
 // the agent’s thread memory is preserved by the persisted claw session, so we
 // ship identity + task only (not the full first-turn history/skills payload).
 async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
-  const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
   let queuedOrgId = msg.orgId
     ?? (await prisma.user.findUnique({ where: { id: msg.userId }, select: { orgId: true } }))?.orgId;
   if (!queuedOrgId) {
@@ -2022,18 +2032,21 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
   }
   const traceId = createTraceId();
   const fastModeEnabled = await resolveFastMode(msg.conversationId, msg.agentSlug, agentRow.config);
-  const res = await fetch(runUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...internalServiceHeaders("POST", runUrl),
-    },
-    body: JSON.stringify({
+  // Permissions are not re-checked between enqueue and retry — the user may
+  // since have lost conversation access. Preserved from the HTTP hop, which
+  // did not re-check either. See the "retry" case in capabilitiesFor.
+  const dispatched = await dispatchSpacesRun({
+    actor: {
+      kind: "retry",
       userId: msg.userId,
+      orgId: queuedOrgId,
+      conversationId: msg.conversationId,
+      agentSlug: msg.agentSlug,
+    },
+    body: {
       task: msg.task,
       conversationId: msg.conversationId,
       agentSlug: msg.agentSlug,
-      orgId: queuedOrgId,
       eventType: msg.eventType,
       traceId,
       callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
@@ -2053,15 +2066,12 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       // persist normally on drain.
       ...(msg.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
       fastMode: fastModeEnabled,
-    }),
+    },
   });
-  if (!res.ok) {
-    throw new Error(`/internal/run for queued message returned HTTP ${res.status}`);
+  if (!dispatched.ok) {
+    throw new Error(`queued redispatch refused (${dispatched.status}): ${dispatched.error} conv=${msg.conversationId} agent=${msg.agentSlug}`);
   }
-  const body = (await res.json().catch(() => null)) as { success?: boolean; sessionId?: string } | null;
-  if (!body?.success || !body.sessionId) {
-    throw new Error(`/internal/run for queued message returned no sessionId conv=${msg.conversationId} agent=${msg.agentSlug}`);
-  }
+  const body = { success: true as const, sessionId: dispatched.sessionId };
   const queuedContext: SessionContext = {
     mentionedUserId: botUserId,
     senderId: msg.userId,
@@ -2153,6 +2163,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
   const dispatch = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
+  observeStoredPayload("queue", msg.dispatchPayload as Record<string, unknown>, msg.eventId);
   const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
     method: "POST",
     headers: {
@@ -2543,15 +2554,6 @@ export async function handleAutomationWebhook(
           ...(sdlcProfile ? { sdlcContext: payload.sdlcContext } : {}),
         }
       : undefined;
-  const resultToken = interpose
-    ? mintSessionToken({
-        sessionId: sessionId!,
-        userId: clawUserId,
-        agentSlug,
-        ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
-        ttlSeconds: 3600,
-      })
-    : undefined;
   const fastModeEnabled = await resolveFastMode(payload.conversationId, agentSlug, forwardedAgentConfig);
 
   // Resolve the agent's configured provider so an automation run uses the same
@@ -2626,62 +2628,78 @@ export async function handleAutomationWebhook(
     `[webhook] AUTODBG ${sessionId}: provider configs resolved in ${__provMs}ms (configs=${Object.keys(providerConfigs).length}, order=${providerOrder.length}) — forwarding to ${CONFIG.internalUrl}/claw/api/v1/internal/run`,
   );
 
-  let runRes: Response | undefined;
+  // status/body pass-through is preserved so the automation engine can still
+  // tell "claw rejected" from "claw-auth rejected".
+  let status: number;
+  let text: string;
+  let dispatchTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    runRes = (await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-      },
-      body: JSON.stringify({
-        sessionId,
-        agentSlug,
-        orgId: agent.orgId,
-        task,
-        userId,
-        ...(payload.userName ? { userName: payload.userName } : {}),
-        ...(payload.userEmail ? { userEmail: payload.userEmail } : {}),
-        eventType: "automation",
-        // SDLC callers are callback-driven and only need the accepted session
-        // id here. Without detached mode this request enters the SSE bridge,
-        // whose event-consumption loop can delay flushing the outer webhook
-        // response during event-heavy setup runs. The Spaces backend then
-        // times out even though Claw continues successfully.
-        ...(sdlcProfile ? { detached: true } : {}),
-        callbackUrl: clawCallbackUrl,
-        ...(resultToken ? { sessionToken: resultToken } : {}),
-        ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
-        fastMode: fastModeEnabled,
-        // Primary provider — the pod keys its model off `provider` (defaults to
-        // "spaces"/kimi when unset), so without this every automation ran on
-        // the platform default regardless of the agent's configured provider.
-        ...(providerParent ? { provider: providerParent } : {}),
-        ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
-        ...(providerOrder.length > 1 ? { providerOrder } : {}),
-        ...(context ? { context } : {}),
-        ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
-        ...(payload.channelId ? { channelId: payload.channelId } : {}),
-        progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+    // Same 180s bound the HTTP hop carried: nothing before the enqueue has a
+    // timeout of its own, so a stuck dependency would hang this handler while
+    // holding an automation slot and a run slot.
+    //
+    // INHERITED HAZARD: firing AFTER the enqueue leaves the run queued and
+    // still executing while the caller gets a 502 and both slots are released,
+    // so the engine may retry into a duplicate. Aborting the old fetch did not
+    // unwind server-side work either. Fixing it needs queue cancellation.
+    const dispatched = await Promise.race([
+      dispatchSpacesRun({
+        // userId is guaranteed by the required-field check above (missing.push("userId")).
+        actor: { kind: "automation", userId: userId!, orgId: agent.orgId, agentSlug },
+        body: {
+          sessionId,
+          agentSlug,
+          task,
+          ...(payload.userName ? { userName: payload.userName } : {}),
+          ...(payload.userEmail ? { userEmail: payload.userEmail } : {}),
+          eventType: "automation",
+          // SDLC callers are callback-driven and only need the accepted session
+          // id here. Without detached mode this request enters the SSE bridge,
+          // whose event-consumption loop can delay flushing the outer webhook
+          // response during event-heavy setup runs. The Spaces backend then
+          // times out even though Claw continues successfully.
+          ...(sdlcProfile ? { detached: true } : {}),
+          callbackUrl: clawCallbackUrl,
+          // No sessionToken: the shared run layer mints its own for this run and
+          // forwards THAT one, so a body value is never read — on this path or on
+          // the recovery replay.
+          ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
+          fastMode: fastModeEnabled,
+          // Primary provider — the pod keys its model off `provider` (defaults to
+          // "spaces"/kimi when unset), so without this every automation ran on
+          // the platform default regardless of the agent's configured provider.
+          ...(providerParent ? { provider: providerParent } : {}),
+          ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
+          ...(providerOrder.length > 1 ? { providerOrder } : {}),
+          ...(context ? { context } : {}),
+          ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
+          ...(payload.channelId ? { channelId: payload.channelId } : {}),
+          progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+        },
       }),
-      // [AUTODBG] the original fetch had NO timeout — a hung /internal/run would
-      // freeze this handler forever with no log. Bound it so a hang surfaces.
-      signal: AbortSignal.timeout(180_000),
-    })) as unknown as Response;
+      new Promise<never>((_resolve, reject) => {
+        dispatchTimer = setTimeout(() => reject(new Error("in-process dispatch timed out after 180000ms")), 180_000);
+        dispatchTimer.unref();
+      }),
+    ]);
+    status = dispatched.ok ? 200 : dispatched.status;
+    text = JSON.stringify(
+      dispatched.ok
+        ? { success: true, sessionId: dispatched.sessionId }
+        : { success: false, error: dispatched.error },
+    );
   } catch (err) {
     clog.error(
-      `[webhook] AUTODBG forward to claw-pod failed for session ${sessionId} after ${Number((process.hrtime.bigint() - __t0) / 1_000_000n)}ms: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+      `[webhook] AUTODBG in-process dispatch failed for session ${sessionId} after ${Number((process.hrtime.bigint() - __t0) / 1_000_000n)}ms: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
     );
     await releaseAutomationSlot();
     await releaseRunSlot();
     res.status(502).json({ success: false, error: "failed to reach claw-pod" });
     return;
+  } finally {
+    if (dispatchTimer) clearTimeout(dispatchTimer);
   }
 
-  // Pass through claw-pod's response code + body so the automation engine
-  // can distinguish "claw rejected" from "claw-auth rejected".
-  const status = (runRes as unknown as { status: number }).status;
-  const text = await (runRes as unknown as { text: () => Promise<string> }).text();
   clog.info(
     `[webhook] AUTODBG ${sessionId}: /internal/run responded status=${status} bodyLen=${text.length} body=${text.slice(0, 200)}`,
   );
@@ -2734,7 +2752,13 @@ export async function handleAutomationWebhook(
       progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       channelId: payload.channelId ?? "",
       ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
-      ...(resultToken ? { sessionToken: resultToken } : {}),
+      // No sessionToken stored. It was the result token, and nothing read it
+      // back: prepareRun mints its own per dispatch and forwards THAT one, so a
+      // body-supplied sessionToken appears in neither its destructure nor its
+      // body type on any path, replay included. Storing it only parked a
+      // credential in Redis for the recovery TTL — and the dispatch boundary
+      // lists sessionToken in TRUST_BEARING_FIELDS, so a replayed payload
+      // carrying one is refused once recovery moves onto the boundary.
       ...(forwardedAgentConfig ? { agentConfig: forwardedAgentConfig } : {}),
       fastMode: fastModeEnabled,
       ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
@@ -2778,6 +2802,7 @@ export async function handleAutomationWebhook(
           : {}),
     };
     await registerRunRecovery({
+      originActor: { kind: "automation", userId: userId!, orgId: agent.orgId },
       rootSessionId: runSessionId,
       maxRetries: CONFIG.runRecoveryMaxRetries,
       timeoutMs: CONFIG.runRecoveryTimeoutMs,
@@ -3868,28 +3893,27 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         }
 
         if (chain?.onFailure?.triggerAgent) {
-          const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
           const failureTask = `The agent "${ctx.agentSlug}" failed with error: ${payload.error ?? "unknown"}. Original task was: ${ctx.task}. Please investigate and resolve.`;
           const failureAgentRow = await agentRepository.findBySlug(chain.onFailure.triggerAgent, ctx.agentOrgId);
           const failureOrgId = failureAgentRow?.orgId ?? ctx.agentOrgId;
-          const runRes = await fetch(runUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...internalServiceHeaders("POST", runUrl),
-            },
-            body: JSON.stringify({
+          const failureDispatched = await dispatchSpacesRun({
+            actor: {
+              kind: "continuation",
               userId: ctx.senderId,
+              orgId: failureOrgId,
+              agentSlug: chain.onFailure.triggerAgent,
+              parentSessionId: sessionId,
+            },
+            body: {
               task: failureTask,
               agentSlug: chain.onFailure.triggerAgent,
-              orgId: failureOrgId,
               channelId: ctx.channelId,
               callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
               progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-            }),
+            },
           });
-          if (!runRes.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${runRes.status}`); return; }
-          const runBody = (await runRes.json()) as { success: boolean; sessionId?: string };
+          if (!failureDispatched.ok) { clog.error(`[webhook/result] Failure chain trigger refused (${failureDispatched.status}): ${failureDispatched.error}`); return; }
+          const runBody = { success: true as const, sessionId: failureDispatched.sessionId };
           const failureBot: BotRef | undefined = failureAgentRow ? { clawAgentId: failureAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
           const failureBotUserId = failureBot ? await botUserIdFor(failureBot) : "";
           if (runBody.success && runBody.sessionId && failureAgentRow && failureBot && failureBotUserId) {
@@ -3930,6 +3954,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               channelId: ctx.channelId,
             };
             await registerRunRecovery({
+              originActor: { kind: "continuation", userId: ctx.senderId, orgId: failureOrgId },
               rootSessionId: runBody.sessionId,
               maxRetries: CONFIG.runRecoveryMaxRetries,
               timeoutMs: CONFIG.runRecoveryTimeoutMs,
@@ -4424,15 +4449,19 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             ...(pendingPlan.document ? { document: pendingPlan.document } : {}),
           }).catch(() => {});
         }
-        const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-          },
-          body: JSON.stringify(dispatchPayload),
+        const { userId: planUserId, orgId: planOrgId, ...planBody } = dispatchPayload as {
+          userId: string; orgId: string; [k: string]: unknown;
+        };
+        const planDispatched = await dispatchSpacesRun({
+          actor: { kind: "continuation", userId: planUserId, orgId: planOrgId, agentSlug: ctx.agentSlug ?? "", parentSessionId: sessionId },
+          // No agent row in scope here; the authoritative invocability check
+          // runs in prepareRun regardless, so this pre-check stays permissive
+          // rather than paying for an extra lookup.
+          body: planBody,
         });
-        const runBody = (await runRes.json().catch(() => null)) as { success?: boolean; sessionId?: string } | null;
+        const runBody = planDispatched.ok
+          ? { success: true as const, sessionId: planDispatched.sessionId }
+          : null;
         if (runBody?.success && runBody.sessionId) {
           // Register Turn 2's session so its /result resolves agent context and
           // its todo-write updates the SAME plan card (carry planMessageId). The
@@ -4460,7 +4489,9 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           log.info(`Auto-dispatched trivial plan Turn 2 session=${runBody.sessionId} conv=${ctx.conversationId}`);
         } else {
-          log.warn(`Trivial plan Turn 2 dispatch failed conv=${ctx.conversationId}`, { runBody });
+          // planDispatched, not runBody: runBody is null on the failure path,
+          // so it would log nothing — the status and error live on the result.
+          log.warn(`Trivial plan Turn 2 dispatch failed conv=${ctx.conversationId}`, { planDispatched });
         }
       }
     } catch (err) {
@@ -4942,29 +4973,29 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
 
-          const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-            },
-            body: JSON.stringify({
+          const handoffDispatched = await dispatchSpacesRun({
+            actor: {
+              kind: "continuation",
               userId: ctx.senderId,
+              orgId: targetAgentRow.orgId,
+              agentSlug: targetAgentSlug,
+              parentSessionId: sessionId,
+            },
+            body: {
               task: interpolatedTask,
               context: handoffContext,
               ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
               agentSlug: targetAgentSlug,
-              orgId: targetAgentRow.orgId,
               eventType: "APP_MENTIONED",
               channelId: ctx.channelId,
               ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
               callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
               progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-            }),
+            },
           });
 
-          if (!runRes.ok) { log.error(`Chain trigger HTTP ${runRes.status}`); return; }
-          const runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+          if (!handoffDispatched.ok) { log.error(`Chain trigger refused (${handoffDispatched.status}): ${handoffDispatched.error}`); return; }
+          const runBody = { success: true as const, sessionId: handoffDispatched.sessionId };
 
           if (runBody.success && runBody.sessionId) {
             const targetContext: SessionContext = {
@@ -5007,6 +5038,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               channelId: ctx.channelId,
             };
             await registerRunRecovery({
+              originActor: { kind: "continuation", userId: ctx.senderId, orgId: targetAgentRow.orgId },
               rootSessionId: runBody.sessionId,
               maxRetries: CONFIG.runRecoveryMaxRetries,
               timeoutMs: CONFIG.runRecoveryTimeoutMs,
@@ -5025,8 +5057,6 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-          } else if (!runBody.success) {
-            log.error(`Chain: failed to trigger ${targetAgentSlug}: ${runBody.error ?? "unknown"}`);
           }
         } catch (chainErr) {
           log.error("Chain trigger failed (non-fatal):", { error: errMsg(chainErr) });
@@ -5413,6 +5443,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             // sessionId; the result callback will route back here and feed the
             // next iteration. No await on the actual run completion — claw
             // ACKs immediately with the sessionId, work happens async.
+            observeStoredPayload("goal", decision.runPayload as Record<string, unknown>, ctx.conversationId);
             const refire: Record<string, unknown> = {
               ...(decision.runPayload as Record<string, unknown>),
               task: decision.nextTurnTask,

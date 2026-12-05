@@ -11,7 +11,8 @@
  * ("Tool experiment-review not found"). An 8h epoch is precisely the run that
  * gets recovered, so the first restart silently disarmed the experiment.
  *
- * These tests pin the two hops that carry it.
+ * These tests pin the two hops that carry it: the single re-dispatch body
+ * (spread) and the lock-contention queue hop (explicit field carry).
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -37,10 +38,19 @@ describe("experiment context survives recovery", () => {
 
   it("re-dispatch spreads the whole stored payload (so `experiment` rides along)", () => {
     const src = read("./run-recovery-worker.ts");
-    // Both re-dispatch sites must spread, not hand-rebuild — a field-by-field
-    // rebuild is what silently dropped the context on the queue path.
-    const spreads = src.match(/\.\.\.state\.dispatchPayload/g) ?? [];
-    expect(spreads.length).toBeGreaterThanOrEqual(2);
+    // There is ONE re-dispatch path now: handleRunHandoff used to hold a second
+    // one and was consolidated into this body, so counting spread sites (this
+    // once required two) tracked the old shape rather than the guarantee.
+    //
+    // What matters is that the body is SPREAD rather than rebuilt field by
+    // field: a hand-rebuild is what silently dropped `experiment` and cost an
+    // 8h epoch its ledger tools. Scoped to the body so an unrelated spread
+    // elsewhere in the file cannot satisfy it.
+    const body = src.slice(
+      src.indexOf("const redispatchBody = {"),
+      src.indexOf("const runRes = await fetch"),
+    );
+    expect(body).toContain("...state.dispatchPayload");
   });
 
   it("the lock-contention queue hop forwards `experiment` in both directions", () => {

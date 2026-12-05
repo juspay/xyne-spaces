@@ -3,11 +3,9 @@ import { parseExperimentCommand, slashWord, type CustomCommandMatch } from "../e
 import { findRunnableLoopCommand, toLoopDef } from "../loop-command-defs.js";
 import { getLoopTemplate } from "xyne-claw-shared";
 import type { LoopCommandDefinition } from "@prisma/client";
-import { handleExperimentCommand } from "./experiment.js";
 import { handleQueueClear, handleQueueShow } from "./queue.js";
 import { handleHelp } from "./help.js";
 import { handleStatus } from "./status.js";
-import { handleEval } from "./eval.js";
 import { handleDebug } from "./debug.js";
 import { handleChainDebug } from "./chain-debug.js";
 import { applyFastTaskCommand, handleFastModeToggle, handleFastModeUsage } from "./fast-mode.js";
@@ -93,8 +91,6 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
 
   // Off: Spaces thread mentions only (2026-11-12) — experiments are not running.
   if (experimentCommand) {
-    // await handleExperimentCommand(ctx, experimentCommand, custom);
-    void handleExperimentCommand;
     ctx.log.info("/experiment is turned off");
     return { kind: "handled" };
   }
@@ -123,9 +119,10 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
       ctx.log.info("/eval ignored on digital-twin run — eval runs only on the agent itself");
       return { kind: "handled" };
     }
-    // Off: Spaces thread mentions only (2026-11-12) — evals post via disabled paths.
-    // await handleEval(ctx, slash.question, slash.providers, slash.opts);
-    void handleEval;
+    // Off since 2026-11-12: evals posted via Spaces thread mentions, which are
+    // disabled paths. The handler and its run dispatch were removed with the
+    // /internal/run consolidation — reviving /eval means rebuilding it on the
+    // shared run layer, not restoring a self-call.
     ctx.log.info("/eval is turned off");
     return { kind: "handled" };
   }

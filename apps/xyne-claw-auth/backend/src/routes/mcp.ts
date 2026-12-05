@@ -52,7 +52,8 @@ import {
   type SubagentMcpListingEntry,
 } from "../lib/subagent-mcp-listing.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
-import { requireRuntime, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { requireRuntime } from "../lib/service-assertion.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 import { validateWriteAction } from "../mcp/validators.js";
 import {
   loadForSession as loadAttachedContextForSession,
@@ -2414,26 +2415,32 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
           return;
         }
 
-        const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-        const runRes = await fetch(runUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...serviceAuthHeaders("xyne-claw-auth", "POST", runUrl),
-          },
-          body: JSON.stringify({
-            userId,
+        // Identity is the verified session's user, passed as an argument rather
+        // than left in the body: `userId` comes from the HMAC session token that
+        // requireSessionToken checked, and the target agent was already resolved
+        // by (org, slug) against the source agent's org above.
+        //
+        // orgId is not carried either. The loopback this replaces sent no
+        // x-org-id, so the run layer resolved the org from the owner's user
+        // record — pinning the target row's org here would change that lookup.
+        const dispatched = await dispatchSpacesRun({
+          actor: { kind: "agentTrigger", userId, agentSlug: targetAgent },
+          body: {
             task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
             agentSlug: targetAgent,
-            orgId: targetAgentRow.orgId,
             ...(chanId ? { channelId: chanId } : {}),
             // Don't pass conversationId — it causes session resume with prior agent context.
             // Session Metadata is injected into the task text instead.
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-          }),
+          },
         });
 
-        const runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+        // Kept in the shape the HTTP response had, so the success check and the
+        // setSession call below are unchanged: the tool still reports a refusal
+        // as tool content rather than failing the MCP call.
+        const runBody: { success: boolean; sessionId?: string; error?: string } = dispatched.ok
+          ? { success: true, sessionId: dispatched.sessionId }
+          : { success: false, error: dispatched.error };
 
         if (!runBody.success) {
           res.json({

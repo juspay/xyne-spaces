@@ -1,6 +1,35 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * Starting an agent run. Everything that runs an agent — the chat window, the
+ * /ai screen, artifact apps, the public API, scheduled jobs — ends up here.
+ *
+ * The pipeline :
+ *
+ *   startRun          -> the whole thing, start to finish
+ *     prepareRun      -> work out the agent, the user, the model, the context
+ *     persistRunStart -> write the AgentRun row BEFORE dispatching
+ *     dispatchRun     -> hand the work to the claw runtime
+ *
+ * startRunInProcess is the entry point for callers inside this service. It is
+ * a plain function call. Before it existed, our own code started runs by
+ * making an HTTP request to our own /run endpoint — a loopback, which cost a
+ * socket and a full middleware pass, and meant identity had to be re-derived
+ * from a request we had just built ourselves. Callers now pass identity in as
+ * an argument (`authenticatedUserId`, `headerOrgId`) and it is never read back
+ * out of the body.
+ *
+ * Why the row is written before dispatch : if we wrote it after, a run that
+ * failed during dispatch would leave nothing behind and the user would see a
+ * turn that silently never happened.
+ *
+ */
+
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { scopeReplyFormat } from "./reply-format-scope.js";
 import { randomUUID } from "crypto";
+import { mintChatSessionId } from "./chat-run-record.js";
 import { isMessagingChannelKey, type MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
@@ -242,16 +271,14 @@ function triggerSourceForEventType(eventType: unknown, requested: unknown): Agen
   return "spaces";
 }
 
-// ── Resolve identity: gateway call → Xyne Spaces userId ──
+// ── Resolve identity: body userId → canonical Claw user ──
 
 async function resolveUserId(
   body: Record<string, unknown>,
 ): Promise<{ userId: string; userName: string; userEmail: string; orgId?: string } | { error: string }> {
-  const { userId, userName, gatewayType, externalUserId } = body as {
+  const { userId, userName } = body as {
     userId?: string;
     userName?: string;
-    gatewayType?: string;
-    externalUserId?: string;
   };
 
   // Direct call with userId (e.g., from Xyne Spaces)
@@ -279,34 +306,7 @@ async function resolveUserId(
     };
   }
 
-  // Gateway call — resolve externalUserId → Xyne Spaces userId
-  if (gatewayType && externalUserId) {
-    const gateway = await prisma.gateway.findUnique({ where: { type: gatewayType } });
-    if (!gateway) {
-      return { error: `Unknown gateway type: ${gatewayType}` };
-    }
-    if (!gateway.enabled) {
-      return { error: `Gateway '${gatewayType}' is disabled` };
-    }
-
-    const identity = await prisma.gatewayIdentity.findFirst({
-      where: { gatewayId: gateway.id, externalUserId: externalUserId.trim() },
-      include: { user: true },
-    });
-
-    if (!identity) {
-      return { error: `No linked Xyne Spaces account for ${gatewayType} user '${externalUserId}'` };
-    }
-
-    return {
-      userId: identity.userId,
-      userName: identity.user.name,
-      userEmail: identity.user.email,
-      ...(identity.user.orgId ? { orgId: identity.user.orgId } : {}),
-    };
-  }
-
-  return { error: "Either userId or (gatewayType + externalUserId) is required" };
+  return { error: "userId is required" };
 }
 
 // ── Resolve agent config ──
@@ -414,6 +414,10 @@ export interface StartRunInput {
   body: Record<string, unknown>;
   isInternalRun: boolean;
   isInternalS2SCaller: boolean;
+  /** Split from isInternalS2SCaller, which unlocked body fields AND silently
+   *  skipped this check. Defaults to it when omitted, so existing callers are
+   *  unchanged; pass false to keep the body privileges without the skip. */
+  skipOwnershipBackstop?: boolean | undefined;
   wantsSse: boolean;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
@@ -563,7 +567,7 @@ export async function prepareRun(
   const serviceToken = caller.serviceToken;
   const isServiceTokenCaller = serviceToken?.client === "service";
   {
-    const { task, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
+    const { task, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
       task?: string;
       context?: string;
       conversationId?: string;
@@ -579,7 +583,6 @@ export async function prepareRun(
       deliverTo?: "dm";
       projectId?: string;
       projectName?: string;
-      cwd?: string;
       eventType?: string;
       triggerSource?: string;
       slackDelivery?: SessionContext["slackDelivery"];
@@ -642,9 +645,9 @@ export async function prepareRun(
       );
     }
 
-    if (!task || typeof task !== "string" || task.trim().length === 0) {
-      return { ok: false, status: 400, error: "task is required and must be a non-empty string" };
-    }
+    const taskResult = prepareRunTask(task);
+    if (!taskResult.ok) return taskResult;
+    const normalizedTask = taskResult.task;
     if (callbackUrl !== undefined && typeof callbackUrl !== "string") {
       return { ok: false, status: 400, error: "callbackUrl must be a string" };
     }
@@ -662,6 +665,7 @@ export async function prepareRun(
       }
     }
     const isInternalS2SCaller = input.isInternalS2SCaller;
+    const skipOwnershipBackstop = input.skipOwnershipBackstop ?? isInternalS2SCaller;
     const normalizedRecordingRefs = normalizeRecordingRefs(recordingRefs);
     if (normalizedRecordingRefs === null) {
       return { ok: false, status: 400, error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
@@ -734,11 +738,13 @@ export async function prepareRun(
     // conversations the authenticated caller doesn't "own". Non-existent/new
     // conversations pass (verdict "unknown").
     if (
-      authenticatedUserId &&
-      !isServiceTokenCaller &&
-      !isInternalS2SCaller &&
-      !isScheduledOrAutomationEvent(eventType) &&
-      (conversationId || piSessionConversationId)
+      shouldRunOwnershipBackstop({
+        authenticatedUserId,
+        isServiceTokenCaller,
+        skipOwnershipBackstop,
+        eventType,
+        hasConversation: Boolean(conversationId || piSessionConversationId),
+      })
     ) {
       // The Spaces conversation-access check matches channel_participants by the
       // workspace-scoped Spaces id, so translate the canonical resolved.userId
@@ -781,10 +787,8 @@ export async function prepareRun(
     // external-API runs (they all enter here). Enforced on the RESOLVED caller
     // (resolved.userId), in addition to any service-token scope gate. Refused
     // like a disabled agent so every surface behaves consistently.
-    if (!isAgentInvocableBy(agent.config as Record<string, unknown> | null, resolved.userId)) {
-      log.warn(`[run] invocation denied (not whitelisted) agentSlug=${agentSlug} userId=${resolved.userId}`);
-      return { ok: false, status: 403, error: `agent "${agentSlug}" is restricted — you don't have access to it` };
-    }
+    const invocationRefusal = authorizeRunInvocation(agent.config as Record<string, unknown> | null, resolved.userId, agentSlug);
+    if (invocationRefusal) return invocationRefusal;
 
     // Per-run provider/model pin. Validate up-front (clean 400) — once the SSE
     // stream opens we can only fail mid-stream. Mirrors the agent-chat route.
@@ -1145,14 +1149,7 @@ export async function prepareRun(
             })
           : [];
 
-    const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
-    const internalSessionId =
-      isInternalRun &&
-      typeof requestedSessionId === "string" &&
-      /^[A-Za-z0-9_-]{1,128}$/.test(requestedSessionId)
-        ? requestedSessionId
-        : undefined;
-    const sessionId = internalSessionId ?? randomUUID();
+    const { sessionId, internalSessionId } = mintRunContext(body, isInternalRun);
     const bodyIdempotencyKey =
       typeof requestedIdempotencyKey === "string" && requestedIdempotencyKey.trim().length > 0
         ? requestedIdempotencyKey.trim()
@@ -1353,7 +1350,7 @@ export async function prepareRun(
           channelId: "",
           channelName: "",
           conversationId: conversationId ?? "",
-          task: task.trim(),
+          task: normalizedTask,
           agentId: agent.id,
           agentOrgId: agent.orgId,
           agentSlug: agentSlug || "assistant",
@@ -1431,7 +1428,7 @@ export async function prepareRun(
           channelId: effectiveChannelId ?? "",
           channelName: effectiveChannelId ?? "",
           conversationId: conversationId ?? "",
-          task: task.trim(),
+          task: normalizedTask,
           agentId: agent.id,
           agentOrgId: agent.orgId,
           agentSlug: agentSlug || "assistant",
@@ -1574,7 +1571,7 @@ export async function prepareRun(
       userId: resolved.userId,
       userName: resolved.userName,
       userEmail: resolved.userEmail,
-      task: task.trim(),
+      task: normalizedTask,
       context: mergedContext,
       conversationId,
       ...(piSessionConversationId ? { piSessionConversationId } : {}),
@@ -1595,7 +1592,6 @@ export async function prepareRun(
       ...(effectiveProviderConfigs && Object.keys(effectiveProviderConfigs).length > 0
         ? { providerConfigs: effectiveProviderConfigs }
         : {}),
-      ...(cwd ? { cwd } : {}),
       ...(mergedSkills.length > 0 ? { skills: mergedSkills } : {}),
       ...(awakeningBlock ? { awakening: awakeningBlock } : {}),
       ...(progressUrl ? { progressUrl } : {}),
@@ -1664,7 +1660,7 @@ export async function prepareRun(
         conversationId,
         agentSlug,
         eventType,
-        task: task.trim(),
+        task: normalizedTask,
         userId: resolved.userId,
         orgId: agent.orgId,
         effectiveFastMode,
@@ -1709,4 +1705,56 @@ export async function startRun(input: StartRunInput, caller: RunCaller): Promise
     log.error("[run] Error forwarding to xyne-claw:", err);
     return { ok: false, status: 502, error: "Failed to reach agent service" };
   }
+}
+
+/** Pure so the five conditions can be tested without a full dispatch. */
+export function shouldRunOwnershipBackstop(input: {
+  authenticatedUserId: string | undefined;
+  isServiceTokenCaller: boolean;
+  skipOwnershipBackstop: boolean;
+  eventType: unknown;
+  hasConversation: boolean;
+}): boolean {
+  return Boolean(
+    input.authenticatedUserId &&
+      !input.isServiceTokenCaller &&
+      !input.skipOwnershipBackstop &&
+      !isScheduledOrAutomationEvent(input.eventType) &&
+      input.hasConversation,
+  );
+}
+
+export function mintRunContext(
+  body: Record<string, unknown>,
+  isInternalRun: boolean,
+): { sessionId: string; internalSessionId: string | undefined } {
+  const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
+  const internalSessionId =
+    isInternalRun &&
+    typeof requestedSessionId === "string" &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(requestedSessionId)
+      ? requestedSessionId
+      : undefined;
+  return { sessionId: internalSessionId ?? mintChatSessionId(), internalSessionId };
+}
+
+export function authorizeRunInvocation(
+  agentConfig: Record<string, unknown> | null,
+  userId: string,
+  agentSlug: string | undefined,
+): { ok: false; status: number; error: string } | undefined {
+  if (isAgentInvocableBy(agentConfig, userId)) return undefined;
+  log.warn(`[run] invocation denied (not whitelisted) agentSlug=${agentSlug} userId=${userId}`);
+  return { ok: false, status: 403, error: `agent "${agentSlug}" is restricted — you don't have access to it` };
+}
+
+export function prepareRunTask(task: unknown): { ok: true; task: string } | { ok: false; status: number; error: string } {
+  if (!task || typeof task !== "string" || task.trim().length === 0) {
+    return { ok: false, status: 400, error: "task is required and must be a non-empty string" };
+  }
+  return { ok: true, task: task.trim() };
+}
+
+export async function startRunInProcess(input: StartRunInput, caller: RunCaller): Promise<StartRunResult> {
+  return startRun(input, caller);
 }

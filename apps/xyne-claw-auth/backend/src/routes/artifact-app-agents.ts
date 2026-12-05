@@ -44,6 +44,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
 
 const log = createLogger("artifact-app-agents");
 export const artifactAppAgentsRouter: Router = Router();
@@ -273,6 +274,7 @@ artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Prom
 
 /** POST /runs — dispatch a detached run and return its ids immediately. */
 artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promise<void> => {
+  log.info(`[run-entry] entry=artifact-app path=${req.originalUrl}`);
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -360,6 +362,7 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
       row,
       agentRow,
       userId: requesterId,
+      orgId,
       prompt,
       conversationId,
       agentSlug: chosen.slug,
@@ -465,6 +468,7 @@ async function dispatchRun(input: {
   row: { id: string };
   agentRow: { id: string; config: unknown; orgId: string };
   userId: string;
+  orgId: string;
   prompt: string;
   conversationId: string;
   agentSlug: string;
@@ -504,10 +508,8 @@ async function dispatchRun(input: {
   const query = `callbackId=${callbackId}&assistantMessageId=${assistantMsg.id}`;
 
   const dispatchPayload = {
-    userId: input.userId,
     task: input.prompt,
     agentSlug: input.agentSlug,
-    orgId: input.agentRow.orgId,
     conversationId: input.conversationId,
     traceId: input.conversationId,
     callbackUrl: `${base}/callback?${query}`,
@@ -532,31 +534,33 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-  const res = await fetch(runUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...serviceAuthHeaders("xyne-claw-auth", "POST", runUrl),
+  // Through the Spaces dispatch boundary rather than straight into the run
+  // layer: this call site predates that boundary (it was the first in-process
+  // migration), so it was deriving its own privileges from two hardcoded flags.
+  // The actor now does it, and the boundary refuses any gated field outside the
+  // grant. The app-context ownership and reachable-agent checks above still run
+  // first and are unchanged.
+  const started = await dispatchSpacesRun({
+    actor: {
+      kind: "artifactApp",
+      userId: input.userId,
+      orgId: input.orgId,
+      agentSlug: input.agentSlug,
     },
-    body: JSON.stringify(dispatchPayload),
+    body: dispatchPayload,
   });
-
-  const body = (await res.json().catch(() => null)) as
-    | { success?: boolean; sessionId?: string; error?: string }
-    | null;
-  if (!res.ok || !body?.success || !body.sessionId) {
-    throw new Error(body?.error ?? `HTTP ${res.status}`);
+  if (!started.ok) {
+    throw new Error(started.error);
   }
 
   await prisma.artifactAppAgentRun.update({
     where: { id: input.row.id },
-    data: { sessionId: body.sessionId, status: "running" },
+    data: { sessionId: started.sessionId, status: "running" },
   });
 
   await agentRunRepository
     .start({
-      sessionId: body.sessionId,
+      sessionId: started.sessionId,
       userId: input.userId,
       agentSlug: input.agentSlug,
       orgId: input.agentRow.orgId,
@@ -570,7 +574,7 @@ async function dispatchRun(input: {
     })
     .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));
 
-  return { sessionId: body.sessionId };
+  return { sessionId: started.sessionId };
 }
 
 /**

@@ -7,8 +7,7 @@ import { isAgentInvocableBy } from "xyne-claw-shared";
 import { CONFIG } from "../../config.js";
 import { resolveAgentProviderConfigs, resolveSubagentProviderMode } from "../../lib/agent-provider-config.js";
 import { setSession } from "../../lib/session-context.js";
-import { fetch as httpFetch } from "undici";
-import { selfAuthHeaders } from "../../lib/internal-call.js";
+import { dispatchSpacesRun } from "../spaces/dispatch.js";
 
 export interface BoundSlackSurfaceAgent {
   id: string;
@@ -93,20 +92,18 @@ export async function dispatchSlackRun(input: {
     config: input.agent.config,
   });
   const effectiveAgentConfig = withSlackSubagentInjected(input.agent.config);
-  const response = await httpFetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: input.userId }),
-    },
-    // This mirrors the established mention dispatch contract. In particular,
-    // provider resolution and the result callback must never be omitted.
-    body: JSON.stringify({
-      userId: input.userId,
+  // Identity as an argument. The linked Spaces user was already checked against
+  // the agent's invocation whitelist above; orgId is not carried, so the agent
+  // lookup keeps resolving from that user's record as the header-less loopback
+  // did. This still mirrors the established mention dispatch contract — in
+  // particular provider resolution and the result callback must never be
+  // omitted.
+  const dispatched = await dispatchSpacesRun({
+    actor: { kind: "slackMention", userId: input.userId, agentSlug: input.agent.slug },
+    body: {
       task: input.task,
       conversationId: input.conversationId,
       agentSlug: input.agent.slug,
-      orgId: input.agent.orgId,
       eventType: input.eventType,
       triggerSource: "slack",
       idempotencyKey: input.idempotencyKey,
@@ -120,16 +117,12 @@ export async function dispatchSlackRun(input: {
         : {}),
       subagentProviderMode: resolveSubagentProviderMode(input.agent.config),
       ...(effectiveAgentConfig ? { agentConfig: effectiveAgentConfig } : {}),
-    }),
+    },
   });
-  const body = (await response.json().catch(() => null)) as {
-    success?: boolean;
-    sessionId?: string;
-    error?: string;
-  } | null;
-  if (!response.ok || !body?.success || !body.sessionId) {
-    throw new Error(`Slack run dispatch failed: ${body?.error ?? `HTTP ${response.status}`}`);
+  if (!dispatched.ok) {
+    throw new Error(`Slack run dispatch failed: ${dispatched.error || `HTTP ${dispatched.status}`}`);
   }
+  const body = { sessionId: dispatched.sessionId };
 
   await setSession(body.sessionId, {
     mentionedUserId: input.userId,

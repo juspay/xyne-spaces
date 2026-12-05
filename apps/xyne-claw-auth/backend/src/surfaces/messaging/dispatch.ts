@@ -5,7 +5,6 @@
  * surface's phase-4 parity lesson, see surfaces/slack/dispatch.ts).
  */
 import { isAgentInvocableBy } from "xyne-claw-shared";
-import { fetch as httpFetch } from "undici";
 import { CONFIG } from "../../config.js";
 import { resolveAgentProviderConfigs, resolveSubagentProviderMode } from "../../lib/agent-provider-config.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../../lib/run-attachment-store.js";
@@ -14,7 +13,8 @@ import { channelAgentTools } from "./agent-tools.js";
 import { getChannel, type ChannelDeliveryTarget, type MessagingChannelKey } from "./plugin.js";
 import { channelConversationId } from "./ids.js";
 import type { BoundAgent } from "./store.js";
-import { selfAuthHeaders } from "../../lib/internal-call.js";
+import { dispatchSpacesRun } from "../spaces/dispatch.js";
+import { stripIdentityFields } from "../spaces/schema.js";
 
 
 /**
@@ -273,23 +273,23 @@ export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRu
 }
 
 export async function postChannelRun(run: ChannelRun): Promise<string> {
-  const response = await httpFetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, run.body.userId ? { userId: String(run.body.userId) } : undefined),
+  // Identity as an argument, read off the body buildChannelRun assembled. orgId
+  // is not carried: the loopback this replaces sent no x-org-id, so the agent
+  // lookup resolved from the owner's record.
+  const dispatched = await dispatchSpacesRun({
+    actor: {
+      kind: "channelRun",
+      userId: String(run.body["userId"] ?? ""),
+      agentSlug: String(run.body["agentSlug"] ?? ""),
     },
-    body: JSON.stringify(run.body),
+    body: stripIdentityFields(run.body),
   });
-  const body = (await response.json().catch(() => null)) as {
-    success?: boolean;
-    sessionId?: string;
-    error?: string;
-  } | null;
-  if (!response.ok || !body?.success || !body.sessionId) {
+  if (!dispatched.ok) {
+    // Same message, same channel prefix; the run layer's refusal status stands
+    // in for the response status it used to be read from.
     const channel = run.sessionContext.channelDelivery?.channel ?? "channel";
-    throw new Error(`${channel} run dispatch failed: ${body?.error ?? `HTTP ${response.status}`}`);
+    throw new Error(`${channel} run dispatch failed: ${dispatched.error || `HTTP ${dispatched.status}`}`);
   }
-  await setSession(body.sessionId, run.sessionContext);
-  return body.sessionId;
+  await setSession(dispatched.sessionId, run.sessionContext);
+  return dispatched.sessionId;
 }

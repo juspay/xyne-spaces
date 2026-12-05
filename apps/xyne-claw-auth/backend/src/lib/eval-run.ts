@@ -1,13 +1,10 @@
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { userProviderCredentialsRepository } from "../repositories/index.js";
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
-import { setSession } from "./session-context.js";
 import { resolveProvidersForDispatch } from "./provider-resolution.js";
 import type { ChannelDeliveryTarget } from "../surfaces/messaging/plugin.js";
 import type { BotRef } from "./spaces-bot.js";
-import { selfAuthHeaders } from "./internal-call.js";
 
 const log = createLogger("eval-run");
 
@@ -220,91 +217,6 @@ export function evalSessionKey(conversationId: string, traceId: string): string 
   return `${conversationId}-eval-${traceId}`.replace(/[^A-Za-z0-9._-]/g, "-");
 }
 
-export async function dispatchEvalRun(args: {
-  target: EvalTarget;
-  task: string;
-  userId: string;
-  conversationId: string;
-  channelId: string;
-  agentSlug: string;
-  orgId: string;
-  agentId: string;
-  bot: BotRef;
-  spacesAppId: string;
-  spacesAppUserId: string;
-  senderName?: string;
-  traceId: string;
-  /** The chat to answer in, when /eval came from one instead of a thread. */
-  channelDelivery?: ChannelDeliveryTarget;
-}): Promise<EvalDispatch> {
-  const sessionKey = evalSessionKey(args.conversationId, args.traceId);
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: args.userId }),
-    },
-    body: JSON.stringify({
-      userId: args.userId,
-      task: args.task,
-      conversationId: args.conversationId,
-      // Each arm gets its OWN pi session. Without this every arm shares the
-      // thread's session JSONL, so they contend on one per-conversation lock
-      // (three of four died with session_locked) and any that did run would
-      // read the others' answers. Delivery still targets the real thread —
-      // only the session identity is split.
-      piSessionConversationId: sessionKey,
-      agentSlug: args.agentSlug,
-      orgId: args.orgId,
-      eventType: "APP_MENTIONED",
-      traceId: args.traceId,
-      callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-      progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      channelId: args.channelId,
-      ...(args.target.optimizations ? { optimizations: args.target.optimizations } : {}),
-      ...(args.target.useOverride
-        ? {
-            providerOverride: {
-              provider: args.target.provider,
-              ...(args.target.model ? { model: args.target.model } : {}),
-            },
-          }
-        : {}),
-    }),
-  });
-
-  const body = (await res.json()) as { success?: boolean; sessionId?: string; error?: string };
-  if (!res.ok || !body.success || !body.sessionId) {
-    throw new Error(`eval dispatch failed for ${args.target.provider}: HTTP ${res.status} ${body.error ?? ""}`.trim());
-  }
-
-  await setSession(
-    body.sessionId,
-    {
-      senderId: args.userId,
-      senderName: args.senderName ?? "",
-      mentionedUserId: args.userId,
-      channelId: args.channelId,
-      channelName: "",
-      conversationId: args.conversationId,
-      task: args.task,
-      agentId: args.agentId,
-      agentOrgId: args.orgId,
-      agentSlug: args.agentSlug,
-      responseMode: "conversation",
-      replyPrefix: evalReplyPrefix(args.target),
-      bot: args.bot,
-      spacesAppId: args.spacesAppId,
-      spacesAppUserId: args.spacesAppUserId,
-      // Each arm answers in the chat rather than through Spaces.
-      ...(args.channelDelivery ? { channelDelivery: args.channelDelivery, triggerSource: args.channelDelivery.channel } : {}),
-    },
-    { skipConversationIndex: true },
-  );
-
-  return { ...args.target, sessionId: body.sessionId, sessionKey, traceId: args.traceId };
-}
-
 export async function readEvalResults(dispatches: EvalDispatch[]): Promise<EvalResult[]> {
   const rows = await prisma.agentRun.findMany({
     where: { sessionId: { in: dispatches.map((d) => d.sessionId) } },
@@ -348,22 +260,4 @@ export async function readEvalResults(dispatches: EvalDispatch[]): Promise<EvalR
 
 export function allTerminal(results: EvalResult[]): boolean {
   return results.every((r) => TERMINAL.has(r.status));
-}
-
-export async function awaitEvalResults(
-  dispatches: EvalDispatch[],
-  opts: { deadlineMs?: number; pollMs?: number } = {},
-): Promise<EvalResult[]> {
-  const deadline = Date.now() + (opts.deadlineMs ?? EVAL_DEADLINE_MS);
-  const pollMs = opts.pollMs ?? EVAL_POLL_MS;
-  let results = await readEvalResults(dispatches);
-
-  while (!allTerminal(results) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-    results = await readEvalResults(dispatches);
-  }
-  if (!allTerminal(results)) {
-    log.warn(`[eval] deadline reached with ${results.filter((r) => !TERMINAL.has(r.status)).length} run(s) unfinished`);
-  }
-  return results;
 }

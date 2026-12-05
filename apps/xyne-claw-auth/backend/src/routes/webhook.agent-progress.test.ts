@@ -244,3 +244,55 @@ describe("/webhook/progress sandbox preview failures are not silent (XYNE-66341)
     expect(failureBranch).toContain("return;");
   });
 });
+
+describe("signed-webhook mention dispatch — identity and the twin gate", () => {
+  /** The run-start branch of handleWebhook, from the dispatch to the response. */
+  function mentionDispatch(): string {
+    const i = webhook.indexOf('kind: "spacesMention"');
+    expect(i).toBeGreaterThan(-1);
+    return webhook.slice(i - 1200, i + 900);
+  }
+
+  it("builds the actor from server-resolved values, never from the body", () => {
+    const blob = mentionDispatch();
+    // targetUserId is the run OWNER; clawSenderId is the canonicalised `sub`.
+    expect(blob).toMatch(/userId:\s*targetUserId/);
+    expect(blob).toMatch(/verifiedSenderId:\s*clawSenderId/);
+    // payload.* is the request body — it must not be the source of either.
+    expect(blob).not.toMatch(/userId:\s*payload\./);
+    expect(blob).not.toMatch(/verifiedSenderId:\s*payload\./);
+  });
+
+  it("strips identity from the body handed to the boundary", () => {
+    expect(mentionDispatch()).toMatch(/body:\s*stripIdentityFields\(/);
+  });
+
+  it("does not mutate the stored dispatchPayload", () => {
+    // Three consumers still read userId/orgId out of it: the queued-twin
+    // replay, the local-harness fallback, and /goal turn-0 persistence. The
+    // stripped copy must be made at the call, not by editing the object.
+    expect(webhook).toMatch(/dispatchPayload,\n\s+sessionContext:/);        // queued-twin store
+    expect(webhook).toMatch(/serverFallbackBody:\s*dispatchPayload/);        // harness fallback
+    expect(webhook).toMatch(/runPayload:\s*JSON\.parse\(JSON\.stringify\(dispatchPayload\)\)/); // goal start
+    // and the payload itself still declares identity for them
+    const decl = webhook.slice(webhook.indexOf("const dispatchPayload = {"));
+    expect(decl.slice(0, 400)).toMatch(/userId:\s*targetUserId/);
+    expect(decl.slice(0, 400)).toMatch(/orgId:\s*agent\.orgId/);
+  });
+
+  it("keeps the digital-twin gate on all three entry paths", () => {
+    // USER_MENTIONED may only run as the MENTIONED user, and only for the twin
+    // agent. The event token names the SENDER — it does not authorize this.
+    const gates = webhook.match(
+      /eventType === "USER_MENTIONED" && [\w.]+ !== "digital-twin"/g,
+    ) ?? [];
+    expect(gates).toHaveLength(3);
+  });
+
+  it("reports queue state back to Spaces", () => {
+    // startRun surfaced queued/queuePosition; the boundary must forward them or
+    // a busy conversation silently stops saying it queued the message.
+    expect(mentionDispatch()).toMatch(/started\.queued/);
+    expect(mentionDispatch()).toMatch(/started\.queuePosition/);
+  });
+});

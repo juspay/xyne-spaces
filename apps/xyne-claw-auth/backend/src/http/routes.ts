@@ -6,7 +6,6 @@ import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
 import { sdlcRuntimeCredentialsRouter } from "../routes/sdlc-runtime-credentials.js";
-import { awakeningRouter } from "../routes/awakening.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { runRouter } from "../routes/run.js";
 import { runStreamRouter, runStreamInternalRouter } from "../routes/run-stream.js";
@@ -20,7 +19,6 @@ import { attachmentsInternalRouter } from "../routes/attachments.js";
 import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
 import { agentsRouter } from "../routes/agents.js";
-import { chainWorkflowsRouter } from "../routes/chain-workflows.js";
 import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
@@ -55,7 +53,6 @@ import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js
 import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
-import { experimentsInternalRouter } from "../routes/experiments-internal.js";
 import { errorPipelineIngestRouter, errorPipelineInternalRouter } from "../routes/error-pipeline.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
@@ -81,7 +78,6 @@ import { firefliesRemoteOAuthRouter, firefliesRemoteCallbackRouter } from "../ro
 import { atlassianRemoteOAuthRouter, atlassianRemoteCallbackRouter } from "../routes/atlassian-remote-oauth.js";
 import { oauthTokenRouter } from "../routes/oauth-token.js";
 import { rapidApiLinkedInRouter } from "../routes/rapidapi-linkedin.js";
-import { scheduledJobsRouter } from "../routes/scheduled-jobs.js";
 import { dailyBriefRouter } from "../routes/daily-brief.js";
 import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
 import { pendingQuestionsRouter } from "../routes/pending-questions.js";
@@ -184,8 +180,6 @@ function mountCoreApi(app: Express): void {
   // Messaging channels (WhatsApp, Telegram, …): admin API is user-authed inside
   // the router; the per-account webhook ingress self-authenticates per plugin.
   app.use(`${BASE}/surfaces/:channel`, messagingRouter);
-  // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(`${BASE}/chain-workflows`, requireAuth, requireNoAccessToken, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, requireNoAccessToken, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, requireNoAccessToken, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, allowScopedAccessToken({ write: "skills:write" }), skillsRouter);
@@ -232,7 +226,6 @@ function mountCoreApi(app: Express): void {
   // org/workspace/user upserts — see services/clawSpacesSyncClient.ts in Spaces.
   app.use(`${BASE}/internal/spaces-sync`, requireSpacesService, spacesSyncRouter);
   // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
   app.use(`${BASE}/error-pipeline`, errorPipelineIngestRouter); // Grafana webhook ingest (JWT-authed inside)
   app.use(`${BASE}/internal/error-pipeline`, requireRuntime, errorPipelineInternalRouter); // run-result callback from xyne-claw (runtime only)
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
@@ -316,7 +309,6 @@ function mountRunAndWebhooks(app: Express): void {
   // Awakening: the result callback self-protects with requireRuntime and the
   // status route carries its own admin gate, so no mount-level auth here.
   // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(BASE, awakeningRouter);
   app.use(BASE, agentProactivityRouter);
   // No mount-level auth on /webhook by design: it mixes auth schemes per route.
   // /result and /progress are runtime callbacks (service assertion + run token);
@@ -334,7 +326,6 @@ function mountRunAndWebhooks(app: Express): void {
   app.use(`${BASE}/flow/agent`, agentFlowActionRouter);
   app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
   // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(`${BASE}/scheduled-jobs`, requireAuth, requireNoAccessToken, scheduledJobsRouter);
   // Runtime only: the ask-question tool stores questions here (service assertion);
   // flow-action consumes them through the module's atomic Redis helper.
   app.use(`${BASE}/pending-questions`, requireRuntime, pendingQuestionsRouter);
