@@ -34,7 +34,7 @@ const DEFAULT_XYNE_AI_VISION_MODEL_NAME = 'private-large';
 // Other agents defaults
 const DEFAULT_TICKET_DUPLICATE_MODEL = 'glm-flash-experimental';
 const DEFAULT_TITLE_GENERATOR_MODEL = 'glm-flash-experimental';
-const DEFAULT_TAG_GENERATION_MODEL = 'private-large';
+const DEFAULT_TAG_GENERATION_MODEL = 'glm-flash-experimental';
 const DEFAULT_SHADOW_TAG_GENERATION_ENABLED = false;
 const DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED = false;
 const DEFAULT_TAG_GENERATION_JEV_ENABLED = false;
