@@ -13,6 +13,14 @@ window.__APP_VERSION__ = __APP_VERSION__;
 
 installErrorReporting();
 
+window.addEventListener('vite:preloadError', event => {
+  const lastReloadAt = Number(sessionStorage.getItem('vite-preload-reload-at') ?? 0);
+  if (Date.now() - lastReloadAt < 10_000) return;
+  sessionStorage.setItem('vite-preload-reload-at', String(Date.now()));
+  event.preventDefault();
+  window.location.reload();
+});
+
 // Register Service Worker for docs preview and push notifications
 // Note: Service Workers are not supported on custom protocols (xyne-spaces://, xyne-spaces-dev://, etc.)
 const isCustomProtocol = window.location.protocol.startsWith('xyne-spaces');

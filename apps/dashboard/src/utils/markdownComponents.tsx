@@ -8,7 +8,7 @@ import { copyTextToClipboard } from './clipboardUtils';
 import { MermaidBlock } from '../components/Markdown/MermaidBlock';
 import { FilesystemBlock } from '../components/Markdown/FilesystemBlock';
 import { D2Block } from '../components/Markdown/D2Block';
-import { ChartBlock } from '../components/Markdown/ChartBlock';
+import { lazyComponent } from './lazyComponent';
 import { ClawCitationGroup } from '../components/Chat/XyneAISidebar/components/ClawCitationGroup';
 import { ThreadCitationChip } from '../components/ui/MessageBubble/ThreadCitationChip';
 import { parseCiteGroupHref } from '../components/ui/TipTapExtensions/CitationMark';
@@ -19,6 +19,10 @@ import {
   parseInternalXyneLink,
 } from '../components/Chat/RenderMessageWithHTML/internalLinkUtils';
 import type { ToolInvocation } from '../components/Chat/XyneAISidebar/utils/XyneAITypes';
+
+const ChartBlock = lazyComponent(async () => ({
+  default: (await import('../components/Markdown/ChartBlock/ChartBlock')).ChartBlock,
+}));
 
 /**
  * Optional claw-citation context. When passed, the `a` override intercepts the

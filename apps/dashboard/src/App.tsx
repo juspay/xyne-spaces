@@ -1,5 +1,5 @@
 import './App.css';
-import { ReactElement, useEffect } from 'react';
+import { ReactElement, Suspense, useEffect } from 'react';
 import { AuthProvider } from './providers/AuthProvider';
 import { AnalyticsProvider } from './providers/AnalyticsProvider';
 import { RouterProvider } from 'react-router-dom';
@@ -18,6 +18,7 @@ import { KeyboardProvider } from './contexts/KeyboardContext';
 import { SwitchLoadingOverlay } from './components/SwitchLoadingOverlay/SwitchLoadingOverlay';
 import { InterruptGuard } from './components/InterruptGuard/InterruptGuard';
 import { WorkspaceSwitchToastListener } from './components/WorkspaceSwitchToastListener';
+import { DelayedSpinner } from './components/ui/DelayedSpinner';
 import { TRUSTED_ORIGINS } from '@xyne/shared';
 import {
   isSandboxViewLink,
@@ -176,7 +177,13 @@ const App = (): ReactElement => {
                     <main className='h-screen' style={{ background: 'var(--root-bg)' }}>
                       <Wallpaper />
                       <StableRouterContext.Provider value={stableRouter}>
-                        <RouterProvider router={router}></RouterProvider>
+                        <Suspense
+                          fallback={
+                            <DelayedSpinner className='flex h-full items-center justify-center' />
+                          }
+                        >
+                          <RouterProvider router={router}></RouterProvider>
+                        </Suspense>
                       </StableRouterContext.Provider>
                     </main>
                     <SwitchLoadingOverlay />
