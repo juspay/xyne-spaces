@@ -1,13 +1,15 @@
 #!/bin/bash
 # One-time setup for the Ming call sandbox. Safe to re-run: each step skips or redoes cleanly.
 #   1. checks Docker, psql and the local dev stack
-#   2. writes .env (asks for the Ming server; generates a bot password if none is given)
-#   3. creates the bot's Xyne login (re-running resets it to the password in .env)
+#   2. writes .env (asks for the Ming server)
+#   3. checks that new calls are created unencrypted (Ming has no call key yet)
 #   4. recreates the dev LiveKit container with a config whose media ports work locally
 #   5. builds the sandbox image
 #
+# Ming joins calls as a LiveKit agent participant, so there is no bot account to create.
+#
 # Usage: ./setup.sh
-# Non-interactive: MING_HOST=host:port [BOT_PASSWORD=…] [BACKEND_DIR=path/to/apps/backend] ./setup.sh
+# Non-interactive: MING_HOST=host:port [BACKEND_DIR=path/to/apps/backend] ./setup.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -41,22 +43,19 @@ if [ -n "$ming" ]; then env_set MING_HOST "$ming"; ok "MING_HOST=$ming"; else wa
 if [ -n "$ming" ]; then
   http_ok "http://$ming/health" && ok "Ming server reachable" || warn "Can't reach http://$ming right now (VPN off?)"
 fi
-password="${BOT_PASSWORD:-$(env_get BOT_PASSWORD)}"
-if [ -z "$password" ]; then password="ming-$(openssl rand -hex 8)"; ok "generated a bot password"; fi
-env_set BOT_PASSWORD "$password"
-email="$(env_get BOT_EMAIL)"; email="${email:-ming-bot@xyne.ai}"; env_set BOT_EMAIL "$email"
 if [ -z "$(env_get DATABASE_URL)" ]; then
   db="$(grep -E '^DATABASE_URL=' "$BACKEND_DIR/.env.local" | cut -d= -f2- | tr -d '"')"
   [ -n "$db" ] && env_set DATABASE_URL "${db%%\?*}" && ok "DATABASE_URL taken from the backend config"
 fi
 
-step "3. Bot login ($email)"
-if out="$(cd "$BACKEND_DIR" && pnpm exec dotenv -e .env.local -- pnpm exec tsx scripts/create-dev-login.ts "$email" "$password" 2>&1)"; then
-  echo "$out" | grep -E "✅" | sed 's/^ */  /'
-  ok "the bot signs in with the password in .env"
+step "3. Call encryption"
+# Calls are end-to-end encrypted and Ming doesn't fetch the call key yet, so it could neither hear
+# nor be heard. The backend's dev-only switch creates new calls unencrypted.
+if grep -qE '^LOCAL_DISABLE_CALL_E2EE="?true"?' "$BACKEND_DIR/.env.local"; then
+  ok "LOCAL_DISABLE_CALL_E2EE=true in the backend config"
 else
-  echo "$out" | tail -5 | sed 's/^/  /'
-  fail "couldn't create the bot login (does $BACKEND_DIR have node_modules and a generated Prisma client?)"
+  warn "add LOCAL_DISABLE_CALL_E2EE=true to $BACKEND_DIR/.env.local and restart the backend;"
+  warn "until then Ming joins calls but hears only noise and nobody hears or sees it"
 fi
 
 step "4. LiveKit"
@@ -69,9 +68,9 @@ docker build -q -t ming-call-sandbox . >/dev/null && ok "built ming-call-sandbox
 
 step "Done. Next:"
 cat <<'EOF'
-  ./run.sh          start the bot (signs in, then waits for a call)
+  ./run.sh          start the bot (waits for a call)
   ./autojoin.sh     keep running: sends the bot into every new call
   Watch its screen: http://localhost:6080/vnc.html?autoconnect=1&resize=scale
 
-  Calls must be unencrypted for the bot's mic to work (see "Known problems" in README.md).
+  Calls must be unencrypted for now (step 3, and "Known problems" in README.md).
 EOF

@@ -16,9 +16,9 @@ spec:
         - secretRef: { name: ming-bot-env }
       env:
         # No host networking in a microVM: make the sandbox's localhost reach the Mac
-        # (192.168.5.2 from inside Lima), so the dashboard's built-in localhost URLs work.
+        # (192.168.5.2 from inside Lima), so LIVEKIT_URL=ws://localhost:7880 reaches the dev LiveKit.
         - { name: FORWARD_HOST, value: "192.168.5.2" }
-        - { name: FORWARD_TCP_PORTS, value: "5173 3001 4848 4849 7880 7881 9000" }
+        - { name: FORWARD_TCP_PORTS, value: "7880 7881" }
         - { name: FORWARD_UDP_PORTS, value: "7882" }
         # Reached through the ming-bot Service (and kata/up.sh's forwards to the Mac).
         - { name: CONTROL_HOST, value: "0.0.0.0" }

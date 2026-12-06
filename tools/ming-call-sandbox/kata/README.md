@@ -31,8 +31,8 @@ The bot's screen is still at http://localhost:6080/vnc.html. Stop the VM with `l
   writes `/etc/kata-containers/configuration.toml`, reserves huge pages, installs k3s and adds the
   `kata` RuntimeClass, then runs a smoke-test pod.
 - `ming-bot.yaml`: the pod and its Service. With no host networking, the entrypoint forwards
-  `localhost:5173/3001/4848/7880/7881` (and UDP 7882) to the Mac (`192.168.5.2` from inside Lima),
-  so the dashboard's built-in localhost URLs still work.
+  `localhost:7880/7881` (and UDP 7882) to the Mac (`192.168.5.2` from inside Lima), so the agent
+  reaches the dev LiveKit at the same `ws://localhost:7880` as in Docker.
 - `up.sh`: builds and imports the image, creates the `ming-bot-env` Secret from `../.env`, starts the
   pod, and forwards the VM's `localhost:7700/6080` to it (Lima carries those to the Mac).
 
@@ -54,7 +54,7 @@ Cloud Hypervisor (hangs here even with the fixes).
 
 ## Known gaps
 
-- The first page load in a cold microVM can take over 30 s; sign-in retries up to three times.
+- The first page load in a cold microVM can take over 30 s.
 - `kubectl logs` / `exec` time out (the API server can't reach the kubelet inside Lima); read logs
   with `limactl shell ming-kata -- sudo k3s crictl logs <container>` instead.
-- Call end-to-end encryption still blocks the bot's mic, as in Docker (see the main README).
+- Calls must be unencrypted (`LOCAL_DISABLE_CALL_E2EE=true` in the backend), as in Docker (see the main README).

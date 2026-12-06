@@ -1,12 +1,13 @@
 // The voice loop between the call and Ming's realtime session.
 //
-//   call audio ─► PulseAudio call_out.monitor ─► parec ─► (turn detection) ─► Ming realtime
-//   Ming audio ─► pacat ─► ming_out ─► ming_mic (Chromium's microphone) ─► call
+//   the owner's mic track ─► 20 ms frames (../livekit/audio.js) ─► (turn detection) ─► Ming realtime
+//   Ming audio ─► Ming's own mic track ─► call
 //
-// The speaker and the mic are separate PulseAudio devices, so Ming never hears itself.
+// Ming hears only the person who owns it (../livekit/control.js), never itself or anyone else.
 // Ming's server takes manual turns only, so this file decides when a speaker has finished.
-import { spawn } from 'node:child_process';
 import { CFG } from '../config.js';
+import { listenToCall, voice } from '../livekit/audio.js';
+import { onOwnerChange } from '../livekit/control.js';
 import { runTool } from '../tools/index.js';
 import { log } from '../util.js';
 import { parseToolArgs, SAMPLE_RATE, transcribe } from './client.js';
@@ -23,45 +24,46 @@ const MAX_AUDIO_TURNS = 16;
 
 const INSTRUCTIONS = `You are Ming, an AI teammate taking part in a live Xyne video call, speaking out loud.
 Keep replies short and conversational (one to three sentences) unless asked for detail. English only.
+One person at a time talks with you: they have control of you in the call app, and app notes tell you
+who it is. Everyone in the call hears you, but you hear only that person.
 You have a web browser and can share your screen, but you only share it when someone asks you to.
 When someone asks you to open, show or look up something, say in a few words that you're doing it;
 the app does it in your browser automatically. If they want to see it, they can ask you to share your screen.`;
 
 class MingBridge {
-  running = false; ws = null; recorder = null; player = null;
+  running = false; ws = null; unlisten = null;
   // turn detection
   capturing = false; turn = []; preroll = []; loud = 0; quiet = 0; speechMs = 0; noiseFloor = 0.003; interruptMs = 0;
   // responses
   responseActive = false; pendingCreate = false; currentResponse = null; cancelled = new Set(); playEndAt = 0; aiText = '';
   // session rotation
   history = []; audioTurns = 0; sessionGen = 0; captureGen = 0; lastTurnPcm = null; retryPcm = null;
+  owner = null;   // { id, name } of the person Ming is talking with, or null
+  turnsHeard = 0;  // turns of speech taken (GET /status; test/ownership.mjs counts them)
 
   start() {
     if (this.running) return;
     this.running = true;
+    this.owner = null;
     this.connect();
-    this.recorder = spawn('parec', ['--device=call_out.monitor', '--format=s16le', `--rate=${SR}`, '--channels=1', '--latency-msec=20', '--raw']);
-    let buf = Buffer.alloc(0);
-    this.recorder.stdout.on('data', (d) => {
-      buf = Buffer.concat([buf, d]);
-      while (buf.length >= FRAME * 2) { this.onFrame(Buffer.from(buf.subarray(0, FRAME * 2))); buf = buf.subarray(FRAME * 2); }
-    });
-    this.recorder.on('exit', (code) => this.running && log('[ming] parec exited', code));
-    this.newPlayer();
+    this.unlisten = listenToCall((frame) => this.onFrame(frame));
+    this.cutPlayback();
     log('[ming] bridge started');
   }
 
   stop() {
     this.running = false;
     try { this.ws?.close(); } catch {}
-    this.recorder?.kill(); this.player?.kill();
+    this.unlisten?.(); this.unlisten = null;
+    this.cutPlayback();
+    // A fresh capture state for the next call.
+    this.capturing = false; this.turn = []; this.preroll = []; this.loud = 0;
+    log('[ming] bridge stopped');
   }
 
-  // A fresh pacat each time playback is cut off, which drops whatever audio was still queued.
-  newPlayer() {
-    this.player?.kill();
-    this.player = spawn('pacat', ['--playback', '--device=ming_out', '--format=s16le', `--rate=${SR}`, '--channels=1', '--latency-msec=40', '--raw']);
-    this.player.stdin.on('error', () => {});
+  // Drops whatever of Ming's audio is still queued.
+  cutPlayback() {
+    voice.clear();
     this.playEndAt = 0;
   }
 
@@ -106,7 +108,7 @@ class MingBridge {
           audio: { input: { turn_detection: null }, output: { voice: CFG.voice } } } });
         this.sessionGen++; this.audioTurns = 0;
         if (this.history.length) {
-          const lines = this.history.slice(-14).map((h) => `${h.role === 'user' ? 'User' : 'You'}: ${h.text}`).join('\n');
+          const lines = historyLines(this.history.slice(-14), 'You');
           this.appNote(`The call continues in a fresh session. The conversation so far, most recent last:\n${lines}\nCarry on naturally.`);
         }
         if (this.retryPcm) { const pcm = this.retryPcm; this.retryPcm = null; this.sendTurn(pcm); }
@@ -117,7 +119,7 @@ class MingBridge {
       case 'response.output_audio.delta': {
         if (this.cancelled.has(m.response_id)) break;
         const pcm = Buffer.from(m.delta, 'base64');
-        this.player.stdin.write(pcm);
+        voice.write(pcm);
         this.playEndAt = Math.max(Date.now(), this.playEndAt) + (pcm.length / 2 / SR) * 1000;
         break;
       }
@@ -149,11 +151,31 @@ class MingBridge {
       content: [{ type: 'input_text', text: `[App note: ${text} Don't mention this note.]` }] } });
   }
 
-  remember(role, text) { this.history.push({ role, text }); if (this.history.length > 40) this.history.shift(); }
+  // role: 'user' (with the speaker's name), 'assistant', or 'note' (a handover).
+  remember(role, text, name) { this.history.push({ role, text, name }); if (this.history.length > 40) this.history.shift(); }
+
+  // A new owner, or none: drop the half-heard turn and whatever Ming is saying, then tell Ming who
+  // it is talking with now. The conversation carries on: the screen and history are shared.
+  handover(owner, previous) {
+    this.owner = owner;
+    if (!this.running) return;
+    if (this.capturing) { this.capturing = false; this.turn = []; this.loud = 0; this.send({ type: 'input_audio_buffer.clear' }); }
+    this.preroll = [];
+    if (this.playing || this.responseActive) this.interrupt();
+    if (!owner) {
+      this.remember('note', `${previous?.name ?? 'The owner'} stopped talking with Ming`);
+      this.appNote(`${previous?.name ?? 'The person you were talking with'} has stopped talking with you. Nobody is talking with you now.`);
+      return;
+    }
+    this.remember('note', `${owner.name} is now talking with Ming${previous ? `, taking over from ${previous.name}` : ''}`);
+    this.appNote(`${owner.name} now has control of you and is the only person you can hear` +
+      `${previous ? `; until now you were talking with ${previous.name}` : ''}. Greet ${owner.name} by name in a few words.`);
+    this.respond();
+  }
 
   interrupt() {
     if (this.currentResponse) { this.cancelled.add(this.currentResponse); this.send({ type: 'response.cancel' }); }
-    this.newPlayer();
+    this.cutPlayback();
     log('[ming] interrupted');
   }
 
@@ -192,6 +214,7 @@ class MingBridge {
     if (this.speechMs < MIN_SPEECH_MS) { this.send({ type: 'input_audio_buffer.clear' }); return; }
     if (this.playing || this.responseActive) this.interrupt();
     this.lastTurnPcm = pcm;
+    this.turnsHeard++;
     log(`[ming] heard ${(pcm.length / 2 / SR).toFixed(1)}s of speech, replying`);
     if (this.audioTurns >= MAX_AUDIO_TURNS) { this.retryPcm = pcm; this.rotate(`${this.audioTurns} turns`); }
     else if (this.captureGen !== this.sessionGen) { this.send({ type: 'input_audio_buffer.clear' }); this.sendTurn(pcm); }   // session changed mid-turn
@@ -212,12 +235,12 @@ class MingBridge {
     const text = await transcribe(pcm);
     if (!text) return;
     log(`[ming] heard: "${text}"`);
-    this.remember('user', text);
+    this.remember('user', text, this.owner?.name);
     // Background audio (music, other voices) gets transcribed too, so only clear English
     // requests are allowed to drive the browser.
     const ascii = text.replace(/[^\x20-\x7e]/g, '').length / text.length;
     if (ascii < 0.9 || !COMMAND_WORDS.test(text)) return;
-    const recent = this.history.slice(-7, -1).map((h) => `${h.role === 'user' ? 'User' : 'Ming'}: ${h.text}`).join('\n');
+    const recent = historyLines(this.history.slice(-7, -1), 'Ming');
     for (const call of await route(text, recent)) {
       const args = parseToolArgs(call.function.arguments);
       log('[ming] tool', call.function.name, JSON.stringify(args));
@@ -229,4 +252,10 @@ class MingBridge {
   }
 }
 
+// The conversation as text lines; `you` names Ming's own lines.
+function historyLines(items, you) {
+  return items.map((h) => (h.role === 'note' ? `(${h.text})` : `${h.role === 'assistant' ? you : h.name || 'User'}: ${h.text}`)).join('\n');
+}
+
 export const bridge = new MingBridge();
+onOwnerChange((owner, previous) => bridge.handover(owner, previous));

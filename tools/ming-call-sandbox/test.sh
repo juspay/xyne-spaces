@@ -1,8 +1,9 @@
 #!/bin/bash
 # End-to-end checks against a running bot (Docker or Kata), through its control API.
-# Usage: ./test.sh            all checks, including a real call the bot starts in #general
-#        ./test.sh --no-call  skip the call checks (no call is started)
-# Needs: the bot running (./run.sh or kata/up.sh), the dev stack, Ming reachable, psql for the call checks.
+# Usage: ./test.sh            all checks, including joining the newest active call as an agent
+#        ./test.sh --no-call  skip the call checks
+# Needs: the bot running (./run.sh or kata/up.sh) and its image built, the dev stack, Ming reachable, and for the call
+# checks psql plus a call you have started in the dashboard (created with LOCAL_DISABLE_CALL_E2EE=true).
 set -uo pipefail
 cd "$(dirname "$0")"
 API="${CONTROL:-http://localhost:7700}"
@@ -19,7 +20,7 @@ tool()  { curl -s -m "${4:-180}" -X POST -G "$API/tool" --data-urlencode "name=$
 post()  { curl -s -m "${2:-240}" -X POST "$API$1"; }
 
 echo "Bot"
-check "control API answers" "$(get /status 10)" '"callUrl"'
+check "control API answers" "$(get /status 10)" '"inCall"'
 
 echo "Router (words -> tools; needs the Ming server)"
 check "search request"                "$(route 'search for livekit docs')"                       '"search_web"'
@@ -47,14 +48,26 @@ check "clear"           "$(tool clear_whiteboard '{}' 'clear excalidraw')"      
 echo "Guards"
 check "'next slide' doesn't stop sharing" "$(tool set_screen_share '{"on":false}' 'next slide')" 'stays on'
 
+echo "Ownership (a temporary room with three fake people; the bot must not be in a call)"
+# Runs agent/test/ownership.mjs from the bot's image, which has its dependencies.
+while IFS= read -r line; do
+  case "$line" in
+    PASS\ *) pass=$((pass+1)); printf '  \033[32mPASS\033[0m %s\n' "${line#PASS }" ;;
+    FAIL\ *) fail=$((fail+1)); printf '  \033[31mFAIL\033[0m %s\n' "${line#FAIL }" ;;
+  esac
+done < <(docker run --rm --network host -e CONTROL="$API" --entrypoint node ming-call-sandbox /agent/test/ownership.mjs 2>&1)
+
 if [ "$CALL" = 1 ]; then
-  echo "Call (the bot starts a call in #general)"
+  echo "Call (Ming joins the newest active call as an agent)"
   [ -f .env ] && set -a && . ./.env && set +a
   db="${DATABASE_URL:-$(grep -E '^DATABASE_URL=' ../../apps/backend/.env.local 2>/dev/null | cut -d= -f2- | tr -d '"')}"; db="${db%%\?*}"
-  channel="$(psql "$db" -Atc "select '/' || \"workspaceId\" || '/chat/dir/' || id from channels where name='general' order by \"createdAt\" limit 1" 2>/dev/null)"
-  if [ -z "$channel" ]; then fail=$((fail+1)); echo "  FAIL couldn't find #general in the database (set DATABASE_URL)"; else
-    check "start a call"          "$(post "/start-call?channel=$channel" 300)"                  '"ok":true'
+  call="$(psql "$db" -Atc "select \"externalId\" from calls where status='ACTIVE' order by \"createdAt\" desc limit 1" 2>/dev/null)"
+  if [ -z "$call" ]; then fail=$((fail+1)); echo "  FAIL no active call: start one in the dashboard first (or run with --no-call)"; else
+    check "join the call"         "$(post "/join?url=/call/$call" 120)"                         '"ok":true'
+    check "in the call as agent"  "$(get /status 10)"                                           '"inCall":true.*"identity":"agent-'
     check "voice bridge running"  "$(get /status 10)"                                           '"bridge":true'
+    check "mic off"               "$(post '/mic?on=false' 30)"                                  '"ok":true'
+    check "mic on"                "$(post '/mic?on=true' 30)"                                   '"ok":true'
     check "screen share on"       "$(tool set_screen_share '{"on":true}' 'share your screen')"  'sharing is now on'
     check "screen share off"      "$(tool set_screen_share '{"on":false}' 'stop sharing your screen')" 'sharing is now off'
     check "call whiteboard: draw" "$(tool draw_diagram '{"nodes":[{"id":"a","label":"Start","shape":"ellipse"},{"id":"b","label":"Agent"},{"id":"c","label":"Call"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c","label":"joins"}]}' 'draw it on the call whiteboard' 300)" 'on the call whiteboard'

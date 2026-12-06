@@ -14,6 +14,7 @@ import {
   livekitService,
   getHostControls,
   hasTurnedOffHostControl,
+  isVoiceAgentIdentity,
 } from '@/services/liveKitService';
 import { callHostControlService } from '@/services/callHostControlService';
 import { isTrackTurnedOffByHostControls } from '@/services/callHostControlUtils';
@@ -354,8 +355,10 @@ export class LiveKitWebhookController {
     // Skip agent participants — but record that this call's dispatched agent actually
     // joined, so dispatchStatus reflects reality (and the ~9s unclaimed-job check
     // doesn't fire a needless redispatch for a dispatch that in fact succeeded).
+    // A voice agent isn't the dispatched transcription agent, so it doesn't count.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
+      if (isVoiceAgentIdentity(participant.identity)) return;
       const existingCall = await repositories.calls.findByExternalId(roomName).catch(() => null);
       if (existingCall) {
         await repositories.calls.update(existingCall.id, {
@@ -507,9 +510,10 @@ export class LiveKitWebhookController {
     // Skip agent participants early — but trigger recovery: the agent leaving mid-call
     // needs a redispatch to the SAME pinned agent, not a silent skip. This is what keeps
     // a call transcribed through a worker crash once explicit dispatch has replaced the
-    // ambient automatic-dispatch pool.
+    // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
+      if (isVoiceAgentIdentity(participant.identity)) return;
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {

@@ -37,7 +37,7 @@ limactl shell "$VM" -- sudo bash -s < "$here/vm-setup.sh"
 cat <<EOF
 
 Done. Next (from tools/ming-call-sandbox):
-  ./setup.sh                          if you haven't yet: .env, bot login, LiveKit
+  ./setup.sh                          if you haven't yet: .env, LiveKit, image
   docker rm -f ming-call-sandbox      stop the Docker bot if it runs (same ports)
   ./kata/up.sh                        start the bot in a Kata microVM
   ./autojoin.sh                       send it into every new call

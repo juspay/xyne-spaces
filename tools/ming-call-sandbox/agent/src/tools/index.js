@@ -1,13 +1,11 @@
 // Runs the tools the router picks (schemas in ./schemas.js).
-import { CFG } from '../config.js';
-import { openWork, workPage } from '../browsers.js';
-import { shareScreen } from '../xyne/call.js';
+import { setScreenShare as shareScreen } from '../livekit/screen.js';
 import { clickText, goBack, openResult, openWebsite, readPage, scrollPage, searchWeb, typeText } from './browsing.js';
 import { callWhiteboardOpen } from './whiteboard/call-whiteboard.js';
 import { whiteboardTool } from './whiteboard/index.js';
 
-// Tools share one mouse and one keyboard, and a drawing holds the mouse button down across many
-// strokes, so tools run strictly one at a time; otherwise a click elsewhere drags the pen across the board.
+// Tools share the work browser's one mouse and keyboard (an Excalidraw drawing is a click, a paste
+// and key presses), and call-whiteboard strokes must arrive in order, so tools run one at a time.
 let queue = Promise.resolve();
 export function runTool(name, args, spokenText = '') {
   const run = queue.then(() => runToolNow(name, args, spokenText));
@@ -37,7 +35,6 @@ async function setScreenShare(on, spokenText) {
   // The router sometimes reads "next slide" as "stop sharing", so stopping needs the words.
   if (!on && !/\b(stop|turn off|end|quit|disable)\b.*\bshar/i.test(spokenText)) return 'Screen sharing stays on: nobody asked to stop it.';
   if (on && (await callWhiteboardOpen())) return 'The call whiteboard is open, which replaces screen sharing; close it first to share the screen.';
-  if (on && !workPage) await openWork(CFG.openUrl);   // give the shared screen something to show
   await shareScreen(on);
   return `Screen sharing is now ${on ? 'on' : 'off'}.`;
 }

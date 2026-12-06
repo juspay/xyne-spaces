@@ -118,6 +118,8 @@ class CallEncryptionService {
    * (sealed to its job) and egress (the recording template, see canRecordEncryptedCalls).
    */
   stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
+    // Local only: lets a participant without the call key (the Ming sandbox's agent) be heard and seen.
+    if (process.env.LOCAL_DISABLE_CALL_E2EE === 'true' && config.env !== 'production') return undefined;
     if (params.callType !== CallType.HEADLESS) return { enabled: true };
     return params.clientSupportsEncryption === true && this.canRecordEncryptedCalls() ? { enabled: true } : undefined;
   }

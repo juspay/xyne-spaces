@@ -18,6 +18,7 @@ import {
   attachRoomEncryption,
   createRoomEncryptionOptions,
 } from '../utils/callEncryption';
+import { isVoiceAgentIdentity } from '../utils/livekitAgent';
 import { endRecording, readEgressParams, startRecording, type EgressParams } from './egress';
 
 /** Start recording this long after joining even if nobody publishes anything yet. */
@@ -63,12 +64,15 @@ async function joinEncrypted(params: EgressParams): Promise<Room> {
 }
 
 /**
- * A person in the call: not the recorder itself (local, hidden egress), another egress, or an
- * agent (the transcription agent has no video and would only be an empty tile). Same rule as
- * the backend's isHumanParticipant.
+ * Who the recording shows: people and voice agents. Not the recorder itself (local, hidden
+ * egress), another egress, or the transcription agent (it has no video and would only be an
+ * empty tile). A voice agent (agent-voice-*) is a participant people talk to, so its screen
+ * share and tile are recorded like anyone's.
  */
-const isPerson = (p: Participant): boolean =>
-  !p.isLocal && !p.isAgent && p.kind !== ParticipantKind.EGRESS && !p.identity.startsWith('agent-');
+const isRecorded = (p: Participant): boolean =>
+  !p.isLocal &&
+  p.kind !== ParticipantKind.EGRESS &&
+  (isVoiceAgentIdentity(p.identity) || (!p.isAgent && !p.identity.startsWith('agent-')));
 
 /** A camera that is actually sending video (published and not turned off). */
 const hasVideo = (t: TrackReferenceOrPlaceholder): boolean =>
@@ -89,7 +93,7 @@ function CallLayout({ layout }: { layout: string }): ReactElement {
       { source: Track.Source.Camera, withPlaceholder: true },
     ],
     { onlySubscribed: false },
-  ).filter(t => isPerson(t.participant));
+  ).filter(t => isRecorded(t.participant));
   const screenShares = tracks.filter(t => t.source === Track.Source.ScreenShare && hasVideo(t));
   const cameraTiles = tracks.filter(t => t.source === Track.Source.Camera);
   const liveCameras = cameraTiles.filter(hasVideo);

@@ -1,30 +1,30 @@
-// Ming call bot: a real Chromium on the sandbox's virtual screen joins a Xyne call as an ordinary
-// participant, and its call audio is bridged to Ming. See ../../README.md for the big picture.
+// Ming call bot: joins a Xyne call as a LiveKit agent participant (no Xyne account), bridges the
+// call's audio to Ming, and shares the sandbox's virtual screen. See ../../README.md for the big picture.
 import { CFG } from './config.js';
-import { closeBrowsers, launchCallBrowser } from './browsers.js';
+import { closeBrowsers } from './browsers.js';
 import { startControlServer } from './control-server.js';
+import { joinCall, leaveCall, onJoin, onLeave } from './livekit/call.js';
 import { bridge } from './ming/bridge.js';
 import { log } from './util.js';
-import { joinCall } from './xyne/call.js';
-import { ensureLoggedIn } from './xyne/session.js';
+// Registered for their join hooks: Ming's mic track, who owns Ming, and the whiteboard's state.
+import './livekit/audio.js';
+import './livekit/control.js';
+import './livekit/whiteboard.js';
 
-if (!CFG.mingHost) log('[config] MING_HOST is not set: the bot can join calls but Ming cannot hear or speak');
+if (!CFG.mingHost) log('[config] MING_HOST is not set: Ming can join calls but cannot hear or speak');
 
+onJoin(() => bridge.start());
+onLeave(() => bridge.stop());
 startControlServer();
-await launchCallBrowser();
-// A cold browser can be slow to load the dashboard (much slower in a nested Kata microVM), so retry.
-for (let attempt = 1; attempt <= 3; attempt++) {
-  try { await ensureLoggedIn(); break; } catch (e) { log(`[xyne] sign-in attempt ${attempt} failed:`, e.message); }
-}
 
 if (CFG.callUrl) {
-  await joinCall(CFG.callUrl).then(() => bridge.start()).catch((e) => log('[xyne] join failed:', e.message));
+  await joinCall(CFG.callUrl).catch((e) => log('[call] join failed:', e.message));
 } else {
-  log('[xyne] waiting for a call: POST /join?url=<call link>');
+  log('[call] waiting for a call: POST /join?url=<call link>');
 }
 
 process.on('SIGTERM', async () => {
-  bridge.stop();
+  await leaveCall();
   await closeBrowsers();
   process.exit(0);
 });

@@ -1,54 +1,29 @@
 // The call's own whiteboard (apps/dashboard/src/components/Call/CallWhiteboard). It only has a
-// freehand pen, synced to everyone over LiveKit data messages, so the bot draws with real mouse
-// drags on its call page: shapes and arrows as line strokes, text traced by ./hershey.js.
-import { callPage } from '../../browsers.js';
-import { control, inCall } from '../../xyne/call.js';
+// freehand pen, so diagrams are line strokes and text is traced by ./hershey.js. Strokes go out as
+// the whiteboard's own LiveKit data messages (../../livekit/whiteboard.js), the same ones a
+// person's pen sends, so everyone's board shows them.
+import { inCall } from '../../livekit/call.js';
+import { board, sendWhiteboard } from '../../livekit/whiteboard.js';
+import { CFG } from '../../config.js';
 import { sleep } from '../../util.js';
 import { labelStrokes } from './hershey.js';
 import { edgePoints, layoutDiagram } from './layout.js';
 
-// The mini call window shows a small preview of the board too; draw only on the biggest surface.
-const SURFACE = 'div.touch-none:has(> canvas)';
+// Points are fractions (0..1) of each viewer's board, so drawings are laid out on the board's
+// usual 16:9 shape (callWhiteboardStore's default 1600 x 900 viewport).
+const SURFACE_W = 1600, SURFACE_H = 900;
+const PEN = { color: '#111827', width: 2 };   // the board's default colour; a thin pen keeps traced letters legible
+const STROKE_GAP_MS = 15;                     // a short pause per stroke, so the drawing appears instead of flashing in
 
-export const callWhiteboardOpen = () => callPage.locator(SURFACE).last().isVisible().catch(() => false);
-
-async function biggestSurface() {
-  const index = await callPage.locator(SURFACE).evaluateAll((els) => {
-    let best = -1, area = 0;
-    els.forEach((el, i) => { const r = el.getBoundingClientRect(); if (r.width * r.height > area && el.offsetParent) { area = r.width * r.height; best = i; } });
-    return best;
-  });
-  return index < 0 ? null : callPage.locator(SURFACE).nth(index);
-}
-
-// "Ready" means the full-size board with its toolbar, not just the preview.
-const boardReady = async () => (await control('Whiteboard_Set_Tool_Pen').isVisible().catch(() => false)) && !!(await biggestSurface());
+export const callWhiteboardOpen = async () => inCall() && board.isOpen;
 
 export async function openCallWhiteboard() {
-  if (await boardReady()) return 'The call whiteboard is open.';
-  if (!(await inCall())) throw new Error('I am not in a call, so there is no call whiteboard');
-  // Expand the mini window first: if someone already opened the shared board it then shows full
-  // size, and clicking the toggle would close it for everyone.
-  const expand = callPage.getByRole('button', { name: 'Expand' }).first();
-  if (await expand.isVisible().catch(() => false)) { await expand.click(); await sleep(1500); }
-  if (!(await boardReady())) {
-    if (!(await control('TOGGLE_WHITEBOARD').isVisible().catch(() => false))) { await control('OPEN_CALL_TOOLS_MENU').click(); await sleep(500); }
-    await control('TOGGLE_WHITEBOARD').click();
-    await control('Whiteboard_Set_Tool_Pen').waitFor({ state: 'visible', timeout: 15000 });
-  }
-  await control('Whiteboard_Set_Tool_Pen').click().catch(() => {});
-  await setPenWidth(2);
-  await sleep(500);
+  if (!inCall()) throw new Error('I am not in a call, so there is no call whiteboard');
+  if (board.isOpen) return 'The call whiteboard is open.';
+  await sendWhiteboard({ type: 'WHITEBOARD_VISIBILITY', isOpen: true });
+  board.isOpen = true;
+  await sleep(800);   // let everyone's board open before the strokes arrive
   return 'Opened the call whiteboard for everyone in the call.';
-}
-
-// A thin pen keeps the traced lettering legible. The slider is a React-controlled range input, so
-// set it through the native value setter and fire the input event React listens to.
-async function setPenWidth(width) {
-  await control('Whiteboard_Set_Stroke_Width').evaluate((el, w) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(w));
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  }, width).catch(() => {});
 }
 
 // ---- strokes, in diagram units
@@ -71,19 +46,23 @@ function boundsOf(polylines, pad = 20) {
   return { minX: Math.min(...xs) - pad, minY: Math.min(...ys) - pad, maxX: Math.max(...xs) + pad, maxY: Math.max(...ys) + pad };
 }
 
-// Draws polylines (diagram units) scaled to fit the board: one mouse drag per polyline.
+// Sends polylines (diagram units) scaled to fit the board, one finished stroke per polyline.
+// A WHITEBOARD_STROKE_END carrying the whole stroke is enough for receivers to add it.
 async function paint(polylines, bounds) {
-  const r = await (await biggestSurface())?.boundingBox();
-  if (!r) throw new Error('whiteboard surface not found');
   const margin = 0.07, { minX, minY, maxX, maxY } = bounds;
-  const k = Math.min((r.width * (1 - 2 * margin)) / (maxX - minX || 1), (r.height * (1 - 2 * margin)) / (maxY - minY || 1), 1.6);
-  const ox = r.x + (r.width - (maxX - minX) * k) / 2 - minX * k, oy = r.y + (r.height - (maxY - minY) * k) / 2 - minY * k;
-  const mouse = callPage.mouse;
-  for (const [[x0, y0], ...rest] of polylines) {
-    await mouse.move(ox + x0 * k, oy + y0 * k);
-    await mouse.down();
-    for (const [x, y] of rest) await mouse.move(ox + x * k, oy + y * k);
-    await mouse.up();
+  const k = Math.min((SURFACE_W * (1 - 2 * margin)) / (maxX - minX || 1), (SURFACE_H * (1 - 2 * margin)) / (maxY - minY || 1), 2);
+  const ox = (SURFACE_W - (maxX - minX) * k) / 2 - minX * k, oy = (SURFACE_H - (maxY - minY) * k) / 2 - minY * k;
+  const fraction = (v) => Math.round(Math.min(1, Math.max(0, v)) * 10000) / 10000;
+  const pageId = board.activePageId;
+  let n = 0;
+  for (const line of polylines) {
+    const stroke = {
+      id: `${CFG.identity}-${Date.now()}-${n++}`, pageId, participantIdentity: CFG.identity,
+      points: line.map(([x, y]) => ({ x: fraction((ox + x * k) / SURFACE_W), y: fraction((oy + y * k) / SURFACE_H) })),
+      color: PEN.color, width: PEN.width, tool: 'pen', isComplete: true,
+    };
+    await sendWhiteboard({ type: 'WHITEBOARD_STROKE_END', pageId, strokeId: stroke.id, stroke });
+    await sleep(STROKE_GAP_MS);
   }
 }
 
@@ -91,7 +70,6 @@ async function paint(polylines, bounds) {
 
 export async function drawDiagramCall(spec) {
   await openCallWhiteboard();
-  await setPenWidth(2);
   const { boxes, byId, edges } = layoutDiagram(spec);
   const lines = [];
   for (const b of boxes) {
@@ -120,12 +98,7 @@ export async function addNoteCall(text) {
 
 export async function clearCallWhiteboard() {
   await openCallWhiteboard();
-  await control('Whiteboard_Delete_Page_Open').click();
-  await sleep(400);
-  for (const name of ['Whiteboard_Delete_Page_Confirm', 'Whiteboard_Delete_Page_Save_Confirm']) {
-    const button = control(name);
-    if (await button.isVisible().catch(() => false)) { await button.click(); break; }
-  }
-  await sleep(500);
+  await sendWhiteboard({ type: 'WHITEBOARD_CLEAR', pageId: board.activePageId });
+  notes = 0;
   return 'Cleared the call whiteboard.';
 }

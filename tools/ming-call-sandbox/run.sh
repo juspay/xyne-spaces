@@ -9,10 +9,9 @@ cd "$(dirname "$0")"
 
 docker build -q -t ming-call-sandbox . >/dev/null
 docker rm -f ming-call-sandbox >/dev/null 2>&1 || true
-# Host networking: inside the container, localhost:5173 / :3001 / :7880 are the local Xyne
-# dashboard, backend and LiveKit, so the bot's browser uses the same URLs as yours.
+# Host networking: inside the container, localhost:7880-7882 is the local LiveKit, which the
+# agent joins calls through.
 docker run -d --name ming-call-sandbox --network host --shm-size=2g \
   --env-file .env -e CALL_URL="${1:-}" \
-  -v ming-call-sandbox-profile:/home/node/profile \
   ming-call-sandbox
 echo "Started. Logs: docker logs -f ming-call-sandbox"

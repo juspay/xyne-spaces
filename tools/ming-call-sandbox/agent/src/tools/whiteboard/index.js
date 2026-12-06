@@ -1,6 +1,6 @@
 // Whiteboard tools, sent to either the call's own whiteboard or Excalidraw.
 import { workPage } from '../../browsers.js';
-import { inCall } from '../../xyne/call.js';
+import { inCall } from '../../livekit/call.js';
 import { addNoteCall, callWhiteboardOpen, clearCallWhiteboard, drawDiagramCall, openCallWhiteboard } from './call-whiteboard.js';
 import { addNoteExcalidraw, drawDiagramExcalidraw, EXCALIDRAW_URL, excalidrawKeys, openExcalidraw } from './excalidraw.js';
 

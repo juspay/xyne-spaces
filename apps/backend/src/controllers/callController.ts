@@ -5,7 +5,7 @@ import {
   allowedSourcesForHostControls,
   hasTurnedOffHostControl,
   getHostControls,
-  isAgentParticipant,
+  isTranscriptionAgentParticipant,
   isHumanParticipant,
 } from '@/services/liveKitService';
 import { repositories } from '@/database/repositories';
@@ -701,7 +701,7 @@ export class CallController {
             logger.info(`[${callExternalId}] agent_join_check_skipped | reason=no_human_participants`);
             return;
           }
-          const hasAgent = participants.some(isAgentParticipant);
+          const hasAgent = participants.some(isTranscriptionAgentParticipant);
           if (!hasAgent) {
             logger.error(`[${callExternalId}] agent_failed_to_join | reason=timeout_30s`);
             // Second safety net behind dispatchTranscriptionAgentForCall's own ~9s claim

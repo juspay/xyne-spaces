@@ -1,7 +1,7 @@
 {
   "name": "ming-call-agent",
   "private": true,
-  "description": "Drives the sandbox's browsers and bridges a Xyne call to Ming. Runs inside the Docker image; see ../README.md.",
+  "description": "Puts Ming in a Xyne call as a LiveKit agent participant and drives the sandbox's work browser. Runs inside the Docker image; see ../README.md.",
   "type": "module",
   "main": "src/main.js",
   "scripts": {
@@ -9,6 +9,8 @@
     "check": "for f in $(find src -name '*.js'); do node --check $f || exit 1; done"
   },
   "dependencies": {
+    "@livekit/rtc-node": "1.2.2",
+    "livekit-server-sdk": "2.19.3",
     "playwright-core": "1.49.1"
   }
 }

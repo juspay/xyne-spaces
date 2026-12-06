@@ -126,11 +126,16 @@ export function ScreenShareView({
     state => state.context.isTranscriptionEnabled,
   );
 
-  // Sort sidebar: mic on → camera on → earlier joinedAt, always applied.
+  // Sort sidebar: mic on → camera on → earlier joinedAt, always applied. An agent that is sharing
+  // its screen stays in: SpotlightView looks up the main stage in this list and renders nothing
+  // without it.
   const sortedParticipants = useMemo(() => {
     const visible = filterAgentTiles(participants, isTranscriptionEnabled && isAIAssistantEnabled);
-    return sortParticipants(visible, isAIAssistantEnabled);
-  }, [participants, isAIAssistantEnabled, isTranscriptionEnabled]);
+    const presenter = participants.find(p => p.identity === focusedScreenShare.identity);
+    const withPresenter =
+      presenter && !visible.includes(presenter) ? [...visible, presenter] : visible;
+    return sortParticipants(withPresenter, isAIAssistantEnabled);
+  }, [participants, focusedScreenShare.identity, isAIAssistantEnabled, isTranscriptionEnabled]);
 
   return (
     <SpotlightView
