@@ -2,17 +2,8 @@ import { memo, ReactElement, useState } from 'react';
 import { withProfiler } from '../../../utils/withProfiler';
 import { Link } from 'react-router-dom';
 import { useStableNavigate } from '../../../hooks/useStableRouter';
-import {
-  Hashtag,
-  PencilEdit,
-  MultipleCrossCancelDefault,
-  ThreeDotsMenuVertical,
-  CheckTickSingle,
-  FolderArrowRight,
-  FolderRemove,
-  PhoneDefault,
-} from '@xyne/icons';
-import { ChannelVisibility, ChannelScopeType, ChannelType, ChannelSection } from '@xyne/shared';
+import { Hashtag, PencilEdit, MultipleCrossCancelDefault, PhoneDefault } from '@xyne/icons';
+import { ChannelVisibility, ChannelScopeType, ChannelType } from '@xyne/shared';
 import { VisibleChannel } from '../../../machines/stateMachine';
 import {
   isChannelBold,
@@ -29,20 +20,8 @@ import Badge from '../../ui/Badge';
 import Avatar from '../../ui/Avatar/Avatar';
 import Tooltip from '../../ui/Tooltip';
 
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-} from '../../ui/dropdown-menu';
-import { AddToStreamMenuItem } from '../../Streams/components/AddToStreamMenu/AddToStreamMenu';
 import { stripHtml } from '../../xyne-desk/EmailComposer/helpers';
 import { cn } from '../../../utils/classNames';
-import { renderEmoji } from '../../../utils/customEmojiUtils';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { useAuthContextValues } from '../../../hooks/useAuth';
@@ -53,12 +32,17 @@ import { standaloneNavigate } from '../../../utils/electronApp';
 import { SupportChannelBadge } from '../SupportChannelBadge';
 import { useChannelHasSlashCommandArtifactSideEffect } from '../SlashCommandArtifactSideEffects';
 import { channelTrackingMetadata } from '../../../services/Analytics/channelTracking';
+import ChannelRowMenu from './ChannelRowMenu';
 
 interface ChannelItemV2Props {
   channel: VisibleChannel;
   unreadCount?: number;
   isActive?: boolean;
-  sections?: ChannelSection[];
+  /**
+   * Whether the user has any sections. A flag rather than the list itself: the list changes
+   * identity on every section write (e.g. collapsing one), which would re-render every row.
+   */
+  hasSections?: boolean;
   onMoveToSection?: (channelId: string, sectionId: string | null) => void;
   hideDraftIndicator?: boolean;
 }
@@ -68,11 +52,13 @@ const ChannelItemV2 = memo(
     channel,
     unreadCount = 0,
     isActive = false,
-    sections = [],
+    hasSections = false,
     onMoveToSection,
     hideDraftIndicator = false,
   }: ChannelItemV2Props): ReactElement => {
-    const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
+    // The row menu mounts its dropdown only once the row is hovered or focused (see ChannelRowMenu).
+    const [menuArmed, setMenuArmed] = useState(false);
+    const armMenu = (): void => setMenuArmed(true);
     const zero = useZero();
     const context = useAuthContextValues();
     const navigate = useStableNavigate();
@@ -119,8 +105,7 @@ const ChannelItemV2 = memo(
 
     const currentSectionId = status?.sectionId ?? null;
     const isStarred = status?.isStarred ?? false;
-    const showSectionMenu =
-      !!onMoveToSection && (sections.length > 0 || !!currentSectionId || isStarred);
+    const showSectionMenu = !!onMoveToSection && (hasSections || !!currentSectionId || isStarred);
 
     /**
      * Returns the icon for the channel type:
@@ -188,6 +173,8 @@ const ChannelItemV2 = memo(
         draggable={false}
         to={`/chat/dir/${channel.id}`}
         onClick={handleChannelClick}
+        onPointerEnter={showSectionMenu ? armMenu : undefined}
+        onFocus={showSectionMenu ? armMenu : undefined}
         aria-label={isDM ? displayName : undefined}
         aria-description={isDM ? dmDescription : 'Channel'}
         aria-current={isActive ? 'page' : undefined}
@@ -246,88 +233,16 @@ const ChannelItemV2 = memo(
               {unreadCount > 9 ? '9+' : unreadCount}
             </Badge>
           )}
-          {showSectionMenu && (
-            <DropdownMenu open={sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type='button'
-                  className={cn(
-                    'items-center justify-center p-1 rounded-md hover:bg-sidebar-accent shrink-0',
-                    // Use display (not opacity) so the hidden trigger reserves no
-                    // width — otherwise it shrinks the name and truncates early.
-                    sectionMenuOpen ? 'flex' : 'hidden group-hover:flex',
-                  )}
-                  onClick={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                  onPointerDown={e => e.stopPropagation()}
-                  aria-label={`Sidebar options for ${displayName}`}
-                  data-track-category='CHAT_SIDEBAR'
-                  data-track-name='CHANNEL_SECTION_MENU'
-                >
-                  <ThreeDotsMenuVertical size={14} className='shrink-0' />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align='end'
-                onCloseAutoFocus={e => e.preventDefault()}
-                className='min-w-[180px]'
-              >
-                <AddToStreamMenuItem source={{ kind: 'channel', channelId: channel.id }} />
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className='gap-2'>
-                    <FolderArrowRight size={14} className='shrink-0' />
-                    <span className='flex-1'>Move to section</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {sections.length === 0 ? (
-                      <DropdownMenuItem disabled>No sections yet</DropdownMenuItem>
-                    ) : (
-                      sections.map(section => (
-                        <DropdownMenuItem
-                          key={section.id}
-                          className='gap-2'
-                          onClick={e => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onMoveToSection?.(channel.id, section.id);
-                          }}
-                          data-track-category='CHAT_SIDEBAR'
-                          data-track-name='MOVE_CHANNEL_TO_SECTION'
-                        >
-                          {section.emoji && (
-                            <span className='shrink-0'>{renderEmoji(section.emoji, 'size-4')}</span>
-                          )}
-                          <span className='flex-1 truncate'>{section.name}</span>
-                          {currentSectionId === section.id && (
-                            <CheckTickSingle size={14} className='shrink-0' />
-                          )}
-                        </DropdownMenuItem>
-                      ))
-                    )}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                {(currentSectionId || isStarred) && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className='gap-2 text-destructive focus:text-destructive'
-                      onClick={e => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onMoveToSection?.(channel.id, null);
-                      }}
-                      data-track-category='CHAT_SIDEBAR'
-                      data-track-name='REMOVE_CHANNEL_FROM_SECTION'
-                    >
-                      <FolderRemove size={14} className='shrink-0' />
-                      <span className='flex-1'>Remove from section</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {showSectionMenu && onMoveToSection && (
+            <ChannelRowMenu
+              armed={menuArmed}
+              onArm={armMenu}
+              channelId={channel.id}
+              displayName={displayName}
+              currentSectionId={currentSectionId}
+              isStarred={isStarred}
+              onMoveToSection={onMoveToSection}
+            />
           )}
           {shouldShowCloseButton && (
             <button
