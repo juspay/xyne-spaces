@@ -14,7 +14,7 @@ const EMPTY_SHORTCUTS: AppShortcutWithApp[] = [];
  * Channel commands/shortcuts are read from components that mount constantly —
  * every message row in the virtualized chat list, every composer in a
  * virtualized thread-card list. Fetching them in a `useEffect` meant one request
- * per mount, so scrolling flooded `/apps/channel/:id/commands`. Going through
+ * per mount, so scrolling flooded `/app-management/channel/:id/commands`. Going through
  * react-query dedupes concurrent mounts onto a single request and keeps the
  * result cached across unmount/remount (staleTime is 5min by default).
  */

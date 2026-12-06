@@ -179,7 +179,7 @@ function resolveMentionsFromHtml(html: string): string {
 export class CommandController {
 
   /**
-   * POST /api/apps/channel/:channelId/command
+   * POST /api/app-management/channel/:channelId/command
    * Dispatch a command or shortcut — called when user triggers an action.
    * commandType is required in the body.
    *
