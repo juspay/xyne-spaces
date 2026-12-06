@@ -108,10 +108,14 @@ import { ShortcutHint } from '../../ui/ShortcutHint';
 import { Heading } from '@xyne/icons';
 import { useUserPreference } from '../../../machines/userPreferencesMachine';
 import { RelatedContextStrip } from './RelatedContextStrip';
-import { RelatedContextDialog } from './RelatedContextDialog';
+import { lazyComponent } from '../../../utils/lazyComponent';
 import { openSearchResult } from '../../../utils/searchNavigation';
 import { isElectronApp } from '../../../utils/electronApp';
 import type { RelatedItem } from '../../../types/search';
+
+const RelatedContextDialog = lazyComponent(async () => ({
+  default: (await import('./RelatedContextDialog')).RelatedContextDialog,
+}));
 
 const CHAT_MESSAGE_SENT_EVENT = 'xyne:chat-message-sent';
 

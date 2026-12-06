@@ -95,7 +95,7 @@ import { EmojiClickData } from 'emoji-picker-react';
 import { InlineEmoji } from '../EditorToolbar/InlineEmoji';
 import { useCustomEmojis } from '../../../hooks/useCustomEmojis';
 import { LinkSyncPlugin } from '../TipTapExtensions/LinkSyncPlugin';
-import { CanvasAttachmentModal } from '../../Canvas/CanvasAttachmentModal';
+import { lazyComponent } from '../../../utils/lazyComponent';
 import { CanvasLinkPreview } from '../../Canvas/CanvasLinkPreview';
 import type { Canvas } from '../../Canvas/Canvas.types';
 import { CanvasVisibility, getSlashCommandArtifactDefinition } from '@xyne/shared';
@@ -134,6 +134,11 @@ type SendTrigger =
   | 'mobile_editor'
   | 'unknown';
 import { useChannel } from '../../../hooks/useChannels';
+
+const CanvasAttachmentModal = lazyComponent(async () => ({
+  default: (await import('../../Canvas/CanvasAttachmentModal/CanvasAttachmentModal'))
+    .CanvasAttachmentModal,
+}));
 
 const lowlight = createLowlight(all);
 

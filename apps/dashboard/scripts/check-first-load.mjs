@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 
-const DEFAULT_BUDGET_MB = 19;
+const DEFAULT_BUDGET_MB = 13;
 
 const dist = new URL('../dist/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('.vite/manifest.json', dist), 'utf8'));

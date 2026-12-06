@@ -20,6 +20,7 @@ import SaveRoute from '../components/SaveRoute/SaveRoute';
 import AppSidebar from '../components/AppSidebar/AppSidebar';
 import { SiteMap } from '../components/AppSidebar/SiteMap';
 import { DelayedSpinner } from '../components/ui/DelayedSpinner';
+import { lazyComponent } from '../utils/lazyComponent';
 import {
   ReactElement,
   ReactNode,
@@ -98,13 +99,11 @@ import {
 } from '../contexts/AIOnboardingContext';
 import { AIOnboardingOverlay } from '../components/AIOnboarding/AIOnboardingOverlay';
 import { AssistantPanelTrigger } from '../components/AIOnboarding/AssistantPanelTrigger';
-import XyneAISidebar from '../components/Chat/XyneAISidebar/XyneAISidebar';
 import {
-  XyneCalendarSidebar,
   XYNE_CALENDAR_SIDEBAR_DEFAULT_SIZE,
   XYNE_CALENDAR_SIDEBAR_MIN_SIZE,
   XYNE_CALENDAR_SIDEBAR_MAX_SIZE,
-} from '../components/Chat/XyneCalendarSidebar';
+} from '../components/Chat/XyneCalendarSidebar/xyneCalendarSidebar.utils';
 import { xyneCalendarActor, setXyneCalendarPanelRef } from '../machines/xyneCalendarMachine';
 import {
   AppSidebarHost,
@@ -349,6 +348,17 @@ const AutomationApprovalsScreen = lazy(
 );
 
 const routeFallback = <DelayedSpinner className='flex h-full items-center justify-center' />;
+const XyneAISidebar = lazyComponent(
+  () => import('../components/Chat/XyneAISidebar/XyneAISidebar'),
+  routeFallback,
+);
+const XyneCalendarSidebar = lazyComponent(
+  async () => ({
+    default: (await import('../components/Chat/XyneCalendarSidebar/XyneCalendarSidebar'))
+      .XyneCalendarSidebar,
+  }),
+  routeFallback,
+);
 
 // Disabled (LLM)
 // import TeamIntelligenceScreen from './TeamIntelligenceScreen/TeamIntelligenceScreen.tsx';
