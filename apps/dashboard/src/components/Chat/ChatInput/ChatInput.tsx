@@ -92,7 +92,6 @@ import { ShortcutPickerModal } from '../../Apps/ShortcutPickerModal/ShortcutPick
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import type { CommandItem } from '../../ui/Selectors/Selectors.types';
 import { setThreadLastRead } from '../../../machines/stateMachine';
-import { BlockNoteEditor } from '@blocknote/core';
 import { sanitizeHtmlString } from '../../../utils/sanitizer';
 import type { TwinEditSession } from '../TwinReplyDraft/twinReplyDraftApi';
 import {
@@ -809,23 +808,26 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
 
     const handleCreateCanvasFromComposer = useCallback(
       (initialContent?: string): void => {
-        try {
-          const sanitizedContent = sanitizeHtmlString(initialContent ?? '');
-          const blocks = BlockNoteEditor.create().tryParseHTMLToBlocks(sanitizedContent);
+        void (async (): Promise<void> => {
+          try {
+            const sanitizedContent = sanitizeHtmlString(initialContent ?? '');
+            const { BlockNoteEditor } = await import('@blocknote/core');
+            const blocks = BlockNoteEditor.create().tryParseHTMLToBlocks(sanitizedContent);
 
-          void navigate('/chat/canvas/new', {
-            state: {
-              mode: 'create-message',
-              initialContent: blocks,
-              channelId,
-              ...(conversationId ? { conversationId } : {}),
-            },
-          });
-        } catch {
-          toast.error('Error', {
-            description: 'Failed to convert the message to canvas format. Please try again.',
-          });
-        }
+            void navigate('/chat/canvas/new', {
+              state: {
+                mode: 'create-message',
+                initialContent: blocks,
+                channelId,
+                ...(conversationId ? { conversationId } : {}),
+              },
+            });
+          } catch {
+            toast.error('Error', {
+              description: 'Failed to convert the message to canvas format. Please try again.',
+            });
+          }
+        })();
       },
       [channelId, conversationId, navigate],
     );
