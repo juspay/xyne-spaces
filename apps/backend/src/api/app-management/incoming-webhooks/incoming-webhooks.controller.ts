@@ -1,4 +1,4 @@
-import { xyneApps } from '@/api/apps/xyne-apps.access';
+import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import crypto from 'node:crypto';
 import { AccessType, AppIncomingWebhookAction, AppIncomingWebhookType, api } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
@@ -11,8 +11,8 @@ import { incomingWebhookController } from '../../../apps/controllers/incomingWeb
 
 type BotUser = (Awaited<ReturnType<typeof repositories.users.findById>> & { workspaceId?: string }) | null;
 
-/** POST /apps/incoming-webhooks */
-export const createIncomingWebhook = controller(api.apps.incomingWebhooks.create, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
+/** POST /app-management/incoming-webhooks */
+export const createIncomingWebhook = controller(api.appManagement.incomingWebhooks.create, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
   reply.status(201);
   try {
     const { installedAppId, channelId, boardId, name, type, action } = input.body;
@@ -91,8 +91,8 @@ export const createIncomingWebhook = controller(api.apps.incomingWebhooks.create
   }
 });
 
-/** GET /apps/incoming-webhooks/:installedAppId */
-export const listIncomingWebhooks = controller(api.apps.incomingWebhooks.list, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/incoming-webhooks/:installedAppId */
+export const listIncomingWebhooks = controller(api.appManagement.incomingWebhooks.list, { checks: xyneApps(AccessType.READ) }, async (input) => {
   const { installedAppId } = input.params;
   try {
     const { limit, offset, includeInactive } = input.query;
@@ -153,8 +153,8 @@ async function ownWebhook(webhookId: string, workspaceId: string | undefined) {
   return webhook;
 }
 
-/** PATCH /apps/incoming-webhooks/:webhookId: rename (not a revoked one). */
-export const updateIncomingWebhook = controller(api.apps.incomingWebhooks.update, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** PATCH /app-management/incoming-webhooks/:webhookId: rename (not a revoked one). */
+export const updateIncomingWebhook = controller(api.appManagement.incomingWebhooks.update, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   const { webhookId } = input.params;
   try {
     const webhook = await ownWebhook(webhookId, input.user?.workspaceId);
@@ -168,8 +168,8 @@ export const updateIncomingWebhook = controller(api.apps.incomingWebhooks.update
   }
 });
 
-/** POST /apps/incoming-webhooks/:webhookId/revoke */
-export const revokeIncomingWebhook = controller(api.apps.incomingWebhooks.revoke, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/incoming-webhooks/:webhookId/revoke */
+export const revokeIncomingWebhook = controller(api.appManagement.incomingWebhooks.revoke, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   const { webhookId } = input.params;
   try {
     const userId = input.user?.id;
