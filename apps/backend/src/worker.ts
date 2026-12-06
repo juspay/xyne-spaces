@@ -16,7 +16,7 @@ import { vespaFileWorker } from './workers/vespaFileWorker'
 // import { messageClassificationQueue } from '@/queues/messageClassificationQueue'
 // import { proactiveNudgeWorker } from './workers/proactiveNudgeWorker'
 // import { activityClassificationWorkerService } from '@/services/activity/activityClassificationWorkerService'
-// import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
+import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
 import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
 import { notificationService } from '@/notification-service'
 import { redisService } from '@/services/redisService'
@@ -49,13 +49,13 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
 // import { radarExecutionWorker } from '@/workers/radarExecutionWorker';
-// import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // import { entityExtractionWorker } from '@/workers/entityExtractionWorker';
-// import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
-// import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
 // import { aiProvisioningWorker } from '@/workers/aiProvisioningWorker';
+import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
+import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
 import { socialMediaSyncWorker } from '@/workers/socialMediaSyncWorker';
 import { workflowsWorker } from '@/workers/workflowsWorker';
 import { conversationalFlowWorker } from '@/workers/conversationalFlowWorker';
@@ -99,7 +99,7 @@ class WorkerService {
       // Disabled (LLM)
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
-      // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
+      const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
@@ -164,11 +164,10 @@ class WorkerService {
       //   await activityClassificationWorkerService.start()
       // }
 
-      // Disabled (LLM)
-      // if (ticketCleanupEnabled) {
-      //   logger.info('Starting ticket cleanup worker service...')
-      //   await ticketCleanupWorkerService.start()
-      // }
+      if (ticketCleanupEnabled) {
+        logger.info('Starting ticket cleanup worker service...')
+        await ticketCleanupWorkerService.start()
+      }
 
 
       // Disabled (LLM)
@@ -409,9 +408,8 @@ class WorkerService {
       //   await aiProvisioningWorker.start();
       // }
 
-      // Disabled (LLM)
-      // logger.info('Starting auto draft worker...');
-      // await autoDraftWorker.start();
+      logger.info('Starting auto draft worker...');
+      await autoDraftWorker.start();
 
       // Disabled (LLM)
       // if (appConfig.entityExtraction.enabled) {
@@ -421,23 +419,21 @@ class WorkerService {
       //   logger.info('Entity extraction is disabled; skipping worker startup');
       // }
 
-      // Disabled (LLM)
-      // if (appConfig.enableTagGenerationPipeline) {
-      //   logger.info('Initializing tag generation pipeline...');
-      //   registerDeskEmailTags(tagGenerationPipeline);
-      //   await tagGenerationPipeline.initialize();
-      //
-      //   tagGenerationPipeline.onCompleted(DESK_EMAIL_SOURCE_TYPE, (result) => {
-      //     void enqueueTagVespaRefeed(DESK_EMAIL_SOURCE_TYPE, result.sourceId);
-      //     logger.info(`Tag generation completed for sourceId=${result.sourceId}, emitting tagGenerated event...`);
-      //     void emitTagGenerated({
-      //       sourceId: result.sourceId,
-      //       sourceType: result.sourceType,
-      //       tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
-      //     });
-      //   });
-      // }
-
+      if (appConfig.enableTagGenerationPipeline) {
+        logger.info('Initializing tag generation pipeline...');
+        registerDeskEmailTags(tagGenerationPipeline);
+        await tagGenerationPipeline.initialize();
+      
+        tagGenerationPipeline.onCompleted(DESK_EMAIL_SOURCE_TYPE, (result) => {
+          void enqueueTagVespaRefeed(DESK_EMAIL_SOURCE_TYPE, result.sourceId);
+          logger.info(`Tag generation completed for sourceId=${result.sourceId}, emitting tagGenerated event...`);
+          void emitTagGenerated({
+            sourceId: result.sourceId,
+            sourceType: result.sourceType,
+            tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
+          });
+        });
+      }
 
       const dataSourceIngestionWorkerEnabled = appConfig.dataSourceIngestionWorkerEnabled;
       if (dataSourceIngestionWorkerEnabled) {
@@ -484,7 +480,7 @@ class WorkerService {
       // Disabled (LLM)
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
-      // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
+      const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
@@ -518,9 +514,9 @@ class WorkerService {
       // if (activityClassificationEnabled) {
       //   await activityClassificationWorkerService.stop()
       // }
-      // if (ticketCleanupEnabled) {
-      //   await ticketCleanupWorkerService.stop()
-      // }
+      if (ticketCleanupEnabled) {
+        await ticketCleanupWorkerService.stop()
+      }
 
       // Disabled (LLM)
       // if (proactiveNudgeWorkerEnabled) {
@@ -627,13 +623,11 @@ class WorkerService {
         await deskLabelBackfillWorker.shutdown();
       }
 
-      // Disabled (LLM)
-      // await autoDraftWorker.shutdown();
+      await autoDraftWorker.shutdown();
 
-      // Disabled (LLM)
-      // if (appConfig.enableTagGenerationPipeline) {
-      //   await tagGenerationPipeline.close();
-      // }
+      if (appConfig.enableTagGenerationPipeline) {
+        await tagGenerationPipeline.close();
+      }
 
       const dataSourceIngestionWorkerEnabled = appConfig.dataSourceIngestionWorkerEnabled;
       if (dataSourceIngestionWorkerEnabled) {

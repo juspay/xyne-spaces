@@ -21,5 +21,6 @@ module.exports = {
     // source so ts-jest transforms it.
     '^@xyne/shared/(.*)$': '<rootDir>/../../packages/shared/src/$1',
     '^@xyne/cache$': '<rootDir>/../../packages/cache/src/index.ts',
+    '^@xyne/litellm-client$': '<rootDir>/../../packages/litellm-client/src/index.ts',
   },
 };

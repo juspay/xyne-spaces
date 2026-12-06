@@ -1,0 +1,50 @@
+import { route } from '../../enc-contracts/api-route.js';
+import { z } from 'zod';
+
+// ─── Desk report (/desk-report/:channelId/...): dashboard login. ─────────────────────────
+// The scheduled desk report a Claw agent writes. Reading it: desk-insights viewers; generating
+// it: the desk owner or a channel admin. The JSON keeps the old `{ success, ... }` envelope.
+
+const channelId = z.object({ channelId: z.string().min(1, 'channelId is required') });
+
+const latestReport = z.object({
+  status: z.enum(['pending', 'completed', 'failed']),
+  /** The `view` route of this API when completed, else null. */
+  url: z.string().nullable(),
+  generatedAt: z.string(),
+  rangeDays: z.number(),
+  agentSlug: z.string().nullable(),
+  error: z.string().nullable(),
+  /** A newer run is in flight. */
+  generating: z.boolean(),
+});
+
+/** `/desk-report`: a desk's latest report, the report itself, and "generate now". Key order is the mount order. */
+export const deskReport = route('/desk-report', {
+  latest: {
+    method: 'GET',
+    path: '/:channelId/latest',
+    params: channelId,
+    response: z.object({ success: z.literal(true), data: latestReport.nullable(), canGenerate: z.boolean() }),
+  },
+  /**
+   * The latest completed report's HTML, written by the controller (`stream`) because it replaces
+   * the page's frame headers: the dashboard embeds it in a sandboxed iframe. `download=1` sends it
+   * as an attachment.
+   */
+  view: {
+    method: 'GET',
+    path: '/:channelId/view',
+    params: channelId,
+    query: z.object({ download: z.string().optional() }),
+    response: z.never(),
+    stream: true,
+  },
+  /** Starts an agent run. A refusal the caller can act on (no owner, a run in flight) is 200 with `success: false`. */
+  generate: {
+    method: 'POST',
+    path: '/:channelId/generate',
+    params: channelId,
+    response: z.object({ success: z.boolean(), error: z.string().optional() }),
+  },
+});

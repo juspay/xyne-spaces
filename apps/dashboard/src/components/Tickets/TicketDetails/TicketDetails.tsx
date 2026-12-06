@@ -16,7 +16,6 @@ import {
   ChevronRight,
   LinkChainHorizontal as LinkIcon,
   MinimizeTwoArrow as Minimize2,
-  // Disabled (LLM)
   // SparkleAi02 as Sparkles,
   CalendarDefault as Calendar,
   ClockDefault as Clock,
@@ -160,10 +159,8 @@ import { isReleaseTicket, isDeskChannelType } from '@xyne/shared';
 // Disabled (LLM)
 // import { generateReleaseNotes } from '../../../services/ticketBoardService';
 import { searchService } from '../../../services/searchService';
-// Disabled (LLM)
-// import { AIClassificationPanel } from './AIClassificationPanel';
-// Disabled (LLM)
-// import type { TicketClassificationData } from '../../../types/classification';
+import { AIClassificationPanel } from './AIClassificationPanel';
+import type { TicketClassificationData } from '../../../types/classification';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import {
   resolveBoardAdditionalFields,
@@ -5030,8 +5027,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           </div>
         </DetailSection>
 
-        {/* Disabled (LLM) */}
-        {/*
         {ticket?.classificationData && channelId && (
           <DetailSection title='AI Classification' defaultOpen={false}>
             <div className='pt-2 pl-[21px]'>
@@ -5047,7 +5042,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             </div>
           </DetailSection>
         )}
-        */}
 
         <DetailSection
           title='Workflow'
