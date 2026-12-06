@@ -43,7 +43,7 @@ import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
-import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { cancelRun, runFor } from "../lib/run-control.js";
 
 const log = createLogger("artifact-app-agents");
 export const artifactAppAgentsRouter: Router = Router();
@@ -522,7 +522,7 @@ async function dispatchRun(input: {
     //     a cron. The conversationId "app_" prefix is the fallback signal.
     eventType: "artifact_app",
     // (3) We persist the ChatMessages and the AgentRun ourselves (with
-    //     triggerSource "app"), so /internal/run must not also insert one and
+    //     triggerSource "app"), so the run start must not also insert one and
     //     race us to the unique sessionId. Same opt-out agent-chat uses.
     __persistedByCaller: true,
     ...(input.agentRow.config ? { agentConfig: stripCreateApp(input.agentRow.config) } : {}),
@@ -532,21 +532,9 @@ async function dispatchRun(input: {
     fastMode: fastModeEnabled,
   };
 
-  const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-  const res = await fetch(runUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...serviceAuthHeaders("xyne-claw-auth", "POST", runUrl),
-    },
-    body: JSON.stringify(dispatchPayload),
-  });
-
-  const body = (await res.json().catch(() => null)) as
-    | { success?: boolean; sessionId?: string; error?: string }
-    | null;
-  if (!res.ok || !body?.success || !body.sessionId) {
-    throw new Error(body?.error ?? `HTTP ${res.status}`);
+  const body = await runFor(dispatchPayload, { userId: input.userId });
+  if (!body.ok) {
+    throw new Error(body.error || `HTTP ${body.status}`);
   }
 
   await prisma.artifactAppAgentRun.update({
@@ -734,18 +722,10 @@ artifactAppAgentsRouter.post("/runs/:id/cancel", async (req: Request<{ id: strin
     return;
   }
 
-  // Ownership is checked above (row.userId === requesterId); the internal cancel
-  // is a claw-auth self-call authenticated by its service assertion.
-  const cancelUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(row.sessionId)}/cancel`;
-  const clawRes = await fetch(cancelUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...serviceAuthHeaders("xyne-claw-auth", "POST", cancelUrl),
-    },
-  }).catch(() => null);
+  // Ownership is checked above (row.userId === requesterId); cancel as the run's owner.
+  const cancelled = await cancelRun(row.sessionId, row.userId).catch(() => null);
 
-  const ok = Boolean(clawRes?.ok);
+  const ok = cancelled?.status === 200;
   await prisma.artifactAppAgentRun
     .update({ where: { id: row.id }, data: { status: ok ? "cancelled" : row.status } })
     .catch(() => undefined);

@@ -75,9 +75,11 @@ export async function maybeGenerateConversationTitle(args: {
     messages.find((m) => m.role === "user" && m.userId === args.userId)?.content ?? "";
   if (!firstUserMessage.trim()) return;
 
+  // A transit run's reply is stored as markers (lib/transit.ts): name it from the question alone.
+  const reply = args.assistantReply?.includes("⟦ref:") ? undefined : args.assistantReply;
   const title = await generateChatTitleViaClaw({
     firstUserMessage,
-    ...(args.assistantReply?.trim() ? { assistantReply: args.assistantReply } : {}),
+    ...(reply?.trim() ? { assistantReply: reply } : {}),
   }, key);
   if (!title) return;
 

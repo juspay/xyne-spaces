@@ -4,10 +4,10 @@ import { Prisma } from "@prisma/client";
 import { skillRepository, agentRequestRepository, userRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, isClawAdmin, requireClawAdmin, getAgentEditAccess , requireRequester} from "../middleware/agent-acl.js";
 import { callerService } from "../lib/service-assertion.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { findUserByAnyId, spacesUserIdForClawUser } from "../lib/users-jit.js";
-import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
 import {
@@ -34,13 +34,15 @@ import {
   searchSkillsSh,
   topSkillsSh,
 } from "../lib/skill-import.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
 
 const router = Router();
+/** Routes a running agent calls for its user; mounted under /internal/skills. */
+const internalRouter = Router();
 
 /**
  * A skill slug/id is caller-supplied, so org scope is tenant isolation, not
@@ -642,10 +644,10 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
   }
 }
 
-// POST /skills/:slug/propose-update — the update-skill tool proposes a full
-// replacement. Validates requester + org, computes the diff, records a
-// skill_update AgentRequest, and DMs the approver the diff. Never applies here.
-router.post("/:slug/propose-update", asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+// POST /internal/skills/:slug/propose-update — the update-skill tool proposes a full
+// replacement for the run's user. Validates requester + org, computes the diff,
+// records a skill_update AgentRequest, and DMs the approver the diff. Never applies here.
+internalRouter.post("/:slug/propose-update", requireAgentRun, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = requireRequester(req, "x-user-id required");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
@@ -907,4 +909,4 @@ router.post("/skill-update-requests/:requestId/reject", asyncHandler(async (req:
 
 void requireClawAdmin;
 
-export { router as skillsRouter };
+export { router as skillsRouter, internalRouter as skillsInternalRouter };

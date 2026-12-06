@@ -1,11 +1,13 @@
 import { Router, type Request, type Response } from "express";
+import { openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { errMsg } from "../lib/errors.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
 import { requireClawAdmin, getRequesterId, getOrgId, isClawAdmin, hasSearchEvalAccess , requireRequester} from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
+import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
 import { findUserByAnyId } from "../lib/users-jit.js";
 import { encrypt, decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
@@ -490,21 +492,19 @@ router.post("/provider-credentials/promote", requireClawAdmin, asyncHandler(asyn
     where: { agentId_provider: { agentId, provider } },
   });
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no dedicated credential for this provider to promote");
+  if (platform) throw badRequest("A shared credential belongs to one org");
+  // Sealed for the agent; opened and sealed again for the shared row.
+  const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agent.id, provider), raw.encryptedKey);
   const shared = await sharedProviderCredentialRepository.create({
-    // platform:true → orgId NULL: bindable across orgs (this route is
-    // already CLAW_ADMIN-gated, which is the required privilege).
-    orgId: platform ? null : agent.orgId,
+    orgId: agent.orgId,
     provider,
     name: name.trim(),
-    encryptedKey: raw.encryptedKey,
-    iv: raw.iv,
-    authTag: raw.authTag,
     model: raw.model,
     baseUrl: raw.baseUrl,
     authType: raw.authType,
     reasoningEffort: raw.reasoningEffort,
     ownerUserId: requesterId,
-  });
+  }, secret);
   await agentProviderCredentialsRepository.bindShared(agentId, provider, shared.id, {
     model: null, // shared default applies; set an override via bind if needed
     reasoningEffort: null,
@@ -526,8 +526,7 @@ router.post("/provider-credentials/:id/bind", requireClawAdmin, asyncHandler(asy
   if (!shared) throw notFound("Shared credential not found");
   const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { id: true, orgId: true, slug: true } });
   if (!agent) throw notFound("Agent not found");
-  // orgId NULL = platform-wide credential, bindable by any org's agents.
-  if (shared.orgId && agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
+  if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
   await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
     model: model?.trim() || null,
     reasoningEffort: reasoningEffort?.trim() || null,
@@ -574,12 +573,11 @@ router.post("/provider-credentials/:id/adopt", requireClawAdmin, asyncHandler(as
     where: { agentId_provider: { agentId, provider: shared.provider } },
   });
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no fresh dedicated credential to adopt — reconnect the provider on it first");
-  await sharedProviderCredentialRepository.updateCredential(shared.id, {
-    encryptedKey: raw.encryptedKey,
-    iv: raw.iv,
-    authTag: raw.authTag,
-    authType: raw.authType,
-  });
+  const agent = await prisma.agent.findUniqueOrThrow({ where: { id: agentId }, select: { orgId: true } });
+  if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
+  // Sealed for the agent; opened and sealed again for the shared row.
+  const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agentId, shared.provider), raw.encryptedKey);
+  await sharedProviderCredentialRepository.updateCredential(shared.id, { authType: raw.authType }, secret);
   await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
     model: raw.model,
     reasoningEffort: raw.reasoningEffort,
@@ -897,10 +895,16 @@ router.post("/error-pipeline/fork-conversation", asyncHandler(async (req: Reques
   // agent, run as the pipeline's service user.
   const pipelineRun = await prisma.agentRun.findFirst({
     where: { conversationId, agentSlug: slug, triggerSource: "automation" },
-    select: { id: true },
+    select: { id: true, userId: true, orgId: true },
   });
   if (!pipelineRun) {
     log.warn(`[admin] fork-conversation refused: ${conversationId} is not an error-pipeline conversation (requester ${requesterId})`);
+    throw notFound("Not an error-pipeline conversation");
+  }
+  // The fork carries the run's whole session (the error, the RCA, the tool history) into the
+  // requester's own thread: only for someone in the pipeline's org, or a claw admin.
+  if (pipelineRun.orgId && getOrgId(req) !== pipelineRun.orgId && !(await isClawAdmin(requesterId))) {
+    log.warn(`[admin] fork-conversation refused: requester ${requesterId} is outside the pipeline's org`);
     throw notFound("Not an error-pipeline conversation");
   }
 
@@ -912,10 +916,24 @@ router.post("/error-pipeline/fork-conversation", asyncHandler(async (req: Reques
     return;
   }
 
+  // With encryption on, the run's session is sealed for the pipeline's service user; the
+  // fork is re-sealed for the requester, whom the checks above allow to see it.
+  const pipelineAgent = pipelineRun.orgId
+    ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: pipelineRun.orgId, slug } }, select: { id: true } })
+    : null;
+  const transferToken =
+    pipelineRun.orgId && pipelineAgent
+      ? encryptionTransferToken(
+          pipelineRun.orgId,
+          { userId: pipelineRun.userId, agentId: pipelineAgent.id, conversationId },
+          { userId: requesterId, agentId: pipelineAgent.id, conversationId: forkId },
+        )
+      : undefined;
   const clone = await cloneBranchSession({
     sourceConversationId: piSessionStoreKey(conversationId, slug),
     targetConversationId: piSessionStoreKey(forkId, slug),
     branchMode: "full",
+    encryptionTransferToken: transferToken,
   }).catch((err) => ({ success: false, error: errMsg(err) }));
   // A missing source session (very old run, swept from disk+GCS) is NOT fatal:
   // the fork still works, the agent just starts without the run's history.

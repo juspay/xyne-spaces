@@ -12,7 +12,6 @@ import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { decrypt } from "../crypto.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 import { spacesAppFetch, spacesAppFetchMultipart } from "../lib/spaces-api.js";
@@ -45,13 +44,14 @@ import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared
 // module object and pull the static method off it.
 import cronParser from "cron-parser";
 
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { notifyUser } from "../surfaces/messaging/agent-tools.js";
 import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { channelOfConversationId } from "../surfaces/messaging/ids.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { revealAnswerBody } from "../lib/reveal-answer.js";
 
 const log = createLogger("scheduled-jobs");
 const { parseExpression } = cronParser;
@@ -1166,7 +1166,7 @@ router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Res
 // mounted under requireAuth (which accepts a browser cookie) for job
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
-router.post("/:id/result", requireRuntime, async (req: Request<{ id: string }>, res: Response) => {
+router.post("/:id/result", requireRuntime, revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
   const { id } = req.params;
   const payload = req.body as {
     sessionId?: string;

@@ -2277,20 +2277,21 @@ export class ConversationController {
     const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
     const url = `${base}/claw/api/v1/internal/twin-draft/action`;
     try {
+      const body = JSON.stringify({
+        action,
+        actorUserId,
+        ...(editedMessage !== undefined ? { editedMessage } : {}),
+        draft,
+      });
       const resp = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
           // The acting user comes from a Spaces-signed delegation, not the body alone.
-          ...clawDelegationHeaders(actorUserId),
+          ...clawDelegationHeaders(actorUserId, { method: 'POST', url, body }),
         },
-        body: JSON.stringify({
-          action,
-          actorUserId,
-          ...(editedMessage !== undefined ? { editedMessage } : {}),
-          draft,
-        }),
+        body,
         signal: AbortSignal.timeout(30_000),
       });
       const text = await resp.text().catch(() => '');

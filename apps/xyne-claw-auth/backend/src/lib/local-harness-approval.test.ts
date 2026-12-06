@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("./internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }), selfAuthHeaders: (method: string, _url: string, user?: { userId?: string }) => ({ "x-service-assertion": `test:xyne-claw-auth:${method}`, ...(user?.userId ? { "x-session-token": `run:${user.userId}` } : {}) }), selfCallRunToken: (u: { userId: string }) => `run:${u.userId}` }));
 import type { LocalHarnessRun } from "@prisma/client";
 
+const browser = { transitKey: { id: "laptop", publicKey: "B".repeat(87) }, deviceSignature: "dev.p.s" };
 const state = vi.hoisted(() => ({
   run: null as LocalHarnessRun | null,
   devices: [] as Array<{ id: string }>,
   dispatchArgs: [] as Array<Record<string, unknown>>,
   fallbackBody: null as Record<string, unknown> | null,
+  runForWho: [] as unknown[],
   fetchBodies: [] as Array<Record<string, unknown>>,
   finished: [] as string[],
   started: [] as Array<Record<string, unknown>>,
@@ -14,6 +15,14 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../config.js", () => ({
   CONFIG: { internalUrl: "http://auth.local" },
+}));
+
+vi.mock("./run-control.js", () => ({
+  runFor: vi.fn(async (body: Record<string, unknown>, who: unknown) => {
+    state.fetchBodies.push(body);
+    state.runForWho.push(who);
+    return { ok: true, sessionId: "server-session" };
+  }),
 }));
 
 vi.mock("../logger.js", () => ({
@@ -41,7 +50,7 @@ vi.mock("../repositories/localHarnessRepository.js", () => ({
 
 vi.mock("./local-harness.js", () => ({
   isLocalHarnessProvider: (v: unknown) => v === "codex-cli" || v === "claude-code",
-  readServerFallback: vi.fn(async () => state.fallbackBody),
+  readServerFallback: vi.fn(async () => (state.fallbackBody ? { body: state.fallbackBody, browser } : null)),
   dispatchLocalHarnessRun: vi.fn(async (args: Record<string, unknown>) => {
     state.dispatchArgs.push(args);
     return { sessionId: "resumed-session", runId: "run-2" };
@@ -83,16 +92,10 @@ describe("resumeLocalHarnessRunForAction", () => {
     state.devices = [{ id: "device-1" }];
     state.dispatchArgs = [];
     state.fetchBodies = [];
+    state.runForWho = [];
     state.finished = [];
     state.started = [];
     state.fallbackBody = { userId: "user-1", agentSlug: "assistant", task: "original", context: "prior" };
-    vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
-      if (typeof init?.body === "string") state.fetchBodies.push(JSON.parse(init.body) as Record<string, unknown>);
-      return new Response(JSON.stringify({ success: true, sessionId: "server-session" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }));
   });
 
   it("does nothing when no harness run owns the action", async () => {
@@ -121,6 +124,7 @@ describe("resumeLocalHarnessRunForAction", () => {
       "The user approved spaces-create-ticket. Tool result:\nXYNE-42 created\nContinue from where you stopped.",
     );
     expect(args["callbackUrl"]).not.toContain("assistantMessageId");
+    expect(args["serverFallbackBrowser"]).toEqual(browser);
     expect(args["progressUrl"]).toBe(state.run!.progressUrl);
     expect(state.started[0]).toMatchObject({ sessionId: "resumed-session", conversationId: "conv-1" });
   });
@@ -151,5 +155,8 @@ describe("resumeLocalHarnessRunForAction", () => {
     expect(body["task"]).toContain("The user approved spaces-create-ticket");
     expect(String(body["context"])).toContain("prior");
     expect(String(body["context"])).toContain("XYNE-42 created");
+    // The fallback is approved and encrypted like the browser's turn, never a plain run.
+    expect(state.runForWho[0]).toEqual({ userId: "user-1", browser });
+    expect(body).not.toHaveProperty("deviceSignature");
   });
 });

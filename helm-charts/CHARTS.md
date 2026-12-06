@@ -529,7 +529,7 @@ BullMQ workers in front of `xyne-claw`. Everything it serves lives under `/claw`
 | `AUTH_SERVICE_URL` | `http://localhost:3003` | public URL used for OAuth redirects; set it to the dashboard origin |
 | `AUTH_SERVICE_INTERNAL_URL` | `http://xyne-claw-auth:3003` | in-cluster URL `xyne-claw` calls back |
 | `XYNE_CLAW_URL` | `http://xyne-claw:8081` | the runtime |
-| `SPACES_BACKEND_URL`, `XYNE_SPACES_CALLBACK_URL` | `http://xyne-backend`, `http://xyne-backend/api/agent/result` | the API and where run results are posted |
+| `SPACES_BACKEND_URL` | `http://xyne-backend` | the Spaces API |
 | `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | BullMQ, SSE pub/sub, cron locks |
 | `DEFAULT_AGENT_SLUG` | `digital-twin` | |
 | `CLAW_ADMIN_EMAILS` | `""` | comma-separated admin users |

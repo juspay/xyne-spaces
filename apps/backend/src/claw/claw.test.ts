@@ -53,7 +53,7 @@ jest.mock('./principals', () => {
 import { signEs256, verifyEs256, spacesPublicKey } from './jwt';
 import { authenticateClawService } from './serviceAuth';
 import { authenticateClawAgent, issueAgentToken, looksLikeAgentToken } from './tokens';
-import { mintClawDelegationToken } from '@/services/clawDelegationToken';
+import { clawDelegationHeaders, mintClawSessionToken } from '@/services/clawDelegationToken';
 
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -161,7 +161,7 @@ describe('issueAgentToken', () => {
     await expect(issueAgentToken({ principalId: 'p1' })).rejects.toMatchObject({ status: 403 });
   });
   it('on behalf of a user in a live interaction: needs a valid delegation token for that user', async () => {
-    const proof = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1' });
+    const proof = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p1' });
     const t = await issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: proof } });
     expect(t.actingUserId).toBe('alice');
     expect(t.onBehalfOf).toBe(true);
@@ -170,7 +170,7 @@ describe('issueAgentToken', () => {
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice' } })).rejects.toMatchObject({ status: 403 });
   });
   it("a delegation token for someone else does not count as alice's", async () => {
-    const proof = mintClawDelegationToken({ spacesUserId: 'bob', workspaceId: 'ws1' });
+    const proof = mintClawSessionToken({ spacesUserId: 'bob', workspaceId: 'ws1', principalId: 'p1' });
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: proof } })).rejects.toMatchObject({ status: 403 });
   });
   it('stored delegation: scopes are the delegation capped by the agent grants', async () => {
@@ -181,7 +181,7 @@ describe('issueAgentToken', () => {
   it("live proof that names another agent doesn't count for this one", async () => {
     mockPrincipals['p2'] = { ...mockPrincipals['p1']!, id: 'p2', botUserId: 'bot2' };
     mockAgentScopes['p2'] = mockAgentScopes['p1'] ?? [];
-    const forP2 = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1', purpose: 'session:p2' });
+    const forP2 = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p2' });
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: forP2 } })).rejects.toMatchObject({ status: 403 });
     const t = now();
     const eventForP2 = signEs256(
@@ -189,11 +189,16 @@ describe('issueAgentToken', () => {
       spaces.privateKey, 'spaces-1', 'claw-event+jwt'
     );
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: eventForP2 } })).rejects.toMatchObject({ status: 403 });
-    const forP1 = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1', purpose: 'session:p1' });
+    const forP1 = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p1' });
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: forP1 } })).resolves.toMatchObject({ onBehalfOf: true });
   });
+  it("a per-request token Spaces sent claw-auth isn't proof of a live interaction", async () => {
+    const request = clawDelegationHeaders('alice', { method: 'GET', url: 'http://claw-auth.local/claw/api/v1/x' }, 'ws1')['x-spaces-delegation'];
+    expect(request).toBeDefined();
+    await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: request } })).rejects.toMatchObject({ status: 403 });
+  });
   it('refuses a user from another workspace', async () => {
-    const proof = mintClawDelegationToken({ spacesUserId: 'mallory', workspaceId: 'ws2' });
+    const proof = mintClawSessionToken({ spacesUserId: 'mallory', workspaceId: 'ws2', principalId: 'p1' });
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'mallory', delegationToken: proof } })).rejects.toMatchObject({ status: 403 });
   });
 });
@@ -212,7 +217,7 @@ describe('authenticateClawAgent', () => {
     expect((req as any).auth).toMatchObject({ appId: 'p1', permissions: ['chat:write', 'channels:read'] });
   });
   it('refuses on-behalf-of tokens: the bot API is the agent acting as itself', async () => {
-    const proof = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1' });
+    const proof = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p1' });
     const t = await issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: proof } });
     const { res, next } = await authed(t.token);
     expect(next).not.toHaveBeenCalled();
@@ -272,7 +277,7 @@ describe('authenticateClawAgentOnBehalfOf (user routes)', () => {
     return { req, res, next };
   }
   async function aliceToken() {
-    const proof = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1' });
+    const proof = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p1' });
     return (await issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: proof } })).token;
   }
 
@@ -341,7 +346,7 @@ describe('CLAW_ROUTE_SCOPES (real map)', () => {
 
 describe('renewal tokens', () => {
   it('a live interaction returns a renewal token that later works without a fresh proof', async () => {
-    const proof = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1' });
+    const proof = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p1' });
     const first = await issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: proof } });
     expect(first.renewalToken).toBeDefined();
     const second = await issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', renewalToken: first.renewalToken } });
@@ -349,7 +354,7 @@ describe('renewal tokens', () => {
     expect(second.renewalToken).toBeUndefined(); // never extended
   });
   it("alice's renewal token does not work for bob, or for another agent", async () => {
-    const proof = mintClawDelegationToken({ spacesUserId: 'alice', workspaceId: 'ws1' });
+    const proof = mintClawSessionToken({ spacesUserId: 'alice', workspaceId: 'ws1', principalId: 'p1' });
     const { renewalToken } = await issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'alice', delegationToken: proof } });
     mockUsers['bob'] = { ...mockUsers['alice']!, id: 'bob' };
     await expect(issueAgentToken({ principalId: 'p1', onBehalfOf: { userId: 'bob', renewalToken } })).rejects.toMatchObject({ status: 403 });
@@ -368,6 +373,7 @@ describe('CLAW_ROUTE_SCOPES never opens the proof route to agents', () => {
   const { requiredScopeFor: req } = jest.requireActual('./routeScopes') as typeof import('./routeScopes');
   it('POST /api/claw-agents/delegation-token is not agent-callable', () => {
     expect(req('POST', '/api/claw-agents/delegation-token')).toBeUndefined();
+    expect(req('POST', '/api/claw-agents/passkey-vouch')).toBeUndefined();
     expect(req('POST', '/api/claw-agents/service/token')).toBeUndefined();
   });
 });

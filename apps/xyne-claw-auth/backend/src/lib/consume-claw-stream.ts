@@ -18,6 +18,7 @@
 
 import { Agent } from "undici";
 import { errMsg } from "./errors.js";
+import { finishAnswer, revealProgress, sanitizeAnswer } from "./reveal-answer.js";
 import { ClawSseParser, type ClawStreamEvent, type ClawDoneStatus, type Todo, type UiWidget } from "xyne-claw-shared";
 import { ingestArtifactSignals, ingestSandboxPreviewSignals } from "./conversation-artifact-signals.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
@@ -158,11 +159,17 @@ export async function consumeAlreadyOpenStream(
           expectedSeq = event.seq + 1;
         }
         lastEventName = event.event;
+        // A tool card arrives with markers; fill it before any handler stores or forwards it.
+        if (event.event === "invocation") event.toolInvocation = await revealProgress(event.sessionId, event.toolInvocation);
         try { handlers.onAny?.(event); } catch (err) { logHandlerError("onAny", err); }
         await dispatch(event, handlers);
         if (artifactContext) scheduleIngest(event, artifactContext, ingestGate);
         if (event.event === "done") {
-          result = event.result;
+          // The answer arrives as markers; fill it before any consumer stores or forwards it.
+          result = await finishAnswer(event.sessionId, event.result).catch((err) => {
+            console.error(`[consume-claw-stream] answer not revealed (session=${event.sessionId}): ${errMsg(err)}`);
+            return sanitizeAnswer(event.result);
+          });
         } else if (event.event === "error") {
           errorReason = event.error;
         }
@@ -266,135 +273,4 @@ async function ingestFrame(event: ClawStreamEvent, ctx: StreamArtifactContext): 
 
 function logHandlerError(eventName: string, err: unknown): void {
   console.warn(`[consume-claw-stream] handler for "${eventName}" threw: ${errMsg(err)}`);
-}
-
-// ── SSE-to-legacy-POSTs bridge ─────────────────────────────────────────────
-//
-// Used by the /internal/run proxy when the caller did NOT request SSE itself
-// (i.e. it's webhook.ts / agent-chat.ts / flow-action.ts / chain-workflows.ts /
-// flow-action.ts / scheduled-jobs-worker / run-recovery-worker). The proxy
-// still opens SSE to claw (so the wire from claw-auth → claw is unified) and
-// this helper translates each SSE frame back into the JSON POST body the
-// caller's legacy /progress handler already understands. ZERO caller-side
-// changes: their /webhook/progress, /internal/agent-chat/.../progress, etc.,
-// keep getting the exact same shapes they got from claw's old fire-and-forget
-// POSTs — only the order is now guaranteed (TCP-serial via the SSE consumer's
-// awaited dispatch).
-
-export interface BridgeOptions {
-  /** Full URL to claw's /run (NOT through the proxy — the actual port-3002 host). */
-  url: string;
-  /** Forward body — sessionId, sessionToken, task, etc. */
-  body: Record<string, unknown>;
-  /** Caller-supplied progress endpoint. Per-event POSTs land here. */
-  progressUrl?: string | undefined;
-  /** Caller-supplied final-result endpoint. The `done` SSE event POSTs here. */
-  callbackUrl?: string | undefined;
-  /** Logging tag — surfaces which caller this bridge belongs to. */
-  tag?: string;
-  /** Abort to tear down the upstream consumer. */
-  signal?: AbortSignal;
-}
-
-export async function bridgeClawSseToLegacyPosts(opts: BridgeOptions): Promise<void> {
-  const tag = opts.tag ?? "claw-bridge";
-  const sid = (opts.body["sessionId"] as string | undefined) ?? "?";
-
-  // Signed per request: each assertion is single use and bound to method + path.
-  const sharedHeaders = (url: string): Record<string, string> => ({
-    "Content-Type": "application/json",
-    ...internalServiceHeaders("POST", url),
-  });
-
-  // Per-event POSTs are serial (the SSE consumer awaits each handler) so the
-  // legacy receiver sees events in the exact same order they were produced —
-  // which is the whole point of the SSE migration.
-  const postProgress = async (body: Record<string, unknown>): Promise<void> => {
-    if (!opts.progressUrl) return;
-    try {
-      await fetch(opts.progressUrl, {
-        method: "POST",
-        headers: sharedHeaders(opts.progressUrl),
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch (err) {
-      console.warn(`[${tag}] progress POST failed (session=${sid}): ${errMsg(err)}`);
-    }
-  };
-
-  try {
-    const result = await consumeClawStream({
-      url: opts.url,
-      body: opts.body,
-      ...(opts.signal ? { signal: opts.signal } : {}),
-      handlers: {
-        onInvocation: async (sessionId, toolInvocation) => {
-          await postProgress({ sessionId, toolInvocation });
-        },
-        onReasoning: async (sessionId, reasoningDelta, partId) => {
-          await postProgress({ sessionId, reasoningDelta, ...(partId ? { partId } : {}) });
-        },
-        onTextDelta: async (sessionId, textDelta, partId) => {
-          await postProgress({ sessionId, textDelta, ...(partId ? { partId } : {}) });
-        },
-        onAttachment: async (sessionId, attachment) => {
-          await postProgress({ sessionId, attachment });
-        },
-        onSandboxPreview: async (sessionId, payload) => {
-          await postProgress({ sessionId, ...payload });
-        },
-        onPlan: async (sessionId, todos) => {
-          await postProgress({ sessionId, kind: "plan", todos });
-        },
-        onPr: async (sessionId, pr) => {
-          await postProgress({ sessionId, kind: "pr", pr });
-        },
-        onUiWidget: async (sessionId, widget) => {
-          await postProgress({ sessionId, kind: "ui-widget", widget });
-        },
-        onProgressLabel: async (sessionId, payload) => {
-          await postProgress({ sessionId, ...payload });
-        },
-        onDebug: async (sessionId, debugEvent) => {
-          await postProgress({ sessionId, debugEvent });
-        },
-      },
-    });
-
-    // Final result → POST to callbackUrl verbatim. The done payload IS the
-    // legacy sendCallback body claw's run.ts built — userId, conversationId,
-    // agentSlug, toolsUsed, tokenUsage, provider, model, etc. — and consumers
-    // depend on every field. We tried filtering once; it silently broke
-    // Spaces summarize replies and the typing animation.
-    if (opts.callbackUrl && result.result) {
-      try {
-        await fetch(opts.callbackUrl, {
-          method: "POST",
-          headers: sharedHeaders(opts.callbackUrl),
-          body: JSON.stringify({ ...result.result, sessionId: sid }),
-        });
-      } catch (err) {
-        console.warn(`[${tag}] callback POST failed (session=${sid}): ${errMsg(err)}`);
-      }
-    }
-  } catch (err) {
-    console.error(`[${tag}] bridge failed (session=${sid}): ${errMsg(err)}`);
-    // Surface failure to the caller as a final callback POST so their run
-    // tracker doesn't hang in "running" forever. Matches the failure-callback
-    // claw's catch handler would have sent in the legacy path.
-    if (opts.callbackUrl) {
-      try {
-        await fetch(opts.callbackUrl, {
-          method: "POST",
-          headers: sharedHeaders(opts.callbackUrl),
-          body: JSON.stringify({
-            sessionId: sid,
-            status: "failed",
-            error: err instanceof Error ? err.message : "SSE bridge failed",
-          }),
-        });
-      } catch { /* exhausted */ }
-    }
-  }
 }

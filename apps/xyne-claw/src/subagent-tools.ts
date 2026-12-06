@@ -6,10 +6,8 @@
  * This file provides the execution factory (pi-coding-agent session spawning).
  */
 
+import { sealToolResults, toolResultAsReturned } from "./data-plane.js";
 import { Type } from "@sinclair/typebox";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { provisionStdioCommand } from "./mcp-provision.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -20,15 +18,17 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { workspacePath } from "./workspace.js";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import { AGENT, LITELLM, SERVER } from "./config.js";
+import { AGENT, LITELLM } from "./config.js";
 import { runWithSubagentMcpId } from "./subagent-mcp-context.js";
 import { ensureSessionDebugDir, sessionDir } from "./session-store.js";
-import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, getSandboxSession, probeSession, buildSandboxStoreKey, type SubagentDefinition, type SetupStep } from "xyne-claw-shared";
+import { currentRunSessionId } from "./run-context.js";
+import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
 import { acquireFollowUpLock, isValidFollowUpHandle } from "./subagent-followup.js";
 import { matchesDirectPick } from "./tool-resolution.js";
 import { optEnabled } from "./optimizations.js";
 import type { McpToolGroup } from "./mcp.js";
-import { resolveModel, applyCopilotProxyIfNeeded, capCustomToolOutput, pushDebugProgress, pushInvocation, type CopilotConfig, type ClaudeConfig, type CodexConfig, type DebugEventRecord, type ProgressDest, type ToolInvocation } from "./agent.js";
+import { resolveModel, capCustomToolOutput, pushDebugProgress, pushInvocation, type ClaudeConfig, type CodexConfig, type DebugEventRecord, type ProgressDest, type ToolInvocation } from "./agent.js";
 import {
   BlobWriter,
   Recorder,
@@ -50,7 +50,8 @@ import {
 } from "./debug/index.js";
 import { compactionExtension } from "./compaction-extension.js";
 import { installMidTurnCompaction } from "./mid-turn-compaction.js";
-import { createScopedToolMap } from "./scoped-tools.js";
+import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
+import { createSavedResultTools, SAVED_RESULT_TOOL_NAMES } from "./saved-result-tools.js";
 import type { ClawStreamMeta, DecideQuestion } from "xyne-claw-shared";
 import { takeCitations, recordCitations, takeDebug, recordDebug } from "./citations.js";
 import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
@@ -145,18 +146,6 @@ export function renderSubagentArtifacts(artifacts: SubagentArtifact[]): string {
   ].join("\n");
 }
 
-/**
- * Per-call timeout for stdio MCPs spawned from xyne-claw (deepwiki, context7,
- * playwright). The `@modelcontextprotocol/sdk` runs an internal timer
- * initialised from `options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MSEC` (60s) on
- * every request — without passing `timeout` here, slow trace/research calls
- * abort at exactly 60s regardless of any AbortSignal we attach.
- *
- * Matches MCP_REQUEST_TIMEOUT_MS in xyne-claw-auth/backend/src/mcp/runner.ts.
- * Keep them in sync — both layers' MCP calls have the same product semantics
- * (a tool that needs longer than 10 min has a different problem).
- */
-const MCP_REQUEST_TIMEOUT_MS = 600_000;
 type SubagentExecResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 type CachedEntry = { promise: Promise<SubagentExecResult>; insertedAt: number };
 const subagentResultCache = new Map<string, Map<string, CachedEntry>>();
@@ -368,7 +357,6 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       Bitbucket: "🔀",
       grafana: "📊",
       deepwiki: "📚",
-      context7: "📖",
       "juspay-internal-tools": "🏦",
       Attio: "📇",
       MailerLite: "📧",
@@ -491,68 +479,6 @@ export interface ParentDebugHandle {
   isFinished?: () => boolean;
 }
 
-// ── Shared MCP loader helper ──────────────────────────────────────────────
-
-async function loadMcpTools(
-  command: string,
-  args: string[],
-  prefix: string,
-): Promise<{ tools: ToolDefinition[]; client: Client }> {
-  // Route npx servers through the hardened provisioner: installed once into an
-  // isolated, atomically-published store and launched as `node <entrypoint>` —
-  // never `npx -y` at spawn time, which races on the shared ~/.npm/_npx cache
-  // and rots into `ERR_MODULE_NOT_FOUND` → `MCP error -32000: Connection
-  // closed`. The `npx --no-install` playwright path passes through untouched
-  // (its leading flag means no package spec is parsed); non-npx commands too.
-  const launch = await provisionStdioCommand(command, args);
-  const transport = new StdioClientTransport({ command: launch.command, args: launch.args });
-  const client = new Client({ name: "xyne-claw", version: "1.0.0" }, { capabilities: {} });
-  await client.connect(transport);
-
-  // Must pass BOTH `timeout` AND `signal`: the SDK runs its own timer
-  // initialised from `options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MSEC` (60s).
-  // Without `timeout`, that internal 60s default wins the race even if we
-  // attach a generous AbortSignal. See @modelcontextprotocol/sdk
-  // shared/protocol.js:712.
-  let listed: Awaited<ReturnType<Client["listTools"]>>;
-  try {
-    listed = await client.listTools(undefined, {
-      timeout: MCP_REQUEST_TIMEOUT_MS,
-      signal: AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS),
-    });
-  } catch (err) {
-    await client.close().catch(() => {});
-    throw err;
-  }
-  const { tools } = listed;
-
-  const toolDefs: ToolDefinition[] = tools.map((t) => ({
-    name: `${prefix}__${t.name}`,
-    label: `${prefix} / ${t.name}`,
-    description: t.description ?? `${prefix} tool: ${t.name}`,
-    parameters: Type.Unsafe(t.inputSchema ?? { type: "object", properties: {} }),
-    async execute(_toolCallId: string, params: unknown) {
-      // Same dual-timeout pattern as listTools above — see comment there for why.
-      const result = await client.callTool(
-        { name: t.name, arguments: params as Record<string, unknown> },
-        undefined,
-        { timeout: MCP_REQUEST_TIMEOUT_MS, signal: AbortSignal.timeout(MCP_REQUEST_TIMEOUT_MS) },
-      );
-      const content = (result.content as Array<{ type: string; text?: string }>);
-      const text = content
-        .filter((c) => c.type === "text")
-        .map((c) => c.text ?? "")
-        .join("\n");
-      return {
-        content: [{ type: "text" as const, text: text || "(no result)" }],
-        details: {},
-      };
-    },
-  }));
-
-  return { tools: toolDefs, client };
-}
-
 // ── Subagent factory (creates child AgentSession) ─────────────────────────
 
 export interface SkillTrigger {
@@ -589,7 +515,7 @@ export interface SubagentProviderResolution {
 export function resolveProviderForSubagent(
   def: SubagentDefinition,
   resolution: SubagentProviderResolution | undefined,
-): { provider: string; config: CopilotConfig | ClaudeConfig | CodexConfig } | undefined {
+): { provider: string; config: ClaudeConfig | CodexConfig } | undefined {
   const explicit = resolution?.subagentProviders?.[def.name];
   if (def.fast && !explicit) return undefined;
   const followParent = process.env["XYNE_SUBAGENT_FOLLOW_PARENT"] === "1";
@@ -606,9 +532,9 @@ export function resolveProviderForSubagent(
   }
 
   const chosen = explicit ?? resolution?.parentProvider;
-  if ((chosen === "copilot" || chosen === "claude" || chosen === "codex") && resolution?.providerConfigs?.[chosen]) {
+  if ((chosen === "claude" || chosen === "codex") && resolution?.providerConfigs?.[chosen]) {
     const cfg = resolution.providerConfigs[chosen]!;
-    const base: CopilotConfig | ClaudeConfig | CodexConfig = {
+    const base: ClaudeConfig | CodexConfig = {
       apiKey: cfg.apiKey,
       model: cfg.model,
       ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
@@ -757,6 +683,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       // Declared before the try so the finally can release it. Guards concurrent
       // follow-up resumes that share one persisted child session directory.
       let releaseFollowUpLock: (() => void) | null = null;
+      // A sealed follow-up transcript (encryption on); flushed before the lock is released.
+      let childTranscript: SealedTranscript | undefined;
       let toolBudget: ToolBudgetTracker | null = null;
       // Hoisted so the finally can clean it up regardless of success/error.
       let childSkillScope: string | null = null;
@@ -1062,8 +990,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         const authStorage = AuthStorage.create();
         const modelRegistry = ModelRegistry.create(authStorage);
 
-        // Apply copilot proxy (no-op for other providers) then register model via the same helper the parent uses
-        const effectiveConfig = await applyCopilotProxyIfNeeded(resolvedProvider?.provider, resolvedProvider?.config);
+        // Register the model through the same helper the parent uses.
+        const effectiveConfig = resolvedProvider?.config;
         const useFastModel = litellmPick?.arm === "fast";
         const litellmFallbackModel = litellmPick?.model ?? LITELLM.model;
         const model = resolveModel(modelRegistry, resolvedProvider?.provider, effectiveConfig, {
@@ -1101,38 +1029,6 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         });
         await childResourceLoader.reload();
 
-        // Skills live outside childWorkingDir; allow each loaded skill's dir (+
-        // the session-skills dir) as READ-ONLY roots so the subagent can read
-        // SKILL.md without the gate denying it. Mirrors agent.ts. Write stays
-        // confined to childWorkingDir.
-        //
-        // Over-large MCP/retrieval results a subagent produces spill to the
-        // PARENT conversation's session dir: mcp.ts promoteIfOversized() writes
-        // to toolOutputDir, which run.ts froze as
-        // toolOutputBaseDir(conversationId, …) = sessionDir(RAW conversationId).
-        // The child is handed that ABSOLUTE path + "read it", but its file-tool
-        // gate is rooted at workspaces/<sessionId> (a SIBLING of sessions/), so
-        // the read was denied ("… is outside the session working directory").
-        // Mirror the parent's fix (agent.ts) — allow ONLY that conversation's
-        // `.context` subdir as a READ-ONLY root; the rest of the session dir
-        // (transcript / debug) stays out of reach and write stays confined.
-        // parentMeta.conversationId is the RAW id — matches run.ts's spill dir
-        // exactly, incl. branched runs (both ignore piSessionConversationId).
-        const sessionContextRoot = progressCtx?.parentMeta?.conversationId
-          ? join(sessionDir(progressCtx.parentMeta.conversationId), ".context")
-          : null;
-        const childSkillReadRoots = Array.from(
-          new Set<string>([
-            ...(childSkillsDir ? [childSkillsDir] : []),
-            ...(sessionContextRoot ? [sessionContextRoot] : []),
-            ...childResourceLoader
-              .getSkills()
-              .skills.map((s) => (s as { filePath?: string }).filePath)
-              .filter((p): p is string => typeof p === "string" && isAbsolute(p))
-              .map((p) => dirname(p)),
-          ]),
-        );
-
         const parentSessionId = progressCtx?.parentSessionId;
         const childWorkingDir = subagentWorkingDir(progressCtx);
 
@@ -1165,14 +1061,12 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           await mkdir(childSessionRoot, { recursive: true });
           // Serialize any concurrent resume of the same handle before we open it.
           releaseFollowUpLock = await acquireFollowUpLock(childSessionRoot);
-          if (followUpId) {
-            childSessionManager = SessionManager.continueRecent(childWorkingDir, childSessionRoot);
-            followUpResumed = true;
-            log.info(`[${def.name}] Resuming follow-up session handle=${followUpHandle}`);
-          } else {
-            childSessionManager = SessionManager.create(childWorkingDir, childSessionRoot);
-            log.info(`[${def.name}] Created persistent follow-up session handle=${followUpHandle}`);
-          }
+          // Same conversation scope as the parent run; never written in plaintext.
+          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, !!followUpId, currentRunSessionId());
+          childSessionManager = sealed.sessionManager;
+          childTranscript = sealed.transcript;
+          followUpResumed = !!followUpId;
+          log.info(`[${def.name}] ${followUpId ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
         } else {
           childSessionManager = SessionManager.inMemory();
         }
@@ -1195,7 +1089,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // the cross-session-read rationale. Critical here too: childWorkingDir
           // falls back to process.cwd() (the container root), so without gating
           // a subagent's read/grep could walk the whole container.
-          tools: ["read", "write", "grep", "find", "ls", ...subagentCustomNames],
+          tools: [READ_SKILL, ...SAVED_RESULT_TOOL_NAMES, ...subagentCustomNames],
           cwd: childWorkingDir,
           sessionManager: childSessionManager,
           authStorage,
@@ -1204,10 +1098,11 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // ls built-ins — the cross-session-read fix) FIRST, then the
           // subagent's MCP/custom tools with oversized-output capping. The
           // scoped file tools are primitives and must NOT be capped.
-          customTools: [
-            ...Object.values(createScopedToolMap(childWorkingDir, childSkillReadRoots)),
+          customTools: sealToolResults([
+            await createReadSkillTool(childResourceLoader.getSkills().skills, childSkillsDir ? [childSkillsDir] : []),
+            ...createSavedResultTools(),
             ...capCustomToolOutput(tools, childWorkingDir),
-          ] as ToolDefinition[],
+          ] as ToolDefinition[]),
           resourceLoader: childResourceLoader,
         });
         sessionRef = session;
@@ -1348,8 +1243,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // verbatim token-bearing chunks so we can append the ones the
             // summary dropped, guaranteeing the parent has exact tokens to cite.
             try {
-              const resStr =
-                typeof event.result === "string" ? event.result : JSON.stringify(event.result);
+              const returned = toolResultAsReturned(event.toolCallId, event.result);
+              const resStr = typeof returned === "string" ? returned : JSON.stringify(returned);
               // Generic id match (mirrors agent.ts CITE_RE) — toolCallIds vary
               // by provider, so match any non-delimiter run instead of an
               // allow-list that would silently drop new id formats.
@@ -1373,12 +1268,13 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
                 // in-execute. No second persist-only slice here — that re-cut the
                 // already-capped result, shrinking the DB/UI copy below what the
                 // model reasoned over and corrupting the MCP JSON envelope.
+                const returned = toolResultAsReturned(event.toolCallId, event.result);
                 const resultStr = (() => {
                   try {
-                    if (typeof event.result === "string") return event.result;
-                    return JSON.stringify(event.result);
+                    if (typeof returned === "string") return returned;
+                    return JSON.stringify(returned);
                   } catch {
-                    return String(event.result);
+                    return String(returned);
                   }
                 })();
                 const childInv: ToolInvocation = {
@@ -1761,6 +1657,9 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         // already disposed it (dispose() is idempotent), but the catch path
         // didn't, leaking the session's listeners/extension context on every
         // failed subagent. Best-effort.
+        await childTranscript?.flush().catch((err: unknown) =>
+          log.error(`[${def.name}] sealed follow-up transcript incomplete: ${err instanceof Error ? err.message : String(err)}`),
+        );
         try { releaseFollowUpLock?.(); } catch { /* ignore */ }
         try { (sessionRef as { dispose?: () => void } | null)?.dispose?.(); } catch { /* ignore */ }
         if (toolBudget) {
@@ -2108,36 +2007,4 @@ export function buildSubagentTools(
 
   return { subagentTools, directTools, remainingCustomTools };
 }
-
-// ── Context7 MCP loader (stdio transport, cached) ─────────────
-
-const MCP_LOAD_RETRY_MS = 60_000;
-
-function cachedStdioMcpLoader(name: string, command: string, args: string[]): () => Promise<McpToolGroup | null> {
-  let loaded: McpToolGroup | null = null;
-  let inflight: Promise<McpToolGroup | null> | null = null;
-  let failedAt = 0;
-  return async () => {
-    if (loaded) return loaded;
-    if (inflight) return inflight;
-    if (Date.now() - failedAt < MCP_LOAD_RETRY_MS) return null;
-    inflight = (async () => {
-      try {
-        const { tools } = await loadMcpTools(command, args, name);
-        loaded = { serverType: name, serverName: name, tools, writeTools: [] };
-        log.info(`[${name}] Loaded ${tools.length} tools: ${tools.map((t) => t.name).join(", ")}`);
-        return loaded;
-      } catch (err) {
-        failedAt = Date.now();
-        log.warn(`[${name}] Failed to load tools: ${err instanceof Error ? err.message : err}`);
-        return null;
-      } finally {
-        inflight = null;
-      }
-    })();
-    return inflight;
-  };
-}
-
-export const loadContext7Tools = cachedStdioMcpLoader("context7", "npx", ["-y", "@upstash/context7-mcp@latest"]);
 

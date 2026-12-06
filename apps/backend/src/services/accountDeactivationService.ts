@@ -1,6 +1,7 @@
 import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { fcmPushService } from '@/services/fcmService';
 import { mtlsCertificateService } from '@/services/mtlsCertificateService';
+import { revokeClawDevices } from '@/services/clawAgentService';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { UserStatus } from '@xyne/shared';
@@ -107,6 +108,8 @@ class AccountDeactivationService {
       { name: 'revokeSessions', run: () => this.revokeAuthSessions(userId) },
       // Stop notifications: clear mobile push tokens and browser subscriptions.
       { name: 'unregisterPushTokens', run: () => fcmPushService.unregisterUserTokens(userId) },
+      // Claw device keys and delegations: no run starts or history opens in their name.
+      { name: 'revokeClawDevices', run: () => revokeClawDevices(userId) },
     ];
 
     const results = await Promise.allSettled(steps.map((step) => step.run()));

@@ -22,6 +22,7 @@
  */
 
 import { randomUUID } from 'crypto';
+import { z } from 'zod';
 import type { Request, Response, NextFunction } from 'express';
 import { repositories } from '@/database/repositories';
 import { runAsSystem } from '@/database/tenant/context';
@@ -30,10 +31,14 @@ import {
   CLAW_AUTH_AUDIENCE,
   SPACES_API_AUDIENCE,
   SPACES_ISSUER,
+  SPACES_SELF_AUDIENCE,
   signSpacesJwt,
   spacesPublicKey,
   verifyEs256,
+  CLAW_EVENT_TYP,
+  type JwtPayload,
 } from './jwt';
+import { CLAW_SESSION_TYP } from '@/services/clawDelegationToken';
 import { requiredScopeFor, ROUTE_ENFORCED } from './routeScopes';
 import {
   agentScopes,
@@ -49,7 +54,6 @@ export const CLAW_RENEW_TYP = 'claw-renew+jwt';
 const TOKEN_LIFETIME_SECONDS = 600;
 /** How long one live interaction (a mention, a chat turn) lets the agent keep acting for that user. */
 const RENEWAL_LIFETIME_SECONDS = 2 * 60 * 60;
-const SPACES_SELF_AUDIENCE = 'xyne-spaces';
 const SCOPE_CACHE_MS = 30_000;
 
 export interface IssuedAgentToken {
@@ -79,23 +83,22 @@ function validRenewal(raw: unknown, userId: string, principal: PrincipalView): b
 }
 
 /**
- * Verify a delegation or event token Spaces issued to claw-auth, forwarded back
- * as proof of a live interaction. Proof that names an agent (an event token's
- * `pid`, or a "session:<principalId>" delegation) only counts for that agent.
+ * Proof of a live interaction, handed back by claw-auth: a session token (the user is chatting
+ * with this agent: POST /claw-agents/delegation-token) or an event token (they mentioned or
+ * messaged it). Each counts only for its own user, agent and workspace; no other Spaces token
+ * does, not even the per-request tokens Spaces sends claw-auth.
  */
 function liveInteraction(raw: unknown, userId: string, principal: PrincipalView): boolean {
-  const r = verifyEs256(raw, spacesPublicKey, {
-    issuer: SPACES_ISSUER,
-    audience: CLAW_AUTH_AUDIENCE,
-    maxLifetimeSeconds: 600,
-  });
-  if (typeof r === 'string') return false;
-  const p = r.payload;
-  if (p.sub !== userId) return false;
-  if (p.pid !== undefined && p.pid !== principal.id) return false;
-  if (typeof p.prp === 'string' && p.prp.startsWith('session:') && p.prp !== `session:${principal.id}`) return false;
-  // A delegation without a workspace claim proves the user, not the workspace: accept only when it matches if present.
-  return p.ws === undefined || p.ws === principal.workspaceId;
+  const ours = (audience: string, typ: string): JwtPayload | null => {
+    const r = verifyEs256(raw, spacesPublicKey, { issuer: SPACES_ISSUER, audience, typ, maxLifetimeSeconds: 600 });
+    return typeof r === 'string' ? null : r.payload;
+  };
+  const session = ours(SPACES_SELF_AUDIENCE, CLAW_SESSION_TYP);
+  if (session) {
+    return session.sub === userId && session.prp === `session:${principal.id}` && session.ws === principal.workspaceId;
+  }
+  const event = ours(CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP);
+  return !!event && event.sub === userId && event.pid === principal.id && event.ws === principal.workspaceId;
 }
 
 export async function issueAgentToken(args: {
@@ -263,6 +266,11 @@ async function resolveAgentRequest(req: Request): Promise<AgentRequest | undefin
   };
 }
 
+/** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */
+const CLAW_TRANSIT_LANE_HEADER = 'x-claw-transit-lane';
+/** The lane: the data plane's pinned key version. */
+const TransitLane = z.string().regex(/^\d{1,9}$/).transform(Number);
+
 function attach(req: Request, a: AgentRequest): void {
   (req as any).auth = {
     // The principal id stands in for an app id: flow cards are stamped with it,
@@ -274,6 +282,11 @@ function attach(req: Request, a: AgentRequest): void {
     clawAgent: { principalId: a.principal.id, botUserId: a.principal.botUserId, onBehalfOfUserId: a.obo ? a.user.id : null },
   };
   req.user = a.user;
+  // Claw's data plane reads through the agent's tools: the reply is encrypted to the data
+  // plane's pinned key (encryption-rust `proxyClient: { role: "claw" }`), and claw-auth, which
+  // relays it, can't read it. Only an agent's token can ask.
+  const lane = TransitLane.safeParse(req.headers[CLAW_TRANSIT_LANE_HEADER]);
+  if (lane.success) req.proxyClient = { role: 'claw', version: lane.data };
 }
 
 /**

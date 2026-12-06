@@ -17,7 +17,7 @@
  */
 
 import EventEmitter from "events";
-import { Router, type Request, type Response, type NextFunction } from "express";
+import { Router, type Request, type Response } from "express";
 import { randomUUID } from "crypto";
 import { asyncHandler, ok, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";

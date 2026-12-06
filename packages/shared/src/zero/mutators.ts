@@ -1979,6 +1979,8 @@ export const mutators = defineMutators({
         type: z.nativeEnum(MessageType),
         attachmentIds: z.array(z.string()).optional(),
         entityLinkContext: entityLinkContextSchema.optional(),
+        /** Server-only: the sender's Claw run approval (messages/send.ts); not stored with the message. */
+        clawRunApproval: z.string().max(4096).optional(),
       }),
       async ({
         tx,
@@ -2571,6 +2573,8 @@ export const mutators = defineMutators({
         messageId: z.string(),
         childConversationId: z.string().optional(),
         attachmentIds: z.array(z.string()).optional(),
+        /** Server-only: the sender's Claw run approval (messages/send.ts); not stored with the message. */
+        clawRunApproval: z.string().max(4096).optional(),
       }),
       async ({
         tx,

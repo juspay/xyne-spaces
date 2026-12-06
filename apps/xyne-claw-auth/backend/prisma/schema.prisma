@@ -1047,10 +1047,9 @@ model AgentProviderCredentials {
 /// returned by any API — only decrypted in-process at dispatch time.
 model SharedProviderCredential {
   id              String                     @id @default(cuid())
-  /// NULL = platform-wide credential (CLAW_ADMIN-only to create): bindable by
-  /// agents of ANY org — e.g. one Codex ChatGPT account serving both Juspay
-  /// and NY agents. Non-null = scoped to that org (owners can create/bind).
-  orgId           String?
+  /// The org it belongs to and is bindable in. Its key is sealed by the vault
+  /// under this org and ownerUserId (lib/provider-credential-vault.ts).
+  orgId           String
   provider        String /// "codex" | "claude" | "copilot" | "openrouter" | ...
   name            String /// display name shown in pickers, e.g. "Team Codex (NY)"
   encryptedKey    String?                    @db.Text
@@ -1060,7 +1059,7 @@ model SharedProviderCredential {
   baseUrl         String?
   authType        String? /// "api_key" (default) | "oauth_token"
   reasoningEffort String?
-  ownerUserId     String? /// who connected it; re-auth gated to owner/admin
+  ownerUserId     String /// who connected it; re-auth gated to owner/admin
   createdAt       DateTime                   @default(now())
   updatedAt       DateTime                   @updatedAt
   agentBindings   AgentProviderCredentials[]

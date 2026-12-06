@@ -2,7 +2,6 @@ import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
-import { prisma } from "../db.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
 import { enqueueMessage, type QueuedMessage } from "../lib/message-queue.js";
 
@@ -10,7 +9,7 @@ import { systemNote } from "../lib/notice-format.js";
 import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { runFor } from "../lib/run-control.js";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
@@ -598,25 +597,18 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       return;
     }
     // The original dispatch already persisted the user message. For an
-    // approval-mode (twin) re-dispatch tell /run to skip re-persisting it, so a
+    // approval-mode (twin) re-dispatch tell the run to skip re-persisting it, so a
     // retried tag doesn't duplicate the user's turn (and spawn a branch) in chat.
     const redispatchBody = {
       ...state.dispatchPayload,
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
-    const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, redispatchBody.userId ? { userId: String(redispatchBody.userId) } : undefined),
-      },
-      body: JSON.stringify(redispatchBody),
-      signal: AbortSignal.timeout(30_000),
+    const started = await runFor(redispatchBody, {
+      userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
     });
 
-    const body = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
-    if (!runRes.ok || !body.success || !body.sessionId) {
-      const err = body.error ?? `HTTP ${runRes.status}`;
+    if (!started.ok) {
+      const err = started.error;
       if (isSessionLockedFailure(err)) {
         state.retriesUsed = Math.max(0, state.retriesUsed - 1);
         state.lastError = err;
@@ -657,7 +649,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       return;
     }
 
-    const newSessionId = body.sessionId;
+    const newSessionId = started.sessionId;
     state.activeSessionId = newSessionId;
     state.lastHeartbeatAt = Date.now();
     state.sessionHistory.push(newSessionId);

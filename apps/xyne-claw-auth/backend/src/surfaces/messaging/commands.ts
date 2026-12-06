@@ -7,7 +7,6 @@
  * through the platform's own endpoints rather than any state of ours.
  */
 import { IMMEDIATE_TASK_COMMAND_RE } from "xyne-claw-shared";
-import { CONFIG } from "../../config.js";
 import { errMsg } from "../../lib/errors.js";
 import { parseSlashCommand } from "../../lib/parseSlashCommand.js";
 import type { PendingGoalStart } from "../../lib/webhook-commands/context.js";
@@ -20,7 +19,7 @@ import type { ChannelAccount, ChannelDeliveryTarget } from "./plugin.js";
 import type { BoundAgent } from "./store.js";
 import { forgetChatTasks } from "./threads/registry.js";
 import { clearChatState } from "./threads/state.js";
-import { selfAuthHeaders } from "../../lib/internal-call.js";
+import { cancelRun as cancelUserRun, clearSession } from "../../lib/run-control.js";
 
 const log = createLogger("channel-commands");
 
@@ -83,43 +82,27 @@ export async function forgetActiveRun(accountId: string, chatId: string): Promis
 
 // ── the two that change something ──
 
-/** Forget this conversation's transcript. The platform's own endpoint, the
- *  same one `/clear` uses in Spaces, so a thread cleared here is cleared
- *  everywhere it is keyed the same. */
+/** Forget this conversation's transcript. The same call `/clear` makes in
+ *  Spaces, so a thread cleared here is cleared everywhere it is keyed the same. */
 export async function clearConversation(input: {
   userId: string;
   conversationId: string;
   agentSlug: string;
 }): Promise<boolean> {
   try {
-    const response = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/clear-session`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/clear-session`, input.userId ? { userId: input.userId } : undefined),
-      },
-      body: JSON.stringify(input),
-    });
-    return response.ok;
+    const cleared = await clearSession(input);
+    return cleared.status < 400;
   } catch (err) {
     log.warn(`[commands] clear-session failed for ${input.conversationId}: ${errMsg(err)}`);
     return false;
   }
 }
 
-export async function cancelRun(sessionId: string): Promise<boolean> {
+/** Cancel `userId`'s run in this chat. */
+export async function cancelRun(sessionId: string, userId: string): Promise<boolean> {
   try {
-    const response = await fetch(
-      `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`),
-        },
-      },
-    );
-    return response.ok;
+    const cancelled = await cancelUserRun(sessionId, userId);
+    return cancelled.status < 400;
   } catch (err) {
     log.warn(`[commands] cancel failed for ${sessionId}: ${errMsg(err)}`);
     return false;
@@ -163,7 +146,7 @@ export async function handleControlCommand(input: {
       await reply("Nothing to stop.");
       return;
     }
-    const stopped = await cancelRun(running.sessionId);
+    const stopped = await cancelRun(running.sessionId, userId);
     await forgetActiveRun(account.id, chatId);
     // Whatever the outcome, the indicator has to go: leaving a number typing
     // after someone asked it to stop is the worst of both answers.
@@ -317,7 +300,7 @@ export async function runChatSlashCommand(input: {
   });
   if (isStop) {
     const running = await activeRun(account.id, target.chatId);
-    if (running) await cancelRun(running.sessionId);
+    if (running) await cancelRun(running.sessionId, userId);
     await forgetActiveRun(account.id, target.chatId);
     await typingCancelled(account.id, target.chatId);
     await enqueueOutbound(account.id, { kind: "typing", chatId: target.chatId, on: false });

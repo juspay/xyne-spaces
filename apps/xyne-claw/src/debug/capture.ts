@@ -27,7 +27,6 @@ import { toV1Events, toV1Snapshot } from "./materialize.js";
 import type { Recorder } from "./recorder.js";
 import { readRun, type RunStore } from "./store.js";
 import {
-  isCaptureLevel,
   type AnswerAssessment,
   type JudgeRunSummary,
   type CaptureLevel,
@@ -43,8 +42,6 @@ export interface StartCaptureOpts {
   store: RunStore | null;
   recorder: Recorder;
   header: RunHeader;
-  /** Extra conversation ids to index this run under (review-room runs index under the parent thread too). */
-  alsoIndexUnder?: string[];
   /**
    * Write the session-level v1 compat artifacts (`debug-session.json` +
    * `debug-events.json`) at finish. Defaults to true.
@@ -58,8 +55,7 @@ export interface StartCaptureOpts {
   materializeV1?: boolean;
   /**
    * Fire-and-forget side effects (GCS index marker at start, upload at finish).
-   * They receive the header only; a caller that also needs `alsoIndexUnder`
-   * closes over the same opts object it built.
+   * They receive the header only.
    */
   onStart?: (h: RunHeader) => void;
   onFinish?: (h: RunHeader) => void;
@@ -288,8 +284,9 @@ export function paletteDiff(
 }
 
 export function resolveCaptureLevel(): CaptureLevel {
-  const raw = process.env["DEBUG_CAPTURE"]?.trim().toLowerCase();
-  return isCaptureLevel(raw) ? raw : "full";
+  // No conversation content is kept outside sealed storage. Even "metadata" inlines small
+  // fields (short messages, tool args), so only "off" holds.
+  return "off";
 }
 
 interface StreamCaptureOpts {

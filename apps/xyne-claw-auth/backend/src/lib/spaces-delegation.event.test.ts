@@ -51,8 +51,9 @@ describe("verifySpacesEvent", () => {
 describe("verifySpacesDelegation", () => {
   it("refuses an event token as a delegation (it authenticates one delivery, not a user)", async () => {
     const { verifySpacesDelegation } = await import("./spaces-delegation.js");
-    expect(await verifySpacesDelegation(await eventToken())).toBe("invalid");
-    const asDelegation = await verifySpacesDelegation(await eventToken({ typ: "JWT" }));
-    expect(typeof asDelegation).toBe("object");
+    const req = { method: "POST", url: "/claw/api/v1/events", rawBody: body };
+    expect(await verifySpacesDelegation(await eventToken(), req)).toBe("wrong-type");
+    // Only Spaces' per-request kind names a user: a plain JWT doesn't either.
+    expect(await verifySpacesDelegation(await eventToken({ typ: "JWT" }), req)).toBe("wrong-type");
   });
 });

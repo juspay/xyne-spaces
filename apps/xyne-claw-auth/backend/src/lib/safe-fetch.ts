@@ -126,17 +126,6 @@ function parseSafeUrl(rawUrl: string, opts: SafeFetchOptions): URL {
   return parsed;
 }
 
-/** Save-time check for a URL that is not being dialled yet (an MCP server
- *  template, a stored backend URL). Returns a reason, or null when allowed. */
-export function outboundUrlSyntaxError(rawUrl: string): string | null {
-  try {
-    parseSafeUrl(rawUrl, {});
-    return null;
-  } catch (err) {
-    return err instanceof SafeFetchError ? err.message : "is not an allowed destination";
-  }
-}
-
 async function defaultLookup(hostname: string): Promise<ResolvedAddress[]> {
   const entries = await dnsLookup(hostname, { all: true, verbatim: true });
   return entries.map((entry) => ({ address: entry.address, family: entry.family }));
@@ -337,6 +326,8 @@ export function configOrigins(): string[] {
     CONFIG.xyneClawUrl,
     CONFIG.spacesInternalUrl,
     CONFIG.spacesBackendUrl,
+    CONFIG.clawDataPlaneUrl,
+    CONFIG.clawEncryptionUrl,
     ...extra,
   ]
     .map(toOrigin)
@@ -381,4 +372,12 @@ export async function internalFetch(
     throw new SafeFetchError("Target is not a configured internal origin", "not-config-origin", rawUrl);
   }
   return safeFetch(rawUrl, init, { ...opts, allowPrivate: true });
+}
+
+/**
+ * A callback or progress URL a run named: a configured internal origin as it is, anything
+ * else only when it resolves to a public address (safeFetch).
+ */
+export function callbackFetch(rawUrl: string, init: RequestInit = {}, opts: SafeFetchOptions = {}): Promise<Response> {
+  return isConfigOrigin(rawUrl) ? internalFetch(rawUrl, init, opts) : safeFetch(rawUrl, init, opts);
 }

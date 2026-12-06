@@ -272,14 +272,3 @@ export async function linkSdlcHubSkill(channelId: string, userId: string, skillI
     description: `push_to_global request for skill "${skill.name}"`,
   });
 }
-
-/** Tells Spaces an agent got its bot user, so an SDLC hub it was created in adds it right away. */
-export async function notifySdlcAgentRegistered(agentId: string, botUserId: string): Promise<void> {
-  const auth = spacesServiceAuth();
-  if (!auth) return;
-  await spacesFetch(
-    "/api/internal/sdlc/agent/registered",
-    { method: "POST", body: JSON.stringify({ agentId, botUserId }), signal: AbortSignal.timeout(5_000) },
-    auth,
-  );
-}

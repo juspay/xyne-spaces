@@ -2,11 +2,6 @@ import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { decrypt, encrypt } from "../crypto.js";
-import { CONFIG } from "../config.js";
-import { hasConnectorDefinition } from "../mcp/connector-definitions.js";
-import { syncToolsForServer } from "../tool-sync.js";
-import { evictSession } from "../mcp/runner.js";
 import {
   getDefaultOrgId,
   ensureOrgMembership,
@@ -15,7 +10,7 @@ import {
   resolveClawUserIdForSpacesIdentity,
 } from "../lib/users-jit.js";
 import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getCanonicalRequesterId, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 
 import { createLogger } from "../logger.js";
@@ -99,7 +94,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 router.post("/", asyncHandler(async (req: Request, res: Response) => {
-  const { id, email, name, spacesToken } = req.body as {
+  const { id, email, name } = req.body as {
     id?: string;
     email?: string;
     name?: string;
@@ -184,20 +179,6 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 
-/** True when the stored blob already holds exactly these credentials. */
-function sameCredentials(
-  row: { encryptedCreds: string; iv: string; authTag: string },
-  next: Record<string, string>,
-): boolean {
-  try {
-    const current = JSON.parse(decrypt(row.encryptedCreds, row.iv, row.authTag, CONFIG.encryptionKey)) as Record<string, string>;
-    const keys = new Set([...Object.keys(current), ...Object.keys(next)]);
-    return [...keys].every((k) => current[k] === next[k]);
-  } catch {
-    // Undecryptable means a key rotation or a corrupt row; rewriting is the fix.
-    return false;
-  }
-}
 
 
 router.get("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {

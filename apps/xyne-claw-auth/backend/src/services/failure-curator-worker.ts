@@ -19,7 +19,6 @@
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
 import { selectNegativeSessions, type NegativeSession } from "./failure-curator-detection.js";
 
 import { createLogger } from "../logger.js";

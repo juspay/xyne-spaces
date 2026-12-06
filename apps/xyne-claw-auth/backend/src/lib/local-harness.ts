@@ -16,6 +16,9 @@ import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
+import { runFor } from "./run-control.js";
+import { BrowserRun } from "./transit.js";
+import { z } from "zod";
 
 const log = createLogger("local-harness");
 
@@ -200,6 +203,8 @@ export async function dispatchLocalHarnessRun(args: {
   progressUrl: string;
   callbackUrl: string;
   serverFallbackBody: Record<string, unknown>;
+  /** The browser's transit key and device signature, so a server fallback is approved and encrypted like the turn. */
+  serverFallbackBrowser?: BrowserRun | undefined;
   attachments?: Array<{ id: string; fileName: string; mimeType: string }>;
   workspace?: LocalHarnessRunEnvelope["workspace"];
   noServerFallback?: boolean;
@@ -266,7 +271,7 @@ export async function dispatchLocalHarnessRun(args: {
     expiresAt: new Date(Date.now() + CONFIG.localHarnessRunTimeoutMs),
   });
 
-  await rememberServerFallback(run.id, args.serverFallbackBody);
+  await rememberServerFallback(run.id, { body: args.serverFallbackBody, browser: args.serverFallbackBrowser });
   if (args.noServerFallback) await markNoServerFallback(run.id);
 
   log.info(
@@ -319,21 +324,25 @@ export async function isServerFallbackBlocked(runId: string): Promise<boolean> {
   return raw === "1";
 }
 
-async function rememberServerFallback(runId: string, body: Record<string, unknown>): Promise<void> {
+/** What a server fallback starts from: the run body, and the browser's key and signature beside it. */
+const ServerFallback = z.object({ body: z.record(z.string(), z.unknown()), browser: BrowserRun.optional() });
+export type ServerFallback = z.infer<typeof ServerFallback>;
+
+async function rememberServerFallback(runId: string, fallback: ServerFallback): Promise<void> {
   const ttlSeconds = Math.ceil(CONFIG.localHarnessRunTimeoutMs / 1000) + 600;
   await redisService
     .getConnection()
-    .set(fallbackKey(runId), JSON.stringify(body), "EX", ttlSeconds)
+    .set(fallbackKey(runId), JSON.stringify(fallback), "EX", ttlSeconds)
     .catch((err: unknown) => {
       log.warn(`[local-harness] could not stash server fallback for run=${runId}: ${err instanceof Error ? err.message : String(err)}`);
     });
 }
 
-export async function readServerFallback(runId: string): Promise<Record<string, unknown> | null> {
+export async function readServerFallback(runId: string): Promise<ServerFallback | null> {
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as Record<string, unknown>;
+    return ServerFallback.safeParse(JSON.parse(raw)).data ?? null;
   } catch {
     return null;
   }
@@ -345,33 +354,22 @@ export async function failOverToServerRun(run: LocalHarnessRun, reason: string):
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
-  const raw = await redisService.getConnection().get(fallbackKey(run.id)).catch(() => null);
-  if (!raw) {
+  const fallback = await readServerFallback(run.id);
+  if (!fallback) {
     log.warn(`[local-harness] no stashed server fallback for run=${run.id} — cannot recover (${reason})`);
     await localHarnessRepository.settleFallback(run.id, false, reason);
     return false;
   }
 
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-      },
-      body: raw,
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as { success?: boolean; sessionId?: string; error?: string };
-    if (!res.ok || !body.success || !body.sessionId) {
-      throw new Error(body.error ?? `HTTP ${res.status}`);
-    }
+    const started = await runFor(fallback.body, { userId: run.userId, browser: fallback.browser });
+    if (!started.ok) throw new Error(started.error);
 
     await redisService.getConnection().del(fallbackKey(run.id)).catch(() => {});
     await localHarnessRepository.settleFallback(run.id, true, reason);
     log.info(
       `[local-harness] failed over to server run=${run.id} provider=${run.provider} agent=${run.agentSlug} ` +
-        `newSession=${body.sessionId} reason="${reason}"`,
+        `newSession=${started.sessionId} reason="${reason}"`,
     );
     return true;
   } catch (err) {

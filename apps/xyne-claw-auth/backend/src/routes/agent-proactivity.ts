@@ -14,7 +14,7 @@ import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { runFor } from "../lib/run-control.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { setSession } from "../lib/session-context.js";
 import { fetchConversationHistory, threadAwarenessContext } from "./webhook.js";
@@ -141,43 +141,35 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (r
     { headlessBulk: true },
   ).catch(() => ({ providerConfigs: {}, providerOrder: [] as string[], parent: undefined as string | undefined }));
 
-  const response = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: identity.spacesAppUserId }),
-    },
-    body: JSON.stringify({
-      userId: identity.spacesAppUserId,
-      task,
-      context,
-      ...(senderName ? { senderName } : {}),
-      ...(channelName ? { channelName } : {}),
-      agentSlug: agent.slug,
-      orgId: agent.orgId,
-      channelId,
-      conversationId: runConversationId,
-      traceId: runConversationId,
-      // No callbackUrl: the standard /webhook/result handles it and forwards it (below).
-      // No progressUrl: an unprompted draft shows nothing in the thread until it posts.
-      idempotencyKey: key,
-      detached: true,
-      // xyne-claw strips every write tool for this kind of run.
-      eventType: PROACTIVITY_TRIGGER,
-      skills: [PROACTIVE_SKILL],
-      __persistedByCaller: true,
-      agentConfig,
-      ...(providerParent ? { provider: providerParent } : {}),
-      ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
-      ...(providerOrder.length > 1 ? { providerOrder } : {}),
-    }),
-  }).catch((err: unknown) => {
+  const dispatched = await runFor({
+    userId: identity.spacesAppUserId,
+    task,
+    context,
+    ...(senderName ? { senderName } : {}),
+    ...(channelName ? { channelName } : {}),
+    agentSlug: agent.slug,
+    orgId: agent.orgId,
+    channelId,
+    conversationId: runConversationId,
+    traceId: runConversationId,
+    // No callbackUrl: the standard /webhook/result handles it and forwards it (below).
+    // No progressUrl: an unprompted draft shows nothing in the thread until it posts.
+    idempotencyKey: key,
+    detached: true,
+    // xyne-claw strips every write tool for this kind of run.
+    eventType: PROACTIVITY_TRIGGER,
+    skills: [PROACTIVE_SKILL],
+    __persistedByCaller: true,
+    agentConfig,
+    ...(providerParent ? { provider: providerParent } : {}),
+    ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
+    ...(providerOrder.length > 1 ? { providerOrder } : {}),
+  }, { userId: identity.spacesAppUserId }).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     return null;
   });
-  const dispatched = (await response?.json().catch(() => null)) as { success?: boolean; sessionId?: string; error?: string } | null;
-  if (!response?.ok || !dispatched?.success || !dispatched.sessionId) {
-    res.status(502).json({ success: false, error: dispatched?.error ?? `dispatch failed (${response?.status ?? "network"})` });
+  if (!dispatched?.ok) {
+    res.status(502).json({ success: false, error: dispatched?.error ?? `dispatch failed (${dispatched?.status ?? "network"})` });
     return;
   }
   const sessionId = dispatched.sessionId;

@@ -137,7 +137,7 @@ export const updateSkillTool: ToolDefinition = {
       return JSON.stringify({ error: "This run cannot authenticate to claw-auth (no service signer in the tool context) — update-skill unavailable." });
     }
 
-    const url = `${authUrl()}/claw/api/v1/skills/${encodeURIComponent(slug)}/propose-update`;
+    const url = `${authUrl()}/claw/api/v1/internal/skills/${encodeURIComponent(slug)}/propose-update`;
     let res: Response;
     try {
       res = await fetch(url, {

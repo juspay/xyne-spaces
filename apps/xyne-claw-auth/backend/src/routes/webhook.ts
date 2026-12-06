@@ -5,6 +5,8 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
+import { findPrincipalForAgent } from "../lib/spaces-agent-client.js";
 import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -26,7 +28,6 @@ import {
   chatMessageRepository,
   agentChainWorkflowRepository,
   activeGoalRepository,
-  experimentRepository,
 } from "../repositories/index.js";
 // Direct import: route tests stub the index with factories lacking this.
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
@@ -41,14 +42,13 @@ import { resolveProvidersForDispatch } from "../lib/provider-resolution.js";
 import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTarget } from "../lib/local-harness.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "../lib/mention-transform.js";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
-import { startRun } from "../lib/start-run.js";
+import { RUN_APPROVAL_REQUIRED, startRun, type StartRunResult } from "../lib/start-run.js";
+import { keepApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
 import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
 import { handleTwinApprovalResult, withTwinSuffix } from "../services/twinResultDelivery.js";
-import { recordTwinApprovalPending } from "../services/twinResponseFeedback.js";
 import { buildSpacesMentionLookups } from "../lib/mention-lookups.js";
 import { mintSessionToken } from "../lib/session-tokens.js";
-import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { coerceAutomationForwardResult } from "../lib/automation-result.js";
 import { continueExperimentAfterResult } from "../loop-graph/specs/experiment.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
@@ -72,7 +72,7 @@ import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent 
 import { findPrincipalById, primeAgentAuthFromEvent } from "../lib/spaces-agent-client.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
-import { deliverXyneAiFlow, postFlowCard, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
+import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "../lib/agent-card-render.js";
 import { renderConnectorSuggestCard, renderProviderSuggestCard } from "../lib/connector-card-render.js";
 import { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction } from "../lib/write-card-render.js";
@@ -100,8 +100,7 @@ import {
   type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
-import { gcsService } from "../services/storageService.js";
-import { spacesDbAvailable, getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
+import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken } from "../middleware/require-auth.js";
@@ -121,7 +120,6 @@ import { deliverChannelResult, enqueueOutbound } from "../surfaces/messaging/del
 import { sendInterimMessage } from "../surfaces/messaging/interim.js";
 import { claimOrQueue } from "../lib/conversation-gate.js";
 import { buildHandoffContext, downloadRootAttachments, mergeHandoffAttachments, toRootAttachmentRefs } from "../lib/workflow-handoff.js";
-import { designShareUrl, upsertDesignShare } from "./design-shares.js";
 import {
   getActivePlanCard,
   setActivePlanCard,
@@ -163,6 +161,7 @@ import type { Todo } from "xyne-claw-shared";
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { usageHeaders, type UsageScope } from "../lib/http.js";
+import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 
 const clog = createLogger("webhook");
 
@@ -184,6 +183,30 @@ function isCapacityFailure(payload: { status?: string; error?: unknown; emptyRea
  * true if a retry was scheduled (interactive callers use it to suppress the
  * generic failure notice).
  */
+/**
+ * Why the model refused this run, for the thread, when the run failed on a model call the
+ * provider turned down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
+ */
+function modelRefusalNotice(rawErr: string): string | null {
+  if (/data plane: ref-unavailable/i.test(rawErr)) {
+    return "I couldn't respond: part of this conversation is no longer available to me. Start a new thread and try again.";
+  }
+  const status = /provider error (40[0-4]|413|422)\b/i.exec(rawErr)?.[1];
+  switch (status) {
+    case undefined:
+      return null;
+    case "402":
+      return "I couldn't respond: the model provider says this agent's key is over its budget. An admin can raise the budget, or switch the agent's model in its settings.";
+    case "401":
+    case "403":
+      return "I couldn't respond: the model provider refused this request. This agent's key isn't allowed to use its model, or the model can't read this kind of input (for example images). Switch the agent's model in its settings, or ask without the attachment.";
+    case "404":
+      return "I couldn't respond: this agent's model wasn't found at its provider. Pick another model in the agent's settings.";
+    default:
+      return "I couldn't respond: the model provider rejected this request, for example because it's too large or has an attachment the model can't read. Try a shorter message, or ask without the attachment.";
+  }
+}
+
 async function scheduleCapacityRetryIfNeeded(
   ctx: SessionContext,
   payload: { status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
@@ -209,6 +232,7 @@ async function scheduleCapacityRetryIfNeeded(
     orgId: ctx.agentOrgId,
     conversationId: ctx.conversationId,
     channelId: ctx.channelId ?? "",
+    ...(ctx.runApproval ? { runApproval: ctx.runApproval } : {}),
     // Automation retries MUST re-declare their run type: claw's read-only tool
     // gating (isReadOnlyJob) keys on eventType, and losing it would hand the
     // retried automation write tools the original never had.
@@ -581,7 +605,6 @@ import {
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
-import { normalizeReviewRoomReason, reviewRoomFailureText } from "../lib/review-room-notice.js";
 import { handleWebhookCommands, type PendingGoalStart } from "../lib/webhook-commands/index.js";
 import {
   MAX_MESSAGE_CHARS,
@@ -590,7 +613,8 @@ import {
 } from "../surfaces/spaces/attachments.js";
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { cancelRun, runFor } from "../lib/run-control.js";
+import { BrowserRun } from "../lib/transit.js";
 
 /** Owner display name + id for an agent's card chin ("Created by @x"). */
 /** Connectors shown before the card defers to "Browse MCPs". */
@@ -1577,6 +1601,13 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         })
       : undefined;
 
+    // The sender's device signature for this run, when they tagged the agent from the Spaces
+    // dashboard (Spaces claw/runApproval.ts); the data plane checks it is for this run's user
+    // and conversation. A twin run is for someone else, so it never carries the sender's.
+    const approval = runAsTwin
+      ? undefined
+      : BrowserRun.safeParse({ deviceSignature: (payload as { clawRunApproval?: unknown }).clawRunApproval }).data;
+
     let body: RunDispatchResult;
     try {
       if (localTarget) {
@@ -1602,10 +1633,9 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
           {
             body: dispatchPayload as unknown as Record<string, unknown>,
             isInternalRun: true,
-            isInternalS2SCaller: true,
             wantsSse: false,
+            ...(approval?.deviceSignature ? { browser: approval } : {}),
           },
-          {},
         );
         body = started.ok
           ? {
@@ -1676,6 +1706,9 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
       // Fold the (conversation-mode-only) placeholder id into the pre-built
       // sessionContext before persisting. On the twin path this is a no-op.
       if (progressMessageId) sessionContext.progressMessageId = progressMessageId;
+      // Kept for a retry of this run (scheduleCapacityRetryIfNeeded): a server-side restart has
+      // no browser to sign again.
+      if (approval?.deviceSignature) sessionContext.runApproval = approval.deviceSignature;
 
       await setSession(body.sessionId, sessionContext);
 
@@ -1725,16 +1758,44 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
     // noise), and resultForward callers get the failure via their callback.
     if (!(body.success && body.sessionId) && eventType !== "USER_MENTIONED" && !resultForwardUrl && payload.conversationId) {
       const refusal = body.error ?? "the run could not be started";
+      // No approval from the sender's browser: keep the mention, and let the reply's button (the
+      // dashboard draws it from `clawApproval`) set up their passkey and start it (lib/approval-retry.ts).
+      const approvalRetry = refusal === RUN_APPROVAL_REQUIRED
+        ? await keepApprovalRetry({
+            userId: targetUserId,
+            task,
+            agentSlug: runAgentSlug,
+            orgId: agent.orgId,
+            conversationId: payload.conversationId,
+            channelId: payload.channelId,
+            eventType,
+            ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
+          }, sessionContext).catch((err) => {
+            log.warn("Failed to keep the mention for after approval", { error: errMsg(err) });
+            return undefined;
+          })
+        : undefined;
       const notice = /disabled/i.test(refusal)
         ? systemNote(`**${agent.slug}** is currently disabled — an admin can re-enable it in the agent dashboard.`)
-        : systemNote(`I couldn't start this request: ${refusal}`);
+        : refusal === RUN_APPROVAL_REQUIRED
+          ? systemNote(
+              approvalRetry
+                ? `A passkey is required before I can run for you. Set it up below and I'll pick up your message.`
+                : `A passkey is required before I can run for you. Set it up in [Claw settings](${CONFIG.frontendUrl}v3/settings), then mention me again.`,
+            )
+          : systemNote(`I couldn't start this request: ${refusal}`);
       await postAgentMessage(
         { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
         {
           channelId: payload.channelId,
           conversationId: payload.conversationId,
           markdownText: notice,
-          metadata: { contentFormat: "markdown" },
+          metadata: {
+            contentFormat: "markdown",
+            ...(approvalRetry
+              ? { clawApproval: { retryToken: approvalRetry, userId: payload.userId, conversationId: payload.conversationId } }
+              : {}),
+          },
         }
       ).catch((err) =>
         log.warn("Failed to post dispatch-refusal notice", { error: errMsg(err) }),
@@ -1917,27 +1978,14 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
       await cancelRunRecovery(run.sessionId).catch((err) =>
         clog.warn(`[stop] cancelRunRecovery failed for ${run.sessionId}: ${errMsg(err)}`),
       );
-      const res = await fetch(
-        `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(run.sessionId)}/cancel`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Acts for the run's owner: a short run token, never an x-user-id header.
-            ...selfAuthHeaders(
-              "POST",
-              `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(run.sessionId)}/cancel`,
-              run.userId ? { userId: run.userId, sessionId: run.sessionId } : undefined,
-            ),
-          },
-        },
-      );
-      if (!res.ok) {
-        clog.warn(`[stop] cancel run ${run.sessionId} returned HTTP ${res.status}`);
+      // Acts for the run's owner.
+      const cancelled = await cancelRun(run.sessionId, run.userId ?? "");
+      if (cancelled.status !== 200) {
+        clog.warn(`[stop] cancel run ${run.sessionId} returned HTTP ${cancelled.status}`);
         continue;
       }
 
-      const body = (await res.json().catch(() => ({}))) as { status?: string; ownerPod?: string };
+      const body = cancelled.body as { status?: string; ownerPod?: string };
       if (body.status === "cancelled" || body.status === "forwarded") {
         summary.stopped++;
         clog.info(
@@ -1981,11 +2029,10 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
 }
 
 // ── Mid-run message queue helpers (see lib/message-queue.ts) ────────────
-// Re-dispatch a queued message to xyne-claw’s /internal/run. Minimal replay:
+// Re-dispatch a queued message as a fresh run (runFor). Minimal replay:
 // the agent’s thread memory is preserved by the persisted claw session, so we
 // ship identity + task only (not the full first-turn history/skills payload).
 async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
-  const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
   let queuedOrgId = msg.orgId
     ?? (await prisma.user.findUnique({ where: { id: msg.userId }, select: { orgId: true } }))?.orgId;
   if (!queuedOrgId) {
@@ -2005,7 +2052,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     queuedOrgId = agent?.orgId;
   }
   if (!queuedOrgId) {
-    throw new Error(`/internal/run queued redispatch missing orgId for conv=${msg.conversationId} agent=${msg.agentSlug} user=${msg.userId}`);
+    throw new Error(`queued redispatch missing orgId for conv=${msg.conversationId} agent=${msg.agentSlug} user=${msg.userId}`);
   }
   const agentRow = await prisma.agent.findUnique({
     where: { orgId_slug: { orgId: queuedOrgId, slug: msg.agentSlug } },
@@ -2018,56 +2065,45 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     },
   });
   if (!agentRow) {
-    throw new Error(`/internal/run queued redispatch: agent not found conv=${msg.conversationId} agent=${msg.agentSlug} org=${queuedOrgId}`);
+    throw new Error(`queued redispatch: agent not found conv=${msg.conversationId} agent=${msg.agentSlug} org=${queuedOrgId}`);
   }
   const workspaceId = msg.workspaceId
     ?? (await getWorkspaceIdForUser(msg.userId, "webhook").catch(() => null));
   const bot: BotRef = { clawAgentId: agentRow.id, workspaceId: workspaceId ?? null };
   const botUserId = await botUserIdFor(bot);
   if (!botUserId) {
-    throw new Error(`/internal/run queued redispatch: agent is not added to the Spaces workspace conv=${msg.conversationId} agent=${msg.agentSlug} workspace=${workspaceId ?? "?"}`);
+    throw new Error(`queued redispatch: agent is not added to the Spaces workspace conv=${msg.conversationId} agent=${msg.agentSlug} workspace=${workspaceId ?? "?"}`);
   }
   const traceId = createTraceId();
   const fastModeEnabled = await resolveFastMode(msg.conversationId, msg.agentSlug, agentRow.config);
-  const res = await fetch(runUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...internalServiceHeaders("POST", runUrl),
-    },
-    body: JSON.stringify({
-      userId: msg.userId,
-      task: msg.task,
-      conversationId: msg.conversationId,
-      agentSlug: msg.agentSlug,
-      orgId: queuedOrgId,
-      eventType: msg.eventType,
-      traceId,
-      callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-      progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      channelId: msg.channelId,
-      ...(msg.context ? { context: msg.context } : {}),
-      // Experiment epochs re-dispatched from the queue must keep their context,
-      // else claw injects no experiment-ledger/-review tools on the retry.
-      ...(msg.experiment ? { experiment: msg.experiment } : {}),
-      // /record-skill refs must survive the hop too — /run re-binds them in
-      // Redis under the fresh sessionId; without this the retried run's
-      // analyze-skill-recording finds no registered recordings (404).
-      ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
-      // A lock-contention retry already persisted its user message on the first
-      // dispatch — skip re-persisting so the retry doesn't create a duplicate
-      // root user row (branch). Proactively-queued mentions leave this unset and
-      // persist normally on drain.
-      ...(msg.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
-      fastMode: fastModeEnabled,
-    }),
-  });
+  const res = await runFor({
+    userId: msg.userId,
+    task: msg.task,
+    conversationId: msg.conversationId,
+    agentSlug: msg.agentSlug,
+    orgId: queuedOrgId,
+    eventType: msg.eventType,
+    traceId,
+    callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+    progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+    channelId: msg.channelId,
+    ...(msg.context ? { context: msg.context } : {}),
+    // Experiment epochs re-dispatched from the queue must keep their context,
+    // else claw injects no experiment-ledger/-review tools on the retry.
+    ...(msg.experiment ? { experiment: msg.experiment } : {}),
+    // /record-skill refs must survive the hop too — /run re-binds them in
+    // Redis under the fresh sessionId; without this the retried run's
+    // analyze-skill-recording finds no registered recordings (404).
+    ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+    // A lock-contention retry already persisted its user message on the first
+    // dispatch — skip re-persisting so the retry doesn't create a duplicate
+    // root user row (branch). Proactively-queued mentions leave this unset and
+    // persist normally on drain.
+    ...(msg.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
+    fastMode: fastModeEnabled,
+  }, { userId: msg.userId });
   if (!res.ok) {
-    throw new Error(`/internal/run for queued message returned HTTP ${res.status}`);
-  }
-  const body = (await res.json().catch(() => null)) as { success?: boolean; sessionId?: string } | null;
-  if (!body?.success || !body.sessionId) {
-    throw new Error(`/internal/run for queued message returned no sessionId conv=${msg.conversationId} agent=${msg.agentSlug}`);
+    throw new Error(`run for queued message failed with HTTP ${res.status}: ${res.error}`);
   }
   const queuedContext: SessionContext = {
     mentionedUserId: botUserId,
@@ -2090,10 +2126,10 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     ...(msg.resultForwardUrl ? { resultForwardUrl: msg.resultForwardUrl } : {}),
     ...(msg.resolveMentions ? { resolveMentions: msg.resolveMentions } : {}),
   };
-  await setSession(body.sessionId, queuedContext);
+  await setSession(res.sessionId, queuedContext);
   if (msg.queueReason === "interrupt_followup") {
     void emitAgentWorkingSignal({
-      sessionId: body.sessionId,
+      sessionId: res.sessionId,
       conversationId: msg.conversationId,
       channelId: msg.channelId,
       agentSlug: msg.agentSlug,
@@ -2103,7 +2139,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       toolLabel: "Picked up your new message — continuing from the summary above…",
     });
   }
-  clog.info(`[msg-queue] registered queued session context sessionId=${body.sessionId} conv=${msg.conversationId} agent=${msg.agentSlug} workspaceId=${workspaceId ?? "(none)"}`);
+  clog.info(`[msg-queue] registered queued session context sessionId=${res.sessionId} conv=${msg.conversationId} agent=${msg.agentSlug} workspaceId=${workspaceId ?? "(none)"}`);
 }
 
 // Drain the next queued message for a conversation, or release the slot when
@@ -2150,7 +2186,7 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 }
 
 // Re-dispatch a PROACTIVELY-queued twin tag by replaying its stored, fully-built
-// /internal/run payload verbatim. Unlike redispatchQueuedMessage (which rebuilds
+// run payload verbatim. Unlike redispatchQueuedMessage (which rebuilds
 // a conversation-mode context), this preserves approval mode + the per-turn
 // mention context exactly as the original would have dispatched. CRITICAL: it
 // does NOT set __skipUserMessagePersist — a proactively queued tag never
@@ -2159,18 +2195,10 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 // minted per drained attempt.
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
-  const dispatch = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-    },
-    body: JSON.stringify(dispatch),
-  });
-  const body = (await res.json().catch(() => null)) as { success?: boolean; sessionId?: string } | null;
-  if (!res.ok || !body?.success || !body.sessionId) {
-    throw new Error(`/internal/run for queued twin message returned no sessionId conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}`);
+  const dispatch: Record<string, unknown> = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
+  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined });
+  if (!body.ok) {
+    throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
   }
   const sessionContext = { ...(msg.sessionContext as unknown as SessionContext), traceId };
   await setSession(body.sessionId, sessionContext);
@@ -2250,9 +2278,14 @@ export async function handleAutomationWebhook(
     allowWriteInReadOnlyJob?: boolean;
     executionProfile?: "sdlc";
     sdlcContext?: Record<string, unknown>;
+    /** "agent": the run is the agent's own, no person in it (POST /automation, lib/agent-owned-run.ts). */
+    runAs?: "agent";
   };
 
-  const { sessionId, userId, callbackUrl, callbackSecret, context } = payload;
+  // A Spaces automation fires on events nobody triggered: its run is the agent's own.
+  const agentOwned = payload.runAs === "agent";
+  const { sessionId, callbackUrl, callbackSecret, context } = payload;
+  const userId = agentOwned ? AGENT_RUN_USER : payload.userId;
   let task = payload.task;
   const agentSlug = pathAgentSlug;
   if (payload.agentSlug && payload.agentSlug !== pathAgentSlug) {
@@ -2290,7 +2323,7 @@ export async function handleAutomationWebhook(
   // fires — turning a bad-slug typo into a silent hang on the automation side.
   // Phase-2 Design A: scope to the triggering user's org (global fallback when
   // unresolved).
-  const automationOrgId = await orgIdForSpacesUser(userId, "scheduled-job", pathAgentOrgId ?? undefined);
+  const automationOrgId = agentOwned ? (pathAgentOrgId ?? null) : await orgIdForSpacesUser(userId, "scheduled-job", pathAgentOrgId ?? undefined);
   if (!automationOrgId) {
     clog.error(
       `[webhook/automation-run] orgId is required userId=${userId} agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ?? "none"}`,
@@ -2302,7 +2335,7 @@ export async function handleAutomationWebhook(
   // it only to resolve the tenant; every Claw-owned row and pod dispatch must
   // use the canonical local user id.
   const workspaceId = payload.workspaceId ?? undefined;
-  const clawUserId = await resolveClawUserIdForSpacesIdentity(userId!, workspaceId).catch(() => undefined);
+  const clawUserId = agentOwned ? AGENT_RUN_USER : await resolveClawUserIdForSpacesIdentity(userId!, workspaceId).catch(() => undefined);
   if (!clawUserId) {
     clog.error(`[webhook/automation-run] canonical user miss spacesUserId=${userId} workspaceId=${workspaceId ?? "none"} sessionId=${sessionId}`);
     res.status(400).json({ success: false, error: "user identity could not be resolved" });
@@ -2311,8 +2344,8 @@ export async function handleAutomationWebhook(
   // Display name for automation-run messages. senderId must stay the canonical
   // id, but senderName is rendered to humans — the raw `claw-user-<uuid>` id
   // must never be what a user reads.
-  const senderUser = await prisma.user.findUnique({ where: { id: clawUserId }, select: { name: true, email: true } });
-  const senderDisplayName = (senderUser?.name ?? "").trim() || senderUser?.email || clawUserId;
+  const senderUser = agentOwned ? null : await prisma.user.findUnique({ where: { id: clawUserId }, select: { name: true, email: true } });
+  const senderDisplayName = agentOwned ? "Automation" : (senderUser?.name ?? "").trim() || senderUser?.email || clawUserId;
   const agent = await agentRepository.findBySlug(agentSlug, automationOrgId);
   if (!agent) {
     clog.warn(
@@ -2330,7 +2363,7 @@ export async function handleAutomationWebhook(
   // stores Claw user ids — compare against the canonical `clawUserId`, not the
   // raw workspace membership id. Refused like disabled (403), which the
   // automation callback surfaces to the trigger.
-  if (!isAgentInvocableBy(agent.config as Record<string, unknown> | null, clawUserId)) {
+  if (!agentOwned && !isAgentInvocableBy(agent.config as Record<string, unknown> | null, clawUserId)) {
     clog.warn(`[webhook/automation-run] invocation denied (not whitelisted) agent=${agentSlug} userId=${clawUserId} sessionId=${sessionId}`);
     res.status(403).json({ success: false, error: `agent "${agentSlug}" is restricted — you don't have access to it` });
     return;
@@ -2505,13 +2538,13 @@ export async function handleAutomationWebhook(
     await setSession(sessionId!, sessionContext);
   }
 
-  // Do NOT create an AgentRun row here. /internal/run preserves this trusted
+  // Do NOT create an AgentRun row here. runFor (start-run) preserves this trusted
   // sessionId and inserts the run row itself, deriving triggerSource="automation" from
   // eventType. A pre-insert under OUR sessionId created a SECOND row that no
   // execution or result callback ever referenced — it sat "running" forever
   // (the Control Center double-run report, 2026-07-08, and the ~1,400 zombie
   // rows the orphan-finalizer swept). CC visibility is unaffected: the
-  // /internal/run insert happens within the forward round-trip below.
+  // start-run insert happens within the runFor call below.
 
   // Proxy to claw-pod's internal /run. When interposing (see above) we route
   // claw's callback through claw-auth's own /webhook/result so we can resolve
@@ -2541,7 +2574,7 @@ export async function handleAutomationWebhook(
     sdlcProfile,
   });
   const baseAgentConfig = (agent.config as Record<string, unknown> | null) ?? {};
-  // SDLC tools are merged in /internal/run (start-run) for any run carrying hub context.
+  // SDLC tools are merged in start-run for any run carrying hub context.
   const forwardedAgentConfig: Record<string, unknown> | undefined =
     agent.config || allowSandboxWrite
       ? {
@@ -2630,18 +2663,13 @@ export async function handleAutomationWebhook(
     }
   }
   clog.info(
-    `[webhook] AUTODBG ${sessionId}: provider configs resolved in ${__provMs}ms (configs=${Object.keys(providerConfigs).length}, order=${providerOrder.length}) — forwarding to ${CONFIG.internalUrl}/claw/api/v1/internal/run`,
+    `[webhook] AUTODBG ${sessionId}: provider configs resolved in ${__provMs}ms (configs=${Object.keys(providerConfigs).length}, order=${providerOrder.length}) — starting the run`,
   );
 
-  let runRes: Response | undefined;
+  let runResult: StartRunResult;
   try {
-    runRes = (await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-      },
-      body: JSON.stringify({
+    runResult = await runFor(
+      {
         sessionId,
         agentSlug,
         orgId: agent.orgId,
@@ -2667,17 +2695,19 @@ export async function handleAutomationWebhook(
         ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
         ...(providerOrder.length > 1 ? { providerOrder } : {}),
         ...(context ? { context } : {}),
-        ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
+        // The agent's own run gets its own conversation: the Spaces thread's history is the
+        // people's who mentioned the agent there, sealed for them.
+        ...(agentOwned
+          ? { conversationId: agentRunConversationId(sessionId!) }
+          : payload.conversationId ? { conversationId: payload.conversationId } : {}),
         ...(payload.channelId ? { channelId: payload.channelId } : {}),
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      }),
-      // [AUTODBG] the original fetch had NO timeout — a hung /internal/run would
-      // freeze this handler forever with no log. Bound it so a hang surfaces.
-      signal: AbortSignal.timeout(180_000),
-    })) as unknown as Response;
+      },
+      { userId },
+    );
   } catch (err) {
     clog.error(
-      `[webhook] AUTODBG forward to claw-pod failed for session ${sessionId} after ${Number((process.hrtime.bigint() - __t0) / 1_000_000n)}ms: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+      `[webhook] AUTODBG starting the run failed for session ${sessionId} after ${Number((process.hrtime.bigint() - __t0) / 1_000_000n)}ms: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
     );
     await releaseAutomationSlot();
     await releaseRunSlot();
@@ -2685,24 +2715,20 @@ export async function handleAutomationWebhook(
     return;
   }
 
-  // Pass through claw-pod's response code + body so the automation engine
-  // can distinguish "claw rejected" from "claw-auth rejected".
-  const status = (runRes as unknown as { status: number }).status;
-  const text = await (runRes as unknown as { text: () => Promise<string> }).text();
+  // Pass the run's answer through so the automation engine can distinguish
+  // "claw rejected" from "claw-auth rejected".
+  const status = runResult.ok ? (sdlcProfile ? 202 : 200) : runResult.status;
+  const text = JSON.stringify(
+    runResult.ok ? { success: true, sessionId: runResult.sessionId } : { success: false, error: runResult.error },
+  );
   clog.info(
-    `[webhook] AUTODBG ${sessionId}: /internal/run responded status=${status} bodyLen=${text.length} body=${text.slice(0, 200)}`,
+    `[webhook] AUTODBG ${sessionId}: run start responded status=${status} bodyLen=${text.length} body=${text.slice(0, 200)}`,
   );
   if (status < 200 || status >= 300) {
     await releaseAutomationSlot();
     await releaseRunSlot();
   }
-  let runSessionId = sessionId!;
-  try {
-    const parsed = JSON.parse(text) as { sessionId?: string };
-    if (parsed.sessionId) runSessionId = parsed.sessionId;
-  } catch {
-    // Non-JSON body — retain the caller-provided session id.
-  }
+  const runSessionId = runResult.ok ? runResult.sessionId : sessionId!;
   if (externalResultCallback && status >= 200 && status < 300) {
     const storedRun = await prisma.agentRun.findUnique({
       where: { sessionId: runSessionId },
@@ -2978,162 +3004,7 @@ async function publishThreadArtifactShare(
   }
 }
 
-const REVIEW_ROOM_MAX_HTML_BYTES = 10 * 1024 * 1024;
-router.post("/review-room", requireRuntime, async (req: Request, res: Response) => {
-  const body = req.body as {
-    sessionId?: string;
-    roomConversationId?: string;
-    fileName?: string;
-    html?: string;
-    failed?: boolean;
-    reason?: string;
-    pr?: { title?: string; url?: string; number?: string; repo?: string };
-  };
-  const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-  const roomConversationId = typeof body.roomConversationId === "string" ? body.roomConversationId.trim() : "";
-  const html = typeof body.html === "string" ? body.html : "";
-
-  // The abort variant: claw could not build a room and is asking us to say so
-  // in the thread. No artifact, no share, no base64 — just the notice.
-  if (body.failed === true) {
-    const reason = normalizeReviewRoomReason(body.reason);
-    if (!sessionId || !roomConversationId || !reason) {
-      res.status(400).json({ success: false, error: "sessionId, roomConversationId and reason are required" });
-      return;
-    }
-    try {
-      const ctx = await getSession(sessionId);
-      if (!ctx || !ctx.conversationId || !ctx.agentSlug || !ctx.agentOrgId) {
-        res.status(404).json({ success: false, error: "No deliverable session context for this run" });
-        return;
-      }
-      const runOwnerId = ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
-      if (!runOwnerId) {
-        res.status(404).json({ success: false, error: "Run owner is unknown" });
-        return;
-      }
-      if (ctx.responseMode === "conversation") {
-        await postAgentMessage(
-          { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
-          {
-            channelId: ctx.channelId,
-            conversationId: ctx.conversationId,
-            markdownText: reviewRoomFailureText(body.pr?.number ? `#${body.pr.number}` : "", reason),
-            metadata: { contentFormat: "markdown" },
-          }
-        );
-      }
-      clog.info(`[webhook/review-room] notified failure room=${roomConversationId} session=${sessionId} reason=${reason}`);
-      res.json({ success: true, notified: true });
-    } catch (err) {
-      clog.warn(`[webhook/review-room] failure notice failed: ${errMsg(err)}`);
-      res.status(500).json({ success: false, error: "Failed to post review room notice" });
-    }
-    return;
-  }
-
-  if (!sessionId || !roomConversationId || !html) {
-    res.status(400).json({ success: false, error: "sessionId, roomConversationId and html are required" });
-    return;
-  }
-
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(html) || html.length % 4 !== 0) {
-    res.status(400).json({ success: false, error: "html must be valid base64" });
-    return;
-  }
-  const buffer = Buffer.from(html, "base64");
-  if (buffer.length === 0 || buffer.length > REVIEW_ROOM_MAX_HTML_BYTES) {
-    res.status(413).json({ success: false, error: "Review room HTML is empty or too large" });
-    return;
-  }
-
-  try {
-    const ctx = await getSession(sessionId);
-    if (!ctx || !ctx.conversationId || !ctx.agentSlug || !ctx.agentOrgId) {
-      res.status(404).json({ success: false, error: "No deliverable session context for this run" });
-      return;
-    }
-    const runOwnerId = ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
-    if (!runOwnerId) {
-      res.status(404).json({ success: false, error: "Run owner is unknown" });
-      return;
-    }
-
-    const prNumber = body.pr?.number ? `#${body.pr.number}` : "";
-    const title = `Review room ${prNumber}`.trim();
-    const fileName = (body.fileName ?? `review-room-${roomConversationId}.html`).replace(/[^A-Za-z0-9._-]/g, "-");
-
-    const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
-    const message = await chatMessageRepository.create({
-      conversationId: ctx.conversationId,
-      agentSlug: ctx.agentSlug,
-      userId: runOwnerId,
-      orgId: ctx.agentOrgId,
-      ...(parentId ? { parentId } : {}),
-      role: "assistant",
-      content: `${title} — generated from the pull request diff.`,
-      status: "completed",
-    });
-
-    const created = await persistBase64ChatAttachments(message.id, runOwnerId, [
-      { fileName, mimeType: "text/html", data: buffer.toString("base64") },
-    ]);
-    const attachment = created[0];
-    if (!attachment) {
-      res.status(500).json({ success: false, error: "Failed to persist review room artifact" });
-      return;
-    }
-
-    const share = await upsertDesignShare({
-      ownerUserId: runOwnerId,
-      orgId: ctx.agentOrgId,
-      conversationId: roomConversationId,
-      attachmentId: attachment.id,
-      title,
-      expiresAt: null,
-      kind: "review_room",
-    });
-    const link = designShareUrl(share.sharePath);
-
-    const markdownText =
-      `**Review room${prNumber ? ` for ${prNumber}` : ""}:** ${link}\n` +
-      `Diff stats, per-file history and test coverage are computed from git; the findings are adversarial questions, not a verdict.`;
-
-    // ONE message carries both the link and the HTML: `/files/filesUpload`
-    // takes `markdownText` alongside the file parts (same shape the copilot
-    // attachment path and postGeneratedMarkdownFile use), so there is no reason
-    // to split this into a text post plus a file post. Spaces failing here must
-    // not fail the request — the artifact and its share link are already
-    // persisted, and the caller gets `delivered: false`.
-    let delivered = true;
-    if (ctx.responseMode === "conversation") {
-      try {
-        await postGeneratedMarkdownFile({
-          channelId: ctx.channelId,
-          conversationId: ctx.conversationId,
-          ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
-          userId: ctx.spacesAppUserId,
-          bot: ctx.bot,
-          filename: fileName,
-          markdown: buffer,
-          mimeType: "text/html",
-          summary: markdownText,
-        });
-      } catch (err) {
-        delivered = false;
-        clog.warn(`[webhook/review-room] Spaces delivery failed room=${roomConversationId}: ${errMsg(err)}`);
-      }
-    }
-
-    clog.info(`[webhook/review-room] published shareId=${share.id} room=${roomConversationId} session=${sessionId}`);
-    res.json({ success: true, url: link, delivered });
-  } catch (err) {
-    clog.warn(`[webhook/review-room] failed: ${errMsg(err)}`);
-    res.status(500).json({ success: false, error: "Failed to publish review room" });
-  }
-});
-
-router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), async (req: Request, res: Response) => {
+router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), revealAnswerBody, async (req: Request, res: Response) => {
   const payload = req.body as {
     sessionId?: string;
     userId?: string;
@@ -3875,31 +3746,22 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         }
 
         if (chain?.onFailure?.triggerAgent) {
-          const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
           const failureTask = `The agent "${ctx.agentSlug}" failed with error: ${payload.error ?? "unknown"}. Original task was: ${ctx.task}. Please investigate and resolve.`;
           const failureAgentRow = await agentRepository.findBySlug(chain.onFailure.triggerAgent, ctx.agentOrgId);
           const failureOrgId = failureAgentRow?.orgId ?? ctx.agentOrgId;
-          const runRes = await fetch(runUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...internalServiceHeaders("POST", runUrl),
-            },
-            body: JSON.stringify({
-              userId: ctx.senderId,
-              task: failureTask,
-              agentSlug: chain.onFailure.triggerAgent,
-              orgId: failureOrgId,
-              channelId: ctx.channelId,
-              callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-              progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-            }),
-          });
-          if (!runRes.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${runRes.status}`); return; }
-          const runBody = (await runRes.json()) as { success: boolean; sessionId?: string };
+          const run = await runFor({
+            userId: ctx.senderId,
+            task: failureTask,
+            agentSlug: chain.onFailure.triggerAgent,
+            orgId: failureOrgId,
+            channelId: ctx.channelId,
+            callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+            progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+          }, { userId: ctx.senderId });
+          if (!run.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${run.status}`); return; }
           const failureBot: BotRef | undefined = failureAgentRow ? { clawAgentId: failureAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
           const failureBotUserId = failureBot ? await botUserIdFor(failureBot) : "";
-          if (runBody.success && runBody.sessionId && failureAgentRow && failureBot && failureBotUserId) {
+          if (failureAgentRow && failureBot && failureBotUserId) {
             const failureContext: SessionContext = {
               mentionedUserId: failureBotUserId,
               senderId: ctx.senderId,
@@ -3923,7 +3785,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               rootAgentSlug: ctx.rootAgentSlug ?? ctx.agentSlug,
               ...(ctx.workflowId ? { workflowId: ctx.workflowId } : {}),
             };
-            await setSession(runBody.sessionId, failureContext);
+            await setSession(run.sessionId, failureContext);
             const failureDispatchPayload = {
               userId: ctx.senderId,
               task: failureTask,
@@ -3931,13 +3793,13 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               agentSlug: chain.onFailure.triggerAgent,
               orgId: failureAgentRow.orgId,
               eventType: "APP_MENTIONED",
-              traceId: ctx.traceId ?? runBody.sessionId,
+              traceId: ctx.traceId ?? run.sessionId,
               callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
               progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
               channelId: ctx.channelId,
             };
             await registerRunRecovery({
-              rootSessionId: runBody.sessionId,
+              rootSessionId: run.sessionId,
               maxRetries: CONFIG.runRecoveryMaxRetries,
               timeoutMs: CONFIG.runRecoveryTimeoutMs,
               retryBackoffMs: CONFIG.runRecoveryBackoffMs,
@@ -3983,9 +3845,12 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       ctx.responseMode === "conversation"
     ) {
       const isQuota = /\b429\b|quota|rate.?limit|exceeded|out of credit/i.test(rawErr);
+      const refused = modelRefusalNotice(rawErr);
       const harnessLabel = payload.localHarnessProvider === "codex-cli" ? "Codex CLI" : "Claude Code";
       const notice = payload.localHarnessUnreachable
         ? `I couldn't reach **${harnessLabel}** on your machine, and running this on Xyne's servers instead didn't start either. Open the Xyne desktop app (or turn off the local harness for this agent) and try again.`
+        : refused
+          ? refused
         : isQuota
           ? "I couldn't respond — the provider configured for this agent is out of quota / rate-limited right now. Please retry shortly, or switch the agent's provider in its settings."
           : "I couldn't complete this request due to an internal error. Please try again.";
@@ -4431,32 +4296,24 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             ...(pendingPlan.document ? { document: pendingPlan.document } : {}),
           }).catch(() => {});
         }
-        const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-          },
-          body: JSON.stringify(dispatchPayload),
-        });
-        const runBody = (await runRes.json().catch(() => null)) as { success?: boolean; sessionId?: string } | null;
-        if (runBody?.success && runBody.sessionId) {
+        const run = await runFor(dispatchPayload, { userId: planRunOwnerId });
+        if (run.ok) {
           // Register Turn 2's session so its /result resolves agent context and
           // its todo-write updates the SAME plan card (carry planMessageId). The
           // "Auto-approved" chip is driven by the durable plan-exec meta set
           // above (deterministic, race-free), not a session flag.
-          await setSession(runBody.sessionId, {
+          await setSession(run.sessionId, {
             ...ctx,
             task,
             mode: "auto",
             pendingPlan: { todos: planTodos },
             ...(planMessageId ? { planMessageId } : {}),
           }).catch(() => {});
-          // Light the "working" pill immediately — Turn 2 was dispatched DIRECT to
-          // /internal/run (bypassing the normal mention path that posts this), so
+          // Light the "working" pill immediately — Turn 2 was dispatched DIRECT through
+          // runFor (bypassing the normal mention path that posts this), so
           // without it the indicator only appears on the first tool-call tick.
           void emitAgentWorkingSignal({
-            sessionId: runBody.sessionId,
+            sessionId: run.sessionId,
             conversationId: ctx.conversationId,
             channelId: ctx.channelId,
             agentSlug: ctx.agentSlug,
@@ -4465,9 +4322,9 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             bot: ctx.bot,
             toolLabel: "Starting the plan…",
           });
-          log.info(`Auto-dispatched trivial plan Turn 2 session=${runBody.sessionId} conv=${ctx.conversationId}`);
+          log.info(`Auto-dispatched trivial plan Turn 2 session=${run.sessionId} conv=${ctx.conversationId}`);
         } else {
-          log.warn(`Trivial plan Turn 2 dispatch failed conv=${ctx.conversationId}`, { runBody });
+          log.warn(`Trivial plan Turn 2 dispatch failed conv=${ctx.conversationId}`, { run });
         }
       }
     } catch (err) {
@@ -4958,31 +4815,23 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
 
-          const runRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`),
-            },
-            body: JSON.stringify({
-              userId: ctx.senderId,
-              task: interpolatedTask,
-              context: handoffContext,
-              ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
-              agentSlug: targetAgentSlug,
-              orgId: targetAgentRow.orgId,
-              eventType: "APP_MENTIONED",
-              channelId: ctx.channelId,
-              ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
-              callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-              progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-            }),
-          });
+          const run = await runFor({
+            userId: ctx.senderId,
+            task: interpolatedTask,
+            context: handoffContext,
+            ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
+            agentSlug: targetAgentSlug,
+            orgId: targetAgentRow.orgId,
+            eventType: "APP_MENTIONED",
+            channelId: ctx.channelId,
+            ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
+            callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+            progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+          }, { userId: ctx.senderId });
 
-          if (!runRes.ok) { log.error(`Chain trigger HTTP ${runRes.status}`); return; }
-          const runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+          if (!run.ok) { log.error(`Chain trigger HTTP ${run.status}: ${run.error}`); return; }
 
-          if (runBody.success && runBody.sessionId) {
+          if (run.sessionId) {
             const targetContext: SessionContext = {
               mentionedUserId: targetBotUserId,
               senderId: ctx.senderId,
@@ -5007,7 +4856,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               triggerSource: "spaces",
               ...(ctx.traceId ? { traceId: ctx.traceId } : {}),
             };
-            await setSession(runBody.sessionId, targetContext);
+            await setSession(run.sessionId, targetContext);
             const targetDispatchPayload = {
               userId: ctx.senderId,
               task: interpolatedTask,
@@ -5016,14 +4865,14 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               agentSlug: targetAgentSlug,
               orgId: targetAgentRow.orgId,
               eventType: "APP_MENTIONED",
-              traceId: ctx.traceId ?? runBody.sessionId,
+              traceId: ctx.traceId ?? run.sessionId,
               ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
               callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
               progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
               channelId: ctx.channelId,
             };
             await registerRunRecovery({
-              rootSessionId: runBody.sessionId,
+              rootSessionId: run.sessionId,
               maxRetries: CONFIG.runRecoveryMaxRetries,
               timeoutMs: CONFIG.runRecoveryTimeoutMs,
               retryBackoffMs: CONFIG.runRecoveryBackoffMs,
@@ -5041,8 +4890,6 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-          } else if (!runBody.success) {
-            log.error(`Chain: failed to trigger ${targetAgentSlug}: ${runBody.error ?? "unknown"}`);
           }
         } catch (chainErr) {
           log.error("Chain trigger failed (non-fatal):", { error: errMsg(chainErr) });
@@ -5449,17 +5296,13 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               log.warn("[goal] refire missing userId; refusing to dispatch");
               return;
             }
-            const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-            void fetch(runUrl, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...selfAuthHeaders("POST", runUrl, { userId: refireUserId }),
-              },
-              body: JSON.stringify(refire),
-            }).catch((err) => {
-              log.warn("[goal] refire failed", { error: errMsg(err) });
-            });
+            void runFor(refire, { userId: refireUserId })
+              .then((run) => {
+                if (!run.ok) log.warn("[goal] refire failed", { status: run.status, error: run.error });
+              })
+              .catch((err) => {
+                log.warn("[goal] refire failed", { error: errMsg(err) });
+              });
             goalContinues = true;
             log.info(`[goal] continuing for conv ${ctx.conversationId}`);
           }
@@ -6140,6 +5983,43 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
 
 const prEventQueue = new Map<string, Promise<unknown>>();
 
+/**
+ * POST /automation — a Spaces automation's RUN_AGENT step (Spaces automations/services/claw-client.ts),
+ * signed as Spaces. An automation fires on events nobody triggered, so the run is the agent's own
+ * (lib/agent-owned-run.ts): its config, credentials and bot, no person's identity, keys or history.
+ * Spaces gates the automation itself (an AUTOMATIONS admin who isn't the author approves each
+ * version); here the agent must be added to the workspace: of the agents named `agentSlug`, the
+ * one with an active principal there.
+ *   { agentSlug, workspaceId, sessionId, task, context?, callbackUrl, conversationId?, channelId? }
+ */
+router.post("/automation", requireSpacesService, async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const agentSlug = typeof body["agentSlug"] === "string" ? body["agentSlug"].trim() : "";
+  const workspaceId = typeof body["workspaceId"] === "string" ? body["workspaceId"] : "";
+  if (!agentSlug || !workspaceId) {
+    res.status(400).json({ success: false, error: "agentSlug and workspaceId are required" });
+    return;
+  }
+  const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
+  const inWorkspace = [];
+  for (const candidate of candidates) {
+    const principal = await findPrincipalForAgent(candidate.id, workspaceId).catch(() => null);
+    if (principal?.status === "ACTIVE") inWorkspace.push(candidate);
+  }
+  const agent = inWorkspace[0];
+  if (!agent) {
+    res.status(403).json({ success: false, error: `agent "${agentSlug}" is not added to this workspace` });
+    return;
+  }
+  if (inWorkspace.length > 1) {
+    res.status(409).json({ success: false, error: `more than one agent "${agentSlug}" is added to this workspace` });
+    return;
+  }
+  const { userId: _ignored, userName: _n, userEmail: _e, ...rest } = body;
+  req.body = { ...rest, agentSlug: agent.slug, workspaceId, runAs: "agent" };
+  await handleAutomationWebhook(req, res, agent.slug, agent.orgId);
+});
+
 router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
@@ -6473,8 +6353,18 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, async (req: Request, res: Response) => {
-  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId, conversationId, agentSlug } = req.body as {
+router.post("/progress", requireRuntime, revealProgressBody, async (req: Request, res: Response) => {
+  // Acknowledge immediately — we never block xyne-claw
+  res.json({ success: true });
+  await handleRunProgress(req.body);
+});
+
+/**
+ * A run's progress update (tool label, sandbox preview, PR card, …), as /progress takes it.
+ * Also called in-process by run-stream.ts for the same events, never by a request back to
+ * claw-auth: the mesh doesn't let claw-auth call itself.
+ */
+export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId, conversationId, agentSlug } = body as {
     sessionId?: string;
     toolLabel?: string;
     toolInvocation?: unknown;
@@ -6489,8 +6379,6 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
     agentSlug?: string | null;
   };
 
-  // Acknowledge immediately — we never block xyne-claw
-  res.json({ success: true });
 
   // Keep the mid-run message-queue slot alive: a progress callback proves this
   // conversation's run is still active, so refresh the busy TTL. This is what
@@ -6531,7 +6419,6 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
     return;
   }
 
-  const body = req.body as Record<string, unknown>;
   let widget: UiWidget | null = isUiWidget(body["widget"]) ? body["widget"] : null;
 
   // Rolling-deploy compatibility: accept the widget-specific progress shapes
@@ -6586,9 +6473,9 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
   // PR card: a create/merge pull-request subagent tool fires kind:"pr" with a
   // canonical, provider-neutral PR fact. Post (first time) or update-in-place the
   // PR card in the thread. Serialized per session; best-effort — never blocks.
-  if ((req.body as { kind?: string }).kind === "pr") {
+  if ((body as { kind?: string }).kind === "pr") {
     void touchRunRecovery(sessionId).catch(() => {});
-    const rawPr = (req.body as { pr?: unknown }).pr;
+    const rawPr = (body as { pr?: unknown }).pr;
     const pr = coercePrInput(rawPr);
     if (pr) {
       clog.info(
@@ -6803,45 +6690,6 @@ router.post("/progress", requireRuntime, async (req: Request, res: Response) => 
   } catch (err) {
     log.warn("Failed to publish agent progress signal", { error: errMsg(err) });
   }
-});
-
-// Register the agent-specific webhook route (AFTER /result to avoid param catch).
-// `verifySpacesSignature` HMAC-checks the body using the agent's per-app
-// signing secret stored in agents.signingSecret and always fails closed.
-//
-// The bare-path `/webhook` (no agent slug) used to fall through to a
-// default-agent dispatch — verified dead in 7d of prod logs (0 hits across
-// all 46 active agents) and no code anywhere builds that URL, so the route
-// is deleted to remove the only path that bypassed signature verification.
-//
-// NOTE: Spaces' FlowController also POSTs to the webhookUrl (which points here)
-// when a user clicks a Flow UI button. It identifies itself via the header
-// `X-Xyne-Event: flow_action`. We detect that header and proxy the request
-// to the dedicated flow-action handler rather than running the USER_MENTIONED
-// event path. This avoids any DB changes to installed_apps.webhookUrl while
-// keeping the two concerns properly separated.
-async function proxyFlowAction(req: Request, res: Response, headers: Record<string, string>): Promise<void> {
-  let proxyRes: Response | undefined;
-  try {
-    const sigHeader = req.headers["x-xyne-signature"];
-    const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody;
-    proxyRes = (await fetch(`${CONFIG.internalUrl}/claw/api/v1/flow/action`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw-auth", "POST", `${CONFIG.internalUrl}/claw/api/v1/flow/action`),
-        ...(typeof sigHeader === "string" ? { "x-xyne-signature": sigHeader } : {}),
-        ...headers,
-      },
-      body: rawBody ?? JSON.stringify(req.body),
-    })) as unknown as Response;
-  } catch (err) {
-    clog.error(`[webhook/flow-action-proxy] fetch failed: ${errMsg(err)}`);
-    res.status(502).json({ type: "error", message: "flow-action proxy failed" });
-    return;
-  }
-  const text = await (proxyRes as unknown as { text: () => Promise<string> }).text();
-  res.status((proxyRes as unknown as { status: number }).status).type("application/json").send(text);
 }
 
 // ── Agent principals (Claw agents as first-party Spaces principals) ──────────
@@ -6902,78 +6750,5 @@ router.post("/agent/:principalId", async (req: Request, res: Response): Promise<
   await primeAgentAuthFromEvent(ev);
   return handleWebhook(req, res);
 });
-
-// Off: Spaces thread mentions only (2026-11-12). The old app-webhook routes
-// (app signing secret + S2S-key automations) are replaced by POST /agent/:principalId.
-// router.post("/app/:spacesAppId", async (req: Request, res: Response): Promise<void> => {
-//   const spacesAppId = req.params["spacesAppId"];
-//   if (typeof spacesAppId !== "string" || !spacesAppId) {
-//     res.status(400).json({ success: false, error: "spacesAppId is required" });
-//     return;
-//   }
-//
-//   const isAutomationRequest = false; // (shared S2S key removed)
-//
-//   // Signature verification is UNCONDITIONAL for every caller — s2s key or
-//   // not. (A 2026-08-10 TEMPORARY bypass let unsigned s2s callers through with
-//   // a warning; it was removed once every s2s caller signed — 30 days of prod
-//   // logs show zero uses. Guarded by webhook-unsigned-s2s.security.test.ts.)
-//   let verified = false;
-//   await verifySpacesSignature(req, res, () => {
-//     verified = true;
-//   });
-//   if (!verified || res.headersSent) return;
-//
-//   if (isAutomationRequest) {
-//     const agent = await agentRepository.findBySpacesAppId(spacesAppId);
-//     if (!agent) {
-//       clog.warn(`[webhook/app-automation] agent app miss spacesAppId=${spacesAppId} orgId=none`);
-//       res.status(404).json({ success: false, error: "Agent not found" });
-//       return;
-//     }
-//     await handleAutomationWebhook(req, res, agent.slug, agent.orgId);
-//     return;
-//   }
-//
-//   if (req.headers["x-xyne-event"] === "flow_action") {
-//     await proxyFlowAction(req, res, { "x-spaces-app-id": spacesAppId });
-//     return;
-//   }
-//
-//   return handleWebhook(req, res);
-// });
-//
-// router.post("/:agentSlug", async (req: Request, res: Response): Promise<void> => {
-//   const agentSlug = req.params["agentSlug"];
-//   if (typeof agentSlug !== "string" || !agentSlug) {
-//     res.status(400).json({ success: false, error: "agentSlug is required" });
-//     return;
-//   }
-//   clog.warn(`[webhook] legacy slug webhook route hit agentSlug=${agentSlug}`);
-//
-//   const isAutomationRequest = false; // (shared S2S key removed)
-//
-//   // Signature verification is UNCONDITIONAL — see the /app/:spacesAppId route
-//   // above for the removed 2026-08-10 unsigned-s2s bypass and its guard test.
-//   let verified = false;
-//   await verifySpacesSignature(req, res, () => {
-//     verified = true;
-//   });
-//   if (!verified || res.headersSent) return;
-//
-//   if (isAutomationRequest) {
-//     await handleAutomationWebhook(req, res, agentSlug);
-//     return;
-//   }
-//
-//   if (req.headers["x-xyne-event"] === "flow_action") {
-//     // Proxy to the flow-action handler (same process, different route). Forward
-//     // the original raw bytes plus the Spaces signature and route identity so
-//     // /flow/action can re-verify the HMAC itself.
-//     await proxyFlowAction(req, res, { "x-agent-slug": agentSlug });
-//     return;
-//   }
-//   return handleWebhook(req, res);
-// });
 
 export { router as webhookRouter };

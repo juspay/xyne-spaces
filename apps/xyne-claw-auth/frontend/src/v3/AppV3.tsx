@@ -39,7 +39,6 @@ import { EvalsPageV3 } from "./components/EvalsPageV3";
 import { SearchEvalsPageV3 } from "./components/SearchEvalsPageV3";
 import { EntityTypesPageV3 } from "./components/EntityTypesPageV3";
 import { ErrorPipelinePageV3 } from "./components/ErrorPipelinePageV3";
-import { CliLoginPageV3 } from "./components/CliLoginPageV3";
 import { DigitalTwinUserControlsPageV3 } from "./components/DigitalTwinUserControlsPageV3";
 import { ChatProvider } from "./hooks/useChat";
 
@@ -147,7 +146,6 @@ export function AppV3() {
               the card centers on a clean full-viewport page (no sidebar/nav),
               matching device-authorization UX (GitHub/Vercel style). */}
           <Routes>
-            <Route path="/v3/cli-login" element={<CliLoginPageV3 />} />
             <Route path="*" element={
           <ShellV3 isAdmin={isAdmin} hasSearchEvalAccess={hasSearchEvalAccess}>
           <Routes>

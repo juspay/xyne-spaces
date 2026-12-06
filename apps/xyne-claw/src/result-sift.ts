@@ -2,6 +2,7 @@ import { xorEnabled, xorScoreItems, xorThreshold } from "./xor.js";
 import { recordJudgeOutcome } from "./judge-trace.js";
 import { buildJudgeState } from "./judge-state.js";
 import { metric } from "./metrics.js";
+import { splitRef, type DataPlaneRun, type Ref } from "./data-plane.js";
 
 const MIN_CHARS = Math.max(500, Number(process.env["JEV_RESULT_SIFT_MIN_CHARS"]) || 4_000);
 const MIN_ITEMS = Math.max(3, Number(process.env["JEV_RESULT_SIFT_MIN_ITEMS"]) || 8);
@@ -92,8 +93,9 @@ export interface SiftOutcome {
   charsAfter: number;
 }
 
+/** `items`: the texts, or anything with their length (references' character counts). */
 export function selectItems(
-  items: readonly string[],
+  items: readonly { readonly length: number }[],
   scores: ReadonlyMap<string, number>,
   threshold: number,
   charBudget: number,
@@ -125,6 +127,71 @@ export function siftState(params: { toolName: string; task: string; messages?: r
     current: { tool: params.toolName, ...(params.args !== undefined ? { args: params.args } : {}) },
   });
   return `${context}\n\nThe agent called the tool \`${params.toolName}\` and it returned a list of items.`;
+}
+
+/**
+ * siftToolResult for a result held at the data plane: it splits the result into item
+ * references, the classifier scores each item by its marker (the data plane fills it), and
+ * the kept items are joined as markers. Claw never sees the items.
+ */
+export async function siftRef(params: {
+  run: DataPlaneRun;
+  toolName: string;
+  ref: Ref;
+  task: string;
+  messages?: readonly unknown[];
+  args?: unknown;
+  charBudget: number;
+}): Promise<SiftOutcome | null> {
+  const { run, toolName, ref, task } = params;
+  const total = ref.facts.chars;
+  if (!xorEnabled() || !task.trim() || total < MIN_CHARS) return null;
+  const split = await splitRef(run, ref.ref, { minItems: MIN_ITEMS, maxItems: MAX_ITEMS }).catch(() => null);
+  if (!split || split.items.length < MIN_ITEMS) return null;
+
+  const started = Date.now();
+  const scores = await xorScoreItems({
+    state: siftState({
+      toolName,
+      task,
+      ...(params.messages ? { messages: params.messages } : {}),
+      ...(params.args !== undefined ? { args: params.args } : {}),
+    }),
+    items: split.items.map((item, index) => ({ item, index })),
+    purpose: "result-sift",
+    key: (x) => String(x.index),
+    instructions: (x) => `This item contains information that helps answer the user's request: ${x.item.marker}`,
+  });
+  if (!scores) return null;
+
+  const threshold = xorThreshold("JEV_RESULT_THRESHOLD", 0.3);
+  const sizes = split.items.map((i) => ({ length: i.facts.chars }));
+  const keep = selectItems(sizes, scores, threshold, params.charBudget);
+  const kept = split.items.filter((_, index) => keep.has(index));
+  const size = (r: Ref | null) => r?.facts.chars ?? 0;
+  const charsAfter = size(split.head) + kept.reduce((n, r) => n + r.facts.chars + split.joiner.length, 0) + size(split.tail);
+  if (charsAfter > total * (1 - MIN_REDUCTION)) {
+    metric.count("result_sift_skipped", { tool: toolName, reason: "low_reduction" });
+    return null;
+  }
+  metric.observe("result_sift_ms", Date.now() - started, { tool: toolName });
+  metric.observe("result_sift_kept_pct", Math.round((kept.length / split.items.length) * 100), { tool: toolName });
+  recordJudgeOutcome("result-sift", `${toolName}: kept ${kept.length} of ${split.items.length} items · ${total} → ${charsAfter} chars at ≥${threshold}`, {
+    tool: toolName,
+    kept: kept.length,
+    total: split.items.length,
+    charsBefore: total,
+    charsAfter,
+    threshold,
+  });
+  const body = kept.map((r) => r.marker).join(split.joiner);
+  return {
+    text: [split.head?.marker ?? "", body, split.tail?.marker ?? ""].filter((part) => part.length > 0).join(split.joiner === "\n" ? "\n" : "\n\n"),
+    kept: kept.length,
+    total: split.items.length,
+    charsBefore: total,
+    charsAfter,
+  };
 }
 
 export async function siftToolResult(params: {

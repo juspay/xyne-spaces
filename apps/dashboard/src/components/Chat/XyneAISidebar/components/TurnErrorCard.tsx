@@ -2,18 +2,30 @@ import type { ReactElement } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { Message } from '../utils/XyneAITypes';
 import { cn } from '../../../../utils/classNames';
+import { ClawDeviceApproval } from '../../../ClawDeviceApproval/ClawDeviceApproval';
 
 /**
  * Why an assistant turn failed: title, code, message, help text and the raw
  * backend error behind a disclosure. Shared by the Ask AI sidebar and the
- * AI screen so a failed reply never ends silently after its steps.
+ * AI screen so a failed reply never ends silently after its steps. When the
+ * browser isn't approved for Claw, it offers approving it and sending again
+ * (`onApproveAndResend`); on a turn from history, approving it and reloading,
+ * which opens the chat's sealed text.
  */
+/** Approved from a turn in history: reload, which opens the chat's sealed text. */
+function reloadChat(): Promise<void> {
+  window.location.reload();
+  return Promise.resolve();
+}
+
 export function TurnErrorCard({
   errorInfo,
   className,
+  onApproveAndResend,
 }: {
   errorInfo: NonNullable<Message['errorInfo']>;
   className?: string;
+  onApproveAndResend?: (() => Promise<void>) | undefined;
 }): ReactElement {
   return (
     <div
@@ -33,6 +45,14 @@ export function TurnErrorCard({
           {errorInfo.helpText && (
             <div className='mt-1 text-[11px] text-muted-foreground/80'>{errorInfo.helpText}</div>
           )}
+          {errorInfo.code === 'CLAW_DEVICE_REQUIRED' && onApproveAndResend ? (
+            <ClawDeviceApproval onApproved={onApproveAndResend} />
+          ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' || errorInfo.code === 'CLAW_HISTORY_LOCKED' ? (
+            <ClawDeviceApproval
+              label='Approve this browser'
+              onApproved={reloadChat}
+            />
+          ) : null}
           {errorInfo.rawError && (
             <details className='mt-2'>
               <summary className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground'>

@@ -49,7 +49,6 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-vi.mock("../lib/cli-tokens.js", () => ({ verify: vi.fn(async () => null) }));
 vi.mock("../lib/users-jit.js", () => ({ ensureUserExists: vi.fn(async () => undefined) }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }),

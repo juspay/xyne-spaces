@@ -51,7 +51,6 @@ env:
   AUTH_SERVICE_INTERNAL_URL: http://xyne-claw-auth:3003
   XYNE_CLAW_URL: http://xyne-claw:8081
   SPACES_BACKEND_URL: http://xyne-backend
-  XYNE_SPACES_CALLBACK_URL: http://xyne-backend/api/agent/result
   REDIS_HOST: redis
   REDIS_PORT: "6379"
   DEFAULT_AGENT_SLUG: digital-twin

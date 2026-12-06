@@ -13,11 +13,6 @@
  */
 export const OAUTH_SERVER_TYPES = new Set<string>(["google", "microsoft"]);
 
-/** OAuth by built-in type. */
-export function isOAuthServerType(type: string): boolean {
-  return OAUTH_SERVER_TYPES.has(type);
-}
-
 /**
  * OAuth by built-in type, a DB-declared connectorMeta.authMethod="oauth", or
  * the explicit McpServer.isOauth flag (lets an admin-defined connector with

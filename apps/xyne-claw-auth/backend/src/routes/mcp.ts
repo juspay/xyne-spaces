@@ -1,10 +1,9 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { AWAKENING_SEND_TOOL } from "../awakening/send-tool.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
-import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { listToolsForUser, callTool } from "../mcp/runner.js";
 import { agentRunRepository } from "../repositories/index.js";
@@ -46,13 +45,14 @@ import {
   isPrivateUserCredential,
   type EffectiveCredentials,
 } from "../lib/credentials-loader.js";
-import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import {
   loadSubagentMcpListingEntries,
   type SubagentMcpListingEntry,
 } from "../lib/subagent-mcp-listing.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
-import { requireRuntime, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { runFor } from "../lib/run-control.js";
+import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
+import { DATA_PLANE_LANE_HEADER, parseLane, withSpacesTransitLane } from "../lib/spaces-transit-lane.js";
 import { validateWriteAction } from "../mcp/validators.js";
 import {
   loadForSession as loadAttachedContextForSession,
@@ -136,12 +136,6 @@ async function resolveSessionAgentOrgId(userId: string, spacesAppId?: string): P
   }
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   return user?.orgId;
-}
-
-function decryptStoredToken(stored: string): string {
-  const [ciphertext, iv, authTag] = stored.split(":");
-  if (!ciphertext || !iv || !authTag) throw new Error("Invalid encrypted token format");
-  return decrypt(ciphertext, iv, authTag, CONFIG.encryptionKey);
 }
 
 type GatewayToolDescriptor = {
@@ -1063,6 +1057,22 @@ export function verifyActionSignatureAny(
   }
 }
 
+/**
+ * Who may call what under /:sessionId/mcp. A tool call (/call) runs only through the data
+ * plane, so its result never reaches the runtime; the data plane may call nothing else here.
+ * Listing, catalog and the rest stay with the runtime (and claw-auth itself).
+ */
+function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
+  const caller = callerService(req);
+  const isCall = req.path === "/call";
+  if (isCall ? caller === "xyne-claw-data-plane" : caller !== "xyne-claw-data-plane") {
+    next();
+    return;
+  }
+  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${req.originalUrl ?? req.path}`);
+  res.status(403).json({ success: false, error: isCall ? "MCP tool calls go through the data plane" : "Not allowed for this caller" });
+}
+
 const router = Router();
 
 // Scope the Bearer gate to the subpaths this router actually serves
@@ -1072,7 +1082,7 @@ const router = Router();
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
 // a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireRuntime, requireSessionToken);
+router.use("/:sessionId/mcp", requireService("xyne-claw", "xyne-claw-auth", "xyne-claw-data-plane"), mcpCallerGate, requireSessionToken);
 router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 
 /**
@@ -1800,7 +1810,15 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
   }
 });
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+// A call from Claw's data plane may name its Spaces transit lane: the Spaces data the tool reads
+// then comes back encrypted to the data plane (lib/spaces-transit-lane.ts).
+function inSpacesTransitLane(req: Request, _res: Response, next: NextFunction): void {
+  const version = callerService(req) === "xyne-claw-data-plane" ? parseLane(req.headers[DATA_PLANE_LANE_HEADER]) : undefined;
+  if (version) withSpacesTransitLane(version, next);
+  else next();
+}
+
+router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2508,26 +2526,20 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
           return;
         }
 
-        const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-        const runRes = await fetch(runUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...serviceAuthHeaders("xyne-claw-auth", "POST", runUrl),
-          },
-          body: JSON.stringify({
-            userId,
-            task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
-            agentSlug: targetAgent,
-            orgId: targetAgentRow.orgId,
-            ...(chanId ? { channelId: chanId } : {}),
-            // Don't pass conversationId — it causes session resume with prior agent context.
-            // Session Metadata is injected into the task text instead.
-            callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-          }),
-        });
+        const run = await runFor({
+          userId,
+          task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
+          agentSlug: targetAgent,
+          orgId: targetAgentRow.orgId,
+          ...(chanId ? { channelId: chanId } : {}),
+          // Don't pass conversationId — it causes session resume with prior agent context.
+          // Session Metadata is injected into the task text instead.
+          callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+        }, { userId });
 
-        const runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+        const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
+          ? { success: true, sessionId: run.sessionId }
+          : { success: false, error: run.error };
 
         if (!runBody.success) {
           res.json({

@@ -91,9 +91,3 @@ export async function agentIndexBankConfig(orgId: string): Promise<Record<string
   const { overrides } = await read.call(memory(), bankId);
   return overrides;
 }
-
-/** Drops the memoized bootstrap so the next call re-applies tuning. */
-export function resetBankCache(orgId?: string): void {
-  if (orgId) bootstrapped.delete(agentIndexBankId(orgId));
-  else bootstrapped.clear();
-}

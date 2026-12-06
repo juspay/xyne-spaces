@@ -2,7 +2,7 @@
  * get-agent-runs — system introspection tool. Any agent can call it to ask
  * "show me the recent runs of agent X" without needing admin privileges.
  *
- * Hits claw-auth's GET /claw/api/v1/runs/by-agent/:slug endpoint (S2S-gated).
+ * Hits claw-auth's GET /claw/api/v1/internal/runs/by-agent/:slug endpoint (running agent only: service assertion + run token).
  * The endpoint joins agent_runs to users so the result has email + name per
  * row — the calling agent can render a human-readable list directly.
  *
@@ -97,7 +97,7 @@ export const getAgentRunsTool: ToolDefinition = {
     if (status) qs.set("status", status);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
 
-    const url = `${AUTH_URL.replace(/\/$/, "")}/claw/api/v1/runs/by-agent/${encodeURIComponent(agentSlug)}${suffix}`;
+    const url = `${AUTH_URL.replace(/\/$/, "")}/claw/api/v1/internal/runs/by-agent/${encodeURIComponent(agentSlug)}${suffix}`;
 
     if (!context?.serviceAuth) {
       return JSON.stringify({

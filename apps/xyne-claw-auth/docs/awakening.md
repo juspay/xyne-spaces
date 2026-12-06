@@ -654,7 +654,7 @@ lost, and the agent then came up with no way to speak at all.
 |---|---|---|
 | `POST /awakening/:idempotencyKey/result` | `requireRuntime` (runtime service assertion) | Terminal callback. Idempotent by construction — writes `completedAt` on a row keyed by the same idempotency key the dispatch used. |
 | `POST /awakening/inbox/:sessionId/drain` | `requireRuntime` (runtime service assertion) | Destructive drain of queued injection batches |
-| `GET /awakening/:agentId/status` | `requireAuth` + `requireNoAccessToken` + `requireClawAdmin` | Admin health: state row + last 20 runs |
+| `GET /awakening/:agentId/status` | `requireAuth` + `requireClawAdmin` | Admin health: state row + last 20 runs |
 
 The result callback **acks first, reconciles after** — claw must never block on
 claw-auth's bookkeeping, and every write after the ack is best-effort and

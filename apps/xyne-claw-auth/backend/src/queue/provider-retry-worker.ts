@@ -22,7 +22,8 @@ import { agentRepository } from "../repositories/index.js";
 import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { runFor } from "../lib/run-control.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
 
 const log = createLogger("provider-retry");
 
@@ -39,12 +40,16 @@ const CTX_TTL_SECONDS = 4 * 60 * 60;
 const BACKOFF_MS = [60_000, 120_000, 300_000, 600_000, 900_000];
 /** Give up this long after the first failure, then leave the manual button. */
 const MAX_WINDOW_MS = Number(process.env["PROVIDER_RETRY_MAX_WINDOW_MS"] ?? 3 * 60 * 60 * 1000);
+/** An interactive run restarts only with the user's device signature (RetryRedispatch.runApproval),
+ *  good for 5 minutes from when they sent the message: past this, stop polling and leave the card
+ *  asking them to mention the agent again. */
+const APPROVAL_WINDOW_MS = 4 * 60 * 1000;
 
 function backoffFor(attempt: number): number {
   return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!;
 }
 
-/** Everything needed to POST the original run to /internal/run again. Captured
+/** Everything needed to start the original run again. Captured
  *  at failure time from the run's context. */
 export interface RetryRedispatch {
   userId: string;
@@ -63,6 +68,8 @@ export interface RetryRedispatch {
   resultForwardUrl?: string;
   /** Preserve experiment/understanding context across the retry. */
   experiment?: Record<string, unknown>;
+  /** The user's device signature for the original run (SessionContext.runApproval). */
+  runApproval?: string;
 }
 
 export interface ProviderRetryJob {
@@ -156,11 +163,12 @@ async function isCancelled(retryToken: string): Promise<boolean> {
 /** Penny-drop via claw. Returns the probe state. */
 async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | "permanent"> {
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/provider-probe`, {
+    const probeUrl = `${CONFIG.xyneClawUrl}/internal/provider-probe`;
+    const res = await fetch(probeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/provider-probe`),
+        ...serviceAuthHeaders("xyne-claw", "POST", probeUrl),
       },
       body: JSON.stringify({
         provider: job.provider,
@@ -179,40 +187,39 @@ async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | 
   }
 }
 
-/** Re-POST the original run. Idempotency key = conversation+task so a run that
+/** Start the original run again. Idempotency key = conversation+task so a run that
  *  actually completed elsewhere isn't double-executed. */
 async function redispatch(job: ProviderRetryJob): Promise<boolean> {
-  const r = job.redispatch;
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, r.userId ? { userId: r.userId } : undefined),
-      },
-      body: JSON.stringify({
-        userId: r.userId,
-        task: r.task,
-        agentSlug: r.agentSlug,
-        orgId: r.orgId,
-        conversationId: r.conversationId,
-        channelId: r.channelId,
-        callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-        progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-        ...(r.eventType ? { eventType: r.eventType } : {}),
-        ...(r.provider ? { provider: r.provider } : {}),
-        ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
-        ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
-        ...(r.experiment ? { experiment: r.experiment } : {}),
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as { success?: boolean };
-    return res.ok && body.success === true;
+    const started = await rerun(job.redispatch);
+    if (!started.ok) log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: ${started.error}`);
+    return started.ok;
   } catch (err) {
     log.error(`[capacity-retry] redispatch failed token=${job.retryToken}: ${errMsg(err)}`);
     return false;
   }
+}
+
+/** Start `r` again, with its user's device signature when it carries one. */
+export function rerun(r: RetryRedispatch): ReturnType<typeof runFor> {
+  return runFor(
+    {
+      userId: r.userId,
+      task: r.task,
+      agentSlug: r.agentSlug,
+      orgId: r.orgId,
+      conversationId: r.conversationId,
+      channelId: r.channelId,
+      callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+      progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+      ...(r.eventType ? { eventType: r.eventType } : {}),
+      ...(r.provider ? { provider: r.provider } : {}),
+      ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
+      ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
+      ...(r.experiment ? { experiment: r.experiment } : {}),
+    },
+    { userId: r.userId || undefined, ...(r.runApproval ? { browser: { deviceSignature: r.runApproval } } : {}) },
+  );
 }
 
 /** Update the interactive card in place. No-op for automation / no card. */
@@ -266,6 +273,12 @@ async function processRetryJob(bullJob: Job<ProviderRetryJob>): Promise<void> {
       return;
     }
     // Dispatch itself failed (not a capacity issue) — fall through to backoff.
+  }
+
+  if (!job.automation && Date.now() - job.startedAt >= APPROVAL_WINDOW_MS) {
+    await updateCard(job, "exhausted");
+    log.info(`[capacity-retry] token=${job.retryToken} the user's approval has expired — stopping`);
+    return;
   }
 
   if (state === "permanent") {

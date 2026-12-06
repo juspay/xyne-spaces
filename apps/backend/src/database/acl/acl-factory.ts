@@ -415,6 +415,9 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'clawAgentGrant':
       return new BaseQueryACL(ctx, prisma)
+    case 'clawUserBinding':
+      // Person-level (org member), not workspace-scoped; read and written only in claw/passkeyVouch.ts.
+      return new UnscopedACL(ctx, prisma)
     case 'auditLogChange':
       return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':

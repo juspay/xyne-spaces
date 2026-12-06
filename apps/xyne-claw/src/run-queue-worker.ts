@@ -8,7 +8,6 @@ import {
   currentOwnerPod,
   fenceSession,
   inspectOwner,
-  refreshOwnership,
   releaseOwnership,
   registerOwnedSession,
   unregisterOwnedSession,
@@ -19,7 +18,7 @@ import { startRunControlSubscriber } from "./run-control.js";
 import { RUN_TIMED_OUT, maxRunMs, raceRunDeadline } from "./run-deadline.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
-import { SERVER, isAllowedCallbackUrl } from "./config.js";
+import { isAllowedCallbackUrl } from "./config.js";
 import {
   activeAutomationRuns,
   automationConcurrencyLimit,

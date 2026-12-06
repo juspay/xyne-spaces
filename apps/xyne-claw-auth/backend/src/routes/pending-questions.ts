@@ -2,7 +2,7 @@
  * Pending questions — Redis-backed ephemeral store.
  *
  * POST /pending-questions  — store a question (called by ask-user-question tool)
- * GET  /pending-questions/:id — retrieve a question (called by flow-action / app-callback)
+ * GET  /pending-questions/:id — retrieve a question (called by flow-action)
  *
  * Auth: runtime / claw-auth service assertion only (also enforced at the mount). Questions
  * carry another user's prompt context, and the question ID is the only lookup
@@ -37,11 +37,6 @@ export async function getQuestion(questionId: string): Promise<StoredQuestion | 
   const raw = await redis.get(`${PREFIX}${questionId}`);
   if (!raw) return null;
   return JSON.parse(raw) as StoredQuestion;
-}
-
-export async function deleteQuestion(questionId: string): Promise<void> {
-  const redis = redisService.getConnection();
-  await redis.del(`${PREFIX}${questionId}`);
 }
 
 /** Atomically fetch-and-remove a pending question (getdel). Used by the

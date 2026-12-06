@@ -21,7 +21,7 @@ import { createLogger } from "../logger.js";
 import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { runFor } from "../lib/run-control.js";
 const log = createLogger("scheduled-jobs-worker");
 
 let worker: Worker<ScheduledJobData> | undefined;
@@ -67,16 +67,20 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
   const callbackUrl = `${CONFIG.internalUrl}/claw/api/v1/scheduled-jobs/${scheduledJobId}/result`;
 
   // Use a unique conversationId per run so the agent gets a fresh session
-  // instead of resuming the thread's ongoing conversation.
+  // instead of resuming the thread's ongoing conversation. The data plane relies on
+  // this exact form (`scheduled_<jobId>_<fire ms>`): a run under the job's delegation
+  // starts only in a conversation of that job (devices.rs, is_job_conversation).
   const scheduledFireTs = Date.now();
   const runConversationId = `scheduled_${scheduledJobId}_${scheduledFireTs}`;
   const idempotencyKey = `scheduled_${scheduledJobId}_${scheduledFireTs}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128);
-  const scheduledContext = [
+  // The run's task and context are exactly the job's own: the user's delegation for this job
+  // (signed in the Claw UI) covers their SHA-256, and the data plane compares them on every fire.
+  // What claw adds about the run being scheduled goes in additionalInstructions.
+  const scheduledContext = context?.trim() || undefined;
+  const scheduledInstructions = [
     "## Scheduled Job",
     "This is an automated scheduled task — NOT a reply to a user message.",
     "Execute the task below independently. Do not reference or respond to previous messages in the thread.",
-    "",
-    ...(context ? [`## Additional Context`, context] : []),
   ].join("\n");
 
   // Look up the agent's JSONB config so xyne-claw can enable per-agent
@@ -110,9 +114,9 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
   const textsBack = row.replyMode === WHATSAPP_REPLY_MODE;
   const dispatchPayload = {
     userId,
-    task,
-    context: scheduledContext,
-    ...(textsBack ? { additionalInstructions: notificationSurfaceInstructions() } : {}),
+    task: task.trim(),
+    ...(scheduledContext ? { context: scheduledContext } : {}),
+    additionalInstructions: textsBack ? `${scheduledInstructions}\n\n${notificationSurfaceInstructions()}` : scheduledInstructions,
     agentSlug,
     orgId: row.orgId,
     channelId: channelId ?? "",
@@ -131,7 +135,7 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     // resolve jobId:"current" (xyne-claw run.ts puts it on tool meta).
     scheduledJobId,
     // We persist the user ChatMessage and AgentRun ourselves below (with the
-    // correct triggerSource: "scheduled"). Without this flag, /internal/run
+    // correct triggerSource: "scheduled"). Without this flag, the run start
     // also inserts an AgentRun for the same sessionId — tagged "spaces" — and
     // our insert then loses the race with a P2002 unique-constraint error
     // (~19/hour in prod), mislabeling every scheduled run as "spaces" in the
@@ -158,15 +162,10 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
 
   let body: { success: boolean; sessionId?: string; error?: string };
   try {
-    const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, dispatchPayload.userId ? { userId: String(dispatchPayload.userId) } : undefined),
-      },
-      body: JSON.stringify(dispatchPayload),
+    const started = await runFor(dispatchPayload, {
+      userId: dispatchPayload.userId ? String(dispatchPayload.userId) : undefined,
     });
-    body = (await res.json()) as { success: boolean; sessionId?: string; error?: string };
+    body = started.ok ? { success: true, sessionId: started.sessionId } : { success: false, error: started.error };
   } catch (err) {
     if (runCapped) await releaseAutomationRun(runQueueKey, runSlotId);
     throw err;

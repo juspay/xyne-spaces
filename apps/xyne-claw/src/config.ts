@@ -4,6 +4,10 @@ import { clampPercent } from "./subagent-model-split.js";
 export const SERVER = {
   port: Number(process.env["XYNE_CLAW_PORT"] ?? 3002),
   authServiceUrl: process.env["XYNE_CLAW_AUTH_URL"] ?? "http://localhost:3003",
+  /** xyne-claw-encryption (encryption-client.ts): transcripts are sealed there. Required. */
+  encryptionUrl: (process.env["CLAW_ENCRYPTION_URL"] ?? "").trim().replace(/\/$/, ""),
+  /** The data plane (data-plane.ts): every run's model calls and saved tool results go through it. Required. */
+  dataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
 } as const;
 
 // SSRF guard for caller-supplied callback/progress URLs. These arrive in the

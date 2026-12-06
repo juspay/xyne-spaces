@@ -46,7 +46,7 @@ export async function fetchAgentPromptFiles(
   if (!SERVER.authServiceUrl || !userId) return [];
   try {
     const qs = new URLSearchParams({ agentSlug, userId, ...(opts.candidates ? { candidates: "1" } : {}) });
-    const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/memory/agent-prompt-files?${qs.toString()}`;
+    const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/memory/agent-prompt-files?${qs.toString()}`;
     const res = await fetch(
       url,
       {

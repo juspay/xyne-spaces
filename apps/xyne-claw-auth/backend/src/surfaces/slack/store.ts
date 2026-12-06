@@ -219,23 +219,6 @@ export async function bindAgentCommand(input: {
   });
 }
 
-/** Record (or refresh) a tenant install — the credential minted by consent. */
-export function upsertInstall(input: {
-  surfaceAgentId: string;
-  surfaceTenantId: string;
-  encryptedBotToken: string;
-  tenantName?: string;
-  botUserId?: string;
-  installedByUserId?: string;
-}) {
-  const { surfaceAgentId, surfaceTenantId, ...fields } = input;
-  return prisma.surfaceAgentInstall.upsert({
-    where: { surfaceAgentId_surfaceTenantId: { surfaceAgentId, surfaceTenantId } },
-    create: { surfaceAgentId, surfaceTenantId, ...fields },
-    update: { ...fields, installedAt: new Date() },
-  });
-}
-
 /**
  * Record a completed install — the single domain write of the OAuth callback,
  * atomic across its three effects:

@@ -3,10 +3,10 @@ import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { agentChainWorkflowRepository, agentRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, isClawAdmin , requireRequester} from "../middleware/agent-acl.js";
-import { requireService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { requireService } from "../lib/service-assertion.js";
+import { runFor } from "../lib/run-control.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
-import { decrypt } from "../crypto.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { setSession, type SessionContext } from "./webhook.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
@@ -15,8 +15,6 @@ import {
   parseChainWorkflowDefinition,
   validateChainWorkflowDefinition,
   type ChainWorkflowDefinition,
-  type ChainWorkflowEdge,
-  type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
 
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
@@ -29,8 +27,6 @@ const log = createLogger("chain-workflows");
 /*  Workflow definition types                                           */
 /* ------------------------------------------------------------------ */
 
-type WorkflowNode = ChainWorkflowNode;
-type WorkflowEdge = ChainWorkflowEdge;
 type WorkflowDefinition = ChainWorkflowDefinition;
 
 /* ------------------------------------------------------------------ */
@@ -446,29 +442,6 @@ export async function syncWorkflowTriggers(params: {
   if (entryAgentSlug) {
     await syncBindings(workflowId, entryAgentSlug, oldChannelIds, newChannelIds, requesterId);
   }
-}
-
-/**
- * Find (or lazily create) the single-node backing workflow that holds an agent's
- * page-level triggers. Entry node = the agent; no edges. Marked with
- * `agentTriggerSlug` so it stays hidden from the Workflows list.
- */
-export async function findOrCreateAgentTriggerWorkflow(agentSlug: string, requesterId: string) {
-  const existing = await prisma.agentChainWorkflow.findUnique({ where: { agentTriggerSlug: agentSlug } });
-  if (existing) return existing;
-  const definition: WorkflowDefinition = {
-    version: 1,
-    nodes: [{ id: "node-1", agentSlug }],
-    edges: [],
-  };
-  return agentChainWorkflowRepository.createWorkflow({
-    name: `Agent triggers: ${agentSlug}`,
-    definition: JSON.parse(JSON.stringify(definition)) as Prisma.InputJsonValue,
-    triggers: [],
-    isPublished: true,
-    agentTriggerSlug: agentSlug,
-    createdByUser: { connect: { id: requesterId } },
-  });
 }
 
 export { parseTriggers as parseWorkflowTriggers };
@@ -1096,30 +1069,23 @@ router.post("/:id/trigger", requireService("xyne-spaces", "xyne-claw-auth"), asy
 
   log.info(`[chain-workflows/trigger] workflowId=${req.params.id} entryAgent=${entryAgentSlug} userId=${effectiveUserId}${workflow.credentialUserId ? " (creator-creds consent)" : ""} conversationId=${conversationId} channelId=${channelId}`);
 
-  const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-  const runRes = await fetch(runUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...serviceAuthHeaders("xyne-claw-auth", "POST", runUrl),
-    },
-    body: JSON.stringify({
+  const run = await runFor(
+    {
       userId: effectiveUserId, task, agentSlug: entryAgentSlug,
       orgId: dispatchOrgId,
       context: triggerPayload ?? {}, conversationId,
       callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
       progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
+    },
+    { userId: effectiveUserId },
+  );
 
-  if (!runRes.ok) {
-    const text = await runRes.text().catch(() => "");
-    log.error(`[chain-workflows] /run failed ${runRes.status}: ${text.slice(0, 200)}`);
+  if (!run.ok) {
+    log.error(`[chain-workflows] /run failed ${run.status}: ${run.error.slice(0, 200)}`);
     throw new HttpError(500, "Failed to start agent run");
   }
 
-  const runBody = (await runRes.json()) as { success: boolean; sessionId?: string };
+  const runBody = { success: true, sessionId: run.sessionId };
 
   if (runBody.sessionId && conversationId) {
     try {

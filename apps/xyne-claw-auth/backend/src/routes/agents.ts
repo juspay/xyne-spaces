@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
+import { bearerOf, openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { errMsg } from "../lib/errors.js";
-import { notifySdlcAgentRegistered } from "../lib/sdlc-repository-context.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { safeFetch } from "../lib/safe-fetch.js";
 import {
@@ -26,7 +26,6 @@ import { encrypt, decrypt } from "../crypto.js";
 import { checkHealth } from "../health.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
 import { validateCredentials } from "../validation.js";
-import { fetchAndStoreSigningSecretFromSpacesApi } from "../lib/spaces-app-secret.js";
 import { extractCodexBearer } from "../lib/codex-creds.js";
 import { extractClaudeBearer } from "../lib/claude-creds.js";
 import { resolveClaudeModelsCredential } from "../lib/claude-models-credential.js";
@@ -3259,18 +3258,14 @@ router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req
 
     if (data.access_token) {
       // Success — encrypt and store the token at user-level
-      const encrypted = encrypt(data.access_token, CONFIG.encryptionKey);
 
       // Credential + config rows key on Claw's canonical id; the URL param is
       // pinned to the caller but may carry their raw Spaces alias.
       const canonicalUserId = await resolveCanonicalUserIdOrSelf(req.params.userId);
       await userProviderCredentialsRepository.upsert(canonicalUserId, "copilot", {
-        encryptedKey: encrypted.ciphertext,
-        iv: encrypted.iv,
-        authTag: encrypted.authTag,
         model: "gpt-4o",
         baseUrl: "https://api.githubcopilot.com",
-      });
+      }, data.access_token);
       // Also flip this agent's provider to copilot
       const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
       if (!agent) { logAgentScopedMiss(req, "agents/copilot-login-poll", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -4102,16 +4097,12 @@ router.post(
         refresh_token: tokens.refresh_token,
         expires_at: Date.now() + (tokens.expires_in ?? 600) * 1000,
       });
-      const enc = encrypt(bundle, CONFIG.encryptionKey);
 
       await agentProviderCredentialsRepository.upsert(agent.id, "codex", {
-        encryptedKey: enc.ciphertext,
-        iv: enc.iv,
-        authTag: enc.authTag,
         authType: "oauth_token",
         baseUrl: "https://api.openai.com/v1",
         ...(requesterId ? { createdByUserId: requesterId } : {}),
-      });
+      }, bundle);
 
       await writeAuditLog({
         ...(requesterId ? { actorUserId: requesterId } : {}),
@@ -4242,15 +4233,11 @@ router.post(
         refresh_token: tokens.refresh_token,
         expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
       });
-      const enc = encrypt(bundle, CONFIG.encryptionKey);
       await agentProviderCredentialsRepository.upsert(agent.id, "claude", {
-        encryptedKey: enc.ciphertext,
-        iv: enc.iv,
-        authTag: enc.authTag,
         authType: "oauth_token",
         baseUrl: "https://api.anthropic.com",
         ...(requesterId ? { createdByUserId: requesterId } : {}),
-      });
+      }, bundle);
 
       res.json({ success: true, data: { connected: true } });
     } catch (err) {
@@ -4350,15 +4337,11 @@ router.post(
       };
 
       if (data.access_token) {
-        const encrypted = encrypt(data.access_token, CONFIG.encryptionKey);
         await agentProviderCredentialsRepository.upsert(agent.id, "copilot", {
-          encryptedKey: encrypted.ciphertext,
-          iv: encrypted.iv,
-          authTag: encrypted.authTag,
           authType: "oauth_token",
           baseUrl: "https://api.githubcopilot.com",
           ...(requesterId ? { createdByUserId: requesterId } : {}),
-        });
+        }, data.access_token);
         await redis.del(key);
         res.json({ success: true, data: { status: "approved" } });
         return;
@@ -4422,12 +4405,12 @@ router.get(
     try {
       const agent = req.agentContext!.agent;
       const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "codex");
-      if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+      if (!cred?.encryptedKey) {
         res.status(400).json({ success: false, error: "Codex is not configured on this agent. Sign in or save an API key first." });
         return;
       }
 
-      const decrypted = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+      const decrypted = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
       const apiKey = extractCodexBearer(decrypted);
       const isOauth = cred.authType === "oauth_token";
 
@@ -4501,11 +4484,11 @@ router.post(
       if (!apiKey) {
         // No key in the body → list against the already-saved credential.
         const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "litellm");
-        if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+        if (!cred?.encryptedKey) {
           res.status(400).json({ success: false, error: "LiteLLM is not configured on this agent. Enter an API key first." });
           return;
         }
-        apiKey = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+        apiKey = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
         if (!baseUrl) baseUrl = cred.baseUrl ?? "";
       }
 
@@ -4587,7 +4570,7 @@ router.get(
             baseUrl: r.baseUrl ?? null,
             authType: r.authType ?? null,
             reasoningEffort: r.reasoningEffort ?? null,
-            configured: Boolean(r.encryptedKey && r.iv && r.authTag),
+            configured: Boolean(r.encryptedKey),
             createdByUserId: r.createdByUserId ?? null,
             sharedCredentialId: r.sharedCredentialId ?? null,
             sharedCredentialName: r.sharedCredentialId ? (sharedNames.get(r.sharedCredentialId) ?? null) : null,
@@ -4630,11 +4613,11 @@ router.post(
         res.status(400).json({ success: false, error: "agentIds (non-empty array of other agents) is required" });
         return;
       }
-      const admin = await isClawAdmin(requesterId);
-      if (platform && !admin) {
-        res.status(403).json({ success: false, error: "Only CLAW_ADMIN can create platform-wide (cross-org) shared credentials" });
+      if (platform) {
+        res.status(400).json({ success: false, error: "A shared credential belongs to one org" });
         return;
       }
+      const admin = await isClawAdmin(requesterId);
 
       // RAW row (not materialized) — sharing an existing binding reuses its
       // shared credential instead of duplicating the bundle.
@@ -4652,21 +4635,18 @@ router.post(
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
         }
+        // Sealed for the agent; opened and sealed again for the shared row.
+        const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agent.id, provider), raw.encryptedKey);
         const shared = await sharedProviderCredentialRepository.create({
-          // platform:true (admin-only, checked above) → orgId NULL: bindable
-          // by agents of ANY org — e.g. one Codex account for Juspay + NY.
-          orgId: platform ? null : agent.orgId,
+          orgId: agent.orgId,
           provider,
           name: name?.trim() || `${provider} (shared from ${agent.slug})`,
-          encryptedKey: raw.encryptedKey,
-          iv: raw.iv,
-          authTag: raw.authTag,
           model: raw.model,
           baseUrl: raw.baseUrl,
           authType: raw.authType,
           reasoningEffort: raw.reasoningEffort,
           ownerUserId: requesterId,
-        });
+        }, secret);
         sharedId = shared.id;
         // Convert the source agent's row into a binding (keeping its model/
         // effort as overrides) so no dedicated copy of the session survives.
@@ -4683,7 +4663,7 @@ router.post(
       }
 
       // Scope check depends on the SHARED credential (it may be a reused
-      // platform-wide one), not the source agent's org.
+      // one), not the source agent's org.
       const sharedRow = await sharedProviderCredentialRepository.findById(sharedId);
       const sharedOrgId = sharedRow?.orgId ?? null;
 
@@ -4693,9 +4673,8 @@ router.post(
           where: { id: targetId },
           select: { id: true, slug: true, orgId: true, ownerUserId: true },
         });
-        // Platform-wide (orgId NULL) creds bind across orgs; org-scoped creds
-        // only within their org.
-        if (!target || (sharedOrgId !== null && target.orgId !== sharedOrgId)) {
+        // A shared credential binds only within its org.
+        if (!target || target.orgId !== sharedOrgId) {
           results.push({ agentId: targetId, ok: false, error: "Agent not found in the credential's org" });
           continue;
         }
@@ -4813,25 +4792,19 @@ router.post(
       }
 
       if (apiKey) {
-        const { ciphertext, iv, authTag } = encrypt(apiKey, CONFIG.encryptionKey);
+        // Sealed by the vault for this agent (the repository; provider-credential-vault.ts).
         await agentProviderCredentialsRepository.upsert(agent.id, provider, {
-          encryptedKey: ciphertext,
-          iv,
-          authTag,
           model,
           baseUrl,
           authType,
           reasoningEffort,
           ...(requesterId ? { createdByUserId: requesterId } : {}),
-        });
+        }, apiKey);
       } else {
-        // Update metadata only — preserve the existing encrypted bundle, iv,
-        // authTag, and (where unspecified) authType. Useful for: pick model
-        // from dropdown after OAuth, rename baseUrl, etc.
+        // Update metadata only — the stored key is kept (sealed again by the
+        // repository when baseUrl or authType change, both sealed with it).
+        // Useful for: pick model from dropdown after OAuth, rename baseUrl, etc.
         await agentProviderCredentialsRepository.upsert(agent.id, provider, {
-          encryptedKey: existing!.encryptedKey,
-          iv: existing!.iv,
-          authTag: existing!.authTag,
           model,
           baseUrl: baseUrl ?? existing!.baseUrl,
           authType: authType ?? existing!.authType,
@@ -4878,16 +4851,13 @@ router.post(
       }
 
       const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider);
-      if (!cred?.encryptedKey || !cred.iv || !cred.authTag) {
+      if (!cred?.encryptedKey) {
         res.json({ success: true, data: { provider, status: "missing", message: "No key saved for this provider." } });
         return;
       }
 
-      const stored = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
-      const apiKey =
-        provider === "claude" ? extractClaudeBearer(stored) :
-        provider === "codex" ? extractCodexBearer(stored) :
-        stored;
+      const stored = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
+      const apiKey = bearerOf(provider, stored);
       const verification = await verifyProviderCredential(
         { provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
         CONFIG.litellmBaseUrl,

@@ -1033,7 +1033,3 @@ export function hasAdapter(serverType: string): boolean {
 export function getAdapter(serverType: string): McpAdapter | undefined {
   return STATIC_ADAPTERS[serverType];
 }
-
-export function getAdapters(): Record<string, McpAdapter> {
-  return STATIC_ADAPTERS;
-}

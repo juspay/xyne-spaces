@@ -2,7 +2,7 @@
  * Builds and fires the xyne-claw run for an awakened window.
  *
  * Deliberately mirrors queue/scheduled-jobs-worker.ts, which is the proven
- * headless dispatch path: same /internal/run endpoint, same provider
+ * headless dispatch path: same runFor() dispatch, same provider
  * resolution, same __persistedByCaller opt-out so we own the AgentRun row and
  * it gets the right triggerSource instead of racing the pod's own insert.
  *
@@ -17,7 +17,6 @@
  * mean a background loop acting with a human's credentials.
  */
 
-import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { ensureUserExists } from "../lib/users-jit.js";
@@ -31,7 +30,7 @@ import { buildOperatingContract } from "./contract.js";
 import type { AgentSpacesIdentity, AwakeningWindow } from "./types.js";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { runFor } from "../lib/run-control.js";
 
 const log = createLogger("awakening-dispatch");
 
@@ -167,26 +166,15 @@ export async function dispatchAwakening(
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
   };
 
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, dispatchPayload.userId ? { userId: String(dispatchPayload.userId) } : undefined),
-    },
-    body: JSON.stringify(dispatchPayload),
-  });
+  const started = await runFor(dispatchPayload, { userId: dispatchPayload.userId ? String(dispatchPayload.userId) : undefined });
 
-  const body = (await res.json().catch(() => null)) as
-    | { success?: boolean; sessionId?: string; error?: string }
-    | null;
-
-  if (!res.ok || !body?.success) {
-    const reason = body?.error ?? `HTTP ${res.status}`;
+  if (!started.ok) {
+    const reason = started.error;
     log.warn(`[awakening] dispatch failed agent=${agent.slug} kind=${window.kind}: ${reason}`);
     return { sessionId: null, dispatched: false, reason };
   }
 
-  const sessionId = body.sessionId ?? null;
+  const sessionId = started.sessionId;
   if (sessionId) {
     // Persist the run's SessionContext.
     //

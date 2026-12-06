@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { currentPasskeyAccount } from "./identity";
+import { checkCitations, checkedAnswers, LiveDeltaChunks, TransitAnswer, TransitReader, transitHeaders } from "./transit";
+import { deviceClient, runSignatureHeaders, spacesVouch } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
@@ -327,13 +331,6 @@ export async function deleteServer(id: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/servers/${id}`,
     { method: "DELETE" },
-  );
-}
-
-export async function approveCliLogin(userCode: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/cli/auth/approve`,
-    { method: "POST", body: JSON.stringify({ userCode }) },
   );
 }
 
@@ -2097,23 +2094,6 @@ export interface OrgDetail {
   members: OrgMemberRow[];
 }
 
-export interface ServiceAccessToken {
-  id: string;
-  name: string | null;
-  prefix: string;
-  userId: string;
-  scopes?: string[];
-  lastUsedAt: string | null;
-  expiresAt: string | null;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
-export interface MintedServiceAccessToken extends ServiceAccessToken {
-  /** Returned only by the mint endpoint. It cannot be retrieved later. */
-  token: string;
-}
-
 export interface ConnectedSurface {
   id: string;
   orgId: string;
@@ -2269,44 +2249,6 @@ export async function removeOrgMember(
   targetUserId: string,
 ): Promise<void> {
   await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}`, {
-    method: "DELETE",
-    headers: { "x-user-id": userId },
-  });
-}
-
-export async function listOrgServiceTokens(
-  userId: string,
-  orgId: string,
-): Promise<ServiceAccessToken[]> {
-  const data = await request<{ success: boolean; data: ServiceAccessToken[] }>(
-    `${AUTH_API_URL}/api/v1/organizations/${orgId}/service-tokens`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data;
-}
-
-export async function mintOrgServiceToken(
-  userId: string,
-  orgId: string,
-  input: { name: string; userId: string; expiresAt?: string | null; allowedAgentSlugs: string[]; allowChannelPost?: boolean },
-): Promise<MintedServiceAccessToken> {
-  const data = await request<{ success: boolean; data: MintedServiceAccessToken }>(
-    `${AUTH_API_URL}/api/v1/organizations/${orgId}/service-tokens`,
-    {
-      method: "POST",
-      headers: { "x-user-id": userId },
-      body: JSON.stringify(input),
-    },
-  );
-  return data.data;
-}
-
-export async function revokeOrgServiceToken(
-  userId: string,
-  orgId: string,
-  tokenId: string,
-): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/service-tokens/${tokenId}`, {
     method: "DELETE",
     headers: { "x-user-id": userId },
   });
@@ -3504,6 +3446,53 @@ export async function listChatLitellmModels(
   return { models: data.data ?? [], defaultModel: data.defaultModel ?? null, pinProvider: data.pinProvider ?? null };
 }
 
+const devices = deviceClient(`${AUTH_API_URL}/api/v1/devices`, spacesVouch(BACKEND_URL));
+
+/** A chat stream's `text` / `reasoning` event: its delta (`ENC:s1` on a transit run). */
+const StreamDelta = z.object({ delta: z.string(), partId: z.string().optional() });
+/** A chat stream's `done` reply, its answer; a run without transit has no citation tokens. */
+const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
+
+/**
+ * The user's approval for a run (lib/device.ts): this browser's device signs the conversation and
+ * the key the reply is encrypted to. The first time, and every 7 days, that asks for the user's
+ * passkey (sending is the user action WebAuthn needs). Required: rejects when this browser can't
+ * be approved, and the message isn't sent.
+ */
+async function runApprovalHeaders(userId: string, conversationId: string, transitKey: string | undefined): Promise<Record<string, string>> {
+  await devices.ensure({ name: userId });
+  return runSignatureHeaders(conversationId, transitKey);
+}
+
+export type { DeviceList } from "./device";
+
+/** Settings → Devices: the user's passkeys, approved browsers and delegations. */
+export const listDevices = devices.list;
+export const revokeDevice = devices.revoke;
+/** Approve this browser with the user's passkey (registers one the first time). From a click. */
+export async function approveThisBrowser(userId: string): Promise<void> {
+  await devices.ensure(currentPasskeyAccount(userId), { recheck: true });
+}
+
+/**
+ * Let `job` run while the user is away: this browser's device signs a delegation for exactly its
+ * agent, task and context (lib/device.ts; asks for the passkey when the browser isn't approved).
+ * The data plane runs each fire only if they still match, so editing the task needs a new one.
+ */
+export async function approveScheduledJob(userId: string, agentId: string, job: ScheduledJob): Promise<void> {
+  const context = job.context?.trim();
+  await devices.delegate(
+    currentPasskeyAccount(userId),
+    { agentId, jobId: job.id, task: job.task.trim(), ...(context ? { context } : {}), ...(job.label ? { label: job.label } : {}) },
+  );
+}
+
+/** The scheduled jobs this user has approved (their delegations at the data plane). */
+export async function approvedScheduledJobIds(): Promise<Set<string>> {
+  const list = await devices.list();
+  return new Set(list.delegations.map((d) => d.job));
+}
+
 export async function sendChatMessage(
   slug: string,
   message: string,
@@ -3576,13 +3565,24 @@ export async function sendChatMessage(
         : signal;
   const isEditUserMessage = signalOrIsEditUserMessage === true;
 
+  // Transit (lib/transit.ts): this browser's key asks for a reply only it can read; a run
+  // without transit comes back as before.
+  const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId });
+  const transitHeader = await transitHeaders();
+  // A new chat names its conversation here, so the device can sign the run for it.
+  const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json", "x-user-id": userId },
+    headers: {
+      "Content-Type": "application/json",
+      "x-user-id": userId,
+      ...transitHeader,
+      ...(await runApprovalHeaders(userId, chatId, transitHeader["x-claw-transit-key"])),
+    },
     body: JSON.stringify({
       message,
-      conversationId,
+      conversationId: chatId,
       userId,
       ...(attachmentIds?.length ? { attachmentIds } : {}),
       ...(attachedContext?.length ? { attachedContext } : {}),
@@ -3615,12 +3615,14 @@ export async function sendChatMessage(
 
   const decoder = new TextDecoder();
   let buffer = "";
-  let convId = conversationId ?? "";
+  let convId = chatId;
   let reply: ChatReply | null = null;
   let currentEvent = "";
   let dataLines: string[] = [];
+  // This turn's tool cards, opened: the citation check reads their results.
+  const openedInvocations: ToolInvocation[] = [];
 
-  function processEvent() {
+  async function processEvent() {
     if (!currentEvent || dataLines.length === 0) { currentEvent = ""; dataLines = []; return; }
     const dataStr = dataLines.join("\n");
     dataLines = [];
@@ -3634,11 +3636,15 @@ export async function sendChatMessage(
       } else if (currentEvent === "progress" && data.toolLabel && cb.onProgress) {
         cb.onProgress(data.toolLabel);
       } else if (currentEvent === "tool" && data.toolInvocation && cb.onInvocation) {
-        cb.onInvocation(data.toolInvocation as ToolInvocation);
-      } else if (currentEvent === "reasoning" && typeof data.delta === "string" && cb.onReasoningDelta) {
-        cb.onReasoningDelta(data.delta);
-      } else if (currentEvent === "text" && typeof data.delta === "string" && cb.onTextDelta) {
-        cb.onTextDelta(data.delta);
+        const inv = await transit.openMarkers(convId, data.toolInvocation as ToolInvocation);
+        openedInvocations.push(inv);
+        cb.onInvocation(inv);
+      } else if (currentEvent === "reasoning" && cb.onReasoningDelta) {
+        const d = StreamDelta.safeParse(data).data;
+        if (d) cb.onReasoningDelta(await transit.text(d.delta, d.partId, "reasoning"));
+      } else if (currentEvent === "text" && cb.onTextDelta) {
+        const d = StreamDelta.safeParse(data).data;
+        if (d) cb.onTextDelta(await transit.text(d.delta, d.partId, "text"));
       } else if (currentEvent === "attachment" && data.attachment && cb.onAttachment) {
         cb.onAttachment(data.attachment as StreamedAttachment);
       } else if (currentEvent === "plan" && Array.isArray(data.todos) && cb.onPlan) {
@@ -3651,9 +3657,13 @@ export async function sendChatMessage(
           ...(data.conversationId ? { conversationId: String(data.conversationId) } : {}),
         });
       } else if (currentEvent === "done") {
-        reply = data;
+        const opened = await transit.openMarkers(convId, data as ChatReply);
+        const answer = DoneAnswer.safeParse(opened).data;
+        reply = answer ? { ...opened, content: checkCitations(answer.content, openedInvocations, answer.citationTokens) } : opened;
       }
-    } catch {}
+    } catch (err) {
+      if (currentEvent !== "" && String(err).includes("transit")) console.warn(`[transit] ${currentEvent}: ${String(err)}`);
+    }
     currentEvent = "";
   }
 
@@ -3667,8 +3677,8 @@ export async function sendChatMessage(
 
     for (const line of lines) {
       if (line === "") {
-        // Blank line = end of SSE event
-        processEvent();
+        // Blank line = end of SSE event (awaited: a decrypted delta keeps its place)
+        await processEvent();
       } else if (line.startsWith("event: ")) {
         currentEvent = line.slice(7).trim();
       } else if (line.startsWith("data: ")) {
@@ -3680,7 +3690,7 @@ export async function sendChatMessage(
     }
   }
   // Process any remaining event
-  processEvent();
+  await processEvent();
 
   if (!reply) throw new Error("No reply received");
 
@@ -3808,13 +3818,15 @@ export async function pollChatMessages(
   allRuns = false,
   scope?: ChatReadScope,
 ): Promise<ChatHistory> {
-  const data = await request<{
+  const fetched = await request<{
     success: boolean;
     data: ChatMsg[];
     invocationsByMsgId?: Record<string, ToolInvocation[]>;
+    citationTokensByMsgId?: Record<string, string[]>;
   }>(
     `${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/${conversationId}/messages${chatReadQuery(allRuns, scope)}`,
   );
+  const data = await openTransitHistory(slug, conversationId, fetched);
   const invocationsByMsgId = new Map<string, ToolInvocation[]>();
   if (data.invocationsByMsgId) {
     for (const [msgId, invs] of Object.entries(data.invocationsByMsgId)) {
@@ -3837,6 +3849,24 @@ export async function pollChatMessages(
     return raw && raw.length > 0 ? { ...m, contextItems: raw } : m;
   });
   return { messages, invocationsByMsgId, reasoningByMsgId };
+}
+
+/**
+ * Transit runs (lib/transit.ts) store answers and tool cards as markers: open them for this
+ * browser, then check each answer's citations as the runtime does on plain text. History
+ * without markers is returned as it came.
+ */
+async function openTransitHistory<
+  T extends { data: ChatMsg[]; invocationsByMsgId?: Record<string, ToolInvocation[]>; citationTokensByMsgId?: Record<string, string[]> },
+>(slug: string, conversationId: string, history: T): Promise<T> {
+  if (!JSON.stringify(history).includes("⟦ref:")) return history;
+  const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {});
+  const opened = await transit.openMarkers(conversationId, history).catch((err: unknown) => {
+    console.warn(`[transit] history not opened: ${String(err)}`);
+    return history;
+  });
+  const answers = checkedAnswers(opened);
+  return { ...opened, data: opened.data.map((m) => (answers.has(m.id) ? { ...m, content: answers.get(m.id)! } : m)) };
 }
 
 export interface LiveStreamCallbacks {
@@ -3891,6 +3921,46 @@ export function subscribeLiveConversation(
     let buffer = "";
     let currentEvent = "";
     let dataLines: string[] = [];
+    // Transit runs (lib/transit.ts): envelopes are decrypted and cards opened in order. Only a
+    // tab of the browser that started the run holds its key; elsewhere the answer arrives on
+    // reload, opened from history.
+    const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId });
+    let queue: Promise<void> = Promise.resolve();
+    const opened = <T,>(v: T): Promise<T> => transit.openMarkers(conversationId, v).catch(() => v);
+
+    const handle = async (evt: string, data: Record<string, unknown>) => {
+      switch (evt) {
+        case "snapshot":
+          callbacks.onSnapshot?.({
+            invocationsByMsgId: await opened((data["invocationsByMsgId"] as Record<string, ToolInvocation[]>) ?? {}),
+            inProgress: await opened((data["inProgress"] as ToolInvocation[]) ?? []),
+            ...(data["partial"] ? { partial: data["partial"] as { msgId: string; content: string; reasoning: string } } : {}),
+          });
+          break;
+        case "label":
+          if (typeof data["toolLabel"] === "string") callbacks.onLabel?.(data["toolLabel"]);
+          break;
+        case "invocation":
+          if (data["toolInvocation"]) callbacks.onInvocation?.(await opened(data["toolInvocation"] as ToolInvocation));
+          break;
+        case "delta": {
+          for (const c of LiveDeltaChunks.safeParse(data).data?.chunks ?? []) {
+            if (!c.delta?.startsWith("ENC:s1|")) continue;
+            const kind = c.type === "reasoning" ? "reasoning" : "text";
+            const text = await transit.text(c.delta, c.partId, kind).catch(() => "");
+            if (text) (kind === "text" ? callbacks.onTextDelta : callbacks.onReasoningDelta)?.(text);
+          }
+          if (typeof data["textDelta"] === "string" && data["textDelta"]) callbacks.onTextDelta?.(data["textDelta"] as string);
+          if (typeof data["reasoningDelta"] === "string" && data["reasoningDelta"]) callbacks.onReasoningDelta?.(data["reasoningDelta"] as string);
+          break;
+        }
+        case "done":
+          callbacks.onDone?.(typeof data["status"] === "string" ? (data["status"] as string) : "completed");
+          break;
+        default:
+          break;
+      }
+    };
 
     const flush = () => {
       if (!currentEvent || dataLines.length === 0) {
@@ -3908,30 +3978,7 @@ export function subscribeLiveConversation(
       } catch {
         return;
       }
-      switch (evt) {
-        case "snapshot":
-          callbacks.onSnapshot?.({
-            invocationsByMsgId: (data["invocationsByMsgId"] as Record<string, ToolInvocation[]>) ?? {},
-            inProgress: (data["inProgress"] as ToolInvocation[]) ?? [],
-            ...(data["partial"] ? { partial: data["partial"] as { msgId: string; content: string; reasoning: string } } : {}),
-          });
-          break;
-        case "label":
-          if (typeof data["toolLabel"] === "string") callbacks.onLabel?.(data["toolLabel"]);
-          break;
-        case "invocation":
-          if (data["toolInvocation"]) callbacks.onInvocation?.(data["toolInvocation"] as ToolInvocation);
-          break;
-        case "delta":
-          if (typeof data["textDelta"] === "string" && data["textDelta"]) callbacks.onTextDelta?.(data["textDelta"] as string);
-          if (typeof data["reasoningDelta"] === "string" && data["reasoningDelta"]) callbacks.onReasoningDelta?.(data["reasoningDelta"] as string);
-          break;
-        case "done":
-          callbacks.onDone?.(typeof data["status"] === "string" ? (data["status"] as string) : "completed");
-          break;
-        default:
-          break;
-      }
+      queue = queue.then(() => handle(evt, data)).catch(() => {});
     };
 
     try {

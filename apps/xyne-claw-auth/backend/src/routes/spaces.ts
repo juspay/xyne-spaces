@@ -3,10 +3,9 @@ import { interact, spacesFetch, type SpacesAuthContext } from "../mcp/servers/xy
 import { spacesAppFetchGet } from "../lib/spaces-api.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
-import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
-import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { requestWorkspaceHint } from "../lib/spaces-db.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("spaces");

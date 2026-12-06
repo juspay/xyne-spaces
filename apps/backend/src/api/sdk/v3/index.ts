@@ -18,8 +18,6 @@
 
 import type { Router } from 'express';
 import { createClawProxyRouter } from '../claw/proxy';
-import { createClawRunStreamRouter } from '../claw/run-stream';
-import { createClawRunsRouter } from '../claw/runs';
 import { createEncryptionRulesRouter } from '../encryption-rules';
 import { resolveV3Operation, v3OperationIds } from '../operations';
 import { createSdkVersionRouter } from '../v1';
@@ -29,13 +27,8 @@ export function createSdkV3Router(): Router {
   return createSdkVersionRouter({
     label: 'v3',
     resolve: resolveV3Operation,
-    // As in v2: the typed run stream before the proxy, and `createClawRunsRouter` shadows
-    // the shared direct route of the same path.
-    routers: [
-      createEncryptionRulesRouter(v3OperationIds, resolveV3Operation),
-      createClawRunsRouter(),
-      createClawRunStreamRouter(),
-      createClawProxyRouter(),
-    ],
+    // No Claw run routes: a run starts only with the user's device approval, which an SDK
+    // caller can't give. The proxy still serves Claw's allowlisted product API.
+    routers: [createEncryptionRulesRouter(v3OperationIds, resolveV3Operation), createClawProxyRouter()],
   });
 }

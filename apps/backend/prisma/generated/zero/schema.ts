@@ -3384,6 +3384,16 @@ export const agentProactivityXorQuestionTable = table("agent_proactivity_xor_que
   })
   .primaryKey("id");
 
+export const clawUserBindingTable = table("claw_user_bindings")
+  .columns({
+    clawUserId: string(),
+    orgMemberId: string(),
+    orgId: string(),
+    spacesUserId: string(),
+    createdAt: number(),
+  })
+  .primaryKey("clawUserId");
+
 
 // Define relationships
 
@@ -5784,6 +5794,7 @@ export const schema = createSchema(
       agentProactivityDecisionTable,
       agentProactivityXorCallTable,
       agentProactivityXorQuestionTable,
+      clawUserBindingTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -6116,3 +6127,4 @@ export type RadarRule = Row<typeof schema.tables.radar_rules>;
 export type AgentProactivityDecision = Row<typeof schema.tables.agent_proactivity_decisions>;
 export type AgentProactivityXorCall = Row<typeof schema.tables.agent_proactivity_xor_calls>;
 export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proactivity_xor_questions>;
+export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;

@@ -21,6 +21,12 @@ import type { BotRef } from "./spaces-bot.js";
 export interface SessionContext {
   mentionedUserId: string;
   /**
+   * The sender's device signature that approved this run (tagged from the Spaces dashboard),
+   * for a server-side retry of it: the data plane allows 3 starts per signature within its 5
+   * minutes. After that a retry needs the user again.
+   */
+  runApproval?: string;
+  /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run
    * this is the MENTIONED user, NOT the sender. The assistant ChatMessage

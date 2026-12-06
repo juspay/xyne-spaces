@@ -14,6 +14,8 @@ import type {
 import { createLogger } from "./logger.js";
 import { withUsageScope } from "./llm-usage.js";
 import { pinRunSessionToken } from "./run-credentials.js";
+import { holdRunScopeToken } from "./run-encryption-scope.js";
+import { isSafeId } from "./safe-id.js";
 
 const clog = createLogger("run-execution");
 
@@ -76,7 +78,8 @@ export interface InternalRunPayload {
   progressUrl?: string;
   attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
   recordingRefs?: Array<{ attachmentId: string; fileName: string; mimeType: string; fileSize: number }>;
-  contextFiles?: Array<{ path: string; content: string }>;
+  /** What the user attached, as saved-result names at the data plane (claw-auth saved them). */
+  savedFiles?: string[];
   /** Set by claw-auth's awakening dispatcher for an unattended run. */
   awakening?: {
     kind: string;
@@ -103,6 +106,10 @@ export interface InternalRunPayload {
   // call back to claw-auth. Both REQUIRED in production — required check below.
   sessionId?: string;
   sessionToken?: string;
+  /** claw-auth-signed scope for xyne-claw-encryption (run-encryption-scope.ts); absent when it isn't deployed. */
+  encryptionScopeToken?: string;
+  /** The run at the data plane (data-plane.ts). `task` and `context` above are its markers. */
+  dataPlane?: { runId: string; task?: import("./data-plane.js").TaskMeta; platformCredentialRef?: string };
   ticketIds?: string[];
   canvasIds?: string[];
   callIds?: string[];
@@ -210,7 +217,7 @@ export async function executeRunFromPayload(
     progressUrl,
     attachments,
     recordingRefs,
-    contextFiles,
+    savedFiles,
     additionalInstructions,
     researchContext,
     customSubagents,
@@ -244,7 +251,19 @@ export async function executeRunFromPayload(
     clog.error(`[run-execution] refusing run without sessionId/sessionToken (sessionId=${sessionId || "(empty)"})`);
     return "failed";
   }
-  const effectiveMode = resolveTaskCommandMode(task ?? "", mode);
+  // The same ids /run checks (routes/run.ts): they end up in file paths (workspace, session
+  // and skill dirs), and a queued run doesn't pass through /run.
+  const unsafe = [sessionId, conversationId, agentSlug].some((id) => id !== undefined && id !== null && !(typeof id === "string" && isSafeId(id)));
+  if (unsafe) {
+    clog.error(`[run-execution] refusing run: sessionId, conversationId or agentSlug has an unsafe format`);
+    return "failed";
+  }
+  // Queued runs reach here without /run; hold the encryption scope for them too.
+  if (payload.encryptionScopeToken !== undefined && !holdRunScopeToken(sessionId, (userId ?? "").trim(), String(payload.encryptionScopeToken))) {
+    clog.error(`[run-execution] refusing run: encryptionScopeToken does not match its session/user (sessionId=${sessionId})`);
+    return "failed";
+  }
+  const effectiveMode = resolveTaskCommandMode(payload.dataPlane?.task?.command, mode);
   const experiment = normalizeExperimentContext(rawExperiment);
   const activeRun = ensureActiveRun(sessionId, payload);
   const state: RunExecutionState = hooks ? { hooks } : {};
@@ -286,7 +305,7 @@ export async function executeRunFromPayload(
       progressUrl,
       attachments,
       recordingRefs,
-      contextFiles,
+      savedFiles,
       additionalInstructions,
       researchContext,
       customSubagents,

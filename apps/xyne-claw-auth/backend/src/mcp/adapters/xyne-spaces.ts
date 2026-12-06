@@ -1,3 +1,4 @@
+import { CONFIG } from "../../config.js";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import type { StdioMcpAdapter } from "../types.js";
@@ -45,6 +46,8 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         XYNE_SPACES_SESSION_ID: agentToken ? "" : sessionId,
         XYNE_SPACES_AGENT_TOKEN: agentToken,
         XYNE_SPACES_WORKSPACE_ID: workspaceId,
+        // Spaces data this child reads comes back encrypted to Claw's data plane (lib/spaces-transit-lane.ts).
+        ...(agentToken && CONFIG.clawSpacesTransitVersion ? { XYNE_SPACES_TRANSIT_LANE: CONFIG.clawSpacesTransitVersion } : {}),
         XYNE_SPACES_AUTH_MODE: authMode,
         XYNE_USER_ID: userId,
         // Bench lane — set ONLY when the cred lane stamped directVespa + the

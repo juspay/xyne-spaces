@@ -91,6 +91,33 @@ export async function serviceCall<T>(method: "GET" | "POST", path: string, body?
   return json;
 }
 
+// ── Claw user binding ────────────────────────────────────────────────────────
+
+const BINDING_PATH = "/api/claw-agents/claw-user-binding";
+
+/**
+ * Bind Claw user `clawUserId` to the person signed in with `cookie` (their own Spaces session),
+ * so Spaces' first-passkey vouch names it (Spaces claw/passkeyVouch.ts). Idempotent. Throws
+ * SpacesAgentError: 403 "sign-in-again" (no fresh sign-in), 409 "bound-to-another-person".
+ */
+export async function bindClawUserInSpaces(cookie: string, workspaceId: string | undefined, clawUserId: string): Promise<void> {
+  const res = await fetch(`${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${BINDING_PATH}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      Cookie: cookie,
+      ...(workspaceId ? { "x-workspace-id": workspaceId } : {}),
+      [SERVICE_ASSERTION_HEADER]: mintServiceAssertion("POST", BINDING_PATH),
+    },
+    body: JSON.stringify({ clawUserId }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
+  });
+  if (res.ok) return;
+  const json = (await res.json().catch(() => ({}))) as { error?: string };
+  throw new SpacesAgentError(json.error ?? `Spaces claw-user-binding failed (${res.status})`, res.status);
+}
+
 // ── Principals ───────────────────────────────────────────────────────────────
 
 const principalCache = new Map<string, { at: number; value: SpacesPrincipal | null }>();
@@ -265,23 +292,11 @@ export async function getAgentAuth(args: {
   return auth;
 }
 
-/** Forget cached tokens for a principal (e.g. after Spaces answered 401/403). */
-export function dropAgentAuth(principalId: string, onBehalfOfUserId?: string): void {
-  tokenCache.delete(`${principalId}|${onBehalfOfUserId ?? ""}`);
-}
-
-/** Test hook. */
 /** Forget cached principal lookups for one agent (after it is added to a workspace). */
 export function forgetPrincipalsForAgent(clawAgentId: string): void {
   for (const key of [...principalCache.keys()]) {
     if (key.startsWith(`agent:${clawAgentId}|`) || key === `agent-all:${clawAgentId}`) principalCache.delete(key);
   }
-}
-
-export function resetAgentClientCaches(): void {
-  principalCache.clear();
-  tokenCache.clear();
-  renewals.clear();
 }
 
 // ── Live proof at run start, and the accessor everything else uses ──────────
@@ -364,18 +379,6 @@ export async function getSpacesAuthForAgent(args: {
       return null;
     }
     log.warn(`[spaces-agent-client] agent auth failed agent=${args.clawAgentId}:`, err instanceof Error ? err.message : err);
-    return null;
-  }
-}
-
-/** The agent acting as itself (bot posts in channels it was added to). */
-export async function getSpacesAuthForAgentItself(clawAgentId: string, workspaceId: string): Promise<SpacesAgentAuth | null> {
-  try {
-    const principal = await findPrincipalForAgent(clawAgentId, workspaceId);
-    if (!principal || principal.status !== "ACTIVE") return null;
-    return await getAgentAuth({ principalId: principal.id });
-  } catch (err) {
-    log.warn(`[spaces-agent-client] agent self auth failed agent=${clawAgentId}:`, err instanceof Error ? err.message : err);
     return null;
   }
 }

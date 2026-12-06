@@ -17,11 +17,12 @@ import { db } from '@/database/client';
 import { runAsSystem } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import type { BaseAppEvent } from '@/apps/types';
-import { CLAW_AUTH_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
+import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
 import { PRINCIPAL_ACTIVE, type PrincipalView } from './principals';
+import { runApprovalFor } from './runApproval';
 
 export const CLAW_EVENT_HEADER = 'x-spaces-event';
-export const CLAW_EVENT_TYP = 'claw-event+jwt';
+export { CLAW_EVENT_TYP };
 const EVENT_TOKEN_LIFETIME_SECONDS = 300;
 const DISPATCH_TIMEOUT_MS = 15_000;
 
@@ -78,9 +79,11 @@ export async function dispatchAgentEvent(
   principal: PrincipalView,
   event: BaseAppEvent
 ): Promise<{ status: number; body: unknown }> {
-  const body = JSON.stringify(event);
   const payload = event.payload as unknown as Record<string, unknown>;
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
+  // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
+  const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
+  const body = JSON.stringify(approval ? { ...event, payload: { ...payload, clawRunApproval: approval } } : event);
   if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== principal.workspaceId) {
     throw new Error('event workspace does not match the agent principal');
   }

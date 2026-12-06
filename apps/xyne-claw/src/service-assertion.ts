@@ -22,6 +22,8 @@ import { createLogger } from "./logger.js";
 const log = createLogger("service-assertion");
 
 export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw";
+/** Services the runtime may sign for. xyne-claw-encryption only receives, it never calls. */
+export type Audience = ServiceName | "xyne-claw-encryption" | "xyne-claw-data-plane";
 export const SELF: ServiceName = "xyne-claw";
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 export const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
@@ -61,7 +63,7 @@ export function serviceSigningConfigured(): boolean {
 }
 
 /** One-shot assertion from the runtime to `aud` for `method path`. Throws when no key is configured. */
-export function signServiceAssertion(aud: ServiceName, method: string, path: string): string {
+export function signServiceAssertion(aud: Audience, method: string, path: string): string {
   const key = signingKey();
   if (!key) throw new Error("CLAW_RUNTIME_PRIVATE_KEY not configured");
   const now = Math.floor(Date.now() / 1000);
@@ -76,7 +78,7 @@ export function signServiceAssertion(aud: ServiceName, method: string, path: str
  * Pass a run's session token as `sessionToken` for run-scoped calls; claw-auth
  * takes the user from it, never from x-user-id.
  */
-export function serviceAuthHeaders(method: string, url: string, opts: { aud?: ServiceName; sessionToken?: string } = {}): Record<string, string> {
+export function serviceAuthHeaders(method: string, url: string, opts: { aud?: Audience; sessionToken?: string } = {}): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? new URL(url).pathname : (url.split("?")[0] ?? url);
   return {
     [SERVICE_ASSERTION_HEADER]: signServiceAssertion(opts.aud ?? "xyne-claw-auth", method, path),

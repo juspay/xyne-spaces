@@ -2,16 +2,12 @@ import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { userProviderCredentialsRepository } from "../repositories/index.js";
 import { CONFIG } from "../config.js";
-import { createLogger } from "../logger.js";
 import { setSession } from "./session-context.js";
 import { resolveProvidersForDispatch } from "./provider-resolution.js";
 import type { ChannelDeliveryTarget } from "../surfaces/messaging/plugin.js";
 import type { BotRef } from "./spaces-bot.js";
-import { selfAuthHeaders } from "./internal-call.js";
+import { runFor } from "./run-control.js";
 
-const log = createLogger("eval-run");
-
-export const EVAL_POLL_MS = 10_000;
 export const EVAL_DEADLINE_MS = Math.max(60_000, Number(process.env["EVAL_DEADLINE_MS"]) || 900_000);
 export const EVAL_MAX_PROVIDERS = Math.max(1, Number(process.env["EVAL_MAX_PROVIDERS"]) || 6);
 
@@ -238,48 +234,40 @@ export async function dispatchEvalRun(args: {
   channelDelivery?: ChannelDeliveryTarget;
 }): Promise<EvalDispatch> {
   const sessionKey = evalSessionKey(args.conversationId, args.traceId);
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: args.userId }),
-    },
-    body: JSON.stringify({
-      userId: args.userId,
-      task: args.task,
-      conversationId: args.conversationId,
-      // Each arm gets its OWN pi session. Without this every arm shares the
-      // thread's session JSONL, so they contend on one per-conversation lock
-      // (three of four died with session_locked) and any that did run would
-      // read the others' answers. Delivery still targets the real thread —
-      // only the session identity is split.
-      piSessionConversationId: sessionKey,
-      agentSlug: args.agentSlug,
-      orgId: args.orgId,
-      eventType: "APP_MENTIONED",
-      traceId: args.traceId,
-      callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-      progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      channelId: args.channelId,
-      ...(args.target.optimizations ? { optimizations: args.target.optimizations } : {}),
-      ...(args.target.useOverride
-        ? {
-            providerOverride: {
-              provider: args.target.provider,
-              ...(args.target.model ? { model: args.target.model } : {}),
-            },
-          }
-        : {}),
-    }),
-  });
+  const started = await runFor({
+    userId: args.userId,
+    task: args.task,
+    conversationId: args.conversationId,
+    // Each arm gets its OWN pi session. Without this every arm shares the
+    // thread's session JSONL, so they contend on one per-conversation lock
+    // (three of four died with session_locked) and any that did run would
+    // read the others' answers. Delivery still targets the real thread —
+    // only the session identity is split.
+    piSessionConversationId: sessionKey,
+    agentSlug: args.agentSlug,
+    orgId: args.orgId,
+    eventType: "APP_MENTIONED",
+    traceId: args.traceId,
+    callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+    progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+    channelId: args.channelId,
+    ...(args.target.optimizations ? { optimizations: args.target.optimizations } : {}),
+    ...(args.target.useOverride
+      ? {
+          providerOverride: {
+            provider: args.target.provider,
+            ...(args.target.model ? { model: args.target.model } : {}),
+          },
+        }
+      : {}),
+  }, { userId: args.userId });
 
-  const body = (await res.json()) as { success?: boolean; sessionId?: string; error?: string };
-  if (!res.ok || !body.success || !body.sessionId) {
-    throw new Error(`eval dispatch failed for ${args.target.provider}: HTTP ${res.status} ${body.error ?? ""}`.trim());
+  if (!started.ok) {
+    throw new Error(`eval dispatch failed for ${args.target.provider}: HTTP ${started.status} ${started.error}`.trim());
   }
 
   await setSession(
-    body.sessionId,
+    started.sessionId,
     {
       senderId: args.userId,
       senderName: args.senderName ?? "",
@@ -302,7 +290,7 @@ export async function dispatchEvalRun(args: {
     { skipConversationIndex: true },
   );
 
-  return { ...args.target, sessionId: body.sessionId, sessionKey, traceId: args.traceId };
+  return { ...args.target, sessionId: started.sessionId, sessionKey, traceId: args.traceId };
 }
 
 export async function readEvalResults(dispatches: EvalDispatch[]): Promise<EvalResult[]> {
@@ -348,22 +336,4 @@ export async function readEvalResults(dispatches: EvalDispatch[]): Promise<EvalR
 
 export function allTerminal(results: EvalResult[]): boolean {
   return results.every((r) => TERMINAL.has(r.status));
-}
-
-export async function awaitEvalResults(
-  dispatches: EvalDispatch[],
-  opts: { deadlineMs?: number; pollMs?: number } = {},
-): Promise<EvalResult[]> {
-  const deadline = Date.now() + (opts.deadlineMs ?? EVAL_DEADLINE_MS);
-  const pollMs = opts.pollMs ?? EVAL_POLL_MS;
-  let results = await readEvalResults(dispatches);
-
-  while (!allTerminal(results) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-    results = await readEvalResults(dispatches);
-  }
-  if (!allTerminal(results)) {
-    log.warn(`[eval] deadline reached with ${results.filter((r) => !TERMINAL.has(r.status)).length} run(s) unfinished`);
-  }
-  return results;
 }

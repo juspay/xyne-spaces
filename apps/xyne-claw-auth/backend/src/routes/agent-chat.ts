@@ -1,4 +1,7 @@
+import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { openProviderSecret } from "../lib/provider-credential-vault.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
 import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
@@ -7,7 +10,7 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { SDLC_AGENT_SLUG, isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
@@ -46,9 +49,6 @@ import {
 } from "../lib/local-folder-context.js";
 import { randomUUID } from "node:crypto";
 import multer from "multer";
-import { existsSync, readdirSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
-import path from "node:path";
 import { agentRepository, chatMessageRepository, chatConversationMetaRepository, userRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, chatProjectRepository } from "../repositories/index.js";
 import { brandAttachmentsRouter } from "./brand-attachments.js";
 import {
@@ -63,7 +63,7 @@ import { resolveProjectInstructions } from "../lib/project-context.js";
 import { cancelRunRecovery } from "../queue/run-recovery-worker.js";
 import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
-import { KNOWN_PROVIDERS, buildProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
+import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
@@ -75,7 +75,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { extractFollowUpSuggestionsFromInvocations } from "../lib/follow-up-suggestions.js";
 import { getRequesterId, getOrgId, getAgentEditAccess, isClawAdmin } from "../middleware/agent-acl.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
-import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { uploadChatAttachments } from "../services/chatAttachmentService.js";
 import {
   maybeGenerateConversationTitle,
@@ -91,7 +91,6 @@ import {
 } from "../services/agentChatContextService.js";
 import { appendCitations, collectCitationIconUrls } from "../lib/citations.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
-import { consumeClawStream } from "../lib/consume-claw-stream.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
@@ -393,6 +392,11 @@ import {
   resolvePiConversationIdForPath,
   cloneBranchSession,
 } from "./lib/branching.js";
+import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
+import { z } from "zod";
+import { browserRunFromRequest, DeviceSignature, TransitKey, type BrowserRun } from "../lib/transit.js";
+import { citationTokensOf, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
+import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
 
 interface PersistedAttachment {
   id: string;
@@ -1178,7 +1182,7 @@ router.get("/:slug/litellm-models", async (req: Request<{ slug: string }>, res: 
     const harnessEntries = await resolveHarnessModelEntries(userId, agent.orgId, req.params.slug, agentCfg);
     const recommendedHarness = harnessEntries.find((entry) => entry.recommended);
 
-    if (primary === "spaces" || !cred?.encryptedKey || !cred.iv || !cred.authTag) {
+    if (primary === "spaces" || !cred?.encryptedKey) {
       const platform = await listPlatformModels();
       const ms = agentCfg["modelSettings"] as Record<string, unknown> | undefined;
       const rawSpacesModel = ms?.["model"];
@@ -1194,7 +1198,7 @@ router.get("/:slug/litellm-models", async (req: Request<{ slug: string }>, res: 
       });
       return;
     }
-    const apiKey = decrypt(cred.encryptedKey, cred.iv, cred.authTag, CONFIG.encryptionKey);
+    const apiKey = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
     const root = (cred.baseUrl || CONFIG.litellmBaseUrl).replace(/\/+$/, "");
     const upstream = await safeFetch(
       `${root}/v1/models`,
@@ -1827,7 +1831,6 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const configuredProviderOrder: string[] = Array.isArray(rawConfiguredProviderOrder)
       ? rawConfiguredProviderOrder.filter((p): p is string => typeof p === "string")
       : [];
-    const userProvider = personalProvider ?? agentLevelProvider;
 
     const allCreds = await userProviderCredentialsRepository.listByUser(userId).catch(() => []);
     const agentCreds = await agentProviderCredentialsRepository.listByAgent(agent.id).catch(() => []);
@@ -1835,17 +1838,17 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // (lib/agent-provider-config.ts) — one source of truth for the per-provider
     // default models + OAuth-bundle extraction, so adding a provider is a
     // one-place change (this used to be an inline `buildCfg` copy).
-    const providerConfigs: Record<string, { apiKey: string; model: string; baseUrl?: string; authType?: string; reasoningEffort?: string }> = {};
+    const providerConfigs: Record<string, ProviderConfig> = {};
     const providerScope: Record<string, "user" | "agent"> = {};
     // User-level wins.
     for (const row of allCreds) {
-      const cfg = buildProviderConfig(row.provider, row);
+      const cfg = await buildProviderConfig(row.provider, row);
       if (cfg) { providerConfigs[row.provider] = cfg; providerScope[row.provider] = "user"; }
     }
     // Agent-level fills in only what the user hasn't configured personally.
     for (const row of agentCreds) {
       if (providerConfigs[row.provider]) continue;
-      const cfg = buildProviderConfig(row.provider, row);
+      const cfg = await buildProviderConfig(row.provider, row);
       if (cfg) { providerConfigs[row.provider] = cfg; providerScope[row.provider] = "agent"; }
     }
     applyFastModeModels(providerConfigs, agent.config, effectiveSpeed);
@@ -1859,7 +1862,6 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       const credRow = scope === "agent"
         ? agentCreds.find((c) => c.provider === "claude")
         : allCreds.find((c) => c.provider === "claude");
-      const ownerId = scope === "agent" ? agent.id : userId;
       if (credRow) {
         // Rows in either scope may be bindings to a shared org credential —
         // the refresh then targets the shared row (see agentCredRefreshTarget).
@@ -1980,6 +1982,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const fastModeEnabled = await resolveFastMode(conversationId, slug, effectiveAgentConfig);
 
     const aiScreenCommand = applyAiScreenCommand(message);
+    // The browser's transit key and device signature for this run (lib/transit.ts).
+    const browser = browserRunFromRequest(req);
     const forwardBody: Record<string, unknown> = {
       // Pre-minted above and already persisted as an AgentRun row. prepareRun
       // honours it because this is an internal run, so the row, the dispatch and
@@ -2159,6 +2163,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         progressUrl,
         callbackUrl,
         serverFallbackBody: forwardBody,
+        serverFallbackBrowser: browser,
         ...(workspaceRun && localFolderWorkspace ? { workspace: localFolderWorkspace, noServerFallback: true } : {}),
         continuation: {
           agentSlug: slug,
@@ -2170,6 +2175,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     } else if (CONFIG.clawSseTransport) {
       runBody = await runAgentChatViaSse({
         forwardBody,
+        browser,
         callbackId,
         slug,
         conversationId,
@@ -2177,16 +2183,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         assistantMessageId: assistantMsg.id,
       });
     } else {
-      const runUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run`;
-      const runRes = await fetch(runUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...serviceAuthHeaders("xyne-claw-auth", "POST", runUrl),
-        },
-        body: JSON.stringify(forwardBody),
-      });
-      runBody = (await runRes.json()) as { success: boolean; sessionId?: string; error?: string };
+      const run = await runFor(forwardBody, { userId, browser });
+      runBody = run.ok ? { success: true, sessionId: run.sessionId } : { success: false, error: run.error };
     }
 
     // The run row and the cc:events start signal were written before dispatch —
@@ -2274,12 +2272,16 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // Send final result and close. pendingActions flow through so the chat UI
     // can render Approve/Decline buttons per write-tool that needs sign-off.
     const pendingActionsForClient = (result as { pendingActions?: Array<Record<string, unknown>> }).pendingActions ?? [];
+    // A transit run's answer reaches the browser as markers; it checks the citations itself
+    // once it has opened them, against the run's real tokens (stored by finalize).
+    const citationTokens = await transitCitationTokens(runSessionId).catch(() => undefined);
     if (!res.writableEnded && !res.destroyed) {
       res.write(`event: done\ndata: ${JSON.stringify({
         id: assistantMsg.id,
         userMessageId: createdUserMessageId,
         role: "assistant",
         content: result.content,
+        ...(citationTokens ? { citationTokens } : {}),
         status: result.status,
         ...(result.errorCode ? { errorCode: result.errorCode } : {}),
         parentId: assistantParentId,
@@ -2424,7 +2426,7 @@ router.post("/:slug/chat/:convId/regenerate", async (req: Request<{ slug: string
 });
 
 // POST /agents/:slug/chat/:convId/progress — tool progress from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/progress", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   res.json({ success: true });
 
   const callbackId = req.query["callbackId"] as string | undefined;
@@ -2585,7 +2587,7 @@ internalRouter.post("/:slug/chat/:convId/progress", async (req: Request<{ slug: 
 });
 
 // POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/callback", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   res.json({ success: true });
 
   const callbackId = req.query["callbackId"] as string | undefined;
@@ -2997,6 +2999,80 @@ router.post("/:slug/chat/:convId/notes", async (req: Request<{ slug: string; con
   }
 });
 
+// Transit runs (lib/transit.ts): what a browser that can decrypt needs.
+
+// GET /agents/:slug/chat/stream-keys/:runId — the run key of the requester's own transit run,
+// wrapped for their browser keys by the data plane. By run id: each `ENC:s1` delta names its
+// run, and a retried run has a new one.
+router.get("/:slug/chat/stream-keys/:runId", async (req: Request<{ slug: string; runId: string }>, res: Response) => {
+  if (!chatUserId(req)) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+  const streamKeys = await streamKeysForRun(req.params.runId, getRequesterAliases(req)).catch(() => null);
+  if (!streamKeys) {
+    res.status(404).json({ success: false, error: "No transit run with this id" });
+    return;
+  }
+  res.json({ success: true, data: { runId: req.params.runId, streamKeys } });
+});
+
+// Anything that isn't a reference id is dropped; a bad device signature is ignored (the data plane decides).
+const RefId = z.string().regex(/^r_[0-9a-f]{24}$/);
+const OpenBody = z.object({
+  refs: z
+    .array(z.unknown())
+    .transform((refs) => refs.flatMap((r) => RefId.safeParse(r).data ?? []))
+    .refine((ids) => ids.length >= 1 && ids.length <= 500),
+  key: TransitKey,
+  deviceSignature: DeviceSignature.optional().catch(undefined),
+});
+
+// POST /agents/:slug/chat/:convId/open { refs, key, deviceSignature? } — history for one browser
+// key: the conversation's references, opened at the data plane and sealed to that key, with the
+// user's device signature over them. Only for a conversation the requester has messages in.
+router.post("/:slug/chat/:convId/open", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+  try {
+    const userId = chatUserId(req);
+    if (!userId) {
+      res.status(401).json({ success: false, error: "Authentication required" });
+      return;
+    }
+    const body = OpenBody.safeParse(req.body ?? {});
+    if (!body.success) {
+      res.status(400).json({ success: false, error: "refs (1 to 500 reference ids) and key ({ id, publicKey }) are required" });
+      return;
+    }
+    const { slug, convId } = req.params;
+    const aliases = new Set(getRequesterAliases(req));
+    const mine = (await chatMessageRepository.findByConversationAndAgent(convId, slug)).some((m) => aliases.has(m.userId));
+    const agent = mine ? await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId) : null;
+    if (!agent?.orgId) {
+      res.status(404).json({ success: false, error: "Conversation not found" });
+      return;
+    }
+    // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
+    const clawUserId = await resolveCanonicalUserIdOrSelf(userId);
+    const scopeToken = runEncryptionScopeToken({
+      sessionId: `open-${randomUUID()}`,
+      orgId: agent.orgId,
+      userId: clawUserId,
+      agentId: agent.id,
+      conversationId: convId,
+      ttlSeconds: 120,
+    });
+    if (!scopeToken) {
+      res.status(503).json({ success: false, error: "Encryption is not configured" });
+      return;
+    }
+    const { refs, key, deviceSignature } = body.data;
+    res.json({ success: true, data: await openForBrowser(scopeToken, refs, key, deviceSignature) });
+  } catch (err) {
+    log.error(`[agent-chat/open] ${req.params.convId}: ${errMsg(err)}`);
+    res.status(502).json({ success: false, error: "Could not open the history" });
+  }
+});
+
 // POST /agents/:slug/chat/:convId/fork — copy a finished conversation into a
 // NEW conversation owned by the requesting user.
 router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
@@ -3041,10 +3117,22 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
     const leafId = tree[tree.length - 1]?.id ?? null;
     const sourcePiConversationId = resolvePiConversationIdForPath(tree, leafId, convId);
 
+    // The source's runs sealed under (org, user, agent, this conversation); the fork's runs
+    // seal under the new conversation. The transfer token lets the clone re-seal the session
+    // and copy the references its history points at. Same user: the requester's own messages.
+    const forkAgent = await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId);
+    const forkUserId = await resolveCanonicalUserIdOrSelf(userId);
     const cloned = await cloneBranchSession({
       sourceConversationId: piSessionStoreKey(sourcePiConversationId, slug),
       targetConversationId: piSessionStoreKey(targetConversationId, slug),
       branchMode: "full",
+      encryptionTransferToken: forkAgent?.orgId
+        ? encryptionTransferToken(
+            forkAgent.orgId,
+            { userId: forkUserId, agentId: forkAgent.id, conversationId: convId },
+            { userId: forkUserId, agentId: forkAgent.id, conversationId: targetConversationId },
+          )
+        : undefined,
     });
     if (!cloned.success) {
       log.warn(`[agent-chat/fork] session clone failed ${convId} → ${targetConversationId}: ${cloned.error ?? "unknown"}`);
@@ -3260,6 +3348,21 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
       Object.values(invocationsByMsgId).flat(),
     );
 
+    // A transit run's answer is stored as markers; the browser checks its citations once it
+    // has opened it, against the run's real tokens. Only the tokens leave metadata.
+    const citationTokensByMsgId: Record<string, string[]> = {};
+    const runIds = [...new Set(Object.values(runByMsgId))];
+    if (runIds.length > 0) {
+      const metas = await prisma.agentRun
+        .findMany({ where: { sessionId: { in: runIds } }, select: { sessionId: true, metadata: true } })
+        .catch(() => []);
+      const tokensByRun = new Map(metas.map((r) => [r.sessionId, citationTokensOf(r.metadata)]));
+      for (const [msgId, runId] of Object.entries(runByMsgId)) {
+        const tokens = tokensByRun.get(runId);
+        if (tokens) citationTokensByMsgId[msgId] = tokens;
+      }
+    }
+
     res.json({
       success: true,
       data: serialized.map((message) => ({
@@ -3270,6 +3373,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
         ...(durationByMsgId[message.id] !== undefined ? { durationMs: durationByMsgId[message.id] } : {}),
       })),
       ...(Object.keys(invocationsByMsgId).length > 0 && { invocationsByMsgId }),
+      ...(Object.keys(citationTokensByMsgId).length > 0 && { citationTokensByMsgId }),
       ...(Object.keys(icons).length > 0 && { icons }),
       ...(Object.keys(runByMsgId).length > 0 && { runByMsgId }),
       ...(Object.keys(ratingByMsgId).length > 0 && { ratingByMsgId }),
@@ -3317,15 +3421,8 @@ router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Re
       return;
     }
     await cancelRunRecovery(sessionId).catch(() => {});
-    const cancelUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`;
-    const cancelRes = await fetch(cancelUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw-auth", "POST", cancelUrl),
-      },
-    }).catch(() => null);
-    res.json({ success: true, data: { cancelled: cancelRes?.ok ?? false } });
+    const cancelled = await cancelRun(sessionId, run.userId ?? "", [run.userId ?? "", ...getRequesterAliases(req)]).catch(() => null);
+    res.json({ success: true, data: { cancelled: cancelled?.status === 200 } });
   } catch (err) {
     log.error("[agent-chat] cancel failed", err);
     res.status(500).json({ success: false, error: "Failed to cancel run" });
@@ -3950,9 +4047,15 @@ router.delete("/:slug/chat/:convId", async (req: Request<{ slug: string; convId:
     // A direct chat is ONE conversation even when the user switched agents in
     // it, so deleting it from any agent's list removes every agent's turns.
     // For a chat that never switched this deletes exactly the same rows.
-    const count = isDirectChatConversation(req.params.convId)
+    const allAgents = isDirectChatConversation(req.params.convId);
+    const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
+    const count = allAgents
       ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId)
       : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
+    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again.
+    if (count > 0) {
+      void shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
+    }
     res.json({ success: true, data: { deleted: count } });
   } catch (err) {
     log.error("[agent-chat] delete conversation error:", err);
@@ -4468,6 +4571,7 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 // the background and resolves the pendingStream via the /callback POST.
 interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
+  browser: BrowserRun;
   callbackId: string;
   slug: string;
   conversationId: string;
@@ -4479,10 +4583,11 @@ interface RunAgentChatViaSseOpts {
   assistantMessageId?: string;
 }
 
+
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
 ): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
-  const { forwardBody, callbackId, slug, conversationId, callbackUrl, assistantMessageId } = opts;
+  const { forwardBody, browser, callbackId, slug, conversationId, callbackUrl, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
@@ -4497,9 +4602,7 @@ async function runAgentChatViaSse(
     void (async () => {
       let capturedSessionId: string | undefined;
       try {
-        const consumeResult = await consumeClawStream({
-          url: `${CONFIG.internalUrl}/claw/api/v1/internal/run`,
-          body: forwardBody,
+        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser }, {
           ...(liveUserId
             ? {
                 artifactContext: {

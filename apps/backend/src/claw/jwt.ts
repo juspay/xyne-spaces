@@ -17,6 +17,10 @@ export const SPACES_ISSUER = 'xyne-spaces';
 export const CLAW_AUTH_AUDIENCE = 'xyne-claw-auth';
 export const SPACES_API_AUDIENCE = 'xyne-spaces-api';
 export const CLAW_AUTH_ISSUER = 'xyne-claw-auth';
+/** An event delivered to an agent principal (events.ts); also proof of a live interaction. */
+export const CLAW_EVENT_TYP = 'claw-event+jwt';
+/** Tokens Spaces issues to be handed back to Spaces itself (renewal, agent session). */
+export const SPACES_SELF_AUDIENCE = 'xyne-spaces';
 
 export type JwtPayload = Record<string, unknown> & { iat?: number; exp?: number };
 
@@ -27,7 +31,7 @@ function b64url(input: Buffer | string): string {
 let cachedSigner: { pem: string; key: KeyObject | null; publicKey: KeyObject | null } | null = null;
 
 function loadSigner(): { key: KeyObject | null; publicKey: KeyObject | null } {
-  const pem = (config.xyneClaw.delegationPrivateKey || '').replace(/\\n/g, '\n').trim();
+  const pem = (config.xyneClaw.delegationPrivateKey).replace(/\\n/g, '\n').trim();
   if (cachedSigner?.pem === pem) return cachedSigner;
   let key: KeyObject | null = null;
   let publicKey: KeyObject | null = null;
@@ -68,9 +72,12 @@ export function signSpacesJwt(payload: JwtPayload, typ = 'JWT'): string | undefi
 }
 
 export function signEs256(payload: JwtPayload, key: KeyObject, kid: string, typ = 'JWT'): string {
+  // signing algorithm is ECDSA on P-256 with SHA-256 only this algo should be used
   const header = { alg: 'ES256', typ, kid };
+  // this is input that we are about to sign both header and payload
   const signingInput = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
   // JWS ES256 wants the raw r||s signature, not DER.
+  // hash the input with SHA-256 so it becomes 256 bits then sign the 32-byte hash with the P-256 private key
   const signature = sign('sha256', Buffer.from(signingInput), { key, dsaEncoding: 'ieee-p1363' });
   return `${signingInput}.${b64url(signature)}`;
 }

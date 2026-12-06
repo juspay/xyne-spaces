@@ -4,19 +4,21 @@ import { agentRunRepository, agentRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, getAgentEditAccess, isClawAdmin , requireRequester} from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
-import { requireRuntime } from "../lib/service-assertion.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
 import { getDmChannelForUserAndAgent } from "../lib/spaces-db.js";
 import { gcsService } from "../services/storageService.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("runs");
 
 const router = Router();
+/** Routes a running agent calls for its user; mounted under /internal/runs. */
+const internalRouter = Router();
 
 function truncateForShare(value: string, maxChars: number, note: string): string {
   return value.length <= maxChars ? value : `${value.slice(0, maxChars)}\n\n_${note}_`;
@@ -90,7 +92,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
 router.get("/light", asyncHandler(async (req: Request, res: Response) => {
-  const userId = requireRequester(req);
+  requireRequester(req);
   const sinceDaysRaw = typeof req.query["sinceDays"] === "string" ? parseInt(req.query["sinceDays"], 10) : NaN;
   const sinceDays = Number.isFinite(sinceDaysRaw) ? Math.min(Math.max(sinceDaysRaw, 1), 90) : 7;
   const since = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000);
@@ -128,7 +130,7 @@ router.get("/light", asyncHandler(async (req: Request, res: Response) => {
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
 router.get("/search", asyncHandler(async (req: Request, res: Response) => {
-  const userId = requireRequester(req);
+  requireRequester(req);
   const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
   if (q.length < 2) throw badRequest("q (min 2 chars) is required");
   const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
@@ -199,10 +201,8 @@ function parseRunWindowParam(raw: unknown, fallbackMs: number, name: string): Da
 // startedAt index), so it would seq-scan agent_runs. The org is always the
 // requester's server-derived org.
 //
-// The router mount supplies only requireAuth + allowReadAccessToken("runs:read")
-// — no admin gate — and that read token grants any CLI/service bearer access to
-// every GET on this router. So nothing is assumed from the mount: each
-// elevation below is re-checked here.
+// The router mount supplies only requireAuth — no admin gate. So nothing is
+// assumed from the mount: each elevation below is re-checked here.
 //
 // Must be declared BEFORE /:sessionId, or Express matches "paged" as a
 // sessionId and this route becomes unreachable.
@@ -332,20 +332,18 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
   ok(res, page.rows, { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
 }));
 
-// GET /runs/by-agent/:slug — cross-user run history for one agent.
+// GET /internal/runs/by-agent/:slug — cross-user run history for one agent.
 //
-// Powers the `get-agent-runs` system tool. Runtime-only (service assertion), so it's only reachable
-// from inside the cluster (claw-pod custom tools call it with the shared
-// its service assertion), not from public clients. No per-user auth — any agent can ask
-// about any agent's run history, by design (stats are openly inspectable).
+// Powers the `get-agent-runs` system tool, so only a running agent may call it
+// (runtime assertion + run token, requireAgentRun). The agent is looked up in
+// the run's user's org. Any agent in that org may ask about any other agent's
+// run history, by design (stats are openly inspectable).
 //
 // Query params:
 //   - sinceDays: 1-365, defaults 30
 //   - limit: 1-200, defaults 50
 //   - status: optional filter (running / completed / failed / cancelled)
-//
-// Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/by-agent/:slug", requireRuntime, async (req: Request<{ slug: string }>, res: Response) => {
+internalRouter.get("/by-agent/:slug", requireAgentRun, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const slug = req.params.slug;
     if (!slug || typeof slug !== "string") {
@@ -359,23 +357,12 @@ router.get("/by-agent/:slug", requireRuntime, async (req: Request<{ slug: string
       ? Math.min(Math.max(parseInt(req.query["limit"], 10) || 50, 1), 200)
       : 50;
     const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
+    // requireAgentRun named the run's user; the org is theirs.
     const requesterId = getRequesterId(req);
-    let orgId = getOrgId(req)
+    const orgId = getOrgId(req)
       ?? (requesterId
         ? (await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } }))?.orgId
         : undefined);
-    // Service-only callers (the runtime's get-agent-runs tool sends no
-    // x-user-id) have no derivable org — resolve the agent by slug with the
-    // single-match-or-fail rule instead (loud 404 on cross-org ambiguity),
-    // same pattern as GET /agents/:slug.
-    if (!orgId) {
-      const matches = await prisma.agent.findMany({ where: { slug }, select: { orgId: true }, take: 2 });
-      if (matches.length === 1) {
-        orgId = matches[0]!.orgId;
-      } else if (matches.length > 1) {
-        log.error(`[runs/by-agent] ambiguous slug across orgs; refusing (slug=${slug})`);
-      }
-    }
     if (!orgId) {
       log.warn(`[runs/by-agent] orgId is required requesterId=${requesterId ?? "none"} slug=${slug}`);
       res.status(400).json({ success: false, error: "orgId is required" });
@@ -752,3 +739,4 @@ router.post("/:sessionId/rate", async (req: Request<{ sessionId: string }>, res:
 });
 
 export const runsRouter = router;
+export const runsInternalRouter = internalRouter;

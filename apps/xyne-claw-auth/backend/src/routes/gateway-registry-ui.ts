@@ -14,7 +14,7 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, notFound } from "../lib/http.js";
-import { requireRequester, requireClawAdmin, getRequesterId, getOrgId } from "../middleware/agent-acl.js";
+import { requireRequester, requireClawAdmin, getOrgId } from "../middleware/agent-acl.js";
 import {
   registerService,
   listServices,
