@@ -6785,7 +6785,7 @@ export const SupportTicketDetail = ({
                         setShowEmailSummary(prev => !prev);
                       }
                     }}
-                    className='absolute right-6 z-10 flex size-11 items-center justify-center rounded-full bg-desk-accent text-desk-accent-foreground shadow-lg transition-transform hover:scale-105 hover:bg-desk-accent-hover active:scale-95'
+                    className='absolute right-6 z-10 flex size-11 items-center justify-center rounded-full bg-desk-accent text-white shadow-lg transition-transform hover:scale-105 hover:bg-desk-accent-hover active:scale-95'
                     style={{ bottom: composerOverlayHeight + 12 }}
                     data-track-category='Support'
                     data-track-name='SummarizeEmailThread'
