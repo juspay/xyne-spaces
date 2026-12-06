@@ -16,6 +16,7 @@ const dispatchChannelRun = vi.fn(
 const resolveIdentity = vi.fn(async (_input: Record<string, unknown>) => "user-1" as string | null);
 const redisStore = new Map<string, string>();
 
+vi.mock("../../lib/run-control.js", () => ({ runFor: vi.fn(), cancelRun: vi.fn(), clearSession: vi.fn() }));
 vi.mock("../../config.js", () => ({ CONFIG: { internalUrl: "http://localhost" } }));
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../redis.js", () => ({

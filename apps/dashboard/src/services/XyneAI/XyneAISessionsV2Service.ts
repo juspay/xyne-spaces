@@ -5,6 +5,15 @@
 
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
+import { CLAW_API_BASE } from '../claw/clawRequest';
+import { logger, Event as LogEvent } from '../../utils/logger';
+import { z } from 'zod';
+import {
+  checkedAnswers,
+  TransitHistory,
+  TransitMessage,
+  TransitReader,
+} from '../../../../../packages/xyne-claw-shared/browser/transit';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -17,6 +26,7 @@ import type {
 import type { AttachedContextItem } from '../../components/Chat/XyneAISidebar/components/ContextPickerPanel';
 import { registerClawIcons } from '../../components/Chat/XyneAISidebar/utils/clawCitationUrl';
 import { getPendingActionId, getStoredPendingActionResolution } from './XyneAIPendingActionStore';
+import { getAskAIErrorInfo } from '../../utils/askAIErrorMapping';
 
 // ============================================================================
 // Claw API response types
@@ -117,8 +127,14 @@ interface ClawChatMessage {
 interface ClawMessagesResponse {
   success: boolean;
   data: ClawChatMessage[];
+  /** Set here, not by the server: Claw wouldn't open this chat's sealed text for this browser
+   *  (not approved), so its answers still hold markers (openTransitHistory). */
+  historyLocked?: boolean;
   toolInvocations?: unknown[];
   invocationsByMsgId?: Record<string, unknown[]>;
+  /** Claw transit runs: the run's citation tokens per assistant message, for the check the
+   *  browser runs once it has opened the answer. */
+  citationTokensByMsgId?: Record<string, string[]>;
   /** De-duplicated brand-icon registry: `iconKey` → inline `data:` SVG URI.
    *  Each unique icon ships once here instead of being repeated on every
    *  citation; chips resolve it via `resolveCitationIconUrl`. */
@@ -180,6 +196,90 @@ export async function fetchV2Conversations(
   };
 }
 
+/** A claw history transit can open: messages carry their agent (a chat can switch agents). */
+const ClawTransitHistory = TransitHistory.extend({
+  success: z.literal(true),
+  data: z.array(TransitMessage.extend({ agentSlug: z.string().nullish() })),
+});
+
+/**
+ * Claw transit runs (packages/xyne-claw-shared/browser/transit.ts) store answers and tool cards
+ * as markers. Open them per agent (each agent's references are its own), then check each
+ * answer's citations as the runtime does on plain text. History without markers is unchanged.
+ */
+async function openTransitHistory(
+  conversationId: string,
+  history: ClawMessagesResponse,
+  defaultAgentSlug: string,
+): Promise<ClawMessagesResponse> {
+  if (
+    !JSON.stringify(history).includes('⟦ref:') ||
+    !ClawTransitHistory.safeParse(history).success
+  ) {
+    return history;
+  }
+  const messages = new Map(history.data.map(m => [m.id, m]));
+  const invocations: Record<string, unknown[]> = { ...(history.invocationsByMsgId ?? {}) };
+  let locked = false;
+  for (const slug of new Set(history.data.map(m => m.agentSlug || defaultAgentSlug))) {
+    const mine = history.data.filter(m => (m.agentSlug || defaultAgentSlug) === slug);
+    const part = {
+      messages: mine,
+      invocations: Object.fromEntries(
+        mine.flatMap(m => (invocations[m.id] ? [[m.id, invocations[m.id]]] : [])),
+      ),
+    };
+    if (!JSON.stringify(part).includes('⟦ref:')) continue;
+    const reader = new TransitReader(
+      `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(slug)}/chat`,
+      {},
+    );
+    try {
+      const opened = await reader.openMarkers(conversationId, part);
+      for (const m of opened.messages) messages.set(m.id, m);
+      Object.assign(invocations, opened.invocations);
+    } catch (err) {
+      locked = true;
+      logger.warn(LogEvent.FRONTEND_ERROR, {
+        type: 'claw_transit_history',
+        message: `[XyneAISessionsV2] transit history not opened for ${slug}`,
+        context: [String(err)],
+      });
+    }
+  }
+  const opened = history.data.map(original => messages.get(original.id) ?? original);
+  const answers = checkedAnswers({
+    data: opened,
+    invocationsByMsgId: invocations,
+    citationTokensByMsgId: history.citationTokensByMsgId,
+  });
+  return {
+    ...history,
+    data: opened.map(m => {
+      const content = answers.get(m.id);
+      return content === undefined ? m : { ...m, content };
+    }),
+    ...(history.invocationsByMsgId ? { invocationsByMsgId: invocations } : {}),
+    ...(locked ? { historyLocked: true } : {}),
+  };
+}
+
+/** An answer whose sealed text this browser may not open yet: the card approves it, then reloads. */
+const HISTORY_LOCKED: NonNullable<Message['errorInfo']> = {
+  code: 'CLAW_HISTORY_LOCKED',
+  title: 'Approve this browser to read this chat',
+  message: 'Claw opens your chat history only in browsers you approved with your passkey.',
+  retryable: false,
+};
+
+/** An answer whose sealed text Claw no longer has. */
+const MESSAGE_GONE: NonNullable<Message['errorInfo']> = {
+  code: 'CLAW_MESSAGE_UNAVAILABLE',
+  title: 'Message no longer available',
+  message: "This answer's text can't be opened any more.",
+  retryable: false,
+};
+
 /**
  * Fetch messages for a specific conversation from claw.
  * Maps claw message format to the frontend Message type.
@@ -198,7 +298,11 @@ export async function fetchV2ConversationMessages(
   const url =
     urlOverride ??
     `/xyne-ai/v2/conversations/${conversationId}/messages?agentSlug=${encodeURIComponent(effectiveAgentSlug)}&scope=conversation`;
-  const response = await apiInstance.get<ClawMessagesResponse>(url);
+  const fetched = await apiInstance.get<ClawMessagesResponse>(url);
+  const response = {
+    ...fetched,
+    data: await openTransitHistory(conversationId, fetched.data, effectiveAgentSlug),
+  };
 
   if (!response.data.success || !response.data.data) {
     return [];
@@ -324,10 +428,26 @@ export async function fetchV2ConversationMessages(
       return { ...action, id: actionId, ...(resolution && { resolution }) };
     });
 
+    // A turn Claw refused for want of this browser's approval is stored as failed, with the
+    // reason as its text: show it as the live turn showed it, the card with the approve button.
+    const approvalFailure =
+      !isUser && msg.status === 'failed' ? getAskAIErrorInfo(msg.content) : undefined;
+    // An answer still holding markers after openTransitHistory: locked for this browser, or gone.
+    const unopened = !isUser && msg.status !== 'failed' && msg.content.includes('⟦ref:');
+    const errorInfo =
+      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED'
+        ? approvalFailure
+        : unopened
+          ? response.data.historyLocked
+            ? HISTORY_LOCKED
+            : MESSAGE_GONE
+          : undefined;
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: msg.content,
+      content: errorInfo ? '' : msg.content,
+      ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
       isStreaming: false,
       streamingContent: '',

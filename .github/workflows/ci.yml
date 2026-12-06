@@ -238,8 +238,6 @@ jobs:
             apps/xyne-claw/
             apps/xyne-claw-auth/
             packages/xyne-claw-shared/
-            packages/xyne-claw-mcp/
-            packages/xyne-claw-pi-plugin/
             claw-deployments/
             helm-charts/charts/xyne-claw/
             helm-charts/charts/xyne-claw-auth/

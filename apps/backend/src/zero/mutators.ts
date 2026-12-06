@@ -170,6 +170,7 @@ import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
 import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
+import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
@@ -2699,6 +2700,7 @@ export function createMutators(
             timestamp,
             attachmentIds,
             entityLinkContext,
+            clawRunApproval,
           },
         }) => {
           // `content` is opaque here: workspace-DEK ciphertext under its manifest rule, or plaintext
@@ -2709,6 +2711,8 @@ export function createMutators(
             throw new Error('Message content or files are required to start a conversation');
           }
           await assertGuestMentionsWithin(tx, authData.role, channelId, facts);
+          // The sender's approval for the agent runs this message starts (claw/runApproval.ts).
+          if (clawRunApproval) await keepRunApproval(messageId, authData.sub, clawRunApproval);
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
           const now = timestamp;
@@ -3535,12 +3539,14 @@ export function createMutators(
     messages: {
       send: defineContractMutator(
         'messages.send',
-        async ({ tx, args: { conversationId, content, type, showInChannel = false, timestamp, messageId, childConversationId, attachmentIds }, facts: { content: facts } }) => {
+        async ({ tx, args: { conversationId, content, type, showInChannel = false, timestamp, messageId, childConversationId, attachmentIds, clawRunApproval }, facts: { content: facts } }) => {
           // `content` is unreadable: decisions come from the contract's facts. No facts means the
           // content was empty.
           if (!facts) {
             throw new Error('Message content or files are required to start a conversation');
           }
+          // The sender's approval for the agent runs this message starts (claw/runApproval.ts).
+          if (clawRunApproval) await keepRunApproval(messageId, authData.sub, clawRunApproval);
 
           const conversation = await tx.run(zql.conversations
             .where('conversationId', conversationId)

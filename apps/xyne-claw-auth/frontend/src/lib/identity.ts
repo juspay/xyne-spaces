@@ -28,3 +28,15 @@ export function setCurrentUserIds(ids: Array<string | null | undefined>): void {
 export function isCurrentUser(id: string | null | undefined): boolean {
   return !!id && currentUserIds.has(id);
 }
+
+/** Who a passkey made in this browser is for, as the passkey manager lists it (set by useAuth). */
+let passkeyAccount: { name: string; displayName: string } | undefined;
+
+export function setPasskeyAccount(user: { email: string; name: string } | undefined): void {
+  passkeyAccount = user ? { name: user.email || user.name, displayName: user.name || user.email } : undefined;
+}
+
+/** The passkey's account name is the email (one per account), shown with the person's name. */
+export function currentPasskeyAccount(fallback: string): { name: string; displayName: string } {
+  return passkeyAccount ?? { name: fallback, displayName: fallback };
+}

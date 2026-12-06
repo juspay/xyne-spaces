@@ -3,13 +3,12 @@ import { DEFAULT_PLAN_MODE_PROMPT, applyBehaviour, readBehaviourDraft } from '..
 import { clampMaxDelegationsPerRun, delegationBudgetOptions } from '../delegationBudget';
 
 describe('planning settings in the behaviour config', () => {
-  it('defaults match the runtime: tracking and TODO card on, budget 3, prefetch off', () => {
+  it('defaults match the runtime: tracking and TODO card on, budget 3', () => {
     const draft = readBehaviourDraft(undefined);
     expect(draft.planMode).toBe(false);
     expect(draft.planTracking).toBe(true);
     expect(draft.postTodos).toBe(true);
     expect(draft.maxDelegationsPerRun).toBe(3);
-    expect(draft.prefetchContext).toBe(false);
   });
 
   it('reads stored values', () => {
@@ -18,14 +17,12 @@ describe('planning settings in the behaviour config', () => {
       planTracking: false,
       postTodos: false,
       maxDelegationsPerRun: 10,
-      prefetchContext: true,
     });
     expect(draft).toMatchObject({
       planMode: true,
       planTracking: false,
       postTodos: false,
       maxDelegationsPerRun: 10,
-      prefetchContext: true,
     });
   });
 
@@ -59,14 +56,6 @@ describe('planning settings in the behaviour config', () => {
         { ...readBehaviourDraft({}), maxDelegationsPerRun: 3 },
       ),
     ).not.toHaveProperty('maxDelegationsPerRun');
-  });
-
-  it('stores prefetch only when on', () => {
-    const on = applyBehaviour({}, { ...readBehaviourDraft({}), prefetchContext: true });
-    expect(on).toMatchObject({ prefetchContext: true });
-    expect(
-      applyBehaviour(on, { ...readBehaviourDraft(on), prefetchContext: false }),
-    ).not.toHaveProperty('prefetchContext');
   });
 
   it('keeps a custom plan-mode prompt only while plan mode is on', () => {

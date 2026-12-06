@@ -80,6 +80,10 @@ export function requestClawAgentCancel(params: {
   sessionId?: string;
 }): Promise<globalThis.Response> {
   const url = `${config.xyneClaw.authUrl}/claw/api/v1/agent-chat/${encodeURIComponent(params.agentSlug)}/chat/cancel`;
+  const body = JSON.stringify({
+    conversationId: params.conversationId,
+    ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+  });
   return fetch(
     url,
     {
@@ -87,13 +91,10 @@ export function requestClawAgentCancel(params: {
       headers: {
         'Content-Type': 'application/json',
         // The user comes from the delegation token; claw-auth ignores x-user-id.
-        ...clawDelegationHeaders(params.userId),
+        ...clawDelegationHeaders(params.userId, { method: 'POST', url, body }),
         ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
       },
-      body: JSON.stringify({
-        conversationId: params.conversationId,
-        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-      }),
+      body,
     },
   );
 }

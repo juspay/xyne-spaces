@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../lib/internal-call.js", () => ({ serviceCallsConfigured: () => h.config.serviceKeyConfigured !== false, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }), selfAuthHeaders: (method: string, _url: string, user?: { userId?: string }) => ({ "x-service-assertion": `test:xyne-claw-auth:${method}`, ...(user?.userId ? { "x-session-token": `run:${user.userId}` } : {}) }), selfCallRunToken: (u: { userId: string }) => `run:${u.userId}` }));
+vi.mock("../lib/internal-call.js", () => ({ serviceCallsConfigured: () => h.config.serviceKeyConfigured !== false, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }) }));
 import type { UserMemoryCandidatePayload, UserMemoryCuratorTrace, UserMemoryRecord } from "xyne-claw-shared";
 
 // Characterization tests for curateAndPersistBatch and the claw distill S2S call

@@ -36,6 +36,23 @@ export interface RunAgentRequest {
   channelId?: string;
 }
 
+/**
+ * A RUN_AGENT step's run (claw-auth POST /webhook/automation). An automation fires on events
+ * nobody triggered, so the run is the agent's own: no user is sent, and claw-auth gives it only
+ * the agent's config. What gates it is the automation itself (approved by an AUTOMATIONS admin).
+ */
+export interface RunAutomationAgentRequest {
+  sessionId: string;
+  /** claw-auth picks the agent with this slug that is added to `workspaceId`. */
+  agentSlug: string;
+  workspaceId: string;
+  task: string;
+  callbackUrl: string;
+  context?: string;
+  conversationId?: string;
+  channelId?: string;
+}
+
 export interface RunAgentResponse {
   success: boolean;
   sessionId?: string;
@@ -123,6 +140,34 @@ class ClawClient {
       );
       throw new Error(
         `[claw-client] runAgent: claw rejected the run (HTTP ${res.status}, error=${json.error ?? 'unknown'})`,
+      );
+    }
+    return json;
+  }
+
+  /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
+  async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
+    const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      throw new Error(
+        `[claw-client] runAgentForAutomation: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const json = (await res.json().catch(() => ({}))) as RunAgentResponse;
+    if (!res.ok || !json.success) {
+      logger.warn(
+        `[claw-client] runAgentForAutomation rejected — sessionId=${req.sessionId} agentSlug=${req.agentSlug} status=${res.status} error=${json.error ?? '∅'}`,
+      );
+      throw new Error(
+        `[claw-client] runAgentForAutomation: claw rejected the run (HTTP ${res.status}, error=${json.error ?? 'unknown'})`,
       );
     }
     return json;

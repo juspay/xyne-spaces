@@ -43,11 +43,9 @@ describe("TurnParts", () => {
     expect(parts.find((p) => p.id === "3:0")).not.toHaveProperty("superseded");
   });
 
-  it("keeps the streamed answer when it is what gets delivered, sanitized the same way", () => {
-    const aligned = TurnParts.alignFinalAnswer(sampleRun().finish(), "Let me look that up.\n\nAnswer [1].", (t) =>
-      t.replace("[clf-x#1]", "[1]"),
-    );
-    expect(aligned.at(-1)).toMatchObject({ id: "3:0", text: "Answer [1]." });
+  it("keeps the streamed answer when it is what gets delivered", () => {
+    const aligned = TurnParts.alignFinalAnswer(sampleRun().finish(), "Let me look that up.\n\nAnswer [clf-x#1].");
+    expect(aligned.at(-1)).toMatchObject({ id: "3:0", text: "Answer [clf-x#1]." });
     expect(aligned.some((p) => p.id === "final")).toBe(false);
   });
 

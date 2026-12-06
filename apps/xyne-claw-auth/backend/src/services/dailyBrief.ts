@@ -3,11 +3,11 @@
  * (queue/daily-brief-worker.ts) and the interactive regenerate route
  * (routes/daily-brief.ts).
  *
- * It drives a `mode: "daily_brief"` run through claw-auth's OWN /internal/run
- * proxy over SSE. That proxy assembles the forwardBody (systemPrompt, agentConfig,
- * the daily_brief trust gate, and the per-user custom-instructions injection),
- * forwards to the claw engine, and pipes the engine's frames back verbatim — so we
- * get all of that for free here. The engine runs the daily-brief pipeline (read-only
+ * It drives a `mode: "daily_brief"` run through consumeRunStream (lib/run-control.ts),
+ * which assembles the forwardBody (systemPrompt, agentConfig, the daily_brief
+ * trust gate, and the per-user custom-instructions injection), starts the run on
+ * the claw engine, and hands back the engine's frames verbatim — so we get all of
+ * that for free here. The engine runs the daily-brief pipeline (read-only
  * palette + subagents + terminal emit_brief) and ships the structured brief on the
  * terminal `done` frame as `dailyBrief`.
  *
@@ -22,7 +22,6 @@ import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
-import { consumeClawStream } from "../lib/consume-claw-stream.js";
 import { buildThreadCitationMeta } from "../lib/citations.js";
 import { formatDayIST } from "../lib/ist-time.js";
 import {
@@ -38,7 +37,7 @@ import {
   recordScheduledDeliveryDelay,
   type DailyBriefTrigger,
 } from "../otel/daily-brief-metrics.js";
-import { selfAuthHeaders } from "../lib/internal-call.js";
+import { consumeRunStream } from "../lib/run-control.js";
 
 const log = createLogger("daily-brief");
 
@@ -240,13 +239,8 @@ export async function generateDailyBrief(
   };
 
   try {
-    const streamResult = await consumeClawStream({
-      url: `${CONFIG.internalUrl}/claw/api/v1/internal/run`,
-      // claw-auth calling its own /internal/run for this user: service assertion
-      // + a run token naming the user (never an x-user-id header).
-      extraHeaders: selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId, agentSlug }),
-      ...(opts.signal ? { signal: opts.signal } : {}),
-      body: {
+    const streamResult = await consumeRunStream(
+      {
         task: BRIEF_TASK,
         agentSlug,
         mode: "daily_brief",
@@ -256,22 +250,26 @@ export async function generateDailyBrief(
         __skipUserMessagePersist: true,
         ...(briefInstructions ? { additionalInstructions: briefInstructions } : {}),
       },
-      handlers: {
-        onStarted: (sid) => {
-          sessionId = sid;
-          opts.onProgress?.("Gathering your day…");
-        },
-        onInvocation: (_sid, inv) => {
-          const name = (inv as { toolName?: string; name?: string })?.toolName
-            ?? (inv as { name?: string })?.name;
-          if (name) opts.onProgress?.(`Checking ${String(name).replace(/^xyne-spaces__|^spaces-/, "")}…`);
-        },
-        onProgressLabel: (_sid, payload) => {
-          const label = (payload as { label?: string })?.label;
-          if (label) opts.onProgress?.(label);
+      { userId },
+      {
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        handlers: {
+          onStarted: (sid) => {
+            sessionId = sid;
+            opts.onProgress?.("Gathering your day…");
+          },
+          onInvocation: (_sid, inv) => {
+            const name = (inv as { toolName?: string; name?: string })?.toolName
+              ?? (inv as { name?: string })?.name;
+            if (name) opts.onProgress?.(`Checking ${String(name).replace(/^xyne-spaces__|^spaces-/, "")}…`);
+          },
+          onProgressLabel: (_sid, payload) => {
+            const label = (payload as { label?: string })?.label;
+            if (label) opts.onProgress?.(label);
+          },
         },
       },
-    });
+    );
 
     // The terminal `done` payload carries the structured brief as `dailyBrief`
     // (see xyne-claw run.ts). ClawDoneStatus doesn't type our new field, so read

@@ -1,8 +1,30 @@
 import { runWithToolCall } from "../src/tool-call-context.js";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Runs as inside a data-plane run. The stand-in keeps each saved text by its reference id,
+// so the test can read back exactly what was saved, and sends the classifier's questions
+// (which the data plane forwards) to the stubbed fetch.
+const dataPlane = vi.hoisted(() => ({ stored: new Map<string, string>(), files: new Map<string, string>() }));
+vi.mock("../src/data-plane.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  currentDataPlaneRun: () => ({ classifierCredentialRef: "cred_xor" }),
+  requireRun: () => ({ classifierCredentialRef: "cred_xor" }),
+  decideClassifier: async (_run: unknown, body: unknown) => {
+    const res = await fetch("https://data-plane.test/v1/decide", { method: "POST", body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`decide ${res.status}`);
+    return ((await res.json()) as { answers: unknown }).answers;
+  },
+  putTexts: async (_run: unknown, texts: string[]) =>
+    texts.map((text) => {
+      const ref = `r_${(dataPlane.stored.size + 1).toString(16).padStart(24, "0")}`;
+      dataPlane.stored.set(ref, text);
+      return { ref, marker: `⟦ref:${ref}⟧`, facts: { chars: text.length, tokens: Math.ceil(text.length / 4), empty: false } };
+    }),
+  saveFile: async (_run: unknown, ref: string, name: string) => void dataPlane.files.set(name, ref),
+}));
+
 import { selectItems, siftToolResult, splitResultItems } from "../src/result-sift.js";
 import { promoteIfOversized } from "../src/tool-output.js";
 import { pinRunOptimizations } from "../src/optimizations.js";
@@ -180,11 +202,11 @@ describe("tool-output seam", () => {
     expect(out).toContain("\n15. [message]");
     expect(out).not.toContain("\n20. [message]");
     expect(out.match(/\[message\]/g)).toHaveLength(5);
-    const files = await readdir(join(dir, ".context", "tool-results"));
+    const files = [...dataPlane.files.keys()];
     expect(files).toHaveLength(1);
-    const onDisk = await readFile(join(dir, ".context", "tool-results", files[0]!), "utf8");
-    expect(onDisk).toContain("1. [message]");
-    expect(onDisk).toContain("20. [message]");
+    const savedText = dataPlane.stored.get(dataPlane.files.get(files[0]!)!)!;
+    expect(savedText).toContain("1. [message]");
+    expect(savedText).toContain("20. [message]");
     expect(out).toContain(files[0]!);
   });
 

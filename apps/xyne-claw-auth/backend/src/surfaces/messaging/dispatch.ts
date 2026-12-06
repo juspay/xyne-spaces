@@ -5,16 +5,14 @@
  * surface's phase-4 parity lesson, see surfaces/slack/dispatch.ts).
  */
 import { isAgentInvocableBy } from "xyne-claw-shared";
-import { fetch as httpFetch } from "undici";
 import { CONFIG } from "../../config.js";
 import { resolveAgentProviderConfigs, resolveSubagentProviderMode } from "../../lib/agent-provider-config.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../../lib/run-attachment-store.js";
 import { setSession, type SessionContext } from "../../lib/session-context.js";
 import { channelAgentTools } from "./agent-tools.js";
 import { getChannel, type ChannelDeliveryTarget, type MessagingChannelKey } from "./plugin.js";
-import { channelConversationId } from "./ids.js";
 import type { BoundAgent } from "./store.js";
-import { selfAuthHeaders } from "../../lib/internal-call.js";
+import { runFor } from "../../lib/run-control.js";
 
 
 /**
@@ -216,7 +214,7 @@ export interface ChannelRun {
 
 export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRun> {
   // Invocation whitelist — fail fast with a clear reason before the dispatch
-  // round-trip; /internal/run enforces it again as the backstop.
+  // round-trip; the run start enforces it again as the backstop.
   if (!isAgentInvocableBy(input.agent.config as Record<string, unknown> | null, input.userId)) {
     throw new Error(`agent "${input.agent.slug}" is restricted — you don't have access to it`);
   }
@@ -273,23 +271,11 @@ export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRu
 }
 
 export async function postChannelRun(run: ChannelRun): Promise<string> {
-  const response = await httpFetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, run.body.userId ? { userId: String(run.body.userId) } : undefined),
-    },
-    body: JSON.stringify(run.body),
-  });
-  const body = (await response.json().catch(() => null)) as {
-    success?: boolean;
-    sessionId?: string;
-    error?: string;
-  } | null;
-  if (!response.ok || !body?.success || !body.sessionId) {
+  const started = await runFor(run.body, { userId: run.body.userId ? String(run.body.userId) : undefined });
+  if (!started.ok) {
     const channel = run.sessionContext.channelDelivery?.channel ?? "channel";
-    throw new Error(`${channel} run dispatch failed: ${body?.error ?? `HTTP ${response.status}`}`);
+    throw new Error(`${channel} run dispatch failed: ${started.error}`);
   }
-  await setSession(body.sessionId, run.sessionContext);
-  return body.sessionId;
+  await setSession(started.sessionId, run.sessionContext);
+  return started.sessionId;
 }

@@ -12,6 +12,7 @@ vi.mock("./service-assertion.js", () => ({
 vi.mock("./internal-service-auth.js", () => ({
   internalServiceHeaders: (method: string) => ({ "x-service-assertion": `test:internal:${method}` }),
 }));
+vi.mock("./run-control.js", () => ({ runFor: vi.fn() }));
 vi.mock("../config.js", () => ({
   CONFIG: {
     internalUrl: "http://auth.local",

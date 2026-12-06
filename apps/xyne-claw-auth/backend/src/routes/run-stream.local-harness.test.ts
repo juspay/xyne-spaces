@@ -29,11 +29,11 @@ vi.mock("../config.js", () => ({ CONFIG: state.config }));
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
+  createTraceId: () => "trace-1",
 }));
 
 vi.mock("../middleware/require-auth.js", () => ({
   requireAuth: vi.fn((_req: Request, _res: Response, next: () => void) => next()),
-  requireNoAccessToken: vi.fn((_req: Request, _res: Response, next: () => void) => next()),
   requireResultToken: vi.fn(() => (_req: Request, _res: Response, next: () => void) => next()),
 }));
 
@@ -107,7 +107,17 @@ vi.mock("../lib/live-conversation-bus.js", () => ({ publishLiveEvent: vi.fn() })
 
 vi.mock("../lib/live-delta-coalescer.js", () => ({ pushDelta: vi.fn(), endDeltaCoalescer: vi.fn() }));
 
-vi.mock("../lib/consume-claw-stream.js", () => ({ consumeClawStream: vi.fn(async () => undefined) }));
+vi.mock("../lib/consume-claw-stream.js", () => ({ consumeAlreadyOpenStream: vi.fn(async () => undefined) }));
+
+// The server path starts the run in-process; record the body it would have sent.
+vi.mock("../lib/run-control.js", () => ({
+  runFor: vi.fn(async (body: Record<string, unknown>) => {
+    state.fetchBodies.push(JSON.parse(JSON.stringify(body)) as Record<string, unknown>);
+    return { ok: true, sessionId: "server-session" };
+  }),
+  openRunStream: vi.fn(),
+  cancelRun: vi.fn(async () => ({ status: 200, body: { success: true } })),
+}));
 
 vi.mock("./lib/branching.js", () => ({
   branchPiConversationId: vi.fn((id: string) => id),

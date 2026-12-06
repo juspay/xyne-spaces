@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
-import { generateKeyPairSync, randomUUID, sign as signRaw } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign as signRaw } from "node:crypto";
 
 const runtimeKeys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -17,7 +17,6 @@ process.env["ENCRYPTION_KEY"] = "00".repeat(32);
 const state = vi.hoisted(() => ({
   clawUserId: undefined as string | undefined,
   config: {
-    cliTokensEnabled: false,
     clawServicePrivateKey: "",
     clawServiceKeyId: "claw-1",
     clawRuntimePublicKeys: {} as Record<string, string>,
@@ -34,7 +33,6 @@ const seenJti = vi.hoisted(() => new Set<string>());
 vi.mock("../redis.js", () => ({
   redisService: { getConnection: () => ({ set: async (k: string) => (seenJti.has(k) ? null : (seenJti.add(k), "OK")) }) },
 }));
-vi.mock("../lib/cli-tokens.js", () => ({ verify: vi.fn(async () => null) }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
   resolveClawUserIdForSpacesIdentity: vi.fn(async () => state.clawUserId),
@@ -58,6 +56,8 @@ beforeAll(async () => {
 });
 
 async function delegation(opts: {
+  /** The header's typ (default: Spaces' per-request kind). */
+  typ?: string;
   sub?: string;
   ws?: string;
   kid?: string;
@@ -66,22 +66,32 @@ async function delegation(opts: {
   iss?: string;
   lifetimeSeconds?: number;
   expiredSecondsAgo?: number;
+  /** The request it is bound to (default: what call() sends); null for an unbound token. */
+  bind?: { htm: string; htu: string; body?: string } | null;
+  jti?: string;
 } = {}): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const iat = opts.expiredSecondsAgo ? now - opts.expiredSecondsAgo - (opts.lifetimeSeconds ?? 300) : now;
-  const jwt = new SignJWT({ ...(opts.ws ? { ws: opts.ws } : {}), prp: "test" })
-    .setProtectedHeader({ alg: "ES256", kid: opts.kid ?? "spaces-1" })
+  const bind = opts.bind === undefined ? { htm: "GET", htu: "/claw/api/v1/test" } : opts.bind;
+  const binding = bind ? { htm: bind.htm, htu: bind.htu, bh: createHash("sha256").update(bind.body ?? "").digest("hex") } : {};
+  const jwt = new SignJWT({ ...(opts.ws ? { ws: opts.ws } : {}), prp: "test", ...binding })
+    .setProtectedHeader({ alg: "ES256", kid: opts.kid ?? "spaces-1", typ: opts.typ ?? "xyne-spaces-delegation+jwt" })
     .setIssuer(opts.iss ?? "xyne-spaces")
     .setAudience(opts.aud ?? "xyne-claw-auth")
     .setIssuedAt(iat)
     .setExpirationTime(iat + (opts.lifetimeSeconds ?? 300))
-    .setJti("jti-1");
+    .setJti(opts.jti ?? randomUUID());
   if (opts.sub !== "") jwt.setSubject(opts.sub ?? "spaces-user-1");
   return jwt.sign(opts.key ?? privateKey);
 }
 
-function call(headers: Record<string, string>) {
-  const req = { method: "GET", originalUrl: "/claw/api/v1/test", headers: { ...headers } } as unknown as Request;
+function call(headers: Record<string, string>, request: { method?: string; url?: string; body?: string } = {}) {
+  const req = {
+    method: request.method ?? "GET",
+    originalUrl: request.url ?? "/claw/api/v1/test",
+    headers: { ...headers },
+    ...(request.body ? { rawBody: Buffer.from(request.body) } : {}),
+  } as unknown as Request;
   const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() } as unknown as Response;
   const next: NextFunction = vi.fn();
   return { req, res, next };
@@ -116,6 +126,10 @@ describe("requireAuth: Spaces delegation token", () => {
     ["lifetime over 10 minutes", async () => delegation({ lifetimeSeconds: 3600 })],
     ["no subject", async () => delegation({ sub: "" })],
     ["garbage", async () => "not-a-jwt"],
+    ["not bound to a request", async () => delegation({ bind: null })],
+    ["bound to another method", async () => delegation({ bind: { htm: "POST", htu: "/claw/api/v1/test" } })],
+    ["bound to another path", async () => delegation({ bind: { htm: "GET", htu: "/claw/api/v1/other" } })],
+    ["bound to another body", async () => delegation({ bind: { htm: "GET", htu: "/claw/api/v1/test", body: "{}" } })],
   ])("rejects a token %s with 401, even alongside a valid S2S key", async (_name, make) => {
     const { requireAuth } = await import("./require-auth.js");
     const { req, res, next } = call({
@@ -129,25 +143,120 @@ describe("requireAuth: Spaces delegation token", () => {
   });
 });
 
-describe("requireAuth: run token", () => {
-  it("takes the user from the run token (with the runtime's assertion) and sets req.session", async () => {
-    const { mintSessionToken } = await import("../lib/session-tokens.js");
+describe("requireAuth: delegation bound to one request", () => {
+  beforeEach(() => {
+    state.clawUserId = "claw-canonical-1";
+  });
+
+  it("checks the body hash against the exact bytes received", async () => {
     const { requireAuth } = await import("./require-auth.js");
+    const body = JSON.stringify({ conversationId: "c-1" });
+    const token = await delegation({ bind: { htm: "POST", htu: "/claw/api/v1/test", body } });
+    const ok = call({ "x-spaces-delegation": token }, { method: "POST", body });
+    await requireAuth(ok.req, ok.res, ok.next);
+    expect(ok.next).toHaveBeenCalledOnce();
+
+    const tampered = call({ "x-spaces-delegation": await delegation({ bind: { htm: "POST", htu: "/claw/api/v1/test", body } }) }, { method: "POST", body: body.replace("c-1", "c-2") });
+    await requireAuth(tampered.req, tampered.res, tampered.next);
+    expect(tampered.res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("accepts a token once: a replay on a new request is refused", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const token = await delegation();
+    const first = call({ "x-spaces-delegation": token });
+    await requireAuth(first.req, first.res, first.next);
+    expect(first.next).toHaveBeenCalledOnce();
+    const again = call({ "x-spaces-delegation": token });
+    await requireAuth(again.req, again.res, again.next);
+    expect(again.next).not.toHaveBeenCalled();
+    expect(again.res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("stacked auth on one request claims the token once", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const { req, res, next } = call({ "x-spaces-delegation": await delegation() });
+    await requireAuth(req, res, next);
+    await requireAuth(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(req.headers["x-user-id"]).toBe("claw-canonical-1");
+  });
+
+  it("accepts the path when a proxy stripped a prefix Spaces called", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const { req, res, next } = call({ "x-spaces-delegation": await delegation({ bind: { htm: "GET", htu: "/claw-auth/claw/api/v1/test" } }) });
+    await requireAuth(req, res, next);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a token that names no request: there is no setting to allow it", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const { req, res, next } = call({ "x-spaces-delegation": await delegation({ bind: null }) });
+    await requireAuth(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("refuses any other kind of Spaces token, though they share Spaces' key", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    for (const other of [
+      { typ: "JWT" },
+      { typ: "xyne-spaces-session+jwt", aud: "xyne-spaces" },
+      { typ: "xyne-spaces-session+jwt" },
+      { typ: "claw-event+jwt" },
+    ]) {
+      const { req, res, next } = call({ "x-spaces-delegation": await delegation(other) });
+      await requireAuth(req, res, next);
+      expect(next, JSON.stringify(other)).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    }
+  });
+});
+
+describe("requireAuth: a run token names no user", () => {
+  it("with the runtime's assertion, authenticates only the service: the run's user is not taken", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAuth, verifiedUser } = await import("./require-auth.js");
     const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", agentSlug: "a", ttlSeconds: 600 });
     const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion(), "x-user-id": "victim" });
     await requireAuth(req, res, next);
     expect(next).toHaveBeenCalledOnce();
+    expect(req.headers["x-user-id"]).toBeUndefined();
+    expect(req.session).toBeUndefined();
+    expect(verifiedUser(req)).toBeUndefined();
+  });
+
+  it("without an assertion: 401", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAuth } = await import("./require-auth.js");
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
+    const { req, res, next } = call({ "x-session-token": token });
+    await requireAuth(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+});
+
+describe("requireAgentRun", () => {
+  it("takes the user from the run token (with the runtime's assertion) and sets req.session", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun, verifiedUser } = await import("./require-auth.js");
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", agentSlug: "a", ttlSeconds: 600 });
+    const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion(), "x-user-id": "victim" });
+    await requireAgentRun(req, res, next);
+    expect(next).toHaveBeenCalledOnce();
     expect(req.headers["x-user-id"]).toBe("claw-user-9");
     expect(req.session).toMatchObject({ userId: "claw-user-9", sessionId: "sess-1", agentSlug: "a" });
+    expect(verifiedUser(req)).toMatchObject({ userId: "claw-user-9", via: "run-token" });
   });
 
   it("rejects a run token without a runtime assertion (not a general bearer), even with an old shared key", async () => {
     const { mintSessionToken } = await import("../lib/session-tokens.js");
-    const { requireAuth } = await import("./require-auth.js");
+    const { requireAgentRun } = await import("./require-auth.js");
     const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
     for (const headers of [{ "x-session-token": token }, { "x-session-token": token, "x-s2s-key": "s2s-secret" }]) {
       const { req, res, next } = call(headers);
-      await requireAuth(req, res, next);
+      await requireAgentRun(req, res, next);
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(401);
     }
@@ -155,25 +264,27 @@ describe("requireAuth: run token", () => {
 
   it("rejects a run token with an assertion signed by any other key", async () => {
     const { mintSessionToken } = await import("../lib/session-tokens.js");
-    const { requireAuth } = await import("./require-auth.js");
+    const { requireAgentRun } = await import("./require-auth.js");
     const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
     const stranger = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion(stranger.privateKey) });
-    await requireAuth(req, res, next);
+    await requireAgentRun(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
   });
 
-  it("rejects a tampered run token with 401", async () => {
+  it("rejects a tampered run token, and a request with no run token, with 401", async () => {
     const { mintSessionToken } = await import("../lib/session-tokens.js");
-    const { requireAuth } = await import("./require-auth.js");
+    const { requireAgentRun } = await import("./require-auth.js");
     const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
     const [payload] = token.split(".");
     const forged = `${Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(payload!, "base64url").toString()), uid: "victim" })).toString("base64url")}.${token.split(".")[1]}`;
-    const { req, res, next } = call({ "x-session-token": forged, "x-service-assertion": runtimeAssertion() });
-    await requireAuth(req, res, next);
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(401);
+    for (const headers of [{ "x-session-token": forged, "x-service-assertion": runtimeAssertion() }, { "x-service-assertion": runtimeAssertion() }]) {
+      const { req, res, next } = call(headers);
+      await requireAgentRun(req, res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    }
   });
 });
 

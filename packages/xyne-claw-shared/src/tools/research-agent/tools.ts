@@ -441,7 +441,6 @@ export const queryCodebase: ToolDefinition = {
         const decoder = new TextDecoder();
         let buffer = "";
         let currentEventType = "unknown";
-        let currentEventName = "";
         let result: string | null = null;
         
         // Track in-flight tool calls for streaming to frontend
@@ -463,7 +462,6 @@ export const queryCodebase: ToolDefinition = {
             const trimmed = line.trim();
             if (!trimmed) {
               // Empty line indicates end of event, process it
-              currentEventName = "";
               continue;
             }
 
@@ -780,9 +778,6 @@ Review Guidelines:
         
         // Get the parent tool call ID from context (assigned by claw framework)
         const parentToolCallId = (context as ToolExecutionContext | undefined)?.toolCallId;
-        const progressUrl = (context as ToolExecutionContext | undefined)?.progressUrl;
-        const parentSessionId = (context as ToolExecutionContext | undefined)?.sessionId;
-        const serviceAuth = (context as ToolExecutionContext | undefined)?.serviceAuth;
 
         while (true) {
           const { done, value } = await reader.read();

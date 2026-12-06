@@ -11,6 +11,7 @@
  * Callers can override auth per request for user-scoped routes.
  */
 
+import { spacesTransitLaneHeaders } from "../../lib/spaces-transit-lane.js";
 import { errMsg } from "../../lib/errors.js";
 
 export interface SpacesAuthContext {
@@ -220,6 +221,8 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
   if (resolved.agent) path = agentPath(path);
   const headers: Record<string, string> = {
     ...resolved.headers,
+    // An agent's read for Claw's data plane comes back encrypted to it (lib/spaces-transit-lane.ts).
+    ...(resolved.agent ? spacesTransitLaneHeaders() : {}),
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string> | undefined),
   };

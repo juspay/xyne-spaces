@@ -6,14 +6,9 @@ import type { AutomationContext } from '../types/context';
 import { PauseStep } from '../engine/pause-step';
 import { automationContextStorage } from '../engine/automation-context-storage';
 import { OutputSchemaSchema, assertMatchesSchema } from '../engine/declared-schema';
-import {
-  clawClient,
-  resolveAgentSpacesAppId,
-  resolveHeadlessIdentityContext,
-} from '../services/claw-client';
+import { clawClient } from '../services/claw-client';
 import { parseAgentAttachments } from '../services/agent-attachment.service';
 import { config } from '@/config/env';
-import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 
 const DEFAULT_MAX_RETRIES = 3;
@@ -74,23 +69,21 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
 
     const agentSlug = cfg.agentSlug as string;
     const prompt = cfg.prompt as string;
-    const spacesAppId = await resolveAgentSpacesAppId(agentSlug, context.automation.workspaceId, cfg.spacesAppId);
-    const runUserId = await resolveRunUserId(spacesAppId, context.automation.createdById, context.automation.workspaceId);
-    const identityContext = await resolveHeadlessIdentityContext(runUserId, context.automation.workspaceId);
+    // The run is the agent's own: an automation fires on events nobody triggered, so no user's
+    // identity goes with it (claw-client.ts RunAutomationAgentRequest).
+    const workspaceId = context.automation.workspaceId;
     const visibleContext = resolveVisibleConversationContext(context);
 
     logger.info(
-      `[RUN_AGENT] firing — executionId=${store.runId} stepName=${stepName} agentSlug=${agentSlug} sessionId=${sessionId} userId=${runUserId}`,
+      `[RUN_AGENT] firing — executionId=${store.runId} stepName=${stepName} agentSlug=${agentSlug} sessionId=${sessionId} as the agent`,
     );
 
     try {
-      await clawClient.runAgent({
+      await clawClient.runAgentForAutomation({
         sessionId,
-        spacesAppId,
         agentSlug,
+        workspaceId,
         task: prompt,
-        userId: runUserId,
-        ...identityContext,
         callbackUrl,
         ...(visibleContext ? visibleContext : {}),
       });
@@ -183,9 +176,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       validationError,
       cfg.outputSchema ?? {},
     );
-    const spacesAppId = await resolveAgentSpacesAppId(agentSlug, context.automation.workspaceId, cfg.spacesAppId);
-    const runUserId = await resolveRunUserId(spacesAppId, context.automation.createdById, context.automation.workspaceId);
-    const identityContext = await resolveHeadlessIdentityContext(runUserId, context.automation.workspaceId);
+    const workspaceId = context.automation.workspaceId;
     const callbackUrl = buildCallbackUrl(store.runId, stepName);
     const visibleContext = resolveVisibleConversationContext(context);
 
@@ -194,13 +185,11 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     );
 
     try {
-      await clawClient.runAgent({
+      await clawClient.runAgentForAutomation({
         sessionId: retrySessionId,
-        spacesAppId,
         agentSlug,
+        workspaceId,
         task: retryPrompt,
-        userId: runUserId,
-        ...identityContext,
         callbackUrl,
         ...(visibleContext ? visibleContext : {}),
       });
@@ -245,26 +234,6 @@ function asNonEmptyString(value: unknown): string | null {
 
 function buildCallbackUrl(executionId: string, stepName: string): string {
   return `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}/api/internal/automations/claw-callback/${encodeURIComponent(executionId)}/${encodeURIComponent(stepName)}`;
-}
-
-async function resolveRunUserId(spacesAppId: string, creatorId: string, workspaceId: string): Promise<string> {
-  if (creatorId) return creatorId;
-  try {
-    const install = await db.installedApps.findFirst({
-      where: { appId: spacesAppId, workspaceId },
-      select: { userId: true },
-    });
-    if (install?.userId) return install.userId;
-    logger.info(
-      `[RUN_AGENT] app ${spacesAppId} has no installation — attributing to automation creator ${creatorId}`,
-    );
-  } catch (err) {
-    logger.warn(
-      `[RUN_AGENT] failed to resolve app user for ${spacesAppId}; falling back to creator:`,
-      err,
-    );
-  }
-  return creatorId;
 }
 
 function deriveStepNameFromCtx(context: AutomationContext): string | null {

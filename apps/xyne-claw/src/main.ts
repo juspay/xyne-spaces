@@ -49,6 +49,12 @@ if (!serviceSigningConfigured()) {
   log.error("[startup] FATAL: CLAW_RUNTIME_PRIVATE_KEY is missing or not an EC P-256 key. Refusing to boot. Set the key.");
   process.exit(1);
 }
+// Conversation content is only ever sealed (the vault) or behind references (the data
+// plane); there is no plaintext mode.
+if (!SERVER.encryptionUrl || !SERVER.dataPlaneUrl) {
+  log.error("[startup] FATAL: CLAW_ENCRYPTION_URL and CLAW_DATA_PLANE_URL are required. Refusing to boot.");
+  process.exit(1);
+}
 if (!(process.env["CLAW_SERVICE_PUBLIC_KEYS"] ?? "").trim()) {
   log.error("[startup] FATAL: CLAW_SERVICE_PUBLIC_KEYS is not set, so no inbound call from claw-auth can be verified. Refusing to boot.");
   process.exit(1);

@@ -17,7 +17,7 @@
  *     LinkedIn MCP server.
  */
 
-import { Router, type Request, type Response, type NextFunction } from "express";
+import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, notFound, unauthorized, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { encrypt, decrypt } from "../crypto.js";

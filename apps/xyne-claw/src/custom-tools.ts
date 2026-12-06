@@ -145,18 +145,22 @@ export interface CustomToolsResult {
   getLastAttachmentSummary: () => string | null;
 }
 
+export interface LoadCustomToolsOptions {
+  onAttachment?: (a: Attachment) => void;
+  researchContext?: { type: string; id?: string; name: string; repositoryId?: string; productId?: string } | undefined;
+  progressUrl?: string | undefined;
+  sessionId?: string | undefined;
+  sessionToken?: string | undefined;
+  /** The model a tool that generates content calls (create-ppt). */
+  providerConfig?: ToolExecutionContext["providerConfig"];
+  emitUiWidget?: ToolExecutionContext["emitUiWidget"];
+  forcedCustomSlugs?: readonly string[] | undefined;
+}
+
 export function loadCustomTools(
   agentConfig?: Record<string, unknown>,
   meta?: Record<string, string>,
-  onAttachment?: (a: Attachment) => void,
-  researchContext?: { type: string; id?: string; name: string; repositoryId?: string; productId?: string },
-  progressUrl?: string,
-  sessionId?: string,
-  sessionToken?: string,
-  parentToolCallId?: string,
-  providerConfig?: ToolExecutionContext["providerConfig"],
-  emitUiWidget?: ToolExecutionContext["emitUiWidget"],
-  forcedCustomSlugs: readonly string[] = [],
+  { onAttachment, researchContext, progressUrl, sessionId, sessionToken, providerConfig, emitUiWidget, forcedCustomSlugs = [] }: LoadCustomToolsOptions = {},
 ): CustomToolsResult {
   const agentSlug = meta?.["agentSlug"];
   const userId = meta?.["userId"] ?? "";

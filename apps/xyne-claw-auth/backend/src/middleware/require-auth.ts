@@ -1,20 +1,35 @@
 import type { Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
 import { checkResultCallbackToken, verifySessionToken } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
-import { verify as verifyCliToken } from "../lib/cli-tokens.js";
-import type { VerifiedCliToken } from "../lib/cli-tokens.js";
+import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-auth");
 
-// Track which Response objects were authenticated via a CLI/service access token.
-// Used by requireNoAccessToken to reject access-token callers from routes that
-// do not enforce scopes. Intentionally NOT exposed outside this module.
-const accessTokenRegistry = new WeakMap<Response, VerifiedCliToken>();
+/** How the request's user was authenticated. */
+export type VerifiedVia = "session" | "delegation" | "run-token";
+export interface VerifiedUser {
+  userId: string;
+  orgId?: string;
+  via: VerifiedVia;
+}
+// The user each request was authenticated as. Written only here, by the branch that verified
+// them; unlike the x-user-id header, nothing outside this module can set it.
+const verifiedUsers = new WeakMap<Request, VerifiedUser>();
+
+/** The user this request was authenticated as, and how; undefined when it names none. */
+export function verifiedUser(req: Request): VerifiedUser | undefined {
+  return verifiedUsers.get(req);
+}
+
+function rememberUser(req: Request, userId: string, orgId: string | undefined, via: VerifiedVia): void {
+  verifiedUsers.set(req, { userId, ...(orgId ? { orgId } : {}), via });
+}
 
 /**
  * Attach phase-1 org context to the request as headers, right after `x-user-id`
@@ -27,15 +42,15 @@ const accessTokenRegistry = new WeakMap<Response, VerifiedCliToken>();
  * requires them this phase.
  *
  * Called only after the caller's identity is authenticated: from the Spaces
- * session, a CLI token, a Spaces delegation token or a run token.
+ * session, a Spaces delegation token or a run token.
  */
-async function attachOrgContext(req: Request, userId: string): Promise<void> {
+async function attachOrgContext(req: Request, userId: string): Promise<string | undefined> {
   try {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { orgId: true },
     });
-    if (!user?.orgId) return;
+    if (!user?.orgId) return undefined;
 
     req.headers["x-org-id"] = user.orgId;
 
@@ -44,15 +59,23 @@ async function attachOrgContext(req: Request, userId: string): Promise<void> {
       select: { role: true },
     });
     if (member?.role) req.headers["x-user-role"] = member.role;
+    return user.orgId;
   } catch (err) {
     log.warn(`[require-auth] attachOrgContext(${userId}) failed:`, err instanceof Error ? err.message : err);
+    return undefined;
   }
 }
 
-interface SpacesMeResponse {
-  success?: boolean;
-  user?: { id?: string; workspaceId?: string; memberId?: string };
-}
+/** A trimmed, non-empty string. */
+const Text = z.string().trim().min(1);
+/** Spaces' /api/auth/me answer for a signed-in user; a blank optional field reads as absent. */
+const SpacesMe = z.object({
+  user: z.object({
+    id: Text,
+    workspaceId: Text.optional().catch(undefined),
+    memberId: Text.optional().catch(undefined),
+  }),
+});
 
 interface VerifiedSpacesIdentity {
   userId: string;
@@ -69,13 +92,14 @@ interface VerifiedSpacesIdentity {
  * to spoof identity/org context.
  *
  * Removing them at entry makes identity and org context fail-CLOSED: e.g. a
- * CLI/service-token request carrying a forged `x-spaces-user-id` can no longer
+ * service-assertion request carrying a forged `x-spaces-user-id` can no longer
  * impersonate that user through matchesAuthenticatedUserId / getRequesterAliases,
  * and a failed/absent org attach yields an EMPTY org (→ getOrgId undefined → safe
  * no-match) rather than an attacker-chosen org. x-user-id is removed too: every
  * branch that authenticates a user sets it from the verified source.
  */
 function stripClientOrgHeaders(req: Request): void {
+  verifiedUsers.delete(req);
   delete req.headers["x-user-id"];
   delete req.headers["x-org-id"];
   delete req.headers["x-user-role"];
@@ -128,61 +152,41 @@ async function resolveSpacesIdentity(req: Request): Promise<SpacesIdentity> {
 }
 
 async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdentity> {
-  const cookieHeader = req.headers.cookie;
-  if (!cookieHeader) return { kind: "anonymous" };
+  const cookie = req.headers.cookie;
+  if (!cookie) return { kind: "anonymous" };
+  const workspaceId = headerValue(req, "x-workspace-id");
 
-  const headers: Record<string, string> = {
-    cookie: cookieHeader,
-  };
-
-  const workspaceId = req.headers["x-workspace-id"];
-  if (typeof workspaceId === "string" && workspaceId.trim()) {
-    headers["x-workspace-id"] = workspaceId.trim();
-  }
-
+  // Spaces checks the session cookie; claw-auth only passes it on.
   let res: Response_;
   try {
     res = await fetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
       method: "GET",
-      headers,
+      headers: { cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
       signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
     });
   } catch (err) {
-    // AbortError (the timeout) or a transport failure. Previously this threw
-    // into a `.catch(() => undefined)` at every call site and became a 401.
+    // Timed out or unreachable: who the caller is is unknown, which must never become a 401.
     const reason = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "unreachable";
     log.warn(`[require-auth] /api/auth/me ${reason}: ${err instanceof Error ? err.message : String(err)}`);
     return { kind: "unavailable", reason };
   }
 
-  // 401/403 is Spaces actively saying "not you" — the only non-2xx that is a
-  // real authentication answer. 5xx/429 mean the auth service is degraded and
-  // the caller's session is simply unknown.
+  // Only 401/403 is Spaces saying "not you"; any other failure (5xx, 429) leaves it unknown.
   if (res.status === 401 || res.status === 403) return { kind: "anonymous" };
   if (!res.ok) {
     log.warn(`[require-auth] /api/auth/me upstream ${res.status}`);
     return { kind: "unavailable", reason: `upstream_${res.status}` };
   }
 
-  const body = (await res.json().catch(() => null)) as SpacesMeResponse | null;
-  const userId = body?.user?.id;
-  if (typeof userId !== "string" || !userId.trim()) return { kind: "anonymous" };
+  const me = SpacesMe.safeParse(await res.json().catch(() => null)).data;
+  if (!me) return { kind: "anonymous" };
+  const { id, workspaceId: activeWorkspaceId, memberId } = me.user;
   return {
     kind: "user",
-    userId: userId.trim(),
-    ...(typeof body?.user?.workspaceId === "string" && body.user.workspaceId.trim()
-      ? { workspaceId: body.user.workspaceId.trim() }
-      : {}),
-    ...(typeof body?.user?.memberId === "string" && body.user.memberId.trim()
-      ? { orgMemberId: body.user.memberId.trim() }
-      : {}),
+    userId: id,
+    ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
+    ...(memberId ? { orgMemberId: memberId } : {}),
   };
-}
-
-/** Back-compat shim for call sites that only care whether a user resolved. */
-async function resolveUserIdFromSpaces(req: Request): Promise<string | undefined> {
-  const identity = await resolveSpacesIdentity(req);
-  return identity.kind === "user" ? identity.userId : undefined;
 }
 
 /**
@@ -207,13 +211,6 @@ function denyUnverified(res: Response, identity: SpacesIdentity, unauthorizedMes
   res.status(401).json({ success: false, error: unauthorizedMessage });
 }
 
-function bearerToken(req: Request): string | undefined {
-  const header = req.headers.authorization;
-  if (typeof header !== "string") return undefined;
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match?.[1]?.trim();
-}
-
 function headerValue(req: Request, name: string): string | undefined {
   const value = req.headers[name];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -232,6 +229,7 @@ async function stampVerifiedIdentity(
   req: Request,
   identity: VerifiedSpacesIdentity | undefined,
   logPrefix: string,
+  via: VerifiedVia,
 ): Promise<void> {
   const userId = identity?.userId;
   if (!userId) return;
@@ -247,15 +245,36 @@ async function stampVerifiedIdentity(
   if (identity?.orgMemberId) req.headers["x-spaces-org-member-id"] = identity.orgMemberId;
   req.headers["x-user-id"] = clawUserId ?? userId;
   // Phase-1 org context (additive; requireAuth family only).
-  await attachOrgContext(req, clawUserId ?? userId);
+  rememberUser(req, clawUserId ?? userId, await attachOrgContext(req, clawUserId ?? userId), via);
 }
 
 /** Drop every caller-supplied user/identity header: the request then names no user. */
 function clearUserPin(req: Request): void {
+  verifiedUsers.delete(req);
   delete req.headers["x-user-id"];
   delete req.headers["x-spaces-user-id"];
   delete req.headers["x-spaces-workspace-id"];
   delete req.headers["x-spaces-org-member-id"];
+}
+
+// The delegation verified for this request: auth is stacked (mount level and per
+// route), and a bound token's jti may be claimed only once.
+type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay";
+const verifiedDelegations = new WeakMap<Request, { raw: string; outcome: DelegationOutcome }>();
+
+async function verifiedDelegation(req: Request, raw: string): Promise<DelegationOutcome> {
+  const memo = verifiedDelegations.get(req);
+  if (memo?.raw === raw) return memo.outcome;
+  let outcome: DelegationOutcome = await verifySpacesDelegation(raw, {
+    method: req.method,
+    url: req.originalUrl ?? req.url,
+    rawBody: (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0),
+  });
+  if (typeof outcome !== "string") {
+    outcome = (await claimDelegationJti(outcome.jti)) ? outcome : "replay";
+  }
+  verifiedDelegations.set(req, { raw, outcome });
+  return outcome;
 }
 
 /**
@@ -263,16 +282,16 @@ function clearUserPin(req: Request): void {
  *
  * - `x-spaces-delegation`: ES256 JWT minted by the Spaces backend for one user
  *   and one action (lib/spaces-delegation.ts). The user is its `sub`.
- * - `x-session-token` together with a valid runtime service assertion: the run
- *   token claw-auth mints for each run (lib/session-tokens.ts). The user is its
- *   `uid` (already a canonical Claw id).
+ *
+ * A run token (`x-session-token`) is not read here: a running agent acts for its
+ * user only on routes guarded by requireAgentRun.
  *
  * Returns "rejected" when a token is present but fails verification.
  */
-async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavailable" | "delegation" | "run-token" | undefined> {
+async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavailable" | "delegation" | undefined> {
   const delegationRaw = headerValue(req, DELEGATION_HEADER);
   if (delegationRaw) {
-    const delegation = await verifySpacesDelegation(delegationRaw);
+    const delegation = await verifiedDelegation(req, delegationRaw);
     if (typeof delegation === "string") {
       log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
       return "rejected";
@@ -285,39 +304,12 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
       req,
       { userId: delegation.spacesUserId, ...(delegation.workspaceId ? { workspaceId: delegation.workspaceId } : {}) },
       "[require-auth:delegation]",
+      "delegation",
     );
     log.debug?.(`[require-auth] delegation kid=${delegation.keyId} jti=${delegation.jti ?? "-"} purpose=${delegation.purpose ?? "-"}`);
     return "delegation";
   }
 
-  const runTokenRaw = headerValue(req, "x-session-token");
-  if (runTokenRaw) {
-    // A run token names the user only on a call that also proves it comes from
-    // the Claw runtime (or claw-auth itself): a signed service assertion.
-    // Neither alone is enough, so a run token copied out of a run is not a
-    // general bearer.
-    const caller = await authenticateCaller(req, ["xyne-claw", "xyne-claw-auth"]);
-    if (caller === "unavailable") return "unavailable";
-    if (caller === "missing" || caller === "rejected") {
-      log.warn(`[require-auth] run token without a runtime service assertion rejected ${req.method} ${req.originalUrl ?? req.url}`);
-      return "rejected";
-    }
-    const run = verifySessionToken(runTokenRaw);
-    if (typeof run === "string") {
-      log.warn(`[require-auth] run token rejected (${run}) ${req.method} ${req.originalUrl ?? req.url}`);
-      return "rejected";
-    }
-    clearUserPin(req);
-    req.headers["x-user-id"] = run.uid;
-    req.session = {
-      userId: run.uid,
-      sessionId: run.sid,
-      ...(run.aslug ? { agentSlug: run.aslug } : {}),
-      ...(run.appid ? { spacesAppId: run.appid } : {}),
-    };
-    await attachOrgContext(req, run.uid);
-    return "run-token";
-  }
   return undefined;
 }
 
@@ -326,12 +318,9 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
  *
  * Accepts auth via (in priority order):
  * 1. Spaces backend auth middleware via /api/auth/me (cookie-based)
- * 2. CLI/service access token via `Authorization: Bearer xyne_cli_...` or
- *    `xyne_svc_...` when CLI_TOKENS_ENABLED is on
- * 3. A signed identity token: `x-spaces-delegation` (Spaces-signed, per user and
- *    action) or `x-session-token` (claw-auth run token). The user comes from the
- *    token only.
- * 4. A service assertion (lib/service-assertion.ts) from the runtime, Spaces or
+ * 2. A Spaces delegation token (`x-spaces-delegation`, Spaces-signed, per user
+ *    and action). The user comes from the token only.
+ * 3. A service assertion (lib/service-assertion.ts) from the runtime, Spaces or
  *    claw-auth itself, with no user token: authenticates the service and names
  *    no user (every caller-supplied identity header is dropped).
  *
@@ -355,34 +344,13 @@ export async function requireAuth(
     await ensureUserExists(userId, "require-auth").catch((err) => {
       log.warn(`[require-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
     });
-    await stampVerifiedIdentity(req, spacesIdentity, "[require-auth]");
+    await stampVerifiedIdentity(req, spacesIdentity, "[require-auth]", "session");
     next();
     return;
   }
 
-  // 2. CLI/service bearer token. Identity is derived only from the hashed token row;
-  // any inbound x-user-id is overwritten here.
-  if (CONFIG.cliTokensEnabled) {
-    const token = await verifyCliToken(bearerToken(req)).catch((err) => {
-      log.warn("[require-auth] CLI token verification failed:", err instanceof Error ? err.message : err);
-      return null;
-    });
-    if (token) {
-      req.headers["x-user-id"] = token.userId;
-      req.headers["x-org-id"] = token.orgId;
-      // Route-level policy (e.g. service-token scope enforcement in /run)
-      // needs the verified token record, not just the identity headers.
-      // (locals always exists under Express; test doubles may omit it.)
-      res.locals = res.locals ?? {};
-      res.locals["accessToken"] = token;
-      accessTokenRegistry.set(res, token);
-      next();
-      return;
-    }
-  }
-
-  // 3. Signed identity: a Spaces delegation token or a claw-auth run token names
-  // the user; no header or body field the caller chose can. A token that is
+  // 2. Signed identity: a Spaces delegation token names the user; no header or
+  // body field the caller chose can. A token that is
   // present but invalid is rejected outright.
   const signed = await resolveSignedIdentity(req);
   if (signed === "unavailable") {
@@ -398,7 +366,7 @@ export async function requireAuth(
     return;
   }
 
-  // 4. A service with no user: proves which service is calling, names no user.
+  // 3. A service with no user: proves which service is calling, names no user.
   const service = await authenticateCaller(req, ["xyne-claw", "xyne-spaces", "xyne-claw-auth"]);
   if (service === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
@@ -410,53 +378,19 @@ export async function requireAuth(
     return;
   }
 
-  // 5. No valid auth. A Spaces lookup that never completed is reported as 503,
+  // 4. No valid auth. A Spaces lookup that never completed is reported as 503,
   // not 401 — see denyUnverified.
   denyUnverified(res, identity, "Authentication required");
 }
 
-export async function optionalAuth(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): Promise<void> {
-  stripClientOrgHeaders(req);
-  try {
-    const identity = await resolveSpacesIdentity(req).catch(() => undefined);
-    const spacesIdentity = identity?.kind === "user" ? identity : undefined;
-    const userId = spacesIdentity?.userId;
-    if (userId) {
-      await ensureUserExists(userId, "require-auth").catch((err) => {
-        log.warn(`[optional-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
-      });
-      // Mirror requireAuth: stamp the canonical Claw id in x-user-id and keep
-      // the raw workspace identity on the side headers, so downstream handlers
-      // and org context never see the raw Spaces id as a Claw key.
-      await stampVerifiedIdentity(req, spacesIdentity, "[optional-auth]");
-    } else {
-      // No verified identity: strip the client-supplied x-user-id so downstream
-      // getRequesterId()/getOrgId() see an anonymous caller instead of an
-      // attacker-chosen one. Mirrors stripClientOrgHeaders (fail-closed). The
-      // review_room org gate on the public design-share router relied on this
-      // header being trustworthy — it is client-controlled until a verified
-      // session/CLI token overwrites it, so an unauthenticated spoof must not
-      // survive optionalAuth.
-      delete req.headers["x-user-id"];
-    }
-  } catch (err) {
-    log.warn("[optional-auth] identity resolution failed:", err instanceof Error ? err.message : err);
-  }
-  next();
-}
-
 /**
- * For routes the runtime calls on behalf of a run's user: the caller must be
+ * For routes a running agent calls on behalf of its user: the caller must be
  * the runtime (or claw-auth) by service assertion, and the user comes only from
  * the run's session token (`x-session-token`), which claw-auth issued. Sets
  * x-user-id and req.session from the token. Use after (or instead of)
  * requireRuntime; it verifies the assertion itself if not already done.
  */
-export async function requireRunUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function requireAgentRun(req: Request, res: Response, next: NextFunction): Promise<void> {
   const caller = await authenticateCaller(req, ["xyne-claw", "xyne-claw-auth"]);
   if (caller === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
@@ -468,7 +402,7 @@ export async function requireRunUser(req: Request, res: Response, next: NextFunc
   }
   const run = verifySessionToken(headerValue(req, "x-session-token") ?? "");
   if (typeof run === "string") {
-    log.warn(`[require-run-user] run token rejected (${run}) ${req.method} ${req.originalUrl ?? req.url}`);
+    log.warn(`[require-agent-run] run token rejected (${run}) ${req.method} ${req.originalUrl ?? req.url}`);
     res.status(401).json({ success: false, error: "Run token required" });
     return;
   }
@@ -480,7 +414,7 @@ export async function requireRunUser(req: Request, res: Response, next: NextFunc
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
   };
-  await attachOrgContext(req, run.uid);
+  rememberUser(req, run.uid, await attachOrgContext(req, run.uid), "run-token");
   next();
 }
 
@@ -538,143 +472,6 @@ export async function requireUserAuth(
   await ensureUserExists(userId, "require-auth").catch((err) => {
     log.warn(`[require-user-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
   });
-  await stampVerifiedIdentity(req, spacesIdentity, "[require-user-auth]");
+  await stampVerifiedIdentity(req, spacesIdentity, "[require-user-auth]", "session");
   next();
-}
-
-/**
- * Barrier middleware: reject requests whose identity came from a CLI/service
- * access token. Mount this AFTER requireAuth on routes that should only be
- * reachable by a browser session or a verified service.
- *
- * This closes the bearer-token scope-enforcement gap: requireAuth accepts
- * xyne_cli_* / xyne_svc_* tokens, but most routes do not enforce scopes.
- * Only endpoints that explicitly understand scopes (currently /run) should
- * omit this barrier.
- */
-export function requireNoAccessToken(_req: Request, res: Response, next: NextFunction): void {
-  const token = accessTokenRegistry.get(res);
-  if (token) {
-    // Actionable on purpose: this endpoint worked for token callers before the
-    // scope gap was closed, so a bare "not authorized" reads as a regression.
-    // Name the token, the reason, and the two supported paths forward.
-    log.warn(
-      `[require-auth] access-token (${token.client ?? "unknown"}) rejected on non-/run route userId=${token.userId}`,
-    );
-    res.status(403).json({
-      success: false,
-      error:
-        "This endpoint does not accept CLI/service access tokens (they carry no scopes here). " +
-        "Use the /run API with a service token, or call this endpoint with a signed-in browser session.",
-      code: "ACCESS_TOKEN_NOT_ALLOWED",
-    });
-    return;
-  }
-  next();
-}
-
-/**
- * Write-capable variant. An access token passes ONLY when ALL hold:
- *   1. the method is POST,
- *   2. the path is one of `paths` (matched against the router-relative path,
- *      so "/" is the collection create and nothing else), and
- *   3. the token carries `scope`.
- *
- * Everything else with a token in the registry is rejected exactly as
- * requireNoAccessToken would. The path allowlist is the point: `agents:write`
- * must not also unlock POST /:slug/promote, /:slug/shares or /:slug/tools,
- * which are far more dangerous than creating a new personal agent.
- *
- * `read` is optional and covers GET/HEAD on the same mount, so a router
- * needing both barriers uses this one alone rather than stacking two.
- */
-export function allowScopedAccessToken(opts: {
-  read?: string;
-  write: string;
-  writePaths?: readonly string[];
-}) {
-  const allowedPaths = new Set(opts.writePaths ?? ["/"]);
-  return function allowScopedAccessTokenMw(req: Request, res: Response, next: NextFunction): void {
-    const token = accessTokenRegistry.get(res);
-    if (!token) {
-      next();
-      return;
-    }
-    const routerPath = req.path === "" ? "/" : req.path;
-    if (opts.read && (req.method === "GET" || req.method === "HEAD")) {
-      if (token.scopes.includes(opts.read)) {
-        next();
-        return;
-      }
-      res.status(403).json({
-        success: false,
-        error: `This token does not have the ${opts.read} scope.`,
-        code: "ACCESS_TOKEN_NOT_ALLOWED",
-      });
-      return;
-    }
-    const isAllowedWrite = req.method === "POST" && allowedPaths.has(routerPath);
-    const scope = opts.write;
-    if (isAllowedWrite && token.scopes.includes(scope)) {
-      log.info(
-        `[require-auth] access-token (${token.client ?? "unknown"}) accepted scope=${scope} ${req.method} ${routerPath} userId=${token.userId}`,
-      );
-      next();
-      return;
-    }
-    log.warn(
-      `[require-auth] access-token (${token.client ?? "unknown"}) rejected: ` +
-        `${req.method} ${routerPath} needs ${isAllowedWrite ? `scope ${scope}` : "a browser session"} userId=${token.userId}`,
-    );
-    res.status(403).json({
-      success: false,
-      error: isAllowedWrite
-        ? `This token does not have the ${scope} scope.`
-        : "CLI/service access tokens may only create here; other writes need a browser session.",
-      code: "ACCESS_TOKEN_NOT_ALLOWED",
-    });
-  };
-}
-
-/**
- * Scope-aware variant of the barrier for routers that have READ endpoints the
- * CLI legitimately needs. Browser sessions and S2S pass untouched (no token in
- * the registry). An access token passes ONLY when BOTH hold:
- *   1. the request is a read (GET/HEAD) — token callers can never reach the
- *      router's write handlers through this mount, and
- *   2. the token carries `scope`.
- *
- * WHY THIS EXISTS: the #81 barrier closed the scope-enforcement gap by
- * blanket-rejecting access tokens everywhere except /run — which also broke
- * the CLI's own read paths (GET /runs/light, /runs/search, /runs/:id,
- * GET /agents). Device-flow CLI tokens are MINTED with agents:read/runs:read
- * (routes/cli-auth.ts SCOPES) but no route honored them; the barrier's own
- * error text ("they carry no scopes here") described the mount, not the token.
- * This middleware makes those minted read scopes mean something while keeping
- * the write surface exactly as locked as requireNoAccessToken left it.
- */
-export function allowReadAccessToken(scope: string) {
-  return function allowReadAccessTokenMw(req: Request, res: Response, next: NextFunction): void {
-    const token = accessTokenRegistry.get(res);
-    if (!token) {
-      next();
-      return;
-    }
-    const isRead = req.method === "GET" || req.method === "HEAD";
-    if (isRead && token.scopes.includes(scope)) {
-      next();
-      return;
-    }
-    log.warn(
-      `[require-auth] access-token (${token.client ?? "unknown"}) rejected: ` +
-        `${req.method} needs ${isRead ? `scope ${scope}` : "a browser session (writes are session-only)"} userId=${token.userId}`,
-    );
-    res.status(403).json({
-      success: false,
-      error: isRead
-        ? `This token does not have the ${scope} scope.`
-        : "CLI/service access tokens are read-only here; sign in with a browser session for writes.",
-      code: "ACCESS_TOKEN_NOT_ALLOWED",
-    });
-  };
 }

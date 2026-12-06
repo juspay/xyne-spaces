@@ -8,6 +8,8 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   compact: (...args: unknown[]) => compactMock(...args),
   estimateTokens: () => 25_000, // > default keepRecentTokens (20_000) → fresh start
 }));
+// Runs as inside a data-plane run: no references in these messages.
+vi.mock("../src/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), refTokenAdjustment: () => 0 }));
 
 import { buildTaskAnchor, compactionExtension, evaluateCompaction, fitTask, summaryContent } from "../src/compaction-extension.js";
 import { pinRunTask } from "../src/run-context.js";

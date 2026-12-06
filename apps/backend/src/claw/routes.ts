@@ -3,6 +3,8 @@
  *
  * User routes (Spaces session):
  *   POST   /delegation-token                         proof of a live session with an agent { clawAgentId }
+ *   POST   /passkey-vouch                           vouch for my first Claw passkey { challenge } (fresh sign-in)
+ *   POST   /claw-user-binding            (claw-auth assertion)  bind my Claw user id to me { clawUserId } (fresh sign-in)
  *   GET    /principals                              list agents in my workspace
  *   POST   /principals                   (admin + claw-auth assertion)
  *                                                  add an agent and approve its scopes { clawAgentId, name, scopes? }
@@ -36,7 +38,8 @@ import { authenticateClawService } from './serviceAuth';
 import { issueAgentToken } from './tokens';
 import { clawBotRoutes } from './botRoutes';
 import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName } from './directory';
-import { mintClawDelegationToken } from '@/services/clawDelegationToken';
+import { mintClawSessionToken } from '@/services/clawDelegationToken';
+import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from './passkeyVouch';
 import {
   addGrants,
   ClawAgentError,
@@ -198,13 +201,56 @@ router.post('/delegation-token', async (req, res) => {
     if (!clawAgentId) throw new ClawAgentError('clawAgentId is required', 400);
     const principal = await findPrincipalByAgent(clawAgentId, req.user!.workspaceId);
     if (!isActive(principal)) throw new ClawAgentError('agent not active in this workspace', 404);
-    const delegationToken = mintClawDelegationToken({
+    const delegationToken = mintClawSessionToken({
       spacesUserId: req.user!.id,
       workspaceId: principal.workspaceId,
-      purpose: `session:${principal.id}`,
+      principalId: principal.id,
     });
     if (!delegationToken) throw new ClawAgentError('Spaces signing key not configured', 503);
     res.json({ success: true, delegationToken, principalId: principal.id });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+/**
+ * Spaces' vouch for the user's first Claw passkey (claw/passkeyVouch.ts), for the
+ * data plane's register challenge. Only within minutes of signing in: otherwise
+ * 403 "sign-in-again" and the browser sends the user through sign-in first.
+ * Agent tokens can't reach this route (not in the agent route allowlist).
+ */
+router.post('/passkey-vouch', async (req, res) => {
+  try {
+    const body = VouchBody.safeParse(req.body ?? {});
+    if (!body.success) throw new ClawAgentError('challenge is required', 400);
+    const out = await mintPasskeyVouch(req.user!, body.data.challenge);
+    if (!out.ok) {
+      res.status(out.status).json({ success: false, error: out.error });
+      return;
+    }
+    logger.info('[ClawAgents] passkey vouch issued', { userId: req.user!.id });
+    res.json({ success: true, spacesVouch: out.spacesVouch });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+/**
+ * Bind the user's Claw user id to them, once (claw/passkeyVouch.ts), so their first-passkey
+ * vouch names it. claw-auth calls it on the user's own session, signed as claw-auth: a browser
+ * alone can't bind an id to itself. An id bound to someone else is refused with 409.
+ */
+router.post('/claw-user-binding', authenticateClawService, async (req, res) => {
+  try {
+    const body = BindBody.safeParse(req.body ?? {});
+    if (!body.success) throw new ClawAgentError('clawUserId is required', 400);
+    const out = await bindClawUser(req.user!, body.data.clawUserId);
+    if (!out.ok) {
+      logger.warn('[ClawAgents] claw user binding refused', { userId: req.user!.id, clawUserId: body.data.clawUserId, error: out.error });
+      res.status(out.status).json({ success: false, error: out.error });
+      return;
+    }
+    res.json({ success: true });
   } catch (error) {
     fail(res, error);
   }

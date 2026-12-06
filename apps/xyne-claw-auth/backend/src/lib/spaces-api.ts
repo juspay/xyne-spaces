@@ -3,7 +3,6 @@
  * Used by webhook.ts and scheduled-jobs.ts.
  */
 
-import { CONFIG } from "../config.js";
 import { SpacesApiError } from "../mcp/servers/xyne-spaces-client.js";
 import { botBearer, spacesBotUrl, type BotRef } from "./spaces-bot.js";
 

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }), selfAuthHeaders: (method: string, _url: string, user?: { userId?: string }) => ({ "x-service-assertion": `test:xyne-claw-auth:${method}`, ...(user?.userId ? { "x-session-token": `run:${user.userId}` } : {}) }), selfCallRunToken: (u: { userId: string }) => `run:${u.userId}` }));
 
 vi.mock("../../config.js", () => ({ CONFIG: { internalUrl: "http://localhost" } }));
+const clearSession = vi.fn(async (..._args: unknown[]) => ({ status: 200, body: { success: true } as Record<string, unknown> }));
+const cancelRun = vi.fn(async (..._args: unknown[]) => ({ status: 200, body: { success: true } as Record<string, unknown> }));
+vi.mock("../../lib/run-control.js", () => ({ clearSession, cancelRun }));
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 const store = new Map<string, string>();
 vi.mock("../../redis.js", () => ({
@@ -181,25 +183,20 @@ describe("handleControlCommand /new", () => {
     store.set("claw:channel:threads:tasks:acc-1:chat-1", "{}");
     store.set("claw:channel:threads:state:acc-1:chat-1", "{}");
     store.set("claw:channel:threads:tasks:acc-1:chat-2", "{}");
-    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
     const reply = vi.fn(async (_text: string) => undefined);
-    try {
-      await handleControlCommand({
-        command: "new",
-        account: { id: "acc-1", channel: "whatsapp-cloud", accountKey: "15550001111" } as never,
-        chatId: "chat-1",
-        userId: "u1",
-        agentSlug: "concierge",
-        reply,
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await handleControlCommand({
+      command: "new",
+      account: { id: "acc-1", channel: "whatsapp-cloud", accountKey: "15550001111" } as never,
+      chatId: "chat-1",
+      userId: "u1",
+      agentSlug: "concierge",
+      reply,
+    });
     expect(store.has("claw:channel:threads:tasks:acc-1:chat-1")).toBe(false);
     expect(store.has("claw:channel:threads:state:acc-1:chat-1")).toBe(false);
     expect(store.has("claw:channel:threads:tasks:acc-1:chat-2")).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(clearSession).toHaveBeenCalledTimes(1);
+    expect(clearSession.mock.calls[0]![0]).toMatchObject({ userId: "u1", agentSlug: "concierge" });
     expect(reply).toHaveBeenCalledWith(expect.stringContaining("Fresh start"));
   });
 });

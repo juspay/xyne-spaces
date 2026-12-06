@@ -1,6 +1,9 @@
 /**
  * Spaces delegation tokens: how claw-auth learns WHICH user a Spaces backend
- * call is for, without trusting a caller-chosen header.
+ * call is for, without trusting a caller-chosen header. Only Spaces' per-request
+ * kind counts (typ `xyne-spaces-delegation+jwt`): no other Spaces token, though
+ * they share one signing key (a session token is addressed to Spaces itself;
+ * an event token authenticates one event delivery, verifySpacesEvent below).
  *
  * The Spaces backend signs a short-lived ES256 JWT for one user and one action
  * with a private key only it holds; claw-auth verifies it with the matching
@@ -8,21 +11,27 @@
  * this service's own config, is not enough to produce one.
  *
  * Claims:
+ *   typ  "xyne-spaces-delegation+jwt" (header)
  *   iss  "xyne-spaces"
  *   aud  "xyne-claw-auth"
  *   sub  Spaces user id the call is for
  *   ws   Spaces workspace id (optional)
  *   prp  what the call is for, e.g. "agent-chat:messages" (logged, not enforced yet)
  *   iat / exp  at most MAX_LIFETIME_SECONDS apart
- *   jti  unique id (logged)
+ *   jti  unique id; accepted once (the caller claims it)
+ *   htm / htu / bh  the request it is for: method, path and query, SHA-256 of
+ *        the exact body (hex). Always required and checked.
  */
 
+import { createHash } from "node:crypto";
 import { importSPKI, jwtVerify, decodeProtectedHeader, type CryptoKey } from "jose";
+import { z } from "zod";
 import { CONFIG } from "../config.js";
 
 export const DELEGATION_HEADER = "x-spaces-delegation";
 export const DELEGATION_ISSUER = "xyne-spaces";
 export const DELEGATION_AUDIENCE = "xyne-claw-auth";
+export const DELEGATION_TYP = "xyne-spaces-delegation+jwt";
 const MAX_LIFETIME_SECONDS = 600;
 const CLOCK_TOLERANCE_SECONDS = 30;
 
@@ -30,16 +39,41 @@ export interface SpacesDelegation {
   spacesUserId: string;
   workspaceId?: string;
   purpose?: string;
-  jti?: string;
+  /** The caller claims it once: the token is for this one request. */
+  jti: string;
   keyId: string;
 }
 
 export type DelegationError =
   | "not-configured"
   | "malformed"
+  | "wrong-type"
   | "unknown-key"
   | "invalid"
-  | "lifetime-too-long";
+  | "lifetime-too-long"
+  | "unbound"
+  | "request-mismatch";
+
+/** The request a delegation token arrived on. */
+interface ReceivedRequest {
+  method: string;
+  /** Path and query as received (`req.originalUrl`). */
+  url: string;
+  rawBody: Buffer;
+}
+
+/** The request a bound token names (and its jti, which the caller claims once). */
+const Binding = z.object({ htm: z.string(), htu: z.string(), bh: z.string(), jti: z.string().min(1) });
+
+/**
+ * Whether `binding` names `req`. `htu` is the path Spaces called; a proxy in front of
+ * claw-auth may strip a prefix, so the received path must be its tail, starting at a path segment.
+ */
+function boundTo({ htm, htu, bh }: z.infer<typeof Binding>, req: ReceivedRequest): boolean {
+  if (htm !== req.method.toUpperCase()) return false;
+  if (!req.url.startsWith("/") || !(htu === req.url || htu.endsWith(req.url))) return false;
+  return bh === createHash("sha256").update(req.rawBody).digest("hex");
+}
 
 const keyCache = new Map<string, Promise<CryptoKey>>();
 
@@ -59,10 +93,30 @@ function publicKey(kid: string): Promise<CryptoKey> | undefined {
   return key;
 }
 
-export async function verifySpacesDelegation(raw: unknown): Promise<SpacesDelegation | DelegationError> {
+/** A token from a request header (a repeated header counts as malformed). */
+const RawToken = z.string().trim().min(1);
+const Lifetime = z.object({ iat: z.number(), exp: z.number() });
+/** A delegation's claims after the signature is checked. */
+const DelegationClaims = Lifetime.extend({
+  sub: z.string().trim().min(1),
+  ws: z.string().trim().min(1).optional().catch(undefined),
+  prp: z.string().optional().catch(undefined),
+  jti: z.string().optional().catch(undefined),
+});
+/** An event token's claims after the signature is checked. */
+const EventClaims = Lifetime.extend({
+  sub: z.string().trim().min(1),
+  ws: z.string().min(1),
+  pid: z.string(),
+  bh: z.string(),
+  jti: z.string(),
+  prp: z.string().optional().catch(undefined),
+});
+
+export async function verifySpacesDelegation(raw: unknown, req: ReceivedRequest): Promise<SpacesDelegation | DelegationError> {
   if (Object.keys(CONFIG.spacesDelegationPublicKeys).length === 0) return "not-configured";
-  if (typeof raw !== "string" || !raw.trim()) return "malformed";
-  const token = raw.trim();
+  const token = RawToken.safeParse(raw).data;
+  if (!token) return "malformed";
 
   let kid: string | undefined;
   let typ: string | undefined;
@@ -71,9 +125,8 @@ export async function verifySpacesDelegation(raw: unknown): Promise<SpacesDelega
   } catch {
     return "malformed";
   }
-  // Event tokens share the issuer and audience; they authenticate one event
-  // delivery (verifySpacesEvent), never a user on other routes.
-  if (typ === EVENT_TYP) return "invalid";
+  // Only the per-request kind names a user here (event and session tokens don't).
+  if (typ !== DELEGATION_TYP) return "wrong-type";
   const key = kid ? publicKey(kid) : undefined;
   if (!kid || !key) return "unknown-key";
 
@@ -85,15 +138,17 @@ export async function verifySpacesDelegation(raw: unknown): Promise<SpacesDelega
       clockTolerance: CLOCK_TOLERANCE_SECONDS,
       requiredClaims: ["sub", "iat", "exp"],
     });
-    if (typeof payload.exp !== "number" || typeof payload.iat !== "number") return "invalid";
-    if (payload.exp - payload.iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
-    const spacesUserId = typeof payload.sub === "string" ? payload.sub.trim() : "";
-    if (!spacesUserId) return "invalid";
+    const claims = DelegationClaims.safeParse(payload).data;
+    if (!claims) return "invalid";
+    if (claims.exp - claims.iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
+    const binding = Binding.safeParse(payload);
+    if (!binding.success) return "unbound";
+    if (!boundTo(binding.data, req)) return "request-mismatch";
     return {
-      spacesUserId,
-      ...(typeof payload["ws"] === "string" && payload["ws"].trim() ? { workspaceId: payload["ws"].trim() } : {}),
-      ...(typeof payload["prp"] === "string" ? { purpose: payload["prp"] } : {}),
-      ...(typeof payload.jti === "string" ? { jti: payload.jti } : {}),
+      spacesUserId: claims.sub,
+      ...(claims.ws ? { workspaceId: claims.ws } : {}),
+      ...(claims.prp !== undefined ? { purpose: claims.prp } : {}),
+      jti: binding.data.jti,
       keyId: kid,
     };
   } catch {
@@ -131,8 +186,8 @@ export async function verifySpacesEvent(
   rawBody: Buffer,
 ): Promise<SpacesEvent | DelegationError | "wrong-principal" | "body-mismatch"> {
   if (Object.keys(CONFIG.spacesDelegationPublicKeys).length === 0) return "not-configured";
-  if (typeof raw !== "string" || !raw.trim()) return "malformed";
-  const token = raw.trim();
+  const token = RawToken.safeParse(raw).data;
+  if (!token) return "malformed";
   let header: { kid?: string; typ?: string };
   try {
     header = decodeProtectedHeader(token);
@@ -150,20 +205,19 @@ export async function verifySpacesEvent(
       clockTolerance: CLOCK_TOLERANCE_SECONDS,
       requiredClaims: ["sub", "iat", "exp", "jti"],
     });
-    if (typeof payload.exp !== "number" || typeof payload.iat !== "number") return "invalid";
-    if (payload.exp - payload.iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
+    const lifetime = Lifetime.safeParse(payload).data;
+    if (!lifetime) return "invalid";
+    if (lifetime.exp - lifetime.iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
     if (payload["pid"] !== principalId) return "wrong-principal";
-    const { createHash } = await import("node:crypto");
     if (payload["bh"] !== createHash("sha256").update(rawBody).digest("hex")) return "body-mismatch";
-    const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
-    const ws = typeof payload["ws"] === "string" ? payload["ws"] : "";
-    if (!sub || !ws || typeof payload.jti !== "string") return "invalid";
+    const claims = EventClaims.safeParse(payload).data;
+    if (!claims) return "invalid";
     return {
-      spacesUserId: sub,
-      workspaceId: ws,
+      spacesUserId: claims.sub,
+      workspaceId: claims.ws,
       principalId,
-      ...(typeof payload["prp"] === "string" ? { purpose: payload["prp"] } : {}),
-      jti: payload.jti,
+      ...(claims.prp !== undefined ? { purpose: claims.prp } : {}),
+      jti: claims.jti,
       token,
     };
   } catch {

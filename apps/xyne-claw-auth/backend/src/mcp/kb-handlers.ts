@@ -1078,7 +1078,6 @@ export async function handleKbReadFile(args: {
     // anything UTF-8-decodable, return it. For binaries the agent should call
     // a different tool (or rely on the ingestion-extracted text via Vespa
     // search — out of scope for v1).
-    const looksTextual = /^(text\/|application\/(json|xml|x-yaml|yaml|markdown))/.test(contentType);
     const text = buffer.toString("utf8");
     // NB: match the NUL via the regex escape below, never a raw 0x00 byte in a
     // string literal. A literal NUL lived here once and got silently stripped,

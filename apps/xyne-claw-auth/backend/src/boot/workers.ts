@@ -5,10 +5,10 @@ import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift
 import { ERROR_PIPELINE } from "../config.js";
 import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
-import { ensureTickScheduler, closeAwakeningQueues } from "../queue/awakening-queue.js";
-import { initAwakeningTickWorker, closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
-import { initAwakeningWindowWorker, closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
-import { initAwakeningReflexWorker, closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
+import { closeAwakeningQueues } from "../queue/awakening-queue.js";
+import { closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
+import { closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
+import { closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
 import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
 import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
@@ -17,11 +17,11 @@ import { initDailyBriefCron } from "../services/dailyBriefCron.js";
 import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-recovery-worker.js";
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
-import { initExperimentSupervisor, closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
+import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
 import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
-import { initEvalImportWorker, closeEvalImportWorker } from "../queue/eval-import-worker.js";
+import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
 import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
 import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/search-eval-run-worker.js";
 import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
@@ -62,8 +62,7 @@ const WORKERS: WorkerEntry[] = [
   // connections return idle and the pod can exit without dropping a run.
   { name: "local-harness-bridge", closeSync: beginLocalHarnessDrain },
   { name: "bitbucket-stats", closeSync: stopBitbucketStatsBackgroundRefresh },
-  { name: "scheduled-jobs-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initScheduledJobsWorker,
-    close: closeWorker },
+  { name: "scheduled-jobs-worker", init: initScheduledJobsWorker, close: closeWorker },
   { name: "eval-sweeper", init: initEvalSweeper, close: closeEvalSweeper },
   { name: "fast-drift-sweeper", init: initFastDriftSweeper, close: closeFastDriftSweeper },
   { name: "scheduled-jobs-queue", close: closeQueue },

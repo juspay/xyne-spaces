@@ -51,7 +51,7 @@ export function parseAppId(raw: unknown): string | null {
 
 function baseUrl(context?: ToolExecutionContext): string {
   const authUrl = context?.config?.["XYNE_CLAW_AUTH_URL"] ?? "http://localhost:3003";
-  return `${authUrl}/claw/api/v1/artifact-apps`;
+  return `${authUrl}/claw/api/v1/internal/artifact-apps`;
 }
 
 /**

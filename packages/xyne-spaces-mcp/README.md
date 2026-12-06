@@ -278,7 +278,7 @@ guessing at "Done" or "In Progress".
 | `spaces_drafts_list` | — | Your unsent drafts |
 | `spaces_canvases_list` | — | Canvases: title, owner, last editor |
 | `spaces_canvas_get` | `canvas_id` | A canvas body converted to markdown |
-| `spaces_claw_list_agents` | — | Claw agents you can see, and which `spaces_claw_run` can dispatch |
+| `spaces_claw_list_agents` | — | Claw agents you can see |
 | `spaces_claw_agent_get` | `slug` | One agent in full: prompt, model, tool permissions, tools, skills, MCP connections, shares |
 | `spaces_claw_subagents` | — | Subagents, or one in full with `name` |
 | `spaces_claw_skills` | — | Skills, or one with its SKILL.md and files with `slug` |
@@ -288,8 +288,6 @@ guessing at "Done" or "In Progress".
 | `spaces_claw_conversations` | — | Your Claw chats, or one's messages with `conversation_id` + `agent` |
 | `spaces_claw_memory` | `agent` | What an agent remembers, or would recall for a `query` |
 | `spaces_claw_schedules` | — | Scheduled agent jobs, or one with `id` |
-| `spaces_claw_run` ✎ | `agent`, `task` | Dispatches a Claw run and waits for the answer |
-| `spaces_claw_run_cancel` ✎ | `session_id` | Stops a run |
 | `spaces_claw_agent_create` ✎ | `slug`, `name`, `system_prompt` | Creates an agent, with skills and tools attached |
 | `spaces_claw_agent_update` ✎ | `slug` | Changes fields, and attaches or detaches skills and tools, in one call |
 | `spaces_claw_agent_share` ✎ | `slug`, `action`, `user` | Shares, unshares or transfers an agent; `user` is an email or id |
@@ -373,16 +371,6 @@ retrying. A 500 message is deliberately generic; the detail is server-side.
 Anything unexpected carries the server's error code in parentheses. The `request_id` is
 no longer surfaced: it is on the HTTP response, and `SdkError` does not carry it
 through. Quote the message and the code when reporting a server-side failure.
-
----
-
-## Also using Claw?
-
-`packages/xyne-claw-mcp` ships its own Claw tools behind a separate device login. If both
-servers are installed the model sees two Claw tool sets and may pick the one that is not
-authenticated. **Install one or the other.** The `spaces_claw_*` tools here need no
-second login: Spaces forwards them to Claw as you, so Claw's own permissions apply, as in
-the Claw dashboard. Provider keys, connector sign-in and admin screens are not exposed.
 
 ---
 

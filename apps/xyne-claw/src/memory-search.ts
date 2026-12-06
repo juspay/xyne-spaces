@@ -252,11 +252,11 @@ async function logRecallHits(
       recalledAt,
     }));
   if (payload.length === 0) return;
-  await fetch(`${SERVER.authServiceUrl}/claw/api/v1/memory/recall-hits`, {
+  await fetch(`${SERVER.authServiceUrl}/claw/api/v1/internal/memory/recall-hits`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...clawAuthHeaders("POST", `${SERVER.authServiceUrl}/claw/api/v1/memory/recall-hits`),
+      ...clawAuthHeaders("POST", `${SERVER.authServiceUrl}/claw/api/v1/internal/memory/recall-hits`),
     },
     body: JSON.stringify({ hits: payload }),
     signal: AbortSignal.timeout(5_000),

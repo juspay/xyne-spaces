@@ -26,12 +26,11 @@ describe("startRun validation failures", () => {
   const input = (body: Record<string, unknown>) => ({
     body,
     isInternalRun: true,
-    isInternalS2SCaller: true,
     wantsSse: false,
   });
 
   it("returns ok:false with today's 400 for a missing task instead of throwing", async () => {
-    const result = await startRun(input({ userId: "u1" }), {});
+    const result = await startRun(input({ userId: "u1" }));
 
     expect(result).toEqual({
       ok: false,
@@ -41,7 +40,7 @@ describe("startRun validation failures", () => {
   });
 
   it("returns ok:false with today's 400 for a blank task", async () => {
-    const result = await startRun(input({ userId: "u1", task: "   " }), {});
+    const result = await startRun(input({ userId: "u1", task: "   " }));
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -50,7 +49,7 @@ describe("startRun validation failures", () => {
   });
 
   it("returns ok:false with today's 400 for a non-string callbackUrl", async () => {
-    const result = await startRun(input({ userId: "u1", task: "hi", callbackUrl: 7 }), {});
+    const result = await startRun(input({ userId: "u1", task: "hi", callbackUrl: 7 }));
 
     expect(result).toEqual({
       ok: false,
@@ -62,7 +61,6 @@ describe("startRun validation failures", () => {
   it("returns ok:false with today's 400 for a malformed recordingRefs field", async () => {
     const result = await startRun(
       input({ userId: "u1", task: "hi", recordingRefs: "not-an-array" }),
-      {},
     );
 
     expect(result).toEqual({
@@ -70,21 +68,6 @@ describe("startRun validation failures", () => {
       status: 400,
       error:
         "recordingRefs must contain at most four valid video references, each no larger than 1 GB",
-    });
-  });
-
-  it("returns ok:false with today's 403 when a service token lacks runs:write", async () => {
-    const result = await startRun(input({ userId: "u1", task: "hi" }), {
-      serviceToken: {
-        client: "service",
-        scopes: ["agent:assistant"],
-      } as never,
-    });
-
-    expect(result).toEqual({
-      ok: false,
-      status: 403,
-      error: "This token does not have the runs:write scope",
     });
   });
 });

@@ -95,12 +95,6 @@ export function gcsDirectConfigured(): boolean {
   return BUCKET.length > 0 && !credentialsUnavailable;
 }
 
-/** Test seam + explicit recovery hook: forget a past credential failure. */
-export function resetStorageCredentialProbe(): void {
-  credentialsUnavailable = false;
-  credentialsDisabledAt = 0;
-}
-
 function getStorage(): StorageService | null {
   if (!gcsDirectConfigured()) return null;
   if (!storage) {

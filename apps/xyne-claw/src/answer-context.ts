@@ -8,14 +8,13 @@
  * tools mounted. Built for surfaces that want one fast answer, e.g. the cmd+K
  * AI tab.
  *
- * Differences from prefetch (./prefetch.ts), which this reuses the plumbing of:
+ * How it works:
  *   - deterministic: the raw question is the query, no LLM extraction step;
  *   - returns result BODIES (snippets / best KB chunks), not an id digest,
  *     because they are the answer's evidence rather than a hint;
  *   - scoped by `agent.config.answerScope` (the search tab the user was on).
  *
- * Retrieval uses the agent's own tools through their `execute` closure, like
- * prefetch, so the caller's ACL and KB grants apply with no second auth path.
+ * Retrieval uses the agent's own tools through their `execute` closure, so the caller's ACL and KB grants apply with no second auth path.
  * Every step is timeout-bounded and swallowed: the worst case is an empty block,
  * and the agent then gives the short no-answer reply (see ANSWER_RULES).
  */
@@ -24,7 +23,6 @@ import type { Citation } from "xyne-claw-shared";
 import { pushInvocation, type ProgressDest } from "./agent.js";
 import { recordCitations, takeCitations } from "./citations.js";
 import { createLogger } from "./logger.js";
-import { findTool, scrub, toolResultText, type ExecutableTool } from "./prefetch.js";
 
 const log = createLogger("answer-context");
 
@@ -119,7 +117,7 @@ async function runSource(
   const started = Date.now();
   try {
     const result = toolResultText(await tool.execute(toolCallId, params));
-    // Citation tokens are kept (unlike prefetch) because the call is registered below,
+    // Citation tokens are kept because the call is registered below,
     // so a cited hit renders as a source chip. Whole result, no character budget.
     const text = scrub(result, { keepCitations: true });
     if (!text) return { heading, body: null };
@@ -282,4 +280,61 @@ export async function buildAnswerContext(opts: {
   }
 
   return finishAnswerContext(found, opts);
+}
+
+/** A tool as answer-context runs it: the name and the execute closure, independent of the SDK version. */
+export interface ExecutableTool {
+  name: string;
+  execute(toolCallId: string, params: unknown): Promise<unknown>;
+}
+
+/** Pull the plain text out of a tool result without assuming the exact envelope. */
+export function toolResultText(result: unknown): string {
+  const r = result as { content?: Array<{ type?: string; text?: string }> } | undefined;
+  if (!r?.content) return "";
+  return r.content
+    .filter((c) => c?.type === "text" && typeof c.text === "string")
+    .map((c) => c.text as string)
+    .join("\n")
+    .trim();
+}
+
+/**
+ * A rendered tool result without the lines that are noise to the model here: the echoed
+ * YQL, the row count, `score: 0.000`, an `Owner:` repeating `createdBy:`, and consecutive
+ * repeats. Citation tokens are dropped unless the caller registers the call they point at.
+ */
+export function scrub(text: string, opts: { keepCitations?: boolean } = {}): string {
+  const out: string[] = [];
+  let lastCreatedBy: string | null = null;
+  for (const raw of text.split("\n")) {
+    if (/^\s*\[Executed YQL/.test(raw)) continue;
+    if (/^\s*Found \d+ result\(s\):\s*$/.test(raw)) continue;
+
+    // Citation tokens are dead handles unless the caller registers the invocation they
+    // point at (prefetch does not; answer-context does — see buildAnswerContext).
+    let line = opts.keepCitations ? raw : raw.replace(/\[clf-[^\]\s]*#[\d#-]+\]\s*/g, "");
+    line = line.replace(/\s*·\s*score:\s*0\.000\s*$/, "");
+    if (!line.trim()) continue;
+
+    // `Owner:` restating the `createdBy:` directly above it — the renderer
+    // fills both from the same field for channel rows.
+    const created = line.match(/^\s*createdBy:\s*(\S+)\s*$/);
+    if (created) lastCreatedBy = created[1] ?? null;
+    else {
+      const owner = line.match(/^\s*Owner:\s*(\S+)\s*$/);
+      if (owner && owner[1] === lastCreatedBy) continue;
+      if (!owner) lastCreatedBy = null;
+    }
+
+    // Consecutive exact repeats (the doubled `channelId:`).
+    if (out.length > 0 && out[out.length - 1]!.trim() === line.trim()) continue;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** Tools are mounted under a server-prefixed name (`Xyne_Spaces__spaces-vespa-search`). */
+export function findTool(tools: ExecutableTool[], bareName: string): ExecutableTool | undefined {
+  return tools.find((t) => t.name === bareName || t.name.endsWith(`__${bareName}`));
 }

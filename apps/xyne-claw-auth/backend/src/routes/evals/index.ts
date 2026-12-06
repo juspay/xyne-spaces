@@ -6,7 +6,6 @@ import { Router } from "express";
 import { evalFoldersRouter } from "./folders.js";
 import { evalGenerationsRouter } from "./generations.js";
 import { evalJudgingRouter } from "./judging.js";
-import { evalImportRouter } from "./import.js";
 
 const router = Router();
 router.use(evalFoldersRouter);

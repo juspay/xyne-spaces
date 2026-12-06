@@ -64,7 +64,7 @@ describe("updateSkillTool.execute HTTP behavior", () => {
     expect(out.error).toMatch(/cannot authenticate/i);
   });
 
-  it("posts to /skills/:slug/propose-update signed as the runtime for the run's user and returns proposed", async () => {
+  it("posts to /internal/skills/:slug/propose-update signed as the runtime for the run's user and returns proposed", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { requestId: "req-1" } }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -77,10 +77,10 @@ describe("updateSkillTool.execute HTTP behavior", () => {
     const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     const url = call[0];
     const init = call[1];
-    expect(String(url)).toBe("http://auth.local:3003/claw/api/v1/skills/my-skill/propose-update");
+    expect(String(url)).toBe("http://auth.local:3003/claw/api/v1/internal/skills/my-skill/propose-update");
     expect(init.method).toBe("POST");
     const headers = init.headers as Record<string, string>;
-    expect(headers["x-service-assertion"]).toBe("sig:POST:http://auth.local:3003/claw/api/v1/skills/my-skill/propose-update");
+    expect(headers["x-service-assertion"]).toBe("sig:POST:http://auth.local:3003/claw/api/v1/internal/skills/my-skill/propose-update");
     expect(headers["x-session-token"]).toBe("run-tok");
     expect(headers["x-s2s-key"]).toBeUndefined();
     expect(headers["x-user-id"]).toBeUndefined();

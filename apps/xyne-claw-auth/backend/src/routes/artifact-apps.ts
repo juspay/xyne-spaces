@@ -25,6 +25,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { buildReactArtifact } from "xyne-claw-shared/tools/react-artifact";
 import { ICON_META } from "@xyne/icons/meta";
@@ -34,6 +35,8 @@ import { summarizeError } from "../lib/error-summary.js";
 
 const log = createLogger("artifact-apps");
 export const artifactAppsRouter: Router = Router();
+/** The app routes a running agent calls for its user (react-artifact tool); mounted under /internal/artifact-apps. */
+export const artifactAppsInternalRouter: Router = Router();
 
 const VISIBILITY_PRIVATE = "PRIVATE";
 const VISIBILITY_WORKSPACE = "WORKSPACE";
@@ -556,7 +559,7 @@ artifactAppsRouter.post("/:id/versions", async (req: Request<{ id: string }>, re
 });
 
 /** POST /:id/publish — pin a version and open it to the workspace. */
-artifactAppsRouter.post("/:id/publish", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+const publishApp = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -604,7 +607,8 @@ artifactAppsRouter.post("/:id/publish", async (req: Request<{ id: string }>, res
   }
 
   res.json({ success: true, app: updated });
-});
+};
+artifactAppsRouter.post("/:id/publish", publishApp);
 
 /** POST /:id/unpublish — back to private; the pin is cleared. */
 /**
@@ -1210,7 +1214,7 @@ artifactAppsRouter.patch("/:id", async (req: Request<{ id: string }>, res: Respo
 });
 
 /** GET /:id — metadata. Owners see every version; everyone else sees the pin. */
-artifactAppsRouter.get("/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1270,7 +1274,8 @@ artifactAppsRouter.get("/:id", async (req: Request<{ id: string }>, res: Respons
   const ownerName = owner?.name?.trim() || owner?.email?.split("@")[0] || null;
 
   res.json({ success: true, app: { ...app, isOwner, ownerName }, versions, restores });
-});
+};
+artifactAppsRouter.get("/:id", getApp);
 
 /**
  * GET /:id/payload — the project files, and the route that makes a published app
@@ -1280,7 +1285,7 @@ artifactAppsRouter.get("/:id", async (req: Request<{ id: string }>, res: Respons
  * a caller-supplied `versionId` would let anyone who can see a published app walk
  * the owner's unpublished drafts.
  */
-artifactAppsRouter.get("/:id/payload", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1332,4 +1337,9 @@ artifactAppsRouter.get("/:id/payload", async (req: Request<{ id: string }>, res:
     else res.destroy();
   });
   stream.pipe(res);
-});
+};
+artifactAppsRouter.get("/:id/payload", getAppPayload);
+
+artifactAppsInternalRouter.post("/:id/publish", requireAgentRun, publishApp);
+artifactAppsInternalRouter.get("/:id", requireAgentRun, getApp);
+artifactAppsInternalRouter.get("/:id/payload", requireAgentRun, getAppPayload);

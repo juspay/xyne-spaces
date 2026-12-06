@@ -729,6 +729,8 @@ interface MessageItemProps {
     | ((messageId: string, feedback: 0 | 1 | 2, comment?: string | null) => void)
     | undefined;
   onRegenerate?: (() => void) | undefined;
+  /** This browser wasn't approved for Claw: approve it, then send this turn again. */
+  onApproveAndResend?: (() => Promise<void>) | undefined;
   onEditSubmit?: ((newContent: string, context?: EditedMessageContext) => void) | undefined;
   onEditMobile?: (() => void) | undefined;
   isLatestBotMessage?: boolean | undefined;
@@ -1174,6 +1176,7 @@ export const MessageItem = React.memo(
     isV2,
     onRatingChange,
     onRegenerate,
+    onApproveAndResend,
     onOpenToolDebug,
     onEditSubmit,
     onEditMobile,
@@ -1560,7 +1563,11 @@ export const MessageItem = React.memo(
 
           {/* Error display for bot messages */}
           {message.type === 'bot' && message.errorInfo && (
-            <TurnErrorCard errorInfo={message.errorInfo} className='mt-3' />
+            <TurnErrorCard
+              errorInfo={message.errorInfo}
+              className='mt-3'
+              onApproveAndResend={onApproveAndResend}
+            />
           )}
 
           {/* Branch navigator for user messages (edit branches) - below the bubble */}

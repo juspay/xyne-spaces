@@ -34,19 +34,19 @@ function stubClawAuth(): Array<{ url: string; headers: Record<string, string> }>
   return seen;
 }
 
-describe("x-claw-user header on claw-auth MCP calls", () => {
-  it("carries the run's user on the tool listing and on tool calls", async () => {
+describe("x-claw-user header on claw-auth MCP requests", () => {
+  it("carries the run's user on the tool listing and search; tool calls never go to claw-auth from here", async () => {
     const seen = stubClawAuth();
     const { groups } = await loadMcpToolsForUser(
       "session-1", "token-1", "/tmp", undefined, undefined, "/tmp",
       undefined, undefined, undefined, undefined, "user-42",
     );
     const tool = groups[0]!.tools[0]! as unknown as { execute: (id: string, params: Record<string, unknown>) => Promise<unknown> };
-    await tool.execute("call-1", { query: "x" });
+    // A tool call runs at the run's data plane (mcp.ts); outside one it fails before any request.
+    await expect(tool.execute("call-1", { query: "x" })).rejects.toThrow(/data plane/);
     await searchDeploymentTools("session-1", "token-1", { query: "x", limit: 5 }, "user-42");
     expect(seen.map((r) => r.url.replace(/^.*\/claw\/api\/v1\/sessions\/session-1/, ""))).toEqual([
       "/mcp/tools",
-      "/mcp/call",
       "/mcp/tools/search?q=x&limit=5",
     ]);
     for (const request of seen) expect(request.headers[CLAW_USER_HEADER]).toBe("user-42");

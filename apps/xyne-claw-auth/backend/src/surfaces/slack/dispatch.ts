@@ -7,8 +7,7 @@ import { isAgentInvocableBy } from "xyne-claw-shared";
 import { CONFIG } from "../../config.js";
 import { resolveAgentProviderConfigs, resolveSubagentProviderMode } from "../../lib/agent-provider-config.js";
 import { setSession } from "../../lib/session-context.js";
-import { fetch as httpFetch } from "undici";
-import { selfAuthHeaders } from "../../lib/internal-call.js";
+import { runFor } from "../../lib/run-control.js";
 
 export interface BoundSlackSurfaceAgent {
   id: string;
@@ -73,7 +72,7 @@ export async function dispatchSlackRun(input: {
   slackUserId: string;
   sourceMessageId?: string;
 }): Promise<string> {
-  // Invocation whitelist — Slack surface. The /internal/run backstop also
+  // Invocation whitelist — Slack surface. The run start backstop also
   // enforces this, but gating here fails fast with a clear reason before the
   // dispatch round-trip. The linked Spaces userId is the caller identity.
   if (!isAgentInvocableBy(input.agent.config as Record<string, unknown> | null, input.userId)) {
@@ -93,45 +92,33 @@ export async function dispatchSlackRun(input: {
     config: input.agent.config,
   });
   const effectiveAgentConfig = withSlackSubagentInjected(input.agent.config);
-  const response = await httpFetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, { userId: input.userId }),
-    },
-    // This mirrors the established mention dispatch contract. In particular,
-    // provider resolution and the result callback must never be omitted.
-    body: JSON.stringify({
-      userId: input.userId,
-      task: input.task,
-      conversationId: input.conversationId,
-      agentSlug: input.agent.slug,
-      orgId: input.agent.orgId,
-      eventType: input.eventType,
-      triggerSource: "slack",
-      idempotencyKey: input.idempotencyKey,
-      progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      channelId: input.channelId,
-      slackDelivery,
-      ...(providers.parent ? { provider: providers.parent } : {}),
-      ...(providers.providerOrder.length > 1 ? { providerOrder: providers.providerOrder } : {}),
-      ...(Object.keys(providers.providerConfigs).length > 0
-        ? { providerConfigs: providers.providerConfigs }
-        : {}),
-      subagentProviderMode: resolveSubagentProviderMode(input.agent.config),
-      ...(effectiveAgentConfig ? { agentConfig: effectiveAgentConfig } : {}),
-    }),
-  });
-  const body = (await response.json().catch(() => null)) as {
-    success?: boolean;
-    sessionId?: string;
-    error?: string;
-  } | null;
-  if (!response.ok || !body?.success || !body.sessionId) {
-    throw new Error(`Slack run dispatch failed: ${body?.error ?? `HTTP ${response.status}`}`);
+  // This mirrors the established mention dispatch contract. In particular,
+  // provider resolution and the result callback must never be omitted.
+  const started = await runFor({
+    userId: input.userId,
+    task: input.task,
+    conversationId: input.conversationId,
+    agentSlug: input.agent.slug,
+    orgId: input.agent.orgId,
+    eventType: input.eventType,
+    triggerSource: "slack",
+    idempotencyKey: input.idempotencyKey,
+    progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+    channelId: input.channelId,
+    slackDelivery,
+    ...(providers.parent ? { provider: providers.parent } : {}),
+    ...(providers.providerOrder.length > 1 ? { providerOrder: providers.providerOrder } : {}),
+    ...(Object.keys(providers.providerConfigs).length > 0
+      ? { providerConfigs: providers.providerConfigs }
+      : {}),
+    subagentProviderMode: resolveSubagentProviderMode(input.agent.config),
+    ...(effectiveAgentConfig ? { agentConfig: effectiveAgentConfig } : {}),
+  }, { userId: input.userId });
+  if (!started.ok) {
+    throw new Error(`Slack run dispatch failed: ${started.error}`);
   }
 
-  await setSession(body.sessionId, {
+  await setSession(started.sessionId, {
     mentionedUserId: input.userId,
     targetUserId: input.userId,
     senderId: input.userId,
@@ -153,5 +140,5 @@ export async function dispatchSlackRun(input: {
     triggerSource: "slack",
     slackDelivery,
   });
-  return body.sessionId;
+  return started.sessionId;
 }

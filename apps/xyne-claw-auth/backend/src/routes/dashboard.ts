@@ -4,9 +4,6 @@ import { getRequesterId } from "../middleware/agent-acl.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
 import { windowFromDays } from "../lib/time-window.js";
 
-import { createLogger } from "../logger.js";
-const log = createLogger("dashboard");
-
 const router = Router();
 
 /**

@@ -3,9 +3,7 @@ import { asyncHandler, ok, unauthorized } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { fetchAccessibleKb } from "../lib/spaces-kb.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
-import { createLogger } from "../logger.js";
 
-const log = createLogger("knowledge-base");
 const router = Router();
 
 /**

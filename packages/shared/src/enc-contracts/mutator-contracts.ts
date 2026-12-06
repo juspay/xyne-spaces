@@ -1133,6 +1133,8 @@ export const mutatorContracts = {
       type: z.nativeEnum(MessageType),
       attachmentIds: z.array(z.string()).optional(),
       entityLinkContext: entityLinkContextSchema.optional(),
+      /** Server-only: the sender's Claw run approval (claw/runApproval.ts); not stored with the message. */
+      clawRunApproval: z.string().max(4096).optional(),
     }),
   }),
 
@@ -1746,6 +1748,8 @@ export const mutatorContracts = {
       messageId: z.string(),
       childConversationId: z.string().optional(),
       attachmentIds: z.array(z.string()).optional(),
+      /** Server-only: the sender's Claw run approval (claw/runApproval.ts); not stored with the message. */
+      clawRunApproval: z.string().max(4096).optional(),
     }),
   }),
 

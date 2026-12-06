@@ -513,7 +513,7 @@ export const agentRepository = {
   /** Aggregate counts for the admin dashboard overview. */
   dashboardStats: async () => {
     const [total, globalEnabled, globalDisabled, personalEnabled, personalDisabled, pendingRequests,
-      registeredTotal, registeredGlobal, registeredPersonal] = await Promise.all([
+      registeredGlobal, registeredPersonal] = await Promise.all([
       prisma.agent.count(),
       prisma.agent.count({ where: { scope: "global", enabled: true } }),
       prisma.agent.count({ where: { scope: "global", enabled: false } }),
@@ -521,7 +521,6 @@ export const agentRepository = {
       prisma.agent.count({ where: { scope: "personal", enabled: false } }),
       prisma.agentRequest.count({ where: { status: "pending", targetType: "agent" } }),
       // Spaces registration: spacesAppId is set = registered
-      prisma.agent.count({ where: { spacesAppId: { not: null } } }),
       prisma.agent.count({ where: { scope: "global", spacesAppId: { not: null } } }),
       prisma.agent.count({ where: { scope: "personal", spacesAppId: { not: null } } }),
     ]);

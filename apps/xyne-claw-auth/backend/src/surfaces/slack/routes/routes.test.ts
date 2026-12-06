@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: () => ({}), selfAuthHeaders: () => ({ "x-service-assertion": "test" }), selfCallRunToken: () => "run" }));
+vi.mock("../../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: () => ({}) }));
 import type { NextFunction, Request, Response } from "express";
 import { ORG_LEVEL_TENANT_ID } from "../store.js";
 
@@ -124,6 +124,22 @@ vi.mock("../../../redis.js", () => {
 
 vi.mock("undici", () => ({
   fetch: (...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args),
+}));
+
+// The run start is in-process now (lib/run-control.ts). These tests stub fetch, so
+// route it through a fake /internal/run hop to keep asserting on the run body.
+vi.mock("../../../lib/run-control.js", () => ({
+  runFor: async (body: Record<string, unknown>, who: { userId?: string } = {}) => {
+    const res = await globalThis.fetch("http://claw-auth.test/claw/api/v1/internal/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, ...(who.userId ? { userId: who.userId } : {}) }),
+    });
+    const json = (await res.json().catch(() => null)) as { success?: boolean; sessionId?: string; error?: string } | null;
+    return res.ok && json?.success && json.sessionId
+      ? { ok: true, sessionId: json.sessionId }
+      : { ok: false, status: res.status, error: json?.error ?? `HTTP ${res.status}` };
+  },
 }));
 
 vi.mock("../../../lib/surface-resolver.js", () => {

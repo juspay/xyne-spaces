@@ -20,7 +20,9 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("service-assertion");
 
-export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw";
+export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw" | "xyne-claw-data-plane";
+/** Services claw-auth may sign for. The vault only receives from it. */
+export type Audience = ServiceName | "xyne-claw-encryption";
 export const SELF: ServiceName = "xyne-claw-auth";
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 export const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
@@ -69,13 +71,19 @@ export function serviceSigningConfigured(): boolean {
   return signingKey() !== null;
 }
 
-/** One-shot assertion from claw-auth to `aud` for `method path` (query string ignored). */
-export function signServiceAssertion(aud: ServiceName, method: string, path: string): string {
+/** An ES256 JWT of type `typ` signed with claw-auth's service key (kid CLAW_SERVICE_KEY_ID). */
+export function signWithServiceKey(typ: string, payload: Record<string, unknown>): string {
   const key = signingKey();
   if (!key) throw new ServiceAuthNotConfiguredError();
+  const header = { alg: "ES256", typ, kid: CONFIG.clawServiceKeyId };
+  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
+  return `${input}.${b64url(sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }))}`;
+}
+
+/** One-shot assertion from claw-auth to `aud` for `method path` (query string ignored). */
+export function signServiceAssertion(aud: Audience, method: string, path: string): string {
   const now = Math.floor(Date.now() / 1000);
-  const header = { alg: "ES256", typ: SERVICE_ASSERTION_TYP, kid: CONFIG.clawServiceKeyId };
-  const payload = {
+  return signWithServiceKey(SERVICE_ASSERTION_TYP, {
     iss: SELF,
     aud,
     iat: now,
@@ -83,13 +91,11 @@ export function signServiceAssertion(aud: ServiceName, method: string, path: str
     jti: randomUUID(),
     htm: method.toUpperCase(),
     htu: path.split("?")[0],
-  };
-  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
-  return `${input}.${b64url(sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }))}`;
+  });
 }
 
 /** Headers proving claw-auth is calling `url` (absolute URL or path) with `method`. */
-export function serviceAuthHeaders(aud: ServiceName, method: string, url: string): Record<string, string> {
+export function serviceAuthHeaders(aud: Audience, method: string, url: string): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? new URL(url).pathname : url.split("?")[0] ?? url;
   return { [SERVICE_ASSERTION_HEADER]: signServiceAssertion(aud, method, path) };
 }
@@ -119,6 +125,10 @@ function issuerKey(iss: ServiceName, kid: string): KeyObject | null {
   }
   if (iss === "xyne-claw") {
     const pem = CONFIG.clawRuntimePublicKeys[kid];
+    return pem ? toPublicKey(pem) : null;
+  }
+  if (iss === "xyne-claw-data-plane") {
+    const pem = CONFIG.clawDataPlanePublicKeys[kid];
     return pem ? toPublicKey(pem) : null;
   }
   // claw-auth calling itself (callbacks it hands to the runtime come back elsewhere).
@@ -256,5 +266,5 @@ export function requireService(...allow: ServiceName[]) {
 export const requireRuntime = requireService("xyne-claw", "xyne-claw-auth");
 /** Routes the Spaces backend calls. */
 export const requireSpacesService = requireService("xyne-spaces");
-/** Routes more than one service calls (e.g. /internal/run: Spaces, the runtime and claw-auth). */
+/** Routes more than one service calls (e.g. /internal/run/:id/cancel from Spaces, the runtime's /internal routes). */
 export const requireAnyService = requireService("xyne-spaces", "xyne-claw", "xyne-claw-auth");

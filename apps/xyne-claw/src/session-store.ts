@@ -27,6 +27,9 @@ import { metric } from "./metrics.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceSigningConfigured } from "./service-assertion.js";
+import { branchSealedSession, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
+import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
+import { MARKER_RE } from "./markers.js";
 const log = createLogger("session-store");
 
 // Local session dirs are a CACHE, not the system of record: every run flushes
@@ -964,152 +967,6 @@ export async function flushAllActiveSessions(budgetMs: number): Promise<void> {
  *  user is reading) must stay in context. */
 export type BranchSessionMode = "lastUser" | "beforeLastUser" | "full";
 
-export interface LiveSessionHandle {
-  conversationId: string | undefined;
-  getCwd(): string;
-  getHeader(): unknown;
-  getLeafId(): string | null;
-  getBranch(fromId?: string): unknown[];
-  getEntries(): unknown[];
-  isPersisted(): boolean;
-}
-
-const liveSessions = new Map<string, LiveSessionHandle>();
-
-export function registerLiveSession(keys: Array<string | undefined>, handle: LiveSessionHandle): void {
-  for (const k of keys) {
-    if (k) liveSessions.set(k, handle);
-  }
-}
-
-export function unregisterLiveSession(keys: Array<string | undefined>): void {
-  for (const k of keys) {
-    if (k) liveSessions.delete(k);
-  }
-}
-
-export function getLiveSession(key: string): LiveSessionHandle | undefined {
-  return liveSessions.get(key);
-}
-
-export interface SnapshotLiveSessionResult {
-  ok: boolean;
-  targetDir?: string;
-  sessionFile?: string;
-  entryCount?: number;
-  reason?: string;
-}
-
-export async function snapshotLiveSession(
-  sourceKey: string,
-  targetConversationId: string,
-  opts?: { overwrite?: boolean | undefined },
-): Promise<SnapshotLiveSessionResult> {
-  const handle = liveSessions.get(sourceKey);
-  if (!handle) {
-    log.warn(`[session-store] snapshot: no live session registered for ${sourceKey}`);
-    return { ok: false, reason: "no_live_session" };
-  }
-  return snapshotLiveSessionHandle(handle, targetConversationId, sourceKey, opts);
-}
-
-/** Snapshot from a handle the caller already holds.
- *
- *  Callers that must survive the source run finishing take the handle
- *  SYNCHRONOUSLY (getLiveSession) before their first await and pass it here.
- *  Looking it up later races runTask's `finally`, which calls
- *  unregisterLiveSession — and for a PR-creation trigger, which fires near the
- *  end of a run, the handle is routinely already gone. */
-export async function snapshotLiveSessionHandle(
-  handle: LiveSessionHandle,
-  targetConversationId: string,
-  sourceKey: string,
-  opts?: { overwrite?: boolean | undefined },
-): Promise<SnapshotLiveSessionResult> {
-  if (!handle.isPersisted()) {
-    log.warn(`[session-store] snapshot: live session ${sourceKey} is in-memory only — nothing to snapshot`);
-    return { ok: false, reason: "in_memory_session" };
-  }
-
-  let header: unknown;
-  let entries: unknown[];
-  try {
-    header = handle.getHeader();
-    const leafId = handle.getLeafId();
-    entries = leafId ? handle.getBranch(leafId) : handle.getEntries();
-  } catch (err) {
-    log.warn(
-      `[session-store] snapshot: reading live entries failed for ${sourceKey}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return { ok: false, reason: "read_failed" };
-  }
-  if (!header || !Array.isArray(entries) || entries.length === 0) {
-    log.warn(`[session-store] snapshot: live session ${sourceKey} had no usable entries`);
-    return { ok: false, reason: "empty_session" };
-  }
-
-  const overwrite = opts?.overwrite !== false;
-  const targetDir = sessionDir(targetConversationId);
-  if (existsSync(targetDir)) {
-    if (!overwrite) {
-      log.info(`[session-store] snapshot: target exists and overwrite=false ${targetConversationId}`);
-      return { ok: false, reason: "target_exists" };
-    }
-    try {
-      await salvageDebugRuns(targetDir);
-      await rm(targetDir, { recursive: true, force: true });
-    } catch (err) {
-      log.warn(
-        `[session-store] snapshot: could not clear target ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return { ok: false, reason: "clear_failed" };
-    }
-  }
-
-  const timestamp = new Date().toISOString();
-  const newSessionId = randomUUID();
-  const snapshotHeader = {
-    ...(header as Record<string, unknown>),
-    id: newSessionId,
-    timestamp,
-    cwd: handle.getCwd(),
-    parentSession: undefined,
-  };
-
-  const lines: string[] = [];
-  try {
-    lines.push(JSON.stringify(snapshotHeader));
-    for (const e of entries) {
-      if (!e || typeof e !== "object") continue;
-      if ((e as { type?: string }).type === "session") continue;
-      lines.push(JSON.stringify(e));
-    }
-  } catch (err) {
-    log.warn(
-      `[session-store] snapshot: serialize failed for ${sourceKey}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return { ok: false, reason: "serialize_failed" };
-  }
-
-  try {
-    await mkdir(targetDir, { recursive: true });
-    const fileName = `${timestamp.replace(/[:.]/g, "-")}_${newSessionId}.jsonl`;
-    const sessionFile = path.join(targetDir, fileName);
-    const tmpFile = `${sessionFile}.partial`;
-    await writeFile(tmpFile, `${lines.join("\n")}\n`, "utf8");
-    await rename(tmpFile, sessionFile);
-    log.info(
-      `[session-store] snapshot ${sourceKey} → ${targetConversationId} entries=${lines.length - 1} file=${sessionFile}`,
-    );
-    return { ok: true, targetDir, sessionFile, entryCount: lines.length - 1 };
-  } catch (err) {
-    log.warn(
-      `[session-store] snapshot: write failed ${sourceKey} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return { ok: false, reason: "write_failed" };
-  }
-}
-
 export async function sessionExistsAnywhere(conversationId: string): Promise<boolean> {
   const root = path.resolve(sessionsRoot());
   const dir = path.resolve(root, conversationId);
@@ -1123,6 +980,8 @@ export async function branchSession(
   sourceConversationId: string,
   targetConversationId: string,
   mode: BranchSessionMode = "lastUser",
+  /** claw-auth's authorisation to re-seal a sealed session for the target (full clones). */
+  encryptionTransferToken?: string,
 ): Promise<boolean> {
   const sourceDir = sessionDir(sourceConversationId);
   const targetDir = sessionDir(targetConversationId);
@@ -1147,12 +1006,50 @@ export async function branchSession(
       log.info(`[session-store] Full clone skipped — target already exists ${targetConversationId}`);
       return true;
     }
+    // A sealed session opens only for its own owner: copy it aside, re-seal every sealed
+    // file for the target, and only then put it in place. Without claw-auth's transfer
+    // token it is not copied at all (the target would hold data it can't open).
+    const sealedFiles = await findSealedSessionFiles(sourceDir);
+    if (sealedFiles.length > 0) {
+      if (!encryptionTransferToken) {
+        log.warn(`[session-store] Full clone refused ${sourceConversationId} → ${targetConversationId}: sealed session and no transfer token`);
+        return false;
+      }
+      const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
+      try {
+        await cp(sourceDir, staging, { recursive: true });
+        const moved = await resealSessionDir(staging, encryptionTransferToken);
+        await rename(staging, targetDir);
+        log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
+        return true;
+      } catch (err) {
+        await rm(staging, { recursive: true, force: true }).catch(() => {});
+        log.warn(`[session-store] Sealed full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    }
     try {
       await cp(sourceDir, targetDir, { recursive: true });
       log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId}`);
       return true;
     } catch (err) {
       log.warn(`[session-store] Full clone failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  // A sealed transcript branches without being opened (sealed-session.ts).
+  if (await hasSealedSession(sourceDir)) {
+    try {
+      const branched = await branchSealedSession(sourceDir, targetDir, mode);
+      if (!branched) {
+        log.warn(`[session-store] Cannot branch sealed session: no user message found ${sourceConversationId} mode=${mode}`);
+        return false;
+      }
+      log.info(`[session-store] Branched sealed session ${sourceConversationId} → ${targetConversationId} at ${branched}`);
+      return true;
+    } catch (err) {
+      log.error(`[session-store] Sealed branch failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
   }
@@ -1225,6 +1122,23 @@ export async function branchSession(
     );
     return false;
   }
+}
+
+/**
+ * The data-plane references a session's history points at (its `⟦ref:…⟧` markers). A fork
+ * copies them for the new conversation (claw-auth's refs/copy), or its history won't open there.
+ */
+export async function sessionRefIds(conversationId: string): Promise<string[]> {
+  const dir = sessionDir(conversationId);
+  if (!existsSync(dir)) return [];
+  const ids = new Set<string>();
+  for (const name of await readdir(dir)) {
+    const file = path.join(dir, name);
+    // A sealed transcript lists each line's reference ids beside it (sealed-session.ts).
+    if (name.endsWith(SEALED_SESSION_EXT)) for (const line of await readSealedLines(file)) line.meta.f?.forEach((id) => ids.add(id));
+    else if (name.endsWith(".jsonl")) for (const m of (await readFile(file, "utf8")).matchAll(MARKER_RE)) ids.add(m[1]!);
+  }
+  return [...ids];
 }
 
 /** Clean up sessions older than TTL — archive to GCS first, only delete on success. */

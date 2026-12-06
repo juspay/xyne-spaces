@@ -4,37 +4,25 @@ import {
   DESIGN_SYSTEM_MAX_CHARS,
   SPEC_QUESTION_OUTLINE,
   buildDesignSystemPromptInjection,
-  parseTaskCommand,
+  taskCommandNamed,
   resolveTaskCommandMode,
 } from "../src/task-commands.js";
 
 describe("/design task command", () => {
   it("matches only the leading command token and runs immediately", () => {
-    expect(parseTaskCommand("/design build a billing page")?.command).toBe("/design");
-    expect(parseTaskCommand("  /DESIGN\nrevise the card")?.command).toBe("/design");
-    expect(parseTaskCommand("please /design a page")).toBeNull();
-    expect(parseTaskCommand("/designer page")).toBeNull();
-    expect(resolveTaskCommandMode("/design page", "plan")).toBe("auto");
+    expect(taskCommandNamed("/design")?.command).toBe("/design");
+    expect(taskCommandNamed("/designer")).toBeNull();
+    expect(resolveTaskCommandMode("/design", "plan")).toBe("auto");
+    expect(resolveTaskCommandMode("/designer", "plan")).toBe("plan");
+    expect(resolveTaskCommandMode(undefined, "plan")).toBe("plan");
   });
 
   it("loads the Xyne design pack and command-owned creation/inspection tools", () => {
-    const command = parseTaskCommand("/design page");
+    const command = taskCommandNamed("/design");
     expect(command?.skillPaths).toEqual(["design-skills"]);
     expect(command?.requiredTool).toBe("sandbox-deliver-files");
 
-    const loaded = loadCustomTools(
-      { tools: { custom: [] } },
-      { userId: "u1", conversationId: "c1", agentSlug: "ordinary-agent", taskCommand: "/design" },
-      undefined,
-      undefined,
-      undefined,
-      "session-1",
-      "session-token",
-      undefined,
-      undefined,
-      undefined,
-      command?.autoTools,
-    );
+    const loaded = loadCustomTools({ tools: { custom: [] } }, { userId: "u1", conversationId: "c1", agentSlug: "ordinary-agent", taskCommand: "/design" }, { sessionId: "session-1", sessionToken: "session-token", forcedCustomSlugs: command?.autoTools });
     const names = loaded.tools.map((tool) => tool.name);
     expect(names).toContain("sandbox-create");
     expect(names).toContain("sandbox-write-file");
@@ -44,14 +32,14 @@ describe("/design task command", () => {
   });
 
   it("exports React designs as portable HTML plus an editable source project", () => {
-    const command = parseTaskCommand("/design build an interactive React dashboard");
+    const command = taskCommandNamed("/design");
     expect(command?.instruction).toContain("source archive");
     expect(command?.nudge).toContain("HTML plus React source archive");
     expect(command?.nudge).toContain("do not repeat the large bundle in chat");
   });
 
   it("injects a design system contract for /design runs", () => {
-    const command = parseTaskCommand("/design page");
+    const command = taskCommandNamed("/design");
     const result = buildDesignSystemPromptInjection(command, {
       designSystem: "\n# Brand\nUse #123456 for primary actions.\n",
     });
@@ -64,25 +52,25 @@ describe("/design task command", () => {
   });
 
   it("injects the same design system contract for /dashboard runs", () => {
-    const result = buildDesignSystemPromptInjection(parseTaskCommand("/dashboard reliability"), {
+    const result = buildDesignSystemPromptInjection(taskCommandNamed("/dashboard"), {
       designSystem: "# Operations brand",
     });
     expect(result.status).toBe("injected");
   });
 
   it("skips the design system contract when absent or empty", () => {
-    const command = parseTaskCommand("/design page");
+    const command = taskCommandNamed("/design");
     expect(buildDesignSystemPromptInjection(command, {}).status).toBe("absent");
     expect(buildDesignSystemPromptInjection(command, { designSystem: "   \n" }).status).toBe("absent");
     expect(
-      buildDesignSystemPromptInjection(parseTaskCommand("/explainer Redis"), {
+      buildDesignSystemPromptInjection(taskCommandNamed("/explainer"), {
         designSystem: "# Brand",
       }).status,
     ).toBe("absent");
   });
 
   it("skips oversized design system contracts", () => {
-    const command = parseTaskCommand("/design page");
+    const command = taskCommandNamed("/design");
     const result = buildDesignSystemPromptInjection(command, {
       designSystem: "x".repeat(DESIGN_SYSTEM_MAX_CHARS + 1),
     });
@@ -94,15 +82,13 @@ describe("/design task command", () => {
 
 describe("/dashboard task command", () => {
   it("matches only the leading command token and runs immediately", () => {
-    expect(parseTaskCommand("/dashboard error rates")?.command).toBe("/dashboard");
-    expect(parseTaskCommand("  /DASHBOARD\nlatency by service")?.command).toBe("/dashboard");
-    expect(parseTaskCommand("please /dashboard latency")).toBeNull();
-    expect(parseTaskCommand("/dashboards latency")).toBeNull();
-    expect(resolveTaskCommandMode("/dashboard latency", "plan")).toBe("auto");
+    expect(taskCommandNamed("/dashboard")?.command).toBe("/dashboard");
+    expect(taskCommandNamed("/dashboards")).toBeNull();
+    expect(resolveTaskCommandMode("/dashboard", "plan")).toBe("auto");
   });
 
   it("mounts the browser artifact workflow and real-data contract", () => {
-    const command = parseTaskCommand("/dashboard latency");
+    const command = taskCommandNamed("/dashboard");
     expect(command?.requiredTool).toBe("sandbox-deliver-files");
     expect(command?.sandboxProfile).toBe("browser");
     expect(command?.skillPaths).toEqual(["design-skills"]);
@@ -113,19 +99,7 @@ describe("/dashboard task command", () => {
     expect(command?.instruction).toContain("Keep runtime credentials");
     expect(command?.nudge).toContain("stop without delivering a fake dashboard");
 
-    const loaded = loadCustomTools(
-      { tools: { custom: [] } },
-      { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/dashboard" },
-      undefined,
-      undefined,
-      undefined,
-      "session-1",
-      "session-token",
-      undefined,
-      undefined,
-      undefined,
-      command?.autoTools,
-    );
+    const loaded = loadCustomTools({ tools: { custom: [] } }, { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/dashboard" }, { sessionId: "session-1", sessionToken: "session-token", forcedCustomSlugs: command?.autoTools });
     const names = loaded.tools.map((tool) => tool.name);
     expect(names).toContain("sandbox-deliver-files");
     expect(names).toContain("schedule-task");
@@ -134,41 +108,27 @@ describe("/dashboard task command", () => {
 
 describe("/explainer task command", () => {
   it("matches only the leading command token", () => {
-    expect(parseTaskCommand("/explainer explain Redis")?.command).toBe("/explainer");
-    expect(parseTaskCommand("  /EXPLAINER\nexplain Redis")?.command).toBe("/explainer");
-    expect(parseTaskCommand("please /explainer Redis")).toBeNull();
-    expect(parseTaskCommand("/explainers Redis")).toBeNull();
+    expect(taskCommandNamed("/explainer")?.command).toBe("/explainer");
+    expect(taskCommandNamed("/explainers")).toBeNull();
   });
 
   it("declares the complete command-owned tool palette", () => {
-    expect(parseTaskCommand("/explainer Redis")?.autoTools).toEqual([
+    expect(taskCommandNamed("/explainer")?.autoTools).toEqual([
       "sandbox-create",
       "create-video-explainer",
     ]);
   });
 
   it("runs command contracts immediately instead of entering generic plan mode", () => {
-    expect(resolveTaskCommandMode("/explainer Redis", "plan")).toBe("auto");
-    expect(resolveTaskCommandMode("Explain Redis", "plan")).toBe("plan");
-    expect(resolveTaskCommandMode("/explainer Redis", undefined)).toBe("auto");
+    expect(resolveTaskCommandMode("/explainer", "plan")).toBe("auto");
+    expect(resolveTaskCommandMode(undefined, "plan")).toBe("plan");
+    expect(resolveTaskCommandMode("/explainer", undefined)).toBe("auto");
   });
 
   it("force-loads command tools without changing the saved agent config", () => {
     const savedConfig = { tools: { custom: ["todo-read"] } };
-    const command = parseTaskCommand("/explainer Redis");
-    const loaded = loadCustomTools(
-      savedConfig,
-      { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/explainer" },
-      undefined,
-      undefined,
-      undefined,
-      "session-1",
-      "session-token",
-      undefined,
-      undefined,
-      undefined,
-      command?.autoTools,
-    );
+    const command = taskCommandNamed("/explainer");
+    const loaded = loadCustomTools(savedConfig, { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/explainer" }, { sessionId: "session-1", sessionToken: "session-token", forcedCustomSlugs: command?.autoTools });
 
     const names = loaded.tools.map((tool) => tool.name);
     expect(names).toContain("sandbox-create");
@@ -179,33 +139,19 @@ describe("/explainer task command", () => {
 
 describe("/record-skill task command", () => {
   it("matches only the leading command token", () => {
-    expect(parseTaskCommand("/record-skill make this reusable")?.command).toBe("/record-skill");
-    expect(parseTaskCommand("  /RECORD-SKILL\nname it deploy-check")?.command).toBe("/record-skill");
-    expect(parseTaskCommand("please /record-skill this")).toBeNull();
-    expect(parseTaskCommand("/record-skills this")).toBeNull();
+    expect(taskCommandNamed("/record-skill")?.command).toBe("/record-skill");
+    expect(taskCommandNamed("/record-skills")).toBeNull();
   });
 
   it("force-mounts the sandbox analyzer and approval-gated skill writer", () => {
-    const command = parseTaskCommand("/record-skill");
+    const command = taskCommandNamed("/record-skill");
     expect(command?.autoTools).toEqual([
       "sandbox-create",
       "analyze-skill-recording",
       "create-skill",
     ]);
 
-    const loaded = loadCustomTools(
-      { tools: { custom: [] } },
-      { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/record-skill" },
-      undefined,
-      undefined,
-      undefined,
-      "session-1",
-      "session-token",
-      undefined,
-      undefined,
-      undefined,
-      command?.autoTools,
-    );
+    const loaded = loadCustomTools({ tools: { custom: [] } }, { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/record-skill" }, { sessionId: "session-1", sessionToken: "session-token", forcedCustomSlugs: command?.autoTools });
     const names = loaded.tools.map((tool) => tool.name);
     expect(names).toContain("sandbox-create");
     expect(names).toContain("analyze-skill-recording");
@@ -219,14 +165,12 @@ describe("/record-skill task command", () => {
 
 describe("/spec task command", () => {
   it("matches only the leading command token", () => {
-    expect(parseTaskCommand("/spec write the spec for XYNE-1")?.command).toBe("/spec");
-    expect(parseTaskCommand("  /SPEC\nXYNE-1")?.command).toBe("/spec");
-    expect(parseTaskCommand("please /spec XYNE-1")).toBeNull();
-    expect(parseTaskCommand("/specs XYNE-1")).toBeNull();
+    expect(taskCommandNamed("/spec")?.command).toBe("/spec");
+    expect(taskCommandNamed("/specs")).toBeNull();
   });
 
   it("binds the run with a command-owned skill and delivery contract", () => {
-    const command = parseTaskCommand("/spec XYNE-1");
+    const command = taskCommandNamed("/spec");
     expect(command?.requiredTool).toBeUndefined();
     expect(command?.skillPaths).toEqual(["spec-skills"]);
     expect(command?.instruction).toContain("Ticket Specs skill");
@@ -262,7 +206,7 @@ describe("/spec task command", () => {
 
   it("keeps the overlay off the agent's own config", () => {
     const savedConfig: Record<string, unknown> = { tools: { custom: ["todo-read"] } };
-    const command = parseTaskCommand("/spec XYNE-1");
+    const command = taskCommandNamed("/spec");
     const merged = { ...savedConfig, ...(command?.agentConfigOverlay ?? {}) };
 
     expect(merged["outputFormat"]).toBeDefined();
@@ -270,26 +214,26 @@ describe("/spec task command", () => {
   });
 
   it("executes immediately instead of entering plan mode", () => {
-    expect(resolveTaskCommandMode("/spec XYNE-1", "plan")).toBe("auto");
+    expect(resolveTaskCommandMode("/spec", "plan")).toBe("auto");
   });
 });
 
 describe("/review", () => {
   it("parses and loads the review skill pack", () => {
-    const command = parseTaskCommand("/review the local changes");
+    const command = taskCommandNamed("/review");
     expect(command?.command).toBe("/review");
     expect(command?.skillPaths).toContain("review-skills");
   });
 
   it("contracts for a delivered review room with diagrams", () => {
-    const command = parseTaskCommand("/review");
+    const command = taskCommandNamed("/review");
     expect(command?.instruction).toContain("review-room.html");
     expect(command?.instruction).toContain("mermaid");
     expect(command?.nudge).toContain("review-room.html");
   });
 
   it("contracts for machine-readable comments the diff viewer can anchor", () => {
-    const command = parseTaskCommand("/review");
+    const command = taskCommandNamed("/review");
     expect(command?.instruction).toContain("review-comments.json");
     expect(command?.instruction).toContain("NEW-side line number");
     expect(command?.instruction).toContain("order");
@@ -297,37 +241,37 @@ describe("/review", () => {
   });
 
   it("forces no tools and pins no sandbox profile, so it can run anywhere", () => {
-    const command = parseTaskCommand("/review");
+    const command = taskCommandNamed("/review");
     expect(command?.autoTools).toEqual([]);
     expect(command?.sandboxProfile).toBeUndefined();
     expect(command?.requiredTool).toBeUndefined();
   });
 
   it("never edits the tree on its own", () => {
-    const command = parseTaskCommand("/review");
+    const command = taskCommandNamed("/review");
     expect(command?.instruction).toContain("Do not edit, commit, or push");
   });
 });
 
 describe("/learn", () => {
   it("parses and loads the teaching skill pack", () => {
-    const command = parseTaskCommand("/learn how SSRF works from these links");
+    const command = taskCommandNamed("/learn");
     expect(command?.command).toBe("/learn");
     expect(command?.skillPaths).toContain("learn-skills");
   });
 
   it("forces the browser tool so sources open where the user can watch", () => {
-    expect(parseTaskCommand("/learn")?.autoTools).toContain("open-url");
+    expect(taskCommandNamed("/learn")?.autoTools).toContain("open-url");
   });
 
   it("refuses to teach from a page it could not open", () => {
-    const instruction = parseTaskCommand("/learn")?.instruction ?? "";
+    const instruction = taskCommandNamed("/learn")?.instruction ?? "";
     expect(instruction).toContain("Never teach from a page");
     expect(instruction).toContain("never backfill from memory");
   });
 
   it("contracts for a delivered lesson and forbids the chat fence", () => {
-    const command = parseTaskCommand("/learn");
+    const command = taskCommandNamed("/learn");
     expect(command?.instruction).toContain("lesson.html");
     expect(command?.instruction).toContain("fenced html block");
     expect(command?.nudge).toContain("lesson.html");
@@ -336,18 +280,16 @@ describe("/learn", () => {
 
 describe("/brand task command", () => {
   it("parses only as a leading token, like the other task commands", () => {
-    expect(parseTaskCommand("/brand https://stripe.com")?.command).toBe("/brand");
-    expect(parseTaskCommand("  /BRAND\nuse the attached screenshot")?.command).toBe("/brand");
-    expect(parseTaskCommand("please /brand this site")).toBeNull();
-    expect(parseTaskCommand("/branding guidelines")).toBeNull();
+    expect(taskCommandNamed("/brand")?.command).toBe("/brand");
+    expect(taskCommandNamed("/branding")).toBeNull();
   });
 
   it("runs immediately rather than waiting for plan approval", () => {
-    expect(resolveTaskCommandMode("/brand https://stripe.com", "plan")).toBe("auto");
+    expect(resolveTaskCommandMode("/brand", "plan")).toBe("auto");
   });
 
   it("claims the browser sandbox and the Playwright tools extraction needs", () => {
-    const command = parseTaskCommand("/brand https://stripe.com");
+    const command = taskCommandNamed("/brand");
     expect(command?.sandboxProfile).toBe("browser");
     expect(command?.requiredTool).toBe("sandbox-deliver-files");
     // brand-skills is /brand's own folder. The extraction skills must NOT sit
@@ -364,7 +306,7 @@ describe("/brand task command", () => {
   it("does NOT inject an existing design system into the run", () => {
     // /brand PRODUCES a system. Injecting the agent's current one would let it
     // leak into the extraction and describe the old brand as the new one.
-    const command = parseTaskCommand("/brand https://stripe.com");
+    const command = taskCommandNamed("/brand");
     const injection = buildDesignSystemPromptInjection(command, {
       designSystem: "# Previous brand\nPrimary is red.",
     });
@@ -372,7 +314,7 @@ describe("/brand task command", () => {
   });
 
   it("still injects for /design, so the gate was narrowed and not broken", () => {
-    const injection = buildDesignSystemPromptInjection(parseTaskCommand("/design a page"), {
+    const injection = buildDesignSystemPromptInjection(taskCommandNamed("/design"), {
       designSystem: "# Brand",
     });
     expect(injection.status).toBe("injected");
@@ -383,13 +325,13 @@ describe("skill isolation between /brand and /design", () => {
   it("keeps the brand skills out of /design and /dashboard", () => {
     // Both load design-skills wholesale, so a brand skill living there told a
     // design run to "measure, never improve" and "deliver brand.json".
-    for (const task of ["/design a page", "/dashboard revenue"]) {
-      expect(parseTaskCommand(task)?.skillPaths).toEqual(["design-skills"]);
+    for (const name of ["/design", "/dashboard"]) {
+      expect(taskCommandNamed(name)?.skillPaths).toEqual(["design-skills"]);
     }
   });
 
   it("gives /brand its own folder first, then the shared design guidance", () => {
-    expect(parseTaskCommand("/brand https://x.com")?.skillPaths).toEqual([
+    expect(taskCommandNamed("/brand")?.skillPaths).toEqual([
       "brand-skills",
       "design-skills",
     ]);

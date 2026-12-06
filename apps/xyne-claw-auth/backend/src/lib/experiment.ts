@@ -10,7 +10,7 @@ import { loopCommandFor, loopCommandForWord, withLoopKind, type LoopCommandDef, 
 import { loopDefForRun } from "./loop-command-defs.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
-import { selfAuthHeaders } from "./internal-call.js";
+import { cancelRun, runFor } from "./run-control.js";
 
 const log = createLogger("experiment");
 
@@ -27,7 +27,7 @@ export type ExperimentCommand =
   | { sub: "list" }
   | { sub: "unknown"; token: string; command?: string };
 
-/** Providers a /experiment run may pin (must stay a subset of the /internal/run
+/** Providers a /experiment run may pin (must stay a subset of the run start
  *  proxy's OVERRIDABLE set — personal-cred providers still require the
  *  requester's own key, enforced by the proxy at dispatch time). */
 export const EXPERIMENT_PROVIDERS = new Set(["spaces", "litellm", "claude", "codex", "copilot"]);
@@ -138,16 +138,10 @@ function parseCustomCommand(rest: string, custom: CustomCommandMatch): Experimen
 }
 
 export async function cancelRunSession(sessionId: string, userId: string): Promise<void> {
-  const cancelRes = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run/${encodeURIComponent(sessionId)}/cancel`, { userId, sessionId }),
-    },
-  });
-  if (!cancelRes.ok) {
-    const body = (await cancelRes.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Cancel failed: HTTP ${cancelRes.status}`);
+  const cancelled = await cancelRun(sessionId, userId);
+  if (cancelled.status >= 400) {
+    const error = cancelled.body["error"];
+    throw new Error(typeof error === "string" ? error : `Cancel failed: HTTP ${cancelled.status}`);
   }
 }
 
@@ -556,17 +550,9 @@ async function dispatchExperimentRun(
     },
   };
 
-  const res = await fetch(`${CONFIG.internalUrl}/claw/api/v1/internal/run`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...selfAuthHeaders("POST", `${CONFIG.internalUrl}/claw/api/v1/internal/run`, dispatchPayload.userId ? { userId: String(dispatchPayload.userId) } : undefined),
-    },
-    body: JSON.stringify(dispatchPayload),
-  });
-  const body = await res.json() as { success?: boolean; sessionId?: string; error?: string };
-  if (!res.ok || !body.success || !body.sessionId) {
-    throw new Error(`Experiment dispatch failed: HTTP ${res.status} ${body.error ?? ""}`.trim());
+  const started = await runFor(dispatchPayload, { userId: dispatchPayload.userId ? String(dispatchPayload.userId) : undefined });
+  if (!started.ok) {
+    throw new Error(`Experiment dispatch failed: HTTP ${started.status} ${started.error}`.trim());
   }
 
   const sessionContext: SessionContext = {
@@ -596,10 +582,10 @@ async function dispatchExperimentRun(
     // reads as a reply to it.
     ...(opts.silent ? { suppressThreadReply: true } : {}),
   };
-  await setSession(body.sessionId, sessionContext);
+  await setSession(started.sessionId, sessionContext);
   if (opts.recover) {
     await registerRunRecovery({
-      rootSessionId: body.sessionId,
+      rootSessionId: started.sessionId,
       maxRetries: CONFIG.runRecoveryMaxRetries,
       timeoutMs: CONFIG.runRecoveryTimeoutMs,
       retryBackoffMs: CONFIG.runRecoveryBackoffMs,
@@ -609,11 +595,11 @@ async function dispatchExperimentRun(
   }
   if (opts.claimAsCurrent) {
     await experimentRepository.update(run.id, {
-      currentSessionId: body.sessionId,
+      currentSessionId: started.sessionId,
       epoch: run.epoch,
     });
   }
-  return { sessionId: body.sessionId };
+  return { sessionId: started.sessionId };
 }
 
 export async function dispatchExperimentEpoch(run: ExperimentRun): Promise<{ sessionId: string }> {

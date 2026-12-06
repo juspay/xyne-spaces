@@ -63,7 +63,7 @@ export function buildMemoryFileTools(
       const name = typeof p["name"] === "string" ? p["name"].trim() : "";
       try {
         const qs = new URLSearchParams({ agentSlug, userId, ...(name ? { name } : {}) });
-        const url = `${baseUrl()}/claw/api/v1/memory/agent-file?${qs.toString()}`;
+        const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file?${qs.toString()}`;
         const res = await fetch(url, {
           headers: clawHeaders(userId, "GET", url),
           signal: AbortSignal.timeout(8_000),
@@ -135,7 +135,7 @@ export function buildMemoryFileTools(
         return { content: [{ type: "text" as const, text: "Error: name and content are required." }], details: {} };
       }
       try {
-        const url = `${baseUrl()}/claw/api/v1/memory/agent-file`;
+        const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file`;
         const res = await fetch(url, {
           method: "POST",
           headers: clawHeaders(userId, "POST", url),

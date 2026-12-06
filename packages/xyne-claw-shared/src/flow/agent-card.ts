@@ -435,42 +435,6 @@ export interface AgentListCardData extends Omit<AgentCardData, 'targetSlug'> {
   totalMatches?: number;
 }
 
-export function buildAgentListFlow(
-  agents: AgentIdentity[],
-  data: AgentListCardData,
-  max: number = MAX_AGENT_LIST_CARDS,
-): FlowDefinition {
-  const shown = agents.slice(0, Math.max(1, max));
-  const total = data.totalMatches ?? agents.length;
-  const hidden = Math.max(0, total - shown.length);
-
-  const builder = new FlowBuilder(`agent-list-${data.userId}-${shown.map((a) => a.slug).join('-')}`);
-
-  shown.forEach((agent, i) => {
-    builder.addComponent({
-      id: `${AGENT_COMPONENT_ID}-${agent.slug}`,
-      type: 'agent',
-      props: { variant: 'profile', agent },
-      ...(i < shown.length - 1 ? { style: { margin: '0 0 12px 0' } } : {}),
-    });
-  });
-
-  if (hidden > 0) {
-    builder.addText('agent-list-overflow', `+${hidden} more`, { variant: 'muted', size: 'sm' });
-  }
-
-  return builder
-    .setData({
-      actionType: 'agent-card',
-      variant: 'profile',
-      agentSlug: data.agentSlug,
-      userId: data.userId,
-      ...(data.conversationId ? { conversationId: data.conversationId } : {}),
-      ...(data.channelId ? { channelId: data.channelId } : {}),
-    })
-    .build();
-}
-
 export interface AgentSummaryRow {
   slug: string;
   name: string;

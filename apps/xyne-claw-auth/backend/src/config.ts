@@ -122,6 +122,35 @@ export const CONFIG = {
   clawServiceKeyId: process.env["CLAW_SERVICE_KEY_ID"] ?? "claw-1",
   // The xyne-claw runtime's public keys ({"<kid>": "<SPKI PEM>"}): verify its service assertions.
   clawRuntimePublicKeys: parseDelegationPublicKeys(process.env["CLAW_RUNTIME_PUBLIC_KEYS"]),
+  // The data plane's public keys ({"<kid>": "<SPKI PEM>"}): it runs MCP tool calls (/mcp/call).
+  clawDataPlanePublicKeys: parseDelegationPublicKeys(process.env["CLAW_DATA_PLANE_PUBLIC_KEYS"]),
+  /**
+   * xyne-claw-encryption base URL. When set, every run gets a scope token for it
+   * (lib/encryption-scope-token.ts); unset, runs carry none and nothing is encrypted there.
+   */
+  clawEncryptionUrl: (process.env["CLAW_ENCRYPTION_URL"] ?? "").trim(),
+  /**
+   * xyne-claw data plane base URL (lib/data-plane.ts). Required: every run is started there,
+   * its task, context and provider keys are sealed there, and claw gets references only.
+   */
+  clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
+  /** Claw's data plane's Spaces transit lane (its key version there); MCP children's Spaces reads come back encrypted to it. */
+  clawSpacesTransitVersion: /^\d{1,9}$/.exec((process.env["CLAW_SPACES_TRANSIT_VERSION"] ?? "").trim())?.[0] ?? "",
+  /**
+   * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
+   * plane; the runtime no longer holds them. The automation key serves automation and
+   * scheduled runs and falls back to the main key (same names as xyne-claw's config).
+   */
+  litellmApiKey: (process.env["LITELLM_API_KEY"] ?? "").trim(),
+  litellmAutomationApiKey: (process.env["LITELLM_AUTOMATION_API_KEY"] ?? "").trim() || (process.env["LITELLM_API_KEY"] ?? "").trim(),
+  /**
+   * The classifier endpoint (xyne-claw's xor.ts) and its key, sealed per run for the data
+   * plane. Same names and fallbacks as xyne-claw's xorConfig; unset, the platform LiteLLM.
+   */
+  xorUrl: (process.env["XOR_URL"] || process.env["OUR_NORMAL_JEV_URL"] || process.env["OUR_JEV_URL"] || "").trim(),
+  xorApiKey: (
+    process.env["XOR_API_KEY"] || process.env["OUR_NORMAL_JEV_API_KEY"] || process.env["OUR_JEV_API_KEY"] || process.env["LITELLM_API_KEY"] || ""
+  ).trim(),
   /**
    * Claw agent (prisma.agent.id) that "import from Spaces" eval jobs act as, on
    * behalf of the importing user. It must be added to the workspace in Spaces;
@@ -155,9 +184,6 @@ export const CONFIG = {
   clawSseTransport: ["1", "true", "on", "yes"].includes(
     (process.env["CLAW_SSE_TRANSPORT"] ?? "").trim().toLowerCase(),
   ),
-  cliTokensEnabled: ["1", "true", "on", "yes"].includes(
-    (process.env["CLI_TOKENS_ENABLED"] ?? "").trim().toLowerCase(),
-  ),
   localHarnessEnabled: ["1", "true", "on", "yes"].includes(
     (process.env["LOCAL_HARNESS_ENABLED"] ?? "").trim().toLowerCase(),
   ),
@@ -170,7 +196,6 @@ export const CONFIG = {
    *  follow-up suggestions (generated after the answer). 0 closes on `done`;
    *  the suggestions then only appear from conversation history. */
   followUpStreamHoldMs: Math.max(0, Number(process.env["FOLLOW_UP_STREAM_HOLD_MS"] ?? 30_000)),
-  xyneSpacesCallbackUrl: process.env["XYNE_SPACES_CALLBACK_URL"] ?? "",
   // Python agent (Azure STT behind /transcribe-audio). Same service the Spaces
   // voice input proxies to; empty disables voice-note transcription.
   pythonAgentUrl: (process.env["PYTHON_AGENT_URL"] ?? "").replace(/\/+$/, ""),
