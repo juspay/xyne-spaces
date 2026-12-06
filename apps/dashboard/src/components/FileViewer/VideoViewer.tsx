@@ -8,7 +8,7 @@ import { usePlatform } from '../../hooks/usePlatform';
 import { useMobileZoom } from '../../hooks/useMobileZoom';
 import { Menu } from '@base-ui/react/menu';
 import { cn } from '../../utils/classNames';
-import { attachmentViewerActor } from '../../machines/attachmentViewerMachine';
+import { useAttachmentViewer } from './attachmentViewerContext';
 import { useSelector } from '@xstate/react';
 import {
   clearVideoPosition,
@@ -61,6 +61,27 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
     const retryCountRef = useRef(0);
     const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const videoObserverRef = useRef<IntersectionObserver | null>(null);
+    const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+
+    useEffect(() => {
+      const syncFullscreen = (): void => {
+        setIsNativeFullscreen(
+          document.fullscreenElement !== null && document.fullscreenElement === videoRef.current,
+        );
+      };
+      document.addEventListener('fullscreenchange', syncFullscreen);
+      return (): void => {
+        document.removeEventListener('fullscreenchange', syncFullscreen);
+      };
+    }, []);
+
+    const toggleNativeFullscreen = useCallback((): void => {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+        return;
+      }
+      void videoRef.current?.requestFullscreen().catch(() => undefined);
+    }, []);
     const MAX_VIDEO_RETRIES = 5;
     const { isMobile } = usePlatform();
 
@@ -69,6 +90,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
 
     // Determine if we're in immersive mode (full view modal) or inline mode
     const isImmersiveMode = width === undefined && height === undefined;
+    const showsExitFullscreen = onExpand ? isImmersiveMode : isNativeFullscreen;
 
     // Determine compact mode based on container size
     const isCompactControls = width !== undefined && width <= 260;
@@ -140,7 +162,8 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
     useScope('viewer', isViewerActive);
 
     // Subscribe to the global attachment viewer state
-    const activeGalleryAttachmentId = useSelector(attachmentViewerActor, state => {
+    const viewer = useAttachmentViewer();
+    const activeGalleryAttachmentId = useSelector(viewer, state => {
       if (state.value === 'closed') return null;
       return state.context.attachments[state.context.currentIndex]?.attachmentId;
     });
@@ -369,7 +392,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
         return;
       }
       setCurrentTime(video.currentTime);
-      attachmentViewerActor.send({ type: 'SET_VIDEO_TIME', time: video.currentTime });
+      viewer.send({ type: 'SET_VIDEO_TIME', time: video.currentTime });
 
       lastKnownRef.current = {
         key: positionKey,
@@ -459,15 +482,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
             setIsMuted(videoRef.current.muted);
             return true;
           case 'KeyF':
-            if (document.fullscreenElement) {
-              document.exitFullscreen().catch(() => {
-                // Silently handle fullscreen exit errors
-              });
-            } else {
-              videoRef.current.requestFullscreen().catch(() => {
-                // Silently handle fullscreen enter errors
-              });
-            }
+            toggleNativeFullscreen();
             return true;
           case 'ArrowLeft':
             videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5);
@@ -487,7 +502,7 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
             return false;
         }
       },
-      [duration, togglePlay, resetControlsTimeout],
+      [duration, togglePlay, resetControlsTimeout, toggleNativeFullscreen],
     );
 
     useShortcutById(
@@ -869,18 +884,18 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 {/* Fullscreen/Expand - Show in immersive or when not on mobile/compact */}
                 {(isImmersiveMode || !isMobile) && (
                   <button
-                    aria-label={isImmersiveMode ? 'Exit full screen' : 'Enter full screen'}
-                    onClick={onExpand}
+                    aria-label={showsExitFullscreen ? 'Exit full screen' : 'Enter full screen'}
+                    onClick={onExpand ?? toggleNativeFullscreen}
                     className={cn(
                       isImmersiveMode
                         ? 'inline-flex items-center justify-center w-9 h-9 text-white hover:bg-white/15 rounded-md transition-colors'
                         : 'text-white hover:text-muted transition-colors',
                     )}
                     data-track-category='VIDEO_PLAYER'
-                    data-track-name={isImmersiveMode ? 'ExitFullscreen' : 'EnterFullscreen'}
+                    data-track-name={showsExitFullscreen ? 'ExitFullscreen' : 'EnterFullscreen'}
                     data-track-metadata={JSON.stringify({ attachmentId })}
                   >
-                    {isImmersiveMode ? (
+                    {showsExitFullscreen ? (
                       <Minimize2 className='h-5 w-5' />
                     ) : (
                       <Maximize2 className='h-4 w-4' />
