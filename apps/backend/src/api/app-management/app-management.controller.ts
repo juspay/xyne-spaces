@@ -1,4 +1,4 @@
-import { xyneApps } from '@/api/apps/xyne-apps.access';
+import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import { api, AccessType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -29,8 +29,8 @@ async function isAclAdmin(userId: string): Promise<boolean> {
 
 // ─── App setup ──────────────────────────────────────────────────────────────
 
-/** POST /apps/create */
-export const createApp = controller(api.apps.create, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
+/** POST /app-management/create */
+export const createApp = controller(api.appManagement.create, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
   const user = requireUser(input.user);
   try {
     const { name, description } = input.body;
@@ -67,8 +67,8 @@ export const createApp = controller(api.apps.create, { checks: xyneApps(AccessTy
   }
 });
 
-/** POST /apps/install/:appId */
-export const installAppHandler = controller(api.apps.install, { checks: xyneApps(AccessType.ADMIN) }, async (input, reply) => {
+/** POST /app-management/install/:appId */
+export const installAppHandler = controller(api.appManagement.install, { checks: xyneApps(AccessType.ADMIN) }, async (input, reply) => {
   reply.status(201);
   try {
     const { appId } = input.params;
@@ -98,8 +98,8 @@ export const installAppHandler = controller(api.apps.install, { checks: xyneApps
   }
 });
 
-/** POST /apps/promote/:appId: ORG scope to GLOBAL (marketplace). XYNE-APPS admin only. */
-export const promoteApp = controller(api.apps.promote, { checks: xyneApps(AccessType.ADMIN) }, async (input) => {
+/** POST /app-management/promote/:appId: ORG scope to GLOBAL (marketplace). XYNE-APPS admin only. */
+export const promoteApp = controller(api.appManagement.promote, { checks: xyneApps(AccessType.ADMIN) }, async (input) => {
   try {
     const { appId } = input.params;
     const user = requireUser(input.user);
@@ -124,8 +124,8 @@ export const promoteApp = controller(api.apps.promote, { checks: xyneApps(Access
   }
 });
 
-/** POST /apps/configureWebhook/:appId */
-export const configureAppWebhook = controller(api.apps.configureWebhook, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/configureWebhook/:appId */
+export const configureAppWebhook = controller(api.appManagement.configureWebhook, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const workspaceId = input.user?.workspaceId;
     if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
@@ -141,8 +141,8 @@ export const configureAppWebhook = controller(api.apps.configureWebhook, { check
   }
 });
 
-/** POST /apps/regenerate-jwt/:appId: the XYNE-APPS admin or the app's creator. */
-export const regenerateAppJwt = controller(api.apps.regenerateJwt, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/regenerate-jwt/:appId: the XYNE-APPS admin or the app's creator. */
+export const regenerateAppJwt = controller(api.appManagement.regenerateJwt, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const { appId } = input.params;
     const user = requireUser(input.user);
@@ -160,8 +160,8 @@ export const regenerateAppJwt = controller(api.apps.regenerateJwt, { checks: xyn
   }
 });
 
-/** POST /apps/signing-secret/:appId: the app's creator or an admin. */
-export const appSigningSecret = controller(api.apps.signingSecret, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/signing-secret/:appId: the app's creator or an admin. */
+export const appSigningSecret = controller(api.appManagement.signingSecret, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const user = requireUser(input.user);
     const isAdmin = await isAclAdmin(user.id);
@@ -179,8 +179,8 @@ export const appSigningSecret = controller(api.apps.signingSecret, { checks: xyn
 
 // ─── Lookups ────────────────────────────────────────────────────────────────
 
-/** GET /apps/bot-channels/:appId: channels the app's bot is in that the caller can also see. */
-export const botChannels = controller(api.apps.botChannels, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/bot-channels/:appId: channels the app's bot is in that the caller can also see. */
+export const botChannels = controller(api.appManagement.botChannels, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const user = requireUser(input.user);
     const installedApp = await repositories.installedApps.findFirst({ where: { appId: input.params.appId } });
@@ -197,8 +197,8 @@ export const botChannels = controller(api.apps.botChannels, { checks: xyneApps(A
   }
 });
 
-/** GET /apps/project-boards/:projectId */
-export const projectBoards = controller(api.apps.projectBoards, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/project-boards/:projectId */
+export const projectBoards = controller(api.appManagement.projectBoards, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const workspaceId = input.user?.workspaceId;
     if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
@@ -213,8 +213,8 @@ export const projectBoards = controller(api.apps.projectBoards, { checks: xyneAp
   }
 });
 
-/** POST /apps/org-names: org ids to names, only for the ids asked about. */
-export const orgNames = controller(api.apps.orgNames, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** POST /app-management/org-names: org ids to names, only for the ids asked about. */
+export const orgNames = controller(api.appManagement.orgNames, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const ids = Array.from(new Set(input.body.orgIds)).filter(Boolean);
     if (ids.length === 0) return { orgNames: {} };
