@@ -119,7 +119,14 @@ function buildSessionTraceDigest(args: {
 export type RelooperDecision =
   | { kind: "noActiveGoal" }
   | { kind: "terminated"; reason: string; replyToUser: string }
-  | { kind: "continue"; nextTurnTask: string; runPayload: Record<string, unknown>; replyToUser: string };
+  | {
+      kind: "continue";
+      nextTurnTask: string;
+      runPayload: Record<string, unknown>;
+      /** Authority for the refire: the ActiveGoal row, never the stashed payload. */
+      owner: GoalOwner;
+      replyToUser: string;
+    };
 
 type ActiveGoal = Awaited<ReturnType<typeof activeGoalRepository.recordTurn>>;
 
@@ -133,7 +140,36 @@ export interface GoalLedger {
 
 type GoalSpec = LoopSpec<GoalLedger, Record<string, never>, RelooperDecision>;
 
-const runPayloadOf = (ledger: GoalLedger) => ledger.goal.runPayload as Record<string, unknown>;
+/** Who the goal belongs to, read from its row. */
+export interface GoalOwner {
+  userId: string;
+  orgId: string;
+  agentSlug: string;
+  conversationId: string;
+  workspaceId?: string;
+}
+
+/**
+ * The stashed turn inputs, with identity removed.
+ *
+ * The payload is a blob written a turn or more ago; its userId and orgId are a
+ * copy of what was true then, not evidence of anything now. The row's columns
+ * are the authority, so the copies are dropped here rather than left around to
+ * be picked up by mistake.
+ */
+const runPayloadOf = (ledger: GoalLedger): Record<string, unknown> => {
+  const { userId: _u, orgId: _o, workspaceId: _w, ...rest } =
+    (ledger.goal.runPayload ?? {}) as Record<string, unknown>;
+  return rest;
+};
+
+const ownerOf = (ledger: GoalLedger): GoalOwner => ({
+  userId: ledger.goal.userId,
+  orgId: ledger.goal.orgId,
+  agentSlug: ledger.goal.agentSlug,
+  conversationId: ledger.goal.conversationId,
+  ...(ledger.goal.workspaceId ? { workspaceId: ledger.goal.workspaceId } : {}),
+});
 const turnLine = (ledger: GoalLedger) => `${ledger.goal.turnCount}/${ledger.goal.maxTurns}`;
 
 async function terminate(ledger: GoalLedger, status: "done" | "failed", reason: string, replyToUser: string) {
@@ -172,6 +208,7 @@ export const goalLoop: GoalSpec = {
             kind: "continue",
             nextTurnTask: AUDIT_REOPEN_TASK_TEMPLATE(ledger.goal.condition),
             runPayload: runPayloadOf(ledger),
+            owner: ownerOf(ledger),
             replyToUser: `_Turn ${turnLine(ledger)} — audit flagged issues, fixing_`,
           },
         };
@@ -209,6 +246,7 @@ export const goalLoop: GoalSpec = {
             kind: "continue",
             nextTurnTask: AUDIT_TASK_TEMPLATE(ledger.goal.condition),
             runPayload: runPayloadOf(ledger),
+            owner: ownerOf(ledger),
             replyToUser: `_Turn ${turnLine(ledger)} — judge says done, running audit pass_`,
           },
         };
@@ -231,6 +269,7 @@ export const goalLoop: GoalSpec = {
             maxTurns: ledger.goal.maxTurns,
           }),
           runPayload: runPayloadOf(ledger),
+          owner: ownerOf(ledger),
           replyToUser: `_Turn ${turnLine(ledger)} — ${ledger.verdict?.reason ?? ""}_`,
         },
       }),

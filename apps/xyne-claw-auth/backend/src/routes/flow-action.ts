@@ -2480,6 +2480,12 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             await persistGoalStart({
               conversationId: goalConversationId,
               channelId: goalChannelId,
+              // The workspace of the signed click this request runs inside — a
+              // verified event value cross-checked against the principal
+              // record, never a body field. Absent on the other entry path,
+              // which leaves the column NULL and the refire refusing rather
+              // than guessing.
+              ...(flowWorkspace.getStore() ? { workspaceId: flowWorkspace.getStore()! } : {}),
               userId: goalUserId,
               agentSlug: goalAgentSlug,
               orgId: agent.orgId,

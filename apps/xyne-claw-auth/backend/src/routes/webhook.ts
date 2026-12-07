@@ -614,6 +614,7 @@ import {
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
+import { actorFromResultCallback } from "../lib/run-actor.js";
 import { BrowserRun } from "../lib/transit.js";
 
 /** Owner display name + id for an agent's card chin ("Created by @x"). */
@@ -5279,24 +5280,57 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             // sessionId; the result callback will route back here and feed the
             // next iteration. No await on the actual run completion — claw
             // ACKs immediately with the sessionId, work happens async.
-            const refire: Record<string, unknown> = {
-              ...(decision.runPayload as Record<string, unknown>),
-              task: decision.nextTurnTask,
-            };
-            if (typeof refire["orgId"] !== "string" || !refire["orgId"]) {
-              if (ctx.agentOrgId) {
-                refire["orgId"] = ctx.agentOrgId;
-              } else {
-                log.warn("[goal] refire missing orgId; refusing to dispatch");
-                return;
-              }
-            }
-            const refireUserId = refire["userId"];
-            if (typeof refireUserId !== "string" || !refireUserId) {
-              log.warn("[goal] refire missing userId; refusing to dispatch");
+            const { owner } = decision;
+            if (!owner.userId || !owner.orgId) {
+              log.warn("[goal] refire: the goal row has no owner; refusing to dispatch");
               return;
             }
-            void runFor(refire, { userId: refireUserId })
+
+            // The run that just finished is the only thing this callback is
+            // bound to, so its row — not the goal's — is what proves who may
+            // act. The resolver reads it itself and tells a lookup FAILURE
+            // apart from a MISSING row: a database error is an unknown
+            // binding, not an absent one, and neither may dispatch.
+            const actorResult = await actorFromResultCallback(sessionId, "continuation");
+            if (!actorResult.ok) {
+              log.warn(
+                `[goal] refire: no verified actor for session ${sessionId} (${actorResult.status}); leaving the goal active`,
+              );
+              return;
+            }
+            const goalActor = actorResult.actor;
+            if (goalActor.kind !== "continuation") {
+              log.warn(`[goal] refire: unexpected actor kind ${goalActor.kind}; refusing`);
+              return;
+            }
+
+            // The goal row and the finishing run must agree about who is acting.
+            // A divergence means the two disagree, and picking either would be a
+            // guess, so neither is used.
+            if (
+              goalActor.userId !== owner.userId ||
+              goalActor.orgId !== owner.orgId ||
+              goalActor.agentSlug !== owner.agentSlug ||
+              owner.conversationId !== ctx.conversationId
+            ) {
+              log.warn(
+                `[goal] refire: the goal does not match the finishing run; refusing (goal ${owner.agentSlug}/${owner.conversationId}, run ${goalActor.agentSlug}/${ctx.conversationId})`,
+              );
+              return;
+            }
+
+            // Identity comes from the row, never from the stashed payload — the
+            // payload's copies were stripped before it got here.
+            const refire: Record<string, unknown> = {
+              ...decision.runPayload,
+              task: decision.nextTurnTask,
+              userId: owner.userId,
+              orgId: owner.orgId,
+              conversationId: owner.conversationId,
+              agentSlug: owner.agentSlug,
+              ...(owner.workspaceId ? { workspaceId: owner.workspaceId } : {}),
+            };
+            void runFor(refire, { userId: owner.userId, actor: goalActor })
               .then((run) => {
                 if (!run.ok) log.warn("[goal] refire failed", { status: run.status, error: run.error });
               })

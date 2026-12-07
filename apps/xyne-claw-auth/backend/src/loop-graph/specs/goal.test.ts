@@ -99,3 +99,84 @@ describe("recordTurnAndDecide", () => {
     expect(state.calls).toEqual(["recordTurn", "judge", "terminate:done:all PRs merged"]);
   });
 });
+
+describe("the refire's owner comes from the goal row, not the stashed payload", () => {
+  const owned = (over: Record<string, unknown> = {}) =>
+    goal({
+      userId: "u-row",
+      orgId: "org-row",
+      agentSlug: "agent-row",
+      workspaceId: "ws-row",
+      // What a payload written a turn ago still carries. None of it is authority.
+      runPayload: { agentSlug: "a", task: "old", userId: "u-PAYLOAD", orgId: "org-PAYLOAD", workspaceId: "ws-PAYLOAD" },
+      ...over,
+    });
+
+  it("carries the row's owner on a continue decision", async () => {
+    state.goal = owned();
+    const d = await decide();
+    expect(d.kind).toBe("continue");
+    if (d.kind !== "continue") return;
+    expect(d.owner).toEqual({
+      userId: "u-row",
+      orgId: "org-row",
+      agentSlug: "agent-row",
+      conversationId: "conv",
+      workspaceId: "ws-row",
+    });
+  });
+
+  it("strips userId, orgId and workspaceId from the payload it hands on", async () => {
+    state.goal = owned();
+    const d = await decide();
+    if (d.kind !== "continue") throw new Error("expected continue");
+    expect(d.runPayload).not.toHaveProperty("userId");
+    expect(d.runPayload).not.toHaveProperty("orgId");
+    expect(d.runPayload).not.toHaveProperty("workspaceId");
+    expect(JSON.stringify(d.runPayload)).not.toContain("PAYLOAD");
+  });
+
+  it("keeps every non-identity field of the payload", async () => {
+    state.goal = owned();
+    const d = await decide();
+    if (d.kind !== "continue") throw new Error("expected continue");
+    expect(d.runPayload).toMatchObject({ agentSlug: "a", task: "old" });
+  });
+
+  it("omits workspaceId when the row has none, rather than taking the payload's", async () => {
+    state.goal = owned({ workspaceId: null });
+    const d = await decide();
+    if (d.kind !== "continue") throw new Error("expected continue");
+    expect(d.owner).not.toHaveProperty("workspaceId");
+  });
+
+  it("reports an empty owner rather than inventing one, so the refire can refuse", async () => {
+    state.goal = owned({ userId: "", orgId: "" });
+    const d = await decide();
+    if (d.kind !== "continue") throw new Error("expected continue");
+    expect(d.owner.userId).toBe("");
+    expect(d.owner.orgId).toBe("");
+  });
+
+  it("survives a goal whose payload is missing entirely", async () => {
+    state.goal = owned({ runPayload: null });
+    const d = await decide();
+    if (d.kind !== "continue") throw new Error("expected continue");
+    expect(d.runPayload).toEqual({});
+    expect(d.owner.userId).toBe("u-row");
+  });
+
+  it("carries the owner on the audit and fix paths too, not just the work path", async () => {
+    state.goal = owned({ auditState: "none" });
+    state.verdict = { done: true, reason: "looks done" };
+    const audit = await decide();
+    if (audit.kind !== "continue") throw new Error("expected the audit turn");
+    expect(audit.owner.userId).toBe("u-row");
+
+    state.goal = owned({ auditState: "pending" });
+    const fix = await decide("GOAL_REOPEN something is wrong");
+    if (fix.kind !== "continue") throw new Error("expected the fix turn");
+    expect(fix.owner.userId).toBe("u-row");
+  });
+});
+

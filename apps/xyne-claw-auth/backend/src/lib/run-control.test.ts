@@ -61,6 +61,35 @@ describe("run-control", () => {
     expect(m.startRun.mock.calls[0]![0]).toMatchObject({ body: { task: "hi", userId: "u1" }, browser });
   });
 
+  it("runFor without an actor passes NO actor key — the field is inert for every existing caller", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    await runFor({ task: "hi" }, { userId: "u1" });
+    const input = m.startRun.mock.calls[0]![0] as Record<string, unknown>;
+    expect("actor" in input).toBe(false);
+    expect(Object.keys(input).sort()).toEqual(["authenticatedUserId", "body", "isInternalRun", "wantsSse"]);
+  });
+
+  it("runFor with no options at all passes no actor either", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    await runFor({ task: "hi" });
+    expect("actor" in (m.startRun.mock.calls[0]![0] as Record<string, unknown>)).toBe(false);
+  });
+
+  it("runFor carries an actor through when one is given", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    const actor = Object.freeze({ kind: "continuation", userId: "u1", orgId: "o1", agentSlug: "a", parentSessionId: "s0" });
+    await runFor({ task: "hi" }, { userId: "u1", actor: actor as never });
+    expect((m.startRun.mock.calls[0]![0] as Record<string, unknown>)["actor"]).toBe(actor);
+  });
+
+  it("the body still travels through JSON, so undefined fields are dropped", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    await runFor({ task: "hi", dropped: undefined, kept: null }, { userId: "u1", actor: undefined });
+    const body = (m.startRun.mock.calls[0]![0] as { body: Record<string, unknown> }).body;
+    expect("dropped" in body).toBe(false);
+    expect(body).toEqual({ task: "hi", kept: null, userId: "u1" });
+  });
+
   it("runFor with no user leaves the body as it is and names no authenticated user", async () => {
     m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
     await runFor({ task: "hi" });

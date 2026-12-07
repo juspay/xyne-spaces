@@ -18,6 +18,7 @@ import { cancelDataPlaneRun, copyRefs } from "./data-plane.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import type { VerifiedActor } from "./run-actor.js";
 import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
@@ -31,9 +32,17 @@ export interface RunFor {
   resolveSpacesAuth?: StartRunInput["resolveSpacesAuth"];
   /** The browser's transit key and device signature, when the turn came from a chat route (transit.ts). */
   browser?: BrowserRun | undefined;
+  /**
+   * Who is starting this run, for callers that have proved it.
+   *
+   * Typed here so a plain object cannot be passed without a cast; the run layer
+   * still verifies it at runtime and falls to least privilege if it is not one
+   * it sealed. Typed at the API boundary, checked at the trust boundary.
+   */
+  actor?: VerifiedActor | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, actor }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -41,6 +50,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     isInternalRun: true,
     wantsSse,
     authenticatedUserId: user,
+    ...(actor ? { actor } : {}),
     ...(resolveSpacesAuth ? { resolveSpacesAuth } : {}),
     ...(browser ? { browser } : {}),
   };
