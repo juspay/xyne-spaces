@@ -69,11 +69,12 @@ const ticketRow = z.object({
   resolvedAt: z.number().nullable(),
   resolvedById: z.string().nullable(),
   resolvedByName: z.string().nullable(),
-  stageMoves: z.array(z.object({ from: z.string(), to: z.string(), at: z.number(), seconds: z.number().nullable() })).nullable(),
+  stageMoves: z.array(z.object({ from: z.string(), to: z.string(), at: z.number(), seconds: z.number().nullable(), by: z.string().nullable() })).nullable(),
   csatScore: z.number().nullable(),
   csatRating: z.string().nullable(),
   customFields: z.record(z.string(), z.string()).nullable(),
   tags: z.array(z.object({ tagCategory: z.string(), tag: z.string() })).nullable(),
+  hasMergedTickets: z.boolean(),
 });
 
 const agentRow = z.object({
@@ -81,6 +82,7 @@ const agentRow = z.object({
   assigneeName: z.string().nullable(),
   assigned: z.number(),
   stageCounts: z.array(stageCount),
+  disposed: z.number(),
   responded: z.number(),
   resolved: z.number(),
   reopened: z.number(),

@@ -18,6 +18,7 @@ import {
 } from '@xyne/shared';
 import { type UnreadableString } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
+import { syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { generateKeyBetween } from 'fractional-indexing';
 import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trigger';
 import {
@@ -1008,6 +1009,24 @@ export class TicketRepository {
       });
       if (metadataSnapshot.channelId) {
         websocketService.broadcastLabelUnreadCountsUpdate(metadataSnapshot.channelId);
+      }
+    }
+
+    // Only open (TODO/STARTED), unarchived tickets count toward workload, so a status change
+    // between open and closed, or an archive/restore, changes the counts of the assignee and
+    // the people in its role slots. Done here so every caller is covered. Best-effort: a failed
+    // refresh must not fail the update.
+    const isOpen = (status: TicketStatusV2 | null): boolean =>
+      status === TicketStatusV2.TODO || status === TicketStatusV2.STARTED;
+    const openChanged =
+      fields.statusV2 !== undefined && previousStatus !== null && isOpen(previousStatus) !== isOpen(fields.statusV2);
+    const archivedChanged =
+      fields.isArchived !== undefined && prevSnapshot !== null && prevSnapshot.isArchived !== fields.isArchived;
+    if (openChanged || archivedChanged) {
+      try {
+        await syncWorkloadForTicket(updatedTicket, updatedBy);
+      } catch (error) {
+        logger.error(`[Workload Sync] Failed after status or archive change on ticket ${ticketId}:`, error);
       }
     }
   }

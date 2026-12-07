@@ -28,7 +28,7 @@ import {
   TicketDuplicateCheckResponse,
 } from '../types/ticket';
 import { evaluateAssignmentRule } from '../utils/assignmentEngine';
-import { syncUserWorkload } from '../utils/workloadUtils';
+import { syncUserWorkload, syncWorkloadForTicket } from '../utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf, secondaryAssignmentsOf } from '../services/ticketAssignmentService';
 import {
   buildPartialCustomFieldWritePayload,
@@ -1912,6 +1912,11 @@ export class TicketController {
 
       const mapping = await mergeTicketTx(ticketId, targetTicketId, userId, source, target);
 
+      // Merging archives the source, and archived tickets no longer count toward workload.
+      syncWorkloadForTicket(source, userId).catch((err) => {
+        logger.error(`[Workload Sync] Failed after merging ticket ${ticketId}:`, err);
+      });
+
       // Create Zero-side notification activities (fire-and-forget)
       TicketsSideEffectHandler.handleTicketMerged({
         sourceTicketId: ticketId,
@@ -1950,6 +1955,11 @@ export class TicketController {
       if (!mapping) { res.status(400).json({ error: 'Ticket is not merged into another ticket' }); return; }
 
       await unmergeTicketTx(mapping, ticketId, userId, ticket);
+
+      // Unmerging restores the source from archive, so it counts toward workload again.
+      syncWorkloadForTicket(ticket, userId).catch((err) => {
+        logger.error(`[Workload Sync] Failed after unmerging ticket ${ticketId}:`, err);
+      });
 
       // Create Zero-side notification activities (fire-and-forget)
       TicketsSideEffectHandler.handleTicketUnmerged({
