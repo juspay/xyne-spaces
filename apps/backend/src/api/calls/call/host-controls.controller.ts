@@ -40,7 +40,7 @@ function metadataObject(metadata: Prisma.JsonValue | null): Record<string, unkno
 }
 
 /**
- * PATCH /calls/:callId/host-controls: turn off/allow audio, camera, screen-share for every
+ * POST /calls/:callId/host-controls: turn off/allow audio, camera, screen-share for every
  * non-host participant. Stored first, then enforced in LiveKit; a LiveKit failure rolls both back (502).
  */
 export const setHostControls = controller(api.calls.call.hostControls, async ({ params, body, user }) => {

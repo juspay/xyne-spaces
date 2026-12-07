@@ -359,7 +359,7 @@ export const getCallChatHistory = controller(api.calls.call.chatHistory, async (
   }
 });
 
-/** PATCH /calls/:callId/labels: the call's labels (the call's audience; recordings use /recordings/:callId). */
+/** POST /calls/:callId/labels: the call's labels (the call's audience; recordings use /recordings/:callId). */
 export const updateCallLabels = controller(
   api.calls.call.labels,
   { invalidRequest: firstIssue },

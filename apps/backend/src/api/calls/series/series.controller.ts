@@ -19,7 +19,7 @@ export const createRecurringSeries = controller(
   ({ body, user }) => scheduleCallController.createSeries(user!, body),
 );
 
-/** PATCH /calls/series/:seriesId: edit a series; title and time changes cascade to its SCHEDULED instances. */
+/** POST /calls/series/:seriesId/update: edit a series; title and time changes cascade to its SCHEDULED instances. */
 export const updateRecurringSeries = controller(
   api.calls.series.update,
   { invalidRequest: invalidEditRequest },
