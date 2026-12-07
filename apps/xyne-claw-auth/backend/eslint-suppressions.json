@@ -286,7 +286,7 @@
   },
   "src/routes/webhook.ts": {
     "no-restricted-globals": {
-      "count": 3
+      "count": 2
     }
   },
   "src/services/bitbucket-stats.ts": {
@@ -367,6 +367,11 @@
   "src/surfaces/spaces/client.ts": {
     "no-restricted-globals": {
       "count": 3
+    }
+  },
+  "src/surfaces/spaces/mention-dispatch.ts": {
+    "no-restricted-globals": {
+      "count": 1
     }
   }
 }

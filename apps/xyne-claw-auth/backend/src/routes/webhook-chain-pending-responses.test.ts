@@ -4,7 +4,12 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const webhookSrc = readFileSync(resolve(here, "./webhook.ts"), "utf8");
+// The handlers and queue drains moved to surfaces/spaces/mention-dispatch.ts
+// in the XYNE-67486 pure-move split; reading the pair concatenated keeps
+// these source pins pointed at their targets wherever they now live.
+const webhookSrc =
+  readFileSync(resolve(here, "./webhook.ts"), "utf8") +
+  readFileSync(resolve(here, "../surfaces/spaces/mention-dispatch.ts"), "utf8");
 
 // Copilot and Verify Responses agents finish through pendingResponses while
 // result.text is empty. The pending-response branch used to return before the

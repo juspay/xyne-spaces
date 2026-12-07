@@ -15,7 +15,13 @@ import { describe, expect, it } from "vitest";
  */
 
 const SRC = join(__dirname, "..");
-const webhook = readFileSync(join(SRC, "routes/webhook.ts"), "utf8");
+// The handlers moved to surfaces/spaces/mention-dispatch.ts in the
+// XYNE-67486 pure-move split. These pins search text and slice between
+// markers that pair up inside one function, so reading the two files
+// concatenated keeps every assertion's meaning unchanged.
+const webhook =
+  readFileSync(join(SRC, "routes/webhook.ts"), "utf8") +
+  readFileSync(join(SRC, "surfaces/spaces/mention-dispatch.ts"), "utf8");
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

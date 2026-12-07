@@ -4,7 +4,11 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const webhookSrc = readFileSync(resolve(here, "./webhook.ts"), "utf8");
+// The code these pin moved to surfaces/spaces/mention-dispatch.ts in the
+// XYNE-67486 pure-move split; the assertions are unchanged. Note that the two
+// `not.toMatch` pins below pass vacuously against the wrong file, so this path
+// matters more than it looks.
+const webhookSrc = readFileSync(resolve(here, "../surfaces/spaces/mention-dispatch.ts"), "utf8");
 
 // Regression pins for the two places a Spaces run used to take its identity
 // from something that is not evidence of identity.
