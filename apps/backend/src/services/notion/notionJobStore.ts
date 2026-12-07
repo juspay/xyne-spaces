@@ -35,6 +35,8 @@ const KEY = (id: string) => `notionmig:job:${id}`;
 const USER_INDEX = (workspaceId: string, userId: string) => `notionmig:user:${workspaceId}:${userId}`;
 const CLAIM = (id: string) => `notionmig:claim:${id}`;
 const PENDING = (nonce: string) => `notionmig:pat:${nonce}`;
+const WAITING = (workspaceId: string, pageKey: string) => `notionmig:waiting:${workspaceId}:${pageKey}`;
+const WAITING_TTL_SECONDS = 60 * 60 * 24 * 90;
 
 // A running phase saves at least this often; a job silent for longer lost its process.
 export const NOTION_JOB_HEARTBEAT_MS = 30_000;
@@ -87,5 +89,26 @@ export const notionJobStore = {
   async takePersonalToken(nonce: string): Promise<string | null> {
     const result = await redis().multi().get(PENDING(nonce)).del(PENDING(nonce)).exec();
     return (result?.[0]?.[1] as string | null | undefined) ?? null;
+  },
+
+  /** A page that failed for this user (no creator on Spaces): tell them when someone brings it in. Kept 90 days. */
+  async addWaiting(workspaceId: string, pages: Array<{ key: string; title: string }>, userId: string): Promise<void> {
+    if (!pages.length) return;
+    const pipe = redis().pipeline();
+    for (const p of pages) pipe.hset(WAITING(workspaceId, p.key), userId, p.title).expire(WAITING(workspaceId, p.key), WAITING_TTL_SECONDS);
+    await pipe.exec();
+  },
+  /** Who was waiting for each of these pages (user id → page title), and forget them. */
+  async takeWaiting(workspaceId: string, pageKeys: string[]): Promise<Map<string, Record<string, string>>> {
+    const out = new Map<string, Record<string, string>>();
+    if (!pageKeys.length) return out;
+    const pipe = redis().multi();
+    for (const key of pageKeys) pipe.hgetall(WAITING(workspaceId, key)).del(WAITING(workspaceId, key));
+    const results = (await pipe.exec()) ?? [];
+    pageKeys.forEach((key, i) => {
+      const waiting = results[i * 2]?.[1] as Record<string, string> | undefined;
+      if (waiting && Object.keys(waiting).length) out.set(key, waiting);
+    });
+    return out;
   },
 };

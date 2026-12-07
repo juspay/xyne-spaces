@@ -9,7 +9,7 @@ import { zql } from '../../queries';
 export class CanvasParticipantsACL extends BaseACL<'canvas_participants'> {
 
   private roleRank(role: CanvasRole): number {
-    return role === CanvasRole.OWNER ? 3 : role === CanvasRole.EDITOR ? 2 : role === CanvasRole.VIEWER ? 1 : 0;
+    return role === CanvasRole.OWNER ? 4 : role === CanvasRole.EDITOR ? 3 : role === CanvasRole.COMMENTER ? 2 : role === CanvasRole.VIEWER ? 1 : 0;
   }
 
   private strongerRole(a: CanvasRole | null, b: CanvasRole | null): CanvasRole | null {

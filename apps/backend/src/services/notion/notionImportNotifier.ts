@@ -1,7 +1,10 @@
 /**
- * Tells a user their OAuth Notion import is ready to organise, wherever they are in the app: a toast
- * (notification) and an Activity item, like collectionIngestionNotifier. The Activity item is removed
- * once they import or discard, so it never lingers as a stale to-do. Never breaks the import.
+ * Tells a user about their Notion import wherever they are in the app: a toast (notification) and an
+ * Activity item, like collectionIngestionNotifier.
+ * - Ready to organise: removed once they import or discard, so it never lingers as a stale to-do.
+ * - A page they were waiting on (it failed for them: no creator on Spaces) is now in Spaces: removed
+ *   once they import again.
+ * Never breaks the import.
  */
 import { ActivityClassification, NotificationType } from '@xyne/shared';
 import { notificationService } from '@/notification-service';
@@ -10,6 +13,8 @@ import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 
 const ACTIVITY_SOURCE = 'notion_import';
+const PAGE_AVAILABLE_SOURCE = 'notion_page_available';
+const pageAvailableId = (userId: string, pageKey: string) => `${userId}:${pageKey}`;
 
 interface ReadyJob {
   id: string;
@@ -66,5 +71,55 @@ export async function clearNotionImportActivity(job: Pick<ReadyJob, 'id' | 'user
       activityService.deleteActivitiesBySource(ACTIVITY_SOURCE, job.id));
   } catch (err) {
     logger.warn('[NotionMigration] Could not remove the ready-to-organise activity', { jobId: job.id, err: String(err) });
+  }
+}
+
+/** A page that failed in their import (no creator on Spaces) is now in Spaces: import again to get access. */
+export async function notifyNotionPageAvailable(userId: string, workspaceId: string, pageKey: string, title: string): Promise<void> {
+  const send = (): Promise<string> =>
+    notificationService.sendNotification(
+      userId,
+      NotificationType.NOTION_PAGE_AVAILABLE,
+      `“${title}” is now in Spaces`,
+      'It failed in your Notion import. Import from Notion again to get your access.',
+      { workspaceId, pageKey },
+      `/${workspaceId}/migrations/notion`,
+    );
+  try {
+    await send().catch(async (err: unknown) => {
+      if (!(err instanceof Error && /not initialized/i.test(err.message))) throw err;
+      await notificationService.initialize();
+      await send();
+    });
+  } catch (err) {
+    logger.warn('[NotionMigration] Could not send the page-available notification', { pageKey, err: String(err) });
+  }
+  try {
+    await runWithContext({ userId, workspaceId }, async () => {
+      await activityService.deleteActivitiesBySource(PAGE_AVAILABLE_SOURCE, pageAvailableId(userId, pageKey));
+      await activityService.createActivity({
+        userId,
+        actorId: userId,
+        actorAction: 'notion_page_available',
+        actionSource: PAGE_AVAILABLE_SOURCE,
+        actionSourceId: pageAvailableId(userId, pageKey),
+        workspaceId,
+        classification: ActivityClassification.ACTIONABLE,
+        blockId: title, // the page title, rendered by NotionPageAvailableActivity
+      });
+    });
+  } catch (err) {
+    logger.warn('[NotionMigration] Could not record the page-available activity', { pageKey, err: String(err) });
+  }
+}
+
+/** They imported again: the "now in Spaces" items for the pages this import reached are done. */
+export async function clearNotionPageAvailable(userId: string, workspaceId: string, pageKeys: string[]): Promise<void> {
+  if (!pageKeys.length) return;
+  try {
+    await runWithContext({ userId, workspaceId }, () =>
+      activityService.deleteActivitiesBySourceIds(PAGE_AVAILABLE_SOURCE, pageKeys.map(key => pageAvailableId(userId, key))));
+  } catch (err) {
+    logger.warn('[NotionMigration] Could not remove page-available activities', { err: String(err) });
   }
 }

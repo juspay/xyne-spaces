@@ -3,7 +3,8 @@
  * personal access token. The token reads every page they can see (content);
  * OAuth tells which pages they fully control and who created each page (a personal access token
  * can't look anyone up but its own creator). Their role on others' pages: full access → owner,
- * can edit (a write that changes nothing succeeds) → editor, otherwise viewer.
+ * can edit (a write that changes nothing succeeds) → editor, can comment (Notion returns its comments) →
+ * commenter, otherwise viewer.
  *
  *   POST /combined-import { token }        → token checked, held 10 min (encrypted) → Notion consent URL
  *   GET /oauth/callback                    → email must match → both → collect → awaiting_review (Organise)
@@ -29,12 +30,13 @@ import { runWithContext } from '@/database/tenant/context';
 import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionCollectResult, type NotionTokenSource } from '@/services/notion/notionApiCollector';
 import { NOTION_JOB_HEARTBEAT_MS, notionJobStore, type NotionImportJob } from '@/services/notion/notionJobStore';
 import { deleteStaging, downloadStaging, remoteStagingEnabled, uploadStaging } from '@/services/notion/notionStaging';
-import { notifyNotionImportReady } from '@/services/notion/notionImportNotifier';
+import { clearNotionPageAvailable, notifyNotionImportReady, notifyNotionPageAvailable } from '@/services/notion/notionImportNotifier';
 import {
   importNotionTree,
   listNotionPages,
   notionUsersOnSpaces,
   resolveNotionImportTarget,
+  type NotionImportEvents,
   type NotionImportPlan,
   type NotionPageAccess,
 } from '@/services/notion/notionCanvasImporter';
@@ -249,7 +251,8 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
 
   const items = collected.manifest.items;
   const kindOf = new Map(items.map(i => [i.id, i.kind]));
-  // Pages whose creator isn't on Spaces are never imported, so checking the user's access to them is wasted calls.
+  // A page whose creator isn't on Spaces is imported only by someone with full access (they own it), so for
+  // those only the full check matters: no edit write.
   const onSpaces = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () => notionUsersOnSpaces(users, job.workspaceId));
   const access: Record<string, NotionPageAccess> = {};
   let edit = 0;
@@ -258,14 +261,17 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
     // A database's rows live inside its canvas, which carries the database's level.
     if (item.parentId && kindOf.get(item.parentId) === 'database') continue;
     if (item.createdById && item.createdById === me.ownerId) continue; // theirs: they own it
-    if (!item.createdById || !onSpaces.has(item.createdById)) { skipped++; continue; } // will fail: creator not on Spaces
+    const creatorOnSpaces = Boolean(item.createdById && onSpaces.has(item.createdById));
     // Notion's search can miss pages (e.g. a sub-page shared through its parent), so ask OAuth directly.
     if (full.has(item.id) || await viaOAuth.canRead(item.id, item.kind)) access[item.id] = 'full';
+    else if (!creatorOnSpaces) skipped++; // not full and no creator on Spaces: it will fail
     else if (await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
+    // Notion returns a page's comments only where the token can comment: reading them told us (no extra call).
+    else if (item.kind === 'page' && collected.commentsDenied && !collected.commentsDenied.has(item.id)) access[item.id] = 'comment';
     else access[item.id] = 'view';
   }
   const counts = Object.values(access);
-  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'view').length} view only (edit checked with a write that changes nothing)${skipped ? `; ${skipped} skipped (creator not on Spaces)` : ''}`);
+  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'comment').length} can comment, ${counts.filter(a => a === 'view').length} view only (edit checked with a write that changes nothing)${skipped ? `; ${skipped} won't be imported (creator not on Spaces, no full access)` : ''}`);
   job.access = access;
   return collected;
 }
@@ -279,9 +285,9 @@ async function collectAndStage(job: ImportJob, read: () => Promise<NotionCollect
   if (collected.pages + collected.databases === 0) {
     throw new Error('Your personal access token can see no pages in this Notion workspace.');
   }
-  // Wait here for Organise. The importer places only the pages they created in Notion.
+  // Wait here for Organise. The importer places the pages they'll own (created them, or full access with no creator on Spaces).
   job.pages = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
-    listNotionPages(collected.dir, job.workspaceId, job.userId));
+    listNotionPages(collected.dir, job.workspaceId, job.userId, job.access ?? {}));
   const own = job.pages.filter(p => p.canPlace); // Organise shows only these
   const ownKeys = new Set(own.map(p => p.key));
   const top = own.filter(p => !p.parentKey || !ownKeys.has(p.parentKey)).length; // under someone else's page = top-level for them
@@ -308,10 +314,12 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
       if (!job.stagingDir && job.stagingPrefix) job.stagingDir = await downloadStaging(job.stagingPrefix);
       if (!job.stagingDir) throw new Error('The collected pages are no longer available — start the import again.');
       const dir = job.stagingDir;
+      const events: NotionImportEvents = { waiting: [], arrived: [] };
       await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
         const target = await resolveNotionImportTarget({ userId: job.userId, workspaceId: job.workspaceId });
-        job.summary = await importNotionTree(dir, target, plan);
+        job.summary = await importNotionTree(dir, target, plan, events);
       });
+      await tellWaiting(job, events);
     });
     job.status = 'completed';
     job.finishedAt = Date.now();
@@ -319,6 +327,26 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
     await persist(job, true);
   } catch (error) {
     await fail(job, error);
+  }
+}
+
+/**
+ * Pages that failed here wait for someone to bring them in; pages this import brought in for the first time
+ * tell whoever was waiting on them. Their own "now in Spaces" items for pages they now reached are done.
+ */
+async function tellWaiting(job: ImportJob, events: NotionImportEvents): Promise<void> {
+  try {
+    await notionJobStore.addWaiting(job.workspaceId, events.waiting, job.userId);
+    const waiting = await notionJobStore.takeWaiting(job.workspaceId, events.arrived.map(p => p.key));
+    for (const [pageKey, users] of waiting) {
+      for (const [userId, title] of Object.entries(users)) {
+        if (userId !== job.userId) await notifyNotionPageAvailable(userId, job.workspaceId, pageKey, title);
+      }
+    }
+    const reached = (job.pages ?? []).map(p => p.key).filter(key => !events.waiting.some(w => w.key === key));
+    await clearNotionPageAvailable(job.userId, job.workspaceId, reached);
+  } catch (err) {
+    addLog(job, `! Could not record or send "now in Spaces" notices: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

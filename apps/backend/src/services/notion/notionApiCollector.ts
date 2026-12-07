@@ -85,6 +85,11 @@ export interface NotionCollectResult {
   warnings: string[];
   failures: NotionCollectFailure[];
   manifest: NotionManifest;
+  /**
+   * Pages whose comments Notion refused (404) — the token can only view them; it returns comments only
+   * where it can comment or more. Null when comments weren't read at all, so nothing can be told.
+   */
+  commentsDenied: Set<string> | null;
 }
 
 /** Where the collector gets its access token. A plain string never changes (personal access tokens). */
@@ -112,6 +117,7 @@ export class NotionApiCollector {
   private readonly failures: NotionCollectFailure[] = [];
   private files = 0;
   private commentsUnavailable = false;
+  private commentsDenied = new Set<string>();
   private readonly commentsByPage = new Map<string, NotionComment[]>();
 
   constructor(private readonly auth: string | NotionTokenSource) {}
@@ -355,6 +361,7 @@ export class NotionApiCollector {
       warnings: this.warnings,
       failures: this.failures,
       manifest,
+      commentsDenied: this.commentsUnavailable ? null : this.commentsDenied,
     };
   }
 
@@ -376,6 +383,12 @@ export class NotionApiCollector {
         if (/\b403\b|restricted_resource|insufficient/i.test(message)) {
           this.commentsUnavailable = true;
           this.failures.push({ what: 'comments', title: 'All pages', reason: 'Comments were not imported: Notion refused to return them for this token.' });
+          return;
+        }
+        // View-only page: Notion's API hides its comments (404) though the app shows them. Not a failure —
+        // they come in when someone who can comment imports it.
+        if (target.id === pageId && /\b404\b|object_not_found/.test(message)) {
+          this.commentsDenied.add(pageId);
           return;
         }
         this.failures.push({ what: 'comments', title: page.title, reason: message, pageId });

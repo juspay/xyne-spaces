@@ -28,6 +28,7 @@ import {
   AutoDraftMode,
   CanvasVisibility,
   CanvasRole,
+  CANVAS_COMMENT_ROLES,
   CanvasCommentThreadStatus,
   BookmarkEntityType,
   UserPresenceStatus,
@@ -743,13 +744,14 @@ async function hasCanvasVersionEditAccess(
   tx: AnyTransaction,
   canvas: { id: string; createdBy: string },
   userId: string,
+  roles: CanvasRole[] = [CanvasRole.EDITOR, CanvasRole.OWNER],
 ): Promise<boolean> {
   if (canvas.createdBy === userId) return true;
 
   const participant = await tx.run(
     zql.canvas_participants
       .where('canvasId', canvas.id)
-      .where('role', 'IN', [CanvasRole.EDITOR, CanvasRole.OWNER])
+      .where('role', 'IN', roles)
       .where(({ or, cmp, exists: ex }: any) =>
         or(
           cmp('userId', userId),
@@ -780,8 +782,9 @@ async function assertCanvasCommentEditAccess(
     throw new Error('Canvas not found');
   }
 
-  const canEdit = await hasCanvasVersionEditAccess(tx, canvas, userId);
-  if (!canEdit) {
+  // Commenters may comment too; editing the content stays Editor/Owner.
+  const canComment = await hasCanvasVersionEditAccess(tx, canvas, userId, CANVAS_COMMENT_ROLES);
+  if (!canComment) {
     throw new Error('You do not have permission to comment on this canvas');
   }
 
@@ -10046,7 +10049,7 @@ export function createMutators(
 
             let strongestRole: CanvasRole | null = null;
             const roleRank = (role: CanvasRole | null): number =>
-              role === CanvasRole.OWNER ? 3 : role === CanvasRole.EDITOR ? 2 : role === CanvasRole.VIEWER ? 1 : 0;
+              role === CanvasRole.OWNER ? 4 : role === CanvasRole.EDITOR ? 3 : role === CanvasRole.COMMENTER ? 2 : role === CanvasRole.VIEWER ? 1 : 0;
 
             for (const sharedParticipant of sharedParticipants) {
               if (!sharedParticipant.channelId) continue;
