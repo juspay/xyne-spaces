@@ -302,7 +302,12 @@ async function loginAsUser(userAlias: string): Promise<StoredUser> {
   const page = testContext.activePage;
   const response = await page.request.post(
     `${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`,
-    { data: {} }
+    {
+      data: {},
+      headers: {
+        'x-device-id': randomUUID(),
+      },
+    }
   );
   assert.equal(
     response.ok(),
