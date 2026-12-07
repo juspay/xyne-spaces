@@ -38,7 +38,7 @@ import mime from 'mime';
 import { logger } from '@/utils/logger';
 import { withWaitingLock } from '@/utils/waitingLock';
 import { createRedisClient } from '@/services/redisFactory';
-import { NOTION_MANIFEST_FILE, NOTION_REF_PREFIX, USER_MENTION_TOKEN, type NotionCollectFailure, type NotionComment, type NotionManifest } from './notionApiCollector';
+import { NOTION_MANIFEST_FILE, NOTION_REF_PREFIX, USER_MENTION_TOKEN, type NotionCollectFailure, type NotionComment, type NotionManifest, type NotionUser } from './notionApiCollector';
 
 const NOTION_ID = /\s([0-9a-f]{32})$/i;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
@@ -166,7 +166,7 @@ async function loadStaged(root: string, workspaceId: string) {
   const files = manifest ? manifest.items.map(i => path.join(root, i.relPath)) : await walk(root);
   return {
     nodes: buildTree(root, files),
-    owners: await resolveOwners(manifest, workspaceId),
+    owners: await resolveOwners(manifest?.users ?? [], workspaceId),
     createdBy: new Map(manifest?.items.map(i => [i.id, i.createdById]) ?? []),
     commentsByPage: new Map(manifest?.items.map(i => [i.id, i.comments ?? []]) ?? []),
     usersById: new Map(manifest?.users.map(u => [u.id, u]) ?? []),
@@ -656,16 +656,16 @@ async function readManifest(root: string): Promise<NotionManifest | null> {
   }
 }
 
-async function resolveOwners(manifest: NotionManifest | null, workspaceId: string): Promise<Map<string, SpacesUserRef>> {
+async function resolveOwners(notionUsers: NotionUser[], workspaceId: string): Promise<Map<string, SpacesUserRef>> {
   const byNotionId = new Map<string, SpacesUserRef>();
-  const emails = [...new Set((manifest?.users ?? []).map(u => u.email).filter((e): e is string => Boolean(e)))];
+  const emails = [...new Set(notionUsers.map(u => u.email).filter((e): e is string => Boolean(e)))];
   if (emails.length === 0) return byNotionId;
   const users = await db.user.findMany({
     where: { workspaceId, email: { in: emails, mode: 'insensitive' } },
     select: { id: true, name: true, email: true, displayName: true },
   });
   const byEmail = new Map(users.map(u => [u.email.toLowerCase(), u]));
-  for (const nu of manifest?.users ?? []) {
+  for (const nu of notionUsers) {
     const match = nu.email ? byEmail.get(nu.email) : undefined;
     if (match) {
       byNotionId.set(nu.id, {
@@ -674,6 +674,11 @@ async function resolveOwners(manifest: NotionManifest | null, workspaceId: strin
     }
   }
   return byNotionId;
+}
+
+/** Notion user ids that map to a Spaces user in this workspace (by email): only their pages can be imported. */
+export async function notionUsersOnSpaces(notionUsers: NotionUser[], workspaceId: string): Promise<Set<string>> {
+  return new Set((await resolveOwners(notionUsers, workspaceId)).keys());
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -33,6 +33,7 @@ import { notifyNotionImportReady } from '@/services/notion/notionImportNotifier'
 import {
   importNotionTree,
   listNotionPages,
+  notionUsersOnSpaces,
   resolveNotionImportTarget,
   type NotionImportPlan,
   type NotionPageAccess,
@@ -248,19 +249,23 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
 
   const items = collected.manifest.items;
   const kindOf = new Map(items.map(i => [i.id, i.kind]));
+  // Pages whose creator isn't on Spaces are never imported, so checking the user's access to them is wasted calls.
+  const onSpaces = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () => notionUsersOnSpaces(users, job.workspaceId));
   const access: Record<string, NotionPageAccess> = {};
   let edit = 0;
+  let skipped = 0;
   for (const item of items) {
     // A database's rows live inside its canvas, which carries the database's level.
     if (item.parentId && kindOf.get(item.parentId) === 'database') continue;
     if (item.createdById && item.createdById === me.ownerId) continue; // theirs: they own it
+    if (!item.createdById || !onSpaces.has(item.createdById)) { skipped++; continue; } // will fail: creator not on Spaces
     // Notion's search can miss pages (e.g. a sub-page shared through its parent), so ask OAuth directly.
     if (full.has(item.id) || await viaOAuth.canRead(item.id, item.kind)) access[item.id] = 'full';
     else if (await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
     else access[item.id] = 'view';
   }
   const counts = Object.values(access);
-  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'view').length} view only (edit checked with a write that changes nothing)`);
+  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'view').length} view only (edit checked with a write that changes nothing)${skipped ? `; ${skipped} skipped (creator not on Spaces)` : ''}`);
   job.access = access;
   return collected;
 }
