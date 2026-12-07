@@ -136,6 +136,11 @@ export class XAppStream {
   /** Per desk: its single ingest queue (one writer per desk; desks do not wait on each other). */
   private readonly chains = new Map<string, Promise<unknown>>();
   private timers: NodeJS.Timeout[] = [];
+  private readonly background = new Set<Promise<unknown>>();
+  private track(task: Promise<unknown>): void {
+    this.background.add(task);
+    void task.finally(() => this.background.delete(task)).catch(error => logger.error(`${TAG} Background task failed`, { error }));
+  }
   readonly done: Promise<void>;
 
   constructor(
@@ -170,7 +175,7 @@ export class XAppStream {
 
   private startTimers(): void {
     const renew = setInterval(() => {
-      this.deps
+      this.track(this.deps
         .renewLease(this.lease)
         .then((ok) => {
           if (!ok) this.stop('lease lost');
@@ -178,7 +183,7 @@ export class XAppStream {
         .catch((error: unknown) => {
           // Not proof the lease is gone; the next renewal decides.
           logger.warn(`${TAG} Lease renewal errored`, { appKey: this.group.appKey, error: String(error) });
-        });
+        }));
     }, LEASE_RENEW_MS);
     const watchdog = setInterval(() => {
       // Only a stream X has answered can stall; an attempt still waiting is bounded by its own timeout.
@@ -231,9 +236,12 @@ export class XAppStream {
         await this.sleep(xReconnectDelayMs(failure, attempt));
       }
     } finally {
+      // Join gap repair and its DB/queue work while lease renewal is alive.
+      while (this.background.size > 0) await Promise.all([...this.background]);
       // The lease is renewed until the message being written (if any) is done.
       await Promise.all([...this.chains.values()].map((chain) => chain.catch(() => undefined)));
       this.timers.forEach(clearInterval);
+      while (this.background.size > 0) await Promise.all([...this.background]);
       await this.deps.releaseLease(this.lease);
     }
   }
@@ -332,9 +340,9 @@ export class XAppStream {
   }
 
   private repairGap(sourceIds: string[], gap: XGap): void {
-    void this.deps
+    this.track(this.deps
       .onGap(sourceIds, gap, (sourceId, item) => this.enqueue(sourceId, item, 'gap-repair'), () => this.stopped)
-      .catch((error) => logger.error(`${TAG} Gap repair failed`, { appKey: this.group.appKey, error: String(error) }));
+      .catch((error) => logger.error(`${TAG} Gap repair failed`, { appKey: this.group.appKey, error: String(error) })));
   }
 
   private ingestOne(sourceId: string, item: XInboundItem, origin: string): Promise<XEnqueueResult> {
@@ -363,6 +371,7 @@ export class XStreamSupervisor {
   private readonly streams = new Map<string, XAppStream>();
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private reconciliation: Promise<void> | undefined;
 
   constructor(private readonly deps: XStreamDeps) {}
 
@@ -379,6 +388,7 @@ export class XStreamSupervisor {
     this.running = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.reconciliation;
     const streams = [...this.streams.values()];
     streams.forEach((s) => s.stop('shutdown'));
     await Promise.all(streams.map((s) => s.done));
@@ -387,6 +397,10 @@ export class XStreamSupervisor {
 
   async reconcile(): Promise<void> {
     if (!this.running) return;
+    return this.reconciliation ??= this.reconcileOnce().finally(() => { this.reconciliation = undefined; });
+  }
+  private async reconcileOnce(): Promise<void> {
+    if (!this.running) return;
     let groups: XAppGroup[];
     try {
       groups = await this.deps.loadGroups();
@@ -394,6 +408,7 @@ export class XStreamSupervisor {
       logger.error(`${TAG} Failed to load X accounts`, { error: String(error) });
       return;
     }
+    if (!this.running) return;
     const wanted = new Map(groups.map((g) => [g.appKey, g]));
 
     for (const [appKey, stream] of this.streams) {
@@ -420,6 +435,7 @@ export class XStreamSupervisor {
     for (const [appKey, group] of wanted) {
       if (this.streams.has(appKey)) continue;
       const lease = await this.deps.acquireLease(appKey);
+      if (lease && !this.running) { await this.deps.releaseLease(lease); return; }
       if (!lease) continue; // another worker owns this app
       this.streams.set(appKey, new XAppStream(group, lease, this.deps));
     }

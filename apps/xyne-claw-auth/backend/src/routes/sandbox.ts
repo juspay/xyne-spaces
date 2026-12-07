@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router } from "express";
 import { asyncHandler, ok } from "../lib/http.js";
 import { SBX_GIT } from "xyne-claw-shared";
@@ -34,7 +35,7 @@ router.get("/repos", asyncHandler(async (req, res) => {
 }));
 
 /** Raw effective config for the Environments page's "Raw config" tab. Admin only: it carries every setup command. */
-router.get("/repos/:key", requireClawAdmin, asyncHandler(async (req, res) => {
+router.get("/repos/:key", trackHttpHandler(requireClawAdmin), asyncHandler(async (req, res) => {
   const key = String(req.params["key"] ?? "");
   const configs = await loadEffectiveRepoConfigs();
   const config = Object.hasOwn(configs, key) ? configs[key] : undefined;
@@ -52,9 +53,9 @@ router.get("/repos/:key", requireClawAdmin, asyncHandler(async (req, res) => {
  *
  * GET /api/v1/sandbox/sbx-git-repos → { success, data: [{ key, path }] }
  */
-router.get("/sbx-git-repos", (_req, res) => {
+router.get("/sbx-git-repos", trackHttpHandler((_req, res) => {
   const data = Object.entries(SBX_GIT.repoPaths).map(([key, path]) => ({ key, path }));
   ok(res, data);
-});
+}));
 
 export default router;

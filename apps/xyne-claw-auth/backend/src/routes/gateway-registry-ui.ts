@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Gateway Registry UI routes
  *
@@ -188,7 +189,7 @@ router.get("/my-requests", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── GET /requests — pending queue (admin only) ────────────────────────────────
-router.get("/requests", requireClawAdmin, asyncHandler(async (_req: Request, res: Response) => {
+router.get("/requests", trackHttpHandler(requireClawAdmin), asyncHandler(async (_req: Request, res: Response) => {
   const tenant = resolveTenant();
   const requests = await prisma.gatewayServiceRequest.findMany({
     where: { tenantUniqueId: tenant, status: "pending" },
@@ -198,7 +199,7 @@ router.get("/requests", requireClawAdmin, asyncHandler(async (_req: Request, res
 }));
 
 // ── POST /requests/:id/approve — admin: write it live ─────────────────────────
-router.post("/requests/:id/approve", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/requests/:id/approve", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const reviewerId = requireRequester(req);
   const tenant = resolveTenant();
   const request = await prisma.gatewayServiceRequest.findUnique({ where: { id: req.params.id } });
@@ -230,7 +231,7 @@ router.post("/requests/:id/approve", requireClawAdmin, asyncHandler(async (req: 
 }));
 
 // ── POST /requests/:id/reject — admin ─────────────────────────────────────────
-router.post("/requests/:id/reject", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/requests/:id/reject", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const reviewerId = requireRequester(req);
   const tenant = resolveTenant();
   const request = await prisma.gatewayServiceRequest.findUnique({ where: { id: req.params.id } });
@@ -264,7 +265,7 @@ router.get("/:serviceName", asyncHandler(async (req: Request<{ serviceName: stri
 }));
 
 // ── DELETE /:serviceName — deregister a live service (admin only) ─────────────
-router.delete("/:serviceName", requireClawAdmin, asyncHandler(async (req: Request<{ serviceName: string }>, res: Response) => {
+router.delete("/:serviceName", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ serviceName: string }>, res: Response) => {
   const userId = requireRequester(req);
   const tenant = resolveTenant();
   const serviceName = requireNonEmptyString(req.params.serviceName, "serviceName");

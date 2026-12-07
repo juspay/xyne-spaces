@@ -23,9 +23,20 @@ export class Session {
   private readonly routerUrl: string;
   private readonly k8sClient: CustomObjectsApi;
   private destroyed = false;
+  private destroyPromise: Promise<void> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly idleTimeoutMs: number;
-  private readonly exitHandler: () => void;
+  private static readonly sessions = new Set<Session>();
+  private static draining = false;
+
+  static beginDrain(): void {
+    Session.draining = true;
+    for (const session of Session.sessions) session.clearIdleTimer();
+  }
+
+  static async shutdownAll(): Promise<void> {
+    await Promise.all([...Session.sessions].map(session => session.destroy()));
+  }
 
   constructor(options: SessionConstructorOptions) {
     this.id = options.sandboxId;
@@ -37,18 +48,7 @@ export class Session {
     this.commands = new CommandsModule(this);
     this.files = new FilesystemModule(this);
 
-    this.exitHandler = () => { void this.destroy(); };
-    process.once("SIGTERM", this.exitHandler);
-    process.once("SIGINT", this.exitHandler);
-    // Do NOT register uncaughtException/unhandledRejection handlers.
-    // Node doesn't actually terminate on those by default, but registering
-    // a one-shot here means *any unrelated rejection in the host process*
-    // (e.g. a failing git fetch in worktree setup) triggers destroy() on
-    // every live Session — which DELETEs the underlying SandboxClaim via
-    // K8s API. That caused the ~5-min claim-churn cycle that matched the
-    // worktree git-fetch retry deadline. Fail-loud is fine; cleanup
-    // happens via SIGTERM (pod shutdown) and the SandboxClaim's own
-    // shutdownTime / idle timer.
+    Session.sessions.add(this);
 
     this.resetIdleTimer();
   }
@@ -71,33 +71,31 @@ export class Session {
     throw new Error(`Timed out waiting for sandbox ${this.id} to become ready.`);
   }
 
-  async destroy(): Promise<void> {
-    if (this.destroyed) {
-      return;
-    }
-
+  destroy(): Promise<void> {
+    if (this.destroyPromise) return this.destroyPromise;
     this.destroyed = true;
     this.clearIdleTimer();
-    process.off("SIGTERM", this.exitHandler);
-    process.off("SIGINT", this.exitHandler);
-    process.off("uncaughtException", this.exitHandler);
-    process.off("unhandledRejection", this.exitHandler);
-
-    // Idempotent delete: the claim may already be gone (idle/shutdown timer,
-    // a concurrent destroy, or operator cleanup). A 404 here is success, not
-    // an error — and this call often runs un-awaited from timers, so a thrown
-    // 404 surfaces as an unhandledRejection in the host process.
-    try {
-      await this.k8sClient.deleteNamespacedCustomObject({
-        group: SANDBOX_CLAIMS_GROUP,
-        version: SANDBOX_CLAIMS_VERSION,
-        namespace: this.namespace,
-        plural: SANDBOX_CLAIMS_PLURAL,
-        name: this.claimName,
-      });
-    } catch (err) {
-      if ((err as { code?: number }).code !== 404) throw err;
-    }
+    const close = async (): Promise<void> => {
+      try {
+        await this.k8sClient.deleteNamespacedCustomObject({
+          group: SANDBOX_CLAIMS_GROUP,
+          version: SANDBOX_CLAIMS_VERSION,
+          namespace: this.namespace,
+          plural: SANDBOX_CLAIMS_PLURAL,
+          name: this.claimName,
+        });
+      } catch (error) {
+        if ((error as { code?: number }).code !== 404) throw error;
+      }
+      Session.sessions.delete(this);
+    };
+    this.destroyPromise = close().catch(error => {
+      // Retain failed claims for an explicit retry and report incomplete drain.
+      this.destroyed = false;
+      this.destroyPromise = undefined;
+      throw error;
+    });
+    return this.destroyPromise;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -141,7 +139,8 @@ export class Session {
 
   private resetIdleTimer(): void {
     this.clearIdleTimer();
-    this.idleTimer = setTimeout(() => { void this.destroy(); }, this.idleTimeoutMs);
+    if (Session.draining) return;
+    this.idleTimer = setTimeout(() => { void this.destroy().catch(error => console.error('[kata-session] idle claim cleanup failed', error)); }, this.idleTimeoutMs);
     this.idleTimer.unref();
   }
 

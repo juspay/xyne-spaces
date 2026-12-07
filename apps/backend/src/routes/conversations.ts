@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { replyToConversationClient } from '@xyne/shared';
 import { ConversationController } from '../controllers/conversationController';
@@ -18,7 +19,7 @@ const encryptedReply = encryptedRoute(replyToConversationClient, {
 // Keep replyToConversation for file upload handling
 // encryptedRoute runs after multer (it fills req.body); see middleware/encryptedRoute.ts for
 // the request (CEK → DEK) and response (DEK → CEK) steps.
-router.post('/:conversationId/messages', uploadMultiple, ...encryptedReply, conversationController.replyToConversation);
+router.post('/:conversationId/messages', trackHttpHandler(uploadMultiple), ...encryptedReply, trackHttpHandler(conversationController.replyToConversation));
 
 // Disabled (LLM)
 // router.get('/:conversationId/summary', conversationController.getSummary);

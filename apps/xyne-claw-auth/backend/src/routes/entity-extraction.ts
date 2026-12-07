@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Entity extraction API.
  *
@@ -114,7 +115,7 @@ const NO_WORKSPACE =
  * Start type discovery for a channel. Returns immediately; the run pauses at
  * type approval.
  */
-router.post("/channels/:channelId/runs", async (req: Request, res: Response) => {
+router.post("/channels/:channelId/runs", trackHttpHandler(async (req: Request, res: Response) => {
   const channelId = String(req.params["channelId"] ?? "");
   const workspaceId = await workspaceForChannel(req, channelId);
   if (!workspaceId) return res.status(400).json({ error: NO_WORKSPACE });
@@ -154,24 +155,24 @@ router.post("/channels/:channelId/runs", async (req: Request, res: Response) => 
 
   logger.info("[entity-extraction-api] run started", { runId: run.id, channelId });
   return res.status(202).json({ runId: run.id, status: run.status });
-});
+}));
 
 /** GET /runs/:runId — run status and progress. */
-router.get("/runs/:runId", async (req: Request, res: Response) => {
+router.get("/runs/:runId", trackHttpHandler(async (req: Request, res: Response) => {
   const run = await loadRun(String(req.params["runId"] ?? ""));
   if (!run) return res.status(404).json({ error: "Run not found" });
   return res.json(run);
-});
+}));
 
 /** GET /runs/:runId/types — types awaiting approval, plus what was dropped. */
-router.get("/runs/:runId/types", async (req: Request, res: Response) => {
+router.get("/runs/:runId/types", trackHttpHandler(async (req: Request, res: Response) => {
   const run = await loadRun(String(req.params["runId"] ?? ""));
   if (!run) return res.status(404).json({ error: "Run not found" });
   if (!run.proposedTypes) {
     return res.status(409).json({ error: "Types not proposed yet", status: run.status });
   }
   return res.json(run.proposedTypes);
-});
+}));
 
 /**
  * POST /runs/:runId/types — approve the types. In the current types-only scope
@@ -184,7 +185,7 @@ router.get("/runs/:runId/types", async (req: Request, res: Response) => {
  *
  * Anything not named in `approve` is skipped, so approving is explicit.
  */
-router.post("/runs/:runId/types", async (req: Request, res: Response) => {
+router.post("/runs/:runId/types", trackHttpHandler(async (req: Request, res: Response) => {
   const run = await loadRun(String(req.params["runId"] ?? ""));
   if (!run) return res.status(404).json({ error: "Run not found" });
   const workspaceId = run.workspaceId;
@@ -272,14 +273,14 @@ router.post("/runs/:runId/types", async (req: Request, res: Response) => {
     vespaSync: vespaSync.ok ? "ok" : "failed",
     ...(vespaSync.error ? { vespaSyncError: vespaSync.error } : {}),
   });
-});
+}));
 
 /**
  * POST /channels/:channelId/resync-types
  * Re-push the channel's approved type set to Vespa. Needed when a sync failed
  * at approval time, or when a full channel re-ingest cleared `entityTypes`.
  */
-router.post("/channels/:channelId/resync-types", async (req: Request, res: Response) => {
+router.post("/channels/:channelId/resync-types", trackHttpHandler(async (req: Request, res: Response) => {
   const channelId = String(req.params["channelId"] ?? "");
   const workspaceId = await workspaceForChannel(req, channelId);
   if (!workspaceId) return res.status(400).json({ error: NO_WORKSPACE });
@@ -291,6 +292,6 @@ router.post("/channels/:channelId/resync-types", async (req: Request, res: Respo
     vespaSync: result.ok ? "ok" : "failed",
     ...(result.error ? { error: result.error } : {}),
   });
-});
+}));
 
 export { router as entityExtractionRouter };

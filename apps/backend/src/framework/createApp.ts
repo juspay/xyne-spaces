@@ -1,4 +1,4 @@
-import express, { type Application } from 'express';
+import express, { type Application, type RequestHandler } from 'express';
 import helmet from 'helmet';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
@@ -28,8 +28,9 @@ import { mountTypedRoutes } from './api';
  * app.ts then adds the routes that have no contract yet; they get every request the typed
  * routes did not answer. The gate does not enforce yet (migration plan, phase 4).
  */
-export function createApp(): Application {
+export function createApp(admission?: RequestHandler): Application {
   const app = express();
+  if (admission) app.use(admission);
 
   // 1. Contract gate.
   app.use(contractGate({ enforce: false }));

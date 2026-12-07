@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Search Evals router — composed from focused sub-routers. Mounted behind
  * requireAuth + requireSearchEvalAccess in main.ts (CLAW_ADMIN or the
@@ -10,9 +11,9 @@ import { searchEvalExportRouter } from "./export.js";
 import { searchEvalRankProfilesRouter } from "./rank-profiles.js";
 
 const router = Router();
-router.use(searchEvalSheetsRouter);
-router.use(searchEvalRunsRouter);
-router.use(searchEvalExportRouter);
-router.use(searchEvalRankProfilesRouter);
+router.use(trackHttpHandler(searchEvalSheetsRouter));
+router.use(trackHttpHandler(searchEvalRunsRouter));
+router.use(trackHttpHandler(searchEvalExportRouter));
+router.use(trackHttpHandler(searchEvalRankProfilesRouter));
 
 export { router as searchEvalsRouter };

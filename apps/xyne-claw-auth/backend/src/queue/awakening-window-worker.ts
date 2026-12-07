@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * The per-agent window pipeline: resolve channels → collect → score → gate →
  * render → dispatch.
@@ -258,10 +259,10 @@ async function processWindow(job: Job<AwakeningWindowJobData>): Promise<void> {
 export function initAwakeningWindowWorker(): Worker<AwakeningWindowJobData> {
   if (worker) return worker;
 
-  worker = new Worker<AwakeningWindowJobData>(WINDOW_QUEUE_NAME, processWindow, {
+  worker = registerWorker(new Worker<AwakeningWindowJobData>(WINDOW_QUEUE_NAME, processWindow, {
     connection: redisService.getConnection(),
     concurrency: Number(process.env["AWAKENING_WINDOW_CONCURRENCY"] ?? 5),
-  });
+  }));
 
   worker.on("failed", (job, err) =>
     log.error(`[awakening] window job ${job?.data.agentId ?? job?.id} failed: ${err.message}`),

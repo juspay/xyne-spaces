@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Internal platform model listing — called by claw-auth's litellm-models
  * endpoint when an agent has no own-key LiteLLM credential (the normal case:
@@ -29,7 +30,7 @@ const log = createLogger("litellm-models");
 
 export const litellmModelsRouter = Router();
 
-litellmModelsRouter.get("/internal/litellm/models", validateS2SKey, async (_req: Request, res: Response) => {
+litellmModelsRouter.get("/internal/litellm/models", trackHttpHandler(validateS2SKey), trackHttpHandler(async (_req: Request, res: Response) => {
   try {
     // Empty when LITELLM_API_KEY is unset — the caller's "hide the picker"
     // contract, not an error.
@@ -41,4 +42,4 @@ litellmModelsRouter.get("/internal/litellm/models", validateS2SKey, async (_req:
     log.error(`[litellm-models] platform listing failed: ${message}`);
     res.status(500).json({ success: false, error: message });
   }
-});
+}));

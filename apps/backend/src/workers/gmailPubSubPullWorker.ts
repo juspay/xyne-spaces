@@ -187,8 +187,8 @@ class GmailPubSubPullWorker {
     // close() flushes pending acks/nacks; unacked messages go back to the subscription.
     await subscription.close();
     this.subscription = null;
-    this.stopping = false;
     logger.info(`${TAG} stopped`);
+    if (timedOut) throw new Error(`${TAG} incomplete message drain`);
   }
 }
 

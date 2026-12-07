@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -17,7 +18,7 @@ class ScheduledMessageQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<ScheduledMessageJobData>('scheduled-messages', {
+      this.queue = registerShutdownQueue(new Bull<ScheduledMessageJobData>('scheduled-messages', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -36,7 +37,7 @@ class ScheduledMessageQueue {
           stalledInterval: 30000,
           maxStalledCount: 2,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

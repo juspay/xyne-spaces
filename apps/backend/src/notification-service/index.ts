@@ -90,6 +90,7 @@ export class NotificationService {
       this.logger.info('Notification service shutdown completed');
     } catch (error) {
       this.logger.error('Error during notification service shutdown:', error);
+      throw error;
     }
   }
 }

@@ -1,3 +1,4 @@
+import { managedTimeout } from '../lib/shutdown-resources.js';
 /**
  * Memory Cron Service (xyne-claw-auth)
  *
@@ -635,7 +636,7 @@ function scheduleNextRun(): void {
     inMs: String(msUntilRun),
   });
 
-  setTimeout(async () => {
+  managedTimeout(async () => {
     try {
       // Multi-replica guard: every pod arms this timer; only the pod that wins
       // the date-scoped Redis lock actually runs the sync (cron-leader-lock.ts).

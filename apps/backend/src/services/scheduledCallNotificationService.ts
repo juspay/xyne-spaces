@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import { updateParticipantMeetingStatusTx } from '@/bypassAcl/transactions/scheduledCallNotificationService';
 import Bull from 'bull';
 import {
@@ -58,7 +59,7 @@ class ScheduledCallNotificationService {
     };
 
     // Create dedicated queue for scheduled call reminders
-    this.queue = new Bull('scheduled-call-reminders', { redis: redisConfig });
+    this.queue = registerShutdownQueue(new Bull('scheduled-call-reminders', { redis: redisConfig }));
 
     logger.info('📅 Scheduled Call Notification Service created');
   }

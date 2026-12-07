@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import tempfile
@@ -21,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from async_jobs import async_job_runner
+from redis_events import publisher
 from chunking import MarkdownTokenChunker
 from config import settings
 from job_tracker import tracker
@@ -86,11 +88,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("[startup] processor ready tokenizer_backend=%s", tokenizer.backend)
     else:
         logger.warning("[startup] LIGHTON_URL not set — processor disabled, /process will return 503")
-    yield
-    client = getattr(app.state, "lighton_client", None)
-    if client is not None:
-        await client.close()
-    await stop_runtime_config_poller()
+    try:
+        yield
+    finally:
+        # HTTP has a 10s Uvicorn bound; retain margin in the 120s pod grace.
+        # The timer includes publication, cancellation and dependency closes.
+        deadline = asyncio.get_running_loop().call_later(100, lambda: os._exit(1))
+        try:
+            await async_job_runner.drain(90)
+            await stop_runtime_config_poller()
+            client = getattr(app.state, "lighton_client", None)
+            if client is not None:
+                await client.close()
+            await publisher.close()
+            if async_job_runner.global_admission is not None:
+                await async_job_runner.global_admission.close()
+        except Exception:
+            logger.exception("OCR shutdown incomplete")
+            os._exit(1)
+        finally:
+            deadline.cancel()
 
 
 app = FastAPI(title="LightOn OCR Service", lifespan=lifespan)

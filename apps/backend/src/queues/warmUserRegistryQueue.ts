@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Warm User Registry Queue
  *
@@ -85,7 +86,7 @@ class WarmUserRegistryQueue {
   private async ensureQueue(): Promise<Bull.Queue> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull('warm-user-registry', {
+    this.queue = registerShutdownQueue(new Bull('warm-user-registry', {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -96,7 +97,7 @@ class WarmUserRegistryQueue {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
 
     return this.queue;
   }

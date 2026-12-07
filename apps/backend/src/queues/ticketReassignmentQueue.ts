@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { DatabaseClient } from '@/database/client';
@@ -41,7 +42,7 @@ class TicketReassignmentQueue {
         })
       };
 
-      this.queue = new Bull<TicketReassignmentJobData>('ticket-reassignment', {
+      this.queue = registerShutdownQueue(new Bull<TicketReassignmentJobData>('ticket-reassignment', {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -57,7 +58,7 @@ class TicketReassignmentQueue {
           stalledInterval: 30000,
           maxStalledCount: 2,
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

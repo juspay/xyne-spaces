@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { RotationInterval } from '@xyne/shared';
 import { logger } from '@/utils/logger';
@@ -32,7 +33,7 @@ class OnCallRotationQueue {
     try {
       const redisConfig = { ...redisService.getRedisConfig(), lazyConnect: false };
 
-      this.queue = new Bull<{ type: OnCallRotationJobType }>('on-call-rotation', {
+      this.queue = registerShutdownQueue(new Bull<{ type: OnCallRotationJobType }>('on-call-rotation', {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -43,7 +44,7 @@ class OnCallRotationQueue {
           removeOnComplete: true,
           removeOnFail: false,
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

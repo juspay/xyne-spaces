@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { AppController } from '../controllers/appController';
@@ -20,17 +21,17 @@ const appController = new AppController();
 const chatController = new ChatController();
 const commandController = new CommandController();
 
-router.post('/upload-picture/:appId', authMiddleware.authenticate, authorize('XYNE-APPS', AccessType.WRITE), uploadConfig.single('picture'), appController.uploadBotPicture);
+router.post('/upload-picture/:appId', trackHttpHandler(authMiddleware.authenticate), authorize('XYNE-APPS', AccessType.WRITE), uploadConfig.single('picture'), trackHttpHandler(appController.uploadBotPicture));
 
 // App Desk history fetch config. The test route makes a real outbound call on the
 // caller's behalf, so it is WRITE rather than READ.
-router.put('/installed/:installedAppId/fetch-config', authMiddleware.authenticate, authorize('XYNE-APPS', AccessType.WRITE), fetchConfigController.putFetchConfig);
-router.post('/installed/:installedAppId/fetch-config/test', authMiddleware.authenticate, authorize('XYNE-APPS', AccessType.WRITE), webhookLimiter, fetchConfigController.testFetchConfig);
+router.put('/installed/:installedAppId/fetch-config', trackHttpHandler(authMiddleware.authenticate), authorize('XYNE-APPS', AccessType.WRITE), trackHttpHandler(fetchConfigController.putFetchConfig));
+router.post('/installed/:installedAppId/fetch-config/test', trackHttpHandler(authMiddleware.authenticate), authorize('XYNE-APPS', AccessType.WRITE), trackHttpHandler(webhookLimiter), trackHttpHandler(fetchConfigController.testFetchConfig));
 
 // A user's click on an app's message action.
-router.post('/chat/action', authMiddleware.authenticate, chatController.dispatchAction);
+router.post('/chat/action', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(chatController.dispatchAction));
 
 // A user's slash command in a channel (dispatched when they press Enter).
-router.post('/channel/:channelId/command', authMiddleware.authenticate, commandController.dispatchCommand);
+router.post('/channel/:channelId/command', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(commandController.dispatchCommand));
 
 export default router;

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Execution queue for conversational flows — the user-facing half of
  * `@xyne/workflow-sdk`.
@@ -49,7 +50,7 @@ class ConversationalFlowQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<ConversationalFlowJobData>(CONVERSATIONAL_FLOW_QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<ConversationalFlowJobData>(CONVERSATIONAL_FLOW_QUEUE_NAME, {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -67,7 +68,7 @@ class ConversationalFlowQueue {
           stalledInterval: LOCK_DURATION_MS,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

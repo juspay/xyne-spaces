@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
@@ -40,7 +41,7 @@ function parseRole(raw: unknown): GrantableRole | null {
   return (GRANTABLE_ROLES as readonly string[]).includes(r) ? (r as GrantableRole) : null;
 }
 
-router.get("/roles", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/roles", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const role = parseRole(req.query["role"]);
   if (!role) throw badRequest(`role must be one of: ${GRANTABLE_ROLES.join(", ")}`);
   // TODO(admin-org-scope): user_roles has no orgId by design; keep grants platform-global.
@@ -52,7 +53,7 @@ router.get("/roles", requireClawAdmin, asyncHandler(async (req: Request, res: Re
   })));
 }));
 
-router.post("/roles", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/roles", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   // Accept the field as `userId` (legacy) or `userIdOrEmail` (frontend
   // started passing emails too). Either is looked up first by ID then by
@@ -84,7 +85,7 @@ router.post("/roles", requireClawAdmin, asyncHandler(async (req: Request, res: R
   res.status(201).json({ success: true, data: grantedRole });
 }));
 
-router.delete("/roles/:userId", requireClawAdmin, async (req: Request<{ userId: string }>, res: Response) => {
+router.delete("/roles/:userId", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const { userId } = req.params;
@@ -112,7 +113,7 @@ router.delete("/roles/:userId", requireClawAdmin, async (req: Request<{ userId: 
     log.error("[admin] revoke role error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // Self-check only. The `:userId` path param is preserved for backward
 // compatibility with the existing frontend helper (checkIsAdmin) but is
@@ -128,7 +129,7 @@ router.get("/roles/check/:userId", asyncHandler(async (req: Request<{ userId: st
   ok(res, { isAdmin: admin, hasSearchEvalAccess: searchEvalAccess });
 }));
 
-router.get("/audit-logs", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/audit-logs", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/audit-logs");
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
   const offset = Number(req.query["offset"] ?? 0);
@@ -180,7 +181,7 @@ router.get("/audit-logs", requireClawAdmin, asyncHandler(async (req: Request, re
 // Routes registered above keep their explicit `requireClawAdmin` — redundant
 // now, but harmless, and removing them would make this ordering load-bearing
 // in a way that is easy to break later.
-router.use(requireClawAdmin);
+router.use(trackHttpHandler(requireClawAdmin));
 
 
 // ── Ratings aggregation ──────────────────────────────────────────────
@@ -194,14 +195,14 @@ function cutoffFromDays(daysParam: unknown): Date | null {
   return d;
 }
 
-router.get("/ratings/stats", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/ratings/stats", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/ratings/stats");
   const cutoff = cutoffFromDays(req.query["days"] ?? "30");
   const stats = await agentRunRepository.ratingStatsByAgent(cutoff, scope.orgId);
   ok(res, stats);
 }));
 
-router.get("/ratings/recent-downs", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/ratings/recent-downs", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/ratings/recent-downs");
   const cutoff = cutoffFromDays(req.query["days"] ?? "30");
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
@@ -212,7 +213,7 @@ router.get("/ratings/recent-downs", requireClawAdmin, asyncHandler(async (req: R
 
 // ── Usage aggregation (per-agent token + run counts) ─────────────────
 
-router.get("/usage/stats", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/usage/stats", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/usage/stats");
   const cutoff = cutoffFromDays(req.query["days"] ?? "30");
   const rows = await prisma.agentRun.groupBy({
@@ -246,7 +247,7 @@ router.get("/usage/stats", requireClawAdmin, asyncHandler(async (req: Request, r
 
 // ── Scheduled jobs (admin-wide view) ─────────────────────────────────
 
-router.get("/scheduled-jobs", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/scheduled-jobs", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/scheduled-jobs");
   const { status, agentSlug, userId } = req.query as {
     status?: string;
@@ -290,7 +291,7 @@ router.get("/scheduled-jobs", requireClawAdmin, asyncHandler(async (req: Request
 
 // ── Global MCP credentials (admin-only fallback creds) ──────────────────────
 
-router.post("/mcp-servers/restart", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/mcp-servers/restart", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const raw = (req.body as { serverType?: unknown } | undefined)?.serverType;
   if (raw !== undefined && (typeof raw !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(raw))) {
     throw badRequest("serverType must be a server type such as xyne-spaces");
@@ -301,7 +302,7 @@ router.post("/mcp-servers/restart", requireClawAdmin, asyncHandler(async (req: R
   ok(res, { serverType: serverType ?? null, podsNotified });
 }));
 
-router.get("/mcp-servers", requireClawAdmin, asyncHandler(async (_req: Request, res: Response) => {
+router.get("/mcp-servers", trackHttpHandler(requireClawAdmin), asyncHandler(async (_req: Request, res: Response) => {
   // Platform-global by design: the Global MCP tab manages shared fallback registry/credentials.
   const servers = await prisma.mcpServer.findMany({
     include: { globalCredentials: true },
@@ -328,7 +329,7 @@ router.get("/mcp-servers", requireClawAdmin, asyncHandler(async (_req: Request, 
   }));
 }));
 
-router.put("/mcp-servers/:type/global-fallback", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.put("/mcp-servers/:type/global-fallback", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { allow } = req.body as { allow?: boolean };
   if (typeof allow !== "boolean") throw badRequest("allow (boolean) is required");
@@ -345,7 +346,7 @@ router.put("/mcp-servers/:type/global-fallback", requireClawAdmin, asyncHandler(
   ok(res, { type: server.type, allowGlobalFallback: allow });
 }));
 
-router.put("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.put("/mcp-servers/:type/global-credentials", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { credentials, orgId } = req.body as { credentials?: Record<string, unknown>; orgId?: string };
   if (!credentials || typeof credentials !== "object" || Array.isArray(credentials)) throw badRequest("credentials object is required");
@@ -399,7 +400,7 @@ router.put("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandl
   });
 }));
 
-router.delete("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.delete("/mcp-servers/:type/global-credentials", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   // ?orgId=<id> deletes that org's override; omitted → the default row.
   const orgIdParam = typeof req.query["orgId"] === "string" && req.query["orgId"].trim() ? req.query["orgId"].trim() : null;
@@ -419,7 +420,7 @@ router.delete("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHa
   ok(res);
 }));
 
-router.get("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.get("/mcp-servers/:type/global-credentials", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   // ?orgId=<id> inspects that org's override; omitted → the default row.
   const orgIdParam = typeof req.query["orgId"] === "string" && req.query["orgId"].trim() ? req.query["orgId"].trim() : null;
   const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
@@ -452,7 +453,7 @@ router.get("/mcp-servers/:type/global-credentials", requireClawAdmin, asyncHandl
 
 const SHAREABLE_PROVIDERS = new Set(["codex", "claude", "copilot", "openrouter", "litellm"]);
 
-router.get("/provider-credentials", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/provider-credentials", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const orgId = (typeof req.query["orgId"] === "string" && req.query["orgId"].trim()) || getOrgId(req);
   if (!orgId) throw badRequest("No org context");
   const rows = await sharedProviderCredentialRepository.listByOrg(orgId);
@@ -477,7 +478,7 @@ router.get("/provider-credentials", requireClawAdmin, asyncHandler(async (req: R
 /** Promote an agent's existing DEDICATED credential into a shared org
  *  credential and re-bind that agent to it. The natural creation flow: connect
  *  the provider on one agent via the existing UI, then promote + bind others. */
-router.post("/provider-credentials/promote", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/provider-credentials/promote", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, provider, name, platform } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean };
   if (!agentId || !provider || !name?.trim()) throw badRequest("agentId, provider and name are required");
@@ -518,7 +519,7 @@ router.post("/provider-credentials/promote", requireClawAdmin, asyncHandler(asyn
   ok(res, { id: shared.id, provider, name: shared.name });
 }));
 
-router.post("/provider-credentials/:id/bind", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/bind", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, model, reasoningEffort } = req.body as { agentId?: string; model?: string; reasoningEffort?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -541,7 +542,7 @@ router.post("/provider-credentials/:id/bind", requireClawAdmin, asyncHandler(asy
   ok(res, { agentId, provider: shared.provider, sharedCredentialId: shared.id });
 }));
 
-router.post("/provider-credentials/:id/unbind", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/unbind", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId } = req.body as { agentId?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -564,7 +565,7 @@ router.post("/provider-credentials/:id/unbind", requireClawAdmin, asyncHandler(a
  *  flow writes a fresh dedicated bundle to that agent), adopt that bundle into
  *  the shared row and re-bind the agent. Every bound agent picks up the new
  *  session on its next run — no per-agent reconnects. */
-router.post("/provider-credentials/:id/adopt", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/adopt", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId } = req.body as { agentId?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -593,7 +594,7 @@ router.post("/provider-credentials/:id/adopt", requireClawAdmin, asyncHandler(as
   ok(res);
 }));
 
-router.delete("/provider-credentials/:id", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/provider-credentials/:id", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const shared = await sharedProviderCredentialRepository.findById(req.params.id);
   if (!shared) throw notFound("Shared credential not found");
@@ -791,7 +792,7 @@ router.get("/dashboard/bitbucket-stats", asyncHandler(async (_req: Request, res:
 // mint endpoint (gated by the S2S key that only services hold) and returns
 // the expiring, aud=error-pipeline token to paste into Grafana's webhook
 // Authorization field. No kubectl, no secret handling.
-router.post("/error-pipeline/token", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/error-pipeline/token", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   if (!ERROR_PIPELINE.jwtSecret) throw new HttpError(503, "ERROR_PIPELINE_JWT_SECRET not configured");
   const days = Number((req.body as { days?: unknown })?.days ?? 90);
@@ -826,7 +827,7 @@ router.get("/error-pipeline/items/:bucket", asyncHandler(async (req: Request, re
 // the grounded markers from the backend code scan). Idempotent upsert by
 // name — same admin-endpoint pattern as the signing-secret backfill; NOTE:
 // overwrites any markers/matchOrder/description edited via admin since.
-router.post("/error-pipeline/seed", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/error-pipeline/seed", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { ERROR_BUCKET_SEED } = await import("../lib/error-bucket-seed.js");
   for (const b of ERROR_BUCKET_SEED) {
@@ -841,7 +842,7 @@ router.post("/error-pipeline/seed", requireClawAdmin, asyncHandler(async (req: R
   ok(res, { upserted: ERROR_BUCKET_SEED.length, total });
 }));
 
-router.post("/sdlc-agent/sync", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/sdlc-agent/sync", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const apply = req.query["apply"] === "true";
   const orgId = typeof req.query["orgId"] === "string" ? req.query["orgId"] : undefined;
@@ -859,7 +860,7 @@ router.get("/error-pipeline/buckets", asyncHandler(async (_req: Request, res: Re
 // Flush a lane's queue — drops all queued/pending items + their dedup markers
 // for that lane (admin escape hatch for a junk-flooded lane; no redis-cli
 // needed). The taxonomy row stays; only the Redis stream is cleared.
-router.post("/error-pipeline/buckets/:name/flush", requireClawAdmin, asyncHandler(async (req: Request<{ name: string }>, res: Response) => {
+router.post("/error-pipeline/buckets/:name/flush", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ name: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const name = String(req.params.name).trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw badRequest("Invalid bucket name");
@@ -945,7 +946,7 @@ router.get("/error-pipeline/rules", asyncHandler(async (_req: Request, res: Resp
   ok(res, rules);
 }));
 
-router.put("/error-pipeline/rules/:name", requireClawAdmin, asyncHandler(async (req: Request<{ name: string }>, res: Response) => {
+router.put("/error-pipeline/rules/:name", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ name: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const name = String(req.params.name).trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw badRequest("Bucket name must be lowercase letters, digits and dashes (e.g. tickets-desk).");
@@ -975,7 +976,7 @@ router.put("/error-pipeline/rules/:name", requireClawAdmin, asyncHandler(async (
   ok(res, saved);
 }));
 
-router.delete("/error-pipeline/rules/:name", requireClawAdmin, async (req: Request<{ name: string }>, res: Response) => {
+router.delete("/error-pipeline/rules/:name", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request<{ name: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const name = String(req.params.name).trim().toLowerCase();
@@ -1001,6 +1002,6 @@ router.delete("/error-pipeline/rules/:name", requireClawAdmin, async (req: Reque
     log.error("[admin] error-pipeline rule delete error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 export { router as adminRouter };

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Flow action webhook handler.
  *
@@ -806,7 +807,7 @@ async function finishWriteFailure(opts: {
   });
 }
 
-router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, async (req: Request, res: Response): Promise<void> => {
+router.post("/action", trackHttpHandler(pinAgentSlugFromHeader), trackHttpHandler(verifySpacesSignature), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = req.body as ActionRequest;
   const { actionId, values, context, applyToDraft } = body;
   const { flowJSON, messageId, conversationId, userId: rawCallerUserId } = context;
@@ -2895,6 +2896,6 @@ router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, async (req
     log.error("[flow-action] Unexpected error:", err);
     res.status(500).json({ type: "error", message: "Internal server error" } satisfies AppActionResponse);
   }
-});
+}));
 
 export { router as flowActionRouter };

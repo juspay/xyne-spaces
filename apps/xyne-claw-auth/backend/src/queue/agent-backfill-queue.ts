@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 /**
  * BullMQ queue for SHARED-AGENT memory backfill jobs (the "Backfill memory from
  * past sessions" action on a normal agent's Memory tab).
@@ -32,7 +33,7 @@ let queue: Queue<AgentBackfillJobData> | undefined;
 
 export function getAgentBackfillQueue(): Queue<AgentBackfillJobData> {
   if (!queue) {
-    queue = new Queue<AgentBackfillJobData>(AGENT_BACKFILL_QUEUE_NAME, {
+    queue = registerProducer(new Queue<AgentBackfillJobData>(AGENT_BACKFILL_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // The curator can fail transiently (LLM rate-limit, Spaces 5xx); retry.
@@ -41,7 +42,7 @@ export function getAgentBackfillQueue(): Queue<AgentBackfillJobData> {
         removeOnComplete: 100,
         removeOnFail: 100,
       },
-    });
+    }));
   }
   return queue;
 }

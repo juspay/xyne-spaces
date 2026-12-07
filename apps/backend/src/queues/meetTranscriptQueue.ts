@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -19,11 +20,11 @@ class MeetTranscriptQueue {
   async initialize(): Promise<void> {
     if (this.queue) return;
     try {
-      this.queue = new Bull<Record<string, never>>(JOB_NAME, {
+      this.queue = registerShutdownQueue(new Bull<Record<string, never>>(JOB_NAME, {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         // A failed pass is not retried: the next minute's pass covers it.
         defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: 100 },
-      });
+      }));
 
       this.queue.process(JOB_NAME, async () => {
         const { enabled, saved } = await meetTranscriptService.runOnce();

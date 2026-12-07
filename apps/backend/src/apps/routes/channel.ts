@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { requirePermission } from '@/middleware/requirePermission';
 import { AppChannelController } from '../controllers/appChannelController';
@@ -8,6 +9,6 @@ const appChannelController = new AppChannelController();
 
 
 // ─── Untyped (create calls the dashboard controller with the request: not moved yet) ──
-router.post('/create', requirePermission('channels:write'), appChannelController.create);
+router.post('/create', requirePermission('channels:write'), trackHttpHandler(appChannelController.create));
 
 export default router;

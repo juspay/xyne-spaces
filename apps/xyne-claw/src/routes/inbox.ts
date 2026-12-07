@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { validateS2SKey } from "../middleware/auth.js";
 import {
@@ -18,7 +19,7 @@ function str(value: unknown, max: number): string | null {
   return typeof value === "string" && value.trim() ? value.slice(0, max) : null;
 }
 
-router.post("/inbox/triage", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/inbox/triage", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const raw = (req.body as { items?: unknown } | undefined)?.items;
   if (!Array.isArray(raw) || raw.length === 0) {
     res.status(400).json({ success: false, error: "items is required" });
@@ -39,9 +40,9 @@ router.post("/inbox/triage", validateS2SKey, async (req: Request, res: Response)
     return;
   }
   res.json({ success: true, results: await triageItems(items) });
-});
+}));
 
-router.post("/inbox/interrupt", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/inbox/interrupt", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const state = str((req.body as { state?: unknown } | undefined)?.state, 8_000);
   if (!state) {
     res.status(400).json({ success: false, error: "state is required" });
@@ -57,9 +58,9 @@ router.post("/inbox/interrupt", validateS2SKey, async (req: Request, res: Respon
     return;
   }
   res.json({ success: true, ...result });
-});
+}));
 
-router.post("/inbox/extract", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/inbox/extract", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const now = str(body["now"], 64);
   const timezone = str(body["timezone"], 64) ?? "UTC";
@@ -93,6 +94,6 @@ router.post("/inbox/extract", validateS2SKey, async (req: Request, res: Response
     return;
   }
   res.json({ success: true, ...result });
-});
+}));
 
 export { router as inboxRouter };

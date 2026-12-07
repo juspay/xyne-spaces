@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Search Evals — live rank-profile listing per entity type, read straight
  * off Vespa's deployed .sd schema (see vespa-schema-profiles.ts) instead of
@@ -18,7 +19,7 @@ const router = Router();
 // Omitted/"" type = "All types" — returns the intersection across every
 // area's schema, since Vespa applies exactly ONE ranking.profile to a
 // federated query (see buildFederatedYqlFromParams).
-router.get("/rank-profiles", async (req: Request, res: Response) => {
+router.get("/rank-profiles", trackHttpHandler(async (req: Request, res: Response) => {
   const type = typeof req.query["type"] === "string" ? req.query["type"] : "";
   try {
     if (!type) {
@@ -46,6 +47,6 @@ router.get("/rank-profiles", async (req: Request, res: Response) => {
       error: err instanceof Error ? err.message : "Failed to fetch rank profiles from Vespa's config server.",
     });
   }
-});
+}));
 
 export { router as searchEvalRankProfilesRouter };

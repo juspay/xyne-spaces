@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Evals — import from Spaces: channel listing, folder-scoped + channel-first
  * imports (background jobs), import-job polling.
@@ -21,7 +22,7 @@ const router = Router();
 
 // GET /evals/spaces-channels — list the user's Spaces channels for the import
 // picker (ACL-scoped). Returns [] if the user has no active Spaces session.
-router.get("/spaces-channels", async (req: Request, res: Response) => {
+router.get("/spaces-channels", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Unauthenticated" });
@@ -43,7 +44,7 @@ router.get("/spaces-channels", async (req: Request, res: Response) => {
     log.error("[evals] spaces-channels error:", err);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to list channels" });
   }
-});
+}));
 
 /** Map a time-range preset to a [from, to] window. "all" walks back to 2000. */
 function rangeToWindow(range: string): { from: Date; to: Date } {
@@ -59,7 +60,7 @@ function rangeToWindow(range: string): { from: Date; to: Date } {
 // extracts (query, response) pairs, and creates EvalConversations. Returns a
 // jobId immediately; poll GET /import-jobs/:jobId for progress.
 // Body: { kind, channelId?, conversationId?, model?, range? }.
-router.post("/folders/:id/import-from-spaces", async (req: Request<{ id: string }>, res: Response) => {
+router.post("/folders/:id/import-from-spaces", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { kind, channelId, conversationId, model, range } = req.body as {
     kind?: ImportKind;
     channelId?: string;
@@ -116,13 +117,13 @@ router.post("/folders/:id/import-from-spaces", async (req: Request<{ id: string 
     log.error("[evals] enqueue import error:", err);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to start import" });
   }
-});
+}));
 
 // POST /evals/import-from-channel — channel-first import. Find-or-creates the
 // folder bound to the channel (one folder per channel, stable across renames),
 // then enqueues the same background import. Returns { jobId, folderId, folderName }
 // so the UI can open/expand the channel's folder. Body: { kind, channelId, model?, range? }.
-router.post("/import-from-channel", async (req: Request, res: Response) => {
+router.post("/import-from-channel", trackHttpHandler(async (req: Request, res: Response) => {
   const { kind, channelId, model, range } = req.body as {
     kind?: ImportKind;
     channelId?: string;
@@ -177,10 +178,10 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
     log.error("[evals] import-from-channel error:", err);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to start import" });
   }
-});
+}));
 
 // GET /evals/import-jobs/:jobId — poll background import progress.
-router.get("/import-jobs/:jobId", async (req: Request<{ jobId: string }>, res: Response) => {
+router.get("/import-jobs/:jobId", trackHttpHandler(async (req: Request<{ jobId: string }>, res: Response) => {
   try {
     const status = await getEvalImportStatus(req.params.jobId);
     if (!status) {
@@ -192,10 +193,10 @@ router.get("/import-jobs/:jobId", async (req: Request<{ jobId: string }>, res: R
     log.error("[evals] import-job status error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch job status" });
   }
-});
+}));
 
 // POST /evals/import-jobs/:jobId/cancel — request cancellation.
-router.post("/import-jobs/:jobId/cancel", async (req: Request<{ jobId: string }>, res: Response) => {
+router.post("/import-jobs/:jobId/cancel", trackHttpHandler(async (req: Request<{ jobId: string }>, res: Response) => {
   try {
     const ok = await cancelEvalImport(req.params.jobId);
     res.json({ success: ok });
@@ -203,7 +204,7 @@ router.post("/import-jobs/:jobId/cancel", async (req: Request<{ jobId: string }>
     log.error("[evals] import-job cancel error:", err);
     res.status(500).json({ success: false, error: "Failed to cancel job" });
   }
-});
+}));
 
 export { router as evalsRouter };
 

@@ -1,3 +1,4 @@
+import { managedTimeout } from '../lib/shutdown-resources.js';
 /**
  * Bitbucket Server stats service for the admin dashboard.
  *
@@ -318,7 +319,7 @@ function scheduleNextDailyRefresh(): void {
   log.info(
     `[bitbucket-stats] next refresh at ${nextRunUTC.toISOString()} (in ${msUntilRun}ms)`,
   );
-  backgroundTimer = setTimeout(async () => {
+  backgroundTimer = managedTimeout(async () => {
     try {
       await refreshNow();
     } catch (err) {

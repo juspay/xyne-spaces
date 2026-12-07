@@ -13,6 +13,7 @@ WORKDIR /
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
+      tini \
       ca-certificates \
       curl \
       sudo \
@@ -113,4 +114,4 @@ RUN echo 'source $HOME/.bashrc' > /home/${user}/.profile \
 USER 1000:1000
 WORKDIR /home/${user}
 EXPOSE 8888 6080 8443 9223
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

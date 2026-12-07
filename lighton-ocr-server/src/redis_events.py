@@ -31,6 +31,11 @@ class RedisResultPublisher:
     def result_key(self, job_id: str) -> str:
         return f"{self.result_key_prefix}:{job_id}"
 
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
     async def store_result(self, job_id: str, result: dict[str, Any]) -> str:
         key = self.result_key(job_id)
         payload = json.dumps(result, default=str, separators=(",", ":"))

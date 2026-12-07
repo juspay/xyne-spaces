@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { createAgentNotGranted, createAgentQueueError } from "../lib/agent-draft-card.js";
@@ -8,7 +9,7 @@ const log = createLogger("agent-create-check");
 
 export const agentCreateCheckRouter = Router();
 
-agentCreateCheckRouter.post("/check", async (req: Request, res: Response) => {
+agentCreateCheckRouter.post("/check", trackHttpHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as { userId?: unknown; params?: unknown };
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const params =
@@ -34,4 +35,4 @@ agentCreateCheckRouter.post("/check", async (req: Request, res: Response) => {
     log.warn(`[agent-create-check] check failed: ${errMsg(err)}`);
     res.json({ success: true, known: false, error: null, notGranted: [] });
   }
-});
+}));

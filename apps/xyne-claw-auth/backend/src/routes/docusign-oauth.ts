@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * DocuSign OAuth routes for xyne-claw-auth.
  *
@@ -94,7 +95,7 @@ export async function ensureDocuSignServer() {
 }
 
 const router = Router();
-router.use("/:userId", pinUserIdParam);
+router.use("/:userId", trackHttpHandler(pinUserIdParam));
 
 // ── Token endpoint ─────────────────────────────────────────────────────────
 
@@ -158,7 +159,7 @@ export const docusignOAuthProvider: OAuthTokenProvider = {
  * POST /:userId/oauth/docusign/authorize
  * Returns the DocuSign consent URL with an HMAC-signed `state`.
  */
-router.post("/:userId/oauth/docusign/authorize", oauthLimiter, asyncHandler(async (req: Request<{ userId: string }>, res: Response, next?: NextFunction) => {
+router.post("/:userId/oauth/docusign/authorize", trackHttpHandler(oauthLimiter), asyncHandler(async (req: Request<{ userId: string }>, res: Response, next?: NextFunction) => {
   const { userId } = req.params;
   const { redirectUri, returnTo } = req.body as { redirectUri?: string; returnTo?: string };
   ok(res, { authUrl: await authorizeDocuSign(userId, { redirectUri, returnTo }) });
@@ -222,7 +223,7 @@ router.post("/:userId/oauth/docusign/callback", asyncHandler(async (req: Request
  */
 export const docusignCallbackRouter = Router();
 
-docusignCallbackRouter.get("/docusign/callback", async (req: Request, res: Response) => {
+docusignCallbackRouter.get("/docusign/callback", trackHttpHandler(async (req: Request, res: Response) => {
   // Default until the state verifies below — an unverified state must never
   // steer the redirect.
   let frontendUrl = defaultOAuthReturn();
@@ -277,7 +278,7 @@ docusignCallbackRouter.get("/docusign/callback", async (req: Request, res: Respo
     log.error("[docusign-oauth] browser callback error:", err);
     res.redirect(withOAuthResult(frontendUrl, "docusign_error", "internal_error"));
   }
-});
+}));
 
 // ── Shared exchange + persist ─────────────────────────────────────────────
 

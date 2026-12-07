@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { NotificationStatus } from '@xyne/shared';
 import {
@@ -53,12 +54,12 @@ export class NotificationWorker {
     };
 
     // Rename queue to explicitly reflect its purpose
-    this.queue = new Bull('notification-queue', { redis: redisConfig });
-    this.dlq = new Bull('notification-dlq', { redis: redisConfig });
+    this.queue = registerShutdownQueue(new Bull('notification-queue', { redis: redisConfig }));
+    this.dlq = registerShutdownQueue(new Bull('notification-dlq', { redis: redisConfig }));
 
     // Separate queue for high-priority incoming calls
-    this.incomingCallQueue = new Bull('call-push-queue', { redis: redisConfig });
-    this.incomingCallDlq = new Bull('call-push-dlq', { redis: redisConfig });
+    this.incomingCallQueue = registerShutdownQueue(new Bull('call-push-queue', { redis: redisConfig }));
+    this.incomingCallDlq = registerShutdownQueue(new Bull('call-push-dlq', { redis: redisConfig }));
 
     this.mobilePushChannel = new MobilePushChannel();
   }

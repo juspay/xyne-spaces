@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Gmail poller (GOOGLE_PUBSUB_DELIVERY_MODE=poll). Reads each mailbox's history from its
  * lastSyncCursor on a fixed interval, so a stack needs neither Pub/Sub nor an inbound endpoint.
@@ -51,11 +52,11 @@ class GmailPollWorker {
     if (this.queue) return;
     const { pollIntervalMs, pollConcurrency } = config.google;
 
-    const queue = new Bull(QUEUE_NAME, {
+    const queue = registerShutdownQueue(new Bull(QUEUE_NAME, {
       redis: { ...redisService.getRedisConfig(), lazyConnect: false },
       // Never retried or kept: the next tick queues the mailbox again, which needs its id free.
       defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
-    });
+    }));
     this.queue = queue;
     this.stopping = false;
 

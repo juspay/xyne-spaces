@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, isClawAdmin, isOrgAdmin , requireRequester} from "../middleware/agent-acl.js";
@@ -187,7 +188,7 @@ router.get("/by-date/:date", asyncHandler(async (req: Request, res: Response) =>
  * holds the recent window in memory, so most switches never hit the server and
  * cannot be inferred from any other route.
  */
-router.post("/switched", async (req: Request, res: Response) => {
+router.post("/switched", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -206,14 +207,14 @@ router.post("/switched", async (req: Request, res: Response) => {
     log.error("[daily-brief] post switched", err);
     res.status(500).json({ success: false, error: "Failed to record brief switch" });
   }
-});
+}));
 
 /**
  * POST /regenerate — (SSE) re-run the brief now, streaming progress, and overwrite
  * today's stored brief. Emits: `start`, `progress` (label), `complete` (brief +
  * markdown), or `error`.
  */
-router.post("/regenerate", async (req: Request, res: Response) => {
+router.post("/regenerate", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId) {
@@ -278,7 +279,7 @@ router.post("/regenerate", async (req: Request, res: Response) => {
     if (keepalive) { clearInterval(keepalive); keepalive = null; }
     if (!res.writableEnded) res.end();
   }
-});
+}));
 
 /**
  * GET /settings — which agent runs this org's brief + the pickable agents.

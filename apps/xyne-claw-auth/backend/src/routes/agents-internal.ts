@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Spaces → claw: "is this Spaces app a Claw agent?"
  *
@@ -21,7 +22,7 @@ const log = createLogger("agents-internal");
 
 export const agentsInternalRouter = Router();
 
-agentsInternalRouter.get("/by-spaces-app/:spacesAppId", async (req: Request<{ spacesAppId: string }>, res: Response) => {
+agentsInternalRouter.get("/by-spaces-app/:spacesAppId", trackHttpHandler(async (req: Request<{ spacesAppId: string }>, res: Response) => {
   const spacesAppId = req.params.spacesAppId.trim();
   if (!spacesAppId) {
     res.status(400).json({ success: false, error: "spacesAppId required" });
@@ -35,4 +36,4 @@ agentsInternalRouter.get("/by-spaces-app/:spacesAppId", async (req: Request<{ sp
     log.error(`[agents-internal] by-spaces-app lookup failed spacesAppId=${spacesAppId}:`, err);
     res.status(500).json({ success: false, error: "Agent lookup failed" });
   }
-});
+}));

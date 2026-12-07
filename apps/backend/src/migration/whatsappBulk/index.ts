@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import multer from 'multer';
@@ -58,26 +59,26 @@ const upload = multer({
 
 router.post(
   '/stage',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(whatsappMigrationAdminAuth),
   upload.fields([{ name: 'archives', maxCount: 200 }]),
-  controller.stage,
+  trackHttpHandler(controller.stage),
 );
 
 router.post(
   '/preview',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(whatsappMigrationAdminAuth),
   upload.fields([{ name: 'mappingFile', maxCount: 1 }]),
-  controller.preview,
+  trackHttpHandler(controller.preview),
 );
 
 router.post(
   '/start',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(whatsappMigrationAdminAuth),
   upload.fields([{ name: 'mappingFile', maxCount: 1 }]),
-  controller.start,
+  trackHttpHandler(controller.start),
 );
 
 export default router;

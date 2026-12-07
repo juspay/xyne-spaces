@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { normalizeProviderName } from "../lib/provider-hints.js";
 import { userProviderCredentialsRepository } from "../repositories/index.js";
@@ -9,7 +10,7 @@ const MAX_PROVIDERS = 6;
 
 export const providersInternalRouter = Router();
 
-providersInternalRouter.post("/available", async (req: Request, res: Response) => {
+providersInternalRouter.post("/available", trackHttpHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as { userId?: unknown; providers?: unknown };
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const requested = Array.isArray(body.providers)
@@ -54,4 +55,4 @@ providersInternalRouter.post("/available", async (req: Request, res: Response) =
     );
     res.json({ success: true, connected: [], existing, unknown, known: false });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * Worker for the shared-agent memory backfill queue. Runs `backfillBatches`
  * (walk date range → create pending batches → auto-curate each session via the
@@ -20,7 +21,7 @@ const logger = createLogger("agent-backfill-worker", createTraceId());
 let worker: Worker<AgentBackfillJobData> | undefined;
 
 export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
-  worker = new Worker<AgentBackfillJobData>(
+  worker = registerWorker(new Worker<AgentBackfillJobData>(
     AGENT_BACKFILL_QUEUE_NAME,
     async (job: Job<AgentBackfillJobData>) => {
       const { agentSlug, from, to, requestedBy } = job.data;
@@ -33,7 +34,7 @@ export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
       connection: redisService.getConnection(),
       concurrency: 1,
     },
-  );
+  ));
 
   worker.on("failed", (job, err) => {
     logger.error("[agent-backfill] job failed", {

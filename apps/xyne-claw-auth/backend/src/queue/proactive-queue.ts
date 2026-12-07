@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
 import { PROACTIVE } from "../proactive/config.js";
@@ -15,7 +16,7 @@ let tickQueue: Queue | undefined;
 
 export function getIngestQueue(): Queue<InboxIngestJobData> {
   if (!ingestQueue) {
-    ingestQueue = new Queue<InboxIngestJobData>(INGEST_QUEUE_NAME, {
+    ingestQueue = registerProducer(new Queue<InboxIngestJobData>(INGEST_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         attempts: 3,
@@ -23,17 +24,17 @@ export function getIngestQueue(): Queue<InboxIngestJobData> {
         removeOnComplete: true,
         removeOnFail: true,
       },
-    });
+    }));
   }
   return ingestQueue;
 }
 
 export function getProactiveTickQueue(): Queue {
   if (!tickQueue) {
-    tickQueue = new Queue(TICK_QUEUE_NAME, {
+    tickQueue = registerProducer(new Queue(TICK_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
-    });
+    }));
   }
   return tickQueue;
 }

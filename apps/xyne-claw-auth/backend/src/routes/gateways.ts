@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, notFound } from "../lib/http.js";
@@ -44,7 +45,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   res.status(201).json({ success: true, data: gateway });
 }));
 
-router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     await prisma.gateway.delete({ where: { id: req.params.id } });
     res.json({ success: true });
@@ -56,7 +57,7 @@ router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
     log.error("[gateways] delete error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Identity linking ─────────────────────────────────────────────────
 
@@ -115,7 +116,7 @@ router.post("/:id/identities", asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: identity });
 }));
 
-router.delete("/:id/identities/:identityId", async (req: Request<{ id: string; identityId: string }>, res: Response) => {
+router.delete("/:id/identities/:identityId", trackHttpHandler(async (req: Request<{ id: string; identityId: string }>, res: Response) => {
   try {
     await prisma.gatewayIdentity.delete({ where: { id: req.params.identityId } });
     res.json({ success: true });
@@ -127,6 +128,6 @@ router.delete("/:id/identities/:identityId", async (req: Request<{ id: string; i
     log.error("[gateways] delete identity error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 export { router as gatewaysRouter };

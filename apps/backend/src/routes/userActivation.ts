@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { userActivationController } from '@/controllers/userActivationController';
@@ -30,9 +31,9 @@ const usersAdminAuth = authorize('USERS', AccessType.ADMIN);
  */
 router.post(
   '/',
-  authMiddleware.authenticate,
-  usersAdminAuth,
-  userActivationController.bulkUpdateUserStatus
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(usersAdminAuth),
+  trackHttpHandler(userActivationController.bulkUpdateUserStatus)
 );
 
 export default router;

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * The Xyne Spaces public SDK API.
  *
@@ -40,11 +41,11 @@ export function createSdkPublicRouter(): Router {
   router.use(requestId);
   router.use(callLog);
 
-  router.get('/version', (_req: Request, res: Response) => {
+  router.get('/version', trackHttpHandler((_req: Request, res: Response) => {
     res.json({ version: 'v3', versions: ['v3'], service: 'xyne-spaces-api' });
-  });
+  }));
 
-  router.get('/health', (_req: Request, res: Response) => {
+  router.get('/health', trackHttpHandler((_req: Request, res: Response) => {
     const reads = readsAvailable();
     res.status(reads ? 200 : 503).json({
       status: reads ? 'ok' : 'degraded',
@@ -57,7 +58,7 @@ export function createSdkPublicRouter(): Router {
               'which does not fall back to the primary pool.',
           },
     });
-  });
+  }));
 
   return router;
 }

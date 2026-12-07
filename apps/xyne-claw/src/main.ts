@@ -1,3 +1,5 @@
+import { trackHttpHandler, drainHttpHandlers } from './http-work.js';
+import { beginToolDrain, closeToolResources } from "xyne-claw-shared/shutdown";
 // Identify this process in structured logs (overridden by deployment env).
 process.env.SERVICE_NAME ||= "xyne-claw";
 
@@ -77,37 +79,44 @@ const runQueueWorker = startRunQueueWorker();
 
 const app = express();
 app.use(express.json({ limit: "50mb" }));
-app.use(usageScopeMiddleware);
+app.use(trackHttpHandler(usageScopeMiddleware));
 
-app.get("/health", (_req, res) => {
+app.get("/health", trackHttpHandler((_req, res) => {
   res.json({ status: "ok", service: "xyne-claw", uptime: process.uptime() });
-});
+}));
 
-app.get("/healthz/ready", (_req, res) => {
+app.get("/healthz/ready", trackHttpHandler((_req, res) => {
   if (isDraining()) {
     res.status(503).json({ status: "draining", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
     return;
   }
   res.json({ status: "ready", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
-});
+}));
 
-app.use(runRouter);
-app.use(curatorRouter);
-app.use(userMemoryRouter);
-app.use(failureCuratorRouter);
-app.use(usagePatternCuratorRouter);
-app.use(goalJudgeRouter);
-app.use(inboxRouter);
-app.use(debugRouter);
-app.use(taskCommandsInternalRouter);
-app.use(evalJudgeRouter);
-app.use(evalExtractRouter);
-app.use(entityLlmRouter);
-app.use(xorDecideTryRouter);
-app.use(chatTitleRouter);
-app.use(attachmentsRouter);
-app.use(litellmModelsRouter);
-app.use(workflowSandboxRouter);
+app.use(trackHttpHandler((req, res, next) => {
+  if (isDraining() && !/^\/run\/[^/]+\/(cancel|interrupt-with-reply)$/.test(req.path)) {
+    res.status(503).set('Connection', 'close').json({ error: 'Service draining' });
+    return;
+  }
+  next();
+}));
+app.use(trackHttpHandler(runRouter));
+app.use(trackHttpHandler(curatorRouter));
+app.use(trackHttpHandler(userMemoryRouter));
+app.use(trackHttpHandler(failureCuratorRouter));
+app.use(trackHttpHandler(usagePatternCuratorRouter));
+app.use(trackHttpHandler(goalJudgeRouter));
+app.use(trackHttpHandler(inboxRouter));
+app.use(trackHttpHandler(debugRouter));
+app.use(trackHttpHandler(taskCommandsInternalRouter));
+app.use(trackHttpHandler(evalJudgeRouter));
+app.use(trackHttpHandler(evalExtractRouter));
+app.use(trackHttpHandler(entityLlmRouter));
+app.use(trackHttpHandler(xorDecideTryRouter));
+app.use(trackHttpHandler(chatTitleRouter));
+app.use(trackHttpHandler(attachmentsRouter));
+app.use(trackHttpHandler(litellmModelsRouter));
+app.use(trackHttpHandler(workflowSandboxRouter));
 
 const server = app.listen(SERVER.port, () => {
   log.info(`[xyne-claw] Server listening on port ${SERVER.port}`);
@@ -127,6 +136,13 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   beginDraining();
+  beginToolDrain();
+  // Start the absolute deadline BEFORE pausing a queue or awaiting any close.
+  const hardExitMs = DRAIN_TIMEOUT_MS + FATAL_FLUSH_TIMEOUT_MS + 60_000;
+  const deadline = setTimeout(() => {
+    log.error('[drain] absolute shutdown deadline exceeded');
+    process.exit(1);
+  }, hardExitMs);
   log.info(`[xyne-claw] ${signal}. Draining active runs (timeoutMs=${DRAIN_TIMEOUT_MS}).`);
   // Black-box recorder: enumerate every in-flight run NOW, at drain start. If
   // an external kill (node scale-down, force delete, kata teardown) bypasses
@@ -136,16 +152,12 @@ async function shutdown(signal: string): Promise<void> {
   }
   if (runQueueWorker) {
     markRunQueueDrainPaused();
-    await runQueueWorker.pause(true).catch((err) => {
-      log.error("[xyne-claw] run queue worker pause failed:", err);
-    });
+    await runQueueWorker.pause(true);
     log.info("[xyne-claw] run queue worker paused; no longer claiming queued runs.");
   }
   const requested = requestActiveRunHandoffs(HANDOFF_TURN_CAP_MS);
   log.warn(`[xyne-claw] requested drain checkpoint for ${requested} active run(s) (turnCapMs=${HANDOFF_TURN_CAP_MS}).`);
 
-  const hardExitMs = DRAIN_TIMEOUT_MS + FATAL_FLUSH_TIMEOUT_MS + 60_000;
-  setTimeout(() => process.exit(1), hardExitMs).unref();
 
   const result = await waitForActiveRuns(DRAIN_TIMEOUT_MS);
   if (result === "timeout" && getActiveRunCount() > 0) {
@@ -154,25 +166,27 @@ async function shutdown(signal: string): Promise<void> {
     await waitForActiveRuns(Math.min(30_000, FATAL_FLUSH_TIMEOUT_MS)).catch(() => "timeout");
   }
 
-  await flushAllActiveSessions(FATAL_FLUSH_TIMEOUT_MS).catch((err) => {
-    log.error("[xyne-claw] flushAllActiveSessions during drain failed:", err);
+  // Non-run routes (curators/judges/etc.) may still be doing LLM work. Join
+  // HTTP before flushing telemetry, usage or destroying sandbox/tool resources.
+  await new Promise<void>((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeIdleConnections();
   });
-  if (runQueueWorker) {
-    await runQueueWorker.close().catch((err) => {
-      log.error("[xyne-claw] run queue worker close failed:", err);
-    });
-  }
-  await stopRunControlSubscriber().catch((err) => {
-    log.error("[xyne-claw] run control subscriber close failed:", err);
-  });
+  if (getActiveRunCount() > 0) throw new Error('Active runs remain after cancellation');
+  if (runQueueWorker) await runQueueWorker.close();
+  await drainHttpHandlers();
+  await closeToolResources();
+  await flushAllActiveSessions(FATAL_FLUSH_TIMEOUT_MS);
+  await stopRunControlSubscriber();
   await flushLlmUsage(FATAL_FLUSH_TIMEOUT_MS);
   await stopTelemetry();
   stopLoopWatchdog();
-  server.close(() => process.exit(0));
+  clearTimeout(deadline);
+  process.exit(result === "idle" ? 0 : 1);
 }
 
-process.on("SIGINT", () => { void shutdown("SIGINT"); });
-process.on("SIGTERM", () => { void shutdown("SIGTERM"); });
+process.on("SIGINT", () => { void shutdown("SIGINT").catch(error => { log.error("[shutdown] failed", error); process.exit(1); }); });
+process.on("SIGTERM", () => { void shutdown("SIGTERM").catch(error => { log.error("[shutdown] failed", error); process.exit(1); }); });
 
 async function fatalFlushAndExit(kind: string, reason: unknown): Promise<void> {
   log.error(`[xyne-claw] ${kind} — flushing active sessions before exit:`, reason);

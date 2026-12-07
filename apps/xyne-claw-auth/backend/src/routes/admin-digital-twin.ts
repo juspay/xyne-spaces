@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
@@ -20,7 +21,7 @@ const router = Router();
 // Defense in depth: main.ts also mounts this router behind verified session
 // auth and the access-token barrier. Keeping the role guard here ensures the
 // router remains admin-only if it is ever mounted elsewhere or tested directly.
-router.use(requireClawAdmin);
+router.use(trackHttpHandler(requireClawAdmin));
 
 function parseLimit(raw: unknown): number {
   const value = Number(raw ?? 25);
@@ -53,7 +54,7 @@ function parseBackfill(raw: unknown, required: boolean): AdminBackfillWindowInpu
   return { from: value["from"], ...(typeof value["to"] === "string" ? { to: value["to"] } : {}) };
 }
 
-router.get("/users", async (req: Request, res: Response) => {
+router.get("/users", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const limit = parseLimit(req.query["limit"]);
     const offset = Math.min(1_000_000, Math.max(0, Math.floor(Number(req.query["offset"] ?? 0) || 0)));
@@ -140,9 +141,9 @@ router.get("/users", async (req: Request, res: Response) => {
   } catch (error) {
     sendControlError(res, error);
   }
-});
+}));
 
-router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/enable", trackHttpHandler(async (req: Request<{ userId: string }>, res: Response) => {
   try {
     // The URL parameter may be a canonical Claw id OR a Spaces alias —
     // normalize when resolvable; the service layer rejects unknown ids.
@@ -161,9 +162,9 @@ router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, re
   } catch (error) {
     sendControlError(res, error);
   }
-});
+}));
 
-router.post("/users/:userId/disable", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/disable", trackHttpHandler(async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
     const result = await adminDisableDigitalTwin(userId);
@@ -176,9 +177,9 @@ router.post("/users/:userId/disable", async (req: Request<{ userId: string }>, r
   } catch (error) {
     sendControlError(res, error);
   }
-});
+}));
 
-router.post("/users/:userId/backfill", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/backfill", trackHttpHandler(async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, true)!;
@@ -193,6 +194,6 @@ router.post("/users/:userId/backfill", async (req: Request<{ userId: string }>, 
   } catch (error) {
     sendControlError(res, error);
   }
-});
+}));
 
 export { router as adminDigitalTwinRouter };

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
@@ -31,7 +32,7 @@ class EntityExtractionQueue {
   async initialize(): Promise<void> {
     if (this.isInitialized) return;
     try {
-      this.queue = new Bull<EntityExtractionJobData>('entity-extraction', {
+      this.queue = registerShutdownQueue(new Bull<EntityExtractionJobData>('entity-extraction', {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         defaultJobOptions: {
           attempts: 3,
@@ -46,7 +47,7 @@ class EntityExtractionQueue {
           stalledInterval: 60_000,
           maxStalledCount: 1,
         },
-      });
+      }));
       this.queue.on('error', (err) => logger.error('[ENTITY-EXTRACTION-QUEUE] error:', err));
       this.isInitialized = true;
       logger.info('[ENTITY-EXTRACTION-QUEUE] Initialized');

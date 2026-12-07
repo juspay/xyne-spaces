@@ -1,3 +1,4 @@
+import { managedInterval } from '../lib/shutdown-resources.js';
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { failOverToServerRun, localHarnessProviderLabel, relayResult } from "../lib/local-harness.js";
@@ -12,8 +13,8 @@ const CLAIM_TIMEOUT_MS = 30_000;
 export function initLocalHarnessExpirySweep(): void {
   if (!CONFIG.localHarnessEnabled) return;
 
-  const timer = setInterval(() => {
-    void (async () => {
+  const timer = managedInterval(() => {
+    return (async () => {
       const abandoned = await localHarnessRepository
         .findAbandonedRuns({ claimTimeoutMs: CLAIM_TIMEOUT_MS })
         .catch((err) => {

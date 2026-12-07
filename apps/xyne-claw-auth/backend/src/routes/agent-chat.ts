@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { s2sKeyMatches } from "../middleware/require-auth.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
@@ -823,9 +824,9 @@ async function resolveSpacesAuth(req: Request, userId: string): Promise<SpacesAu
 // Chat projects (routes/chat-projects.ts). Mounted here, ahead of every
 // `/:slug/...` route below, so `/chat/projects*` is resolved before any
 // slug pattern gets a chance at it.
-router.use(chatProjectsRouter);
+router.use(trackHttpHandler(chatProjectsRouter));
 // Brand-extraction attachment routes (routes/brand-attachments.ts).
-router.use(brandAttachmentsRouter);
+router.use(trackHttpHandler(brandAttachmentsRouter));
 
 // Multer for attachment uploads (memory buffers → GCS)
 const uploadMiddleware = multer({
@@ -840,7 +841,7 @@ router.post(
     { name: "files", maxCount: 10 },
     { name: "thumbnails", maxCount: 10 },
   ]) as unknown as RequestHandler<{ slug: string }>,
-  async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
     try {
       const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
       if (!userId) {
@@ -887,11 +888,11 @@ router.post(
       log.error("[agent-chat] upload error:", err);
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Upload failed" });
     }
-  },
+  }),
 );
 
 // GET /agents/attachments/:id/download — stream the full file
-router.get("/attachments/:id/download", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/download", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
@@ -932,10 +933,10 @@ router.get("/attachments/:id/download", async (req: Request<{ id: string }>, res
     log.error("[agent-chat] download error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/attachments/:id/slide-json — slide JSON for the PPT viewer
-router.get("/attachments/:id/slide-json", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/slide-json", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
@@ -957,10 +958,10 @@ router.get("/attachments/:id/slide-json", async (req: Request<{ id: string }>, r
     log.error("[agent-chat] slide-json error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/attachments/:id/thumbnail — serve thumbnail if present
-router.get("/attachments/:id/thumbnail", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/thumbnail", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
@@ -982,10 +983,10 @@ router.get("/attachments/:id/thumbnail", async (req: Request<{ id: string }>, re
     log.error("[agent-chat] thumbnail error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/attachments/:id/stream — range-aware streaming for video/audio
-router.get("/attachments/:id/stream", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/stream", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
@@ -1034,10 +1035,10 @@ router.get("/attachments/:id/stream", async (req: Request<{ id: string }>, res: 
     log.error("[agent-chat] stream error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/:slug/context/search — typeahead for attach-context picker
-router.get("/:slug/context/search", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.get("/:slug/context/search", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -1078,7 +1079,7 @@ router.get("/:slug/context/search", async (req: Request<{ slug: string }>, res: 
     log.error("[agent-chat] context search error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // Platform fallback for the model picker: list models off claw's platform
 // LiteLLM key (S2S — the key never leaves claw). Fail-soft: any failure yields
@@ -1170,7 +1171,7 @@ async function resolveHarnessModelEntries(
   return entries;
 }
 
-router.get("/:slug/litellm-models", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.get("/:slug/litellm-models", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -1259,7 +1260,7 @@ router.get("/:slug/litellm-models", async (req: Request<{ slug: string }>, res: 
     const message = err instanceof Error ? err.message : "Failed to fetch models";
     res.status(500).json({ success: false, error: `${message}${cause}` });
   }
-});
+}));
 
 // POST /agents/:slug/chat — send a message, stream progress via SSE, return result
 
@@ -1268,7 +1269,7 @@ function evalRunSwitches(req: Request, optimizations: unknown): { optimizations?
   return typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {};
 }
 
-router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/chat", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   // Visible to the outer catch. A turn that throws after these are set owns a
   // placeholder and a run row that must both be driven to a terminal state —
   // otherwise the assistant row sits at "running" forever and the run row (if it
@@ -2340,10 +2341,10 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       res.end();
     }
   }
-});
+}));
 
 // POST /agents/:slug/chat/cancel — cancel an in-flight chat run
-router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.post("/:slug/chat/cancel", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
     if (!userId) {
@@ -2405,14 +2406,14 @@ router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Re
     log.error("[agent-chat] cancel error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /agents/:slug/chat/:convId/regenerate — derive the inputs for a
 // regenerate. Finds the latest assistant message on the current conversation
 // path and returns its parent-user content + id so the client can post a
 // follow-up to POST /:slug/chat with isRegenerate=true to spawn a sibling
 // assistant under the same user message.
-router.post("/:slug/chat/:convId/regenerate", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.post("/:slug/chat/:convId/regenerate", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const { slug, convId } = req.params;
     const userId = getRequesterId(req);
@@ -2451,10 +2452,10 @@ router.post("/:slug/chat/:convId/regenerate", async (req: Request<{ slug: string
     log.error("[agent-chat] regenerate error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /agents/:slug/chat/:convId/progress — tool progress from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/progress", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+internalRouter.post("/:slug/chat/:convId/progress", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   res.json({ success: true });
 
   const callbackId = req.query["callbackId"] as string | undefined;
@@ -2612,10 +2613,10 @@ internalRouter.post("/:slug/chat/:convId/progress", async (req: Request<{ slug: 
         .catch(() => {});
     }
   }
-});
+}));
 
 // POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/callback", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+internalRouter.post("/:slug/chat/:convId/callback", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   res.json({ success: true });
 
   const callbackId = req.query["callbackId"] as string | undefined;
@@ -2961,14 +2962,14 @@ internalRouter.post("/:slug/chat/:convId/callback", async (req: Request<{ slug: 
       ...(turn.parts ? { parts: turn.parts } : {}),
     });
   }
-});
+}));
 
 // POST /agents/:slug/chat/:convId/notes — append turns the dashboard answered
 // itself (Buddy acting on screen) as finished messages, so they show in the
 // history like any other turn. No run: the agent's session never sees them, and
 // the rows are chained after the reply the user is on (`parentId`, else the
 // latest), so the next turn continues that path and resumes the same session.
-router.post("/:slug/chat/:convId/notes", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.post("/:slug/chat/:convId/notes", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -3025,11 +3026,11 @@ router.post("/:slug/chat/:convId/notes", async (req: Request<{ slug: string; con
     log.error(`[agent-chat/notes] ${req.params.convId}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
     res.status(500).json({ success: false, error: "Failed to save notes" });
   }
-});
+}));
 
 // POST /agents/:slug/chat/:convId/fork — copy a finished conversation into a
 // NEW conversation owned by the requesting user.
-router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.post("/:slug/chat/:convId/fork", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -3110,10 +3111,10 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
     log.error(`[agent-chat/fork] ${req.params.convId}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
     res.status(500).json({ success: false, error: "Failed to fork conversation" });
   }
-});
+}));
 
 // GET /agents/:slug/chat/:convId/messages — get conversation history
-router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.get("/:slug/chat/:convId/messages", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     // Get userId from request (x-user-id header for API calls, session for web)
     const userId = getRequesterId(req);
@@ -3308,7 +3309,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
     log.error("[agent-chat] messages error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/:slug/chat/:convId/live — SSE: live tool calls + progress for a
 // conversation this client is VIEWING (not driving). Spaces-originated runs
@@ -3325,7 +3326,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
  * recovery first (so the watchdog can't resurrect it), then the runtime's
  * per-session cancel. Ownership: the AgentRun row must belong to the caller.
  */
-router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.post("/:slug/chat/cancel", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
     const sessionId = typeof (req.body as { sessionId?: unknown }).sessionId === "string"
@@ -3363,9 +3364,9 @@ router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Re
     log.error("[agent-chat] cancel failed", err);
     res.status(500).json({ success: false, error: "Failed to cancel run" });
   }
-});
+}));
 
-router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.get("/:slug/chat/:convId/live", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   if (!CONFIG.liveToolCallsEnabled) {
     res.status(404).json({ success: false, error: "Live streaming disabled" });
     return;
@@ -3570,10 +3571,10 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
       /* already closed */
     }
   });
-});
+}));
 
 // GET /agents/:slug/chat/:convId/debug — read filesystem-backed debugger artifacts
-router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.get("/:slug/chat/:convId/debug", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -3962,7 +3963,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
     log.error("[agent-chat] debug artifacts error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // DELETE /agents/:slug/chat/:convId — delete a conversation (all its messages).
 //
@@ -3970,7 +3971,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
 // so a delete on another user's conversation is a no-op (count: 0). We still
 // return 200 OK in that case so the client doesn't leak information about
 // other users' conversations.
-router.delete("/:slug/chat/:convId", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.delete("/:slug/chat/:convId", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     // For destructive operations always use the authenticated identity — never
     // accept a caller-supplied userId override (unlike read routes that follow
@@ -3991,9 +3992,9 @@ router.delete("/:slug/chat/:convId", async (req: Request<{ slug: string; convId:
     log.error("[agent-chat] delete conversation error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.patch("/:slug/chat/:convId", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.patch("/:slug/chat/:convId", trackHttpHandler(async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -4115,7 +4116,7 @@ router.patch("/:slug/chat/:convId", async (req: Request<{ slug: string; convId: 
     log.error("[agent-chat] patch conversation error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /** One query-string value, or undefined when absent, repeated or blank. */
 function singleQueryParam(req: Request, name: string): string | undefined {
@@ -4305,15 +4306,15 @@ async function sendConversationList(
 
 // GET /agent-chat/conversations — every agent's chats, newest first, in pages.
 // Query: agentSlug (filter), q (title search), limit (default 50), cursor.
-router.get("/conversations", async (req: Request, res: Response) => {
+router.get("/conversations", trackHttpHandler(async (req: Request, res: Response) => {
   await sendConversationList(req, res, { agentSlug: singleQueryParam(req, "agentSlug") ?? null, paged: true });
-});
+}));
 
 // GET /agent-chat/:slug/conversations — one agent's whole list, unpaged, kept
 // for clients that predate the route above.
-router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/conversations", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   await sendConversationList(req, res, { agentSlug: req.params.slug, paged: false });
-});
+}));
 
 /**
  * POST /agents/:slug/chat/approve-action
@@ -4321,7 +4322,7 @@ router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: R
  * Body: { pendingAction: { serverType, tool, params, userId, signature, subagentId? } }
  * Returns the tool's execution result so the UI can render it inline.
  */
-router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/chat/approve-action", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const callerUserId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
     if (!callerUserId) {
@@ -4461,7 +4462,7 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     log.error("[agent-chat] approve-action error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── SSE consumer for agent-chat ─────────────────────────────────────────────
 //

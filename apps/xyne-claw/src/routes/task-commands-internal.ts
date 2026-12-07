@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -24,7 +25,7 @@ async function collectMarkdownFiles(dir: string): Promise<string[]> {
   return files.sort();
 }
 
-router.get("/internal/task-commands/:name", validateS2SKey, async (req: Request<{ name: string }>, res: Response) => {
+router.get("/internal/task-commands/:name", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request<{ name: string }>, res: Response) => {
   const name = req.params.name;
   if (!/^[a-z0-9-]{1,40}$/i.test(name)) {
     res.status(400).json({ success: false, error: "Invalid task command name" });
@@ -58,6 +59,6 @@ router.get("/internal/task-commands/:name", validateS2SKey, async (req: Request<
   }
 
   res.json({ name: command.command.slice(1), instruction: command.instruction, skills });
-});
+}));
 
 export { router as taskCommandsInternalRouter };

@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 /**
  * Generic BullMQ job-queue factory.
  *
@@ -33,7 +34,7 @@ export function makeJobQueue<TData, TProgress extends object>(
 
   const getQueue = (): Queue<TData, unknown, string> => {
     if (!queue) {
-      queue = new Queue<TData, unknown, string>(queueName, {
+      queue = registerProducer(new Queue<TData, unknown, string>(queueName, {
         connection: redisService.getConnection(),
         defaultJobOptions: {
           attempts: opts?.attempts ?? 2,
@@ -41,7 +42,7 @@ export function makeJobQueue<TData, TProgress extends object>(
           removeOnComplete: 50,
           removeOnFail: 50,
         },
-      });
+      }));
     }
     return queue;
   };

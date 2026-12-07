@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Evals — folder tree + conversation CRUD (manual paste-import included).
  * Split out of the old single evals router; mounted by ./index.ts.
@@ -46,7 +47,7 @@ function normalizeImport(raw: unknown): { conversations: ImportConversationInput
 // ── Folders ─────────────────────────────────────────────────────────────
 
 // GET /evals/folders — full folder tree (flat list with counts; UI builds tree)
-router.get("/folders", async (_req: Request, res: Response) => {
+router.get("/folders", trackHttpHandler(async (_req: Request, res: Response) => {
   try {
     const folders = await evalRepository.listFolders();
     res.json({ success: true, folders });
@@ -54,10 +55,10 @@ router.get("/folders", async (_req: Request, res: Response) => {
     log.error("[evals] listFolders error:", err);
     res.status(500).json({ success: false, error: "Failed to list folders" });
   }
-});
+}));
 
 // POST /evals/folders — create a folder
-router.post("/folders", async (req: Request, res: Response) => {
+router.post("/folders", trackHttpHandler(async (req: Request, res: Response) => {
   const { name } = req.body as { name?: string };
   if (!name || typeof name !== "string" || !name.trim()) {
     res.status(400).json({ success: false, error: "name is required" });
@@ -73,10 +74,10 @@ router.post("/folders", async (req: Request, res: Response) => {
     log.error("[evals] createFolder error:", err);
     res.status(500).json({ success: false, error: "Failed to create folder" });
   }
-});
+}));
 
 // DELETE /evals/folders/:id — delete folder + its conversations (cascade)
-router.delete("/folders/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/folders/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     await evalRepository.deleteFolder(req.params.id);
     res.json({ success: true });
@@ -84,12 +85,12 @@ router.delete("/folders/:id", async (req: Request<{ id: string }>, res: Response
     log.error("[evals] deleteFolder error:", err);
     res.status(500).json({ success: false, error: "Failed to delete folder" });
   }
-});
+}));
 
 // ── Conversations ─────────────────────────────────────────────────────────
 
 // GET /evals/folders/:id/conversations?skip=&take=&search=
-router.get("/folders/:id/conversations", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/folders/:id/conversations", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const skip = Number(req.query["skip"] ?? 0) || 0;
   const take = Math.min(Number(req.query["take"] ?? 100) || 100, 500);
   const search = typeof req.query["search"] === "string" ? (req.query["search"] as string) : undefined;
@@ -100,10 +101,10 @@ router.get("/folders/:id/conversations", async (req: Request<{ id: string }>, re
     log.error("[evals] listConversations error:", err);
     res.status(500).json({ success: false, error: "Failed to list conversations" });
   }
-});
+}));
 
 // POST /evals/folders/:id/conversations — bulk import conversations into folder
-router.post("/folders/:id/conversations", async (req: Request<{ id: string }>, res: Response) => {
+router.post("/folders/:id/conversations", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const folder = await evalRepository.getFolder(req.params.id);
   if (!folder) {
     res.status(404).json({ success: false, error: "Folder not found" });
@@ -125,10 +126,10 @@ router.post("/folders/:id/conversations", async (req: Request<{ id: string }>, r
     log.error("[evals] importConversations error:", err);
     res.status(500).json({ success: false, error: "Failed to import conversations" });
   }
-});
+}));
 
 // GET /evals/conversations/:id — full conversation with turns
-router.get("/conversations/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/conversations/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const conversation = await evalRepository.getConversation(req.params.id);
     if (!conversation) {
@@ -140,10 +141,10 @@ router.get("/conversations/:id", async (req: Request<{ id: string }>, res: Respo
     log.error("[evals] getConversation error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch conversation" });
   }
-});
+}));
 
 // DELETE /evals/conversations/:id
-router.delete("/conversations/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/conversations/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     await evalRepository.deleteConversation(req.params.id);
     res.json({ success: true });
@@ -151,7 +152,7 @@ router.delete("/conversations/:id", async (req: Request<{ id: string }>, res: Re
     log.error("[evals] deleteConversation error:", err);
     res.status(500).json({ success: false, error: "Failed to delete conversation" });
   }
-});
+}));
 
 
 export { router as evalFoldersRouter };

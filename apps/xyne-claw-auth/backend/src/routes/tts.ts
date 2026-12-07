@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { synthesizeSpeech, TtsServiceError } from "../lib/azure-tts.js";
 
@@ -10,7 +11,7 @@ interface TtsBody {
   voice?: unknown;
 }
 
-ttsRouter.post("/", async (req: Request, res: Response) => {
+ttsRouter.post("/", trackHttpHandler(async (req: Request, res: Response) => {
   const body = req.body as TtsBody;
   if (
     typeof body.text !== "string" ||
@@ -41,4 +42,4 @@ ttsRouter.post("/", async (req: Request, res: Response) => {
     }
     res.status(500).json({ success: false, error: "TTS synthesis failed" });
   }
-});
+}));

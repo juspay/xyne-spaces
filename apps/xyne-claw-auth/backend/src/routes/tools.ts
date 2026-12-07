@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { asyncHandler, ok, badRequest } from "../lib/http.js";
@@ -534,7 +535,7 @@ router.get("/", asyncHandler(async (_req: Request, res: Response) => {
   ok(res, tools);
 }));
 
-router.post("/sync", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/sync", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   // Optional filter: sync only specific MCP server(s) instead of the full
   // sweep (the full sweep spawns every connected server for every user and
   // routinely exceeds the nginx upstream timeout → 504). Accept names/types

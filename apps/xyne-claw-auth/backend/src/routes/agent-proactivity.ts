@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Routes for agent proactivity: a draft for a channel question nobody tagged the agent in.
  *
@@ -55,7 +56,7 @@ const str = (value: unknown) => (typeof value === "string" && value.trim() ? val
 /**
  * POST /proactivity/draft — the Spaces backend asks an agent for a draft.
  */
-agentProactivityRouter.post("/proactivity/draft", requireInternalS2S, async (req: Request, res: Response) => {
+agentProactivityRouter.post("/proactivity/draft", trackHttpHandler(requireInternalS2S), trackHttpHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as DraftBody;
   const agentSlug = str(body.agentSlug);
   const workspaceId = str(body.workspaceId);
@@ -240,7 +241,7 @@ agentProactivityRouter.post("/proactivity/draft", requireInternalS2S, async (req
     })
     .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
   log.info(`[proactivity] dispatched agent=${agent.slug} episode=${episodeId} session=${sessionId}`);
-});
+}));
 
 /** A run's tool calls as the trace shows them: name, arguments, how it went, the result trimmed. */
 function toolCallsOf(invocations: unknown) {
@@ -266,8 +267,8 @@ function toolCallsOf(invocations: unknown) {
  */
 agentProactivityRouter.get(
   "/proactivity/episodes/:episodeId/drafts",
-  requireInternalS2S,
-  async (req: Request<{ episodeId: string }>, res: Response) => {
+  trackHttpHandler(requireInternalS2S),
+  trackHttpHandler(async (req: Request<{ episodeId: string }>, res: Response) => {
     const episodeId = str(req.params.episodeId);
     const channelId = str(req.query["channelId"]);
     if (!episodeId || !channelId) {
@@ -314,5 +315,5 @@ agentProactivityRouter.get(
         toolCalls: toolCallsOf(toolInvocations),
       })),
     });
-  },
+  }),
 );

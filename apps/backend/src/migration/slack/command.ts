@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * Slack Migration Command Handler
  * Handles multiple slash commands: /sync, and others
@@ -178,7 +179,7 @@ async function handleSyncJiraffeCommand(req: Request, res: Response): Promise<Re
 /**
  * Main command router - routes to appropriate handler based on command name
  */
-router.post('/command', verifySlackRequest, async (req: Request, res: Response) => {
+router.post('/command', trackHttpHandler(verifySlackRequest), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { command } = req.body;
 
@@ -223,6 +224,6 @@ router.post('/command', verifySlackRequest, async (req: Request, res: Response) 
       text: 'Failed to process command. Please try again.',
     });
   }
-});
+}));
 
 export default router;

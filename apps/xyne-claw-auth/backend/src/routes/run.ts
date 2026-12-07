@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { randomUUID } from "crypto";
@@ -194,7 +195,7 @@ async function resolveSpacesAuthFromRequest(
 // claw-auth doesn't own PI session files (xyne-claw does), so chat branching
 // asks xyne-claw to materialize a sibling JSONL via SessionManager.createBranchedSession.
 // This route is the S2S bridge. Body: { sourceConversationId, targetConversationId, branchMode? }
-router.post("/clone-session", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/clone-session", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   const { sourceConversationId, targetConversationId, branchMode } = req.body as {
     sourceConversationId?: string;
     targetConversationId?: string;
@@ -235,9 +236,9 @@ router.post("/clone-session", requireStrictS2S, async (req: Request, res: Respon
     log.error("[run] clone-session forward failed:", err instanceof Error ? err.message : err);
     res.status(502).json({ success: false, error: "Failed to reach agent service" });
   }
-});
+}));
 
-router.get("/callable-agent-spec", requireStrictS2S, async (req: Request, res: Response) => {
+router.get("/callable-agent-spec", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const caller = (req.query["caller"] as string | undefined)?.trim();
     const callee = (req.query["callee"] as string | undefined)?.trim();
@@ -275,14 +276,14 @@ router.get("/callable-agent-spec", requireStrictS2S, async (req: Request, res: R
     log.error("[run] callable-agent-spec error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /**
  * Delegated-run lifecycle. A `call-agent` callee runs in-process inside
  * xyne-claw and never passes through `startRun`, so these give it the same row
  * and transcript a user-invoked run gets, tagged with the caller.
  */
-router.post("/delegated-run/start", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/delegated-run/start", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as {
       sessionId?: string; userId?: string; agentSlug?: string; task?: string;
@@ -339,9 +340,9 @@ router.post("/delegated-run/start", requireStrictS2S, async (req: Request, res: 
     log.error("[run] delegated-run/start error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.post("/delegated-run/finish", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/delegated-run/finish", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as {
       sessionId?: string;
@@ -398,7 +399,7 @@ router.post("/delegated-run/finish", requireStrictS2S, async (req: Request, res:
     log.error("[run] delegated-run/finish error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /**
  * Stream one recording that was explicitly attached to this run. Sandboxes
@@ -407,9 +408,9 @@ router.post("/delegated-run/finish", requireStrictS2S, async (req: Request, res:
  */
 router.get(
   "/run/:sessionId/recordings/:attachmentId",
-  requireStrictS2S,
+  trackHttpHandler(requireStrictS2S),
   requireResultToken((req) => req.params["sessionId"]),
-  async (req: Request<{ sessionId: string; attachmentId: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ sessionId: string; attachmentId: string }>, res: Response): Promise<void> => {
     const sessionId = req.params.sessionId;
     const attachmentId = req.params.attachmentId;
     const token = verifySessionToken(req.headers["x-session-token"] as string | undefined);
@@ -540,12 +541,12 @@ router.get(
       if (!res.headersSent) res.status(502).json({ success: false, error: "Recording stream failed" });
       else res.destroy(error instanceof Error ? error : undefined);
     }
-  },
+  }),
 );
 
 // ── POST /run — accept task, resolve identity + agent, forward to xyne-claw ──
 
-router.post("/run", requireRunCaller, async (req: Request, res: Response) => {
+router.post("/run", trackHttpHandler(requireRunCaller), trackHttpHandler(async (req: Request, res: Response) => {
   // Service tokens get the EXTERNAL body contract: unknown fields (provider
   // overrides, eventType, session plumbing) are stripped before the shared
   // destructure below ever sees them — external traffic must not be able to
@@ -740,7 +741,7 @@ router.post("/run", requireRunCaller, async (req: Request, res: Response) => {
     log.error("[run] Error forwarding to xyne-claw:", err);
     if (!res.headersSent) res.status(502).json({ success: false, error: "Failed to reach agent service" });
   }
-});
+}));
 
 async function forwardRunControl(
   action: "cancel" | "interrupt-with-reply",
@@ -787,19 +788,19 @@ async function forwardRunControl(
 // ── POST /run/:sessionId/interrupt-with-reply — ask active run to post a partial reply, then drain queued follow-up ──
 router.post(
   "/run/:sessionId/interrupt-with-reply",
-  requireRunCaller,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
+  trackHttpHandler(requireRunCaller),
+  trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
     await forwardRunControl("interrupt-with-reply", req, res);
-  },
+  }),
 );
 
 // ── POST /run/:sessionId/cancel — proxy cancel to xyne-claw ──
 router.post(
   "/run/:sessionId/cancel",
-  requireRunCaller,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
+  trackHttpHandler(requireRunCaller),
+  trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
     await forwardRunControl("cancel", req, res);
-  },
+  }),
 );
 
 // ── POST /clear-session — proxy to xyne-claw (forget a thread's session) ──
@@ -807,7 +808,7 @@ router.post(
 // (xyne-claw run.ts); claw-auth only needs to forward it. requireStrictS2S
 // because runRouter is also mounted at the unauthenticated BASE, so the route
 // must self-protect; the webhook supplies the same xyneClawS2sKey end-to-end.
-router.post("/clear-session", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/clear-session", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const clawRes = await fetch(`${CONFIG.xyneClawUrl}/clear-session`, {
       method: "POST",
@@ -831,15 +832,15 @@ router.post("/clear-session", requireStrictS2S, async (req: Request, res: Respon
     log.error("[run] Error forwarding clear-session to xyne-claw:", err);
     res.status(502).json({ success: false, error: "Failed to reach agent service" });
   }
-});
+}));
 
 // ── POST /sessions/:id/result — callback from xyne-claw, forward to Xyne Spaces ──
 
 router.post(
   "/sessions/:id/result",
-  requireStrictS2S,
+  trackHttpHandler(requireStrictS2S),
   requireResultToken((req) => req.params["id"]),
-  async (req: Request<{ id: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
     const { id } = req.params;
     const payload = req.body as Record<string, unknown>;
 
@@ -986,7 +987,7 @@ router.post(
     } catch (err) {
       log.error(`[sessions] ${id}: failed to forward to Xyne Spaces:`, err);
     }
-  },
+  }),
 );
 
 export { router as runRouter };

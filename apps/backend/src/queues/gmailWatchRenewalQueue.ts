@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Gmail Watch Renewal Queue
  *
@@ -119,7 +120,7 @@ class GmailWatchRenewalQueue {
   private async ensureQueue(): Promise<Bull.Queue> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull('gmail-watch-renewal', {
+    this.queue = registerShutdownQueue(new Bull('gmail-watch-renewal', {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -130,7 +131,7 @@ class GmailWatchRenewalQueue {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
 
     return this.queue;
   }

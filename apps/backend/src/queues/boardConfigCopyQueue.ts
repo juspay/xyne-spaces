@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -65,7 +66,7 @@ class BoardConfigCopyQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<BoardConfigCopyJobData>('board-config-copy', {
+      this.queue = registerShutdownQueue(new Bull<BoardConfigCopyJobData>('board-config-copy', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -80,7 +81,7 @@ class BoardConfigCopyQueue {
           stalledInterval: 60000, // 1 min
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

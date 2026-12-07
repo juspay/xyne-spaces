@@ -39,6 +39,17 @@ interface ExecSyncErrorLike {
 
 const upload = multer({ storage: multer.memoryStorage() });
 const app = express();
+let draining = false;
+const commands = new Set<Promise<unknown>>();
+function trackCommand<T>(task: Promise<T>): Promise<T> {
+  commands.add(task);
+  void task.finally(() => commands.delete(task)).catch(() => undefined);
+  return task;
+}
+app.use((_request, response, next) => {
+  if (draining) { response.status(503).json({ message: 'Workspace draining' }); return; }
+  next();
+});
 
 // /write receives whole files as base64 JSON (video-explainer ships per-scene
 // mp3 narration and inlined-library HTML); express's default 100kb 413s them.
@@ -160,12 +171,12 @@ app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBod
   // (which trigger cc1plus / native extension builds) made the pod look
   // dead even though it was 1/1 Ready.
   try {
-    const { stdout, stderr } = await execAsync(request.body.command, {
+    const { stdout, stderr } = await trackCommand(execAsync(request.body.command, {
       cwd: WORKSPACE_ROOT,
       encoding: "utf8",
       shell: "/bin/bash",
       maxBuffer: MAX_COMMAND_BUFFER,
-    });
+    }));
     response.json({ stdout: outputToString(stdout), stderr: outputToString(stderr), exit_code: 0 });
   } catch (error: unknown) {
     if (isExecSyncErrorLike(error)) {
@@ -204,6 +215,10 @@ app.post("/execute/detached", (request: Request<unknown, unknown, ExecuteRequest
     stdio: ["ignore", "pipe", "pipe"],
   });
 
+  trackCommand(new Promise<void>((resolve, reject) => {
+    child.once('close', () => resolve());
+    child.once('error', reject);
+  }));
   child.stdout.on("data", (chunk: Buffer) => { job.stdout += chunk.toString("utf8"); });
   child.stderr.on("data", (chunk: Buffer) => { job.stderr += chunk.toString("utf8"); });
   child.on("close", (code) => {
@@ -409,6 +424,29 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
 
 await mkdir(WORKSPACE_ROOT, { recursive: true });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Kata Workspace Agent listening on port ${PORT}`);
 });
+
+async function shutdown(signal: string): Promise<void> {
+  if (draining) return;
+  draining = true;
+  console.info('[workspace] draining', signal);
+  const deadline = setTimeout(() => {
+    console.error('[workspace] drain incomplete', { activeCommands: commands.size });
+    process.exit(1);
+  }, 25_000);
+  try {
+    const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    server.closeIdleConnections();
+    await Promise.all([...commands]);
+    await closed;
+    clearTimeout(deadline);
+    process.exit(0);
+  } catch (error) {
+    console.error('[workspace] shutdown failed', error);
+    process.exit(1);
+  }
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));

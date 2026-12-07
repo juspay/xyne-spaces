@@ -17,4 +17,4 @@ RUN useradd --system --uid 10001 --create-home appuser
 USER appuser
 
 EXPOSE 8080
-CMD ["uvicorn", "sandbox_router:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
+CMD ["uvicorn", "sandbox_router:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--timeout-graceful-shutdown", "20"]

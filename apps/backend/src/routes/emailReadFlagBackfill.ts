@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { EmailReadFlagBackfillController } from '@/controllers/emailReadFlagBackfillController';
@@ -18,9 +19,9 @@ const adminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
  */
 router.post(
   '/',
-  authMiddleware.authenticate,
-  adminAuth,
-  EmailReadFlagBackfillController.triggerBackfill,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(adminAuth),
+  trackHttpHandler(EmailReadFlagBackfillController.triggerBackfill),
 );
 
 export default router;

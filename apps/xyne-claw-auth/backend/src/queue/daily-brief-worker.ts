@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
@@ -42,13 +43,13 @@ async function processJob(job: Job<DailyBriefJobData>): Promise<void> {
  */
 export function initDailyBriefWorker(): Worker<DailyBriefJobData> {
   const concurrency = CONFIG.dailyBriefConcurrency;
-  worker = new Worker<DailyBriefJobData>(DAILY_BRIEF_QUEUE_NAME, processJob, {
+  worker = registerWorker(new Worker<DailyBriefJobData>(DAILY_BRIEF_QUEUE_NAME, processJob, {
     connection: redisService.getConnection(),
     concurrency,
     ...(CONFIG.dailyBriefRateMax > 0
       ? { limiter: { max: CONFIG.dailyBriefRateMax, duration: CONFIG.dailyBriefRateDurationMs } }
       : {}),
-  });
+  }));
   worker.on("failed", (job, err) => {
     log.error(`[daily-brief-worker] job ${job?.id} failed: ${errMsg(err)}`);
   });

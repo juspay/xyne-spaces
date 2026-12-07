@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Control Center routes — admin-only operator view across all agents and runs.
  *
@@ -183,7 +184,7 @@ async function resolveApproval(
    GET /metrics
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/metrics", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/metrics", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/metrics");
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -224,7 +225,7 @@ router.get("/metrics", requireClawAdmin, asyncHandler(async (req: Request, res: 
    GET /agents — live activity feed
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/agents", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/agents", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/agents");
   const limit = Math.min(parseInt((req.query["limit"] as string) || "50", 10), 200);
   const statusFilter =
@@ -294,7 +295,7 @@ router.get("/agents", requireClawAdmin, asyncHandler(async (req: Request, res: R
    GET /failures
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/failures", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/failures", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/failures");
   const limit = Math.min(parseInt((req.query["limit"] as string) || "20", 10), 100);
 
@@ -338,7 +339,7 @@ router.get("/failures", requireClawAdmin, asyncHandler(async (req: Request, res:
    GET /approvals
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/approvals", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/approvals", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/approvals");
   const all = await getAllApprovals();
   const filtered = scope.allOrgs || !scope.orgId ? all : all.filter((a) => a.orgId === scope.orgId);
@@ -350,7 +351,7 @@ router.get("/approvals", requireClawAdmin, asyncHandler(async (req: Request, res
    POST /approvals — agents write approval requests here (internal/S2S)
    ───────────────────────────────────────────────────────────────────── */
 
-router.post("/approvals", requireStrictS2S, asyncHandler(async (req: Request, res: Response) => {
+router.post("/approvals", trackHttpHandler(requireStrictS2S), asyncHandler(async (req: Request, res: Response) => {
   const { agentSlug, agentName, sessionId, action, targetSystem } = req.body as {
     agentSlug?: string;
     agentName?: string;
@@ -398,8 +399,8 @@ router.post("/approvals", requireStrictS2S, asyncHandler(async (req: Request, re
 
 router.post(
   "/approvals/:id/approve",
-  requireClawAdmin,
-  async (req: Request<{ id: string }>, res: Response) => {
+  trackHttpHandler(requireClawAdmin),
+  trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
     try {
       const userId = getRequesterId(req) ?? "unknown";
       await resolveApproval(req.params.id, "approved", userId);
@@ -416,13 +417,13 @@ router.post(
       log.error("[control-center] approve error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.post(
   "/approvals/:id/reject",
-  requireClawAdmin,
-  async (req: Request<{ id: string }>, res: Response) => {
+  trackHttpHandler(requireClawAdmin),
+  trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
     try {
       const userId = getRequesterId(req) ?? "unknown";
       await resolveApproval(req.params.id, "rejected", userId);
@@ -439,7 +440,7 @@ router.post(
       log.error("[control-center] reject error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -451,8 +452,8 @@ router.post(
 
 router.post(
   "/runs/:sessionId/retry",
-  requireClawAdmin,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
+  trackHttpHandler(requireClawAdmin),
+  trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/runs/:sessionId/retry");
       const run = await prisma.agentRun.findUnique({
@@ -497,7 +498,7 @@ router.post(
       log.error("[control-center] retry error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -508,8 +509,8 @@ router.post(
 
 router.post(
   "/runs/:sessionId/resolve",
-  requireClawAdmin,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
+  trackHttpHandler(requireClawAdmin),
+  trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/runs/:sessionId/resolve");
       const run = await prisma.agentRun.findUnique({
@@ -542,7 +543,7 @@ router.post(
       log.error("[control-center] resolve error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -551,8 +552,8 @@ router.post(
 
 router.get(
   "/tasks/:sessionId/deep-link",
-  requireClawAdmin,
-  async (req: Request<{ sessionId: string }>, res: Response) => {
+  trackHttpHandler(requireClawAdmin),
+  trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/tasks/:sessionId/deep-link");
       const run = await prisma.agentRun.findUnique({
@@ -582,7 +583,7 @@ router.get(
       log.error("[control-center] deep-link error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -592,7 +593,7 @@ router.get(
    to get the authoritative DB snapshot.
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/events", requireClawAdmin, async (req: Request, res: Response) => {
+router.get("/events", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request, res: Response) => {
   await ensureCCSubscriber();
 
   res.setHeader("Content-Type", "text/event-stream");
@@ -609,8 +610,8 @@ router.get("/events", requireClawAdmin, async (req: Request, res: Response) => {
     clearInterval(keepalive);
     ccBus.off("cc", listener);
   });
-});
+}));
 
-router.use(twinReplyMetricsRouter);
+router.use(trackHttpHandler(twinReplyMetricsRouter));
 
 export { router as controlCenterRouter };

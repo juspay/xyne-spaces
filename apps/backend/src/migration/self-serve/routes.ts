@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { NextFunction, Request, Response, Router } from 'express';
 import { logger } from '@/utils/logger';
 import { slackMigrationLimiter } from '@/middleware/rateLimiters';
@@ -55,10 +56,10 @@ export function buildRouter(service: SlackMigrationService): Router {
   router.delete('/mine/:id', wrap(async (req, res) => { await service.remove(req.params.id, actorOf(req), true); res.json(ok({ deleted: true })); }));
 
   // ── Jobs (admin-gated: list + act on every migration in the workspace) ──────
-  router.get('/migration-jobs', admin, wrap(async (req, res) => {
+  router.get('/migration-jobs', trackHttpHandler(admin), wrap(async (req, res) => {
     res.json(ok(await service.listForAdmin(actorOf(req))));
   }));
-  router.get('/migration-jobs/export', admin, wrap(async (req, res) => { res.json(ok(await service.listForAdmin(actorOf(req), 1000))); }));
+  router.get('/migration-jobs/export', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.listForAdmin(actorOf(req), 1000))); }));
 
   // ── Ingestion control — gated by SLACK-MIGRATION-INGEST, not the admin role.
   //    `approve` only stages jobs; these start/stop the worker.
@@ -72,19 +73,19 @@ export function buildRouter(service: SlackMigrationService): Router {
     res.json(ok(await service.stopIngestion(actorOf(req))));
   }));
 
-  router.post('/migration-jobs/:id/approve', admin, wrap(async (req, res) => { res.json(ok(await service.approve(req.params.id, actorOf(req)))); }));
-  router.post('/migration-jobs/:id/refresh', admin, wrap(async (req, res) => { res.json(ok(await service.refresh(req.params.id, actorOf(req)))); }));
-  router.post('/migration-jobs/:id/stop', admin, wrap(async (req, res) => { res.json(ok(await service.stop(req.params.id, actorOf(req)))); }));
-  router.post('/migration-jobs/:id/resume', admin, wrap(async (req, res) => { res.json(ok(await service.resume(req.params.id, actorOf(req)))); }));
+  router.post('/migration-jobs/:id/approve', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.approve(req.params.id, actorOf(req)))); }));
+  router.post('/migration-jobs/:id/refresh', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.refresh(req.params.id, actorOf(req)))); }));
+  router.post('/migration-jobs/:id/stop', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.stop(req.params.id, actorOf(req)))); }));
+  router.post('/migration-jobs/:id/resume', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.resume(req.params.id, actorOf(req)))); }));
   // Recover a wiped/finished channel: reset it to AWAITING_APPROVAL so Approve re-ingests from the existing GCS dump (no re-collect).
-  router.post('/migration-jobs/:id/reingest', admin, wrap(async (req, res) => { res.json(ok(await service.reingest(req.params.id, actorOf(req)))); }));
+  router.post('/migration-jobs/:id/reingest', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.reingest(req.params.id, actorOf(req)))); }));
   // Jump a queued job to the front of its queue (collection or ingestion).
-  router.post('/migration-jobs/:id/prioritize', admin, wrap(async (req, res) => { res.json(ok(await service.prioritize(req.params.id, actorOf(req)))); }));
-  router.delete('/migration-jobs/:id', admin, wrap(async (req, res) => { await service.remove(req.params.id, actorOf(req)); res.json(ok({ deleted: true })); }));
-  router.post('/queues/:queue/pause', admin, wrap(async (req, res) => {
+  router.post('/migration-jobs/:id/prioritize', trackHttpHandler(admin), wrap(async (req, res) => { res.json(ok(await service.prioritize(req.params.id, actorOf(req)))); }));
+  router.delete('/migration-jobs/:id', trackHttpHandler(admin), wrap(async (req, res) => { await service.remove(req.params.id, actorOf(req)); res.json(ok({ deleted: true })); }));
+  router.post('/queues/:queue/pause', trackHttpHandler(admin), wrap(async (req, res) => {
     await service.pauseQueue(actorOf(req), req.params.queue as QueueName); res.json(ok({ paused: req.params.queue }));
   }));
-  router.post('/queues/:queue/resume', admin, wrap(async (req, res) => {
+  router.post('/queues/:queue/resume', trackHttpHandler(admin), wrap(async (req, res) => {
     await service.resumeQueue(actorOf(req), req.params.queue as QueueName); res.json(ok({ resumed: req.params.queue }));
   }));
 

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
@@ -172,7 +173,7 @@ function tokenMatches(given: string, expected: string): boolean {
 
 export const gmailPushRouter = Router();
 
-gmailPushRouter.post("/", async (req: Request, res: Response) => {
+gmailPushRouter.post("/", trackHttpHandler(async (req: Request, res: Response) => {
   const expected = PROACTIVE.pushToken;
   if (!expected) {
     res.status(404).end();
@@ -190,4 +191,4 @@ gmailPushRouter.post("/", async (req: Request, res: Response) => {
     log.warn(`[proactive] gmail push handling failed: ${errMsg(err)}`);
     res.status(500).end();
   }
-});
+}));

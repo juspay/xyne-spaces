@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 import { Queue } from "bullmq";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
@@ -21,7 +22,7 @@ export function getRunExecutionQueue(): Queue<RunExecutionJobData> {
     const connection = redisService.getConnection();
     const opts = (connection as { options?: { host?: string; port?: number } }).options;
     log.info(`[run-queue] queue bound queue=${QUEUE_NAME} redis=${opts?.host ?? "?"}:${opts?.port ?? "?"}`);
-    queue = new Queue<RunExecutionJobData>(QUEUE_NAME, {
+    queue = registerProducer(new Queue<RunExecutionJobData>(QUEUE_NAME, {
       connection,
       defaultJobOptions: {
         attempts: maxAttempts(),
@@ -29,7 +30,7 @@ export function getRunExecutionQueue(): Queue<RunExecutionJobData> {
         removeOnComplete: { age: 86_400 },
         removeOnFail: { age: 604_800 },
       },
-    });
+    }));
   }
   return queue;
 }

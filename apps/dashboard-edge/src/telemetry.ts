@@ -39,6 +39,7 @@ export async function shutdownOpenTelemetry(): Promise<void> {
     log.info('otel metrics shut down');
   } catch (err) {
     log.error('otel shutdown failed', { err });
+    throw err;
   }
   sdk = null;
 }

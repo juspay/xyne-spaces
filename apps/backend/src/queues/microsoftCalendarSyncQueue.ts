@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Microsoft Calendar Sync Queue
  *
@@ -308,7 +309,7 @@ class MicrosoftCalendarSyncQueue {
   private async ensureQueue(): Promise<Bull.Queue> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull('microsoft-calendar-sync', {
+    this.queue = registerShutdownQueue(new Bull('microsoft-calendar-sync', {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -319,7 +320,7 @@ class MicrosoftCalendarSyncQueue {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
 
     return this.queue;
   }

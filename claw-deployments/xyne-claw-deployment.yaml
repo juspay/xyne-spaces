@@ -47,7 +47,7 @@ spec:
       dnsPolicy: ClusterFirst
       restartPolicy: Always
       schedulerName: default-scheduler
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 1020
       containers:
       - name: xyne-claw
         image: asia.gcr.io/xyne-spaces/xyne-claw:6cf7403b55
@@ -151,11 +151,12 @@ spec:
             port: 80
           timeoutSeconds: 10
         readinessProbe:
-          failureThreshold: 10
+          failureThreshold: 1
           initialDelaySeconds: 45
           periodSeconds: 5
           successThreshold: 1
-          tcpSocket:
+          httpGet:
+            path: /healthz/ready
             port: 80
           timeoutSeconds: 20
         resources:

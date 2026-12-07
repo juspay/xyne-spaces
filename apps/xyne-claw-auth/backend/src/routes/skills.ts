@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { Prisma } from "@prisma/client";
@@ -320,7 +321,7 @@ router.put("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Re
 }));
 
 // Delete a skill (owner or admin)
-router.delete("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+router.delete("/:slug", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const existing = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!existing) {
@@ -359,10 +360,10 @@ router.delete("/:slug", async (req: Request<{ slug: string }>, res: Response) =>
     log.error("[skills] delete error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // Promote skill to global (admin only)
-router.post("/:slug/promote", requireClawAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/promote", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const skill = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!skill) {
@@ -384,7 +385,7 @@ router.post("/:slug/promote", requireClawAdmin, asyncHandler(async (req: Request
 }));
 
 // Demote skill to personal (admin only)
-router.post("/:slug/demote", requireClawAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/demote", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const skill = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!skill) {

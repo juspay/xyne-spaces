@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -22,7 +23,7 @@ class DataSourceIngestQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<DataSourceIngestJobData>('data-source-ingest', {
+      this.queue = registerShutdownQueue(new Bull<DataSourceIngestJobData>('data-source-ingest', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -41,7 +42,7 @@ class DataSourceIngestQueue {
           stalledInterval: 30_000,  // 30 sec
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

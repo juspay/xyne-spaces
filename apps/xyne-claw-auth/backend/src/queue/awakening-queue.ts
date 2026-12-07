@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 /**
  * Queues for the awakening pipeline.
  *
@@ -48,20 +49,20 @@ let reflexQueue: Queue<AwakeningReflexJobData> | undefined;
 
 export function getTickQueue(): Queue {
   if (!tickQueue) {
-    tickQueue = new Queue(TICK_QUEUE_NAME, {
+    tickQueue = registerProducer(new Queue(TICK_QUEUE_NAME, {
       connection: redisService.getConnection(),
       // The tick is self-rescheduling and idempotent: a dropped tick is
       // recovered by the next one, so retrying a failed tick only risks
       // double-claiming. Never retry.
       defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
-    });
+    }));
   }
   return tickQueue;
 }
 
 export function getWindowQueue(): Queue<AwakeningWindowJobData> {
   if (!windowQueue) {
-    windowQueue = new Queue<AwakeningWindowJobData>(WINDOW_QUEUE_NAME, {
+    windowQueue = registerProducer(new Queue<AwakeningWindowJobData>(WINDOW_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         attempts: 3,
@@ -69,7 +70,7 @@ export function getWindowQueue(): Queue<AwakeningWindowJobData> {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
   }
   return windowQueue;
 }
@@ -93,12 +94,12 @@ export async function ensureTickScheduler(): Promise<void> {
  */
 export function getReflexQueue(): Queue<AwakeningReflexJobData> {
   if (!reflexQueue) {
-    reflexQueue = new Queue<AwakeningReflexJobData>(REFLEX_QUEUE_NAME, {
+    reflexQueue = registerProducer(new Queue<AwakeningReflexJobData>(REFLEX_QUEUE_NAME, {
       connection: redisService.getConnection(),
       // A missed reflex check costs nothing: the next one re-counts the same
       // window from the same watermark. Retrying just adds duplicate load.
       defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
-    });
+    }));
   }
   return reflexQueue;
 }

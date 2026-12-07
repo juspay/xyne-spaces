@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import vespaClient from '@/vespa/client';
 import { logger } from '@/utils/logger';
@@ -51,7 +52,7 @@ export class VespaWorker {
 			// Multiple Bull instances with the same name share the same Redis queue
 			// The API server (vespaBullQueue) is the producer, worker is the consumer
 			const queueName = config.vespa.workerQueueName;
-			this.queue = new Bull<VespaJob>(queueName, {
+			this.queue = registerShutdownQueue(new Bull<VespaJob>(queueName, {
 				redis: redisConfig,
 				defaultJobOptions: {
 					attempts: 3,           // Retry failed jobs 3 times
@@ -66,7 +67,7 @@ export class VespaWorker {
 					stalledInterval: 30 * 1000,    // 30 seconds
 					maxStalledCount: 1,            // Max stalled jobs before failing
 				}
-			});
+			}));
 
 			logger.info(`[VESPA_WORKER] Connected to existing ${queueName} queue in Redis`);
 

@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
 
@@ -17,7 +18,7 @@ let queue: Queue<ScheduledJobData> | undefined;
 
 export function getQueue(): Queue<ScheduledJobData> {
   if (!queue) {
-    queue = new Queue<ScheduledJobData>(QUEUE_NAME, {
+    queue = registerProducer(new Queue<ScheduledJobData>(QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         attempts: 3,
@@ -25,7 +26,7 @@ export function getQueue(): Queue<ScheduledJobData> {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
   }
   return queue;
 }

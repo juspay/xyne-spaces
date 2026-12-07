@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * External Source Sync Routes
  * Public endpoints for syncing data from external sources
@@ -162,7 +163,7 @@ router.use(webhookLimiter);
  */
 router.get(
   '/:sourceName/ingest',
-  (req, res, next) => {
+  trackHttpHandler((req, res, next) => {
     // Only run adapterResolver when hub.mode is present (Meta-style webhook verification).
     // Otherwise return plain 200 OK — preserves behaviour for Slack/Microsoft/Ozonetel health probes
     // and any external service that GETs the endpoint to verify it's reachable.
@@ -170,10 +171,10 @@ router.get(
       return adapterResolver(req, res, () => next());
     }
     return next();
-  },
-  (_req, res: Response) => {
+  }),
+  trackHttpHandler((_req, res: Response) => {
     return res.status(200).send('OK');
-  },
+  }),
 );
 
 /**
@@ -186,9 +187,9 @@ router.get(
  */
 router.post(
   '/:sourceName/ingest',
-  adapterResolver,
-  authenticate,
-  async (req, res: Response) => {
+  trackHttpHandler(adapterResolver),
+  trackHttpHandler(authenticate),
+  trackHttpHandler(async (req, res: Response) => {
     const startTime = Date.now();
 
     try {
@@ -264,7 +265,7 @@ router.post(
         message: error instanceof Error ? error.message : 'Unknown error',
       });
     }
-  }
+  })
 );
 
 const MAX_REFETCH_RANGE_MS = 365 * 24 * 60 * 60 * 1000;

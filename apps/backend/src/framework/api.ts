@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
@@ -988,7 +989,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl): Mounte
     // route itself, so a typed request never reaches anything app.ts adds.
     typedRouteErrors as unknown as RequestHandler,
   ];
-  return { contract, handlers, impl } as unknown as MountedRoute<C>;
+  return { contract, handlers: handlers.map(handler => handler.length === 4 ? handler : trackHttpHandler(handler)), impl } as unknown as MountedRoute<C>;
 }
 
 /**
@@ -1250,7 +1251,7 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
 
 /** createApp only: mounts the typed routers, the API's at /api and the internal API's at the root. */
 export function mountTypedRoutes(app: Application): void {
-  app.use('/api', typedRouter);
+  app.use('/api', trackHttpHandler(typedRouter));
   app.use(internalTypedRouter);
 }
 

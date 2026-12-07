@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { StageReconstructionController } from '@/controllers/stageReconstructionController';
@@ -10,9 +11,9 @@ const migrationAdminAuth = authorize('TICKETS', AccessType.ADMIN);
 
 router.post(
   '/reconstruct-stages',
-  authMiddleware.authenticate,
-  migrationAdminAuth,
-  controller.reconstructStages,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(migrationAdminAuth),
+  trackHttpHandler(controller.reconstructStages),
 );
 
 export default router;

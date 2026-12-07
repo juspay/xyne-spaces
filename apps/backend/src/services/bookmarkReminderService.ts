@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { Prisma } from '@prisma/client';
 import { BookmarkEntityType, NotificationType } from '@xyne/shared';
@@ -63,7 +64,7 @@ class BookmarkReminderService {
       }),
     };
 
-    this.queue = new Bull('bookmark-reminders', { redis: redisConfig });
+    this.queue = registerShutdownQueue(new Bull('bookmark-reminders', { redis: redisConfig }));
   }
 
   async initialize(): Promise<void> {

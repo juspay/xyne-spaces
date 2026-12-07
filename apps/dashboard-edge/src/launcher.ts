@@ -59,7 +59,7 @@ const FORWARDED: readonly NodeJS.Signals[] = [
 const HEALTH_ATTEMPTS = 100;
 const HEALTH_INTERVAL_MS = 200;
 const APP_RESTART_DELAY_MS = 1000;
-const APP_STOP_TIMEOUT_MS = 12_000;
+const APP_STOP_TIMEOUT_MS = 27_000;
 
 let app: ChildProcess | null = null;
 let nginx: ChildProcess | null = null;
@@ -143,6 +143,7 @@ async function exit(exitStatus: number): Promise<never> {
     const timer = setTimeout(() => child.kill('SIGKILL'), APP_STOP_TIMEOUT_MS);
     await exited;
     clearTimeout(timer);
+    if (status(child.exitCode, child.signalCode) !== 0) exitStatus = 1;
   }
   process.exit(exitStatus);
 }
@@ -171,7 +172,12 @@ async function main(): Promise<void> {
   for (const signal of FORWARDED) {
     process.on(signal, () => {
       if (nginx) {
-        nginx.kill(signal);
+        if (signal === 'SIGTERM' || signal === 'SIGINT') {
+          if (stopping) return;
+          stopping = true;
+          setTimeout(() => process.exit(1), 28_000);
+          nginx.kill('SIGQUIT'); // stop intake, finish proxying admitted requests
+        } else nginx.kill(signal);
       } else {
         // Before nginx runs there is nothing to hand the signal to: stop, as the shell did.
         void exit(128 + constants.signals[signal]);

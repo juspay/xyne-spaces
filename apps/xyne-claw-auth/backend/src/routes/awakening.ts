@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Routes for the awakening pipeline.
  *
@@ -106,7 +107,7 @@ function toolNames(value: unknown): string[] | undefined {
  * idempotencyKey the dispatch used, so a duplicate delivery (retry, recovery
  * refire) just rewrites the same values.
  */
-awakeningRouter.post("/awakening/:idempotencyKey/result", requireStrictS2S, async (req: Request, res: Response) => {
+awakeningRouter.post("/awakening/:idempotencyKey/result", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   const { idempotencyKey } = req.params as { idempotencyKey?: string };
   if (!idempotencyKey) {
     res.status(400).json({ success: false, error: "idempotencyKey is required" });
@@ -188,7 +189,7 @@ awakeningRouter.post("/awakening/:idempotencyKey/result", requireStrictS2S, asyn
   }
 
   log.info(`[awakening] result key=${idempotencyKey} status=${failed ? "failed" : "completed"}`);
-});
+}));
 
 /**
  * POST /awakening/inbox/:sessionId/drain — the live-injection pull.
@@ -202,7 +203,7 @@ awakeningRouter.post("/awakening/:idempotencyKey/result", requireStrictS2S, asyn
  * delivered — the caller steers it into the session immediately, and a pod
  * that dies mid-turn loses at most one batch, which the next reflex re-counts.
  */
-awakeningRouter.post("/awakening/inbox/:sessionId/drain", requireStrictS2S, async (req: Request, res: Response) => {
+awakeningRouter.post("/awakening/inbox/:sessionId/drain", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   const { sessionId } = req.params as { sessionId?: string };
   if (!sessionId) {
     res.status(400).json({ success: false, error: "sessionId is required" });
@@ -219,7 +220,7 @@ awakeningRouter.post("/awakening/inbox/:sessionId/drain", requireStrictS2S, asyn
       isFinal: b.isFinal,
     })),
   });
-});
+}));
 
 /**
  * GET /awakening/:agentId/status — operator view of one agent's beat.
@@ -227,10 +228,10 @@ awakeningRouter.post("/awakening/inbox/:sessionId/drain", requireStrictS2S, asyn
  */
 awakeningRouter.get(
   "/awakening/:agentId/status",
-  requireAuth,
-  requireNoAccessToken,
-  requireClawAdmin,
-  async (req: Request, res: Response) => {
+  trackHttpHandler(requireAuth),
+  trackHttpHandler(requireNoAccessToken),
+  trackHttpHandler(requireClawAdmin),
+  trackHttpHandler(async (req: Request, res: Response) => {
   const { agentId } = req.params as { agentId?: string };
   if (!agentId) {
     res.status(400).json({ success: false, error: "agentId is required" });
@@ -258,5 +259,5 @@ awakeningRouter.get(
       })),
     },
   });
-  },
+  }),
 );

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * Migration Routes Index
  * Routes migration requests to appropriate handlers (slack, jira, zoho, etc.)
@@ -31,34 +32,34 @@ router.use(express.json({ limit: '50mb', verify: rawBodyCapture }));
 router.use(express.urlencoded({ extended: true, limit: '50mb', verify: rawBodyCapture }));
 
 // Route to Slack migration
-router.use('/slack', workspaceScopedRoute, slackRoutes);
+router.use('/slack', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(slackRoutes));
 
 // Self-serve Slack migration dashboard API (auth-gated, tenant-scoped) — migration pod at /migrate/api/migration/slack-migration/*.
-router.use('/slack-migration', authMiddleware.authenticate, workspaceScopedRoute, selfServeSlackRoutes);
+router.use('/slack-migration', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(workspaceScopedRoute), trackHttpHandler(selfServeSlackRoutes));
 
 // Route to Jira migration
-router.use('/jira', workspaceScopedRoute, jiraRoutes);
+router.use('/jira', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(jiraRoutes));
 
 // Route to WhatsApp migration
-router.use('/whatsapp', workspaceScopedRoute, whatsappRoutes);
+router.use('/whatsapp', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(whatsappRoutes));
 
 // Route to Confluence migration
-router.use('/confluence', workspaceScopedRoute, confluenceRoutes);
+router.use('/confluence', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(confluenceRoutes));
 
 // Cleanup routes
-router.use('/cleanup', workspaceScopedRoute, cleanupRoutes);
+router.use('/cleanup', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(cleanupRoutes));
 
 
 // User activation routes (accessible at /migrate/api/migration/user-activation)
-router.use('/user-activation', userActivationRoutes);
+router.use('/user-activation', trackHttpHandler(userActivationRoutes));
 
 // Vespa workspace/orgId backfill (accessible at /migrate/api/migration/vespa-workspace-backfill)
-router.use('/vespa-workspace-backfill', workspaceScopedRoute, vespaWorkspaceBackfillRoutes);
+router.use('/vespa-workspace-backfill', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(vespaWorkspaceBackfillRoutes));
 
 // Role-framework backfill (accessible at /migrate/api/migration/role-framework-backfill)
-router.use('/role-framework-backfill', workspaceScopedRoute, roleFrameworkBackfillRoutes);
+router.use('/role-framework-backfill', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(roleFrameworkBackfillRoutes));
 
 // Admin migration utilities
-router.use('/admin', workspaceScopedRoute, adminRoutes);
+router.use('/admin', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(adminRoutes));
 
 export default router;

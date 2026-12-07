@@ -1,3 +1,4 @@
+import { beginQueueDrain, drainQueues, closeQueues } from '@/utils/shutdownQueues';
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
 // Disabled (LLM)
@@ -78,7 +79,13 @@ class WorkerService {
   private personalizationQueue: Bull.Queue | null = null
   private automationTemplateCleanupTimer: NodeJS.Timeout | null = null
 
-  async start(): Promise<void> {
+  private startup: Promise<void> | undefined;
+  constructor() {
+    process.on('SIGINT', () => void this.shutdown());
+    process.on('SIGTERM', () => void this.shutdown());
+  }
+  start(): Promise<void> { return this.startup ??= this.initialize(); }
+  private async initialize(): Promise<void> {
     try {
       // Initialize metrics
       initializeOpenTelemetry();
@@ -455,8 +462,6 @@ class WorkerService {
         await notificationService.initialize();
       }
 
-      process.on('SIGINT', () => this.shutdown())
-      process.on('SIGTERM', () => this.shutdown())
 
     } catch (error) {
       logger.error('Failed to start worker service:', error)
@@ -470,13 +475,27 @@ class WorkerService {
       return
     }
     this.isShuttingDown = true
+    beginQueueDrain();
 
+    const deadline = setTimeout(() => {
+      logger.error('Worker shutdown deadline exceeded; unfinished jobs require recovery');
+      process.exit(1);
+    }, 55_000);
     try {
+      await this.startup;
       logger.info('Shutting down worker service...')
       if (this.automationTemplateCleanupTimer) {
         clearInterval(this.automationTemplateCleanupTimer)
         this.automationTemplateCleanupTimer = null
       }
+      // Non-Bull intake stops concurrently with queue intake. Do not await one
+      // role before telling the others to stop claiming work.
+      await Promise.all([
+        drainQueues(),
+        socialMediaSyncWorker.stop(),
+        gmailPubSubPullWorker.shutdown(),
+        appConfig.enableXStreamWorker ? xStreamSupervisor.stop() : Promise.resolve(),
+      ]);
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
       // Disabled (LLM)
@@ -503,7 +522,6 @@ class WorkerService {
       else if (notificationWorkerEnabled) {
         await notificationWorker.shutdown()
         await callTimeoutWorker.shutdown()
-        await redisService.disconnect()
       }
 
       if (vespaFileWorkerEnabled) {
@@ -531,7 +549,7 @@ class WorkerService {
       // }
 
       if (socialMediaSyncEnabled) {
-        socialMediaSyncWorker.stop();
+        await socialMediaSyncWorker.stop();
         if (!appConfig.enableEmailClassificationWorker) {
           await emailClassificationQueue.close();
         }
@@ -641,11 +659,15 @@ class WorkerService {
         await delayedMessageWorker.shutdown();
       }
 
+      await notificationService.shutdown();
+      await closeQueues();
+      await redisService.disconnect();
       await DatabaseClient.disconnect()
       await CommonDatabaseClient.disconnect()
 
       await shutdownOpenTelemetry();
 
+      clearTimeout(deadline);
       logger.info('Worker service shutdown complete')
       process.exit(0)
     } catch (error) {

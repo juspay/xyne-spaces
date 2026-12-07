@@ -12,6 +12,7 @@ const MAX_RETRIES = config.activityClassification?.maxRetries ?? 2;
 
 class ActivityClassificationWorkerService {
   private isRunning = false;
+  private activePoll: Promise<void> | undefined;
   private currentInterval = MIN_INTERVAL_MS;
   private timeoutId?: NodeJS.Timeout;
   private retryCounts = new Map<string, number>();
@@ -33,13 +34,15 @@ class ActivityClassificationWorkerService {
     if (this.timeoutId) {
       clearTimeout(this.timeoutId);
     }
+    await this.activePoll;
     logger.info('[ActivityClassificationWorker] Stopped');
   }
 
   private scheduleNextPoll(): void {
     if (!this.isRunning) return;
 
-    this.timeoutId = setTimeout(async () => {
+    this.timeoutId = setTimeout(() => {
+      this.activePoll = (async () => {
       try {
         await this.pollAndProcess();
       } catch (error) {
@@ -47,6 +50,7 @@ class ActivityClassificationWorkerService {
       } finally {
         this.scheduleNextPoll();
       }
+      })();
     }, this.currentInterval);
   }
 

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { callRecordingService } from '@/services/callRecordingService';
@@ -35,7 +36,7 @@ class RecordingCleanupQueue {
         }),
       };
 
-      this.queue = new Bull<RecordingCleanupJobData>('recording-cleanup', {
+      this.queue = registerShutdownQueue(new Bull<RecordingCleanupJobData>('recording-cleanup', {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -46,7 +47,7 @@ class RecordingCleanupQueue {
           removeOnComplete: true,
           removeOnFail: false,
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

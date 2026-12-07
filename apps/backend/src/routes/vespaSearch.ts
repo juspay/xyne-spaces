@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { searchHandler } from '../services/vespaSearch';
 import { validate, validateQuery, validateSearchFilters } from '../middleware/validation';
@@ -58,7 +59,7 @@ export const discussionTitleRouter = Router();
  * @param {boolean} searchId - searchId (optional)
  * @param {string} presentationSummary - Vespa presentation.summary profile, e.g. "lean" (optional, defaults to "lean")
  */
-router.get('/', validateQuery(vespaSearchQuerySchema), validateSearchFilters(), searchHandler);
+router.get('/', validateQuery(vespaSearchQuerySchema), validateSearchFilters(), trackHttpHandler(searchHandler));
 
 /**
  * @route GET /api/vespaSearch/intent
@@ -69,7 +70,7 @@ router.get('/', validateQuery(vespaSearchQuerySchema), validateSearchFilters(), 
  * @access Private
  * @param {string} q - The query text (required)
  */
-router.get('/intent', validateQuery(queryIntentQuerySchema), queryIntentHandler);
+router.get('/intent', validateQuery(queryIntentQuerySchema), trackHttpHandler(queryIntentHandler));
 
 /**
  * @route POST /api/vespaSearch/related
@@ -85,16 +86,16 @@ router.get('/intent', validateQuery(queryIntentQuerySchema), queryIntentHandler)
  */
 relatedContextRouter.post(
   '/',
-  relatedContextLimiter,
+  trackHttpHandler(relatedContextLimiter),
   validate(relatedContextBodySchema),
-  relatedContextHandler
+  trackHttpHandler(relatedContextHandler)
 );
 
 discussionTitleRouter.post(
   '/',
-  discussionTitleLimiter,
+  trackHttpHandler(discussionTitleLimiter),
   validate(relatedContextBodySchema),
-  discussionTitleHandler
+  trackHttpHandler(discussionTitleHandler)
 );
 
 export default router;

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { modelSyncService } from '@/services/modelSyncService';
@@ -22,7 +23,7 @@ class ModelSyncQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<ModelSyncJobData>('model-sync', {
+      this.queue = registerShutdownQueue(new Bull<ModelSyncJobData>('model-sync', {
         redis: redisService.getRedisConfig(),
         defaultJobOptions: {
           attempts: 3,
@@ -33,7 +34,7 @@ class ModelSyncQueue {
           removeOnComplete: true,
           removeOnFail: false,
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

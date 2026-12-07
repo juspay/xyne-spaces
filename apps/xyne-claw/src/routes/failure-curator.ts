@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Internal FailureCurator endpoint — called by claw-auth's hourly worker.
  *
@@ -15,7 +16,7 @@ const log = createLogger("failure-curator");
 
 export const failureCuratorRouter = Router();
 
-failureCuratorRouter.post("/internal/failure-curator/distill", validateS2SKey, async (req: Request, res: Response) => {
+failureCuratorRouter.post("/internal/failure-curator/distill", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Partial<CuratorRequest>;
     if (!body.agentSlug || !Array.isArray(body.newNegatives)) {
@@ -32,4 +33,4 @@ failureCuratorRouter.post("/internal/failure-curator/distill", validateS2SKey, a
     log.error(`[failure-curator-route] distill failed: ${err instanceof Error ? err.message : String(err)}`);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Internal error" });
   }
-});
+}));

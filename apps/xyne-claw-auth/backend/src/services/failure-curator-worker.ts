@@ -1,3 +1,4 @@
+import { managedTimeout, managedInterval } from '../lib/shutdown-resources.js';
 /**
  * FailureCurator hourly worker.
  *
@@ -53,12 +54,12 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export function initFailureCuratorWorker(): void {
   if (timer) return;
   log.info(`[failure-curator-worker] starting, tick=${TICK_MS}ms, minBatch=${MIN_BATCH}`);
-  timer = setInterval(() => { void tickOnce(); }, TICK_MS);
+  timer = managedInterval(() => tickOnce(), TICK_MS);
   // Don't keep the process alive just for the worker.
   timer.unref?.();
   // Run once at startup so the first results land in minutes, not an hour.
   // Delayed 30s so the rest of the app has time to settle.
-  setTimeout(() => { void tickOnce(); }, 30_000).unref?.();
+  managedTimeout(() => tickOnce(), 30_000).unref?.();
 }
 
 export function closeFailureCuratorWorker(): void {

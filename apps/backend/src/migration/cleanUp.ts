@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
@@ -16,7 +17,7 @@ const migrationAdminAuth = authorize('TICKET-MIGRATION', AccessType.ADMIN);
  * Deletes conversations with initialMessageId = 'temp' (orphaned from failed migrations).
  * Omit channelId to delete across ALL channels (use with caution).
  */
-router.delete('/orphan-conversations', authMiddleware.authenticate, migrationAdminAuth, controller.cleanupOrphanConversations);
+router.delete('/orphan-conversations', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(migrationAdminAuth), trackHttpHandler(controller.cleanupOrphanConversations));
 
 /**
  * POST /api/migration/cleanup/unknown-group-backfill
@@ -36,7 +37,7 @@ router.delete('/orphan-conversations', authMiddleware.authenticate, migrationAdm
  * Memory model: all message data is batch-scoped (GC'd after each batch).
  * Only conversation IDs are held across the full run — safe for 15k+ messages.
  */
-router.post('/unknown-group-backfill', authMiddleware.authenticate, migrationAdminAuth, UnknownGroupBackfillController.triggerBackfill);
+router.post('/unknown-group-backfill', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(migrationAdminAuth), trackHttpHandler(UnknownGroupBackfillController.triggerBackfill));
 /**
  * POST /api/migration/cleanup/deactivated-user-group-memberships
  * Body: { dryRun?: boolean, workspaceId?: string }
@@ -45,7 +46,7 @@ router.post('/unknown-group-backfill', authMiddleware.authenticate, migrationAdm
  * dryRun (default true) only reports per-workspace counts; omit workspaceId to
  * run across ALL workspaces.
  */
-router.post('/deactivated-user-group-memberships', authMiddleware.authenticate, migrationAdminAuth, controller.cleanupDeactivatedUserGroupMemberships);
+router.post('/deactivated-user-group-memberships', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(migrationAdminAuth), trackHttpHandler(controller.cleanupDeactivatedUserGroupMemberships));
 
 export default router;
 
@@ -54,4 +55,4 @@ export default router;
  * Backfills workspaceId for conversations, messages, and activities tables.
  * Body: { dryRun?: boolean, batchSize?: number, delayMs?: number, tables?: string[] }
  */
-router.post('/workspace-id-backfill', authMiddleware.authenticate, migrationAdminAuth, WorkspaceIdBackfillController.triggerBackfill);
+router.post('/workspace-id-backfill', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(migrationAdminAuth), trackHttpHandler(WorkspaceIdBackfillController.triggerBackfill));

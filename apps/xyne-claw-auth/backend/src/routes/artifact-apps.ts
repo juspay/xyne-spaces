@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Saved & published artifact apps.
  *
@@ -223,7 +224,7 @@ const blankCreateBody = z.object({
  * route here already allows for: the list shows it with no manifest, and its
  * payload is a 404 until something is pushed. Private, like every new app.
  */
-artifactAppsRouter.post("/blank", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.post("/blank", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -251,7 +252,7 @@ artifactAppsRouter.post("/blank", async (req: Request, res: Response): Promise<v
   });
 
   res.status(201).json({ success: true, app: { ...app, versions: [] } });
-});
+}));
 
 /**
  * POST /upload — create an app (version 1) from raw files, no chat attachment.
@@ -261,7 +262,7 @@ artifactAppsRouter.post("/blank", async (req: Request, res: Response): Promise<v
  * attachment path does. The caller becomes the owner; the app starts PRIVATE
  * and is made workspace-visible only by an explicit publish.
  */
-artifactAppsRouter.post("/upload", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.post("/upload", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -324,7 +325,7 @@ artifactAppsRouter.post("/upload", async (req: Request, res: Response): Promise<
   });
 
   res.status(201).json({ success: true, app: { ...updated, versions: [version] } });
-});
+}));
 
 /**
  * POST /:id/versions/upload — append a version from raw files.
@@ -333,7 +334,7 @@ artifactAppsRouter.post("/upload", async (req: Request, res: Response): Promise<
  * is a no-op that returns the existing version with `deduped: true`, which makes
  * a CLI `push` safe to run repeatedly.
  */
-artifactAppsRouter.post("/:id/versions/upload", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/versions/upload", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -416,10 +417,10 @@ artifactAppsRouter.post("/:id/versions/upload", async (req: Request<{ id: string
     await gcsService.deleteFile(path).catch(() => undefined);
     throw err;
   }
-});
+}));
 
 /** POST / — save an artifact as a new app (version 1). */
-artifactAppsRouter.post("/", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.post("/", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -481,10 +482,10 @@ artifactAppsRouter.post("/", async (req: Request, res: Response): Promise<void> 
   await recordArtifactAppInLedger(payload.message, requesterId, app.id, version.id, app.title);
 
   res.status(201).json({ success: true, app: { ...app, versions: [version] } });
-});
+}));
 
 /** POST /:id/versions — append a new build to an app the caller owns. */
-artifactAppsRouter.post("/:id/versions", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/versions", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -553,10 +554,10 @@ artifactAppsRouter.post("/:id/versions", async (req: Request<{ id: string }>, re
   await recordArtifactAppInLedger(payload.message, requesterId, app.id, version.id, app.title);
 
   res.status(201).json({ success: true, version });
-});
+}));
 
 /** POST /:id/publish — pin a version and open it to the workspace. */
-artifactAppsRouter.post("/:id/publish", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/publish", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -604,7 +605,7 @@ artifactAppsRouter.post("/:id/publish", async (req: Request<{ id: string }>, res
   }
 
   res.json({ success: true, app: updated });
-});
+}));
 
 /** POST /:id/unpublish — back to private; the pin is cleared. */
 /**
@@ -626,7 +627,7 @@ artifactAppsRouter.post("/:id/publish", async (req: Request<{ id: string }>, res
  * only thing that can later explain why a thread whose newest generation is v5
  * is showing v2.
  */
-artifactAppsRouter.post("/:id/restore", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/restore", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -693,9 +694,9 @@ artifactAppsRouter.post("/:id/restore", async (req: Request<{ id: string }>, res
 
   log.info(`app ${app.id} head restored to v${version.versionNumber} by ${requesterId}`);
   res.json({ success: true, app: updated, versionId: version.id, versionNumber: version.versionNumber });
-});
+}));
 
-artifactAppsRouter.post("/:id/unpublish", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/unpublish", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -718,7 +719,7 @@ artifactAppsRouter.post("/:id/unpublish", async (req: Request<{ id: string }>, r
   });
 
   res.json({ success: true, app: updated });
-});
+}));
 
 /**
  * POST /:id/archive — hide the app everywhere, without deleting anything.
@@ -728,7 +729,7 @@ artifactAppsRouter.post("/:id/unpublish", async (req: Request<{ id: string }>, r
  * storage records and the publish pin are kept as they are, which is what makes
  * unarchive a true undo: a published app comes back published. Idempotent.
  */
-artifactAppsRouter.post("/:id/archive", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/archive", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -757,10 +758,10 @@ artifactAppsRouter.post("/:id/archive", async (req: Request<{ id: string }>, res
 
   log.info(`app ${app.id} archived by ${requesterId}`);
   res.json({ success: true, app: updated });
-});
+}));
 
 /** POST /:id/unarchive — bring an archived app back exactly as it was. Idempotent. */
-artifactAppsRouter.post("/:id/unarchive", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/unarchive", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -785,14 +786,14 @@ artifactAppsRouter.post("/:id/unarchive", async (req: Request<{ id: string }>, r
 
   log.info(`app ${app.id} unarchived by ${requesterId}`);
   res.json({ success: true, app: updated });
-});
+}));
 
 /**
  * GET /?scope=mine|workspace|archived — gallery listings. Manifests only, never
  * bytes. `archived` is the owner's own archived apps, so they can be found and
  * unarchived; nothing else ever lists them.
  */
-artifactAppsRouter.get("/", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.get("/", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -885,7 +886,7 @@ artifactAppsRouter.get("/", async (req: Request, res: Response): Promise<void> =
       };
     }),
   });
-});
+}));
 
 const ANALYTICS_RANGES = new Set([7, 30, 90]);
 /**
@@ -943,7 +944,7 @@ const istMidnight = (day: string): Date => new Date(Date.parse(`${day}T00:00:00Z
  * Days are IST calendar days. Built with the query builder only (no raw SQL, per
  * scripts/validate-no-raw-sql.sh): bounded reads of the window, bucketed per day here.
  */
-artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.get("/analytics", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1173,7 +1174,7 @@ artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promis
   }
   analyticsCache.set(cacheKey, { at: Date.now(), body });
   res.json(body);
-});
+}));
 
 /**
  * PATCH /:id — the owner's own edits to app identity. Today: `icon`.
@@ -1182,7 +1183,7 @@ artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promis
  * is durable — the session path never overwrites a non-null icon — so this is
  * the one write that can change it after the first build.
  */
-artifactAppsRouter.patch("/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.patch("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1207,10 +1208,10 @@ artifactAppsRouter.patch("/:id", async (req: Request<{ id: string }>, res: Respo
     data: { icon: parsed.data.icon, updatedAt: new Date() },
   });
   res.json({ success: true, app: { ...updated, isOwner: true } });
-});
+}));
 
 /** GET /:id — metadata. Owners see every version; everyone else sees the pin. */
-artifactAppsRouter.get("/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.get("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1270,7 +1271,7 @@ artifactAppsRouter.get("/:id", async (req: Request<{ id: string }>, res: Respons
   const ownerName = owner?.name?.trim() || owner?.email?.split("@")[0] || null;
 
   res.json({ success: true, app: { ...app, isOwner, ownerName }, versions, restores });
-});
+}));
 
 /**
  * GET /:id/payload — the project files, and the route that makes a published app
@@ -1280,7 +1281,7 @@ artifactAppsRouter.get("/:id", async (req: Request<{ id: string }>, res: Respons
  * a caller-supplied `versionId` would let anyone who can see a published app walk
  * the owner's unpublished drafts.
  */
-artifactAppsRouter.get("/:id/payload", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.get("/:id/payload", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1332,4 +1333,4 @@ artifactAppsRouter.get("/:id/payload", async (req: Request<{ id: string }>, res:
     else res.destroy();
   });
   stream.pipe(res);
-});
+}));

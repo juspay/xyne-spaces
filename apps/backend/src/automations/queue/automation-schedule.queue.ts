@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -16,7 +17,7 @@ class AutomationScheduleQueue {
     if (this.isInitialized || this.isInitializing) return;
     this.isInitializing = true;
     try {
-      this.queue = new Bull<AutomationScheduleJobData>('automations-schedule', {
+      this.queue = registerShutdownQueue(new Bull<AutomationScheduleJobData>('automations-schedule', {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         defaultJobOptions: {
           attempts: 1,
@@ -28,7 +29,7 @@ class AutomationScheduleQueue {
           stalledInterval: 30_000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.queue.on('failed', (job, err) => {
         const { executionId } = job.data;

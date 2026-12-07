@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { type Express, type NextFunction, type Request, type Response } from "express";
 import { requestLogger } from "../middleware/requestLogger.js";
 import { errorMiddleware } from "../lib/http.js";
@@ -115,7 +116,7 @@ const BASE = "/claw/api/v1";
 
 function mountRequestContext(app: Express): void {
   // Per-request structured log context (requestId) + request start/end.
-  app.use(requestLogger);
+  app.use(trackHttpHandler(requestLogger));
   // Identity-header firewall (defense-in-depth). A browser/client request must
   // never assert its own identity: only an internal caller holding a valid S2S
   // key may pin `x-user-id`. For everyone else we strip inbound `x-user-id` here,
@@ -126,7 +127,7 @@ function mountRequestContext(app: Express): void {
   // inbound external traffic — this is the in-process backstop, not a replacement.
   // x-s2s-key is intentionally NOT stripped: internal callers need it and it is
   // already validated in constant time (see require-auth.ts).
-  app.use((req, _res, next) => {
+  app.use(trackHttpHandler((req, _res, next) => {
     if (!s2sKeyMatches(req.headers["x-s2s-key"])) {
       delete req.headers["x-user-id"];
     }
@@ -139,13 +140,13 @@ function mountRequestContext(app: Express): void {
     delete req.headers["x-org-id"];
     delete req.headers["x-user-role"];
     next();
-  });
+  }));
 
-  app.get("/claw/health", (_req: Request, res: Response) => {
+  app.get("/claw/health", trackHttpHandler((_req: Request, res: Response) => {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
-  });
+  }));
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
+  app.use(BASE, trackHttpHandler((req: Request, res: Response, next: NextFunction) => {
     if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
       next();
       return;
@@ -156,7 +157,7 @@ function mountRequestContext(app: Express): void {
       return;
     }
     apiLimiter(req, res, next);
-  });
+  }));
 }
 
 function mountCoreApi(app: Express): void {
@@ -166,98 +167,98 @@ function mountCoreApi(app: Express): void {
   // optionalAuth resolves the Spaces session cookie when one is present and
   // stamps x-user-id/x-org-id, but never rejects: `design` shares stay anonymous
   // while `review_room` shares additionally require org membership in-router.
-  app.use(`${BASE}/public/design-shares`, optionalAuth, publicDesignSharesRouter);
+  app.use(`${BASE}/public/design-shares`, trackHttpHandler(optionalAuth), trackHttpHandler(publicDesignSharesRouter));
 
   // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
   // sets x-user-id from it — so a client-supplied x-user-id header is ignored and
   // can't be forged. Was previously fully unauthenticated: anyone could POST a
   // stdio connector whose launch command the gateway then spawned (RCE).
-  app.use(`${BASE}/servers`, requireUserAuth, serversRouter);
-  app.use(`${BASE}/surface`, requireUserAuth, pagePanelRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, usersRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, connectionsRouter);
+  app.use(`${BASE}/servers`, trackHttpHandler(requireUserAuth), trackHttpHandler(serversRouter));
+  app.use(`${BASE}/surface`, trackHttpHandler(requireUserAuth), trackHttpHandler(pagePanelRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(usersRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(connectionsRouter));
   // NOT behind requireAuth (so requireNoAccessToken never runs here): every
   // sub-path self-authenticates inside the router with requireStrictS2S +
   // requireSessionToken (routes/mcp.ts) — the run's HMAC session token is the
   // credential, not a user identity. Do NOT add requireAuth here expecting the
   // access-token barrier to apply; add the guard inside the router instead.
-  app.use(`${BASE}/sessions`, mcpRouter);
-  app.use(`${BASE}/sessions`, sdlcRuntimeCredentialsRouter);
-  app.use(`${BASE}/gateways`, requireAuth, requireNoAccessToken, requireClawAdmin, gatewaysRouter);
+  app.use(`${BASE}/sessions`, trackHttpHandler(mcpRouter));
+  app.use(`${BASE}/sessions`, trackHttpHandler(sdlcRuntimeCredentialsRouter));
+  app.use(`${BASE}/gateways`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(requireClawAdmin), trackHttpHandler(gatewaysRouter));
   // allowReadAccessToken (NOT the hard barrier): device-flow CLI tokens are
   // minted with agents:read (routes/cli-auth.ts) so the CLI can list agents.
   // Reads (GET/HEAD) pass with that scope; token writes are still rejected.
-  app.use(`${BASE}/agents`, requireAuth, allowScopedAccessToken({ read: "agents:read", write: "agents:write" }), agentsRouter);
+  app.use(`${BASE}/agents`, trackHttpHandler(requireAuth), allowScopedAccessToken({ read: "agents:read", write: "agents:write" }), trackHttpHandler(agentsRouter));
   // NOT behind requireAuth (so requireNoAccessToken never runs here): the device
   // -flow endpoints must be reachable pre-authentication, and each route carries
   // its own guard (requireCliTokensEnabled / requireApproveAuth — routes/cli-auth.ts).
   // This is also where CLI tokens are MINTED, so it must never require one.
-  app.use(`${BASE}/cli`, cliAuthRouter);
+  app.use(`${BASE}/cli`, trackHttpHandler(cliAuthRouter));
   // Public Slack ingress; authenticates itself with the per-install HMAC secret.
-  app.use(`${BASE}/surfaces/slack`, slackRouter);
+  app.use(`${BASE}/surfaces/slack`, trackHttpHandler(slackRouter));
   // Messaging channels (WhatsApp, Telegram, …): admin API is user-authed inside
   // the router; the per-account webhook ingress self-authenticates per plugin.
-  app.use(`${BASE}/surfaces/:channel`, messagingRouter);
-  app.use(`${BASE}/chain-workflows`, requireAuth, requireNoAccessToken, chainWorkflowsRouter);
-  app.use(`${BASE}/spaces`, requireAuth, requireNoAccessToken, spacesRouter);
-  app.use(`${BASE}/tools`, requireAuth, requireNoAccessToken, toolsRouter);
-  app.use(`${BASE}/skills`, requireAuth, allowScopedAccessToken({ write: "skills:write" }), skillsRouter);
+  app.use(`${BASE}/surfaces/:channel`, trackHttpHandler(messagingRouter));
+  app.use(`${BASE}/chain-workflows`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(chainWorkflowsRouter));
+  app.use(`${BASE}/spaces`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(spacesRouter));
+  app.use(`${BASE}/tools`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(toolsRouter));
+  app.use(`${BASE}/skills`, trackHttpHandler(requireAuth), allowScopedAccessToken({ write: "skills:write" }), trackHttpHandler(skillsRouter));
   // Session-authed UI surface over the MCP Gateway registry (secret x-s2s-key
   // stays server-side; see routes/gateway-registry-ui.ts). Distinct from the
   // s2s `${BASE}/gateway` router below, which external services still call.
-  app.use(`${BASE}/gateway-registry`, requireAuth, requireNoAccessToken, gatewayRegistryUiRouter);
-  app.use(`${BASE}/knowledge-base`, requireAuth, requireNoAccessToken, knowledgeBaseRouter);
-  app.use(`${BASE}/subagents`, requireAuth, allowScopedAccessToken({ write: "subagents:write" }), subagentsRouter);
-  app.use(`${BASE}/loop-commands`, requireAuth, requireNoAccessToken, loopCommandsRouter);
-  app.use(`${BASE}/sandbox-access`, requireUserAuth, sandboxAccessRouter); // sandbox-router → may this Spaces session open /claw-preview|code|term/<sandboxId>?
-  app.use(`${BASE}/sandbox`, requireAuth, requireNoAccessToken, sandboxRouter);
-  app.use(`${BASE}/organizations`, requireAuth, requireNoAccessToken, organizationsRouter);
-  app.use(`${BASE}/admin/digital-twin`, requireAuth, requireNoAccessToken, requireClawAdmin, adminDigitalTwinRouter);
-  app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireNoAccessToken, requireClawAdmin, adminSandboxReposRouter);
-  app.use(`${BASE}/admin`, requireAuth, requireNoAccessToken, adminRouter);
+  app.use(`${BASE}/gateway-registry`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(gatewayRegistryUiRouter));
+  app.use(`${BASE}/knowledge-base`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(knowledgeBaseRouter));
+  app.use(`${BASE}/subagents`, trackHttpHandler(requireAuth), allowScopedAccessToken({ write: "subagents:write" }), trackHttpHandler(subagentsRouter));
+  app.use(`${BASE}/loop-commands`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(loopCommandsRouter));
+  app.use(`${BASE}/sandbox-access`, trackHttpHandler(requireUserAuth), trackHttpHandler(sandboxAccessRouter)); // sandbox-router → may this Spaces session open /claw-preview|code|term/<sandboxId>?
+  app.use(`${BASE}/sandbox`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(sandboxRouter));
+  app.use(`${BASE}/organizations`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(organizationsRouter));
+  app.use(`${BASE}/admin/digital-twin`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(requireClawAdmin), trackHttpHandler(adminDigitalTwinRouter));
+  app.use(`${BASE}/admin/sandbox-repos`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(requireClawAdmin), trackHttpHandler(adminSandboxReposRouter));
+  app.use(`${BASE}/admin`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(adminRouter));
   extension?.mount(app, { base: BASE, requireAuth, requireNoAccessToken });
   // TEMPORARY — delete this mount + the import above + the file after backfill.
-  app.use(`${BASE}/admin`, requireAuth, requireNoAccessToken, adminBackfillSigningSecretsRouter);
-  app.use(`${BASE}/admin`, requireAuth, requireNoAccessToken, adminBackfillDesignSystemsRouter);
-  app.use(`${BASE}/dashboard`, requireAuth, requireNoAccessToken, dashboardRouter);
-  app.use(`${BASE}/agent-chat`, requireAuth, requireNoAccessToken, agentChatRouter);
-  app.use(`${BASE}/agent-warm`, requireAuth, requireNoAccessToken, agentWarmRouter);
-  app.use(`${BASE}/artifact-apps`, requireAuth, artifactAppsRouter);
-  app.use(`${BASE}/design-systems`, requireAuth, requireNoAccessToken, designSystemsRouter);
-  app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
+  app.use(`${BASE}/admin`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(adminBackfillSigningSecretsRouter));
+  app.use(`${BASE}/admin`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(adminBackfillDesignSystemsRouter));
+  app.use(`${BASE}/dashboard`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(dashboardRouter));
+  app.use(`${BASE}/agent-chat`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(agentChatRouter));
+  app.use(`${BASE}/agent-warm`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(agentWarmRouter));
+  app.use(`${BASE}/artifact-apps`, trackHttpHandler(requireAuth), trackHttpHandler(artifactAppsRouter));
+  app.use(`${BASE}/design-systems`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(designSystemsRouter));
+  app.use(`${BASE}/artifact-app-agents`, trackHttpHandler(requireAuth), trackHttpHandler(artifactAppAgentsRouter));
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
   // // storageBearerAuthBridge runs first: bare-Bearer SDK calls get the token's
   // // own workspaceId claim turned into the cookie form requireAuth expects.
   // // Scoped to this path only — requireAuth itself is untouched.
   // app.use(`${BASE}/artifact-app-storage`, storageBearerAuthBridge, requireAuth, artifactAppStorageRouter);
-  app.use(`${BASE}/design-shares`, requireAuth, requireNoAccessToken, designSharesRouter);
-  app.use(`${BASE}/conversation-artifacts`, requireAuth, requireNoAccessToken, conversationArtifactsRouter);
-  app.use(`${BASE}/daily-brief`, requireAuth, requireNoAccessToken, dailyBriefRouter);
-  app.use(`${BASE}/proactive-inbox`, requireAuth, requireNoAccessToken, proactiveInboxRouter);
-  app.use(`${BASE}/public/gmail-push`, gmailPushRouter);
-  app.use(`${BASE}/internal/agent-chat`, requireStrictS2S, agentChatInternalRouter); // progress/callback from xyne-claw
-  app.use(`${BASE}/internal/agent-warm`, requireStrictS2S, agentWarmInternalRouter);
-  app.use(`${BASE}/internal/twin-draft`, requireInternalS2S, twinDraftInternalRouter);  // Spaces → approve/decline an in-thread Twin reply draft (INTERNAL_S2S_KEY)
-  app.use(`${BASE}/internal/attachments`, requireInternalS2S, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (INTERNAL_S2S_KEY)
-  app.use(`${BASE}/internal/workflow-sandbox`, requireInternalS2S, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (INTERNAL_S2S_KEY)
-  app.use(`${BASE}/internal/agents`, requireInternalS2S, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (INTERNAL_S2S_KEY)
-  app.use(`${BASE}/internal/app-connectors`, requireInternalS2S, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (INTERNAL_S2S_KEY)
-  app.use(`${BASE}/internal/surface`, requireStrictS2S, surfaceInternalRouter);       // app-control calls from xyne-claw → the user's desktop window
-  app.use(`${BASE}/internal/sessions`, requireStrictS2S, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — S2S only (transcripts)
+  app.use(`${BASE}/design-shares`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(designSharesRouter));
+  app.use(`${BASE}/conversation-artifacts`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(conversationArtifactsRouter));
+  app.use(`${BASE}/daily-brief`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(dailyBriefRouter));
+  app.use(`${BASE}/proactive-inbox`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(proactiveInboxRouter));
+  app.use(`${BASE}/public/gmail-push`, trackHttpHandler(gmailPushRouter));
+  app.use(`${BASE}/internal/agent-chat`, trackHttpHandler(requireStrictS2S), trackHttpHandler(agentChatInternalRouter)); // progress/callback from xyne-claw
+  app.use(`${BASE}/internal/agent-warm`, trackHttpHandler(requireStrictS2S), trackHttpHandler(agentWarmInternalRouter));
+  app.use(`${BASE}/internal/twin-draft`, trackHttpHandler(requireInternalS2S), trackHttpHandler(twinDraftInternalRouter));  // Spaces → approve/decline an in-thread Twin reply draft (INTERNAL_S2S_KEY)
+  app.use(`${BASE}/internal/attachments`, trackHttpHandler(requireInternalS2S), trackHttpHandler(attachmentsInternalRouter)); // Spaces → extract document text via claw's converters (INTERNAL_S2S_KEY)
+  app.use(`${BASE}/internal/workflow-sandbox`, trackHttpHandler(requireInternalS2S), trackHttpHandler(workflowSandboxInternalRouter)); // Spaces → run workflow code in a fresh Kata sandbox via claw (INTERNAL_S2S_KEY)
+  app.use(`${BASE}/internal/agents`, trackHttpHandler(requireInternalS2S), trackHttpHandler(agentsInternalRouter)); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (INTERNAL_S2S_KEY)
+  app.use(`${BASE}/internal/app-connectors`, trackHttpHandler(requireInternalS2S), trackHttpHandler(appConnectorsInternalRouter)); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (INTERNAL_S2S_KEY)
+  app.use(`${BASE}/internal/surface`, trackHttpHandler(requireStrictS2S), trackHttpHandler(surfaceInternalRouter));       // app-control calls from xyne-claw → the user's desktop window
+  app.use(`${BASE}/internal/sessions`, trackHttpHandler(requireStrictS2S), trackHttpHandler(sessionsArchiveRouter));     // archive/restore session JSONLs to GCS — S2S only (transcripts)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with the shared XYNE_CLAW_S2S_KEY (x-s2s-key) and drives the
   // org/workspace/user upserts — see services/clawSpacesSyncClient.ts in Spaces.
-  app.use(`${BASE}/internal/spaces-sync`, requireStrictS2S, spacesSyncRouter);
-  app.use(`${BASE}/internal/experiments`, requireStrictS2S, experimentsInternalRouter);
-  app.use(`${BASE}/error-pipeline`, errorPipelineIngestRouter); // Grafana webhook ingest (JWT-authed inside)
-  app.use(`${BASE}/internal/error-pipeline`, requireStrictS2S, errorPipelineInternalRouter); // run-result callback from xyne-claw (S2S only)
-  app.use(`${BASE}/internal/tts`, requireStrictS2S, ttsRouter);
-  app.use(`${BASE}/internal/sandbox-repos`, requireStrictS2S, sandboxReposInternalRouter);
-  app.use(`${BASE}/internal/sandbox-profiles`, requireInternalS2S, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
-  app.use(`${BASE}/internal/connectors`, requireStrictS2S, connectorsInternalRouter); // connector availability lookup for xyne-claw (S2S only)
-  app.use(`${BASE}/internal/providers`, requireStrictS2S, providersInternalRouter); // AI provider availability lookup for xyne-claw (S2S only)
-  app.use(`${BASE}/internal/llm-usage`, requireStrictS2S, usageInternalRouter);
-  app.use(`${BASE}/internal/agent-create`, requireStrictS2S, agentCreateCheckRouter);
+  app.use(`${BASE}/internal/spaces-sync`, trackHttpHandler(requireStrictS2S), trackHttpHandler(spacesSyncRouter));
+  app.use(`${BASE}/internal/experiments`, trackHttpHandler(requireStrictS2S), trackHttpHandler(experimentsInternalRouter));
+  app.use(`${BASE}/error-pipeline`, trackHttpHandler(errorPipelineIngestRouter)); // Grafana webhook ingest (JWT-authed inside)
+  app.use(`${BASE}/internal/error-pipeline`, trackHttpHandler(requireStrictS2S), trackHttpHandler(errorPipelineInternalRouter)); // run-result callback from xyne-claw (S2S only)
+  app.use(`${BASE}/internal/tts`, trackHttpHandler(requireStrictS2S), trackHttpHandler(ttsRouter));
+  app.use(`${BASE}/internal/sandbox-repos`, trackHttpHandler(requireStrictS2S), trackHttpHandler(sandboxReposInternalRouter));
+  app.use(`${BASE}/internal/sandbox-profiles`, trackHttpHandler(requireInternalS2S), trackHttpHandler(sandboxProfilesInternalRouter)); // Spaces → sandbox profile editor
+  app.use(`${BASE}/internal/connectors`, trackHttpHandler(requireStrictS2S), trackHttpHandler(connectorsInternalRouter)); // connector availability lookup for xyne-claw (S2S only)
+  app.use(`${BASE}/internal/providers`, trackHttpHandler(requireStrictS2S), trackHttpHandler(providersInternalRouter)); // AI provider availability lookup for xyne-claw (S2S only)
+  app.use(`${BASE}/internal/llm-usage`, trackHttpHandler(requireStrictS2S), trackHttpHandler(usageInternalRouter));
+  app.use(`${BASE}/internal/agent-create`, trackHttpHandler(requireStrictS2S), trackHttpHandler(agentCreateCheckRouter));
 }
 
 function mountOAuthProviders(app: Express): void {
@@ -265,19 +266,19 @@ function mountOAuthProviders(app: Express): void {
   // Mounted before the per-provider routers (which now only serve authorize/callback)
   // so it owns the `/token` path. Same requireAuth guard; the handler additionally
   // requires the run's HMAC session token. See routes/oauth-token.ts.
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, oauthTokenRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, googleOAuthRouter);
-  app.use(BASE, googleCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, microsoftOAuthRouter);
-  app.use(BASE, microsoftCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, calendlyOAuthRouter);
-  app.use(BASE, calendlyCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, jotformOAuthRouter);
-  app.use(BASE, jotformCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, docusignOAuthRouter);
-  app.use(BASE, docusignCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, egnyteOAuthRouter);
-  app.use(BASE, egnyteCallbackRouter);
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(oauthTokenRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(googleOAuthRouter));
+  app.use(BASE, trackHttpHandler(googleCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(microsoftOAuthRouter));
+  app.use(BASE, trackHttpHandler(microsoftCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(calendlyOAuthRouter));
+  app.use(BASE, trackHttpHandler(calendlyCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(jotformOAuthRouter));
+  app.use(BASE, trackHttpHandler(jotformCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(docusignOAuthRouter));
+  app.use(BASE, trackHttpHandler(docusignCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(egnyteOAuthRouter));
+  app.use(BASE, trackHttpHandler(egnyteCallbackRouter));
   // requireAuth on every `/users/...` OAuth initiation router so an
   // unauthenticated request can't enumerate userIds and either start an
   // OAuth flow on someone else's behalf or hit the `/:userId/oauth/*/token`
@@ -286,33 +287,33 @@ function mountOAuthProviders(app: Express): void {
   // routers stay unauthenticated because the OAuth provider hits them
   // directly with no session cookie — they self-protect by verifying the
   // `state` parameter against the in-flight session.
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, miroOAuthRouter);
-  app.use(BASE, miroCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, webflowOAuthRouter);
-  app.use(BASE, webflowCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, clickupOAuthRouter);
-  app.use(BASE, clickupCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, wixOAuthRouter);
-  app.use(BASE, wixCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, attioOAuthRouter);
-  app.use(BASE, attioCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, mailerliteOAuthRouter);
-  app.use(BASE, mailerliteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, honeycombOAuthRouter);
-  app.use(BASE, honeycombCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, customerioOAuthRouter);
-  app.use(BASE, customerioCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, notionRemoteOAuthRouter);
-  app.use(BASE, notionRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, sentryRemoteOAuthRouter);
-  app.use(BASE, sentryRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, mixpanelRemoteOAuthRouter);
-  app.use(BASE, mixpanelRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, firefliesRemoteOAuthRouter);
-  app.use(BASE, firefliesRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, atlassianRemoteOAuthRouter);
-  app.use(BASE, atlassianRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, requireNoAccessToken, rapidApiLinkedInRouter);
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(miroOAuthRouter));
+  app.use(BASE, trackHttpHandler(miroCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(webflowOAuthRouter));
+  app.use(BASE, trackHttpHandler(webflowCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(clickupOAuthRouter));
+  app.use(BASE, trackHttpHandler(clickupCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(wixOAuthRouter));
+  app.use(BASE, trackHttpHandler(wixCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(attioOAuthRouter));
+  app.use(BASE, trackHttpHandler(attioCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(mailerliteOAuthRouter));
+  app.use(BASE, trackHttpHandler(mailerliteCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(honeycombOAuthRouter));
+  app.use(BASE, trackHttpHandler(honeycombCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(customerioOAuthRouter));
+  app.use(BASE, trackHttpHandler(customerioCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(notionRemoteOAuthRouter));
+  app.use(BASE, trackHttpHandler(notionRemoteCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(sentryRemoteOAuthRouter));
+  app.use(BASE, trackHttpHandler(sentryRemoteCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(mixpanelRemoteOAuthRouter));
+  app.use(BASE, trackHttpHandler(mixpanelRemoteCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(firefliesRemoteOAuthRouter));
+  app.use(BASE, trackHttpHandler(firefliesRemoteCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(atlassianRemoteOAuthRouter));
+  app.use(BASE, trackHttpHandler(atlassianRemoteCallbackRouter));
+  app.use(`${BASE}/users`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(rapidApiLinkedInRouter));
 }
 
 function mountRunAndWebhooks(app: Express): void {
@@ -321,65 +322,65 @@ function mountRunAndWebhooks(app: Express): void {
   // allowlist + elevated-delivery scope — see routes/run.ts, `accessToken` in
   // res.locals). Every other requireAuth mount carries the barrier. Do not "fix"
   // this asymmetry by adding the barrier — it would break every service token.
-  app.use(`${BASE}/internal`, requireStrictS2S, runRouter);
+  app.use(`${BASE}/internal`, trackHttpHandler(requireStrictS2S), trackHttpHandler(runRouter));
   // IMPORTANT: more-specific runStreamRouter MUST be mounted BEFORE the broader
   // runRouter at BASE. runRouter has `POST /run/:sessionId/cancel`, which would
   // otherwise match `POST /claw/api/v1/run/stream/cancel` with sessionId="stream"
   // and shadow the dedicated cancel handler in run-stream.ts. Mounting the
   // longer prefix first lets Express dispatch the right router.
-  app.use(`${BASE}/run/stream`, runStreamRouter);
-  app.use(`${BASE}/internal/run-stream`, requireStrictS2S, runStreamInternalRouter);
-  app.use(BASE, runRouter);
+  app.use(`${BASE}/run/stream`, trackHttpHandler(runStreamRouter));
+  app.use(`${BASE}/internal/run-stream`, trackHttpHandler(requireStrictS2S), trackHttpHandler(runStreamInternalRouter));
+  app.use(BASE, trackHttpHandler(runRouter));
   // Awakening: the result callback self-protects with requireStrictS2S and the
   // status route carries its own admin gate, so no mount-level auth here.
-  app.use(BASE, awakeningRouter);
-  app.use(BASE, agentProactivityRouter);
+  app.use(BASE, trackHttpHandler(awakeningRouter));
+  app.use(BASE, trackHttpHandler(agentProactivityRouter));
   // No mount-level auth on /webhook by design: it mixes auth schemes per route.
   // POST / , /result and /progress are S2S callbacks; POST /:agentSlug is hit
   // directly by Spaces and self-protects via verifySpacesSignature (per-agent
   // HMAC over the raw body). Any new route added to webhookRouter MUST carry
   // its own auth middleware explicitly.
-  app.use(`${BASE}/webhook`, webhookRouter);
+  app.use(`${BASE}/webhook`, trackHttpHandler(webhookRouter));
   // Flow UI action webhook. Reached only via the signature-verified webhook
   // /:agentSlug proxy. requireStrictS2S keeps it unreachable by external/browser
   // callers, and the route itself re-verifies the forwarded Spaces signature
   // (see flow-action.ts) so the body-supplied userId is bound to a payload
   // Spaces signed — an S2S key alone is no longer enough to forge identity.
-  app.use(`${BASE}/flow`, requireStrictS2S, flowActionRouter);
-  app.use(`${BASE}/scheduled-jobs`, requireAuth, requireNoAccessToken, scheduledJobsRouter);
+  app.use(`${BASE}/flow`, trackHttpHandler(requireStrictS2S), trackHttpHandler(flowActionRouter));
+  app.use(`${BASE}/scheduled-jobs`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(scheduledJobsRouter));
   // Strict S2S: the ask-question tool stores questions here with the S2S key;
   // flow-action consumes them through the module's atomic Redis helper.
-  app.use(`${BASE}/pending-questions`, requireStrictS2S, pendingQuestionsRouter);
+  app.use(`${BASE}/pending-questions`, trackHttpHandler(requireStrictS2S), trackHttpHandler(pendingQuestionsRouter));
 }
 
 function mountWorkspace(app: Express): void {
-  app.use(`${BASE}/settings`, requireAuth, requireNoAccessToken, settingsRouter);
+  app.use(`${BASE}/settings`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(settingsRouter));
   // Local harness: device management is user-authed; the bridge router is
   // device-token authed inside (requireDevice) and rate-limited per device.
-  app.use(`${BASE}/local-harness`, requireUserAuth, localHarnessRouter);
-  app.use(`${BASE}/local-harness-bridge`, localHarnessBridgeRouter);
+  app.use(`${BASE}/local-harness`, trackHttpHandler(requireUserAuth), trackHttpHandler(localHarnessRouter));
+  app.use(`${BASE}/local-harness-bridge`, trackHttpHandler(localHarnessBridgeRouter));
   // allowReadAccessToken (NOT the hard barrier): CLI tokens carry runs:read so
   // the CLI can list/search/fetch its own runs (GET /runs/light, /runs/search,
   // /runs/:id). Reads pass with the scope; token writes are still rejected.
-  app.use(`${BASE}/runs`, requireAuth, allowReadAccessToken("runs:read"), runsRouter);
+  app.use(`${BASE}/runs`, trackHttpHandler(requireAuth), allowReadAccessToken("runs:read"), trackHttpHandler(runsRouter));
   // One chain so unhandled requests fall through without re-authenticating.
-  app.use(`${BASE}/metrics`, requireAuth, requireNoAccessToken, metricsRouter, metricsToolsRouter);
-  app.use(`${BASE}/usage`, requireAuth, requireNoAccessToken, usageRouter);
+  app.use(`${BASE}/metrics`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(metricsRouter), trackHttpHandler(metricsToolsRouter));
+  app.use(`${BASE}/usage`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(usageRouter));
   // Mount-level baseline auth (defense-in-depth): every memory route also has
   // stricter per-route middleware (requireUserAuth / requireClawAdmin), but a
   // future route that forgets it must still fail closed at the mount. requireAuth
   // (not requireUserAuth) because /recall-hits is an S2S callback from xyne-claw.
   // The per-request memoization in require-auth.ts makes the second layer free.
-  app.use(`${BASE}/memory`, requireAuth, requireNoAccessToken, memoryRouter);
-  app.use(`${BASE}/agent-index`, requireAuth, requireNoAccessToken, agentIndexRouter);
-  app.use(`${BASE}/tool-index`, requireAuth, requireNoAccessToken, toolIndexRouter);
-  app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);
-  app.use(`${BASE}/control-center`, requireAuth, requireNoAccessToken, controlCenterRouter);
-  app.use(`${BASE}/research-agent`, requireAuth, requireNoAccessToken, researchAgentRouter);
-  app.use(`${BASE}/evals`, requireAuth, requireNoAccessToken, requireClawAdmin, evalsRouter);
-  app.use(`${BASE}/search-evals`, requireAuth, requireNoAccessToken, requireSearchEvalAccess, searchEvalsRouter);
+  app.use(`${BASE}/memory`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(memoryRouter));
+  app.use(`${BASE}/agent-index`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(agentIndexRouter));
+  app.use(`${BASE}/tool-index`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(toolIndexRouter));
+  app.use(`${BASE}/digital-twin`, trackHttpHandler(requireUserAuth), trackHttpHandler(digitalTwinRouter));
+  app.use(`${BASE}/control-center`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(controlCenterRouter));
+  app.use(`${BASE}/research-agent`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(researchAgentRouter));
+  app.use(`${BASE}/evals`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(requireClawAdmin), trackHttpHandler(evalsRouter));
+  app.use(`${BASE}/search-evals`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(requireSearchEvalAccess), trackHttpHandler(searchEvalsRouter));
   // A run reads a whole channel with no per-user ACL guard — operator action only.
-  app.use(`${BASE}/entity-extraction`, requireAuth, requireNoAccessToken, requireClawAdmin, entityExtractionRouter);
+  app.use(`${BASE}/entity-extraction`, trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(requireClawAdmin), trackHttpHandler(entityExtractionRouter));
 }
 
 function mountGatewayAndErrors(app: Express): void {
@@ -387,7 +388,7 @@ function mountGatewayAndErrors(app: Express): void {
   // NOT behind requireAuth (so requireNoAccessToken never runs here): gateway
   // routes authenticate per-route with gatewayTenantAuth + gatewayRegistrationAuth
   // (mcpgateway/middleware/gateway-auth.ts) against the registration API key.
-  app.use(`${BASE}/gateway`, mcpGatewayRouter);
+  app.use(`${BASE}/gateway`, trackHttpHandler(mcpGatewayRouter));
   app.use(errorMiddleware);
 }
 

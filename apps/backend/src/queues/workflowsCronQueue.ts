@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Cron-tick queue for `@xyne/workflow-sdk`.
  *
@@ -32,7 +33,7 @@ class WorkflowsCronQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<WorkflowsCronJobData>(WORKFLOWS_CRON_QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<WorkflowsCronJobData>(WORKFLOWS_CRON_QUEUE_NAME, {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -44,7 +45,7 @@ class WorkflowsCronQueue {
           removeOnComplete: true,
           removeOnFail: true,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

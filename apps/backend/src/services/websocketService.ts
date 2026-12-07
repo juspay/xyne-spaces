@@ -138,6 +138,7 @@ class WebSocketService {
       // is accepted even if it is not a CORS entry. Native clients send no Origin and
       // are unaffected.
       allowRequest: (req, callback) => {
+        if (this.draining) { callback('Service draining', false); return; }
         const origin = req.headers.origin;
         if (origin && !config.cors.origin.includes(origin)) {
           logger.warn(`WebSocket handshake rejected from disallowed origin: ${origin}`);
@@ -157,7 +158,9 @@ class WebSocketService {
     redisService.onSubscriberReconnect(() => this.resyncAgentProgress());
 
     // Authentication middleware - reuse Express auth logic
-    this.io.use(async (socket, next) => {
+    this.io.use((socket, next) => {
+      this.trackTask((async () => {
+      if (this.draining) { next(new Error('Service draining')); return; }
       try {
         // Extract token same way as Express routes expect it
         const authHeader = socket.handshake.auth.token ?
@@ -229,7 +232,8 @@ class WebSocketService {
 
             logger.info(`WebSocket authenticated: ${req.user.email} (${req.user.id})`);
             logger.info(`Socket ${socket.id} assigned user: ${req.user.name} (${req.user.email})`);
-            next();
+            if (this.draining) next(new Error('Service draining'));
+            else next();
           } else {
             next(new Error('Authentication failed: No user data'));
           }
@@ -242,11 +246,12 @@ class WebSocketService {
         logger.error('WebSocket authentication error:', error);
         next(new Error('Authentication failed'));
       }
+      })());
     });
 
     // Handle connections
     this.io.on('connection', (socket) => {
-      this.handleConnection(socket as AuthenticatedSocket);
+      this.trackTask(this.handleConnection(socket as AuthenticatedSocket));
     });
 
     this.setupZeroFallbackConfigSubscription();
@@ -318,20 +323,20 @@ class WebSocketService {
     // handleBulkSubscription verifies channel-participant + workspace access for every
     // requested channel/conversation before subscribing, and caps sessions per request.
     // This powers real-time typing indicators and agent-progress (via session_activity).
-    socket.on('subscribe_to_channels', afterSetup((data: SubscribeToChannelsData) => this.handleBulkSubscription(socket, data)));
+    socket.on('subscribe_to_channels', this.trackSocketHandler(afterSetup((data: SubscribeToChannelsData) => this.handleBulkSubscription(socket, data))));
 
     // Agent-progress snapshot (XYNE-65672): the client asks for the current state of the
     // conversations it renders whenever it may have missed live events (after a subscribe
     // ack, a reconnect, or the tab becoming visible). Replaces HTTP rehydrate + polling.
-    socket.on('agent_progress_sync', afterSetup((data: AgentProgressSyncData) => this.handleAgentProgressSync(socket, data)));
+    socket.on('agent_progress_sync', this.trackSocketHandler(afterSetup((data: AgentProgressSyncData) => this.handleAgentProgressSync(socket, data))));
 
     // Only sockets with an SDLC or Library page open get resource pushes; the room is the socket's own workspace.
-    socket.on('subscribe_to_sdlc_resources', afterSetup(async () => {
+    socket.on('subscribe_to_sdlc_resources', this.trackSocketHandler(afterSetup(async () => {
       if (socket.workspaceId) socket.join(`sdlc-resources:${socket.workspaceId}`);
-    }));
-    socket.on('unsubscribe_from_sdlc_resources', afterSetup(async () => {
+    })));
+    socket.on('unsubscribe_from_sdlc_resources', this.trackSocketHandler(afterSetup(async () => {
       if (socket.workspaceId) socket.leave(`sdlc-resources:${socket.workspaceId}`);
-    }));
+    })));
 
     // Cancel any pending offline job (user reconnected within grace period)
     const wasPendingOffline = await presenceCleanupQueue.cancelOfflineJob(userId);
@@ -457,19 +462,19 @@ class WebSocketService {
 
 
     // Handle marking channel as viewed
-    socket.on('mark_channel_viewed', async (data: { channelId: string; conversationId: string }) => {
+    socket.on('mark_channel_viewed', this.trackSocketHandler(async (data: { channelId: string; conversationId: string }) => {
       await this.handleMarkChannelViewed(socket, data);
-    });
+    }));
 
     // Handle typing indicators
-    socket.on('typing_start', async (data: { sessionId: string }) => {
+    socket.on('typing_start', this.trackSocketHandler(async (data: { sessionId: string }) => {
       logger.info("sessionId rrrr", data.sessionId);
       await this.handleTypingStart(socket, data.sessionId);
-    });
+    }));
 
-    socket.on('typing_stop', async (data: { sessionId: string }) => {
+    socket.on('typing_stop', this.trackSocketHandler(async (data: { sessionId: string }) => {
       await this.handleTypingStop(socket, data.sessionId);
-    });
+    }));
 
     // subscribe_to_channels / agent_progress_sync / sdlc resource rooms are registered at the top of this method.
     markSetupDone();
@@ -484,45 +489,45 @@ class WebSocketService {
     // });
 
     // Handle notification acknowledgments
-    socket.on('notification_acknowledged', async (data: { notificationId: string }) => {
+    socket.on('notification_acknowledged', this.trackSocketHandler(async (data: { notificationId: string }) => {
       await this.handleNotificationAcknowledgment(socket, data);
-    });
+    }));
 
-    socket.on('sos_alert_acknowledged', async (data: { alertId: string }) => {
+    socket.on('sos_alert_acknowledged', this.trackSocketHandler(async (data: { alertId: string }) => {
       await this.handleSosAlertAcknowledgment(socket, data);
-    });
+    }));
 
-    socket.on('sos_alerts_sync', async (data: { alertIds: string[] }) => {
+    socket.on('sos_alerts_sync', this.trackSocketHandler(async (data: { alertIds: string[] }) => {
       await this.handleSosAlertsSync(socket, data);
-    });
+    }));
 
     // Handle ticket count room subscription
-    socket.on('subscribe_to_ticket_counts', (data: TicketCountsRoomSubscriptionData) => {
+    socket.on('subscribe_to_ticket_counts', this.trackSocketHandler((data: TicketCountsRoomSubscriptionData) => {
       this.handleTicketCountsSubscription(socket, data.room);
-    });
+    }));
 
     // Handle ticket count room unsubscription
-    socket.on('unsubscribe_from_ticket_counts', (data: TicketCountsRoomSubscriptionData) => {
+    socket.on('unsubscribe_from_ticket_counts', this.trackSocketHandler((data: TicketCountsRoomSubscriptionData) => {
       this.handleTicketCountsUnsubscription(socket, data.room);
-    });
+    }));
 
     // Handle label unread count room subscription (desk label badges)
-    socket.on('subscribe_to_label_unread_counts', (data: LabelUnreadCountsRoomSubscriptionData) => {
-      void this.handleLabelUnreadCountsSubscription(socket, data?.room);
-    });
+    socket.on('subscribe_to_label_unread_counts', this.trackSocketHandler((data: LabelUnreadCountsRoomSubscriptionData) => {
+      return this.handleLabelUnreadCountsSubscription(socket, data?.room);
+    }));
 
     // Handle label unread count room unsubscription
-    socket.on('unsubscribe_from_label_unread_counts', (data: LabelUnreadCountsRoomSubscriptionData) => {
+    socket.on('unsubscribe_from_label_unread_counts', this.trackSocketHandler((data: LabelUnreadCountsRoomSubscriptionData) => {
       this.handleLabelUnreadCountsUnsubscription(socket, data.room);
-    });
+    }));
 
     // Handle user status update (ONLINE/AWAY/OFFLINE)
-    socket.on('update_status', async (data: { status: 'ONLINE' | 'AWAY' | 'OFFLINE' }) => {
+    socket.on('update_status', this.trackSocketHandler(async (data: { status: 'ONLINE' | 'AWAY' | 'OFFLINE' }) => {
       await this.handleUpdateStatus(socket, data.status);
-    });
+    }));
 
     // Handle request for current presence state (client may have missed initial broadcast)
-    socket.on('request_presence_state', async () => {
+    socket.on('request_presence_state', this.trackSocketHandler(async () => {
       try {
         const onlineUsers = await userStatusService.getOnlineUsers();
         socket.emit('user_status_sync', {
@@ -531,19 +536,19 @@ class WebSocketService {
       } catch (error) {
         logger.error('❌ [PRESENCE] Error handling request_presence_state:', error);
       }
-    });
+    }));
 
     // Handle user activity events (for analytics tracking)
-    socket.on('user_activity_event', (event: ActivityEventPayload) => {
+    socket.on('user_activity_event', this.trackSocketHandler((event: ActivityEventPayload) => {
       // Attribute the event to the authenticated socket user, never the
       // client-supplied user_id.
       if (!socket.userId) return;
       const authoredEvent: ActivityEventPayload = { ...event, user_id: socket.userId };
       // Fire and forget - non-blocking
-      activityTrackingService.saveActivityEvent(authoredEvent).catch(error => {
+      return activityTrackingService.saveActivityEvent(authoredEvent).catch(error => {
         logger.error('Error saving activity event from WebSocket:', authoredEvent, error);
       });
-    });
+    }));
 
     // Handle disconnection
     socket.on('disconnect', async () => {
@@ -563,7 +568,7 @@ class WebSocketService {
 
     this.stopOrgMemberConnectionHealthcheck(socket.id);
 
-    const interval = setInterval(async () => {
+    const interval = setInterval(this.trackSocketHandler(async () => {
       const currentOrgMemberId = socket.orgMemberId;
       if (!currentOrgMemberId) {
         this.stopOrgMemberConnectionHealthcheck(socket.id);
@@ -587,7 +592,7 @@ class WebSocketService {
       } catch (error) {
         logger.error(`🔌 [ORGMEMBER-HEALTH] Failed unhealthy socket cleanup for ${socket.id}:`, error);
       }
-    }, 15 * 60 * 1000);
+    }), 15 * 60 * 1000);
 
     interval.unref?.();
     this.notificationHealthIntervals.set(socket.id, interval);
@@ -867,7 +872,47 @@ class WebSocketService {
     }
   }
 
-  private async handleDisconnection(socket: AuthenticatedSocket): Promise<void> {
+  private draining = false;
+  private readonly resyncTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly cleanupFailures: unknown[] = [];
+  private readonly socketTasks = new Set<Promise<unknown>>();
+  private trackTask(task: Promise<unknown>): void {
+    this.socketTasks.add(task);
+    void task.finally(() => this.socketTasks.delete(task)).catch(error => logger.error('Socket task failed', { error }));
+  }
+  private trackSocketHandler<T extends unknown[]>(handler: (...args: T) => unknown): (...args: T) => void {
+    return (...args: T): void => {
+      if (!this.draining) this.trackTask(Promise.resolve(handler(...args)));
+    };
+  }
+  private readonly disconnectTasks = new Set<Promise<void>>();
+
+  public async shutdown(): Promise<void> {
+    this.draining = true;
+    const io = this.io;
+    if (!io) return;
+    for (const timer of this.notificationHealthIntervals.values()) clearInterval(timer);
+    this.notificationHealthIntervals.clear();
+    for (const timer of this.resyncTimers) clearTimeout(timer);
+    this.resyncTimers.clear();
+    // Disconnect handlers enqueue presence cleanup and use Redis. Socket.IO's
+    // close callback does not await async event listeners; join them explicitly.
+    while (this.socketTasks.size > 0) await Promise.all([...this.socketTasks]);
+    await new Promise<void>(resolve => io.close(() => resolve()));
+    while (this.socketTasks.size > 0) await Promise.all([...this.socketTasks]);
+    await Promise.all([...this.disconnectTasks]);
+    this.io = null;
+    if (this.cleanupFailures.length) throw new Error(`Socket cleanup incomplete: ${this.cleanupFailures.map(String).join('; ')}`);
+  }
+
+  private handleDisconnection(socket: AuthenticatedSocket): Promise<void> {
+    const task = this.cleanupDisconnection(socket);
+    this.disconnectTasks.add(task);
+    void task.finally(() => this.disconnectTasks.delete(task)).catch(() => undefined);
+    return task;
+  }
+
+  private async cleanupDisconnection(socket: AuthenticatedSocket): Promise<void> {
     try {
       const { userId, userEmail, userName } = socket;
 
@@ -962,6 +1007,7 @@ class WebSocketService {
       logger.info(`User ${userEmail} disconnected from WebSocket`);
     } catch (error) {
       logger.error('Error handling disconnection:', error);
+      if (this.draining) this.cleanupFailures.push(error);
     }
   }
 
@@ -1206,18 +1252,22 @@ class WebSocketService {
 
   /** Replay snapshots to every socket on this pod — used after the Redis subscriber reconnects. */
   private resyncAgentProgress(): void {
-    setTimeout(() => {
+    if (this.draining) return;
+    const timer = setTimeout(() => {
+      this.resyncTimers.delete(timer);
+      if (this.draining) return;
       for (const [socketId, ids] of this.agentProgressSyncIds) {
         const socket = this.io?.sockets.sockets.get(socketId);
         if (!socket) {
           this.agentProgressSyncIds.delete(socketId);
           continue;
         }
-        void this.emitAgentProgressSnapshot(socket, [...ids]).catch((error) =>
+        this.trackTask(this.emitAgentProgressSnapshot(socket, [...ids]).catch((error) =>
           logger.error(`❌ [AGENT-PROGRESS] resync failed for socket ${socketId}:`, error),
-        );
+        ));
       }
     }, AGENT_PROGRESS_RESYNC_DELAY_MS);
+    this.resyncTimers.add(timer);
   }
 
   // private async handleAddSubscription(socket: AuthenticatedSocket, data: ChannelSubscriptionData): Promise<void> {

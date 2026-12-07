@@ -1,9 +1,10 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { callSurfaceTool, isSurfaceTool } from "../lib/surface-calls.js";
 
 const router = Router();
 
-router.post("/call", async (req: Request, res: Response) => {
+router.post("/call", trackHttpHandler(async (req: Request, res: Response) => {
   const body = req.body as {
     userId?: unknown;
     sessionId?: unknown;
@@ -35,6 +36,6 @@ router.post("/call", async (req: Request, res: Response) => {
   });
 
   res.json({ success: true, data: result });
-});
+}));
 
 export { router as surfaceInternalRouter };

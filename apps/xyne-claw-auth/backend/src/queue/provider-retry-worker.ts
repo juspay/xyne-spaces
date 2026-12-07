@@ -1,3 +1,4 @@
+import { registerProducer, registerWorker } from '../lib/shutdown-resources.js';
 /**
  * Provider capacity auto-retry.
  *
@@ -82,10 +83,10 @@ let worker: Worker<ProviderRetryJob> | undefined;
 
 function getQueue(): Queue<ProviderRetryJob> {
   if (!queue) {
-    queue = new Queue<ProviderRetryJob>(QUEUE_NAME, {
+    queue = registerProducer(new Queue<ProviderRetryJob>(QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
-    });
+    }));
   }
   return queue;
 }
@@ -291,10 +292,10 @@ async function processRetryJob(bullJob: Job<ProviderRetryJob>): Promise<void> {
 
 export function initProviderRetryWorker(): void {
   if (worker) return;
-  worker = new Worker<ProviderRetryJob>(QUEUE_NAME, processRetryJob, {
+  worker = registerWorker(new Worker<ProviderRetryJob>(QUEUE_NAME, processRetryJob, {
     connection: redisService.getConnection(),
     concurrency: 4,
-  });
+  }));
   worker.on("failed", (job, err) => {
     log.error(`[capacity-retry] job ${job?.id} failed: ${err.message}`);
   });

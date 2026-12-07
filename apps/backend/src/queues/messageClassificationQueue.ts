@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -53,7 +54,7 @@ class MessageClassificationQueue {
       return;
     }
     try {
-      this.queue = new Bull<MessageClassificationJob>(QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<MessageClassificationJob>(QUEUE_NAME, {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         defaultJobOptions: {
           attempts: 2,
@@ -61,7 +62,7 @@ class MessageClassificationQueue {
           removeOnComplete: 100,
           removeOnFail: 100,
         },
-      });
+      }));
       this.queue.on('error', err => logger.error('[MessageClassificationQueue] error:', err));
       this.isInitialized = true;
       logger.info('[MessageClassificationQueue] Initialized');

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { loopCommandFor } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
@@ -26,7 +27,7 @@ function validStatus(value: unknown): value is "conjecture" | "proved" | "refute
   return value === "conjecture" || value === "proved" || value === "refuted";
 }
 
-experimentsInternalRouter.get("/:id/ledger", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.get("/:id/ledger", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const findings = await experimentRepository.listFindings(run.id);
@@ -43,9 +44,9 @@ experimentsInternalRouter.get("/:id/ledger", async (req: Request<{ id: string }>
       deliveredArtifacts: run.deliveredArtifacts,
     },
   });
-});
+}));
 
-experimentsInternalRouter.post("/:id/findings", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.post("/:id/findings", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const body = req.body as {
@@ -101,11 +102,11 @@ experimentsInternalRouter.post("/:id/findings", async (req: Request<{ id: string
     proofArtifactPath: typeof body.proofArtifactPath === "string" ? body.proofArtifactPath.slice(0, 500) : null,
   });
   res.json({ success: true, data: { id: row.id, status, ...(downgradeNote ? { warning: downgradeNote } : {}) } });
-});
+}));
 
 const REVIEW_VERDICTS = new Set(["confirms", "contradicts", "stale", "duplicate", "unverifiable"]);
 
-experimentsInternalRouter.post("/:id/reviews", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.post("/:id/reviews", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const body = req.body as { findingId?: unknown; epoch?: unknown; verdict?: unknown; reason?: unknown; duplicateOf?: unknown };
@@ -135,9 +136,9 @@ experimentsInternalRouter.post("/:id/reviews", async (req: Request<{ id: string 
     duplicateOf: typeof body.duplicateOf === "string" ? body.duplicateOf : null,
   });
   res.json({ success: true, data: { id: row.id } });
-});
+}));
 
-experimentsInternalRouter.post("/:id/delivered", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.post("/:id/delivered", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const body = req.body as { filenames?: unknown };
@@ -150,9 +151,9 @@ experimentsInternalRouter.post("/:id/delivered", async (req: Request<{ id: strin
   }
   const merged = await experimentRepository.recordDeliveredArtifacts(run.id, filenames);
   res.json({ success: true, data: { delivered: merged.length } });
-});
+}));
 
-experimentsInternalRouter.post("/:id/hypothesis", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.post("/:id/hypothesis", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const body = req.body as { epoch?: unknown; text?: unknown };
@@ -165,9 +166,9 @@ experimentsInternalRouter.post("/:id/hypothesis", async (req: Request<{ id: stri
   // otherwise rewind run.epoch under the live one.
   await experimentRepository.update(run.id, { currentHypothesis: body.text.slice(0, 500) });
   res.json({ success: true });
-});
+}));
 
-experimentsInternalRouter.post("/:id/sandbox-note", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.post("/:id/sandbox-note", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const body = req.body as { note?: unknown };
@@ -177,9 +178,9 @@ experimentsInternalRouter.post("/:id/sandbox-note", async (req: Request<{ id: st
   }
   await experimentRepository.update(run.id, { sandboxNote: body.note.slice(0, 2000) });
   res.json({ success: true });
-});
+}));
 
-experimentsInternalRouter.post("/:id/complete", async (req: Request<{ id: string }>, res: Response) => {
+experimentsInternalRouter.post("/:id/complete", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const run = await experimentRepository.findById(req.params.id);
   if (!run) return notFound(res);
   const body = req.body as { report?: unknown };
@@ -204,4 +205,4 @@ experimentsInternalRouter.post("/:id/complete", async (req: Request<{ id: string
       log.warn(`[experiment] sequence advance failed id=${updated.id}: ${errMsg(err)}`);
     });
   res.json({ success: true });
-});
+}));

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Tool-level, LLM-call and session drill-down metrics for the v3 Metrics page
  * (run-level cards live in routes/metrics.ts), mounted beside metricsRouter.
@@ -80,7 +81,7 @@ const coverageBlock = (w: AnalyticsWindow) =>
   cachedMetric({ endpoint: KEY.toolCoverage, window: w }, METRIC_TTL.current, () => fetchToolStatsCoverage(w));
 
 /** GET /tools?sort=&dir=&limit=&offset=&search= — one page of per-tool rows, totals, rankings and coverage. */
-metricsToolsRouter.get("/tools", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools");
     const rawSort = String(req.query["sort"] ?? "");
@@ -103,10 +104,10 @@ metricsToolsRouter.get("/tools", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/tools", err);
   }
-});
+}));
 
 /** GET /tools/error-classes?tool=&limit=&offset=&perTool= — `tool` narrows to one tool, `perTool` caps classes per tool. */
-metricsToolsRouter.get("/tools/error-classes", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools/error-classes", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/error-classes");
     const tool = str(req.query["tool"])?.slice(0, 200);
@@ -120,10 +121,10 @@ metricsToolsRouter.get("/tools/error-classes", async (req: Request, res: Respons
   } catch (err) {
     sendError(res, "/tools/error-classes", err);
   }
-});
+}));
 
 /** GET /tools/citations?exact=1 — `exact=1` adds the conversation-scoped join, refused (400) unless the window is small enough. */
-metricsToolsRouter.get("/tools/citations", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools/citations", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/citations");
     const exact = flag(req.query["exact"]);
@@ -137,10 +138,10 @@ metricsToolsRouter.get("/tools/citations", async (req: Request, res: Response) =
   } catch (err) {
     sendError(res, "/tools/citations", err);
   }
-});
+}));
 
 /** GET /tools/unused-grants — grants never exercised in the window. */
-metricsToolsRouter.get("/tools/unused-grants", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools/unused-grants", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/unused-grants");
     const { value, cached } = await cachedMetric({ endpoint: KEY.unusedGrants, window }, METRIC_TTL.current, () => fetchUnusedGrants(window));
@@ -148,10 +149,10 @@ metricsToolsRouter.get("/tools/unused-grants", async (req: Request, res: Respons
   } catch (err) {
     sendError(res, "/tools/unused-grants", err);
   }
-});
+}));
 
 /** GET /llm-calls?includeSubagents=1 */
-metricsToolsRouter.get("/llm-calls", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/llm-calls", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/llm-calls");
     const includeSubagents = flag(req.query["includeSubagents"]);
@@ -161,10 +162,10 @@ metricsToolsRouter.get("/llm-calls", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/llm-calls", err);
   }
-});
+}));
 
 /** GET /sessions?kind=tool|failed|slow|model&tool=&signal=&errorClass=&status=&minMs=&model=&provider=&limit=&cursor=&count=1 — never cached (keyset pages). */
-metricsToolsRouter.get("/sessions", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/sessions", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/sessions");
     const minMs = req.query["minMs"] !== undefined ? Number(req.query["minMs"]) : undefined;
@@ -189,10 +190,10 @@ metricsToolsRouter.get("/sessions", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/sessions", err);
   }
-});
+}));
 
 /** POST /tools/backfill (CLAW_ADMIN) — writes agent_run_stats rows for runs lacking one; resumable. Body: { batchSize, maxRows, pauseMs, sinceDays, force } */
-metricsToolsRouter.post("/tools/backfill", async (req: Request, res: Response) => {
+metricsToolsRouter.post("/tools/backfill", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const userId = String(req.headers["x-user-id"] ?? "");
     if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
@@ -211,4 +212,4 @@ metricsToolsRouter.post("/tools/backfill", async (req: Request, res: Response) =
   } catch (err) {
     sendError(res, "/tools/backfill", err);
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -25,7 +26,7 @@ class StageEtaDeadlineQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<StageEtaDeadlineJobData>('stage-eta-deadline-check', {
+      this.queue = registerShutdownQueue(new Bull<StageEtaDeadlineJobData>('stage-eta-deadline-check', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -39,7 +40,7 @@ class StageEtaDeadlineQueue {
           removeOnComplete: true,
           removeOnFail: false,
         },
-      });
+      }));
 
       this.setupEventListeners();
 

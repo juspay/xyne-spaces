@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * SDK SSO Routes - Device flow endpoints for SDK authentication.
  *
@@ -79,7 +80,7 @@ export const consent = controller(api.sdk.authSso.consent, async (input) => {
  * Initiate the device authorization flow.
  * No authentication required - this is called by the SDK before user logs in.
  */
-router.post('/init', sdkSsoInitLimiter, async (req: Request, res: Response) => {
+router.post('/init', trackHttpHandler(sdkSsoInitLimiter), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     // The consent URL is served by the backend, so it is built on backendUrl.
     // Where the request came from is shown on the consent page, so the person
@@ -105,14 +106,14 @@ router.post('/init', sdkSsoInitLimiter, async (req: Request, res: Response) => {
       message: 'Failed to initiate device flow',
     });
   }
-});
+}));
 
 /**
  * POST /api/sdk/auth/sso/poll
  * Poll for the authorization result.
  * No authentication required - SDK polls with the device_code.
  */
-router.post('/poll', sdkSsoPollLimiter, async (req: Request, res: Response) => {
+router.post('/poll', trackHttpHandler(sdkSsoPollLimiter), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { deviceCode } = pollRequestSchema.parse(req.body);
 
@@ -193,14 +194,14 @@ router.post('/poll', sdkSsoPollLimiter, async (req: Request, res: Response) => {
       message: 'Failed to check authorization status',
     });
   }
-});
+}));
 
 /**
  * POST /api/sdk/auth/sso/refresh
  * Trade a refresh token for a new session and a new refresh token.
  * No authentication required - the refresh token is the credential.
  */
-router.post('/refresh', sdkSsoRefreshLimiter, async (req: Request, res: Response) => {
+router.post('/refresh', trackHttpHandler(sdkSsoRefreshLimiter), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { refreshToken } = refreshRequestSchema.parse(req.body);
 
@@ -244,14 +245,14 @@ router.post('/refresh', sdkSsoRefreshLimiter, async (req: Request, res: Response
       message: 'Failed to refresh the session',
     });
   }
-});
+}));
 
 /**
  * POST /api/sdk/auth/sso/logout
  * End the session a refresh token renews. Idempotent: an unknown or already
  * revoked token also answers 204.
  */
-router.post('/logout', sdkSsoRefreshLimiter, async (req: Request, res: Response) => {
+router.post('/logout', trackHttpHandler(sdkSsoRefreshLimiter), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { refreshToken } = refreshRequestSchema.parse(req.body);
     await sdkSsoService.revokeRefreshToken(refreshToken);
@@ -269,7 +270,7 @@ router.post('/logout', sdkSsoRefreshLimiter, async (req: Request, res: Response)
       message: 'Failed to sign out',
     });
   }
-});
+}));
 
 /**
  * GET /api/sdk/auth/sso/status

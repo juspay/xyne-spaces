@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Code execution for the Spaces backend's workflow v2 (CODE step, run_code). Reached only through
  * xyne-claw-auth (/claw/api/v1/internal/workflow-sandbox/run), which forwards with claw's S2S key.
@@ -68,7 +69,7 @@ function exactPathOnly(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-router.post(RUN_PATH, exactPathOnly, validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post(RUN_PATH, trackHttpHandler(exactPathOnly), trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const r = getRunner();
   if (!r) {
     res.status(503).json({ success: false, error: "workflow sandboxes are not configured" });
@@ -107,6 +108,6 @@ router.post(RUN_PATH, exactPathOnly, validateS2SKey, async (req: Request, res: R
   } finally {
     running--;
   }
-});
+}));
 
 export { router as workflowSandboxRouter };

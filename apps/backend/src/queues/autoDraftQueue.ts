@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -18,7 +19,7 @@ class AutoDraftQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<AutoDraftJobData>('auto-draft', {
+      this.queue = registerShutdownQueue(new Bull<AutoDraftJobData>('auto-draft', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -34,7 +35,7 @@ class AutoDraftQueue {
           stalledInterval: 60 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

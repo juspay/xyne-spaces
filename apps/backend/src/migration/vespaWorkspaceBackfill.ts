@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router, Request, Response } from 'express';
 import { AccessType } from '@xyne/shared';
 import { authMiddleware } from '@/middleware/auth';
@@ -333,7 +334,7 @@ export async function backfillSchema(
  * Body: { schema?: string, delayMs?: number }
  * Query: ?schema=chat_container&delayMs=50
  */
-router.post('/trigger', authMiddleware.authenticate, authorize('VESPA', AccessType.WRITE), async (req: Request, res: Response) => {
+router.post('/trigger', trackHttpHandler(authMiddleware.authenticate), authorize('VESPA', AccessType.WRITE), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const schemaFilter = (req.body.schema as string) || (req.query.schema as string);
     const delayMs = Number(req.body.delayMs ?? req.query.delayMs ?? 50);
@@ -374,19 +375,19 @@ router.post('/trigger', authMiddleware.authenticate, authorize('VESPA', AccessTy
     logger.error('[VespaBackfill] Trigger failed:', err);
     return res.status(500).json({ error: 'Failed to trigger backfill', message: (err as Error).message });
   }
-});
+}));
 
 /**
  * GET /api/migration/vespa-workspace-backfill/status/:jobId
  * GET /migrate/api/migration/vespa-workspace-backfill/status/:jobId
  */
-router.get('/status/:jobId', authMiddleware.authenticate, authorize('VESPA', AccessType.WRITE), (req: Request, res: Response) => {
+router.get('/status/:jobId', trackHttpHandler(authMiddleware.authenticate), authorize('VESPA', AccessType.WRITE), trackHttpHandler((req: Request, res: Response) => {
   const jobId = req.params.jobId;
   const stats = jobs.get(jobId);
   if (!stats) {
     return res.status(404).json({ error: 'Job not found', jobId });
   }
   return res.json({ jobId, ...stats });
-});
+}));
 
 export default router;

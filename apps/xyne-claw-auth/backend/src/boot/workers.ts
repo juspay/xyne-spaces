@@ -1,3 +1,4 @@
+import { stopBackgroundWork, closeBackgroundResources } from '../lib/shutdown-resources.js';
 import { createLogger } from "../logger.js";
 import { extension } from "../http/extension.js";
 import { initEvalSweeper, closeEvalSweeper } from "../queue/eval-sweeper.js";
@@ -113,38 +114,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "proactive-queues", close: closeProactiveQueues },
 ];
 
-const SHUTDOWN_SEQUENCE: string[] = [
-  "local-harness-bridge",
-  "messaging-account-manager",
-  "bitbucket-stats",
-  "scheduled-jobs-worker",
-  "run-recovery-worker",
-  "provider-retry-worker",
-  "experiment-supervisor",
-  "eval-import-worker",
-  "eval-generation-worker",
-  "eval-judge-worker",
-  "search-eval-run-worker",
-  "entity-extraction-worker",
-  "entity-extraction-queue",
-  "failure-curator-worker",
-  "usage-pattern-cron",
-  "usage-pattern-worker",
-  "usage-pattern-queue",
-  "awakening-tick-worker",
-  "awakening-window-worker",
-  "awakening-reflex-worker",
-  "awakening-queues",
-  "proactive-workers",
-  "proactive-queues",
-  "scheduled-jobs-queue",
-  "daily-brief-worker",
-  "daily-brief-queue",
-  "digital-twin-backfill-queue",
-  "agent-backfill-worker",
-  "agent-backfill-queue",
-];
-
 export function bootWorkers(): void {
   void connectDb().catch(err => {
     log.error('[xyne-claw-auth] Database warmup failed:', err);
@@ -195,23 +164,29 @@ export function bootWorkers(): void {
   extension?.start?.();
 }
 
-export async function shutdownWorkers(): Promise<void> {
+export async function drainWorkers(): Promise<void> {
   if (ERROR_PIPELINE.isRunnerPod) {
-    errorPipelineRunner.stop();
+    await errorPipelineRunner.stop();
     return;
   }
+  // Stops every local queue and timer before joining any active handler.
+  await stopBackgroundWork();
+  await extension?.stop?.();
+  for (const worker of WORKERS) worker.closeSync?.();
+}
 
-  await extension?.stop?.().catch(() => {});
-  // API pod: drain the background fleet (none of it ran on the runner pod).
-  for (const name of SHUTDOWN_SEQUENCE) {
-    const worker = WORKERS.find((entry) => entry.name === name);
-    if (worker === undefined) continue;
-    if (worker.closeSync !== undefined) {
-      worker.closeSync();
-      continue;
-    }
-    if (worker.close !== undefined) {
-      await worker.close().catch(() => {});
+export async function shutdownWorkers(): Promise<void> {
+  if (ERROR_PIPELINE.isRunnerPod) return;
+  const failures: unknown[] = [];
+  for (const worker of WORKERS) {
+    try {
+      worker.closeSync?.();
+      await worker.close?.();
+    } catch (error) {
+      log.error(`[shutdown] ${worker.name} failed`, error);
+      failures.push(error);
     }
   }
+  await closeBackgroundResources();
+  if (failures.length) throw new Error(`Failed to stop ${failures.length} background components`);
 }

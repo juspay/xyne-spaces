@@ -1,3 +1,4 @@
+import { registerShutdownHooks } from '@/utils/shutdownQueues';
 import { Router } from 'express';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -33,12 +34,22 @@ function forkMigrationWorkerChildren(count: number): void {
   const workerPath = fileURLToPath(new URL(usingTs ? './workerMain.ts' : './workerMain.js', import.meta.url));
   const instanceByPid = new Map<number, string>();
   let stopping = false;
+  const exits = new Set<Promise<void>>();
 
   const spawn = (instance: string): void => {
     const child = fork(workerPath, [], {
       env: { ...process.env, MIGRATION_WORKER_PROCESSES: '1', MIGRATION_WORKER_CHILD: '1', NODE_APP_INSTANCE: instance },
     });
     if (child.pid) instanceByPid.set(child.pid, instance);
+    const exited = new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, signal) => {
+        if (stopping && (code !== 0 || signal)) reject(new Error(`Migration child drain incomplete: ${code ?? signal}`));
+        else resolve();
+      });
+    });
+    exits.add(exited);
+    void exited.finally(() => exits.delete(exited)).catch(error => logger.error('Migration child failed', { error }));
     child.on('exit', (code, signal) => {
       if (child.pid) instanceByPid.delete(child.pid);
       if (stopping) return;
@@ -50,12 +61,12 @@ function forkMigrationWorkerChildren(count: number): void {
   for (let i = 0; i < count; i++) spawn(String(i));
   logger.info('[SlackMigration] forked migration worker children', { count });
 
-  const stop = (): void => {
+  const stop = async (): Promise<void> => {
     stopping = true;
     for (const pid of instanceByPid.keys()) { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
+    await Promise.all([...exits]);
   };
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+  registerShutdownHooks(stop);
 }
 
 if (config.runSlackMigrationWorkers) {
@@ -92,8 +103,7 @@ if (config.runSlackMigrationWorkers) {
     workers.register();
     registerMigrationMetrics(queues, store, () => workers.isLeader()); // dashboard gauges — leader reports, so counts aren't N×
     // Release the leader lease on shutdown so another worker takes over immediately (TTL is the backstop).
-    process.on('SIGTERM', () => void workers.shutdown().catch(() => undefined));
-    process.on('SIGINT', () => void workers.shutdown().catch(() => undefined));
+    registerShutdownHooks(() => workers.stopIntake(), () => workers.releaseLeadership());
   }
 }
 

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { executeTwinApprovalDelivery, type TwinDeliveryContext } from "../lib/twin-approval-delivery.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
@@ -39,7 +40,7 @@ interface ForwardedDraft {
   incomingTask?: string;
 }
 
-twinDraftInternalRouter.post("/action", async (req: Request, res: Response) => {
+twinDraftInternalRouter.post("/action", trackHttpHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as {
     action?: unknown;
     actorUserId?: unknown;
@@ -123,4 +124,4 @@ twinDraftInternalRouter.post("/action", async (req: Request, res: Response) => {
     log.error("[twin-draft] approval error:", err);
     res.status(500).json({ error: "Failed to deliver response" });
   }
-});
+}));

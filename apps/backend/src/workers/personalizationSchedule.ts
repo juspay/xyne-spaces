@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { personalizationSyncWorker } from './personalizationSyncWorker';
 import { redisService } from '@/services/redisService';
@@ -9,7 +10,7 @@ export const schedulerRedisConfig = (): Bull.QueueOptions['redis'] => ({
 });
 
 export const startPersonalizationSyncQueue = async (redis: Bull.QueueOptions['redis']): Promise<Bull.Queue> => {
-    const queue = new Bull('personalization-sync', { redis });
+    const queue = registerShutdownQueue(new Bull('personalization-sync', { redis }));
 
     queue.process(async (job) => {
         logger.info(`[BULL_WORKER] Processing job ${job.id} for personalization sync...`);
@@ -49,7 +50,7 @@ export const startPersonalizationSyncQueue = async (redis: Bull.QueueOptions['re
 export const removeRetiredQueues = async (redis: Bull.QueueOptions['redis']): Promise<void> => {
     const retiredQueueNames = ['product-insights-recluster'];
     for (const name of retiredQueueNames) {
-        const queue = new Bull(name, { redis });
+        const queue = registerShutdownQueue(new Bull(name, { redis }));
         try {
             await queue.obliterate({ force: true });
             logger.info(`[WORKER_SCHEDULER] Removed retired queue ${name}`);

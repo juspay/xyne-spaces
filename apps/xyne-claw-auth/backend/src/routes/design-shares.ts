@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
@@ -179,7 +180,7 @@ export async function upsertDesignShare(params: {
 }
 
 /** Publish or update the stable share link for one Design Studio conversation. */
-designSharesRouter.post("/", async (req: Request, res: Response): Promise<void> => {
+designSharesRouter.post("/", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const ownerUserId = getRequesterId(req);
     const requestOrgId = getOrgId(req);
@@ -294,10 +295,10 @@ designSharesRouter.post("/", async (req: Request, res: Response): Promise<void> 
     log.error("publish failed", err);
     res.status(500).json({ success: false, error: "Failed to publish design" });
   }
-});
+}));
 
 /** Return the active owner-visible link without changing the published version. */
-designSharesRouter.get("/conversation/:conversationId", async (req: Request<{ conversationId: string }>, res: Response): Promise<void> => {
+designSharesRouter.get("/conversation/:conversationId", trackHttpHandler(async (req: Request<{ conversationId: string }>, res: Response): Promise<void> => {
   try {
     const ownerUserId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -318,9 +319,9 @@ designSharesRouter.get("/conversation/:conversationId", async (req: Request<{ co
     log.error("owner lookup failed", err);
     res.status(500).json({ success: false, error: "Failed to load design share" });
   }
-});
+}));
 
-designSharesRouter.delete("/:shareId", async (req: Request<{ shareId: string }>, res: Response): Promise<void> => {
+designSharesRouter.delete("/:shareId", trackHttpHandler(async (req: Request<{ shareId: string }>, res: Response): Promise<void> => {
   try {
     const ownerUserId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -342,7 +343,7 @@ designSharesRouter.delete("/:shareId", async (req: Request<{ shareId: string }>,
     log.error("revoke failed", err);
     res.status(500).json({ success: false, error: "Failed to revoke design share" });
   }
-});
+}));
 
 async function resolvePublicShare(req: Request) {
   const raw = req.headers[TOKEN_HEADER];
@@ -389,7 +390,7 @@ function denyPublicShare(res: Response, reason: "not_found" | "auth_required", s
   res.status(404).json({ success: false, error: "Shared design not found or no longer available" });
 }
 
-publicDesignSharesRouter.get("/metadata", publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
+publicDesignSharesRouter.get("/metadata", trackHttpHandler(publicShareLimiter), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const access = await authorizePublicShare(req);
     if (!access.ok) {
@@ -410,9 +411,9 @@ publicDesignSharesRouter.get("/metadata", publicShareLimiter, async (req: Reques
     log.error("public metadata failed", err);
     res.status(500).json({ success: false, error: "Failed to load shared design" });
   }
-});
+}));
 
-publicDesignSharesRouter.get("/content", publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
+publicDesignSharesRouter.get("/content", trackHttpHandler(publicShareLimiter), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const access = await authorizePublicShare(req);
     if (!access.ok) {
@@ -455,4 +456,4 @@ publicDesignSharesRouter.get("/content", publicShareLimiter, async (req: Request
     log.error("public content failed", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Failed to load shared design" });
   }
-});
+}));
