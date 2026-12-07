@@ -25,6 +25,8 @@ enum class ToastDismissReason(val value: String) {
   PRESS("press"),
   PROGRAMMATIC("programmatic"),
   REPLACED("replaced"),
+  /** It could not be shown: no screen to show it over, or its window would not open. */
+  FAILED("failed"),
 }
 
 interface ToastControllerDelegate {

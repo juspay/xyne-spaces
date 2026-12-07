@@ -43,6 +43,8 @@ enum ToastDismissReason: String {
   case press
   case programmatic
   case replaced
+  /// It could not be shown: there was no window scene to show it in.
+  case failed
 }
 
 protocol ToastControllerDelegate: AnyObject {

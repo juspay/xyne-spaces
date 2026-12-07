@@ -181,10 +181,17 @@ const LONG_READ_CHARACTERS = 90;
 /** The shortest a toast stays while a screen reader is on, so it can be read out. */
 const SCREEN_READER_MIN_DURATION = 5000;
 
+/**
+ * A toast from the moment it is asked for until native says it has gone.
+ *
+ * `shown` waits for native's `show`: a toast native could not put up must
+ * not read as visible. Native answers every show with `show` or with a
+ * `failed` dismissal, so a record is always let go.
+ */
 type ToastRecord = {
   options: ToastOptions;
   handle: ToastHandle;
-  visible: boolean;
+  shown: boolean;
 };
 
 const records = new Map<string, ToastRecord>();
@@ -306,6 +313,7 @@ function handleEvent(event: NativeToastEvent): void {
 
   switch (event.type) {
     case 'show':
+      record.shown = true;
       options.onShow?.(handle);
       break;
     case 'action':
@@ -315,7 +323,7 @@ function handleEvent(event: NativeToastEvent): void {
       options.onPress?.(handle);
       break;
     case 'dismiss':
-      record.visible = false;
+      record.shown = false;
       records.delete(event.id);
       options.onDismiss?.(event.reason, handle);
       break;
@@ -332,7 +340,7 @@ function createHandle(id: string): ToastHandle {
   return {
     id,
     get isVisible(): boolean {
-      return records.get(id)?.visible ?? false;
+      return records.get(id)?.shown ?? false;
     },
     update: patch => updateToast(id, patch),
     hide: () => hideToast(id),
@@ -354,7 +362,8 @@ function showToast(options: ToastOptions): ToastHandle {
   warnIfStuck(id, options, payload);
 
   ensureSubscribed();
-  records.set(id, { options, handle, visible: true });
+  // Shown again in place keeps what native last said; new, it waits for `show`.
+  records.set(id, { options, handle, shown: existing?.shown ?? false });
   XyneToast.show(payload);
 
   // An update in place keeps quiet unless what it says has changed in kind.
@@ -366,8 +375,9 @@ function showToast(options: ToastOptions): ToastHandle {
 }
 
 function updateToast(id: string, patch: ToastPatch): void {
+  // Still arriving counts: native updates a toast that is on its way in.
   const record = records.get(id);
-  if (!record?.visible) return;
+  if (!record) return;
   const options = { ...record.options, ...patch, id } as ToastOptions;
   const payload = buildToastPayload(id, options);
   if (!payload) return;
@@ -381,7 +391,7 @@ function updateToast(id: string, patch: ToastPatch): void {
 }
 
 function hideToast(id: string): void {
-  if (!records.get(id)?.visible) return;
+  if (!records.has(id)) return;
   XyneToast.hide(id);
 }
 
@@ -424,8 +434,9 @@ function promiseToast<T>(
   const loading = typeof stages.loading === 'string' ? { title: stages.loading } : stages.loading;
   const handle = showToast({ dismissible: false, ...options, ...loading, tone: 'loading' });
 
+  // A toast still arriving takes the outcome too; one that has gone, as when
+  // the user dismissed it, is left gone (`update` ignores it).
   const settle = (patch: Omit<ToastOptions, 'id'>): void => {
-    if (!handle.isVisible) return;
     // The loading stage's lack of a duration and of dismissal is not carried on.
     handle.update({
       duration: undefined,
@@ -476,7 +487,7 @@ export const toast = {
   hideAll: () => {
     if (records.size > 0) XyneToast.hideAll();
   },
-  isVisible: (id: string): boolean => records.get(id)?.visible ?? false,
+  isVisible: (id: string): boolean => records.get(id)?.shown ?? false,
 } as const;
 
 /** Set by `ToastHost`. */

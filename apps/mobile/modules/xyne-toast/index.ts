@@ -15,7 +15,9 @@ export type NativeToastDismissReason =
   /** `hide` or `hideAll` was called, or the screen it was shown over went away. */
   | 'programmatic'
   /** Another toast was shown in its place. */
-  | 'replaced';
+  | 'replaced'
+  /** It never showed: there was no screen to show it over, or its window would not open. */
+  | 'failed';
 
 export type NativeToastEvent =
   | { id: string; type: 'show' }
@@ -79,7 +81,10 @@ type XyneToastNativeModule = {
   hide(id: string): void;
   hideAll(): void;
   setInsets(top: number, bottom: number): void;
-  addListener(eventName: 'onToastEvent', listener: (event: NativeToastEvent) => void): { remove(): void };
+  addListener(
+    eventName: 'onToastEvent',
+    listener: (event: NativeToastEvent) => void,
+  ): { remove(): void };
 };
 
 /**

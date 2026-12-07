@@ -15,7 +15,12 @@ public final class XyneToastModule: Module {
     }
 
     Function("show") { (payload: [String: Any]) in
-      guard let config = ToastConfig(payload) else { return }
+      guard let config = ToastConfig(payload) else {
+        if let id = payload["id"] as? String {
+          DispatchQueue.main.async { ToastPresenter.shared.reportFailed(id: id) }
+        }
+        return
+      }
       DispatchQueue.main.async { ToastPresenter.shared.show(config) }
     }
 

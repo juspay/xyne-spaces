@@ -126,6 +126,7 @@ describe('toast', () => {
       onDismiss,
     });
 
+    emit('premium', 'show');
     emit('premium', 'action');
     expect(onAction).toHaveBeenCalledWith(handle);
     expect(handle.isVisible).toBe(true);
@@ -133,6 +134,35 @@ describe('toast', () => {
     emit('premium', 'dismiss', 'action');
     expect(onDismiss).toHaveBeenCalledWith('action', handle);
     expect(handle.isVisible).toBe(false);
+  });
+
+  it('is visible only once native has shown it, and can be changed on its way in', () => {
+    const handle = toast.show({ title: 'Saving' });
+    expect(handle.isVisible).toBe(false);
+
+    handle.update({ title: 'Saved' });
+    expect(mockNative.update).toHaveBeenCalledTimes(1);
+
+    emit(handle.id, 'show');
+    expect(handle.isVisible).toBe(true);
+  });
+
+  it('lets go of a toast native could not show', () => {
+    const onDismiss = jest.fn();
+    const handle = toast.show({ title: 'Nowhere to go', onDismiss });
+    emit(handle.id, 'dismiss', 'failed');
+
+    expect(onDismiss).toHaveBeenCalledWith('failed', handle);
+    expect(handle.isVisible).toBe(false);
+    handle.hide();
+    expect(mockNative.hide).not.toHaveBeenCalled();
+  });
+
+  it('stays visible when shown again in place', () => {
+    const handle = toast.show({ id: 'sync', title: 'Syncing' });
+    emit('sync', 'show');
+    toast.show({ id: 'sync', title: 'Still syncing' });
+    expect(handle.isVisible).toBe(true);
   });
 
   it('does nothing to a toast once it has gone', () => {

@@ -233,7 +233,7 @@ class ToastCardView(context: Context) : ViewGroup(context) {
       it.includeFontPadding = false
     }
     actionView.apply {
-      setTextSize(TypedValue.COMPLEX_UNIT_DIP, ToastMetrics.ACTION_FONT_SIZE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, ToastMetrics.ACTION_FONT_SIZE)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       setPadding(
         dp(ToastMetrics.ACTION_PADDING_H),
@@ -269,19 +269,19 @@ class ToastCardView(context: Context) : ViewGroup(context) {
     }
 
     if (config.isTwoLine) {
-      titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+      titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
       titleView.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       titleView.text = config.title
       titleView.setTextColor(config.colors.title)
       titleView.maxLines = config.titleLines
       descriptionView.visibility = VISIBLE
-      descriptionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+      descriptionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
       descriptionView.typeface = Typeface.SANS_SERIF
       descriptionView.text = styled(config.description ?: "", config.descriptionBold)
       descriptionView.setTextColor(config.colors.description)
       descriptionView.maxLines = config.descriptionLines
     } else {
-      titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
+      titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
       titleView.typeface = Typeface.SANS_SERIF
       titleView.text = config.title ?: styled(config.description ?: "", config.descriptionBold)
       titleView.setTextColor(config.colors.title)

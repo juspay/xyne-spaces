@@ -33,10 +33,14 @@ class XyneToastModule : Module() {
     }
 
     Function("show") { payload: Map<String, Any?> ->
-      val config = ToastConfig.from(payload) ?: return@Function
+      val config = ToastConfig.from(payload)
+      if (config == null) {
+        (payload["id"] as? String)?.let { id -> onMain { presenter.reportFailed(id) } }
+        return@Function
+      }
       onMain {
-        val activity = appContext.currentActivity ?: return@onMain
-        presenter.show(activity, config)
+        val activity = appContext.currentActivity
+        if (activity == null) presenter.reportFailed(config.id) else presenter.show(activity, config)
       }
     }
 

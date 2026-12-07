@@ -48,7 +48,10 @@ class ToastPresenter : ToastControllerDelegate {
       toasts.toList().forEach { it.tearDown() }
       activityRef = WeakReference(activity)
     }
-    if (activity.isFinishing || activity.window.decorView.windowToken == null) return
+    if (activity.isFinishing || activity.window.decorView.windowToken == null) {
+      reportFailed(config.id)
+      return
+    }
     watchInsets(activity)
 
     val motion = reduceMotion(activity)
@@ -61,7 +64,16 @@ class ToastPresenter : ToastControllerDelegate {
       // Usually the activity's window went away between the check and the add.
       Log.w("XyneToast", "Could not show toast \"${config.id}\"", it)
       toasts.remove(toast)
+      reportFailed(config.id)
     }
+  }
+
+  /**
+   * Tells JS a toast it asked for never showed, so it can let go of it: no
+   * other event will ever come for that id.
+   */
+  fun reportFailed(id: String) {
+    emit?.invoke(id, "dismiss", mapOf("reason" to ToastDismissReason.FAILED.value))
   }
 
   fun update(config: ToastConfig) {

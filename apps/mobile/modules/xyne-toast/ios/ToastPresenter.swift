@@ -89,11 +89,20 @@ final class ToastPresenter: ToastControllerDelegate {
       toast.isSilenced = true
     }
 
-    guard let root = ensureWindow() else { return }
+    guard let root = ensureWindow() else {
+      reportFailed(id: config.id)
+      return
+    }
     let toast = ToastController(config: config, delegate: self)
     toasts.append(toast)
     root.addSubview(toast.clipView)
     toast.enter(reduceMotion: reduceMotion)
+  }
+
+  /// Tells JS a toast it asked for never showed, so it can let go of it: no
+  /// other event will ever come for that id.
+  func reportFailed(id: String) {
+    emit?(id, "dismiss", ["reason": ToastDismissReason.failed.rawValue])
   }
 
   func update(_ config: ToastConfig) {

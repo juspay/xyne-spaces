@@ -197,7 +197,7 @@ final class ToastCardView: UIView {
     titleLabel.lineBreakMode = .byTruncatingTail
     descriptionLabel.lineBreakMode = .byTruncatingTail
 
-    actionButton.titleLabel?.font = .systemFont(ofSize: ToastMetrics.actionFontSize, weight: .medium)
+    actionButton.titleLabel?.font = scaledFont(ToastMetrics.actionFontSize, weight: .medium)
     actionButton.contentEdgeInsets = UIEdgeInsets(
       top: ToastMetrics.actionPaddingV,
       left: ToastMetrics.actionPaddingH,
@@ -258,7 +258,7 @@ final class ToastCardView: UIView {
     }
 
     if config.isTwoLine {
-      titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
+      titleLabel.font = scaledFont(14, weight: .medium)
       titleLabel.text = config.title
       titleLabel.textColor = config.colors.title
       titleLabel.numberOfLines = config.titleLines
@@ -292,11 +292,11 @@ final class ToastCardView: UIView {
   private func attributed(_ text: String, size: CGFloat, color: UIColor, bold: [NSRange]) -> NSAttributedString {
     let result = NSMutableAttributedString(
       string: text,
-      attributes: [.font: UIFont.systemFont(ofSize: size), .foregroundColor: color]
+      attributes: [.font: scaledFont(size), .foregroundColor: color]
     )
     let length = (text as NSString).length
     for range in bold where range.location >= 0 && NSMaxRange(range) <= length {
-      result.addAttribute(.font, value: UIFont.systemFont(ofSize: size, weight: .semibold), range: range)
+      result.addAttribute(.font, value: scaledFont(size, weight: .semibold), range: range)
     }
     return result
   }
@@ -390,4 +390,11 @@ final class ToastCardView: UIView {
       height: ToastMetrics.closeGlyph
     )
   }
+}
+
+/// The system font at `size`, grown or shrunk with the reader's text size
+/// setting as body text is. Applied each time the card is configured, so a
+/// toast shown after the setting changes follows it.
+private func scaledFont(_ size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+  UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: size, weight: weight))
 }
