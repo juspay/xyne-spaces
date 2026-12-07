@@ -1019,6 +1019,8 @@ export const normalizeMulterError = (err: any, maxFileSizeBytes: number): Error 
 interface UploadSingleOptions {
   fieldName?: string;
   maxBytes?: number;
+  /** Name the file after a new row id (file.attachmentId); the caller creates its row with it. */
+  nameAfterNewRow?: boolean;
 }
 
 export const uploadSingle = (options: UploadSingleOptions = {}) => {
@@ -1028,7 +1030,11 @@ export const uploadSingle = (options: UploadSingleOptions = {}) => {
       ? options.maxBytes
       : MAX_FILE_SIZE_BYTES;
   const effectiveMaxFileSizeBytes = Math.min(requestedMaxBytes, MAX_FILE_SIZE_BYTES);
-  const singleUploadConfig = createUploadStreamConfig(effectiveMaxFileSizeBytes, 1);
+  const singleUploadConfig = createUploadStreamConfig(
+    effectiveMaxFileSizeBytes,
+    1,
+    options.nameAfterNewRow ? 'server' : 'off',
+  );
 
   return (req: any, res: any, next: any) => {
     const multerMiddleware = singleUploadConfig.single(fieldName);

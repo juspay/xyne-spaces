@@ -1045,6 +1045,6 @@ export async function uploadCanvasFile(
 }
 
 /** POST /canvas/upload: one file (multipart field `file`) for a canvas. */
-export const uploadCanvasAttachment = controller(api.canvas.upload, { upload: uploadSingle() }, async ({ body, user, files }) =>
+export const uploadCanvasAttachment = controller(api.canvas.upload, { upload: uploadSingle({ nameAfterNewRow: true }) }, async ({ body, user, files }) =>
   uploadCanvasFile(user, body, files?.[0]),
 );
