@@ -303,3 +303,50 @@ describe("identity fails closed", () => {
     await expect(actorFromFlowClick(rawEvent)).resolves.toMatchObject({ ok: false, status: 403 });
   });
 });
+
+describe("flow-click: verified once, and only once", () => {
+  it("returns the token's workspace, clicker and agent beside the actor", async () => {
+    verifyEvent.mockResolvedValue(goodEvent);
+    const r = await actorFromFlowClick(rawEvent);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r).toMatchObject({ spacesUserId: "spaces-u1", workspaceId: "ws-1", agentSlug: "helper" });
+    expect(isVerifiedActor(r.actor)).toBe(true);
+    // The claw user is resolved; the Spaces id is NOT the actor's identity.
+    expect(r.actor.userId).toBe("u-1");
+    expect(r.actor.userId).not.toBe(r.spacesUserId);
+  });
+
+  it("claims the jti exactly once per call, so the route must not verify again", async () => {
+    verifyEvent.mockResolvedValue(goodEvent);
+    await actorFromFlowClick(rawEvent);
+    expect(claimJti).toHaveBeenCalledTimes(1);
+    expect(claimJti).toHaveBeenCalledWith("jti-1");
+  });
+
+  it("a second pass over the same token is refused as a replay", async () => {
+    verifyEvent.mockResolvedValue(goodEvent);
+    const claimed = new Set<string>();
+    claimJti.mockImplementation(async (jti: string) => (claimed.has(jti) ? false : (claimed.add(jti), true)));
+
+    const first = await actorFromFlowClick(rawEvent);
+    expect(first.ok).toBe(true);
+
+    // This is what a route doing its own verification on top would hit.
+    const second = await actorFromFlowClick(rawEvent);
+    expect(second).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("does not claim the jti when the token itself is bad", async () => {
+    verifyEvent.mockResolvedValue("bad-signature");
+    await actorFromFlowClick(rawEvent);
+    expect(claimJti).not.toHaveBeenCalled();
+  });
+
+  it("does not claim the jti for the wrong purpose", async () => {
+    verifyEvent.mockResolvedValue({ ...goodEvent, purpose: "event:something-else" });
+    await actorFromFlowClick(rawEvent);
+    expect(claimJti).not.toHaveBeenCalled();
+  });
+});
+

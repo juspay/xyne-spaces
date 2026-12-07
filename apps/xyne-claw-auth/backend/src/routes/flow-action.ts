@@ -25,8 +25,7 @@ import { fetchTicketForCard, parseSentEmailFromToolResult, parseXyneIdFromToolRe
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
-import { claimEventJti } from "../lib/spaces-event-replay.js";
-import { findPrincipalById } from "../lib/spaces-agent-client.js";
+import { actorFromFlowClick, isVerifiedActor, type VerifiedActor } from "../lib/run-actor.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -809,6 +808,13 @@ async function finishWriteFailure(opts: {
 }
 
 const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
+  // Set by verifyAgentFlowClick on the signed-click route only. Re-checked
+  // rather than trusted: res.locals is ours, but the run layer's own check is
+  // what decides, and this keeps the two honest about each other. The other
+  // route carries no click token, so it stays least privilege.
+  const flowActor: VerifiedActor | undefined = isVerifiedActor(res.locals["flowActor"])
+    ? res.locals["flowActor"]
+    : undefined;
   const body = req.body as ActionRequest;
   const { actionId, values, context, applyToDraft } = body;
   const { flowJSON, messageId, conversationId, userId: rawCallerUserId } = context;
@@ -1755,7 +1761,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           orgId: answerOrgId,
           callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
           progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-        }, { userId: answerUserId });
+        }, { userId: answerUserId, ...(flowActor ? { actor: flowActor } : {}) });
 
         const sessionId = run.ok ? run.sessionId : undefined;
         if (sessionId && agent) {
@@ -1959,7 +1965,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         fastMode: fastModeEnabled,
       };
 
-      const run = await runFor(dispatchPayload, { userId: callerUserId });
+      const run = await runFor(dispatchPayload, { userId: callerUserId, ...(flowActor ? { actor: flowActor } : {}) });
       if (!run.ok) {
         const { drainNextQueued } = await import("./webhook.js");
         await drainNextQueued(proposalConversationId, targetAgent.slug, slotToken).catch(() => {});
@@ -2453,7 +2459,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             fastMode: fastModeEnabled,
           };
 
-          const run = await runFor(dispatchPayload, { userId: goalUserId });
+          const run = await runFor(dispatchPayload, { userId: goalUserId, ...(flowActor ? { actor: flowActor } : {}) });
 
           if (run.ok) {
             // Register session so /webhook/result can resolve agent context
@@ -2790,7 +2796,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             ...(planDocForCard ? { document: planDocForCard } : {}),
           }).catch(() => {});
 
-          const run = await runFor(dispatchPayload, { userId: planUserId });
+          const run = await runFor(dispatchPayload, { userId: planUserId, ...(flowActor ? { actor: flowActor } : {}) });
 
           if (run.ok) {
             // Light the "working" pill immediately. Turn 2 is dispatched DIRECT through
@@ -2875,43 +2881,45 @@ router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, handleFlow
 async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunction): Promise<void> {
   const principalId = String(req.params["principalId"] ?? "");
   const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-  const ev = await verifySpacesEvent(req.headers[EVENT_HEADER], principalId, rawBody);
-  if (typeof ev === "string" || ev.purpose !== FLOW_ACTION_PURPOSE) {
-    log.warn(`[flow-action/agent] click token rejected (${typeof ev === "string" ? ev : "wrong purpose"}) principal=${sanitizeForLog(principalId)}`);
-    res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
+
+  // ONE pass. actorFromFlowClick verifies the token, checks the purpose, claims
+  // the jti, and resolves the clicker — so this must not verify again: a second
+  // pass would reject the first one's claim as a replay.
+  const click = await actorFromFlowClick({
+    eventHeader: req.headers[EVENT_HEADER],
+    principalId,
+    rawBody,
+  });
+  if (!click.ok) {
+    log.warn(`[flow-action/agent] click rejected (${click.error}) principal=${sanitizeForLog(principalId)}`);
+    res
+      .status(click.status === 404 ? 404 : 401)
+      .json(
+        click.status === 404
+          ? ({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse)
+          : ({ type: "error", message: "Unauthorized" } satisfies AppActionResponse),
+      );
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
-    log.warn(`[flow-action/agent] click token replayed principal=${sanitizeForLog(principalId)}`);
-    res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
-    return;
-  }
+
   // The clicking user in the body must be the token's.
   const bodyUserId = (req.body as Partial<ActionRequest> | undefined)?.context?.userId;
-  if (bodyUserId !== ev.spacesUserId) {
+  if (bodyUserId !== click.spacesUserId) {
     log.warn(`[flow-action/agent] body user does not match the click token principal=${sanitizeForLog(principalId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  const principal = await findPrincipalById(principalId).catch(() => null);
-  if (!principal || principal.status !== "ACTIVE" || principal.workspaceId !== ev.workspaceId) {
-    res.status(404).json({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse);
-    return;
-  }
-  const agent = await prisma.agent.findUnique({ where: { id: principal.clawAgentId }, select: { slug: true } });
-  if (!agent) {
-    res.status(404).json({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse);
-    return;
-  }
-  (req.params as Record<string, string>)["agentSlug"] = agent.slug;
-  res.locals["spacesEvent"] = ev;
+
+  (req.params as Record<string, string>)["agentSlug"] = click.agentSlug;
+  res.locals["flowWorkspaceId"] = click.workspaceId;
+  res.locals["flowActor"] = click.actor;
   next();
 }
 
 const agentRouter = Router();
 agentRouter.post("/:principalId/action", verifyAgentFlowClick, (req: Request, res: Response) =>
   // Posting during this click (and its follow-up work) uses the token's workspace.
-  flowWorkspace.run((res.locals["spacesEvent"] as { workspaceId: string }).workspaceId, () => handleFlowAction(req, res)),
+  flowWorkspace.run(String(res.locals["flowWorkspaceId"]), () => handleFlowAction(req, res)),
 );
 
 export { router as flowActionRouter, agentRouter as agentFlowActionRouter };

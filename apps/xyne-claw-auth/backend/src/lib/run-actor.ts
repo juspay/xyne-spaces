@@ -444,8 +444,27 @@ async function clawUserFor(spacesUserId: string, workspaceId: string): Promise<s
   return resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId).catch(() => undefined);
 }
 
-/** A click on a flow card an agent posted. */
-export async function actorFromFlowClick(args: RawEventInput): Promise<SpacesActorResult> {
+/**
+ * What a verified flow-card click yields.
+ *
+ * Carries the token's own workspace and clicker beside the actor because the
+ * route needs them for things the actor does not describe: which workspace the
+ * agent posts into, and whether the body names the same person the token does.
+ * Both are the TOKEN's claims, already verified — they are not a second
+ * identity for anything to act as.
+ */
+export type FlowClickResult =
+  | { ok: true; actor: VerifiedActor; spacesUserId: string; workspaceId: string; agentSlug: string }
+  | { ok: false; status: number; error: string };
+
+/**
+ * A click on a flow card an agent posted.
+ *
+ * Verifies the token and CLAIMS ITS JTI, so it must be called exactly once per
+ * request. The route calls this instead of verifying separately — two passes
+ * would mean the second one rejecting the first one's claim as a replay.
+ */
+export async function actorFromFlowClick(args: RawEventInput): Promise<FlowClickResult> {
   const ev = await verifiedEventFor(args, FLOW_ACTION_PURPOSE);
   if (!ev.ok) return ev;
   const userId = await clawUserFor(ev.spacesUserId, ev.workspaceId);
@@ -455,6 +474,9 @@ export async function actorFromFlowClick(args: RawEventInput): Promise<SpacesAct
   return {
     ok: true,
     actor: seal({ kind: "flowCard", userId, orgId: ev.orgId, agentSlug: ev.agentSlug }),
+    spacesUserId: ev.spacesUserId,
+    workspaceId: ev.workspaceId,
+    agentSlug: ev.agentSlug,
   };
 }
 
