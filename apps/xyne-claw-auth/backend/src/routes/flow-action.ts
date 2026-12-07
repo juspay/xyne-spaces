@@ -442,6 +442,12 @@ async function replaceFlowCardWithFlow(
  */
 async function dispatchContinuationRun(opts: {
   writeUserId: string;
+  /**
+   * The click this continuation belongs to, when there was one. Every path
+   * here starts in handleFlowAction, so the actor is threaded rather than
+   * re-derived — nothing calls this from outside that handler.
+   */
+  actor?: VerifiedActor | undefined;
   agentSlug: string | undefined;
   spacesAppId: string | undefined;
   conversationId?: string | undefined;
@@ -477,7 +483,7 @@ async function dispatchContinuationRun(opts: {
         callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       },
-      { userId: writeUserId },
+      { userId: writeUserId, ...(opts.actor ? { actor: opts.actor } : {}) },
     );
     const sessionId = run.ok ? run.sessionId : undefined;
     if (sessionId && agent) {
@@ -641,6 +647,7 @@ function resolveXyneAiPendingAction(
 
 /** Render the success result card, then optionally continue the run. */
 async function finishWriteSuccess(opts: {
+  actor?: VerifiedActor | undefined;
   actionId: string;
   tool: string;
   serverType: string;
@@ -749,6 +756,7 @@ async function finishWriteSuccess(opts: {
     }
     await dispatchContinuationRun({
       writeUserId: opts.writeUserId,
+      ...(opts.actor ? { actor: opts.actor } : {}),
       agentSlug: opts.agentSlug,
       spacesAppId: opts.spacesAppId,
       conversationId: opts.conversationId,
@@ -877,10 +885,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       ): Promise<void> => {
         if (!xyneAiCard) {
           res.json(response);
-          await finishWriteSuccess(args);
+          await finishWriteSuccess({ ...args, ...(flowActor ? { actor: flowActor } : {}) });
           return;
         }
-        await finishWriteSuccess({ ...args, afterCard: () => res.json(response) });
+        await finishWriteSuccess({ ...args, ...(flowActor ? { actor: flowActor } : {}), afterCard: () => res.json(response) });
       };
 
       if (!serverType || !tool || !paramsStr || !writeUserId || !signature) {
@@ -1079,6 +1087,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         void replaceFlowCardWithText(messageId, agentSlug, typeof resp === "object" && "finalMessage" in resp ? (resp.finalMessage ?? "Done.") : "Done.", conversationId, undefined, spacesAppId);
         if (actionId === "approve-continue" || actionId === "retry-continue") {
           await dispatchContinuationRun({
+            ...(flowActor ? { actor: flowActor } : {}),
             writeUserId, agentSlug, spacesAppId, conversationId, channelId: continueChannelId, tool,
             resultText: typeof resp === "object" && "finalMessage" in resp ? String(resp.finalMessage ?? "Message sent.") : "Message sent.",
           });
@@ -1254,6 +1263,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         void replaceFlowCardWithText(messageId, agentSlug, `**${outcome.message}**${suffix}`, conversationId, undefined, spacesAppId);
         if (actionId === "approve-continue" || actionId === "retry-continue") {
           await dispatchContinuationRun({
+            ...(flowActor ? { actor: flowActor } : {}),
             writeUserId,
             agentSlug,
             spacesAppId,

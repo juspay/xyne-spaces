@@ -56,9 +56,50 @@ describe("only the signed-click route carries a flow actor", () => {
 
   it("every run site inside the handler offers the actor", () => {
     const handler = src.slice(src.indexOf("const handleFlowAction"));
-    const calls = handler.match(/runFor\(/g) ?? [];
+    const runSites = handler.match(/runFor\(/g) ?? [];
+    const helperCalls = handler.match(/await (dispatchContinuationRun|finishWriteSuccess)\(/g) ?? [];
     const wired = handler.match(/\.\.\.\(flowActor \? \{ actor: flowActor \} : \{\}\)/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(4);
-    expect(wired).toHaveLength(calls.length);
+    // Four runs started here, plus four calls into the helpers that start the
+    // fifth. Every one of them offers the actor.
+    expect(runSites).toHaveLength(4);
+    expect(helperCalls).toHaveLength(4);
+    expect(wired).toHaveLength(runSites.length + helperCalls.length);
   });
 });
+
+describe("the continuation helper is reached only from the handler, and carries the actor", () => {
+  it("takes the actor as a parameter rather than re-deriving one", () => {
+    const fn = src.slice(src.indexOf("async function dispatchContinuationRun"), src.indexOf("async function finishWriteSuccess"));
+    expect(fn).toContain("actor?: VerifiedActor | undefined;");
+    expect(fn).toContain("...(opts.actor ? { actor: opts.actor } : {})");
+    // It must not resolve its own — there is no evidence to resolve from here.
+    expect(fn).not.toContain("actorFromFlowClick");
+  });
+
+  it("the middle helper passes it through rather than dropping it", () => {
+    const fn = src.slice(src.indexOf("async function finishWriteSuccess"), src.indexOf("const handleFlowAction"));
+    expect(fn).toContain("actor?: VerifiedActor | undefined;");
+    expect(fn).toContain("...(opts.actor ? { actor: opts.actor } : {})");
+  });
+
+  it("every caller of either helper is inside the handler and supplies the actor", () => {
+    const handler = src.slice(src.indexOf("const handleFlowAction"));
+    const callers = handler.match(/await (dispatchContinuationRun|finishWriteSuccess)\(/g) ?? [];
+    const supplied = handler.match(/\.\.\.\(flowActor \? \{ actor: flowActor \} : \{\}\)/g) ?? [];
+    expect(callers.length).toBe(4);
+    // 4 helper callers + 4 runFor sites in the handler itself.
+    expect(supplied.length).toBe(8);
+  });
+
+  it("no path reaches the continuation run without going through the handler", () => {
+    const calls = src.match(/dispatchContinuationRun\(/g) ?? [];
+    // one definition + three calls, all accounted for
+    expect(calls.length).toBe(4);
+  });
+
+  it("all five run sites now offer an actor", () => {
+    const sites = src.match(/runFor\(/g) ?? [];
+    expect(sites.length).toBe(5);
+  });
+});
+
