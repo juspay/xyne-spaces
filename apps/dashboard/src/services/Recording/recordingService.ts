@@ -6,6 +6,7 @@
 import { apiInstance } from '../clients/apiClient';
 import { AxiosResponse } from 'axios';
 import type {
+  CallEncryptionCredentials,
   DefaultOutlet,
   GrantableEntityUserAccess,
   RecordingStatus,
@@ -29,6 +30,8 @@ export interface RecordingSession {
   channelId: string | null;
   notesCanvasId: string;
   startTime: number;
+  /** The call key, when the backend made this recording end-to-end encrypted. */
+  encryption: CallEncryptionCredentials | null;
 }
 
 export interface Recording {
@@ -301,6 +304,7 @@ interface InitiateCallResponse {
   channelId: string | null;
   notesCanvasId: string;
   conversationId?: string;
+  encryption?: CallEncryptionCredentials;
 }
 
 interface RecordingsResponse {
@@ -350,6 +354,9 @@ class RecordingService {
         // headless call-end auto-generation can honour a 'thinking' default;
         // the server can't read localStorage itself.
         summaryModelPreference: getSummaryModelPreference(),
+        // This recorder joins with the call key, so the backend may make the recording
+        // end-to-end encrypted (older clients without this stay unencrypted).
+        supportsEncryption: true,
         ...(params?.conversationId && { conversationId: params.conversationId }),
         ...(params?.channelId && { channelId: params.channelId }),
       },
@@ -366,6 +373,7 @@ class RecordingService {
       channelId: data.channelId,
       notesCanvasId: data.notesCanvasId,
       startTime: Date.now(),
+      encryption: data.encryption ?? null,
     };
   }
 
@@ -684,7 +692,7 @@ class RecordingService {
    * Delete a recording
    */
   async deleteRecording(callId: string): Promise<void> {
-    await apiInstance.delete(`/calls/recordings/${callId}`);
+    await apiInstance.post(`/calls/recordings/${callId}/delete`);
   }
 
   /**
@@ -741,12 +749,12 @@ class RecordingService {
 
   /** Rename a recording (starter-only). */
   async renameCallRecording(callId: string, recordingId: string, name: string): Promise<void> {
-    await apiInstance.patch(`/calls/${callId}/recordings/${recordingId}`, { name });
+    await apiInstance.post(`/calls/${callId}/recordings/${recordingId}/update`, { name });
   }
 
   /** Soft-delete a recording (starter-only). */
   async deleteCallRecording(callId: string, recordingId: string): Promise<void> {
-    await apiInstance.delete(`/calls/${callId}/recordings/${recordingId}`);
+    await apiInstance.post(`/calls/${callId}/recordings/${recordingId}/delete`);
   }
 
   /** Download a specific recording's file blob. */

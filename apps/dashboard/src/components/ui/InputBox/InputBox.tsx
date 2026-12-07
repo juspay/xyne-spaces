@@ -289,6 +289,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
       showSchedulePresets = false,
       hasTicket = false,
       disableEnterToSend = false,
+      enterHintInFlow = false,
       hideSendButton = false,
       hideComposerTools = false,
       hideVoiceInput = false,
@@ -312,6 +313,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
       removeDroppedFile: providerRemoveDroppedFile,
       clearDroppedFiles: providerClearDroppedFiles,
       getDroppedFilesForEntity,
+      getUploadingAttachmentIds,
     } = useDraftAttachments();
     const { enterSendsMessage } = useEnterSendsMessage();
     const { defaultFormattingToolbarOpen } = useDefaultFormattingToolbarOpen();
@@ -383,6 +385,13 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
         file,
       }));
     }, [attachmentsMap]);
+    const uploadingAttachmentIds = React.useMemo(
+      () =>
+        disableDraftUpload || !channelId
+          ? new Set<string>()
+          : getUploadingAttachmentIds(channelId, conversationId ?? null),
+      [disableDraftUpload, channelId, conversationId, getUploadingAttachmentIds],
+    );
     const [isFocused, setIsFocused] = useState(false);
     const [isInCodeBlock, setIsInCodeBlock] = useState(false);
     const [content, setContent] = useState('');
@@ -1867,7 +1876,8 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                           file={file}
                           onRemove={() => void handleRemoveAttachment({ attachmentId, file })}
                           onPreview={() => void handlePreview(file, attachmentId)}
-                          isUploading={false}
+                          isUploading={uploadingAttachmentIds.has(attachmentId)}
+                          removableWhileUploading
                         />
                       ))}
                       {attachedCanvas && (
@@ -1943,7 +1953,8 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                     file={file}
                     onRemove={() => void handleRemoveAttachment({ attachmentId, file })}
                     onPreview={() => void handlePreview(file, attachmentId)}
-                    isUploading={false}
+                    isUploading={uploadingAttachmentIds.has(attachmentId)}
+                    removableWhileUploading
                   />
                 ))}
               </div>
@@ -2480,12 +2491,19 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
         </div>
 
         {/* Enter-behavior hint - Always reserve space to prevent layout shift */}
-        <div className='mt-1 h-4 flex items-baseline justify-end gap-2 px-1 mb-1 absolute -bottom-1 right-0 left-0 translate-y-full'>
+        <div
+          hidden={enterHintInFlow && (isMobile || disableEnterToSend)}
+          className={
+            enterHintInFlow
+              ? 'min-h-4 px-2 text-right'
+              : 'mt-1 h-4 flex items-baseline justify-end gap-2 px-1 mb-1 absolute -bottom-1 right-0 left-0 translate-y-full'
+          }
+        >
           {!isMobile && !disableEnterToSend && hasSendableContent && (
             <button
               type='button'
               onClick={() => setIsPreferencesOpen(true)}
-              className='text-[10px] text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap shrink-0'
+              className={`text-[10px] text-muted-foreground hover:text-foreground transition-colors ${enterHintInFlow ? 'max-w-full text-right align-top' : 'whitespace-nowrap shrink-0'}`}
               title='Change message send behavior'
               data-track-category='CHAT_INPUT'
               data-track-name='OpenMessagingPreferences'

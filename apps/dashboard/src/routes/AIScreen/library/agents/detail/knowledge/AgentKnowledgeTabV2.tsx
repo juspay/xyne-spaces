@@ -297,6 +297,7 @@ export function AgentKnowledgeTabV2({
         status={memoryStatus.data}
         memoryCount={memoryItems.length}
         canEdit={canEdit}
+        agentConfig={agent.config}
       />
     </div>
   );

@@ -205,7 +205,8 @@ export interface DeskMetricsCustomFieldSummary {
 export interface DeskMetricsCustomFieldBreakdown {
   field: string;
   multiValue: boolean;
-  values: Array<{ value: string; tickets: number }>;
+  /** `key` is what equal values share (the hash for text); used to merge desks, not in the response. */
+  values: Array<{ value: string; tickets: number; key?: string }>;
   truncated?: boolean;
 }
 

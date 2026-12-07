@@ -1,5 +1,20 @@
 import { config as appConfig } from '@/config/env';
-import type { Request } from 'express';
+import type { IncomingHttpHeaders } from 'node:http';
+
+/**
+ * What the URL helpers read from a request: its headers (the trusted original host, the forwarded
+ * protocol) and its protocol. An Express request is one; so is a typed route's input.
+ */
+export type UrlRequest = { readonly headers: IncomingHttpHeaders; readonly protocol?: string };
+
+/**
+ * What the login and session helpers read from a request: the URL helpers' parts, its cookies,
+ * and (for logs) its path. An Express request is one; so is a typed route's input.
+ */
+export type CookieRequest = UrlRequest & {
+  readonly cookies?: Readonly<Record<string, string | undefined>>;
+  readonly path?: string;
+};
 
 const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
 const INVALID_HOST_HEADER_CHARS = /[\s/?#@\\,]/;
@@ -37,7 +52,7 @@ export function normalizeConfiguredBaseUrl(value: string, settingName: string): 
   return `${url.origin}${path}`;
 }
 
-function getSingleHeader(req: Request | null | undefined, headerName: string): string | undefined {
+function getSingleHeader(req: UrlRequest | null | undefined, headerName: string): string | undefined {
   const value = req?.headers[headerName];
   if (!value || Array.isArray(value)) {
     return undefined;
@@ -45,13 +60,13 @@ function getSingleHeader(req: Request | null | undefined, headerName: string): s
   return value;
 }
 
-function isTrustedOriginalHostname(hostname: string): boolean {
+export function isTrustedOriginalHostname(hostname: string): boolean {
   return appConfig.trustedOriginalHostDomains.some(
     (domain: string) => hostname === domain || hostname.endsWith(`.${domain}`),
   );
 }
 
-export function getTrustedOriginalHost(req: Request | null | undefined): string | undefined {
+export function getTrustedOriginalHost(req: UrlRequest | null | undefined): string | undefined {
   if (appConfig.followHeaderRedirection !== true) {
     return undefined;
   }
@@ -79,7 +94,7 @@ export function getTrustedOriginalHost(req: Request | null | undefined): string 
   return url.port ? `${url.hostname}:${url.port}` : url.hostname;
 }
 
-function getRequestProtocol(req: Request | null | undefined): 'http' | 'https' {
+function getRequestProtocol(req: UrlRequest | null | undefined): 'http' | 'https' {
   const forwardedProto = getSingleHeader(req, 'x-forwarded-proto')
     ?.split(',')[0]
     ?.trim()
@@ -96,7 +111,7 @@ function getRequestProtocol(req: Request | null | undefined): 'http' | 'https' {
   return 'https';
 }
 
-export function getTrustedOriginalHostBaseUrl(req: Request | null | undefined): string | undefined {
+export function getTrustedOriginalHostBaseUrl(req: UrlRequest | null | undefined): string | undefined {
   const originalHost = getTrustedOriginalHost(req);
   if (!originalHost) {
     return undefined;
@@ -105,7 +120,7 @@ export function getTrustedOriginalHostBaseUrl(req: Request | null | undefined): 
   return `${getRequestProtocol(req)}://${originalHost}`;
 }
 
-export function getFrontendUrl(req: Request | null = null): string {
+export function getFrontendUrl(req: UrlRequest | null = null): string {
   const originalHostBaseUrl = getTrustedOriginalHostBaseUrl(req);
   if (originalHostBaseUrl) {
     return originalHostBaseUrl;
@@ -117,7 +132,7 @@ export function getFrontendUrl(req: Request | null = null): string {
   return normalizeConfiguredBaseUrl(appConfig.frontendUrl, 'FRONTEND_URL');
 }
 
-export function getBackendUrl(req: Request | null = null): string {
+export function getBackendUrl(req: UrlRequest | null = null): string {
   const originalHostBaseUrl = getTrustedOriginalHostBaseUrl(req);
   if (originalHostBaseUrl) {
     return originalHostBaseUrl;
@@ -131,7 +146,7 @@ export function resolveConfiguredOAuthRedirectUrl(
   backendUrl: string,
   callbackPath: `/${string}`,
   settingName: string,
-  req: Request | null = null,
+  req: UrlRequest | null = null,
 ): string {
   const originalHostBaseUrl = getTrustedOriginalHostBaseUrl(req);
   if (originalHostBaseUrl) {

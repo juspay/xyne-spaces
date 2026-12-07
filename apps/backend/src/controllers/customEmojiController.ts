@@ -7,14 +7,40 @@ import {
 } from '../database/repositories/customEmojiRepository';
 import { getStorageService } from '../services/storage';
 import { cleanupProxiedFile } from '../utils/attachmentUtils';
+import { uploadSingle } from '../middleware/upload';
 import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
+import type { Readable } from 'node:stream';
+import { api } from '@xyne/shared';
+import { config } from '../config/env';
+import { ContractError, controller, file, type Reply } from '@/framework/api';
 
 const storageService = getStorageService();
 
 /**
+ * Cross-origin headers for emoji image streaming (formerly routes/emojis.ts's middleware).
+ * Allows only whitelisted origins from environment variables.
+ */
+const setCrossOriginHeaders = (referer: string | undefined, reply: Reply): void => {
+  const allowedOrigins = config.cors.allowedMediaOrigins;
+
+  if (referer) {
+    // Extract origin from referer URL (protocol + host + port, without path)
+    const url = new URL(referer);
+    const origin = url.origin;
+
+    // Check if origin is in allowed list
+    if (allowedOrigins.includes(origin) || allowedOrigins.includes(origin + '/')) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('cross-origin-resource-policy', 'cross-origin');
+      reply.header('Access-Control-Allow-Credentials', 'true');
+    }
+  }
+};
+
+/**
  * Transform a Prisma CustomEmoji to the frontend-friendly format
  */
-function transformEmoji(emoji: CustomEmojiWithRelations): any {
+export function transformEmoji(emoji: CustomEmojiWithRelations): any {
   return {
     id: emoji.id,
     name: emoji.name,
@@ -40,75 +66,57 @@ export class CustomEmojiController {
   }
 
   /**
-   * Create a new custom emoji
-   * POST /api/emojis
-   * Body: { name: string }
-   * Multipart form data: file (the emoji image)
+   * Creates a custom emoji from an uploaded file (POST /api/emojis): the answer's body (201), or
+   * the refusal as a ContractError. The typed route (api.emojis.create) and the SDK dispatcher's
+   * Express handler (createCustomEmoji) both answer with it.
    */
-  createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
+  private createEmoji = async (
+    userId: string | undefined,
+    file: Express.Multer.File | undefined,
+    name: unknown,
+  ): Promise<{ success: true; message: string; emoji: ReturnType<typeof transformEmoji> }> => {
+    const cleanup = () =>
+      cleanupProxiedFile(file, {
+        logPrefix: 'CUSTOM-EMOJI',
+        successMessage: 'Cleaned up proxied emoji upload after failed request',
+        failureMessage: 'Failed to clean up proxied emoji upload after failed request',
+        storage: storageService,
+      });
     try {
-      const file = (req as Express.Request & { file?: Express.Multer.File }).file;
-      const { name } = req.body;
-      const userId = req.user?.id;
-
       logger.info('Creating custom emoji', { userId, name, hasFile: !!file });
 
       // Validate user
       if (!userId) {
-        await cleanupProxiedFile(file, {
-          logPrefix: 'CUSTOM-EMOJI',
-          successMessage: 'Cleaned up proxied emoji upload after failed request',
-          failureMessage: 'Failed to clean up proxied emoji upload after failed request',
-          storage: storageService,
-        });
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+        await cleanup();
+        throw new ContractError(401, { error: 'Unauthorized' });
       }
 
       // Validate file
       if (!file) {
-        res.status(400).json({ error: 'No file provided' });
-        return;
+        throw new ContractError(400, { error: 'No file provided' });
       }
 
       // Validate file type (only images allowed for emojis)
       if (!file.mimetype.startsWith('image/')) {
-        await cleanupProxiedFile(file, {
-          logPrefix: 'CUSTOM-EMOJI',
-          successMessage: 'Cleaned up proxied emoji upload after failed request',
-          failureMessage: 'Failed to clean up proxied emoji upload after failed request',
-          storage: storageService,
-        });
-        res.status(400).json({ error: 'Only image files are allowed for emojis' });
-        return;
+        await cleanup();
+        throw new ContractError(400, { error: 'Only image files are allowed for emojis' });
       }
 
       // Validate emoji name format (alphanumeric and underscores only, no colons)
-      const sanitizedName = name.replace(/:/g, '').trim();
+      // (a missing name throws here, answered 500 below, as before)
+      const sanitizedName = (name as string).replace(/:/g, '').trim();
       if (!sanitizedName || sanitizedName.length > 50) {
-        await cleanupProxiedFile(file, {
-          logPrefix: 'CUSTOM-EMOJI',
-          successMessage: 'Cleaned up proxied emoji upload after failed request',
-          failureMessage: 'Failed to clean up proxied emoji upload after failed request',
-          storage: storageService,
-        });
-        res.status(400).json({
+        await cleanup();
+        throw new ContractError(400, {
           error: 'Invalid emoji name. Must be 1-50 characters (letters, numbers, underscores)',
         });
-        return;
       }
 
       // Check if emoji with this name already exists
       const existingEmoji = await this.customEmojiRepository.findByName(sanitizedName);
       if (existingEmoji) {
-        await cleanupProxiedFile(file, {
-          logPrefix: 'CUSTOM-EMOJI',
-          successMessage: 'Cleaned up proxied emoji upload after failed request',
-          failureMessage: 'Failed to clean up proxied emoji upload after failed request',
-          storage: storageService,
-        });
-        res.status(409).json({ error: 'An emoji with this name already exists' });
-        return;
+        await cleanup();
+        throw new ContractError(409, { error: 'An emoji with this name already exists' });
       }
 
       logger.info('Processing streamed emoji upload', {
@@ -125,14 +133,8 @@ export class CustomEmojiController {
           fileName: file.originalname,
           hasPath: Boolean(file.path),
         });
-        await cleanupProxiedFile(file, {
-          logPrefix: 'CUSTOM-EMOJI',
-          successMessage: 'Cleaned up proxied emoji upload after failed request',
-          failureMessage: 'Failed to clean up proxied emoji upload after failed request',
-          storage: storageService,
-        });
-        res.status(500).json({ error: 'Failed to stream emoji file to storage' });
-        return;
+        await cleanup();
+        throw new ContractError(500, { error: 'Failed to stream emoji file to storage' });
       }
 
       logger.info('Emoji file already streamed to storage', { gcsPath: emojiStoragePath });
@@ -146,73 +148,48 @@ export class CustomEmojiController {
 
       const emoji = await this.customEmojiRepository.create(emojiData);
 
-      res.status(201).json({
+      logger.info(`Custom emoji created: ${sanitizedName} by user ${userId}`);
+
+      return {
         success: true,
         message: 'Custom emoji created successfully',
         emoji: transformEmoji(emoji),
-      });
-
-      logger.info(`Custom emoji created: ${sanitizedName} by user ${userId}`);
+      };
     } catch (error: any) {
-      await cleanupProxiedFile((req as Express.Request & { file?: Express.Multer.File }).file, {
-        logPrefix: 'CUSTOM-EMOJI',
-        successMessage: 'Cleaned up proxied emoji upload after failed request',
-        failureMessage: 'Failed to clean up proxied emoji upload after failed request',
-        storage: storageService,
-      });
+      if (error instanceof ContractError) throw error;
+      await cleanup();
       logger.error('Error creating custom emoji:', error);
       if (error.code === 'P2002') {
-        res.status(409).json({ error: 'An emoji with this name already exists' });
-        return;
+        throw new ContractError(409, { error: 'An emoji with this name already exists' });
       }
 
-      res.status(500).json({ error: 'Internal server error' });
+      throw new ContractError(500, { error: 'Internal server error' });
     }
   };
 
   /**
-   * Get all custom emojis
-   * GET /api/emojis
+   * Create a new custom emoji
+   * POST /api/emojis
+   * Body: { name: string }
+   * Multipart form data: file (the emoji image)
    */
-  getAllCustomEmojis = async (_req: Request, res: Response): Promise<void> => {
-    try {
-      const emojis = await this.customEmojiRepository.findAll();
-
-      // Transform emojis to frontend-friendly format
-      const transformedEmojis = emojis.map(transformEmoji);
-
-      res.status(200).json({
-        success: true,
-        emojis: transformedEmojis,
-      });
-    } catch (error) {
-      logger.error('Error fetching custom emojis:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
+  create = controller(api.emojis.create, { upload: uploadSingle({ maxBytes: 256 * 1024 }) }, async (input, reply) => {
+    const answer = await this.createEmoji(input.user?.id, input.files?.[0], input.body?.name);
+    reply.status(201);
+    return answer;
+  });
 
   /**
-   * Get a single custom emoji by ID
-   * GET /api/emojis/:emojiId
+   * The same upload as an Express handler, for the SDK dispatcher (api/sdk/direct.ts), which runs
+   * it after its own uploadSingle step.
    */
-  getCustomEmojiById = async (req: Request, res: Response): Promise<void> => {
+  createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { emojiId } = req.params;
-
-      const emoji = await this.customEmojiRepository.findById(emojiId);
-
-      if (!emoji) {
-        res.status(404).json({ error: 'Emoji not found' });
-        return;
-      }
-
-      res.status(200).json({
-        success: true,
-        emoji: transformEmoji(emoji),
-      });
+      const file = (req as Express.Request & { file?: Express.Multer.File }).file;
+      res.status(201).json(await this.createEmoji(req.user?.id, file, req.body?.name));
     } catch (error) {
-      logger.error('Error fetching custom emoji:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      if (!(error instanceof ContractError)) throw error;
+      res.status(error.status).json(error.body);
     }
   };
 
@@ -220,15 +197,16 @@ export class CustomEmojiController {
    * Stream emoji image
    * GET /api/emojis/:emojiId/stream
    */
-  streamEmojiImage = async (req: Request, res: Response): Promise<void> => {
+  streamEmojiImage = controller(api.emojis.stream, async (input, reply) => {
+    // Cross-origin headers for whitelisted origins, sent with every answer (formerly middleware).
+    setCrossOriginHeaders(input.headers.referer, reply);
     try {
-      const { emojiId } = req.params;
+      const { emojiId } = input.params;
 
       const emoji = await this.customEmojiRepository.findById(emojiId);
 
       if (!emoji) {
-        res.status(404).json({ error: 'Emoji not found' });
-        return;
+        throw new ContractError(404, { error: 'Emoji not found' });
       }
 
       const gcsPath = emoji.url;
@@ -237,8 +215,7 @@ export class CustomEmojiController {
       const fileExists = await storageService.fileExists(gcsPath);
       if (!fileExists) {
         logger.error(`Emoji file not found in GCS: ${gcsPath}`);
-        res.status(404).json({ error: 'Emoji image not found' });
-        return;
+        throw new ContractError(404, { error: 'Emoji image not found' });
       }
 
       // Get file metadata to determine content type and size
@@ -246,73 +223,20 @@ export class CustomEmojiController {
       const fileSize = parseInt(String(metadata.size || '0'), 10);
 
       // Set response headers
-      setSafeInlineImageHeaders(res, metadata.contentType || 'image/png');
-      res.setHeader('Content-Length', fileSize);
-      res.setHeader('Cache-Control', 'public, max-age=31536000'); // Cache for 1 year
+      setSafeInlineImageHeaders(reply, metadata.contentType || 'image/png');
+      reply.header('Content-Length', String(fileSize));
+      reply.header('Cache-Control', 'public, max-age=31536000'); // Cache for 1 year
 
-      // Stream the file directly from GCS
+      // Stream the file directly from GCS (the framework pipes it and logs a failed stream)
       const stream = await storageService.createReadStream(gcsPath);
-      stream.pipe(res);
-
-      stream.on('error', (error) => {
-        logger.error('Emoji stream error:', error);
-        if (!res.headersSent) {
-          res.status(500).json({ error: 'Failed to stream emoji image' });
-        }
-      });
+      return file(stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error streaming emoji image:', error);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Failed to stream emoji image' });
-      }
+      throw new ContractError(500, { error: 'Failed to stream emoji image' });
     }
-  };
+  });
 
-  /**
-   * Delete a custom emoji
-   * DELETE /api/emojis/:emojiId
-   */
-  deleteCustomEmoji = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { emojiId } = req.params;
-      const userId = req.user!.id;
-
-      // Find the emoji
-      const emoji = await this.customEmojiRepository.findById(emojiId);
-
-      if (!emoji) {
-        res.status(404).json({ error: 'Emoji not found' });
-        return;
-      }
-
-      // Check if user is the creator (or add admin check if needed)
-      if (emoji.createdBy !== userId) {
-        res.status(403).json({ error: 'You do not have permission to delete this emoji' });
-        return;
-      }
-
-      // Delete the file from GCS
-      try {
-        await storageService.deleteFile(emoji.url);
-      } catch (error) {
-        logger.warn(`Failed to delete emoji file from GCS: ${emoji.url}`, error);
-        // Continue with emoji deletion even if file deletion fails
-      }
-
-      // Delete the emoji record
-      await this.customEmojiRepository.delete(emojiId);
-
-      res.status(200).json({
-        success: true,
-        message: 'Custom emoji deleted successfully',
-      });
-
-      logger.info(`Custom emoji deleted: ${emoji.name} by user ${userId}`);
-    } catch (error) {
-      logger.error('Error deleting custom emoji:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
 }
 
 export const customEmojiController = new CustomEmojiController(new CustomEmojiRepository());

@@ -4,11 +4,11 @@ import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAut
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
 import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '../services/authSessionService';
-import { completeLogin, respondDeviceKeyRequired, trackLogout, type ProviderTokens } from '../services/loginCompletionService';
+import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout, type ProviderTokens } from '../services/loginCompletionService';
 import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
 import { pkceServiceV2 } from '../services/pkceServiceV2';
 import { MicrosoftAuthController } from './microsoftAuthController';
-import { WorkspaceType, AuthProvider, UserStatus, OrgRole } from '@xyne/shared';
+import { AccessType, api, AuthProvider, OrgRole, UserStatus, WorkspaceType } from '@xyne/shared';
 
 import '../types/express';
 import { config } from '@/config/env';
@@ -33,7 +33,7 @@ import {
   getWorkspaceLandingChannelData,
   getRefreshTargetUserData,
 } from '@/bypassAcl/authServices';
-import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl } from '@/utils/publicUrls';
+import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl, type CookieRequest } from '@/utils/publicUrls';
 import {
   OrganizationDomainConflictError,
   isOrganizationPolicyError,
@@ -43,6 +43,11 @@ import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper'
 import { redisService } from '@/services/redisService';
 import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
+import { ContractError, controller, type CookieWriter, redirect } from '@/framework/api';
+import { orgCreationEnabled, resourceAccess } from '@/framework/dashboardAccess';
+
+const orgCreationIsEnabled = orgCreationEnabled();
+const canCreateWorkspace = resourceAccess('WORKSPACE', AccessType.WRITE);
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 
@@ -70,8 +75,6 @@ type AutoLoginResult = {
 
 export class AuthV2Controller {
   private googleClient: OAuth2Client;
-  private googleClientNew: OAuth2Client | null = null;
-  private mobileGoogleClient: OAuth2Client;
   private userService: UserService;
   private microsoftAuthController: MicrosoftAuthController;
   private prisma = DatabaseClient.getInstance();
@@ -97,8 +100,6 @@ export class AuthV2Controller {
   constructor() {
     const clientId = config.email.clientId;
     const clientSecret = config.email.clientSecret;
-    const mobileClientId = config.email.mobileClientId;
-    const mobileClientSecret = config.email.mobileClientSecret;
 
     if (!clientId || !clientSecret) {
       throw new Error(
@@ -108,22 +109,8 @@ export class AuthV2Controller {
 
     this.googleClient = new OAuth2Client(clientId, clientSecret);
 
-    const clientIdNew = config.email.clientIdNew;
-    const clientSecretNew = config.email.clientSecretNew;
-    if (clientIdNew && clientSecretNew) {
-      this.googleClientNew = new OAuth2Client(clientIdNew, clientSecretNew);
-    }
-    this.mobileGoogleClient = new OAuth2Client(mobileClientId, mobileClientSecret);
-
     this.userService = new UserService();
     this.microsoftAuthController = new MicrosoftAuthController();
-  }
-
-  private getGoogleClient(isNy?: boolean): OAuth2Client {
-    if (isNy && this.googleClientNew) {
-      return this.googleClientNew;
-    }
-    return this.googleClient;
   }
 
   private async ensureSelfDmForUser(
@@ -147,8 +134,8 @@ export class AuthV2Controller {
     },
     workspaceId: string,
     providerTokens: ProviderTokens,
-    req: Request,
-    res: Response,
+    req: CookieRequest,
+    res: CookieWriter,
     cookieOptions?: AccessCookieOverrides,
   ): Promise<AutoLoginResult> {
     // Create/get workspace user
@@ -180,17 +167,18 @@ export class AuthV2Controller {
    * (xyne-spaces://auth/callback) and a single POST endpoint for both
    * Google and Microsoft logins.
    */
-  dispatchElectronExchange = async (req: Request, res: Response): Promise<void> => {
+  dispatchElectronExchange = controller(api.auth.exchangeElectron, async (input, reply) => {
     const requestId = `ELECTRON_EXCHANGE_DISPATCH_${Date.now()}`;
-    const state = typeof req.body?.state === 'string' ? req.body.state.trim() : '';
+    const state = typeof input.body?.state === 'string' ? input.body.state.trim() : '';
 
     if (state) {
       try {
         const stateData = await oauthStateServiceV2.validateState(state, false);
         if (stateData?.provider === 'microsoft') {
-          return this.microsoftAuthController.exchangeElectron(req, res);
+          return this.microsoftAuthController.exchangeElectron(input, reply);
         }
       } catch (error) {
+        if (error instanceof ContractError) throw error;
         logger.warn(
           `[${requestId}] Failed to peek OAuth state for provider dispatch; falling back to Google handler`,
           error,
@@ -198,10 +186,10 @@ export class AuthV2Controller {
       }
     }
 
-    return this.exchangeElectronCode(req, res);
-  };
+    return this.exchangeElectronCode.fn(input, reply);
+  });
 
-  private getGoogleRedirectUri(req: Request): string {
+  private getGoogleRedirectUri(req: CookieRequest): string {
     return resolveConfiguredOAuthRedirectUrl(
       config.googleAuthRedirectUri,
       config.backendUrl,
@@ -211,7 +199,7 @@ export class AuthV2Controller {
     );
   }
 
-  private detectPlatform(req: Request): 'web' | 'electron' | 'mobile' {
+  private detectPlatform(req: CookieRequest): 'web' | 'electron' | 'mobile' {
     const userAgent = req.headers['user-agent'] || '';
     const platform = req.headers['x-platform'] as string;
 
@@ -226,28 +214,26 @@ export class AuthV2Controller {
     return 'web';
   }
 
-  initiateLogin = async (req: Request, res: Response): Promise<void> => {
+  initiateLogin = controller(api.auth.login, async (input, reply) => {
     const flowId = randomUUID();
 
     try {
       logger.info(`${authTag(flowId)} Google OAuth login initiated`);
 
-      const platformQuery = req.query.platform as 'electron' | 'web' | 'mobile';
-      const platform = platformQuery || this.detectPlatform(req);
+      const platformQuery = input.query.platform as 'electron' | 'web' | 'mobile';
+      const platform = platformQuery || this.detectPlatform(input);
       logger.info(`${authTag(flowId)} Platform detected: ${platform}`);
 
-      const isNy = req.query.isNy === 'true';
-      const enterpriseLogin = req.query.enterpriseLogin === 'true';
+      const enterpriseLogin = input.query.enterpriseLogin === 'true';
 
       // Electron holds its own verifier and sends only the challenge; the server stores none.
       let codeVerifier: string | undefined;
       let codeChallenge: string;
       if (platform === 'electron') {
-        const clientChallenge = req.query.code_challenge;
+        const clientChallenge = input.query.code_challenge;
         if (!pkceServiceV2.isValidCodeChallenge(clientChallenge)) {
           logger.warn(`${authTag(flowId)} Electron login without a valid code_challenge - rejecting`);
-          res.status(400).json({ error: 'invalid_request', message: 'Electron login requires a code_challenge' });
-          return;
+          throw new ContractError(400, { error: 'invalid_request', message: 'Electron login requires a code_challenge' });
         }
         codeChallenge = clientChallenge;
       } else {
@@ -256,7 +242,7 @@ export class AuthV2Controller {
       }
 
       let validatedRedirectTo: string | undefined;
-      const redirectToParam = req.query['redirect_to'] as string | undefined;
+      const redirectToParam = input.query['redirect_to'] as string | undefined;
       if (redirectToParam) {
         const allowedOrigins = config.allowedRedirectOrigins
           .split(',')
@@ -264,24 +250,24 @@ export class AuthV2Controller {
           .filter(Boolean);
         try {
           const origin = new URL(redirectToParam).origin;
-          const frontendOrigin = new URL(getFrontendUrl(req)).origin;
+          const frontendOrigin = new URL(getFrontendUrl(input)).origin;
           if (allowedOrigins.includes(origin) || origin === frontendOrigin) {
             validatedRedirectTo = redirectToParam;
           }
         } catch (_e) {
+          if (_e instanceof ContractError) throw _e;
           // Ignore malformed redirect targets; only configured origins are allowed.
         }
       }
 
       // Get invitationId from query (for invitation flow)
-      const invitationId = req.query.invitationId as string | undefined;
+      const invitationId = input.query.invitationId as string | undefined;
 
       const state = await oauthStateServiceV2.generateState(
         platform,
         codeChallenge,
         validatedRedirectTo,
         undefined,
-        isNy,
         invitationId,
         enterpriseLogin,
         flowId,
@@ -289,11 +275,11 @@ export class AuthV2Controller {
 
       if (codeVerifier) await pkceServiceV2.storeVerifier(state, codeVerifier);
 
-      const redirectUri = this.getGoogleRedirectUri(req);
+      const redirectUri = this.getGoogleRedirectUri(input);
 
       logger.info(`${authTag(flowId)} Redirect URI: ${redirectUri}`);
 
-      const authUrl = this.getGoogleClient(isNy).generateAuthUrl({
+      const authUrl = this.googleClient.generateAuthUrl({
         access_type: 'offline',
         scope: ['openid', 'email', 'profile'],
         prompt: 'consent',
@@ -305,7 +291,7 @@ export class AuthV2Controller {
 
       // sameSite=lax so the cookie survives Google's top-level callback redirect.
       const isProduction = config.env === 'production';
-      res.cookie('oauth_state', state, {
+      reply.cookie('oauth_state', state, {
         httpOnly: true,
         secure: isProduction,
         sameSite: 'lax' as const,
@@ -314,65 +300,55 @@ export class AuthV2Controller {
       });
 
       logger.info(`${authTag(flowId)} Redirecting to Google OAuth`);
-      res.redirect(authUrl);
+      return redirect(authUrl);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${authTag(flowId)} Google OAuth login initiate failed:`, error);
 
-      const frontendUrl = getFrontendUrl(req);
+      const frontendUrl = getFrontendUrl(input);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      res.redirect(
-        `${frontendUrl}?error=oauth_init_failed&message=${encodeURIComponent(errorMessage)}`
-      );
+      return redirect(`${frontendUrl}?error=oauth_init_failed&message=${encodeURIComponent(errorMessage)}`);
     }
-  };
+  });
 
-  handleCallback = async (req: Request, res: Response): Promise<void> => {
+  /** `authV2.login`: the same as `initiateLogin`. */
+  v2Login = controller(api.authV2.login, (input, reply) => this.initiateLogin.fn(input, reply));
+
+  handleCallback = controller(api.auth.exchange, async (input, reply) => {
     // Placeholder until the OAuth state is decoded and the real flowId (minted in
     // initiateLogin) is adopted. `web-login` marks these early, pre-resolution lines.
     let flowId = 'web-login';
     const tag = (): string => authTag(flowId);
 
     try {
-      const { code, state, error } = req.query;
+      const { code, state, error } = input.query;
 
       logger.info(`${tag()} Google OAuth callback received`);
 
       if (error) {
         logger.error(`${tag()} Google OAuth provider returned error: ${error}`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=oauth_error&message=${encodeURIComponent(error as string)}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=oauth_error&message=${encodeURIComponent(error as string)}`);
       }
 
       if (!code || !state) {
         logger.error(`${tag()} Missing code or state`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=missing_params&message=${encodeURIComponent('Missing authorization code or state')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=missing_params&message=${encodeURIComponent('Missing authorization code or state')}`);
       }
 
       const isCodeUsed = await oauthStateServiceV2.isCodeUsed(code as string);
       if (isCodeUsed) {
         logger.error(`${tag()} Authorization code already used`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=code_reused&message=${encodeURIComponent('Authorization code already used')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=code_reused&message=${encodeURIComponent('Authorization code already used')}`);
       }
 
       const stateData = await oauthStateServiceV2.validateState(state as string, false);
       if (!stateData) {
         logger.error(`${tag()} Invalid or expired state`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=invalid_state&message=${encodeURIComponent('Invalid or expired state')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=invalid_state&message=${encodeURIComponent('Invalid or expired state')}`);
       }
       
       flowId = stateData.flowId ?? 'web-login';
@@ -382,7 +358,7 @@ export class AuthV2Controller {
       // PKCE verifier, or auth code. The actual token exchange (and invitation handling) happens
       // in exchangeElectronCode so the accept-invitation UI runs inside Electron, not the browser.
       if (stateData.platform === 'electron') {
-        const frontendUrl = stateData.redirectTo ?? getFrontendUrl(req);
+        const frontendUrl = stateData.redirectTo ?? getFrontendUrl(input);
         const launchParams = new URLSearchParams({
           code: code as string,
           state: state as string,
@@ -392,22 +368,18 @@ export class AuthV2Controller {
         }
         const launchUrl = `${frontendUrl}/launch?${launchParams.toString()}`;
         logger.info(`${tag()} Google OAuth login handed off to Electron (outcome=electron_handoff) — redirecting to launch page: ${launchUrl}`);
-        res.redirect(launchUrl);
-        return;
+        return redirect(launchUrl);
       }
 
       // The state must match the oauth_state cookie; reject when absent or different. The
       // cookie is single-use and cleared here regardless of outcome. Checked only on the
       // browser-driven path: desktop returns above, and the cookie is host-only.
-      const boundState = req.cookies?.oauth_state as string | undefined;
-      res.clearCookie('oauth_state', { path: '/' });
+      const boundState = input.cookies?.oauth_state as string | undefined;
+      reply.clearCookie('oauth_state', { path: '/' });
       if (!boundState || boundState !== state) {
         logger.error(`${tag()} Google OAuth state cookie missing or mismatched — rejecting`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=invalid_state&message=${encodeURIComponent('Invalid or expired state')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=invalid_state&message=${encodeURIComponent('Invalid or expired state')}`);
       }
 
       await oauthStateServiceV2.deleteState(state as string);
@@ -415,21 +387,18 @@ export class AuthV2Controller {
       const codeVerifier = await pkceServiceV2.getAndDeleteVerifier(state as string);
       if (!codeVerifier) {
         logger.error(`${tag()} PKCE verifier not found`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=pkce_failed&message=${encodeURIComponent('PKCE verification failed')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=pkce_failed&message=${encodeURIComponent('PKCE verification failed')}`);
       }
 
       await oauthStateServiceV2.markCodeAsUsed(code as string);
 
-      const redirectUri = this.getGoogleRedirectUri(req);
+      const redirectUri = this.getGoogleRedirectUri(input);
 
       logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
-      const { tokens } = await this.getGoogleClient(stateData.isNy).getToken({
+      const { tokens } = await this.googleClient.getToken({
         code: code as string,
         redirect_uri: redirectUri,
         codeVerifier: codeVerifier,
@@ -440,27 +409,21 @@ export class AuthV2Controller {
 
       if (!id_token) {
         logger.error(`${tag()} No ID token received`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=no_id_token&message=${encodeURIComponent('No ID token received')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=no_id_token&message=${encodeURIComponent('No ID token received')}`);
       }
 
       logger.info(`${tag()} Verifying ID token`);
-      const ticket = await this.getGoogleClient(stateData.isNy).verifyIdToken({
+      const ticket = await this.googleClient.verifyIdToken({
         idToken: id_token,
-        audience: stateData.isNy ? config.email.clientIdNew : config.email.clientId,
+        audience: config.email.clientId,
       });
 
       const payload = ticket.getPayload();
       if (!payload) {
         logger.error(`${tag()} Invalid token payload`);
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(
-          `${frontendUrl}?error=invalid_token&message=${encodeURIComponent('Invalid token payload')}`
-        );
-        return;
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=invalid_token&message=${encodeURIComponent('Invalid token payload')}`);
       }
 
       const googleUserData = {
@@ -473,10 +436,9 @@ export class AuthV2Controller {
       const loginDenial = getProviderLoginDenial(googleUserData.email, payload.email_verified === true);
       if (loginDenial) {
         logger.warn(`${tag()} Google login rejected (reason=${loginDenial.error})`);
-        const frontendUrl = stateData.redirectTo ?? getFrontendUrl(req);
+        const frontendUrl = stateData.redirectTo ?? getFrontendUrl(input);
         const params = new URLSearchParams({ error: loginDenial.error, message: loginDenial.message });
-        res.redirect(`${frontendUrl}?${params.toString()}`);
-        return;
+        return redirect(`${frontendUrl}?${params.toString()}`);
       }
 
       logger.info(`${tag()} Google auth success for: ${googleUserData.email}`);
@@ -497,21 +459,20 @@ export class AuthV2Controller {
         logger.warn(
           `${tag()} Provider mismatch for ${googleUserData.email}: account registered with ${existingIdentity.authProvider}, attempted login with GOOGLE`,
         );
-        const frontendUrl = stateData.redirectTo ?? getFrontendUrl(req);
+        const frontendUrl = stateData.redirectTo ?? getFrontendUrl(input);
         const params = new URLSearchParams({
           error: 'provider_mismatch',
           message: 'This account uses a different login method. Please continue with your original sign-in method.',
           existingProvider: existingIdentity.authProvider,
         });
-        res.redirect(`${frontendUrl}?${params.toString()}`);
-        return;
+        return redirect(`${frontendUrl}?${params.toString()}`);
       }
 
       const workspaces = await this.userService.getWorkspacesByEmail(googleUserData.email);
       logger.info(`${tag()} User has ${workspaces.length} workspace(s) before invitation check`);
 
       // Check for pending invitation from cookie (web) or OAuth state (electron/mobile)
-      const cookieInvitationId = req.cookies?.pending_invitation_id as string | undefined;
+      const cookieInvitationId = input.cookies?.pending_invitation_id as string | undefined;
       const stateInvitationId = stateData.invitationId;
       
       // At this point platform is always 'web' | 'mobile' (electron is handled above and returns early).
@@ -528,6 +489,7 @@ export class AuthV2Controller {
           try {
             await organizationDomainService.assertCanCreateOrgForEmail(googleUserData.email);
           } catch (error) {
+            if (error instanceof ContractError) throw error;
             if (error instanceof OrganizationDomainConflictError) {
               domainConflictError = error;
             }
@@ -548,7 +510,7 @@ export class AuthV2Controller {
         access_token,
         accessTokenExpiry,
       );
-      res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+      reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         googleId: googleUserData.googleId,
         email: googleUserData.email,
         name: googleUserData.name,
@@ -563,7 +525,7 @@ export class AuthV2Controller {
         maxAge: 10 * 60 * 1000, // 10 minutes pending auth window
       });
 
-      const frontendUrl = stateData.redirectTo ?? getFrontendUrl(req);
+      const frontendUrl = stateData.redirectTo ?? getFrontendUrl(input);
 
       // If an invitation is pending, redirect back to the invite page for explicit acceptance.
       // The xyne_pending_auth cookie (set above) carries identity for acceptInvitation + loginWorkspace.
@@ -572,14 +534,13 @@ export class AuthV2Controller {
       // an already-accepted invitation.
       if (pendingInvitationId) {
         logger.info(`${tag()} Google OAuth login succeeded (platform=web, outcome=pending_invitation, invitationId=${pendingInvitationId})`);
-        res.clearCookie('pending_invitation_id', { path: '/' });
+        reply.clearCookie('pending_invitation_id', { path: '/' });
         const inviteParams = new URLSearchParams({
           loginComplete: 'true',
           invitationId: pendingInvitationId,
           loggedInEmail: googleUserData.email,
         });
-        res.redirect(`${frontendUrl}/invite?${inviteParams.toString()}`);
-        return;
+        return redirect(`${frontendUrl}/invite?${inviteParams.toString()}`);
       }
 
       /**
@@ -607,8 +568,7 @@ export class AuthV2Controller {
           autoLoginWorkspace: workspaceId,
           userExistsButRemoved: String(userExistsButRemoved),
         });
-        res.redirect(`${frontendUrl}?${autoLoginParams.toString()}`);
-        return;
+        return redirect(`${frontendUrl}?${autoLoginParams.toString()}`);
       }
 
       logger.info(`${tag()} Google OAuth login succeeded (platform=web, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
@@ -628,54 +588,64 @@ export class AuthV2Controller {
         params.set('enterpriseJoinWorkspaces', JSON.stringify(domainConflict.workspaces));
       }
 
-      res.redirect(`${frontendUrl}?${params.toString()}`);
-      return;
+      return redirect(`${frontendUrl}?${params.toString()}`);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${tag()} Google OAuth login failed (platform=web):`, error);
 
-      const frontendUrl = getFrontendUrl(req);
+      const frontendUrl = getFrontendUrl(input);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      res.redirect(
-        `${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`
-      );
+      return redirect(`${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`);
     }
-  };
+  });
+
+  /** `authV2.callback`: the same as `handleCallback`. */
+  v2Callback = controller(api.authV2.callback, (input, reply) => this.handleCallback.fn(input, reply));
 
   /**
    * The only place a JWT is re-minted. Credential is the `xs` cookie (org-level auth session);
-   * the workspace comes from `xyne_last_workspace`, falling back to the session's latest access
-   * row. Any failure is a 401 → the client goes to login. No provider token check: revocation
+   * the workspace comes from `xyne_last_workspace` when the session has an ACTIVE access row for
+   * it, otherwise from the session's latest access row. Any failure is a 401 → the client goes to login. No provider token check: revocation
    * is the auth session's status/expiry plus the member's and user's own state.
    */
-  refreshSession = async (req: Request, res: Response): Promise<void> => {
+  refreshSession = controller(api.auth.refreshSession, async (input, reply) => {
     const requestId = `REFRESH_${Date.now()}`;
 
     try {
       logger.info(`[${requestId}] Refresh session endpoint called`);
 
-      const session = await authSessionService.validateRefresh(req);
+      const session = await authSessionService.validateRefresh(input);
       if (!session) {
         logger.warn(`[${requestId}] Refresh rejected: xs cookie missing, unknown, revoked or expired`);
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Session expired',
           code: 'REFRESH_INVALID',
           message: 'Please re-authenticate',
         });
-        return;
       }
 
-      const lastWorkspaceCookie = req.cookies?.[LAST_WORKSPACE_COOKIE];
-      const workspaceId =
-        (typeof lastWorkspaceCookie === 'string' && lastWorkspaceCookie) ||
-        (await authSessionService.lastWorkspaceId(session.id));
+      // The cookie is client-controlled: honour it only for a workspace this session already
+      // entered (login, switch or create recorded an ACTIVE access row), never to enter a new one.
+      const lastWorkspaceCookie = input.cookies?.[LAST_WORKSPACE_COOKIE];
+      let workspaceId: string | null = null;
+      if (typeof lastWorkspaceCookie === 'string' && lastWorkspaceCookie) {
+        if (await authSessionService.hasWorkspaceAccess(session.id, lastWorkspaceCookie)) {
+          workspaceId = lastWorkspaceCookie;
+        } else {
+          logger.warn(`[${requestId}] Ignoring xyne_last_workspace: session never entered that workspace`, {
+            authSessionId: session.id,
+            cookieWorkspaceId: lastWorkspaceCookie,
+          });
+        }
+      }
+      workspaceId ??= await authSessionService.lastWorkspaceId(session.id);
       if (!workspaceId) {
         logger.warn(`[${requestId}] Refresh rejected: no workspace to refresh for`, { authSessionId: session.id });
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Session expired',
           code: 'REFRESH_INVALID',
           message: 'Please re-authenticate',
         });
-        return;
       }
 
       const user = await getRefreshTargetUserData(session.orgMemberId, workspaceId);
@@ -690,82 +660,78 @@ export class AuthV2Controller {
         // (xs and the workspace JWTs) so the client goes back to login instead of
         // retrying with cookies that will keep earning 403s.
         await authSessionService.revokeById(session.id, AuthSessionRevokeReason.WORKSPACE_ACCESS_LOST);
-        authSessionService.clearAuthSessionCookie(req, res);
-        clearAccessCookies(req, res);
-        res.status(403).json({
+        authSessionService.clearAuthSessionCookie(input, reply);
+        clearAccessCookies(input, reply);
+        throw new ContractError(403, {
           error: 'Workspace access denied',
           code: 'WORKSPACE_ACCESS_DENIED',
           message: 'Your account has been deactivated or you have left this workspace',
         });
-        return;
       }
 
       if (!isEmailDomainAllowed(user.email)) {
         logger.warn(`[${requestId}] Session refresh rejected (reason=email_domain_not_allowed)`, { authSessionId: session.id });
-        res.status(401).json({
+        throw new ContractError(401, {
           error: EMAIL_DOMAIN_NOT_ALLOWED_ERROR,
           message: EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE,
         });
-        return;
       }
 
-      const minted = issueAccessCookies(res, { user, sessionId: session.id, refreshTokenExpiry: session.refreshTokenExpiry });
+      const minted = issueAccessCookies(reply, { user, sessionId: session.id, refreshTokenExpiry: session.refreshTokenExpiry });
       await authSessionService.recordWorkspaceAccessById(session.id, workspaceId);
 
       logger.info(`[${requestId}] New JWT cookie set`, { authSessionId: session.id, workspaceId, email: user.email });
 
-      res.status(200).json({
+      return {
         success: true,
         workspaceId,
         accessTokenExpiresAt: minted.expiresAt,
         message: 'Session refreshed successfully',
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[${requestId}] Error refreshing session:`, error);
 
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to refresh session',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 
-  exchangeElectronCode = async (req: Request, res: Response): Promise<void> => {
+  exchangeElectronCode = controller(api.authV2.exchangeElectron, async (input, reply) => {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
 
     try {
       logger.info(`${tag()} Google OAuth callback received (electron exchange)`);
 
-      const { code, state, invitationId } = req.body;
+      const { code, state, invitationId } = input.body;
 
       if (!code || !state) {
         logger.error(`${tag()} Missing code or state`);
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Missing parameters',
           message: 'Authorization code and state are required',
         });
-        return;
       }
 
       const isCodeUsed = await oauthStateServiceV2.isCodeUsed(code);
       if (isCodeUsed) {
         logger.error(`${tag()} Authorization code already used`);
-        res.status(409).json({
+        throw new ContractError(409, {
           error: 'Code already used',
           message: 'Authorization code has already been exchanged',
         });
-        return;
       }
 
       const stateData = await oauthStateServiceV2.validateState(state);
       if (!stateData) {
         logger.error(`${tag()} Invalid or expired state`);
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Invalid state',
           message: 'State parameter is invalid or expired',
         });
-        return;
       }
 
       // Adopt the flowId minted in initiateLogin so the rest of the exchange shares that login's trace.
@@ -774,31 +740,29 @@ export class AuthV2Controller {
 
       if (stateData.platform !== 'electron') {
         logger.error(`${tag()} Invalid platform: ${stateData.platform}`);
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Invalid platform',
           message: 'This endpoint is only for Electron platform',
         });
-        return;
       }
 
-      const codeVerifier: unknown = req.body?.codeVerifier;
+      const codeVerifier: unknown = input.body?.codeVerifier;
       if (!stateData.codeChallenge || !pkceServiceV2.matchesChallenge(codeVerifier, stateData.codeChallenge)) {
         logger.error(`${tag()} PKCE verifier missing or does not match the login's code_challenge`);
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'PKCE verification failed',
           message: 'Code verifier missing or invalid',
         });
-        return;
       }
 
       await oauthStateServiceV2.markCodeAsUsed(code);
 
-      const redirectUri = this.getGoogleRedirectUri(req);
+      const redirectUri = this.getGoogleRedirectUri(input);
 
       logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
-      const { tokens } = await this.getGoogleClient(stateData.isNy).getToken({
+      const { tokens } = await this.googleClient.getToken({
         code,
         redirect_uri: redirectUri,
         codeVerifier: codeVerifier,
@@ -809,27 +773,25 @@ export class AuthV2Controller {
 
       if (!id_token) {
         logger.error(`${tag()} No ID token received`);
-        res.status(500).json({
+        throw new ContractError(500, {
           error: 'No ID token',
           message: 'Google did not return an ID token',
         });
-        return;
       }
 
       logger.info(`${tag()} Verifying ID token`);
-      const ticket = await this.getGoogleClient(stateData.isNy).verifyIdToken({
+      const ticket = await this.googleClient.verifyIdToken({
         idToken: id_token,
-        audience: stateData.isNy ? config.email.clientIdNew : config.email.clientId,
+        audience: config.email.clientId,
       });
 
       const payload = ticket.getPayload();
       if (!payload) {
         logger.error(`${tag()} Invalid token payload`);
-        res.status(500).json({
+        throw new ContractError(500, {
           error: 'Invalid token',
           message: 'Token payload is invalid',
         });
-        return;
       }
 
       const googleUserData = {
@@ -842,8 +804,7 @@ export class AuthV2Controller {
       const loginDenial = getProviderLoginDenial(googleUserData.email, payload.email_verified === true);
       if (loginDenial) {
         logger.warn(`${tag()} Google login rejected (reason=${loginDenial.error})`);
-        res.status(403).json({ success: false, ...loginDenial });
-        return;
+        throw new ContractError(403, { success: false, ...loginDenial });
       }
 
       logger.info(`${tag()} Google auth success for: ${googleUserData.email}`);
@@ -862,13 +823,12 @@ export class AuthV2Controller {
         logger.warn(
           `${tag()} Provider mismatch for ${googleUserData.email}: account registered with ${existingIdentity.authProvider}, attempted login with GOOGLE`,
         );
-        res.status(403).json({
+        throw new ContractError(403, {
           success: false,
           error: 'provider_mismatch',
           message: 'This account uses a different login method. Please continue with your original sign-in method.',
           existingProvider: existingIdentity.authProvider,
         });
-        return;
       }
 
       const workspaces = await this.userService.getWorkspacesByEmail(googleUserData.email);
@@ -886,6 +846,7 @@ export class AuthV2Controller {
           try {
             await organizationDomainService.assertCanCreateOrgForEmail(googleUserData.email);
           } catch (error) {
+            if (error instanceof ContractError) throw error;
             if (error instanceof OrganizationDomainConflictError) {
               domainConflictError = error;
             }
@@ -913,7 +874,7 @@ export class AuthV2Controller {
           access_token,
           accessTokenExpiry,
         );
-        res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+        reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           googleId: googleUserData.googleId,
           email: googleUserData.email,
           name: googleUserData.name,
@@ -927,7 +888,7 @@ export class AuthV2Controller {
           path: '/',
           maxAge: 10 * 60 * 1000,
         });
-        res.status(200).json({
+        return {
           success: true,
           hasInvitation: true,
           invitationId: effectiveInvitationId,
@@ -935,8 +896,7 @@ export class AuthV2Controller {
           email: googleUserData.email,
           name: googleUserData.name,
           picture: googleUserData.picture,
-        });
-        return;
+        };
       }
 
       /**
@@ -956,15 +916,16 @@ export class AuthV2Controller {
             googleUserData,
             workspaceId,
             { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
-            req,
-            res,
+            input,
+            reply,
           );
-          setOnboardingCookie(res, isNewUser, {
+          setOnboardingCookie(reply, isNewUser, {
             secure: isProduction,
             sameSite: 'strict' as const,
           });
           autoLoggedIn = true;
         } catch (error) {
+          if (error instanceof ContractError) throw error;
           if (!(error instanceof MissingDeviceKeyError)) throw error;
           logger.warn(`${tag()} Electron exchange without x-device-id - deferring login to login-workspace`);
         }
@@ -973,15 +934,14 @@ export class AuthV2Controller {
           logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
           // Return JSON with workspaces (Electron expects this for renderer to handle)
-          res.status(200).json({
+          return {
             success: true,
             email: googleUserData.email,
             name: googleUserData.name,
             picture: googleUserData.picture,
             workspaces,
             userExistsButRemoved,
-          });
-          return;
+          };
         }
       }
 
@@ -991,7 +951,7 @@ export class AuthV2Controller {
         access_token,
         accessTokenExpiry,
       );
-      res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+      reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         googleId: googleUserData.googleId,
         email: googleUserData.email,
         name: googleUserData.name,
@@ -1007,7 +967,7 @@ export class AuthV2Controller {
       });
 
       logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
-      res.status(200).json({
+      return {
         success: true,
         email: googleUserData.email,
         name: googleUserData.name,
@@ -1017,35 +977,36 @@ export class AuthV2Controller {
         ...(domainConflictError ? { domainConflictError: domainConflictError.message } : {}),
         ...(domainConflict ? { enterpriseJoinOrgName: domainConflict.name } : {}),
         ...(domainConflict ? { enterpriseJoinWorkspaces: JSON.stringify(domainConflict.workspaces) } : {}),
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${tag()} Google OAuth login failed (platform=electron):`, error);
 
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Exchange failed',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 
-  exchangeMobileCode = async (req: Request, res: Response): Promise<void> => {
+  exchangeMobileCode = controller(api.authV2.exchangeMobile, async (input, reply) => {
     // Native mobile carries no OAuth state (PKCE happens in the Google SDK), so there is no
     // flowId to recover — it stays `native-mobile` (set once native is detected below). The
     // web-mobile branch DOES have state and adopts its real flowId after validation.
     let flowId = 'mobile-login';
     const tag = (): string => authTag(flowId);
-    const frontendUrl = getFrontendUrl(req);
+    const frontendUrl = getFrontendUrl(input);
 
     // Select the native branch via the `x-platform` header. `?platform=mobile` is kept for
     // older mobile builds, but only when the request carries no browser cross-site markers;
     // otherwise it is treated as a web request and must pass state + PKCE.
-    const secFetchSite = req.headers['sec-fetch-site'];
+    const secFetchSite = input.headers['sec-fetch-site'];
     const looksBrowserInitiated =
-      !!req.headers.origin ||
+      !!input.headers.origin ||
       (typeof secFetchSite === 'string' && secFetchSite !== 'none');
-    const nativeByHeader = req.headers['x-platform'] === 'mobile';
-    const nativeByQuery = req.query.platform === 'mobile' && !looksBrowserInitiated;
-    if (req.query.platform === 'mobile' && !nativeByHeader) {
+    const nativeByHeader = input.headers['x-platform'] === 'mobile';
+    const nativeByQuery = input.query.platform === 'mobile' && !looksBrowserInitiated;
+    if (input.query.platform === 'mobile' && !nativeByHeader) {
       logger.warn(
         `${tag()} mobile-exchange selected via query parameter without the x-platform header (browserInitiated=${looksBrowserInitiated})`,
       );
@@ -1064,40 +1025,37 @@ export class AuthV2Controller {
     // Helper to send error response (JSON for mobile, redirect for web)
     const sendError = (errorCode: string, message: string, statusCode = 400) => {
       if (isMobileNative) {
-        res.status(statusCode).json({
+        throw new ContractError(statusCode, {
           success: false,
           error: errorCode,
           message,
         });
       } else {
-        res.redirect(`${frontendUrl}?error=${errorCode}&message=${encodeURIComponent(message)}`);
+        return redirect(`${frontendUrl}?error=${errorCode}&message=${encodeURIComponent(message)}`);
       }
     };
 
     try {
       // Support both query params and body for mobile
-      const code = (req.query.code || req.body?.code) as string | undefined;
-      const error = req.query.error as string | undefined;
+      const code = (input.query.code || input.body?.code) as string | undefined;
+      const error = input.query.error as string | undefined;
 
       logger.info(`${tag()} Google OAuth callback received (mobile exchange, native=${isMobileNative})`);
 
       if (error) {
         logger.error(`${tag()} Google OAuth provider returned error: ${error}`);
-        sendError('oauth_error', error as string);
-        return;
+        return sendError('oauth_error', error as string);
       }
 
       if (!code) {
         logger.error(`${tag()} Missing code or state`);
-        sendError('missing_params', 'Missing authorization code');
-        return;
+        return sendError('missing_params', 'Missing authorization code');
       }
 
       const isCodeUsed = await oauthStateServiceV2.isCodeUsed(code as string);
       if (isCodeUsed) {
         logger.error(`${tag()} Authorization code already used`);
-        sendError('code_reused', 'Authorization code already used');
-        return;
+        return sendError('code_reused', 'Authorization code already used');
       }
 
       // Native does PKCE inside the Google SDK, so only the web branch verifies it server-side.
@@ -1106,17 +1064,15 @@ export class AuthV2Controller {
       // undefined for native (same effect as an absent flag on the web callback).
       let enterpriseLogin: boolean | undefined;
       if (!isMobileNative) {
-        const state = (req.query.state || req.body?.state) as string | undefined;
+        const state = (input.query.state || input.body?.state) as string | undefined;
         if (!state) {
           logger.error(`${tag()} Missing state on web mobile-exchange`);
-          sendError('missing_params', 'Missing state');
-          return;
+          return sendError('missing_params', 'Missing state');
         }
         const stateData = await oauthStateServiceV2.validateState(state, false);
         if (!stateData) {
           logger.error(`${tag()} Invalid or expired state`);
-          sendError('invalid_state', 'Invalid or expired state');
-          return;
+          return sendError('invalid_state', 'Invalid or expired state');
         }
         // Web-mobile carries state — adopt the flowId minted in initiateLogin for the trace.
         flowId = stateData.flowId ?? 'mobile-login';
@@ -1126,8 +1082,7 @@ export class AuthV2Controller {
         codeVerifier = (await pkceServiceV2.getAndDeleteVerifier(state)) ?? undefined;
         if (!codeVerifier) {
           logger.error(`${tag()} PKCE verifier not found`);
-          sendError('pkce_failed', 'PKCE verification failed');
-          return;
+          return sendError('pkce_failed', 'PKCE verification failed');
         }
       }
 
@@ -1135,12 +1090,12 @@ export class AuthV2Controller {
 
       // For mobile native apps using serverAuthCode, use empty string as redirect_uri
       // For web OAuth flow, use the backend callback URL
-      const redirectUri = isMobileNative ? '' : this.getGoogleRedirectUri(req);
+      const redirectUri = isMobileNative ? '' : this.getGoogleRedirectUri(input);
 
       logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
-      const { tokens } = await this.mobileGoogleClient.getToken({
+      const { tokens } = await this.googleClient.getToken({
         code: code as string,
         redirect_uri: redirectUri,
         ...(codeVerifier ? { codeVerifier } : {}),
@@ -1151,15 +1106,14 @@ export class AuthV2Controller {
 
       if (!id_token) {
         logger.error(`${tag()} No ID token received`);
-        sendError('no_id_token', 'No ID token received', 500);
-        return;
+        return sendError('no_id_token', 'No ID token received', 500);
       }
 
       logger.info(`${tag()} Verifying ID token`);
-      const ticket = await this.mobileGoogleClient.verifyIdToken({
+      const ticket = await this.googleClient.verifyIdToken({
         idToken: id_token,
         // Accept both web and iOS client IDs
-        audience: [config.email.mobileClientId, config.email.iosClientId].filter(
+        audience: [config.email.clientId, config.email.iosClientId].filter(
           Boolean
         ),
       });
@@ -1167,8 +1121,7 @@ export class AuthV2Controller {
       const payload = ticket.getPayload();
       if (!payload) {
         logger.error(`${tag()} Invalid token payload`);
-        sendError('invalid_token', 'Invalid token payload', 401);
-        return;
+        return sendError('invalid_token', 'Invalid token payload', 401);
       }
 
       const googleUserData = {
@@ -1181,8 +1134,7 @@ export class AuthV2Controller {
       const loginDenial = getProviderLoginDenial(googleUserData.email, payload.email_verified === true);
       if (loginDenial) {
         logger.warn(`${tag()} Google login rejected (reason=${loginDenial.error})`);
-        sendError(loginDenial.error, loginDenial.message, 403);
-        return;
+        return sendError(loginDenial.error, loginDenial.message, 403);
       }
 
       logger.info(`${tag()} Google auth success for: ${googleUserData.email}`);
@@ -1201,12 +1153,11 @@ export class AuthV2Controller {
         logger.warn(
           `${tag()} Provider mismatch for ${googleUserData.email}: account registered with ${existingIdentity.authProvider}, attempted login with GOOGLE`,
         );
-        sendError(
+        return sendError(
           'provider_mismatch',
           'This account uses a different login method. Please continue with your original sign-in method.',
           403,
         );
-        return;
       }
 
       const workspaces = await this.userService.getWorkspacesByEmail(googleUserData.email);
@@ -1224,6 +1175,7 @@ export class AuthV2Controller {
           try {
             await organizationDomainService.assertCanCreateOrgForEmail(googleUserData.email);
           } catch (error) {
+            if (error instanceof ContractError) throw error;
             if (error instanceof OrganizationDomainConflictError) {
               domainConflictError = error;
             }
@@ -1253,7 +1205,7 @@ export class AuthV2Controller {
         access_token,
         accessTokenExpiry,
       );
-      res.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
+      reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         googleId: googleUserData.googleId,
         email: googleUserData.email,
         name: googleUserData.name,
@@ -1276,12 +1228,12 @@ export class AuthV2Controller {
           googleUserData,
           workspaceId,
           { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
-          req,
-          res,
+          input,
+          reply,
           { secure: isProduction || isMobileNative, sameSite: isMobileNative ? 'none' : 'lax' },
         );
 
-        setOnboardingCookie(res, isNewUser, {
+        setOnboardingCookie(reply, isNewUser, {
           secure: isProduction || isMobileNative,
           sameSite: (isMobileNative ? 'none' : 'lax') as 'none' | 'lax',
         });
@@ -1289,7 +1241,7 @@ export class AuthV2Controller {
         logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
         // Return JSON instead of redirect (mobile expects this)
-        res.status(200).json({
+        return {
           success: true,
           sessionId,
           userId: workspaceUser.id,
@@ -1298,13 +1250,12 @@ export class AuthV2Controller {
           picture: googleUserData.picture,
           workspaces,
           userExistsButRemoved,
-        });
-        return;
+        };
       }
 
       if (isMobileNative) {
         logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
-        res.status(200).json({
+        return {
           success: true,
           email: googleUserData.email,
           name: googleUserData.name,
@@ -1314,8 +1265,7 @@ export class AuthV2Controller {
           ...(domainConflictError ? { domainConflictError: domainConflictError.message } : {}),
           ...(domainConflict ? { enterpriseJoinOrgName: domainConflict.name } : {}),
           ...(domainConflict ? { enterpriseJoinWorkspaces: JSON.stringify(domainConflict.workspaces) } : {}),
-        });
-        return;
+        };
       }
 
       logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
@@ -1334,94 +1284,97 @@ export class AuthV2Controller {
         params.set('enterpriseJoinWorkspaces', JSON.stringify(domainConflict.workspaces));
       }
 
-      res.redirect(`${frontendUrl}?${params.toString()}`);
-      return;
+      return redirect(`${frontendUrl}?${params.toString()}`);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`${tag()} Google OAuth login failed (platform=mobile):`, error);
 
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       if (isMobileNative) {
-        res.status(500).json({
+        throw new ContractError(500, {
           success: false,
           error: 'callback_failed',
           message: errorMessage,
         });
       } else {
-        res.redirect(
-          `${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`
-        );
+        return redirect(`${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`);
       }
     }
-  };
+  });
 
-  logout = async (req: Request, res: Response): Promise<void> => {
+  logout = controller(api.auth.logout, async (input, reply) => {
     const requestId = `LOGOUT_${Date.now()}`;
 
     try {
       logger.info(`[${requestId}] Processing logout`);
 
       // The auth session being ended: the JWT's sid (xs is only sent to /auth/refresh-session).
-      const sessionId = req.user?.sid;
+      const sessionId = input.user?.sid;
 
-      if (req.user && sessionId) {
-        logger.info(`[${requestId}] Ending auth session for user ${req.user.email}`);
-        trackLogout(req, req.user.id, sessionId, 'USER_LOGOUT');
+      if (input.user && sessionId) {
+        logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
+        trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
-      await authSessionService.revokeOnLogout(req, res, { orgMemberId: req.user?.memberId, sessionId });
+      await authSessionService.revokeOnLogout(input, reply, { orgMemberId: input.user?.memberId, sessionId });
 
       // Clear all workspace JWT cookies and the last-workspace pointer (session is now global)
-      clearAccessCookies(req, res);
+      clearAccessCookies(input, reply);
 
-      if (req.headers.accept?.includes('application/json')) {
-        res.status(200).json({
+      if (input.headers.accept?.includes('application/json')) {
+        return {
           success: true,
           message: 'Logged out successfully',
-        });
-        return;
+        };
       }
 
-      const frontendUrl = getFrontendUrl(req);
+      const frontendUrl = getFrontendUrl(input);
       logger.info(`[${requestId}] Redirecting to frontend`);
-      res.redirect(frontendUrl);
+      return redirect(frontendUrl);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[${requestId}] Logout error:`, error);
 
-      if (req.headers.accept?.includes('application/json')) {
-        res.status(500).json({
+      if (input.headers.accept?.includes('application/json')) {
+        throw new ContractError(500, {
           error: 'Logout failed',
-          message: error instanceof Error ? error.message : 'Unknown error',
+          message: 'Internal server error',
         });
       } else {
-        const frontendUrl = getFrontendUrl(req);
-        res.redirect(`${frontendUrl}?error=logout_failed`);
+        const frontendUrl = getFrontendUrl(input);
+        return redirect(`${frontendUrl}?error=logout_failed`);
       }
     }
-  };
+  });
+
+  /** `authV2.logout`: the same as `logout`. */
+  v2Logout = controller(api.authV2.logout, (input, reply) => this.logout.fn(input, reply));
+
+  /** `auth.logoutGet`: the same as `logout`. */
+  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn(input, reply));
 
   /**
    * Login to a specific workspace
    * POST /api/auth/login-workspace
    */
-  loginWorkspace = async (req: Request, res: Response): Promise<void> => {
-    const platform = this.detectPlatform(req);
+  loginWorkspace = controller(api.auth.loginWorkspace, async (input, reply) => {
+    const platform = this.detectPlatform(input);
     try {
-      const { workspaceId } = req.body;
+      const { workspaceId } = input.body;
 
-      logger.info(`[LOGIN-WORKSPACE] Workspace login received (platform=${platform}, workspaceId=${workspaceId ?? 'MISSING'}, hasPendingCookie=${!!req.cookies?.[PENDING_AUTH_COOKIE]}, hasAuthSession=${!!req.cookies?.xs})`);
+      logger.info(`[LOGIN-WORKSPACE] Workspace login received (platform=${platform}, workspaceId=${workspaceId ?? 'MISSING'}, hasPendingCookie=${!!input.cookies?.[PENDING_AUTH_COOKIE]}, hasAuthSession=${!!input.cookies?.xs})`);
 
       if (!workspaceId) {
         logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=missing_workspaceId)`);
-        res.status(400).json({
+        throw new ContractError(400, {
           error: 'Missing required fields',
           message: 'workspaceId is required'
         });
-        return;
       }
 
       // Get pending auth data from cookie (for normal OAuth flow)
-      const pendingAuthCookie = req.cookies?.[PENDING_AUTH_COOKIE];
+      const pendingAuthCookie = input.cookies?.[PENDING_AUTH_COOKIE];
 
       let oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
       let provider: string;
@@ -1434,11 +1387,10 @@ export class AuthV2Controller {
         const parsed = await this.parsePendingAuthCookie(pendingAuthCookie);
         if (!parsed) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=invalid_pending_auth)`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: 'Invalid auth data',
             message: 'Pending auth data is corrupted or expired'
           });
-          return;
         }
 
         const hasProviderIdentity = !!(parsed.oauthUserData.providerUserId || parsed.oauthUserData.googleId);
@@ -1451,11 +1403,10 @@ export class AuthV2Controller {
           pendingTokenKey = parsed.pendingTokenKey;
         } else {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=missing_provider_identity)`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: 'Invalid auth data',
             message: 'Pending auth data is missing provider identity'
           });
-          return;
         }
       } else {
         /**
@@ -1465,24 +1416,22 @@ export class AuthV2Controller {
          * theirs carries the provider identity. An expired JWT is a 401 TOKEN_EXPIRED so the
          * client refreshes and retries.
          */
-        const jwtRead = readWorkspaceJwt(req);
+        const jwtRead = readWorkspaceJwt(input);
         if (jwtRead.status !== 'valid') {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=no_auth, jwt=${jwtRead.status})`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: 'Unauthorized',
             code: jwtRead.status === 'expired' ? 'TOKEN_EXPIRED' : 'TOKEN_MISSING',
             message: 'Pending auth data not found or expired'
           });
-          return;
         }
         if (jwtRead.payload.sid && (await authSessionService.isSessionRevoked(jwtRead.payload.sid))) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=session_logged_out)`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: 'Unauthorized',
             code: 'TOKEN_INVALID',
             message: 'Session has been logged out',
           });
-          return;
         }
         const signedInMember = await this.prisma.orgMember.findUnique({
           where: { memberId: jwtRead.payload.memberId },
@@ -1490,11 +1439,10 @@ export class AuthV2Controller {
         });
         if (!signedInMember || signedInMember.leftAt) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=${signedInMember ? 'org_member_left' : 'org_member_missing'})`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: 'User removed from organization',
             message: 'You have been removed from this organization',
           });
-          return;
         }
         logger.info(`[LOGIN-WORKSPACE] No pending auth cookie, but a signed-in member - using auto-login flow (platform=${platform})`);
 
@@ -1505,19 +1453,17 @@ export class AuthV2Controller {
         });
         if (!identity) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=session_invalid)`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: 'Invalid session',
             message: 'Session not found or expired'
           });
-          return;
         }
         if (!isEmailDomainAllowed(identity.email)) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=email_domain_not_allowed)`);
-          res.status(401).json({
+          throw new ContractError(401, {
             error: EMAIL_DOMAIN_NOT_ALLOWED_ERROR,
             message: EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE,
           });
-          return;
         }
 
         oauthUserData = {
@@ -1536,11 +1482,10 @@ export class AuthV2Controller {
 
       if (!oauthUserData?.email) {
         logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=missing_user_data)`);
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Invalid auth data',
           message: 'User data missing from pending auth'
         });
-        return;
       }
 
       logger.info(`[LOGIN-WORKSPACE] User ${oauthUserData.email} logging into workspace ${workspaceId} via ${provider} (platform=${platform})`);
@@ -1558,11 +1503,10 @@ export class AuthV2Controller {
       // Check if user is inactive or has left the workspace
       if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
         logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, provider=${provider}, workspaceId=${workspaceId}, reason=user_inactive)`);
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'User inactive',
           message: 'Your account has been deactivated or you have left this workspace'
         });
-        return;
       }
 
       // Ensure user presence for workspace-scoped user
@@ -1572,7 +1516,7 @@ export class AuthV2Controller {
       const workspace = await getWorkspaceLandingChannelData(workspaceId);
 
       // Auth session (xs) + JWT cookies; supersedes any session the callback auto-login issued.
-      const login = await completeLogin(req, res, {
+      const login = await completeLogin(input, reply, {
         user: { ...workspaceUser, workspaceId },
         loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
         providerTokens: {
@@ -1583,7 +1527,7 @@ export class AuthV2Controller {
       });
 
       const isProduction = config.env === 'production';
-      setOnboardingCookie(res, isNewUser, {
+      setOnboardingCookie(reply, isNewUser, {
         secure: isProduction,
         sameSite: 'strict' as const,
       });
@@ -1601,9 +1545,9 @@ export class AuthV2Controller {
           `${config.pendingOAuthTokens.redisKeyPrefix}${pendingTokenKey}`,
         );
       }
-      res.clearCookie(PENDING_AUTH_COOKIE, { path: '/' });
+      reply.clearCookie(PENDING_AUTH_COOKIE, { path: '/' });
       logger.info(`[LOGIN-WORKSPACE] Workspace login succeeded (platform=${platform}, provider=${provider}, workspaceId=${workspaceId}, isNewUser=${isNewUser})`);
-      res.status(200).json({
+      return {
         success: true,
         workspaceId,
         user: {
@@ -1621,51 +1565,52 @@ export class AuthV2Controller {
         selfDmChannelId,
         landingChannelId: workspace?.landingChannelId ?? null,
         accessTokenExpiresAt: login.accessToken.expiresAt,
-      });
+      };
     } catch (error) {
-      if (respondDeviceKeyRequired(res, error)) return;
+      if (error instanceof ContractError) throw error;
+      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
       logger.error(`[LOGIN-WORKSPACE] Workspace login failed (platform=${platform}):`, error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to login to workspace',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 
   /**
    * Create a new organization and workspace
    * POST /api/auth/create-org
    */
-  createOrg = async (req: Request, res: Response): Promise<void> => {
+  createOrg = controller(api.auth.createOrg, { checks: { orgCreation: orgCreationIsEnabled } }, async (input, reply) => {
     try {
-      const { orgName, workspaceName } = req.body as { orgName: string; workspaceName: string };
+      const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
 
       // Get pending auth data from cookie
-      const pendingAuthCookie = req.cookies?.[PENDING_AUTH_COOKIE];
+      const pendingAuthCookie = input.cookies?.[PENDING_AUTH_COOKIE];
       if (!pendingAuthCookie) {
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Unauthorized',
+          code: 'PENDING_AUTH_EXPIRED',
           message: 'Pending auth data not found or expired'
         });
-        return;
       }
 
       const parsedAuth = await this.parsePendingAuthCookie(pendingAuthCookie);
       if (!parsedAuth) {
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Invalid auth data',
+          code: 'PENDING_AUTH_EXPIRED',
           message: 'Pending auth data is corrupted or expired'
         });
-        return;
       }
       const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
 
       if (!oauthUserData?.email) {
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Invalid auth data',
           message: 'User data missing from pending auth'
         });
-        return;
       }
 
       logger.info(`[CREATE-ORG] User ${oauthUserData.email} creating org "${orgName}" with workspace "${workspaceName}" via ${provider}`);
@@ -1686,11 +1631,10 @@ export class AuthV2Controller {
 
       // Check if user is inactive or has left the workspace
       if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'User inactive',
           message: 'Your account has been deactivated or you have left this workspace'
         });
-        return;
       }
 
       // Ensure user presence for workspace-scoped user
@@ -1699,7 +1643,7 @@ export class AuthV2Controller {
 
       const workspaceRecord = await getWorkspaceLandingChannelData(workspace.id);
 
-      await completeLogin(req, res, {
+      await completeLogin(input, reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         orgId: organization.orgId,
         loginMethod: provider as AuthProvider,
@@ -1707,7 +1651,7 @@ export class AuthV2Controller {
       });
 
       const isProduction = config.env === 'production';
-      setOnboardingCookie(res, isNewUser, {
+      setOnboardingCookie(reply, isNewUser, {
         secure: isProduction,
         sameSite: 'strict' as const,
         maxAge: 24 * 60 * 60 * 1000,
@@ -1719,11 +1663,12 @@ export class AuthV2Controller {
           `${config.pendingOAuthTokens.redisKeyPrefix}${pendingTokenKey}`,
         );
       }
-      res.clearCookie(PENDING_AUTH_COOKIE, { path: '/' });
+      reply.clearCookie(PENDING_AUTH_COOKIE, { path: '/' });
 
       logger.info(`[CREATE-ORG] Created org ${organization.orgId} with workspace ${workspace.id}`);
 
-      res.status(201).json({
+      reply.status(201);
+      return {
         organization: {
           id: organization.orgId,
           name: organization.name
@@ -1743,54 +1688,55 @@ export class AuthV2Controller {
         isNewUser,
         selfDmChannelId,
         landingChannelId: workspaceRecord?.landingChannelId ?? null,
-      });
+      };
 
     } catch (error) {
-      if (respondDeviceKeyRequired(res, error)) return;
+      if (error instanceof ContractError) throw error;
+      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
       logger.error('Error creating organization:', error);
       if (isOrganizationPolicyError(error)) {
-        res.status(error.statusCode).json({
+        throw new ContractError(error.statusCode, {
           error: error.message,
           code: error.code,
           ...(error instanceof Error && 'domain' in error ? { domain: error.domain } : {}),
           ...(error instanceof Error && 'existingOrg' in error ? { existingOrg: error.existingOrg } : {}),
         });
-        return;
       }
 
       const statusCode = (error as Error & { statusCode?: number }).statusCode;
       if (statusCode) {
-        res.status(statusCode).json({
+        throw new ContractError(statusCode, {
           error: 'Failed to create organization',
           message: error instanceof Error ? error.message : 'Unknown error',
         });
-        return;
       }
 
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to create organization',
-        message: error instanceof Error ? error.message : 'Unknown error'
+        message: 'Internal server error'
       });
     }
-  };
+  });
 
   /**
    * Get all workspaces the authenticated user belongs to (by email)
    * GET /api/auth/workspaces
    */
-  getWorkspaces = async (req: Request, res: Response): Promise<void> => {
+  getWorkspaces = controller(api.auth.workspaces, async (input) => {
     try {
-      const email = req.user!.email;
+      const email = input.user!.email;
       const workspaces = await this.userService.getWorkspacesByEmail(email);
-      res.status(200).json({ workspaces });
+      return { workspaces };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error getting workspaces:', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to get workspaces',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 
   /**
    * Switch to a different workspace (user already authenticated).
@@ -1798,15 +1744,14 @@ export class AuthV2Controller {
    * issues a new JWT + creates a new UserSession — no OAuth triggered.
    * POST /api/auth/switch-workspace
    */
-  switchWorkspace = async (req: Request, res: Response): Promise<void> => {
+  switchWorkspace = controller(api.auth.switchWorkspace, async (input, reply) => {
     try {
-      const { workspaceId } = req.body as { workspaceId?: string };
+      const { workspaceId } = input.body as { workspaceId?: string };
       if (!workspaceId) {
-        res.status(400).json({ error: 'Missing required fields', message: 'workspaceId is required' });
-        return;
+        throw new ContractError(400, { error: 'Missing required fields', message: 'workspaceId is required' });
       }
 
-      const currentUser = req.user!;
+      const currentUser = input.user!;
 
       // The org-level auth session is reused across workspaces: the switch only mints a JWT
       // for the target workspace user under the same sid, capped by the session's expiry.
@@ -1815,12 +1760,11 @@ export class AuthV2Controller {
         : null;
       if (!session) {
         logger.warn(`[SWITCH-WORKSPACE] No valid auth session for workspace switch`);
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Session expired',
           code: 'REFRESH_INVALID',
           message: 'Please re-authenticate',
         });
-        return;
       }
 
       // Switching workspaces is inherently cross-tenant: everything below acts on the
@@ -1831,15 +1775,14 @@ export class AuthV2Controller {
       // this can only ever act on the caller's own identity in the target workspace.
       const data = await switchWorkspaceData(currentUser.email, workspaceId);
       if (!data) {
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'Forbidden',
           message: 'You do not have access to this workspace',
         });
-        return;
       }
       const { targetUser, selfDmChannelId, workspace } = data;
 
-      const minted = issueAccessCookies(res, {
+      const minted = issueAccessCookies(reply, {
         user: { ...targetUser, workspaceId },
         sessionId: session.id,
         refreshTokenExpiry: session.refreshTokenExpiry,
@@ -1850,7 +1793,7 @@ export class AuthV2Controller {
 
       logger.info(`[SWITCH-WORKSPACE] User ${currentUser.email} switched to workspace ${workspaceId}`);
 
-      res.status(200).json({
+      return {
         user: {
           id: targetUser.id,
           email: targetUser.email,
@@ -1863,15 +1806,16 @@ export class AuthV2Controller {
         selfDmChannelId,
         landingChannelId: workspace?.landingChannelId ?? null,
         accessTokenExpiresAt: minted.expiresAt,
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error switching workspace:', error);
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Failed to switch workspace',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 
   /**
    * Create a new workspace in an existing org via pending auth cookie (like create-org).
@@ -2037,33 +1981,29 @@ export class AuthV2Controller {
    * Create a new workspace in an existing org via authenticated session.
    * POST /api/auth/create-workspace
    */
-  createWorkspaceAuth = async (req: Request, res: Response): Promise<void> => {
+  createWorkspaceAuth = controller(api.auth.createWorkspace, { checks: { canCreate: canCreateWorkspace } }, async (input, reply) => {
     try {
-      const { workspaceName, workspaceType } = req.body as {
+      const { workspaceName, workspaceType } = input.body as {
         workspaceName?: string;
         workspaceType?: string;
       };
       if (!workspaceName) {
-        res.status(400).json({ error: 'Missing required fields', message: 'workspaceName is required' });
-        return;
+        throw new ContractError(400, { error: 'Missing required fields', message: 'workspaceName is required' });
       }
       if (workspaceType && workspaceType !== WorkspaceType.ENTERPRISE) {
-        res.status(400).json({ error: 'Invalid workspace type', message: 'workspaceType must be ENTERPRISE' });
-        return;
+        throw new ContractError(400, { error: 'Invalid workspace type', message: 'workspaceType must be ENTERPRISE' });
       }
 
-      const currentUser = req.user!;
+      const currentUser = input.user!;
       const fullUser = await this.userService.getUserById(currentUser.id);
       if (!fullUser) {
-        res.status(404).json({ error: 'User not found' });
-        return;
+        throw new ContractError(404, { error: 'User not found' });
       }
       if (fullUser.role === 'GUEST') {
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'Forbidden',
           message: 'Guest users cannot create workspaces',
         });
-        return;
       }
 
       const { organization, workspace, workspaceUser } = await this.userService.createWorkspaceInOrg(
@@ -2082,14 +2022,13 @@ export class AuthV2Controller {
         : null;
       if (!session) {
         logger.warn('[CREATE-WORKSPACE-AUTH] No valid auth session; workspace created but no token issued');
-        res.status(401).json({
+        throw new ContractError(401, {
           error: 'Session expired',
           code: 'REFRESH_INVALID',
           message: 'Please re-authenticate',
         });
-        return;
       }
-      issueAccessCookies(res, {
+      issueAccessCookies(reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         sessionId: session.id,
         refreshTokenExpiry: session.refreshTokenExpiry,
@@ -2098,7 +2037,7 @@ export class AuthV2Controller {
 
       const isProduction = config.env === 'production';
       const isNewUser = !(await this.userService.hasCompletedOnboarding(fullUser.email));
-      setOnboardingCookie(res, isNewUser, {
+      setOnboardingCookie(reply, isNewUser, {
         secure: isProduction,
         sameSite: 'strict' as const,
         maxAge: 24 * 60 * 60 * 1000,
@@ -2106,7 +2045,8 @@ export class AuthV2Controller {
 
       logger.info(`[CREATE-WORKSPACE-AUTH] Created org ${organization.orgId} / workspace ${workspace.id} for ${currentUser.email}`);
 
-      res.status(201).json({
+      reply.status(201);
+      return {
         organization: { id: organization.orgId, name: organization.name },
         workspace: { id: workspace.id, name: workspace.name },
         user: {
@@ -2119,17 +2059,18 @@ export class AuthV2Controller {
         isNewUser,
         selfDmChannelId,
         landingChannelId: workspaceRecord?.landingChannelId ?? null,
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Error creating workspace:', error);
       const message = error instanceof Error ? error.message : 'Unknown error';
       const statusCode = (error as Error & { statusCode?: number }).statusCode;
-      res.status(statusCode ?? (message.includes('already exists') ? 409 : 500)).json({
+      throw new ContractError(statusCode ?? (message.includes('already exists') ? 409 : 500), {
         error: 'Failed to create workspace',
         message,
       });
     }
-  };
+  });
 
   /**
    * Parses and verifies the xyne_pending_auth pending-auth cookie (signed JWT).

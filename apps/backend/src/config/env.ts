@@ -56,17 +56,12 @@ const envSchema = Joi.object({
   DIGITAL_TWIN_APP_EMAIL: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_ID: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_SECRET: Joi.string().allow('').default(''),
-  // Email sender configuration (Google OAuth2 via nodemailer)
+  // System email sender (Gmail API). Refresh token needs only the gmail.send scope.
   GOOGLE_REFRESH_TOKEN: Joi.string().allow('').default(''),
-  // Alternative Google OAuth app (isNy flow)
-  GOOGLE_CLIENT_ID_NEW: Joi.string().allow('').default(''),
-  GOOGLE_CLIENT_SECRET_NEW: Joi.string().allow('').default(''),
   GOOGLE_REFRESH_TOKEN_NEW: Joi.string().allow('').default(''),
   EMAIL_FROM: Joi.string().allow('').default(''),
   EMAIL_FROM_NAME: Joi.string().allow('').default('Xyne Spaces'),
-  // Optional HTTP CONNECT proxy for the SMTP connection (e.g. http://proxy.internal:3128).
-  // nodemailer opens raw sockets and ignores HTTPS_PROXY, so it needs this set explicitly.
-  // Empty = connect to smtp.gmail.com directly (default).
+  // Optional HTTP proxy for system email (e.g. http://proxy.internal:3128). Empty = direct.
   EMAIL_PROXY_URL: Joi.string().uri({ scheme: ['http'] }).allow('').default(''),
   JWT_SECRET: Joi.string().allow('').default(''),
   JWT_EXPIRATION_SECONDS: Joi.number().default(900), // 15 minutes; clients renew via /auth/refresh-session
@@ -115,8 +110,16 @@ const envSchema = Joi.object({
   // Gmail Pub/Sub streaming-pull subscriber. Runs only when this is set AND
   // GOOGLE_PUBSUB_DELIVERY_MODE=pull; set it on one worker role.
   ENABLE_GMAIL_PULL_WORKER: Joi.boolean().default(false),
+  // Gmail poller. Runs only when this is set AND GOOGLE_PUBSUB_DELIVERY_MODE=poll.
+  ENABLE_GMAIL_POLL_WORKER: Joi.boolean().default(false),
   ENABLE_CALENDAR_SYNC_WORKER: Joi.boolean().default(false),
   ENABLE_SOCIAL_MEDIA_SYNC_WORKER: Joi.boolean().default(false),
+  // X activity streams (one per tenant X app, Redis-leased). Set on the worker role.
+  ENABLE_X_STREAM_WORKER: Joi.boolean().default(false),
+  // X (Twitter) endpoints — leave empty to use the public X endpoints (https://api.x.com /
+  // https://x.com/i/oauth2/authorize). Override for proxies or alternative gateways.
+  X_API_BASE: Joi.string().uri().allow('').default(''),
+  X_AUTHORIZE_URL: Joi.string().uri().allow('').default(''),
 
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
   ENABLE_EMAIL_CLASSIFICATION_WORKER: Joi.boolean().default(false),
@@ -274,6 +277,21 @@ const envSchema = Joi.object({
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
   CALL_RECORDING_ENABLED: Joi.boolean().default(false),
+  // Page LiveKit egress opens to record an end-to-end encrypted call: the dashboard's
+  // recording-template.html, as egress reaches it. Empty = encrypted calls can't be recorded.
+  CALL_RECORDING_TEMPLATE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  // The Xyne egress is deployed (needed to record any end-to-end encrypted call): egress is the
+  // recording's `recording` client. It gets the call key from the encryption service (calls must
+  // be keyed by it, CALL_E2EE_KEY_SOURCE=encryption-service) and seals every object with the
+  // recording's storage key; the stitch worker is its `stitch` client. Off = encrypted calls
+  // can't be recorded.
+  CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
+  // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
+  // there holds its public half): "<version>:<hex private scalar>".
+  CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
+  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // "<version>:<base64 uncompressed P-256 point>", comma separated.
+  CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
@@ -424,11 +442,6 @@ const envSchema = Joi.object({
   GENIUS_API_URL: Joi.string().uri().default('http://localhost:8000'),
   GENIUS_API_KEY: Joi.string().allow('').default(''),
   QUERY_ROUTING_KEY: Joi.string().allow('').default(''),
-  // Outage Verification API Configuration
-  OUTAGE_VERIFICATION_AUTH_KEY: Joi.string().allow('').default(''),
-  OUTAGE_VERIFICATION_EMAIL: Joi.string().allow('').default(''),
-  // Channel ID for the global outage alerts channel
-  OUTAGE_ALERT_CHANNEL_ID: Joi.string().allow('').default(''),
   // UPI Analytics Bot API Configuration
   GENIUS_UPI_ANALYTICS_API_URL: Joi.string().uri().default('http://localhost:8000'),
   GENIUS_UPI_ANALYTICS_API_KEY: Joi.string().allow('').default(''),
@@ -625,6 +638,9 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
+  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
+  // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
+  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
@@ -645,7 +661,7 @@ const envSchema = Joi.object({
   ENABLE_PROVIDER_REVOCATION_CHECK: Joi.boolean().default(true),
   // Email fetch
   EMAIL_FETCH_BATCH_SIZE: Joi.number().integer().default(10),
-  EMAIL_FETCH_BATCH_DELAY_MS: Joi.number().integer().default(5000),
+  EMAIL_FETCH_BATCH_DELAY_MS: Joi.number().integer().default(2000),
   GMAIL_WEBHOOK_MAX_BATCH: Joi.number().integer().min(1).default(50),
   EMAIL_MERGE_MODE_DEFAULT: Joi.string().valid('DISABLED', 'ENABLED').default('ENABLED'),
   // Docling Configuration
@@ -776,8 +792,6 @@ const envSchema = Joi.object({
   API_BASE_URL: Joi.string().allow('').default(''),
   APP_JWT_KEY: Joi.string().allow('').default(''),
   SUDO_QUERY_TOKEN: Joi.string().allow('').default(''),
-  GOOGLE_MOBILE_CLIENT_ID: Joi.string().allow('').default(''),
-  GOOGLE_MOBILE_CLIENT_SECRET: Joi.string().allow('').default(''),
   GOOGLE_IOS_CLIENT_ID: Joi.string().allow('').default(''),
   GOOGLE_REDIRECT_URI: Joi.string().allow('').default(''),
   GOOGLE_CLOUD_PROJECT_ID: Joi.string().allow('').default(''),
@@ -787,7 +801,11 @@ const envSchema = Joi.object({
   GOOGLE_PUBSUB_PUSH_SUBSCRIPTION: Joi.string().allow('').default(''),
   // push: Pub/Sub POSTs to the public webhook. pull: a worker reads the subscription
   // over an outbound StreamingPull connection (no public endpoint needed).
-  GOOGLE_PUBSUB_DELIVERY_MODE: Joi.string().valid('push', 'pull').default('push'),
+  // poll: a worker reads each mailbox's history on an interval; no Pub/Sub at all.
+  GOOGLE_PUBSUB_DELIVERY_MODE: Joi.string().empty('').valid('push', 'pull', 'poll').default('push'),
+  GMAIL_POLL_INTERVAL_SECONDS: Joi.number().integer().empty('').min(10).max(3600).default(30),
+  // Mailboxes one poll worker syncs at a time.
+  GMAIL_POLL_CONCURRENCY: Joi.number().integer().empty('').min(1).max(50).default(5),
   // Pull subscription name; empty means gmail-google-shared-<env>-pull.
   GOOGLE_PUBSUB_PULL_SUBSCRIPTION: Joi.string().allow('').default(''),
   // Optional dead-letter topic for the pull subscription (short name or full path).
@@ -795,6 +813,11 @@ const envSchema = Joi.object({
   GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS: Joi.number().integer().min(5).max(100).default(10),
   // Messages one subscriber holds unacked at a time.
   GOOGLE_PUBSUB_PULL_MAX_MESSAGES: Joi.number().integer().min(1).max(1000).default(16),
+  // Notion OAuth app for "Import my Notion" (Migrations → Notion). Unset: that button reports
+  // "not set up"; the integration-token import works without it.
+  NOTION_CLIENT_ID: Joi.string().allow('').default(''),
+  NOTION_CLIENT_SECRET: Joi.string().allow('').default(''),
+  NOTION_REDIRECT_URI: Joi.string().uri().allow('').default(''),
   MICROSOFT_CLIENT_ID: Joi.string().allow('').default(''),
   MICROSOFT_CLIENT_SECRET: Joi.string().allow('').default(''),
   MICROSOFT_TENANT_ID: Joi.string().allow('').default(''),
@@ -1054,8 +1077,12 @@ export const config = {
   enableDelayedMessageWorker: envVars.ENABLE_DELAYED_MESSAGE_WORKER,
   enableEmailFetchWorker: envVars.ENABLE_EMAIL_FETCH_WORKER,
   enableGmailPullWorker: envVars.ENABLE_GMAIL_PULL_WORKER as boolean,
+  enableGmailPollWorker: envVars.ENABLE_GMAIL_POLL_WORKER as boolean,
   enableCalendarSyncWorker: envVars.ENABLE_CALENDAR_SYNC_WORKER,
   enableSocialMediaSyncWorker: envVars.ENABLE_SOCIAL_MEDIA_SYNC_WORKER,
+  enableXStreamWorker: envVars.ENABLE_X_STREAM_WORKER as boolean,
+  X_API_BASE: envVars.X_API_BASE as string,
+  X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
   // Radar execution engine. Two switches: enqueue on message insert, and run
@@ -1206,6 +1233,10 @@ export const config = {
   callRecording: {
     enabled: envVars.CALL_RECORDING_ENABLED,
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
+    templateUrl: envVars.CALL_RECORDING_TEMPLATE_URL as string,
+    segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
+    stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
+    proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
@@ -1294,11 +1325,6 @@ export const config = {
     apiUrl: envVars.GENIUS_API_URL,
     apiKey: envVars.GENIUS_API_KEY,
     queryRoutingKey: envVars.QUERY_ROUTING_KEY,
-  },
-  outageVerification: {
-    authKey: envVars.OUTAGE_VERIFICATION_AUTH_KEY,
-    email: envVars.OUTAGE_VERIFICATION_EMAIL,
-    channelId: envVars.OUTAGE_ALERT_CHANNEL_ID,
   },
   geniusUpiAnalytics: {
     apiUrl: envVars.GENIUS_UPI_ANALYTICS_API_URL,
@@ -1499,10 +1525,6 @@ export const config = {
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,
     clientSecret: envVars.GOOGLE_CLIENT_SECRET as string,
-    clientIdNew: envVars.GOOGLE_CLIENT_ID_NEW as string,
-    clientSecretNew: envVars.GOOGLE_CLIENT_SECRET_NEW as string,
-    mobileClientId: envVars.GOOGLE_MOBILE_CLIENT_ID as string,
-    mobileClientSecret: envVars.GOOGLE_MOBILE_CLIENT_SECRET as string,
     iosClientId: envVars.GOOGLE_IOS_CLIENT_ID as string,
     redirectUri: envVars.GOOGLE_REDIRECT_URI as string,
     refreshToken: envVars.GOOGLE_REFRESH_TOKEN as string,
@@ -1569,6 +1591,7 @@ export const config = {
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
+    deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
   },
   emailFetch: {
@@ -1696,11 +1719,18 @@ export const config = {
     pubsubServiceAccountBase64: envVars.GOOGLE_PUBSUB_SERVICE_ACCOUNT_BASE64 as string,
     pubsubPushServiceAccountEmail: envVars.GOOGLE_PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL as string,
     pubsubPushSubscription: envVars.GOOGLE_PUBSUB_PUSH_SUBSCRIPTION as string,
-    pubsubDeliveryMode: envVars.GOOGLE_PUBSUB_DELIVERY_MODE as 'push' | 'pull',
+    pubsubDeliveryMode: envVars.GOOGLE_PUBSUB_DELIVERY_MODE as 'push' | 'pull' | 'poll',
+    pollIntervalMs: (envVars.GMAIL_POLL_INTERVAL_SECONDS as number) * 1000,
+    pollConcurrency: envVars.GMAIL_POLL_CONCURRENCY as number,
     pubsubPullSubscription: envVars.GOOGLE_PUBSUB_PULL_SUBSCRIPTION as string,
     pubsubDeadLetterTopic: envVars.GOOGLE_PUBSUB_DEAD_LETTER_TOPIC as string,
     pubsubMaxDeliveryAttempts: envVars.GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS as number,
     pubsubPullMaxMessages: envVars.GOOGLE_PUBSUB_PULL_MAX_MESSAGES as number,
+  },
+  notion: {
+    clientId: envVars.NOTION_CLIENT_ID as string,
+    clientSecret: envVars.NOTION_CLIENT_SECRET as string,
+    redirectUri: envVars.NOTION_REDIRECT_URI as string,
   },
   microsoft: {
     clientId: envVars.MICROSOFT_CLIENT_ID as string,

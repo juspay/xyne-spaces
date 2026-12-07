@@ -163,7 +163,13 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
   return undefined;
 }
 
-function unwrapForWrite(table: string, value: unknown): unknown {
+/**
+ * `value` (a row about to be written to `table`) with each UnreadableString as the value it
+ * holds: the write boundary. Only `table`'s unreadable columns may hold one; one nested in a
+ * value is refused (it would be stored as "<redacted>"). tx.mutate uses it, and so do the REST
+ * paths that save through conversationService (the Xyne Apps bot messages).
+ */
+export function unwrapForWrite(table: string, value: unknown): unknown {
   if (!value || typeof value !== 'object') return value;
   const columns = unreadableColumnsOf(table);
   let unwrapped: Record<string, unknown> | undefined;
@@ -205,10 +211,12 @@ function unreadableMutate(mutate: Tx['mutate']): UnreadableMutate {
 
 /**
  * The facts `spec` asks for, for each row, from the stored values (before they are wrapped).
+ * tx.read uses it, and so do the REST paths that save a value they built with compose (the
+ * Xyne Apps bot messages: the facts the message insert side effects read).
  * With client encryption on, one encryption-service call for all of them (a value may be
  * workspace-DEK ciphertext); off, extracted here from the plaintext.
  */
-async function deriveRowFacts(
+export async function deriveRowFacts(
   table: string,
   rows: unknown[],
   spec: Record<string, DerivedSpec | undefined>,

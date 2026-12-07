@@ -1,7 +1,7 @@
-import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { logger } from '../utils/logger';
 import { config } from '@/config/env';
+import { refuseWebhook, type WebhookVerdict } from './webhookVerdict';
 
 class GitHubWebhookMiddleware {
   private readonly webhookSecret: string;
@@ -16,74 +16,60 @@ class GitHubWebhookMiddleware {
     }
   }
 
-  verify = (req: Request, res: Response, next: NextFunction): void => {
+  /**
+   * Checks a GitHub webhook: `signature` is the X-Hub-Signature-256 header, `body` the request
+   * body as the raw parser left it (the exact bytes for a JSON request, else undefined). On
+   * success, the parsed JSON payload.
+   */
+  check = (signature: string | string[] | undefined, body: unknown): WebhookVerdict => {
     try {
       if (!this.webhookSecretConfigured) {
         logger.error('[GitHub-Webhook-Validator] Rejecting webhook because SCM_WEBHOOK_SECRET is empty');
-        res.status(503).json({
-          error: 'Service Unavailable',
-          message: 'Webhook secret is not configured',
-        });
-        return;
+        return refuseWebhook(503, 'Service Unavailable', 'Webhook secret is not configured');
       }
 
-      const signature = req.headers['x-hub-signature-256'];
       logger.debug('[GitHub-Webhook-Validator] GitHub webhook received');
 
       if (!signature || typeof signature !== 'string') {
         logger.warn('[GitHub-Webhook-Validator] Missing X-Hub-Signature-256 header');
-        res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Missing webhook signature',
-        });
-        return;
+        return refuseWebhook(401, 'Unauthorized', 'Missing webhook signature');
       }
 
-      if (!req.body || !(req.body instanceof Buffer)) {
+      if (!body || !(body instanceof Buffer)) {
         logger.error('[GitHub-Webhook-Validator] Webhook payload is not a raw buffer');
-        res.status(400).json({
-          error: 'Bad Request',
-          message: 'Invalid webhook payload',
-        });
-        return;
+        return refuseWebhook(400, 'Bad Request', 'Invalid webhook payload');
       }
 
       const expectedSignature =
         'sha256=' +
         crypto
           .createHmac('sha256', this.webhookSecret)
-          .update(req.body)
+          .update(body)
           .digest('hex');
 
+      const signatureBuf = Buffer.from(signature, 'utf8');
+      const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+      // timingSafeEqual throws on unequal lengths, so check byte length first.
       if (
-        !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))
+        signatureBuf.length !== expectedBuf.length ||
+        !crypto.timingSafeEqual(signatureBuf, expectedBuf)
       ) {
         logger.warn('[GitHub-Webhook-Validator] Invalid GitHub webhook signature');
-        res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Invalid webhook signature',
-        });
-        return;
+        return refuseWebhook(401, 'Unauthorized', 'Invalid webhook signature');
       }
 
+      let payload: unknown;
       try {
-        req.body = JSON.parse(req.body.toString('utf8'));
+        payload = JSON.parse(body.toString('utf8'));
       } catch (parseError) {
         logger.error('[GitHub-Webhook-Validator] Failed to parse webhook JSON', parseError);
-        res.status(400).json({
-          error: 'Bad Request',
-          message: 'Invalid JSON payload',
-        });
-        return;
+        return refuseWebhook(400, 'Bad Request', 'Invalid JSON payload');
       }
 
-      next();
+      return { ok: true, payload };
     } catch (error) {
       logger.error('[GitHub-Webhook-Validator] Webhook verification failed', error);
-      res.status(401).json({
-        error: 'Unauthorized',
-        message: 'Webhook verification failed',
-      });
+      return refuseWebhook(401, 'Unauthorized', 'Webhook verification failed');
     }
   };
 }

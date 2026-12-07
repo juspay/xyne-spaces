@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
-import { Request, Response } from 'express';
+import type { CookieWriter } from '@/framework/api';
+import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import {
@@ -114,15 +115,18 @@ export class MissingDeviceKeyError extends Error {
 }
 
 /** Sanitized device key from the request, or undefined when the client sent none. */
-export const getDeviceKey = (req: Request): string | undefined => {
-  const raw = req.headers[DEVICE_KEY_HEADER];
+export const getDeviceKey = (req: CookieRequest): string | undefined => deviceKeyFromHeaders(req.headers);
+
+/** The same, from a header set (typed routes get the headers, never the request). */
+export const deviceKeyFromHeaders = (headers: CookieRequest['headers']): string | undefined => {
+  const raw = headers[DEVICE_KEY_HEADER];
   const deviceKey = typeof raw === 'string' ? raw.trim() : undefined;
   if (!deviceKey || deviceKey.length > MAX_DEVICE_KEY_LENGTH) return undefined;
   return deviceKey;
 };
 
 /** Device platform from the x-platform header, falling back to the user agent. */
-export const resolveDevicePlatform = (req: Request): DevicePlatform => {
+export const resolveDevicePlatform = (req: CookieRequest): DevicePlatform => {
   const platformHeader = ((req.headers['x-platform'] as string) || '').toLowerCase();
   const userAgent = (req.headers['user-agent'] || '').toLowerCase();
 
@@ -135,7 +139,7 @@ export const resolveDevicePlatform = (req: Request): DevicePlatform => {
   return 'web';
 };
 
-const buildDeviceInfo = (req: Request): string =>
+const buildDeviceInfo = (req: CookieRequest): string =>
   JSON.stringify({
     appVersion: req.headers['x-app-version'],
     userAgent: req.headers['user-agent'],
@@ -147,7 +151,7 @@ export const hashRefreshToken = (token: string): string => createHash('sha256').
 const hashToken = hashRefreshToken;
 
 /** Raw `xs` cookie value as presented by the client, or undefined. */
-export const getPresentedRefreshToken = (req: Request): string | undefined => {
+export const getPresentedRefreshToken = (req: CookieRequest): string | undefined => {
   const raw = req.cookies?.[AUTH_SESSION_COOKIE];
   return typeof raw === 'string' && raw ? raw : undefined;
 };
@@ -162,7 +166,7 @@ const mintToken = (): { token: string; tokenHash: string } => {
  * existing mobile-exchange convention (sameSite none + secure); everything else matches the
  * login-workspace cookies.
  */
-export const deviceCookieOptions = (req: Request) => {
+export const deviceCookieOptions = (req: CookieRequest) => {
   const platform = resolveDevicePlatform(req);
   const isMobileNative = platform === 'android' || platform === 'ios';
   return {
@@ -174,16 +178,16 @@ export const deviceCookieOptions = (req: Request) => {
 
 export class AuthSessionService {
   // Path-scoped so the refresh token never travels on ordinary API calls.
-  private authSessionCookieOptions(req: Request) {
+  private authSessionCookieOptions(req: CookieRequest) {
     return { ...deviceCookieOptions(req), path: AUTH_SESSION_COOKIE_PATH };
   }
 
   /** Clear the `xs` cookie with the same options it was set with. */
-  clearAuthSessionCookie(req: Request, res: Response): void {
+  clearAuthSessionCookie(req: CookieRequest, res: CookieWriter): void {
     res.clearCookie(AUTH_SESSION_COOKIE, this.authSessionCookieOptions(req));
   }
 
-  private setAuthSessionCookie(req: Request, res: Response, token: string, refreshTokenExpiry: Date): void {
+  private setAuthSessionCookie(req: CookieRequest, res: CookieWriter, token: string, refreshTokenExpiry: Date): void {
     res.cookie(AUTH_SESSION_COOKIE, token, {
       ...this.authSessionCookieOptions(req),
       maxAge: refreshTokenExpiry.getTime() - Date.now(),
@@ -205,7 +209,7 @@ export class AuthSessionService {
    * refresh credential, so failure here fails the login: throws MissingDeviceKeyError
    * without x-device-id, and rethrows storage errors.
    */
-  async issueOnLogin(req: Request, res: Response, identity: AuthSessionIdentity): Promise<IssuedAuthSession> {
+  async issueOnLogin(req: CookieRequest, res: CookieWriter, identity: AuthSessionIdentity): Promise<IssuedAuthSession> {
     const deviceKey = getDeviceKey(req);
     if (!deviceKey) {
       logger.warn('[AUTH-SESSION] Login request without x-device-id header - rejecting', {
@@ -255,7 +259,7 @@ export class AuthSessionService {
    * the org member who owns it. Null when the cookie is missing, unknown, revoked, expired,
    * or the member has left the org — the caller answers 401 and the client re-logs in.
    */
-  async validateRefresh(req: Request): Promise<RefreshableAuthSession | null> {
+  async validateRefresh(req: CookieRequest): Promise<RefreshableAuthSession | null> {
     const presented = getPresentedRefreshToken(req);
     if (!presented) return null;
 
@@ -308,6 +312,15 @@ export class AuthSessionService {
       select: { workspaceId: true },
     });
     return latest?.workspaceId ?? null;
+  }
+
+  /** Whether this session has entered `workspaceId` (an ACTIVE access row from login, switch or create). */
+  async hasWorkspaceAccess(authSessionId: string, workspaceId: string): Promise<boolean> {
+    const access = await db.authSessionWorkspaceAccess.findFirst({
+      where: { authSessionId, workspaceId, status: AuthSessionStatus.ACTIVE },
+      select: { workspaceId: true },
+    });
+    return access !== null;
   }
 
   /** Stamp a workspace on a known session (refresh/switch when the session id is already resolved). Never throws. */
@@ -380,7 +393,7 @@ export class AuthSessionService {
    * orgMemberId + device key; `xs` itself is not sent here) with their workspace access rows,
    * and clear the xs cookie. Never throws — logout must complete regardless.
    */
-  async revokeOnLogout(req: Request, res: Response, identity: { orgMemberId?: string; sessionId?: string }): Promise<void> {
+  async revokeOnLogout(req: CookieRequest, res: CookieWriter, identity: { orgMemberId?: string; sessionId?: string }): Promise<void> {
     const presented = getPresentedRefreshToken(req);
     const deviceKey = getDeviceKey(req);
     const revokedIds: string[] = [];
@@ -460,7 +473,7 @@ export class AuthSessionService {
    * device has no active session for this org member, e.g. no x-device-id or a cross-org
    * target. Never throws.
    */
-  async recordWorkspaceAccess(req: Request, identity: { orgMemberId: string; workspaceId: string }): Promise<void> {
+  async recordWorkspaceAccess(req: CookieRequest, identity: { orgMemberId: string; workspaceId: string }): Promise<void> {
     const deviceKey = getDeviceKey(req);
     if (!deviceKey) return;
 

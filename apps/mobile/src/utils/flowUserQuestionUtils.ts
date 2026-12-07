@@ -187,7 +187,7 @@ export const isQuestionComplete = (
 };
 
 /**
- * Drop blank string / empty-array answers before POST /apps/flow/action.
+ * Drop blank string / empty-array answers before POST /flow/action.
  * Backend treats `answers[id] === ''` as an invalid option even when notes
  * carry a "Something else" reply (400).
  */

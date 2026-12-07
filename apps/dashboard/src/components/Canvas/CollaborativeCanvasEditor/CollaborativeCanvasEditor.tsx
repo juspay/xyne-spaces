@@ -66,7 +66,12 @@ import { insertGroupMention } from 'blocknote-layout-extensions';
 import { buildMentionProps, CanvasMentionContext } from '../CanvasMentionSpec';
 import { useCanvasBlockShortcuts, withBlockShortcutBadges } from '../canvasBlockShortcuts';
 import { withHeadingsTogether, withUnifiedUpload } from '../canvasSlashMenu';
-import { canvasSchema, canvasTableOptions, canvasTiptapOptions } from '../canvasSchema';
+import {
+  canvasSchema,
+  canvasLinkOptions,
+  canvasTableOptions,
+  canvasTiptapOptions,
+} from '../canvasSchema';
 import { createElement } from 'react';
 import { RiGroupLine } from 'react-icons/ri';
 import Avatar from '../../ui/Avatar/Avatar';
@@ -146,6 +151,7 @@ interface CollaborativeCanvasEditorProps {
   canvasCreatedBy?: string | undefined;
   /** Effective role of current user on this canvas */
   currentUserRole?: CanvasRole | null;
+  onShareCanvas?: ((canvasId: string) => void) | undefined;
   /** Scrolls with the document, above its first block. */
   header?: React.ReactNode;
   /** Shows the headings as an "On this page" list on the right. */
@@ -177,6 +183,7 @@ export const CollaborativeCanvasEditor = forwardRef<
       canvasParticipants: preloadedParticipants,
       canvasCreatedBy,
       currentUserRole,
+      onShareCanvas,
       header,
       pinnedOutline = false,
     },
@@ -253,6 +260,7 @@ export const CollaborativeCanvasEditor = forwardRef<
       ...(onFileUpload ? { uploadFile: onFileUpload } : {}),
       resolveFileUrl,
       tables: canvasTableOptions,
+      links: canvasLinkOptions,
       _tiptapOptions: canvasTiptapOptions,
     };
 
@@ -903,6 +911,7 @@ export const CollaborativeCanvasEditor = forwardRef<
                 onSelectBlock={focusCommentBlock}
                 onBeforeCreateThread={applyCommentAnchorStyle}
                 onCreateThreadCreated={clearActiveCommentAnchor}
+                onShareCanvas={onShareCanvas}
                 onCreateThreadFailed={removeCommentAnchorStyle}
               />
             )}
@@ -924,6 +933,7 @@ export const CollaborativeCanvasEditor = forwardRef<
               onClose={closeInlineCommentThread}
               onBeforeCreateThread={applyCommentAnchorStyle}
               onCreateThreadCreated={finishInlineCommentDraft}
+              onShareCanvas={onShareCanvas}
               onCreateThreadFailed={removeCommentAnchorStyle}
             />
           )}

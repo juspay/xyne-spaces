@@ -10,10 +10,24 @@ export interface EncryptionConfig {
   fileChunkSize: number;
 }
 
+/** A transit or manifest request the server answered with a non-2xx status (0: no answer at all). */
+export class TransitHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'TransitHttpError';
+  }
+}
+
 export async function fetchEncryptionConfig(): Promise<EncryptionConfig> {
   const response = await getTransitPlatform().http.request('/transit/config');
   if (!response.ok) {
-    throw new Error(`Encryption configuration request failed with status ${response.status}`);
+    throw new TransitHttpError(
+      `Encryption configuration request failed with status ${response.status}`,
+      response.status,
+    );
   }
   const data = (await response.json()) as Partial<EncryptionConfig>;
   return {
@@ -44,7 +58,10 @@ export async function registerTransitKey(publicKey: string): Promise<TransitServ
     body: { publicKey },
   });
   if (!response.ok) {
-    throw new Error(`Transit key registration failed with status ${response.status}`);
+    throw new TransitHttpError(
+      `Transit key registration failed with status ${response.status}`,
+      response.status,
+    );
   }
   return parseServerKeys(await response.json());
 }
@@ -53,7 +70,10 @@ export async function registerTransitKey(publicKey: string): Promise<TransitServ
 export async function fetchTransitServerKeys(): Promise<TransitServerKeys> {
   const response = await getTransitPlatform().http.request('/transit/server-keys');
   if (!response.ok) {
-    throw new Error(`Transit server keys request failed with status ${response.status}`);
+    throw new TransitHttpError(
+      `Transit server keys request failed with status ${response.status}`,
+      response.status,
+    );
   }
   return parseServerKeys(await response.json());
 }

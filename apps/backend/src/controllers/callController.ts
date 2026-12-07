@@ -17,27 +17,21 @@ import { v4 as uuidv4 } from 'uuid';
 import { transcriptService } from '@/services/transcriptService';
 import { Prisma } from '@prisma/client';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
-import { callSideEffectService } from '@/services/callSideEffectService';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import z from 'zod';
-import { TrackSource } from 'livekit-server-sdk';
-import {
-  HideCallSchema,
-  SaveWhiteboardAttachmentSchema,
-  UpdateRingStatusSchema,
-  UpdateRsvpSchema,
-} from '@/validators/callValidator';
-import { notificationService } from '@/services/notificationService';
-import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
+import { SaveWhiteboardAttachmentSchema } from '@/validators/callValidator';
 import { normalizeStoragePath } from '@xyne/storage';
-import { sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import { api, sdlcCallLinkSchema, type SdlcCallLink } from '@xyne/shared';
+import type { Readable } from 'node:stream';
+import { ContractError, controller, file } from '@/framework/api';
+import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { config } from '@/config/env';
-import { callDocumentService, numberTranscriptSegments, buildParticipantMap } from '@/services/callDocumentService';
+import { callDocumentService } from '@/services/callDocumentService';
 import {
   type CallParticipantMetadata,
   SUMMARY_PROMPT_MAX_LENGTH,
@@ -47,55 +41,27 @@ import {
   CallStatus,
   CallType,
   InvitationResponse,
-  RingStatus,
-  MeetingStatus,
-  NotificationType,
   RecordingType,
   AttachmentEntityType,
   Platform,
-  SUPPORTED_TRANSCRIPT_LANGUAGES,
-  ORIGINAL_TRANSCRIPT_LANGUAGE,
 } from '@xyne/shared';
 import { storageService } from '@/services/storage';
 import {
   CallVespaFeedSource,
   queueCallVespaFeed,
   queueRecordingTranscriptDelete,
-  queueTranscriptFieldsUpdate,
-  type TranscriptDocField,
 } from '@/services/callVespaQueue';
 import { callShareService } from '@/services/callShareService';
-import { callNotesCanvasService } from '@/services/callNotesCanvasService';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { acquireSummaryGenerationLock } from '@/utils/summaryGenerationLock';
 import { releaseLock } from '@/utils/distributedLock';
-import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { validateOwnerInChannel } from '@/sdlc/entityLinkService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
-import { readRecordingGoogleDocLinks } from '@/utils/recordingGoogleDocs';
-import { hideCallTx } from '@/bypassAcl/transactions/callController';
 
-const RecordingParticipantsCommandSchema = z.object({
-  action: z.enum(['add', 'remove']),
-  userId: z.string().min(1).max(64),
-});
-
-const UpdateHeadlessRecordingSchema = z
-  .object({
-    title: z.string().trim().min(1).max(255).optional(),
-    labels: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
-    markedItems: z.array(z.record(z.string(), z.unknown())).max(200).optional(),
-    summaryTemplateId: z.string().min(1).nullable().optional(),
-  })
-  .refine(value => Object.keys(value).length > 0, {
-    message: 'At least one recording field is required',
-  });
-
-const UpdateCallLabelsSchema = z.object({
-  labels: z.array(z.string().trim().min(1).max(80)).max(50),
-});
+/** The upload step of POST /api/calls/:callId/save-whiteboard: one `file`, up to 15 MB, streamed to storage. */
+const saveWhiteboardUpload = uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 });
 
 const RegenerateSummarySchema = z.object({
   summaryTemplateId: z.string().trim().min(1),
@@ -169,218 +135,6 @@ export class CallController {
       }));
   }
 
-  updateMeetingStatus = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    try {
-      const { status, isSeries } = UpdateRsvpSchema.parse(req.body);
-      const requestedStatus = status;
-      const now = new Date();
-
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      if (call.status === CallStatus.ENDED || call.status === CallStatus.CANCELLED) {
-        res.status(400).json({ success: false, error: 'Cannot RSVP to an ended or cancelled call' });
-        return;
-      }
-
-      if (!call.startsAt || call.startsAt <= now) {
-        res.status(400).json({ success: false, error: 'RSVP is only allowed for future scheduled calls' });
-        return;
-      }
-
-      const participant = await repositories.calls.findParticipant(call.id, userId);
-      if (!participant) {
-        res.status(403).json({ success: false, error: 'You are not a participant of this call' });
-        return;
-      }
-
-      const updatedCount = await scheduledCallNotificationService.updateParticipantMeetingStatus({
-        participantId: participant.id,
-        meetingStatus: requestedStatus,
-        respondedAt: now,
-        isSeries: !!isSeries,
-        recurringSeriesId: call.recurringSeriesId ?? undefined,
-        userId,
-        organizerId: call.createdByUserId,
-        callId: call.id,
-        callExternalId: call.externalId,
-        channelId: call.channelId ?? undefined,
-      });
-
-      if (call.createdByUserId !== userId) {
-        const responder = await repositories.users.findById(userId);
-        const responderName = responder?.displayName || responder?.name || responder?.email || 'A participant';
-        const callName = call.title || 'Scheduled Call';
-        
-        let notificationTitle = '';
-        let notificationMessage = '';
-        
-        if (requestedStatus === MeetingStatus.ACCEPTED) {
-          if (isSeries && call.recurringSeriesId) {
-            notificationTitle = 'Call Invite Accepted';
-            notificationMessage = `${responderName} accepted call invite for ${callName}`;
-          } else {
-            const callDateTime = call.startsAt 
-              ? new Date(call.startsAt).toLocaleString('en-US', { 
-                  month: 'short', 
-                  day: 'numeric', 
-                  hour: '2-digit', 
-                  minute: '2-digit',
-                  hour12: true 
-                })
-              : '';
-            notificationTitle = 'Call Invite Accepted';
-            notificationMessage = `${responderName} accepted call invite for ${callName} at ${callDateTime}`;
-          }
-        } else if (requestedStatus === MeetingStatus.DECLINED) {
-          if (isSeries && call.recurringSeriesId) {
-            notificationTitle = 'Call Invite Declined';
-            notificationMessage = `${responderName} declined call invite for ${callName}`;
-          } else {
-            const callDateTime = call.startsAt 
-              ? new Date(call.startsAt).toLocaleString('en-US', { 
-                  month: 'short', 
-                  day: 'numeric', 
-                  hour: '2-digit', 
-                  minute: '2-digit',
-                  hour12: true 
-                })
-              : '';
-            notificationTitle = 'Call Invite Declined';
-            notificationMessage = `${responderName} declined call invite for ${callName} at ${callDateTime}`;
-          }
-        } else if (requestedStatus === MeetingStatus.MAYBE) {
-          const callDateTime = call.startsAt 
-              ? new Date(call.startsAt).toLocaleString('en-US', { 
-                  month: 'short', 
-                  day: 'numeric', 
-                  hour: '2-digit', 
-                  minute: '2-digit',
-                  hour12: true 
-                })
-              : '';
-          notificationTitle = 'Call Invite Response';
-          notificationMessage = `${responderName} might join ${callName} at ${callDateTime}`;
-        }
-
-        if (notificationTitle && notificationMessage) {
-          await notificationService.createNotification(call.createdByUserId, {
-            title: notificationTitle,
-            message: notificationMessage,
-            type: NotificationType.CALL_UPDATED,
-            relatedEntityType: 'call',
-            relatedEntityId: call.externalId,
-            metadata: {
-              action: 'CALL_RSVP_UPDATED',
-              callId: call.externalId,
-              responderUserId: userId,
-              responderName,
-              meetingStatus: requestedStatus,
-              isSeries: Boolean(isSeries && call.recurringSeriesId),
-              instanceCount: updatedCount,
-            },
-          });
-        }
-      }
-
-      res.json({
-        success: true,
-        message: 'RSVP status updated successfully',
-        rsvpStatus: requestedStatus,
-        seriesUpdated: Boolean(isSeries && call.recurringSeriesId),
-        instanceCount: updatedCount,
-      });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({ success: false, error: error.issues[0]?.message || 'Invalid request body' });
-        return;
-      }
-
-      logger.error('Failed to update RSVP:', error);
-      res.status(500).json({ success: false, error: 'Failed to update RSVP' });
-    }
-  };
-
-  hideCall = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const { isSeries } = HideCallSchema.parse(req.body);
-      const now = new Date();
-
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      if (call.status === CallStatus.CANCELLED) {
-        res.status(400).json({ success: false, error: 'Cannot hide a cancelled call' });
-        return;
-      }
-
-      if (call.callOrigin === CallOrigin.GOOGLE_CALENDAR || call.callOrigin === CallOrigin.MICROSOFT_CALENDAR) {
-        res.status(400).json({ success: false, error: 'Hiding external calendar events is not supported yet' });
-        return;
-      }
-
-      if (call.createdByUserId === userId) {
-        res.status(403).json({ success: false, error: 'Organizers cannot hide their own call — use cancel instead' });
-        return;
-      }
-
-      const participant = await repositories.calls.findParticipant(call.id, userId);
-      if (!participant) {
-        res.status(403).json({ success: false, error: 'You are not a participant of this call' });
-        return;
-      }
-
-      if (participant.meetingStatus === MeetingStatus.HIDDEN) {
-        res.status(400).json({ success: false, error: 'Call is already hidden' });
-        return;
-      }
-
-      const updatedCount = await hideCallTx(participant, now, isSeries, call, userId);
-
-      res.json({
-        success: true,
-        message: 'Call hidden successfully',
-        seriesUpdated: Boolean(isSeries && call.recurringSeriesId),
-        instanceCount: updatedCount,
-      });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({ success: false, error: error.issues[0]?.message || 'Invalid request body' });
-        return;
-      }
-
-      logger.error('Failed to hide call:', error);
-      res.status(500).json({ success: false, error: 'Failed to hide call' });
-    }
-  };
-
   /**
    * Helper method to get the Xyne Automatic bot user
    * Uses the unified bot service to ensure consistency with transcript service
@@ -423,6 +177,7 @@ export class CallController {
         sdlcLink,
         summaryModelPreference,
         recordingType,
+        supportsEncryption,
       } = req.body;
       // Recording summary LLM tier the client carried from its localStorage;
       // stamped onto the detailed summary canvas so headless call-end
@@ -542,6 +297,15 @@ export class CallController {
           ...(headlessAgentName && { agentName: headlessAgentName }),
         });
 
+        // End-to-end encrypted when the recorder joins encrypted and the call can be recorded
+        // encrypted. Pinned now, not at activation: this response hands out the key.
+        const headlessE2ee = callEncryptionService.stateAtActivation(
+          callEncryptionService.stateForNewCall({
+            callType: CallType.HEADLESS,
+            clientSupportsEncryption: supportsEncryption === true,
+          }),
+        );
+
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.
         stage = 'pending_call_record';
@@ -565,6 +329,7 @@ export class CallController {
             ...(channelId && conversationId ? { channelId, conversationId } : {}),
             ...(headlessAgentName && { agentName: headlessAgentName }),
           },
+          ...(headlessE2ee && { e2ee: headlessE2ee }),
           now: new Date(),
         });
 
@@ -599,6 +364,13 @@ export class CallController {
           callType,
         });
 
+        // The media key travels only here, over the authenticated response; never via LiveKit.
+        const headlessEncryption = await callEncryptionService.credentialsForState(
+          { externalId: callExternalId, workspaceId: req.user!.workspaceId! },
+          headlessE2ee,
+          req.authToken,
+        );
+        if (headlessEncryption) res.set('Cache-Control', 'no-store');
         res.json({
           success: true,
           token,
@@ -610,6 +382,7 @@ export class CallController {
           notesCanvasId,
           detailedSummaryCanvasId,
           ...(conversationId ? { conversationId } : {}),
+          ...(headlessEncryption && { encryption: headlessEncryption }),
         });
         return;
       }
@@ -1258,10 +1031,10 @@ export class CallController {
   };
 
   /**
-   * Private helper method to process transcript for a call
-   * Shared logic between webhook and manual endpoints
+   * Process the transcript for a call: shared by the agent's webhook (transcriptReady) and
+   * POST /calls/:callId/process-transcript (api/calls/call).
    */
-  private async _processCallTranscript(callId: string, messageId?: string, hasTranscript: boolean = true): Promise<{ success: boolean; message?: string; attachmentId?: string; error?: string; statusCode?: number }> {
+  async processCallTranscript(callId: string, messageId?: string, hasTranscript: boolean = true): Promise<{ success: boolean; message?: string; attachmentId?: string; error?: string; statusCode?: number }> {
     try {
       // 1. Verify the call exists
       const call = await repositories.calls.findByExternalId(callId);
@@ -1347,577 +1120,12 @@ export class CallController {
 
     logger.info(`[${callId}] transcript_ready_webhook_received | webhook_source=python_agent`);
     
-    const result = await this._processCallTranscript(callId, undefined, hasTranscript);
+    const result = await this.processCallTranscript(callId, undefined, hasTranscript);
 
     if (result.statusCode) {
       res.status(result.statusCode).json(result);
     } else {
       res.json(result);
-    }
-  };
-
-  /**
-   * POST /api/calls/:callId/process-transcript
-   * Manual endpoint to process transcript - triggered by user clicking "View Transcript" button
-   * This allows manual retry if webhook fails or for testing before webhook is deployed
-   */
-  processTranscript = async (req: Request, res: Response): Promise<void> => {
-    const { callId } = req.params;
-    const { messageId } = req.body;
-    const userId = req.user?.id;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    logger.info(`Manual transcript processing requested for call ${callId} by user ${userId}`);
-
-    const result = await this._processCallTranscript(callId, messageId);
-
-    if (result.statusCode) {
-      res.status(result.statusCode).json(result);
-    } else {
-      res.json(result);
-    }
-  };
-
-  /**
-   * GET /api/calls/recordings
-   * Get HEADLESS recordings for the current user, sorted by newest first.
-   * Supports cursor-based pagination via query params: limit, cursor (opaque base64 token)
-   */
-  getRecordings = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
-      const cursorStr = req.query.cursor as string | undefined;
-
-      let cursor: { startedAt: Date; id: string } | undefined;
-      if (cursorStr) {
-        try {
-          const decoded = Buffer.from(cursorStr, 'base64').toString('utf-8');
-          const pipeIdx = decoded.lastIndexOf('|');
-          if (pipeIdx < 0) throw new Error('invalid format');
-          const startedAt = new Date(decoded.slice(0, pipeIdx));
-          const id = decoded.slice(pipeIdx + 1);
-          if (isNaN(startedAt.getTime()) || !id) throw new Error('invalid date or id');
-          cursor = { startedAt, id };
-        } catch {
-          res.status(400).json({ success: false, error: 'Invalid cursor' });
-          return;
-        }
-      }
-
-      const { calls, nextCursor: nextCursorObj } = await repositories.calls.findByUserAndType(
-        userId,
-        'HEADLESS' as CallType,
-        { limit, cursor }
-      );
-
-      const nextCursor = nextCursorObj
-        ? Buffer.from(`${nextCursorObj.startedAt.toISOString()}|${nextCursorObj.id}`).toString('base64')
-        : null;
-
-      // hasRecording is derived from the call_recordings table (single source of
-      // truth — the legacy calls.recordingUrl column is frozen). Bulk-fetch once.
-      const callsWithRecording = await repositories.callRecordings.callIdsWithRecording(
-        calls.map((call) => call.id),
-      );
-
-      const recordings = calls.map((call) => {
-        const metadata = call.metadata as { systemMessageId?: string } | null;
-
-        return {
-          id: call.id,
-          externalId: call.externalId,
-          title: call.title,
-          status: call.status,
-          createdByUserId: call.createdByUserId,
-          startedAt: call.startedAt,
-          endedAt: call.endedAt,
-          durationMs: call.endedAt
-            ? new Date(call.endedAt).getTime() - new Date(call.startedAt).getTime()
-            : null,
-          hasTranscript: !!call.transcript,
-          hasSummary: !!call.aiSummary,
-          hasRecording: callsWithRecording.has(call.id),
-          labels: call.labels,
-          markedItems: call.markedItems,
-          summaryTemplateId: call.summaryTemplateId,
-          messageId: metadata?.systemMessageId || null,
-        };
-      });
-
-      res.json({
-        success: true,
-        recordings,
-        nextCursor,
-        hasMore: nextCursor !== null,
-      });
-    } catch (error) {
-      logger.error('Failed to fetch recordings:', error);
-      res.status(500).json({ success: false, error: 'Failed to fetch recordings' });
-    }
-  };
-
-  /**
-   * GET /api/calls/recordings/:callId
-   * Get recording detail with transcript and summary
-   */
-  getRecordingDetail = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (
-        !call ||
-        call.callType !== CallType.HEADLESS ||
-        (call.workspaceId !== null && call.workspaceId !== req.user!.workspaceId)
-      ) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
-      }
-
-      const canView = await callShareService.hasAtLeast(
-        call,
-        userId,
-        req.user!.workspaceId,
-        'view',
-      );
-      if (!canView) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      const scope = req.query.scope as string | undefined;
-      if (scope === 'status') {
-        const uploadedRecording = await repositories.callRecordings
-          .findLatestUploadedByCallId(call.id)
-          .catch(() => null);
-        res.json({
-          success: true,
-          recording: {
-            hasRecording: !!uploadedRecording,
-            durationMs: call.endedAt
-              ? new Date(call.endedAt).getTime() - new Date(call.startedAt).getTime()
-              : null,
-            recordingType: uploadedRecording?.recordingType ?? null,
-            attachmentId: uploadedRecording?.attachmentId ?? null,
-          },
-        });
-        return;
-      }
-
-      // ?scope=metadata only needs presence, not text — skip the GCS reads below.
-      let transcriptContent: string | null = null;
-      let identifiedTranscriptContent: string | null = null;
-      let hasTranscript: boolean;
-      let hasIdentifiedTranscript: boolean;
-      // Admin unlink keeps the storage files, and every read below goes to storage by
-      // call id, so an unlinked transcript has to be treated as absent here.
-      const transcriptUnlinked = isTranscriptUnlinked(call);
-
-      if (scope === 'metadata') {
-        [hasTranscript, hasIdentifiedTranscript] = transcriptUnlinked
-          ? [false, false]
-          : await Promise.all([
-              transcriptService.transcriptExists(call.externalId),
-              transcriptService.identifiedTranscriptExists(call.externalId),
-            ]);
-      } else {
-        if (call.transcript) {
-          try {
-            // Fetch transcript content from storage (handles both legacy gs:// URIs and plain paths)
-            transcriptContent = await transcriptService.getTranscriptContent(call.externalId);
-          } catch (fetchError) {
-            logger.warn(`Failed to fetch transcript from storage: ${fetchError}`);
-          }
-        }
-
-        // Fetch real-time identified transcript (written during call by the Python agent)
-        if (!transcriptUnlinked) {
-          try {
-            identifiedTranscriptContent = await transcriptService.getIdentifiedTranscriptContent(call.externalId);
-          } catch (fetchError) {
-            logger.warn(`Failed to fetch identified transcript: ${fetchError}`);
-          }
-        }
-        hasTranscript = !!transcriptContent;
-        hasIdentifiedTranscript = !!identifiedTranscriptContent;
-      }
-
-      // Determine AI summary format (markdown if starts with ## or has no HTML tags)
-      let aiSummaryFormat: 'markdown' | 'html' | undefined;
-      if (call.aiSummary) {
-        const hasHtmlTags = /<[^>]+>/i.test(call.aiSummary);
-        const startsWithMarkdown = /^##?\s/.test(call.aiSummary.trim());
-        aiSummaryFormat = (!hasHtmlTags || startsWithMarkdown) ? 'markdown' : 'html';
-      }
-
-      // Build citation segment map from the best available transcript so the
-      // frontend can resolve [clf-N] tokens in the AI summary to timestamps/speakers.
-      const transcriptForCitations = identifiedTranscriptContent || transcriptContent;
-      let citationSegments: Array<{
-        n: number;
-        timestamp: string;
-        speaker: string;
-        speakerId?: string;
-        snippet: string;
-      }> = [];
-      if (transcriptForCitations) {
-        const segs = numberTranscriptSegments(transcriptForCitations).segments;
-        // Resolve speaker→userId for avatar display. Channel participants first,
-        // then fall back to workspace users (recordings are HEADLESS — no channel).
-        let participantMap: Map<string, { userId: string }> = new Map();
-        if (call.channelId) {
-          participantMap = await buildParticipantMap(call.channelId).catch(() => new Map());
-        }
-        if (participantMap.size === 0 && call.workspaceId) {
-          const users = await db.user.findMany({
-            where: { workspaceId: call.workspaceId, leftAt: null },
-            select: { id: true, name: true, displayName: true },
-          });
-          for (const u of users) {
-            const n = (u.displayName || u.name).toLowerCase();
-            if (n) participantMap.set(n, { userId: u.id });
-          }
-        }
-        citationSegments = segs.map(s => {
-          const info = participantMap.get(s.speaker.toLowerCase());
-          return {
-            n: s.n,
-            timestamp: s.timestamp,
-            speaker: s.speaker,
-            ...(info?.userId ? { speakerId: info.userId } : {}),
-            snippet: s.text.slice(0, 300),
-          };
-        });
-      }
-
-      // Find the call message's messageId for sharing functionality
-      let messageId: string | null = null;
-      let conversationId: string | null = null;
-      let channelId: string | null = null;
-      try {
-        const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-        messageId = callMessage?.messageId || null;
-        conversationId = callMessage?.conversationId || null;
-        if (conversationId) {
-          const conversation = await repositories.conversations.findById(conversationId);
-          channelId = conversation?.channelId || null;
-        }
-      } catch (msgError) {
-        logger.warn(`Failed to find message for call ${callId}: ${msgError}`);
-      }
-
-      // hasRecording is derived from the call_recordings table (single source of
-      // truth — the legacy calls.recordingUrl column is frozen), same as the
-      // recordings-list endpoint. Not message-attachment-based: NOTE_TAKER
-      // (headless) calls never create a message/attachment for their recording.
-      const uploadedRecording = await repositories.callRecordings.findLatestUploadedByCallId(call.id).catch(() => null);
-      // Backward-compat: historical call rows stored the notes canvas link as
-      // `notesCanvasViewAccessId`. Fall back to that key if the new one isn't
-      // present so the notes tab keeps rendering for pre-migration calls.
-      const callMetadata = call.metadata as Record<string, unknown> | null;
-      const notesCanvasId =
-        callMetadata?.notesCanvasId ?? callMetadata?.notesCanvasViewAccessId;
-
-      res.json({
-        success: true,
-        recording: {
-          id: call.id,
-          externalId: call.externalId,
-          title: call.title,
-          status: call.status,
-          createdByUserId: call.createdByUserId,
-          visibility: call.visibility,
-          startedAt: call.startedAt,
-          endedAt: call.endedAt,
-          durationMs: call.endedAt
-            ? new Date(call.endedAt).getTime() - new Date(call.startedAt).getTime()
-            : null,
-          hasTranscript,
-          hasSummary: !!call.aiSummary,
-          transcript: transcriptContent,
-          identifiedTranscript: identifiedTranscriptContent,
-          hasIdentifiedTranscript,
-          aiSummary: call.aiSummary,
-          aiSummaryFormat,
-          labels: call.labels,
-          markedItems: call.markedItems,
-          summaryTemplateId: call.summaryTemplateId,
-          messageId,
-          conversationId,
-          channelId,
-          notesCanvasId:
-            typeof notesCanvasId === 'string' ? notesCanvasId : null,
-          detailedSummaryCanvasId:
-            typeof callMetadata?.detailedSummaryCanvasId === 'string'
-              ? callMetadata.detailedSummaryCanvasId
-              : null,
-          // Tri-state, not a plain boolean: `true`/`false` are recordings
-          // created after this flag existed (still generating vs done);
-          // `null` means the key is entirely absent from metadata (a
-          // recording from before this flag existed at all) — those already
-          // finished generating long ago, so the frontend treats `null` the
-          // same as `true` and only treats an explicit `false` as "not ready".
-          detailedSummaryReady:
-            typeof callMetadata?.detailedSummaryReady === 'boolean'
-              ? callMetadata.detailedSummaryReady
-              : null,
-          // Explicit tri-state that layers on top of detailedSummaryReady:
-          // 'pending' during a live generation attempt, 'failed' when the
-          // final Bull retry gave up, 'ready' on success, null on older
-          // recordings that predate this field. The frontend prefers this
-          // over detailedSummaryReady when present.
-          detailedSummaryStatus:
-            callMetadata?.detailedSummaryStatus === 'pending' ||
-            callMetadata?.detailedSummaryStatus === 'ready' ||
-            callMetadata?.detailedSummaryStatus === 'failed'
-              ? (callMetadata.detailedSummaryStatus as 'pending' | 'ready' | 'failed')
-              : null,
-          linkedTicketId:
-            typeof callMetadata?.linkedTicketId === 'string'
-              ? callMetadata.linkedTicketId
-              : null,
-          linkedTicketMessageId:
-            typeof callMetadata?.linkedTicketMessageId === 'string'
-              ? callMetadata.linkedTicketMessageId
-              : null,
-          // Google Docs exported from this recording's summary, newest first.
-          googleDocs: readRecordingGoogleDocLinks(call.metadata),
-          // Which model tier produced the current summary. `null` for recordings
-          // generated before this feature — the frontend treats null as "offer the
-          // thinking-model upgrade" (only an explicit 'thinking' hides it).
-          summaryModelUsed:
-            callMetadata?.summaryModelUsed === 'fast' || callMetadata?.summaryModelUsed === 'thinking'
-              ? (callMetadata.summaryModelUsed as 'fast' | 'thinking')
-              : null,
-          citationSegments,
-          hasRecording: !!uploadedRecording,
-          recordingType: uploadedRecording?.recordingType ?? null,
-          attachmentId: uploadedRecording?.attachmentId ?? null,
-        },
-      });
-    } catch (error) {
-      logger.error('Failed to fetch recording detail:', error);
-      res.status(500).json({ success: false, error: 'Failed to fetch recording' });
-    }
-  };
-
-  manageRecordingParticipants = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const input = RecordingParticipantsCommandSchema.parse(req.body);
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (
-        !call ||
-        call.callType !== CallType.HEADLESS ||
-        (call.workspaceId !== null && call.workspaceId !== req.user!.workspaceId)
-      ) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
-      }
-
-      if (!(await callShareService.hasAtLeast(call, userId, req.user!.workspaceId, 'edit'))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      if (input.action === 'add') {
-        const participant = await repositories.users.findById(input.userId);
-        if (
-          !participant ||
-          participant.workspaceId !== req.user!.workspaceId ||
-          participant.leftAt !== null
-        ) {
-          res.status(400).json({ success: false, error: 'User not found in this workspace' });
-          return;
-        }
-      }
-
-      await repositories.calls.updateRecordingParticipants(callId, input.action, input.userId);
-
-      res.json({ success: true });
-    } catch (error) {
-      logger.error('Failed to manage recording participants', { error, callId });
-      res.status(400).json({ success: false, error: 'Failed to update participants' });
-    }
-  };
-
-  /**
-   * PATCH /api/calls/recordings/:callId
-   * Update recording title
-   */
-  updateRecordingTitle = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const input = UpdateHeadlessRecordingSchema.parse(req.body);
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (
-        !call ||
-        call.callType !== CallType.HEADLESS ||
-        (call.workspaceId !== null && call.workspaceId !== req.user!.workspaceId)
-      ) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
-      }
-
-      // Editing a recording's title, labels or template is an editor action.
-      if (!(await callShareService.hasAtLeast(call, userId, req.user!.workspaceId, 'edit'))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      if (input.summaryTemplateId) {
-        const template = await summaryTemplateService.findAccessibleById(
-          input.summaryTemplateId,
-          req.user!.workspaceId,
-          userId,
-        );
-        if (!template) {
-          res.status(400).json({ success: false, error: 'Invalid summary template' });
-          return;
-        }
-      }
-
-      // Labels arrive as a mix of already-applied Tag ids and raw text just typed
-      // in the dashboard — resolve creates a real Tag row (method=manual) for any
-      // raw text, so Call.labels only ever holds Tag ids, never bare strings.
-      const resolvedLabels = input.labels
-        ? await noteTakerTranscriptService.resolveLabelsToTagIds(call, input.labels)
-        : undefined;
-
-      await repositories.calls.update(call.id, {
-        ...(input.title ? { title: input.title } : {}),
-        ...(resolvedLabels ? { labels: resolvedLabels } : {}),
-        ...(input.markedItems !== undefined
-          ? { markedItems: input.markedItems as Prisma.InputJsonValue[] }
-          : {}),
-        ...(input.summaryTemplateId !== undefined
-          ? { summaryTemplateId: input.summaryTemplateId }
-          : {}),
-      });
-
-      const changedFields: TranscriptDocField[] = [];
-      if (input.title) changedFields.push('fileName');
-      if (resolvedLabels) changedFields.push('labels');
-      void queueTranscriptFieldsUpdate(call, changedFields);
-
-      // For headless recordings, update the system message content
-      if (input.title) {
-        try {
-          // Find the message associated with this call using repository method
-          const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-
-          if (callMessage) {
-            await repositories.messages.update(callMessage.messageId, {
-              content: `Recording Saved: ${input.title}`,
-              metadata: {
-                ...(callMessage.metadata as Record<string, any> || {}),
-                operation: 'call_ended',
-                messageSubtype: 'call_ended',
-              }
-            });
-            logger.info(`Updated message content for headless recording: ${callId}`);
-          }
-        } catch (messageError) {
-          // Don't fail the request if message update fails
-          logger.error('Failed to update message for headless recording:', messageError);
-        }
-      }
-
-      res.json({ success: true, message: 'Recording updated' });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({ success: false, error: error.issues[0]?.message });
-        return;
-      }
-      logger.error('Failed to update recording title:', error);
-      res.status(500).json({ success: false, error: 'Failed to update recording' });
-    }
-  };
-
-  /**
-   * PATCH /api/calls/:callId/labels
-   * Replace a call's labels. HEADLESS recordings keep their own endpoint
-   * (updateRecordingTitle) because they update title/markedItems/template in the
-   * same request; this one only ever touches labels.
-   */
-  updateCallLabels = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const input = UpdateCallLabelsSchema.parse(req.body);
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (!call || isRecording(call) || !workspaceId || call.workspaceId !== workspaceId) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-      if (!(await callShareService.isCallAudience(call, userId))) {
-        res.status(403).json({ success: false, error: 'You do not have access to this call' });
-        return;
-      }
-
-      // Labels arrive as a mix of already-applied Tag ids and raw text just typed
-      // in the dashboard — resolve creates a real Tag row (method=manual) for any
-      // raw text, so Call.labels only ever holds Tag ids, never bare strings.
-      const labels = await noteTakerTranscriptService.resolveLabelsToTagIds(call, input.labels);
-      await repositories.calls.update(call.id, { labels });
-
-      // Echo the resolved ids: the caller optimistically holds the raw text it
-      // typed, and the detail screen has no live query to correct it from.
-      res.json({ success: true, labels });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({ success: false, error: error.issues[0]?.message });
-        return;
-      }
-      logger.error('Failed to update call labels:', error);
-      res.status(500).json({ success: false, error: 'Failed to update labels' });
     }
   };
 
@@ -2039,267 +1247,143 @@ export class CallController {
     }
   };
 
-  /**
-   * GET /api/calls/:callId/download-transcript
-   * Download call transcript as text file (formatted .txt only)
-   */
-  downloadTranscript = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
+  /** GET /api/calls/:callId/download-transcript: the call's formatted transcript as a .txt download. */
+  downloadTranscriptFile = controller(api.calls.downloadTranscript, async (input, reply) => {
+    const userId = input.user?.id;
+    const { callId } = input.params;
     logger.info(`[${callId}] download_transcript_request_received | user_id=${userId}`);
 
     if (!userId) {
       logger.warn(`[${callId}] download_transcript_unauthorized | user_id=undefined`);
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
     if (!callId) {
       logger.warn(`[${callId}] download_transcript_bad_request | call_id=missing`);
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'Call ID is required' });
     }
 
+    let loaded: Awaited<ReturnType<CallController['loadTranscript']>>;
     try {
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (!call) {
-        logger.warn(`[${callId}] download_transcript_call_not_found | user_id=${userId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
-        res.status(403).json({ success: false, error: 'You do not have access to this call' });
-        return;
-      }
-
-      if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      logger.info(`[${callId}] download_transcript_call_found | call_status=${call.status}, created_by=${call.createdByUserId}`);
-
-      const transcriptPath = call.transcript;
-
-      if (!transcriptPath || typeof transcriptPath !== 'string') {
-        logger.warn(`[${callId}] download_transcript_invalid_path | path=${transcriptPath}`);
-        res.status(404).json({ success: false, error: 'Transcript not available for this call' });
-        return;
-      }
-
-      const normalizedPath = normalizeStoragePath(transcriptPath);
-      const transcriptBuffer = await transcriptService.downloadFormattedTranscript(callId, normalizedPath);
-
-      if (!transcriptBuffer) {
-        logger.warn(`[${callId}] download_transcript_not_available | path=${normalizedPath}`);
-        res.status(404).json({ success: false, error: 'Transcript not available for this call' });
-        return;
-      }
-
-      logger.info(`[${callId}] download_transcript_buffer_received | buffer_size=${transcriptBuffer.length} bytes`);
-
-      const fileName = `call_transcript_${callId}_${new Date().toISOString().split('T')[0]}.txt`;
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.setHeader('Content-Length', transcriptBuffer.length);
-
-      logger.info(`[${callId}] download_transcript_headers_set | filename=${fileName}, content_length=${transcriptBuffer.length}`);
-
-      res.send(transcriptBuffer);
-
-      logger.info(`[${callId}] download_transcript_completed | user_id=${userId}, bytes_sent=${transcriptBuffer.length}`);
+      loaded = await this.loadTranscript(userId, callId);
     } catch (error) {
       logger.error(`[${callId}] download_transcript_failed | user_id=${userId}, error=${error}`);
-      res.status(500).json({ success: false, error: 'Failed to download transcript' });
+      throw new ContractError(500, { success: false, error: 'Failed to download transcript' });
     }
-  };
+    if (!loaded.ok) throw new ContractError(loaded.status, loaded.body);
+    const transcriptBuffer = loaded.buffer;
 
-  // POST /api/calls/:callId/translate-transcript — only ever the main transcript.
-  // 'original' returns it as-is, synchronously (no LLM). Any other language is async:
-  // this kicks off translation in the background and returns {status:'pending'}; the
-  // client polls the same endpoint again until GCS has the cached result ({status:'ready'}).
-  translateTranscript = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-    const { language } = (req.body ?? {}) as { language?: string };
+    const fileName = `call_transcript_${callId}_${new Date().toISOString().split('T')[0]}.txt`;
+    reply.header('Content-Type', 'text/plain; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="${fileName}"`);
+    reply.header('Content-Length', String(transcriptBuffer.length));
 
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
+    logger.info(`[${callId}] download_transcript_headers_set | filename=${fileName}, content_length=${transcriptBuffer.length}`);
+    logger.info(`[${callId}] download_transcript_completed | user_id=${userId}, bytes_sent=${transcriptBuffer.length}`);
+    return file(transcriptBuffer);
+  });
 
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
+  /**
+   * A call's formatted transcript for a user who may read it (GET /calls/:callId/download-transcript,
+   * as a text file, and the typed GET /calls/claw/:callId/download-transcript, as JSON). Refusals
+   * are returned with their status and body.
+   */
+  async loadTranscript(
+    userId: string,
+    callId: string,
+  ): Promise<{ ok: true; buffer: Buffer } | { ok: false; status: number; body: { success: false; error: string } }> {
+    const call = await repositories.calls.findByExternalId(callId);
 
-    // 'original' = no LLM, exempt from the whitelist below.
-    const isOriginal = language === ORIGINAL_TRANSCRIPT_LANGUAGE;
-
-    // Whitelist-only: this value is interpolated into the LLM prompt.
-    const supportedLanguage = isOriginal
-      ? undefined
-      : SUPPORTED_TRANSCRIPT_LANGUAGES.find(l => l.code === language);
-    if (!isOriginal && !supportedLanguage) {
-      res.status(400).json({ success: false, error: 'Unsupported language' });
-      return;
+    if (!call) {
+      logger.warn(`[${callId}] download_transcript_call_not_found | user_id=${userId}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Call not found' } };
     }
 
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
-        res.status(403).json({ success: false, error: 'You do not have access to this call' });
-        return;
-      }
-
-      if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      // An admin-unlinked transcript still sits in storage (translations included); treat it as absent.
-      const transcript = isTranscriptUnlinked(call) ? null : await transcriptService.getTranscriptContent(callId);
-      if (transcript === null) {
-        res.status(404).json({ success: false, error: 'Transcript not available for this call' });
-        return;
-      }
-
-      if (isOriginal) {
-        res.status(200).json({ success: true, status: 'ready', text: transcript });
-        return;
-      }
-
-      // Disabled (LLM)
-      res.status(400).json({ success: false, error: 'Unsupported language' });
-      return;
-      // Disabled (LLM)
-      // // Non-null: whitelist check above already returned otherwise.
-      // const languageCode = supportedLanguage!.code;
-
-      // const cached = await transcriptService.getTranslatedTranscript(callId, languageCode);
-      // if (cached !== null) {
-      //   res.status(200).json({ success: true, status: 'ready', text: cached });
-      //   return;
-      // }
-
-      // const basePath = isRecording(call) ? `/recordings/${call.externalId}` : `/calls/${call.externalId}/detail`;
-      // const actionUrl = `${basePath}?${new URLSearchParams({ lang: languageCode })}`;
-      // transcriptService.translateTranscriptInBackground(
-      //   call.externalId,
-      //   languageCode,
-      //   transcript,
-      //   supportedLanguage!.label,
-      //   userId,
-      //   actionUrl,
-      // );
-
-      // res.status(202).json({ success: true, status: 'pending' });
-    } catch (error) {
-      logger.error(`[${callId}] Failed to translate transcript`, error);
-      res.status(500).json({ success: false, error: 'Failed to translate transcript' });
+    if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
+      return { ok: false, status: 403, body: { success: false, error: 'You do not have access to this call' } };
     }
-  };
+
+    if (!(await this.assertCanViewCallRecordings(callId, userId))) {
+      return { ok: false, status: 403, body: { success: false, error: 'Access denied' } };
+    }
+
+    logger.info(`[${callId}] download_transcript_call_found | call_status=${call.status}, created_by=${call.createdByUserId}`);
+
+    const transcriptPath = call.transcript;
+
+    if (!transcriptPath || typeof transcriptPath !== 'string') {
+      logger.warn(`[${callId}] download_transcript_invalid_path | path=${transcriptPath}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Transcript not available for this call' } };
+    }
+
+    const normalizedPath = normalizeStoragePath(transcriptPath);
+    const transcriptBuffer = await transcriptService.downloadFormattedTranscript(callId, normalizedPath);
+
+    if (!transcriptBuffer) {
+      logger.warn(`[${callId}] download_transcript_not_available | path=${normalizedPath}`);
+      return { ok: false, status: 404, body: { success: false, error: 'Transcript not available for this call' } };
+    }
+
+    logger.info(`[${callId}] download_transcript_buffer_received | buffer_size=${transcriptBuffer.length} bytes`);
+
+    return { ok: true, buffer: transcriptBuffer };
+  }
 
   /**
    * GET /api/calls/:callId/download-recording
    * Download call recording (redirects to signed GCS URL)
    */
-  downloadRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
+  downloadRecording = controller(api.calls.downloadRecording, async (input, reply) => {
+    const userId = input.user?.id;
+    const { callId } = input.params;
 
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
     if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
+      throw new ContractError(400, { success: false, error: 'Call ID is required' });
     }
 
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       // Single-recording download path (used by the headless recording player and
       // legacy links): resolve the call's most recent UPLOADED recording.
       const latest = await repositories.callRecordings.findLatestUploadedByCallId(call.id);
       if (!latest) {
-        res.status(404).json({ success: false, error: 'No recording available for this call' });
-        return;
+        throw new ContractError(404, { success: false, error: 'No recording available for this call' });
       }
 
       if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
 
       const recording = await callRecordingService.streamRecordingById(latest.id);
       if (!recording) {
         logger.warn(`[${callId}] download_recording_no_file | user_id=${userId}, recordingId=${latest.id}`);
-        res.status(404).json({ success: false, error: 'Recording file not found in storage' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Recording file not found in storage' });
       }
 
       const mimetype = latest.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-      res.setHeader('Content-Type', mimetype);
-      res.setHeader('Content-Disposition', `attachment; filename="${recording.filename}"`);
-      recording.stream.pipe(res);
+      reply.header('Content-Type', mimetype);
+      reply.header('Content-Disposition', `attachment; filename="${recording.filename}"`);
+      // The framework pipes the stream (and ends the response if storage fails mid-stream).
+      return file(recording.stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[${callId}] download_recording_failed | user_id=${userId}, error=${error}`);
-      res.status(500).json({ success: false, error: 'Failed to download recording' });
+      throw new ContractError(500, { success: false, error: 'Failed to download recording' });
     }
-  };
+  });
 
   /**
    * POST /api/calls/:callId/generate-prd
    * Generate PRD from call transcript and post to conversation as Canvas
    */
-  // POST /api/calls/:callId/notes-canvas - Get or lazily create the call's collaborative notes canvas.
-  // Recurring series share one canvas across all occurrences.
-  getOrCreateNotesCanvas = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call || isRecording(call)) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-      if (call.workspaceId !== req.user!.workspaceId || !(await callShareService.isCallAudience(call, userId))) {
-        res.status(403).json({ success: false, error: 'You do not have access to this call' });
-        return;
-      }
-
-      const canvasId = await callNotesCanvasService.getOrCreate(call, userId);
-      res.json({ success: true, canvasId, isSeriesCanvas: Boolean(call.recurringSeriesId) });
-    } catch (error) {
-      logger.error(`[${callId}] call_notes_canvas_get_or_create_failed`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      res.status(500).json({ success: false, error: 'Failed to open call notes' });
-    }
-  };
-
   generatePRD = async (req: Request, res: Response): Promise<void> => {
     const userId = req.user?.id;
     const { callId } = req.params;
@@ -2561,255 +1645,6 @@ export class CallController {
   };
 
   /**
-   * POST /api/calls/:callId/invite
-   * Invite users to an active call - creates call_participants with INVITED status
-   * This enables notifications for invited users (mirrors Zero mutator behavior)
-   */
-  inviteUsers = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-    const { userIds } = req.body;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    if (!Array.isArray(userIds) || userIds.length === 0) {
-      res.status(400).json({ success: false, error: 'userIds array is required' });
-      return;
-    }
-
-    try {
-      // Get call by externalId
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      const callerParticipant = await repositories.calls.findParticipant(call.id, userId);
-      if (!callerParticipant && call.createdByUserId !== userId) {
-        res.status(403).json({ success: false, error: 'You are not a participant of this call' });
-        return;
-      }
-
-      if (call.status !== 'ACTIVE') {
-        res.status(400).json({ success: false, error: 'Call is not active' });
-        return;
-      }
-
-      const now = new Date();
-      const invitedUserIds: string[] = [];
-      const db = DatabaseClient.getInstance();
-
-      // Invitees are resolved within the caller's workspace.
-      const callerWorkspaceId = req.user?.workspaceId;
-      if (!callerWorkspaceId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-      const invitableUsers = await db.user.findMany({
-        where: { id: { in: userIds as string[] }, workspaceId: callerWorkspaceId },
-        select: { id: true },
-      });
-      const invitableUserIds = new Set(invitableUsers.map(u => u.id));
-      const rejectedUserIds = (userIds as string[]).filter(id => !invitableUserIds.has(id));
-      if (rejectedUserIds.length > 0) {
-        logger.warn(
-          `[${callId}] invite_users_rejected_out_of_workspace | count=${rejectedUserIds.length} caller=${userId}`,
-        );
-      }
-
-      // Process each user
-      for (const targetUserId of userIds) {
-        if (!invitableUserIds.has(targetUserId)) {
-          continue;
-        }
-        // Check if participant already exists
-        const existingParticipant = await repositories.calls.findParticipant(call.id, targetUserId);
-
-        if (existingParticipant) {
-          // Re-invite: update to INVITED if not currently accepted/active
-          if (existingParticipant.response !== InvitationResponse.ACCEPTED || existingParticipant.leftAt !== null) {
-            await db.callParticipant.update({
-              where: { id: existingParticipant.id },
-              data: {
-                response: InvitationResponse.INVITED,
-                ringStatus: RingStatus.CALLING,
-                // An explicit invite rings even if the call was scheduled not to.
-                ringNotification: null,
-                invitedBy: userId,
-                invitedAt: now,
-                respondedAt: null,
-                joinedAt: null,
-                leftAt: null,
-              },
-            });
-            queueCallVespaFeed(call.id, { source: CallVespaFeedSource.CallControllerInviteParticipantsReinvite });
-            invitedUserIds.push(targetUserId);
-          }
-          // Already accepted and in call - skip
-        } else {
-          // Create new participant invitation
-          await repositories.calls.createParticipant({
-            id: uuidv4(),
-            callId: call.id,
-            userId: targetUserId,
-            invitedBy: userId,
-            invitedAt: now,
-            response: InvitationResponse.INVITED,
-            ringStatus: RingStatus.CALLING,
-          });
-          invitedUserIds.push(targetUserId);
-        }
-      }
-
-      logger.info(`User ${userId} invited ${invitedUserIds.length} user(s) to call ${callId}`);
-
-      // Notify all connected clients that participants changed
-      if (invitedUserIds.length > 0) {
-        void livekitService.sendParticipantsChanged(callId);
-      }
-
-      res.json({
-        success: true,
-        invitedCount: invitedUserIds.length,
-        invitedUserIds,
-      });
-    } catch (error) {
-      logger.error('Failed to invite users to call:', error);
-      res.status(500).json({ success: false, error: 'Failed to invite users' });
-    }
-  };
-
-  /**
-   * POST /api/calls/:callId/decline
-   * Decline an incoming call
-   */
-  declineCall = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    logger.info(`[CallController] Declining call ${callId} for user ${userId}`);
-
-    try {
-      // Find call by external ID
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        logger.warn(`[CallController] Call not found for decline: ${callId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      // Find participant record
-      const participant = await repositories.calls.findParticipant(call.id, userId);
-
-      if (!participant) {
-        logger.warn(`[CallController] Participant not found for decline: callId=${callId}, userId=${userId}`);
-        res.status(404).json({ success: false, error: 'Participant not found' });
-        return;
-      }
-
-      // Only update if currently invited (don't overwrite ACCEPTED/MISSED)
-      if (participant.response === InvitationResponse.INVITED) {
-        await db.callParticipant.update({
-          where: { id: participant.id },
-          data: {
-            response: InvitationResponse.DECLINED,
-            respondedAt: new Date(),
-          }
-        });
-        queueCallVespaFeed(participant.callId, { source: CallVespaFeedSource.CallControllerDeclineCallInvitation });
-
-        // Trigger side effects manually as Zero mutator won't catch this API update in time/context
-        // This ensures notifications are cancelled and other participants are updated if needed
-        await callSideEffectService.handleParticipantResponse(participant.id, InvitationResponse.DECLINED);
-
-        logger.info(`User ${userId} declined call ${callId}`);
-      } else {
-        logger.info(`User ${userId} attempted to decline call ${callId} but status was ${participant.response}`);
-      }
-
-      res.json({ success: true });
-    } catch (error) {
-      logger.error('Failed to decline call:', error);
-      res.status(500).json({ success: false, error: 'Failed to decline call' });
-    }
-  };
-
-  /**
-   * POST /api/calls/:callId/ring-status
-   * Callee device reports it is ringing, or BUSY when the ring arrives silenced.
-   * Mirrors the Zero `calls.updateRingStatus` mutator for clients that have no Zero
-   * connection when the call arrives (native app woken by a VoIP push).
-   */
-  updateRingStatus = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    try {
-      const { ringStatus } = UpdateRingStatusSchema.parse(req.body);
-
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        logger.warn(`[CallController] Call not found for ring status: ${callId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      const participant = await repositories.calls.findParticipant(call.id, userId);
-      if (!participant) {
-        logger.warn(`[CallController] Participant not found for ring status: callId=${callId}, userId=${userId}`);
-        res.status(404).json({ success: false, error: 'Participant not found' });
-        return;
-      }
-
-      // No-op unless still INVITED; a reported RINGING does not replace BUSY.
-      const count = await repositories.calls.updateParticipantRingStatus(participant.id, ringStatus);
-
-      if (count > 0) {
-        logger.info(`User ${userId} reported ring status ${ringStatus} for call ${callId}`);
-      }
-
-      res.json({ success: true });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({ success: false, error: error.issues[0]?.message || 'Invalid request body' });
-        return;
-      }
-
-      logger.error('Failed to update ring status:', error);
-      res.status(500).json({ success: false, error: 'Failed to update ring status' });
-    }
-  };
-
-  /**
    * POST /api/calls/:callId/leave
    * Legacy endpoint for backward compatibility with older app versions
    * Returns success immediately without performing any action
@@ -2821,254 +1656,10 @@ export class CallController {
   };
 
   /**
-   * POST /api/calls/:callId/end-for-all
-   * Host ends the call for everyone by removing all participants from LiveKit room
-   * The webhook will handle marking participants as left and updating call status
-   */
-  endCallForAll = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        logger.warn(`[CallController] Call not found for end-for-all: ${callId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      if (call.createdByUserId !== userId) {
-        logger.warn(`[CallController] User ${userId} attempted to end call ${callId} but is not the host`);
-        res.status(403).json({ success: false, error: 'Only the call host can end the call for everyone' });
-        return;
-      }
-
-      // Remove all participants from LiveKit room
-      // The webhook will handle marking participants as left and ending the call
-      try {
-        const participants = await livekitService.listParticipants(callId);
-
-        // Filter out LiveKit agents (default pattern: agent-<id>)
-        const participantsToRemove = participants.filter(participant =>
-          !participant.identity.startsWith('agent-')
-        );
-
-        const removalPromises = participantsToRemove.map(participant =>
-          livekitService.removeParticipant(callId, participant.identity)
-            .catch(error => {
-              logger.warn(`[CallController] Failed to remove participant ${participant.identity}:`, error);
-            })
-        );
-
-        await Promise.all(removalPromises);
-
-      } catch (liveKitError) {
-        logger.warn(`[CallController] Failed to remove participants from room ${callId}:`, liveKitError);
-      }
-
-      logger.info(`[CallController] Host ${userId} successfully removed all participants from call ${callId}`);
-      res.json({ success: true });
-    } catch (error) {
-      logger.error('Failed to end call for all:', error);
-      res.status(500).json({ success: false, error: 'Failed to end call for everyone' });
-    }
-  };
-
-  /**
-   * Helper method to mute microphones for specified participants
-   * @param roomName - The LiveKit room name (callId)
-   * @param identities - Array of participant identities to mute
-   * @returns Number of tracks muted
-   */
-  private async muteParticipantMicrophones(roomName: string, identities: string[]): Promise<number> {
-    const participants = await livekitService.listParticipants(roomName);
-    const identitySet = new Set(identities);
-
-    const muteRequests: Promise<void>[] = [];
-    for (const participant of participants) {
-      if (!identitySet.has(participant.identity)) {
-        logger.info(
-          `[CallController] muteParticipantMicrophones SKIPPING participant | roomName=${roomName}, identity=${participant.identity}, name=${participant.name} not in identitySet`,
-        );
-        continue;
-      }
-
-
-      for (const track of participant.tracks || []) {
-        if (track.source === TrackSource.MICROPHONE && !track.muted) {
-          logger.info(`[CallController] muteParticipantMicrophones MUTING track | roomName=${roomName}, identity=${participant.identity}, trackSid=${track.sid}`);
-          muteRequests.push(livekitService.muteTrack(roomName, participant.identity, track.sid, true));
-        }
-      }
-    }
-
-    const results = await Promise.allSettled(muteRequests);
-    const mutedCount = results.filter(({ status }) => status === 'fulfilled').length;
-    const failedCount = results.length - mutedCount;
-    if (failedCount > 0) {
-      logger.warn(
-        `[CallController] muteParticipantMicrophones partial failure | roomName=${roomName}, failedCount=${failedCount}, attempted=${muteRequests.length}`,
-      );
-    }
-
-    return mutedCount;
-  }
-
-  // POST /api/calls/:callId/mute-all
-  muteAllParticipants = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const userName = req.user?.name;
-    const userEmail = req.user?.email;
-    const { callId } = req.params;
-
-    logger.info(`[CallController] mute-all request received | callId=${callId}, requestingUserId=${userId}, requestingUserName=${userName}, requestingUserEmail=${userEmail}`);
-
-    if (!userId) {
-      logger.warn(`[CallController] mute-all unauthorized | callId=${callId}`);
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      // 1. Validate call exists
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        logger.warn(`[CallController] mute-all call not found | callId=${callId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      logger.info(`[CallController] mute-all call found | callId=${callId}, createdByUserId=${call.createdByUserId}`);
-
-      // 2. Host-only check
-      if (call.createdByUserId !== userId) {
-        logger.warn(`[CallController] mute-all not host | callId=${callId}, userId=${userId}, hostId=${call.createdByUserId}`);
-        res.status(403).json({
-          success: false,
-          error: 'Only the call host can mute all participants',
-        });
-        return;
-      }
-
-      // 3. Get LiveKit participants and collect identities to mute (exclude host & agents)
-      const participants = await livekitService.listParticipants(callId);
-      const identitiesToMute = participants
-        .filter(p => p.identity !== userId && !p.identity.startsWith('agent-'))
-        .map(p => p.identity);
-
-      logger.info(`[CallController] mute-all identities to mute | callId=${callId}, count=${identitiesToMute.length}, identities=${identitiesToMute.join(', ')}`);
-
-      // 4. Mute all collected participants
-      const mutedCount = await this.muteParticipantMicrophones(callId, identitiesToMute);
-
-      logger.info(`[CallController] mute-all completed | callId=${callId}, mutedCount=${mutedCount}`);
-      void livekitService.sendParticipantsChanged(callId);
-
-      res.json({ success: true, mutedCount });
-    } catch (error) {
-      logger.error(`[CallController] mute-all failed | callId=${callId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to mute participants' });
-    }
-  };
-
-  /**
-   * POST /api/calls/:callId/mute-participant
-   * Mute a specific participant's microphone (host only)
-   */
-  muteParticipant = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const userName = req.user?.name;
-    const userEmail = req.user?.email;
-    const { callId } = req.params;
-    const { participantUserId } = req.body;
-
-    logger.info(`[CallController] mute-participant request received | callId=${callId}, targetUserId=${participantUserId}, requestingUserId=${userId}, requestingUserName=${userName}, requestingUserEmail=${userEmail}`);
-
-    if (!userId) {
-      logger.warn(`[CallController] mute-participant unauthorized | callId=${callId}`);
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!participantUserId) {
-      logger.warn(`[CallController] mute-participant missing participantUserId | callId=${callId}`);
-      res.status(400).json({ success: false, error: 'participantUserId is required' });
-      return;
-    }
-
-    try {
-      // 1. Validate call exists
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        logger.warn(`[CallController] mute-participant call not found | callId=${callId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      logger.info(`[CallController] mute-participant call found | callId=${callId}, createdByUserId=${call.createdByUserId}`);
-
-      // 2. Host-only check
-      if (call.createdByUserId !== userId) {
-        logger.warn(`[CallController] mute-participant not host | callId=${callId}, userId=${userId}, hostId=${call.createdByUserId}`);
-        res.status(403).json({
-          success: false,
-          error: 'Only the call host can mute participants',
-        });
-        return;
-      }
-
-      // 3. Prevent host from muting themselves
-      if (participantUserId === userId) {
-        logger.warn(`[CallController] mute-participant cannot mute self | callId=${callId}, userId=${userId}`);
-        res.status(400).json({
-          success: false,
-          error: 'Cannot mute yourself',
-        });
-        return;
-      }
-
-      // 4. Prevent muting agents
-      if (participantUserId.startsWith('agent-')) {
-        logger.warn(`[CallController] mute-participant cannot mute agent | callId=${callId}, targetUserId=${participantUserId}`);
-        res.status(400).json({
-          success: false,
-          error: 'Cannot mute agents',
-        });
-        return;
-      }
-
-      // 5. Mute the participant's microphone
-      const mutedCount = await this.muteParticipantMicrophones(callId, [participantUserId]);
-
-      if (mutedCount === 0) {
-        logger.info(`[CallController] mute-participant no audio track to mute | callId=${callId}, targetUserId=${participantUserId}`);
-      }
-
-      logger.info(`[CallController] mute-participant completed | callId=${callId}, targetUserId=${participantUserId}, mutedCount=${mutedCount}`);
-      void livekitService.sendParticipantsChanged(callId);
-
-      res.json({ success: true });
-    } catch (error) {
-      logger.error(`[CallController] mute-participant failed | callId=${callId}, targetUserId=${participantUserId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to mute participant' });
-    }
-  };
-
-  /**
    * Ensure the user is a participant of (or the creator of) the call.
    * Any participant may start/stop recordings — recording is no longer host-only.
    */
-  private async assertCallParticipant(callId: string, userId: string): Promise<boolean> {
+  async assertCallParticipant(callId: string, userId: string): Promise<boolean> {
     const call = await repositories.calls.findByExternalId(callId);
     if (!call) return false;
     if (call.createdByUserId === userId) return true;
@@ -3082,368 +1673,51 @@ export class CallController {
    * channel members can view/download them even if they didn't join the call.
    * Mutating ops (start/stop/rename/delete) stay participant/starter-gated.
    */
-  private async assertCanViewCallRecordings(callId: string, userId: string): Promise<boolean> {
+  async assertCanViewCallRecordings(callId: string, userId: string): Promise<boolean> {
     const call = await repositories.calls.findByExternalId(callId);
     return !!call && callShareService.canViewRecordings(call, userId);
   }
 
   /**
-   * GET /api/calls/:callId/recordings
-   * The call's recording sessions, newest first, minus soft-deleted ones. Same
-   * audience as the recording itself. `startedAt`/`endedAt` are wall-clock, which is
-   * what lets the call timeline draw when recording was running.
-   */
-  listCallRecordings = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-      if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-
-      const recordings = await repositories.callRecordings.listByCallId(call.id);
-      res.json({
-        success: true,
-        recordings: recordings.map((recording) => ({
-          id: recording.id,
-          name: recording.name,
-          recordingType: recording.recordingType,
-          status: recording.status,
-          startedAt: recording.startedAt,
-          endedAt: recording.endedAt,
-          durationMs: recording.endedAt
-            ? new Date(recording.endedAt).getTime() - new Date(recording.startedAt).getTime()
-            : null,
-        })),
-      });
-    } catch (error) {
-      logger.error(`[CallController] listCallRecordings failed | callId=${callId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to list recordings' });
-    }
-  };
-
-  /**
-   * POST /api/calls/:callId/recording/start
-   * Any participant may start a recording. The DB partial unique index enforces a
-   * single ACTIVE recording per call, so concurrent starts collapse to one egress.
-   * Body: { recordingType?, name? }.
-   */
-  
-  startCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-    const { recordingType = RecordingType.AUDIO_SCREEN, name } = req.body as { recordingType?: RecordingType; name?: string };
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!isRecordingType(recordingType)) {
-      res.status(400).json({ success: false, error: `Invalid recordingType. Must be one of: ${Object.values(RecordingType).join(', ')}` });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      if (!(await this.assertCallParticipant(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Only call participants can start recording' });
-        return;
-      }
-
-      // The recording workers sit outside the trust boundary and cannot decrypt E2EE media.
-      if (callEncryptionService.isCallEncrypted(call)) {
-        res.status(409).json({
-          success: false,
-          error: 'Recording is not available on end-to-end encrypted calls',
-          code: 'CALL_ENCRYPTED',
-        });
-        return;
-      }
-
-      const result = await callRecordingService.startRecording({
-        call,
-        recordingType,
-        startedBy: userId,
-        name: name ?? null,
-      });
-
-      if (!result) {
-        res.status(500).json({ success: false, error: 'Failed to start recording' });
-        return;
-      }
-
-      const { recording, alreadyActive } = result;
-
-      // Room-metadata indicator is published inside callRecordingService.startRecording
-      // so every start path (incl. non-HTTP callers) stays consistent.
-
-      logger.info(`[CallController] startCallRecording | callId=${callId}, recordingId=${recording.id}, recordingType=${recordingType}, alreadyActive=${alreadyActive}, userId=${userId}`);
-      res.json({
-        success: true,
-        alreadyActive,
-        recording: {
-          id: recording.id,
-          name: recording.name,
-          recordingType: recording.recordingType,
-          status: recording.status,
-          startedBy: recording.startedBy,
-          startedAt: recording.startedAt,
-        },
-      });
-    } catch (error) {
-      logger.error(`[CallController] startCallRecording failed | callId=${callId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to start recording' });
-    }
-  };
-
-  /**
-   * POST /api/calls/:callId/recording/stop
-   * Stops the call's active recording. Only the participant who started it may stop
-   * it. Optional `name` renames the recording at stop (the rename popup).
-   * Body: { recordingId?, name? } — recordingId defaults to the call's active recording.
-   */
-  stopCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-    const { recordingId, name } = req.body as { recordingId?: string; name?: string };
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      const recording = recordingId
-        ? await repositories.callRecordings.findById(recordingId)
-        : await repositories.callRecordings.findActiveByCallId(call.id);
-
-      if (!recording || recording.callId !== call.id || recording.status !== 'RECORDING_ACTIVE') {
-        res.status(404).json({ success: false, error: 'No active recording found for this call' });
-        return;
-      }
-
-      // Starter-only authz.
-      if (recording.startedBy && recording.startedBy !== userId) {
-        res.status(403).json({ success: false, error: 'Only the participant who started the recording can stop it' });
-        return;
-      }
-
-      if (name && name.trim()) {
-        await repositories.callRecordings.rename(recording.id, name.trim());
-      }
-
-      // stopRecording clears the room-metadata indicator (every stop path) and the
-      // egress_ended webhook finalizes the file + posts it to the thread.
-      await callRecordingService.stopRecording(recording, call.externalId);
-
-      logger.info(`[CallController] stopCallRecording | callId=${callId}, recordingId=${recording.id}, userId=${userId}`);
-      res.json({ success: true, recordingId: recording.id });
-    } catch (error) {
-      logger.error(`[CallController] stopCallRecording failed | callId=${callId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to stop recording' });
-    }
-  };
-
-  /**
-   * PATCH /api/calls/:callId/recordings/:recordingId
-   * Rename a recording. Starter-only. Body: { name }.
-   */
-  renameCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId, recordingId } = req.params;
-    const { name } = req.body as { name?: string };
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-    if (!name || !name.trim()) {
-      res.status(400).json({ success: false, error: 'name is required' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      const recording = await repositories.callRecordings.findById(recordingId);
-      if (!call || !recording || recording.callId !== call.id) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
-      }
-      if (!(await this.assertCallParticipant(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
-      }
-      // Starter-only, fail closed: a null startedBy (e.g. starter hard-deleted) means nobody qualifies.
-      if (recording.startedBy !== userId) {
-        res.status(403).json({ success: false, error: 'Only the participant who started the recording can rename it' });
-        return;
-      }
-
-      const updated = await repositories.callRecordings.rename(recording.id, name.trim());
-      // Keep the recording's attachment filename in sync with the new name.
-      void callRecordingService.updateRecordingFilename(call.externalId, call.title || updated.name || 'Recording');
-
-      res.json({ success: true, recording: { id: updated.id, name: updated.name } });
-    } catch (error) {
-      logger.error(`[CallController] renameCallRecording failed | callId=${callId}, recordingId=${recordingId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to rename recording' });
-    }
-  };
-
-  /**
-   * DELETE /api/calls/:callId/recordings/:recordingId
-   * Soft-delete a recording (status → DELETED, file + attachment + thread message
-   * removed, row kept for audit). Starter-only.
-   */
-  deleteCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId, recordingId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-      const recording = await repositories.callRecordings.findById(recordingId);
-      if (!call || !recording || recording.callId !== call.id) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
-      }
-      if (recording.startedBy && recording.startedBy !== userId) {
-        res.status(403).json({ success: false, error: 'Only the participant who started the recording can delete it' });
-        return;
-      }
-
-      await callRecordingService.deleteRecording(recording);
-      logger.info(`[CallController] deleteCallRecording | callId=${callId}, recordingId=${recordingId}, userId=${userId}`);
-      res.json({ success: true });
-    } catch (error) {
-      logger.error(`[CallController] deleteCallRecording failed | callId=${callId}, recordingId=${recordingId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to delete recording' });
-    }
-  };
-
-  /**
    * GET /api/calls/:callId/recordings/:recordingId/download
    * Stream a specific recording file. Any call participant or channel member may download.
    */
-  downloadCallRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId, recordingId } = req.params;
+  downloadCallRecording = controller(api.calls.downloadCallRecording, async (input, reply) => {
+    const userId = input.user?.id;
+    const { callId, recordingId } = input.params;
 
     if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
+      throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
     try {
       const call = await repositories.calls.findByExternalId(callId);
       const recording = await repositories.callRecordings.findById(recordingId);
       if (!call || !recording || recording.callId !== call.id) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Recording not found' });
       }
       if (!(await this.assertCanViewCallRecordings(callId, userId))) {
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
 
-      const file = await callRecordingService.streamRecordingById(recordingId);
-      if (!file) {
-        res.status(404).json({ success: false, error: 'Recording file not found in storage' });
-        return;
+      const recordingFile = await callRecordingService.streamRecordingById(recordingId);
+      if (!recordingFile) {
+        throw new ContractError(404, { success: false, error: 'Recording file not found in storage' });
       }
 
       const mimetype = recording.recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-      res.setHeader('Content-Type', mimetype);
-      res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
-      file.stream.pipe(res);
+      reply.header('Content-Type', mimetype);
+      reply.header('Content-Disposition', `attachment; filename="${recordingFile.filename}"`);
+      // The framework pipes the stream (and ends the response if storage fails mid-stream).
+      return file(recordingFile.stream as Readable);
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[CallController] downloadCallRecording failed | callId=${callId}, recordingId=${recordingId}, error=`, error);
-      res.status(500).json({ success: false, error: 'Failed to download recording' });
+      throw new ContractError(500, { success: false, error: 'Failed to download recording' });
     }
-  };
+  });
 
-  /**
-   * DELETE /api/calls/recordings/:callId
-   * Delete HEADLESS recording + update messages with placeholder
-   */
-  deleteRecording = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const call = await repositories.calls.findByExternalId(callId);
-
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Recording not found' });
-        return;
-      }
-
-      if (call.createdByUserId !== userId) {
-        res.status(403).json({ success: false, error: 'You can only delete your own recordings' });
-        return;
-      }
-
-      if (call.callType !== CallType.HEADLESS) {
-        res.status(400).json({ success: false, error: 'Only recordings can be deleted' });
-        return;
-      }
-
-      // Deleting mid-recording only removes the DB rows: the LiveKit room, egress and
-      // transcription agent keep running, every later webhook 404s on "Call not found",
-      // and the audio + transcript end up orphaned in storage. Refuse until it has ended.
-      if (call.status === CallStatus.ACTIVE) {
-        res.status(409).json({
-          success: false,
-          error: 'Recording is still in progress. Stop it before deleting.',
-        });
-        return;
-      }
-
-      await this.deleteHeadlessRecordingCascade(call);
-
-      logger.info(`User ${userId} deleted HEADLESS recording ${callId}`);
-
-      res.json({ success: true });
-    } catch (error) {
-      logger.error('Failed to delete recording:', error);
-      res.status(500).json({ success: false, error: 'Failed to delete recording' });
-    }
-  };
-
-  private deleteHeadlessRecordingCascade = async (
+  deleteHeadlessRecordingCascade = async (
     call: { id: string; externalId: string; metadata: Prisma.JsonValue | null; createdByUserId: string },
   ): Promise<void> => {
     const db = DatabaseClient.getInstance();
@@ -3548,102 +1822,13 @@ export class CallController {
     void queueRecordingTranscriptDelete(call);
   };
 
-
-  bulkDeleteRecordings = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    const { callIds } = req.body as { callIds?: unknown };
-
-    if (
-      !Array.isArray(callIds) ||
-      callIds.length === 0 ||
-      !callIds.every(id => typeof id === 'string' && id.length > 0)
-    ) {
-      res.status(400).json({ success: false, error: 'callIds must be a non-empty array of recording ids' });
-      return;
-    }
-
-    // Cap batch size so a single request can't kick off an unbounded cascade.
-    const MAX_BULK_DELETE = 100;
-    const uniqueIds = [...new Set(callIds as string[])];
-    if (uniqueIds.length > MAX_BULK_DELETE) {
-      res.status(400).json({
-        success: false,
-        error: `Cannot delete more than ${MAX_BULK_DELETE} recordings at once`,
-      });
-      return;
-    }
-
-    try {
-      const db = DatabaseClient.getInstance();
-
-      // One query: only the caller's own HEADLESS recordings among the requested ids.
-      const owned = await db.call.findMany({
-        where: {
-          externalId: { in: uniqueIds },
-          createdByUserId: userId,
-          callType: CallType.HEADLESS,
-        },
-        select: { id: true, externalId: true, status: true, metadata: true, createdByUserId: true },
-      });
-
-      const ownedByExternalId = new Map(owned.map(c => [c.externalId, c]));
-
-      const deleted: string[] = [];
-      const failed: Array<{ callId: string; reason: string }> = [];
-
-      // Ids we can't touch — surface them rather than silently dropping.
-      for (const id of uniqueIds) {
-        if (!ownedByExternalId.has(id)) {
-          failed.push({ callId: id, reason: 'Recording not found or not deletable' });
-        }
-      }
-
-      // Same rule as the single delete: an in-progress recording is not deletable yet.
-      const deletable = owned.filter(call => {
-        if (call.status !== CallStatus.ACTIVE) return true;
-        failed.push({ callId: call.externalId, reason: 'Recording is still in progress' });
-        return false;
-      });
-
-      // Delete each owned recording independently so one failure doesn't abort the rest.
-      const results = await Promise.allSettled(
-        deletable.map(call => this.deleteHeadlessRecordingCascade(call)),
-      );
-
-      results.forEach((result, index) => {
-        const call = deletable[index]!;
-        if (result.status === 'fulfilled') {
-          deleted.push(call.externalId);
-        } else {
-          logger.error(`[CallController] bulkDeleteRecordings failed for ${call.externalId}:`, result.reason);
-          failed.push({ callId: call.externalId, reason: 'Failed to delete recording' });
-        }
-      });
-
-      logger.info(
-        `User ${userId} bulk-deleted recordings | requested=${uniqueIds.length}, deleted=${deleted.length}, failed=${failed.length}`,
-      );
-
-      res.json({ success: true, deleted, failed });
-    } catch (error) {
-      logger.error('Failed to bulk delete recordings:', error);
-      res.status(500).json({ success: false, error: 'Failed to delete recordings' });
-    }
-  };
-
   /**
    * POST /api/calls/:callId/save-whiteboard
    * Idempotently saves an in-call whiteboard PNG page as a call thread reply.
    */
-  saveWhiteboardAttachment = async (req: Request, res: Response): Promise<void> => {
-    const uploadedFile = req.file as Express.Multer.File | undefined;
-    const rawCallId = typeof req.params.callId === 'string' ? req.params.callId : 'unknown';
+  saveWhiteboardAttachment = controller(api.calls.saveWhiteboard, { upload: saveWhiteboardUpload }, async (input) => {
+    const uploadedFile = input.files?.[0];
+    const rawCallId = typeof input.params.callId === 'string' ? input.params.callId : 'unknown';
 
     const cleanupUploadedFile = async (): Promise<void> => {
       if (!uploadedFile?.path) return;
@@ -3658,21 +1843,20 @@ export class CallController {
     };
 
     const validationResult = SaveWhiteboardAttachmentSchema.safeParse({
-      userId: req.user?.id,
-      requestWorkspaceId: req.user?.workspaceId,
-      callId: req.params.callId,
+      userId: input.user?.id,
+      requestWorkspaceId: input.user?.workspaceId,
+      callId: input.params.callId,
       file: uploadedFile,
-      body: req.body,
+      body: input.body,
     });
     if (!validationResult.success) {
       await cleanupUploadedFile();
       const firstIssue = validationResult.error.issues[0];
       const isUnauthorized = firstIssue?.path[0] === 'userId';
-      res.status(isUnauthorized ? 401 : 400).json({
+      throw new ContractError(isUnauthorized ? 401 : 400, {
         success: false,
         error: firstIssue?.message ?? 'Invalid whiteboard save request',
       });
-      return;
     }
 
     const {
@@ -3691,15 +1875,13 @@ export class CallController {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {
         await cleanupUploadedFile();
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       const participant = await repositories.calls.findParticipant(call.id, userId);
       if (!participant) {
         await cleanupUploadedFile();
-        res.status(403).json({ success: false, error: 'Access denied' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Access denied' });
       }
 
       const callMetadata = call.metadata as { conversationId?: string; systemMessageId?: string } | null;
@@ -3707,15 +1889,13 @@ export class CallController {
       const callMessageId = callMetadata?.systemMessageId;
       if (!conversationId || !callMessageId) {
         await cleanupUploadedFile();
-        res.status(404).json({ success: false, error: 'Call message not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call message not found' });
       }
 
       const conversation = await repositories.conversations.findById(conversationId);
       if (!conversation) {
         await cleanupUploadedFile();
-        res.status(404).json({ success: false, error: 'Call conversation not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call conversation not found' });
       }
 
       const workspaceId = conversation.workspaceId;
@@ -3726,8 +1906,7 @@ export class CallController {
           userId,
         });
         await cleanupUploadedFile();
-        res.status(500).json({ success: false, error: 'Call workspace not found' });
-        return;
+        throw new ContractError(500, { success: false, error: 'Call workspace not found' });
       }
       if (requestWorkspaceId && requestWorkspaceId !== workspaceId) {
         logger.warn(`[${callId}] save_whiteboard_workspace_mismatch`, {
@@ -3738,8 +1917,7 @@ export class CallController {
           userId,
         });
         await cleanupUploadedFile();
-        res.status(403).json({ success: false, error: 'Invalid workspace' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Invalid workspace' });
       }
 
       const xyneAutomaticBot = await this.getOrCreateBotUser(workspaceId);
@@ -3765,8 +1943,7 @@ export class CallController {
 
       if (alreadyExists) {
         await cleanupUploadedFile();
-        res.json({ success: true, attachmentId: attachment.id, alreadyExists: true, pageId });
-        return;
+        return { success: true as const, attachmentId: attachment.id, alreadyExists: true as const, pageId };
       }
 
       logger.info(`[${callId}] save_whiteboard_attachment_created`, {
@@ -3777,13 +1954,14 @@ export class CallController {
         botUserId: xyneAutomaticBot.id,
       });
 
-      res.json({ success: true, attachmentId: attachment.id, pageId });
+      return { success: true as const, attachmentId: attachment.id, pageId };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`Failed to save whiteboard attachment for call ${callId}:`, error);
       await cleanupUploadedFile();
-      res.status(500).json({ success: false, error: 'Failed to save whiteboard attachment' });
+      throw new ContractError(500, { success: false, error: 'Failed to save whiteboard attachment' });
     }
-  };
+  });
 
   /**
    * POST /api/calls/:callId/pulse-actionable
@@ -3921,80 +2099,6 @@ export class CallController {
     } catch (error) {
       logger.error('Failed to fetch Pulse orgs:', error);
       res.status(500).json({ success: false, error: 'Failed to fetch Pulse orgs' });
-    }
-  };
-
-  /**
-   * GET /api/calls/:callId/participants
-   * Get all participants for a call with their response status and user details.
-   * Used by the native Participants screen.
-   */
-  getCallParticipants = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!callId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    try {
-      logger.info(`[getCallParticipants] Fetching participants for callId: ${callId}`);
-      const participants = await repositories.calls.getParticipantsInfo(callId);
-      logger.info(`[getCallParticipants] Found ${participants.length} participants for callId: ${callId}`);
-      res.json({ success: true, participants });
-    } catch (error) {
-      logger.error('Failed to get call participants:', error);
-      res.status(500).json({ success: false, error: 'Failed to get call participants' });
-    }
-  };
-
-  getCallChatHistory = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId: externalId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!externalId) {
-      res.status(400).json({ success: false, error: 'Call ID is required' });
-      return;
-    }
-
-    try {
-      const call = await db.call.findUnique({
-        where: { externalId },
-        select: { id: true },
-      });
-
-      if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      const participant = await db.callParticipant.findFirst({
-        where: { callId: call.id, userId },
-      });
-
-      if (!participant) {
-        res.status(404).json({ success: false, error: 'You are not a participant of this call' });
-        return;
-      }
-
-      const messages = await repositories.callMessages.getByCallId(call.id);
-      const hasExternalMessages = messages.some(m => m.isExternal);
-
-      res.json({ success: true, messages, hasExternalMessages });
-    } catch (error) {
-      logger.error('Failed to get call chat history:', error);
-      res.status(500).json({ success: false, error: 'Failed to get call chat history' });
     }
   };
 

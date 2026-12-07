@@ -39,6 +39,9 @@ class RecordingService {
         isHeadless: true,
         callType: 'AUDIO',
         sttModel: params?.sttModel ?? 'google',
+        // This recorder joins with the call key, so the backend may make the recording
+        // end-to-end encrypted (older app builds without this stay unencrypted).
+        supportsEncryption: true,
       },
       token ? { token } : {},
     );
@@ -50,6 +53,7 @@ class RecordingService {
       serverUrl: response.livekitUrl,
       channelId: response.channelId,
       startTime: Date.now(),
+      encryption: response.encryption ?? null,
     };
   }
 
@@ -81,11 +85,14 @@ class RecordingService {
    */
   async updateRecordingTitle(callId: string, title: string): Promise<void> {
     const token = await getAuthToken();
-    await apiRequest<{ success: boolean }>(`/calls/recordings/${encodeURIComponent(callId)}`, {
-      method: 'PATCH',
-      body: { title },
-      ...(token ? { token } : {}),
-    });
+    await apiRequest<{ success: boolean }>(
+      `/calls/recordings/${encodeURIComponent(callId)}/update`,
+      {
+        method: 'POST',
+        body: { title },
+        ...(token ? { token } : {}),
+      },
+    );
   }
 
   /**
@@ -93,10 +100,13 @@ class RecordingService {
    */
   async deleteRecording(callId: string): Promise<void> {
     const token = await getAuthToken();
-    await apiRequest<{ success: boolean }>(`/calls/recordings/${encodeURIComponent(callId)}`, {
-      method: 'DELETE',
-      ...(token ? { token } : {}),
-    });
+    await apiRequest<{ success: boolean }>(
+      `/calls/recordings/${encodeURIComponent(callId)}/delete`,
+      {
+        method: 'POST',
+        ...(token ? { token } : {}),
+      },
+    );
   }
 
   /**

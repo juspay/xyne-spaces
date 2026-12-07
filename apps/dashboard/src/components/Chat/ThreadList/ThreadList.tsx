@@ -57,7 +57,7 @@ type ThreadListProps = {
     overlays the top edge of the composer. Mirrors the virtualizer `paddingEnd` in
     ChatListV4. Applied as padding-bottom on the scroll container, so scroll-to-bottom
     (`scrollHeight - clientHeight`) naturally lands with the last message clear of it. */
-const ACTIVITY_BAR_PADDING = 28;
+const ACTIVITY_BAR_PADDING = 16;
 
 /** Breathing room at both edges before a keyboard-selected row counts as visible. */
 const SELECTION_VIEWPORT_PADDING = 8;
@@ -627,7 +627,7 @@ const ThreadList = ({
           data-component='ThreadList'
           ref={scrollContainerRef}
           onClickCapture={handleMessageListClick}
-          className='h-full overflow-auto no-scrollbar pt-9'
+          className='h-full overflow-auto no-scrollbar pt-4'
           style={{ paddingBottom: ACTIVITY_BAR_PADDING }}
         >
           <div ref={scrollContentRef}>
@@ -755,7 +755,7 @@ const ThreadList = ({
         data-component='ThreadList'
         ref={scrollContainerRef}
         onClickCapture={handleMessageListClick}
-        className='h-full overflow-auto no-scrollbar pt-9'
+        className='h-full overflow-auto no-scrollbar pt-4'
         style={{ paddingBottom: ACTIVITY_BAR_PADDING }}
       >
         <div ref={scrollContentRef}>

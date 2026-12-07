@@ -329,6 +329,15 @@ schema ticket {
           gram-size: 3
     }
   }  
+  # Substring match on the title for the ticket pickers (query it directly, it is in no fieldset).
+  # Through the encryption gateway each 2-gram is hashed, so this still matches part of a word.
+  field title_gram type string {
+    indexing: input title | tokenize | lowercase | index
+    match {
+      gram
+      gram-size: 2
+    }
+  }
   field description_clean_embeddings type tensor<bfloat16>(v[DIMS]) {
     indexing: input description_clean | embed hf-embedder | attribute | index
     attribute {

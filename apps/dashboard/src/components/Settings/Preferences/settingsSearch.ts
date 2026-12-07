@@ -26,6 +26,22 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
     anchors: ['Summer Breeze'],
   },
 
+  // Overlays & widgets
+  {
+    section: 'overlays',
+    label: 'Overlay',
+    description: 'Run an app over Spaces, like seasonal decorations',
+    keywords: ['decorations', 'halloween', 'holiday', 'festive', 'apps', 'artifact'],
+    anchors: ['Choose an overlay'],
+  },
+  {
+    section: 'overlays',
+    label: 'Widgets',
+    description: 'Small floating apps you can use while you work',
+    keywords: ['floating', 'agent status', 'apps', 'artifact'],
+    anchors: ['Add widgets'],
+  },
+
   // Notifications
   {
     section: 'notifications',
@@ -117,11 +133,6 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
   },
   {
     section: 'calls',
-    label: 'Meeting Detection',
-    keywords: ['auto record', 'zoom', 'google meet'],
-  },
-  {
-    section: 'calls',
     label: 'Disconnect Calendar',
     description: 'Stops calendar sync and clears the stored connection',
     keywords: ['google calendar', 'revoke'],
@@ -132,6 +143,11 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
     section: 'recordings',
     label: 'Use new recording experience',
     keywords: ['beta', 'v2'],
+  },
+  {
+    section: 'recordings',
+    label: 'Meeting Detection',
+    keywords: ['auto record', 'zoom', 'google meet'],
   },
   {
     section: 'recordings',
@@ -169,17 +185,17 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
   },
   {
     section: 'messaging',
-    label: 'Open links in external browser',
-    keywords: ['urls', 'chrome', 'safari'],
-  },
-  {
-    section: 'messaging',
     label: 'Suggest related conversations',
     description: 'Show related threads, tickets, canvases and calls while you write',
     keywords: ['related context', 'suggestions'],
   },
 
   // Browser (Electron only — the modal drops it elsewhere)
+  {
+    section: 'browser',
+    label: 'Open links in external browser',
+    keywords: ['urls', 'chrome', 'safari'],
+  },
   { section: 'browser', label: 'Home page', keywords: ['start page', 'new tab'] },
   { section: 'browser', label: 'Picture in picture', keywords: ['pip', 'video'] },
   { section: 'browser', label: 'Browsing history', keywords: ['history'] },

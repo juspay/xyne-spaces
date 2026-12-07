@@ -2,7 +2,9 @@ import { ReactElement, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { searchByNameThenDescription } from '../shared/librarySearch';
 import { McpServerIcon } from '@/components/ClawAgents/McpServerIcon';
-import { useClawMcp } from '@/hooks/useClawMcp';
+import { useClawMcp, useMcpHealth } from '@/hooks/useClawMcp';
+import Tooltip from '@/components/ui/Tooltip';
+import { cn } from '@/utils/classNames';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
 import { groupMcpsByCategory } from '@/services/claw/agentCategory';
 import { LibraryCard } from '../shared/components/LibraryCard';
@@ -15,6 +17,34 @@ import {
 import { LibraryToolbarPortal } from '../shared/components/LibraryToolbarSlot';
 import { useCategoryFilter } from '../shared/hooks/useCategoryFilter';
 import { Badge } from '@/components/ui/Badge';
+
+const SLOW_MS = 2000;
+
+const McpHealthDot = ({ connectionId }: { connectionId: string }): ReactElement | null => {
+  const { data } = useMcpHealth(connectionId, { check: false });
+  if (!data) return null;
+  const label = !data.healthy
+    ? 'Connection failing'
+    : data.latencyMs > SLOW_MS
+      ? 'Connection slow'
+      : 'Connection healthy';
+  return (
+    <Tooltip side='top' content={label}>
+      <span
+        role='img'
+        aria-label={label}
+        className={cn(
+          'size-1.5 shrink-0 rounded-full',
+          !data.healthy
+            ? 'bg-destructive'
+            : data.latencyMs > SLOW_MS
+              ? 'bg-warning'
+              : 'bg-status-success',
+        )}
+      />
+    </Tooltip>
+  );
+};
 
 const McpV2 = ({ query }: { query: string }): ReactElement => {
   const { workspaceId } = useParams<{ workspaceId?: string }>();
@@ -38,6 +68,10 @@ const McpV2 = ({ query }: { query: string }): ReactElement => {
     groupBy: groupMcpsByCategory,
   });
 
+  const connectionIdByServerId = useMemo(
+    () => new Map(connections.map(c => [c.mcpServerId, c.id])),
+    [connections],
+  );
   const connectedServerIds = useMemo(
     () => new Set(connections.map(c => c.mcpServerId)),
     [connections],
@@ -104,6 +138,11 @@ const McpV2 = ({ query }: { query: string }): ReactElement => {
                 dimmed={server.enabled === false}
                 icon={<McpServerIcon server={server} size='sm' />}
                 name={server.name}
+                statusDot={
+                  connectionIdByServerId.has(server.id) ? (
+                    <McpHealthDot connectionId={connectionIdByServerId.get(server.id)!} />
+                  ) : undefined
+                }
                 description={server.description ?? undefined}
                 meta={
                   server.oauth ? (

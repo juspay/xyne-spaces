@@ -6,6 +6,7 @@ import { config as appConfig } from '@/config/env'
 import { DatabaseClient } from '@/database/client'
 import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
+import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { vespaFileWorker } from './workers/vespaFileWorker'
 // import {
@@ -16,11 +17,10 @@ import { vespaFileWorker } from './workers/vespaFileWorker'
 // import { messageClassificationQueue } from '@/queues/messageClassificationQueue'
 // import { proactiveNudgeWorker } from './workers/proactiveNudgeWorker'
 // import { activityClassificationWorkerService } from '@/services/activity/activityClassificationWorkerService'
-// import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
-// Disabled (not yet brought up)
-// import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
+import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
+import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
 import { notificationService } from '@/notification-service'
-// import { redisService } from '@/services/redisService'
+import { redisService } from '@/services/redisService'
 import type Bull from 'bull';
 import {
   removeRetiredQueues,
@@ -28,8 +28,8 @@ import {
   startPersonalizationSyncQueue,
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
+import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 // Disabled (not yet brought up)
-// import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 // import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -40,6 +40,8 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
 import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
+import { gmailPollWorker } from '@/workers/gmailPollWorker';
+import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
@@ -48,13 +50,13 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
 // import { radarExecutionWorker } from '@/workers/radarExecutionWorker';
-// import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // import { entityExtractionWorker } from '@/workers/entityExtractionWorker';
-// import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
-// import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
 // import { aiProvisioningWorker } from '@/workers/aiProvisioningWorker';
+import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
+import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
 import { socialMediaSyncWorker } from '@/workers/socialMediaSyncWorker';
 import { workflowsWorker } from '@/workers/workflowsWorker';
 import { conversationalFlowWorker } from '@/workers/conversationalFlowWorker';
@@ -80,6 +82,7 @@ class WorkerService {
     try {
       // Initialize metrics
       initializeOpenTelemetry();
+      initTextHashKey()
 
       await DatabaseClient.connect()
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect()
@@ -98,9 +101,8 @@ class WorkerService {
       // Disabled (LLM)
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
-      // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
-      // Disabled (not yet brought up)
-      // const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
+      const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
+      const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
@@ -122,20 +124,19 @@ class WorkerService {
           logger.info('Worker scheduler is disabled (ENABLE_WORKER_SCHEDULER=false)')
         }
       }
-      // Disabled (not yet brought up)
-      // else if (notificationWorkerEnabled) {
-      //   logger.info('Starting notification worker service...')
-      //   // Redis connection is required for notification worker checks
-      //   await redisService.connect()
-      //
-      //   // Initialize real-time notification service (Producer) for CallTimeoutWorker
-      //   await realTimeNotificationService.initialize()
-      //
-      //   await notificationWorker.startWorker()
-      //
-      //   logger.info('Starting call timeout worker service...')
-      //   await callTimeoutWorker.startWorker()
-      // }
+      else if (notificationWorkerEnabled) {
+        logger.info('Starting notification worker service...')
+        // Redis connection is required for notification worker checks
+        await redisService.connect()
+
+        // Initialize real-time notification service (Producer) for CallTimeoutWorker
+        await notificationService.initialize()
+
+        await notificationWorker.startWorker()
+
+        logger.info('Starting call timeout worker service...')
+        await callTimeoutWorker.startWorker()
+      }
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.start()
@@ -165,11 +166,10 @@ class WorkerService {
       //   await activityClassificationWorkerService.start()
       // }
 
-      // Disabled (LLM)
-      // if (ticketCleanupEnabled) {
-      //   logger.info('Starting ticket cleanup worker service...')
-      //   await ticketCleanupWorkerService.start()
-      // }
+      if (ticketCleanupEnabled) {
+        logger.info('Starting ticket cleanup worker service...')
+        await ticketCleanupWorkerService.start()
+      }
 
 
       // Disabled (LLM)
@@ -235,14 +235,13 @@ class WorkerService {
       }
 
       // HLS → MP4 stitch worker. Queue-based and CPU/disk-heavy (ffmpeg), so it
-      // is isolated behind its own flag: deploy a dedicated stitch node by enabling
-      // ONLY ENABLE_STITCH_WORKER. The API never consumes (enqueue is producer-only).
-      // Disabled (not yet brought up)
-      // if (appConfig.enableStitchWorker) {
-      //   logger.info('Starting recording stitch worker...');
-      //   const { stitchWorker } = await import('@/workers/stitchWorker');
-      //   stitchWorker.start();
-      // }
+      // is isolated behind its own flag (off by default): only a worker deployment that sets
+      // ENABLE_STITCH_WORKER consumes. The API never consumes (enqueue is producer-only).
+      if (appConfig.enableStitchWorker) {
+        logger.info('Starting recording stitch worker...');
+        const { stitchWorker } = await import('@/workers/stitchWorker');
+        stitchWorker.start();
+      }
 
       // Ozonetel call-recording transcription consumer. Holds a Bull job for up to ~45 min
       // while the Python agent works, so it runs only on pods with this flag set.
@@ -340,8 +339,26 @@ class WorkerService {
           logger.info('Starting Gmail Pub/Sub pull worker...');
           await gmailPubSubPullWorker.start();
         } else {
-          logger.warn('ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is push; not starting the Gmail pull worker');
+          logger.warn(`ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail pull worker`);
         }
+      }
+
+      // Gmail polled over the Gmail API (no Pub/Sub).
+      if (appConfig.enableGmailPollWorker) {
+        if (appConfig.google.pubsubDeliveryMode === 'poll') {
+          logger.info('Initializing notification service for Gmail poll worker...');
+          await notificationService.initialize();
+          logger.info('Starting Gmail poll worker...');
+          await gmailPollWorker.start();
+        } else {
+          logger.warn(`ENABLE_GMAIL_POLL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail poll worker`);
+        }
+      }
+
+      // X activity streams: one leased reader per tenant X app.
+      if (appConfig.enableXStreamWorker) {
+        logger.info('Starting X activity stream supervisor...');
+        await xStreamSupervisor.start();
       }
 
       // Calendar sync consumers. The API owns the Google/Microsoft webhook
@@ -393,9 +410,8 @@ class WorkerService {
       //   await aiProvisioningWorker.start();
       // }
 
-      // Disabled (LLM)
-      // logger.info('Starting auto draft worker...');
-      // await autoDraftWorker.start();
+      logger.info('Starting auto draft worker...');
+      await autoDraftWorker.start();
 
       // Disabled (LLM)
       // if (appConfig.entityExtraction.enabled) {
@@ -405,23 +421,21 @@ class WorkerService {
       //   logger.info('Entity extraction is disabled; skipping worker startup');
       // }
 
-      // Disabled (LLM)
-      // if (appConfig.enableTagGenerationPipeline) {
-      //   logger.info('Initializing tag generation pipeline...');
-      //   registerDeskEmailTags(tagGenerationPipeline);
-      //   await tagGenerationPipeline.initialize();
-      //
-      //   tagGenerationPipeline.onCompleted(DESK_EMAIL_SOURCE_TYPE, (result) => {
-      //     void enqueueTagVespaRefeed(DESK_EMAIL_SOURCE_TYPE, result.sourceId);
-      //     logger.info(`Tag generation completed for sourceId=${result.sourceId}, emitting tagGenerated event...`);
-      //     void emitTagGenerated({
-      //       sourceId: result.sourceId,
-      //       sourceType: result.sourceType,
-      //       tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
-      //     });
-      //   });
-      // }
-
+      if (appConfig.enableTagGenerationPipeline) {
+        logger.info('Initializing tag generation pipeline...');
+        registerDeskEmailTags(tagGenerationPipeline);
+        await tagGenerationPipeline.initialize();
+      
+        tagGenerationPipeline.onCompleted(DESK_EMAIL_SOURCE_TYPE, (result) => {
+          void enqueueTagVespaRefeed(DESK_EMAIL_SOURCE_TYPE, result.sourceId);
+          logger.info(`Tag generation completed for sourceId=${result.sourceId}, emitting tagGenerated event...`);
+          void emitTagGenerated({
+            sourceId: result.sourceId,
+            sourceType: result.sourceType,
+            tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
+          });
+        });
+      }
 
       const dataSourceIngestionWorkerEnabled = appConfig.dataSourceIngestionWorkerEnabled;
       if (dataSourceIngestionWorkerEnabled) {
@@ -468,9 +482,8 @@ class WorkerService {
       // Disabled (LLM)
       // const activityClassificationEnabled =
       //   appConfig.activityClassificationWorkerEnabled
-      // const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
-      // Disabled (not yet brought up)
-      // const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
+      const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
+      const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
       // Disabled (not yet brought up)
@@ -487,12 +500,11 @@ class WorkerService {
           this.personalizationQueue = null
         }
       }
-      // Disabled (not yet brought up)
-      // else if (notificationWorkerEnabled) {
-      //   await notificationWorker.shutdown()
-      //   await callTimeoutWorker.shutdown()
-      //   await redisService.disconnect()
-      // }
+      else if (notificationWorkerEnabled) {
+        await notificationWorker.shutdown()
+        await callTimeoutWorker.shutdown()
+        await redisService.disconnect()
+      }
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.shutdown()
@@ -504,9 +516,9 @@ class WorkerService {
       // if (activityClassificationEnabled) {
       //   await activityClassificationWorkerService.stop()
       // }
-      // if (ticketCleanupEnabled) {
-      //   await ticketCleanupWorkerService.stop()
-      // }
+      if (ticketCleanupEnabled) {
+        await ticketCleanupWorkerService.stop()
+      }
 
       // Disabled (LLM)
       // if (proactiveNudgeWorkerEnabled) {
@@ -565,6 +577,11 @@ class WorkerService {
       }
 
       await gmailPubSubPullWorker.shutdown();
+      await gmailPollWorker.shutdown();
+
+      if (appConfig.enableXStreamWorker) {
+        await xStreamSupervisor.stop();
+      }
 
       if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
@@ -608,13 +625,11 @@ class WorkerService {
         await deskLabelBackfillWorker.shutdown();
       }
 
-      // Disabled (LLM)
-      // await autoDraftWorker.shutdown();
+      await autoDraftWorker.shutdown();
 
-      // Disabled (LLM)
-      // if (appConfig.enableTagGenerationPipeline) {
-      //   await tagGenerationPipeline.close();
-      // }
+      if (appConfig.enableTagGenerationPipeline) {
+        await tagGenerationPipeline.close();
+      }
 
       const dataSourceIngestionWorkerEnabled = appConfig.dataSourceIngestionWorkerEnabled;
       if (dataSourceIngestionWorkerEnabled) {

@@ -81,6 +81,24 @@ export type StorageObjectKey = {
   wrappedKey: string;
 };
 
+/**
+ * A call recording's storage key for one of its two pinned clients: the recorder (egress),
+ * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
+ * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
+ */
+export type RecordingStorageKey = {
+  wrappedKey: string;
+  grant: string;
+  keyVersion: number;
+};
+
+export type SealRecordingStorageKeyInput = {
+  workspaceId: string;
+  recordingId: string;
+  /** `recording` creates the recording's key on its first request; `stitch` only reads it. */
+  proxyClient: { role: 'recording' | 'stitch'; version: number };
+};
+
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
@@ -89,7 +107,9 @@ export type SealEventTarget =
    * Call AI on LiteLLM: the encryption service's `LITELLM_TARGET` base URL + `path`, with its key.
    * The egress proxy encrypts every string of the answer for this lane.
    */
-  | { type: 'call-litellm'; path: string };
+  | { type: 'call-litellm'; path: string }
+  /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
+  | { type: 'gmail'; path: string; authorization?: string; method?: 'GET' };
 
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };
@@ -103,11 +123,12 @@ export type SealEventInput = {
 /** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
 export type TransitCaller = {
   /**
-   * Xyne Apps traffic relayed by the ingress or egress proxy. The encryption service then
-   * uses its apps server keys and the proxy key pinned for this role and version, and
-   * refuses an `authToken` alongside it.
+   * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
+   * a call (PROXY_RECORDING_CLIENT_KEYS), or the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+   * The encryption service then uses its apps server keys and the key pinned for this role and
+   * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -275,6 +296,12 @@ export interface EncryptionProvider {
    * belong to the workspace.
    */
   sealYSweetDocKey(input: SealYSweetDocKeyInput): Promise<YSweetDocKey>;
+  /**
+   * A call recording's storage key for its recorder or stitch worker: one key per recording
+   * under the workspace's storage key, created by the recorder's first request. The backend
+   * relaying `grant` can read neither the key nor the recording.
+   */
+  sealRecordingStorageKey(input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey>;
   /**
    * Chunks of a file into its workspace storage container: plaintext chunks (server-side
    * files), or the caller's transit container chunks (`sourceHeader`), which the encryption

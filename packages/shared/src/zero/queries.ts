@@ -113,6 +113,7 @@ const kanbanTicketsPageArgsSchema = z.object({
         type: z.literal('formField'),
         fieldId: z.string(),
         fieldName: z.string().optional(),
+        // Saved views from before the type was stored can omit it; the group then matches on actualFieldValue.
         fieldType: z.string().optional(),
       }),
     ])
@@ -124,8 +125,7 @@ const kanbanTicketsPageArgsSchema = z.object({
     .array(z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])),
-      // When set, values match on the typed columns; old clients omit it and match actualFieldValue.
-      fieldType: z.string().optional(),
+      fieldType: z.string(),
     }))
     .optional(),
   filters: kanbanTicketPageFiltersSchema.optional(),
@@ -195,8 +195,8 @@ const supportDynamicFieldFiltersSchema = z
     z.object({
       fieldId: z.string(),
       values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
-      // When set, values match on the typed columns for this type; when omitted, the field only has to be set.
-      fieldType: z.string().optional(),
+      // Values match on the typed columns for this type; with no values or range, the field only has to be set.
+      fieldType: z.string(),
       dateRange: z.object({ start: z.number().optional(), end: z.number().optional() }).optional(),
     }),
   )
@@ -204,7 +204,7 @@ const supportDynamicFieldFiltersSchema = z
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
 
-// Old clients filter on actualFieldValue, which every write still fills (dual write).
+// A kanban group without a fieldType matches on actualFieldValue, which writes still fill except createV3 / updateV2 text.
 const toActualFieldValueQueryValue = (
   value: string | number | boolean,
 ): string | number | boolean =>
@@ -216,20 +216,10 @@ const applySupportDynamicFieldFilters = (
 ) => {
   if (!dynamicFieldFilters?.length) return query;
   for (const fieldFilter of dynamicFieldFilters) {
-    const { fieldId, fieldType, values } = fieldFilter;
+    const { fieldId, fieldType } = fieldFilter;
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
-      if (fieldType) {
-        return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, null);
-      }
-      if (!values || values.length === 0) return fevQuery;
-      return fevQuery.where((helpers: any) =>
-        helpers.or(
-          ...values.map((value: string | number | boolean) =>
-            helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-          ),
-        ),
-      );
+      return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, null);
     });
   }
   return query;
@@ -612,19 +602,10 @@ const applyKanbanTicketPageConditions = (
         const fevQuery = formEntityValue
           .where('entityType', 'TICKET')
           .where('fieldId', dynamicFieldFilter.fieldId);
-        if (dynamicFieldFilter.fieldType) {
-          return applyTypedDynamicFieldFilter(
-            fevQuery,
-            { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
-            null,
-          );
-        }
-        return fevQuery.where((helpers: any) =>
-          helpers.or(
-            ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
-              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-            ),
-          ),
+        return applyTypedDynamicFieldFilter(
+          fevQuery,
+          { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
+          null,
         );
       });
     }
@@ -5618,19 +5599,24 @@ export const queries = defineQueries({
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       let query = zql.tickets
         .where('ticketType', BaseTicketType.Release)
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },
@@ -5640,8 +5626,11 @@ export const queries = defineQueries({
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
+      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
+      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      titleMatchIds: z.array(z.string()).optional(),
     }),
-    ({ args: { search, limit } }) => {
+    ({ args: { search, limit, titleMatchIds } }) => {
       let query = zql.tickets
         .where(helpers =>
           helpers.and(
@@ -5652,12 +5641,14 @@ export const queries = defineQueries({
         .orderBy('createdAt', 'desc');
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
-        query = query.where(helpers =>
-          helpers.or(
-            helpers.cmp('xyneId', 'ILIKE', searchValue),
-            helpers.cmp('title', 'ILIKE', searchValue),
-          ),
-        );
+        query = query.where(helpers => {
+          const titleMatch = titleMatchIds
+            ? titleMatchIds.length > 0
+              ? [helpers.cmp('id', 'IN', titleMatchIds)]
+              : []
+            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
+        });
       }
       return query.limit(limit ?? 10);
     },

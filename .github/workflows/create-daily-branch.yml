@@ -6,8 +6,7 @@ name: Create Daily Branch
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 # Only one cut may run at a time.
 concurrency:
@@ -17,12 +16,15 @@ concurrency:
 jobs:
   create-daily-branch:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout main
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Compute branch name
         id: name
@@ -45,11 +47,13 @@ jobs:
       - name: Create and push branch from latest main
         env:
           BRANCH_NAME: ${{ steps.name.outputs.branch_name }}
+          PUSH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           MAIN_SHA="$(git rev-parse HEAD)"
           echo "Cutting ${BRANCH_NAME} from main @ ${MAIN_SHA}"
-          git push origin "${MAIN_SHA}:refs/heads/${BRANCH_NAME}"
+          PUSH_URL="https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push "$PUSH_URL" "${MAIN_SHA}:refs/heads/${BRANCH_NAME}"
           echo "Pushed ${BRANCH_NAME} @ ${MAIN_SHA}"
 
       - name: Summary

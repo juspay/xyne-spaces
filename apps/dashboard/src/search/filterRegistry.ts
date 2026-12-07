@@ -942,7 +942,7 @@ function dateBounds(f: SearchResultsFilters): { after: string; before: string } 
 }
 
 /** Params owned by the registry, plus the page-level ones nothing else derives. */
-export const PAGE_PARAM_KEYS = ['tab', 'sort', 'rank'] as const;
+export const PAGE_PARAM_KEYS = ['tab', 'sort', 'rank', 'alpha'] as const;
 
 export const ALL_FILTER_PARAM_KEYS: string[] = [
   ...PAGE_PARAM_KEYS,

@@ -43,6 +43,7 @@ import { CanvasFilePanel } from '../CanvasFilePanel/CanvasFilePanel';
 import {
   canvasSchema,
   canvasTableOptions,
+  canvasLinkOptions,
   canvasTiptapOptions,
   knownCanvasBlockTypes,
 } from '../canvasSchema';
@@ -146,6 +147,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
       canvasParticipants: preloadedParticipants,
       canvasCreatedBy,
       currentUserRole,
+      onShareCanvas,
       header,
       pinnedOutline = false,
     },
@@ -180,6 +182,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
         resolveFileUrl,
         dictionary: canvasDictionary,
         tables: canvasTableOptions,
+        links: canvasLinkOptions,
         _tiptapOptions: canvasTiptapOptions,
       };
       try {
@@ -420,6 +423,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
     const [isSearchOpen, setIsSearchOpen] = useState(false);
 
     useCanvasTableFilters(containerRef);
+
     const getCanvasCommentEditor = useCallback(
       () => (editor ? asBlockNoteEditorForView(editor) : null),
       [editor],
@@ -685,6 +689,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
                 onSelectBlock={focusCommentBlock}
                 onBeforeCreateThread={applyCommentAnchorStyle}
                 onCreateThreadCreated={clearActiveCommentAnchor}
+                onShareCanvas={onShareCanvas}
                 onCreateThreadFailed={removeCommentAnchorStyle}
               />
             )}
@@ -706,6 +711,7 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
               onClose={closeInlineCommentThread}
               onBeforeCreateThread={applyCommentAnchorStyle}
               onCreateThreadCreated={finishInlineCommentDraft}
+              onShareCanvas={onShareCanvas}
               onCreateThreadFailed={removeCommentAnchorStyle}
             />
           )}

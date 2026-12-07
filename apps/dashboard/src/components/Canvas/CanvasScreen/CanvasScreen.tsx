@@ -251,6 +251,12 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [showSendConfirmation, setShowSendConfirmation] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const canShareCanvas = Boolean(
+    selectedCanvas &&
+    (selectedCanvas.createdBy === user?.id ||
+      selectedCanvas.accessLevel === CanvasRole.OWNER ||
+      selectedCanvas.accessLevel === CanvasRole.EDITOR),
+  );
   const [selectedTheme, setSelectedTheme] = useState('white');
   const [collaborators, setCollaborators] = useState<CollaboratorInfo[]>([]);
   const {
@@ -278,6 +284,9 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   const titleAutoFocusCanvasIdRef = useRef<string | null>(null);
   const titleAutoFocusConsumedCanvasIdRef = useRef<string | null>(null);
   const selectedCanvasRef = useRef(selectedCanvas);
+  const openCommentShareModal = (commentCanvasId: string): void => {
+    if (selectedCanvasRef.current?.id === commentCanvasId) setShowShareModal(true);
+  };
   const isCreatingRef = useRef(isCreating);
   const isSavingRef = useRef(isSaving);
   const isEditingMessageRef = useRef(isEditingMessage);
@@ -464,10 +473,6 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
         isSameSelectedCanvasState(previous, canvas) ? previous : canvas,
       );
 
-      if (canvas.id !== lastCanvasId) {
-        setLastCanvasId(canvas.id);
-      }
-
       const isNewCanvas = initializedCanvasIdRef.current !== canvas.id;
       if (isNewCanvas) {
         setCurrentTitle(canvas.title);
@@ -503,9 +508,15 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
     adminChannelIds,
     queryClient,
     queueTitleAutoFocus,
-    lastCanvasId,
-    setLastCanvasId,
   ]);
+
+  // Remember the last canvas for the /chat/canvas page only. Embedded instances
+  // (e.g. several canvases in a stream) must not write it, or they fight over one value.
+  const selectedCanvasId = selectedCanvas?.id;
+  useEffect(() => {
+    if (!isOnChatCanvasPage || !selectedCanvasId) return;
+    setLastCanvasId(selectedCanvasId);
+  }, [isOnChatCanvasPage, selectedCanvasId, setLastCanvasId]);
 
   useEffect(() => {
     if (
@@ -1792,6 +1803,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     trackEditedRecordingSummaryBlocks={Boolean(isCallDetailedSummaryCanvas)}
                     onFileUpload={handleFileUpload}
                     onChange={handleCollaborativeContentChange}
+                    onShareCanvas={canShareCanvas ? openCommentShareModal : undefined}
                     onCollaboratorsChange={handleCollaboratorsChange}
                     initialLegacyContent={selectedCanvas.content}
                     initialBlockIdToFocus={blockIdFromUrl}
@@ -1811,6 +1823,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     content={displayedContent}
                     onChange={handleContentChange}
                     onSave={handleSave}
+                    onShareCanvas={canShareCanvas ? openCommentShareModal : undefined}
                     onFileUpload={handleFileUpload}
                     editable={canEdit}
                     placeholder='Start writing your canvas...'

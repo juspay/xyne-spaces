@@ -91,7 +91,9 @@ export function EncryptionBootstrapProvider({
       keyring: state.keyring,
       isReady: state.isReady,
       error: state.error,
+      fromSavedSetup: state.fromSavedSetup,
       reset: state.reset,
+      revalidate: state.revalidate,
     }),
     [state],
   );

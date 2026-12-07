@@ -121,6 +121,8 @@ export interface HoverActionsToolbarProps {
   onRunShortcut?: (shortcut: AppShortcutWithApp) => void;
   /** Called when user clicks “Show all shortcuts” */
   onShowAllShortcuts?: () => void;
+  /** 'continuation' rows (no avatar) start with text, so the bar lifts clear of it. */
+  placement?: 'default' | 'continuation';
   /**
    * 'bar', the default: the floating bar over a hovered row. 'footer': a card's own
    * footer — React and More in line, everything else inside More — for a discussion
@@ -176,6 +178,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
   messageShortcuts,
   onRunShortcut,
   onShowAllShortcuts,
+  placement = 'default',
   layout = 'bar',
   barDrag,
 }) => {
@@ -560,7 +563,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       className={
         compact
           ? 'flex items-center gap-0.5'
-          : 'absolute -top-7 right-4 z-50 p-1 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 rounded-lg border border-transparent'
+          : `absolute ${placement === 'continuation' ? '-top-7' : '-top-4'} right-4 z-50 p-1 flex max-w-[calc(100%-2rem)] flex-wrap items-center justify-end gap-1 rounded-lg border border-transparent`
       }
     >
       {!compact && (

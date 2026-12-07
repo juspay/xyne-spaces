@@ -7,7 +7,7 @@
  * the same value as claw-auth's). To populate claw-auth's `agents.signingSecret`
  * without sharing keys, we go through Spaces' app API:
  *
- *   POST {spacesUrl}/api/apps/signing-secret/:appId
+ *   POST {spacesUrl}/api/app-management/signing-secret/:appId
  *
  * The endpoint decrypts on the Spaces side and returns plaintext to an
  * authenticated app owner/admin. claw-auth re-encrypts with its own
@@ -104,7 +104,7 @@ export async function fetchAndStoreSigningSecretFromSpacesApi(args: {
   userAuthHeaders: Record<string, string>;
 }): Promise<boolean> {
   const { agentId, spacesAppId, userAuthHeaders } = args;
-  const url = `${CONFIG.spacesInternalUrl}/api/apps/signing-secret/${encodeURIComponent(spacesAppId)}`;
+  const url = `${CONFIG.spacesInternalUrl}/api/app-management/signing-secret/${encodeURIComponent(spacesAppId)}`;
   try {
     const res = await fetch(url, {
       method: "POST",

@@ -16,6 +16,7 @@ import { AgentBehaviourTabV2 } from './behaviour/AgentBehaviourTabV2';
 import { AgentKnowledgeTabV2 } from './knowledge/AgentKnowledgeTabV2';
 import { AgentPeopleTabV2 } from './people/AgentPeopleTabV2';
 import { AgentToolsTabV2 } from './tools/AgentToolsTabV2';
+import { AgentConnectionsTabV2 } from './connections/AgentConnectionsTabV2';
 import { AGENT_DETAIL_TABS, resolveTab, type AgentDetailTabId } from './detailTabs';
 import { AgentCallGraphTabV2 } from './callGraph/AgentCallGraphTabV2';
 import { useAgentDetailActions } from './useAgentDetailActions';
@@ -74,7 +75,9 @@ const ClawAgentDetailV2 = (): ReactElement => {
   // Delegation approvals spend the callee's credentials and quota, so the
   // inbox is the owner's (or an admin's) — mirrors claw's canManageRequests.
   const canManageDelegation = actions.isOwner || actions.isAdmin;
-  const visibleTabs = AGENT_DETAIL_TABS.filter(entry => !entry.ownerOnly || canManageDelegation);
+  const visibleTabs = AGENT_DETAIL_TABS.filter(
+    entry => (!entry.ownerOnly || canManageDelegation) && (!entry.editorOnly || canEdit),
+  );
 
   const setTab = (next: AgentDetailTabId): void => {
     const params = new URLSearchParams(searchParams);
@@ -276,6 +279,8 @@ const ClawAgentDetailV2 = (): ReactElement => {
               <AgentBehaviourTabV2 agent={agent} canEdit={canEdit} />
             ) : tab === 'tools' ? (
               <AgentToolsTabV2 agent={agent} canEdit={canEdit} />
+            ) : tab === 'connections' && canEdit ? (
+              <AgentConnectionsTabV2 agentSlug={agent.slug} />
             ) : tab === 'knowledge' ? (
               <AgentKnowledgeTabV2 agent={agent} canEdit={canEdit} />
             ) : tab === 'people' ? (

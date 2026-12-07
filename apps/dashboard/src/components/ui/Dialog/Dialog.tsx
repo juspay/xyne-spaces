@@ -147,7 +147,9 @@ export const Dialog = ({
               })}
           onInteractOutside={event => {
             const target = (event.detail?.originalEvent?.target ?? null) as Element | null;
-            if (target?.closest?.('[data-sonner-toast], [data-sonner-toaster]')) {
+            if (
+              target?.closest?.('[data-sonner-toast], [data-sonner-toaster], [data-above-dialogs]')
+            ) {
               event.preventDefault();
               return;
             }
@@ -166,8 +168,6 @@ export const Dialog = ({
             'data-[state=open]:animate-in data-[state=closed]:animate-out',
             'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
             'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-            'data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%]',
-            'data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]',
             'duration-200',
             className,
           )}

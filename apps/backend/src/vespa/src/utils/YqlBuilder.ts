@@ -16,6 +16,19 @@ import {
 import { CallType } from '@xyne/shared';
 import { parseDateToTimestamp, parseTimeKeyword } from './dateParser';
 
+type MatchTargetSpec = { schema: VespaSchema; field: string; order: string; keyed?: true; filters: Record<string, string> };
+
+/**
+ * Gram fields the match-ids search (vespaSearch type=match_ids) may query, by target name. A new partial-match
+ * field (sender, form field, ...) is one entry here. keyed: the field holds "<fieldKey>::<text>" entries.
+ * filters: request filter name -> Vespa field.
+ */
+export const MATCH_TARGETS = {
+  ticketTitle: { schema: ticketSchema, field: 'title_gram', order: 'createdAtTimestamp', filters: { ticketType: 'ticketType' } },
+} as const satisfies Record<string, MatchTargetSpec>;
+
+export type MatchTarget = keyof typeof MATCH_TARGETS;
+
 type AppName = 'chat' | 'ticket' | 'user' | 'file' | 'collection' | 'transcript' | 'mail' | 'xyneapp' | 'call';
 
 const VESPA_MISSING_DYNAMIC_FIELD_VALUE = '__VESPA_MISSING__';
@@ -295,6 +308,9 @@ class VespaQueryParams {
   }
 }
 
+// How many nearest neighbours a `tunable` search returns across all its pages; see buildYql.
+const TUNABLE_TARGET_HITS = 400;
+
 export class YqlBuilder {
   constructor() {}
 
@@ -320,11 +336,18 @@ export class YqlBuilder {
     useExactMatch: boolean = false,
     rankProfile?: string,
     userEmail?: string,
+    vectorOnly: boolean = false,
   ): { yql: string; params: Record<string, string> } {
     const schemaNames = schemas.join(', ');
     // `limit` is interpolated raw into non-bindable YQL grammar ({targetHits:N}, max(N)); coerce to
     // a real number so a non-numeric caller can't inject YQL. Default matches index.ts/the Joi schema.
     const safeLimit = Number.isFinite(limit) ? limit : 20;
+    // `tunable` gets one fixed nearestNeighbor pool: vector-only has no lexical matches to fill
+    // later pages, so targetHits = limit leaves page 2 empty, and a per-page targetHits shifts the
+    // pool so pages overlap. Every page is cut from the same ranked candidates; paging ends at the
+    // pool size. Other profiles keep targetHits = limit.
+    const targetHits =
+      rankProfile === RankProfile.tunable ? Math.max(TUNABLE_TARGET_HITS, safeLimit) : safeLimit;
     const whereConditions: string[] = [];
     // Collects `@placeholder` parameter bindings for user filter values (see VespaQueryParams).
     const params = new VespaQueryParams();
@@ -366,12 +389,19 @@ export class YqlBuilder {
             : lexicalClause(query, params);
         if (useSemantic) {
           // approximate:false — combined_embeddings' HNSW returns 0 hits under any filter; drop after index rebuild.
-          whereConditions.push(`(
+          const vectorClauses = `({targetHits:${targetHits}} nearestNeighbor(text_embeddings, e))
+        or ({targetHits:${targetHits}} nearestNeighbor(chunk_embeddings, e))
+        or ({targetHits:${targetHits}, approximate:false} nearestNeighbor(combined_embeddings, e))`;
+          // vectorOnly: no lexical clause, so only the vector half decides what matches and
+          // there are no query terms for bm25/nativeRank to score.
+          whereConditions.push(
+            vectorOnly
+              ? `(${vectorClauses})`
+              : `(
           ${mainLexical}
-        or ({targetHits:${safeLimit}} nearestNeighbor(text_embeddings, e))
-        or ({targetHits:${safeLimit}} nearestNeighbor(chunk_embeddings, e))
-        or ({targetHits:${safeLimit}, approximate:false} nearestNeighbor(combined_embeddings, e))
-        )`);
+        or ${vectorClauses}
+        )`,
+          );
         } else {
           whereConditions.push(mainLexical);
         }
@@ -1403,6 +1433,53 @@ export class YqlBuilder {
     }
 
     const yql = `select * from sources ${appSchema} where ${conditions.join(' and ')}`;
+    return { yql, params: params.toRequestProperties() };
+  }
+
+  /**
+   * Build YQL for a match-ids search on one gram field of MATCH_TARGETS (hashed through the encryption gateway):
+   * every query word must match part of the field, newest first, under the schema's usual access guard.
+   * Null when the query has no letter or digit: it has no grams, and the gateway would drop the condition.
+   */
+  buildMatchIdsYql(opts: {
+    target: MatchTarget;
+    query: string;
+    fieldKey?: string;
+    userId: string;
+    workspaceId: string;
+    filters?: Record<string, { in?: string[]; notIn?: string[] }>;
+  }): {
+    yql: string;
+    params: Record<string, string>;
+  } | null {
+    const target: MatchTargetSpec = MATCH_TARGETS[opts.target];
+    const params = new VespaQueryParams();
+    const conditions: string[] = [];
+    // Words as the gram splitter cuts them: letters (with their marks) and digits, anything else ends a word.
+    const words = opts.query.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+    if (!words.length) return null;
+    if (target.keyed) {
+      if (!opts.fieldKey) throw new Error(`fieldKey is required for target ${opts.target}`);
+      conditions.push(`${target.field} contains ${params.bind('word', `${opts.fieldKey}::${opts.query.trim()}`)}`);
+    } else {
+      // A 1-character word only matches a 1-character word (grams are 2 characters), so while a longer
+      // word is there it is left out: "issue r" / "issue-r" mid-typing still finds "issue resolve".
+      const longWords = words.filter((word) => [...word].length >= 2);
+      // phrase(): the word's grams must be adjacent and in order, so it matches as a substring
+      // ("ssis" no longer matches "missing": ss, si and is are all in it, but not next to each other).
+      for (const word of longWords.length ? longWords : words) {
+        conditions.push(`${target.field} contains phrase(${params.bind('word', word)})`);
+      }
+    }
+    conditions.push(this.buildPermGuard([target.schema], opts.userId, params, opts.workspaceId));
+    for (const [name, values] of Object.entries(opts.filters ?? {})) {
+      const field = target.filters[name];
+      if (!field) throw new Error(`filter ${name} is not allowed for target ${opts.target}`);
+      if (values.in?.length) conditions.push(`${field} in (${params.bind(name, values.in.join(','))})`);
+      if (values.notIn?.length) conditions.push(`!(${field} in (${params.bind(name, values.notIn.join(','))}))`);
+    }
+
+    const yql = `select docId from ${target.schema} where ${conditions.join(' and ')} order by ${target.order} desc`;
     return { yql, params: params.toRequestProperties() };
   }
 

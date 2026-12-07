@@ -144,6 +144,14 @@ export function hasTransitCaller(caller: TransitCaller): boolean {
   return Boolean(caller.proxyClient || caller.authToken);
 }
 
+/** Requests whose answer the typed framework already re-encrypted for the caller (framework/answerEncryption.ts). */
+const transformedAnswers = new WeakSet<Request>();
+
+/** The answer to `req` is already encrypted for its caller: encryptResponseBodyMiddleware sends it as it is. */
+export function markAnswerTransformed(req: Request): void {
+  transformedAnswers.add(req);
+}
+
 /**
  * Encrypt JSON responses for the caller's transit public key. Mounted globally: `res.json`
  * runs after the route's auth middleware, so `req.user` is already resolved. The encryption
@@ -160,7 +168,7 @@ export function encryptResponseBodyMiddleware(
   const originalJson = res.json.bind(res);
 
   res.json = ((body?: unknown): Response => {
-    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough()) {
+    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough() || transformedAnswers.has(req)) {
       return originalJson(body);
     }
 

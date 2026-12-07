@@ -212,6 +212,7 @@ export class GenericFieldRegistry {
           filterable: true,
           aggregatable,
           description: `Custom field: ${resolvedName}`,
+          ...(rawFieldType === 'STRING' && { exactMatchOnly: true }),
         });
       }
 

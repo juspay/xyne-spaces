@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
+import { FolderDefault } from '@xyne/icons';
 import { useClawKnowledgeBaseTree } from '@/hooks/useClawKnowledgeBaseTree';
 import type { KbSelection } from '@/services/claw/clawKnowledgeBaseTypes';
+import { CapabilitySection, type CapabilityItem } from '../CapabilitySection';
 import { BrowseKnowledgeDialog } from './BrowseKnowledgeDialog';
 import { buildKbIndex, describeGrants, removeGrant, type KbScope } from './knowledgeCatalog';
 
@@ -10,6 +11,8 @@ interface KnowledgeCapabilityRowProps {
   onScopeChange: (next: KbScope) => void;
   grants: KbSelection[];
   onGrantsChange: (next: KbSelection[]) => void;
+  shown?: boolean;
+  openSignal?: number;
 }
 
 export function KnowledgeCapabilityRow({
@@ -17,6 +20,8 @@ export function KnowledgeCapabilityRow({
   onScopeChange,
   grants,
   onGrantsChange,
+  shown,
+  openSignal,
 }: KnowledgeCapabilityRowProps): ReactElement {
   const [browseOpen, setBrowseOpen] = useState(false);
   const tree = useClawKnowledgeBaseTree();
@@ -26,76 +31,47 @@ export function KnowledgeCapabilityRow({
     return describeGrants(grants, index);
   }, [tree.data?.collections, grants]);
 
+  // "Each person's own access" is a choice, not a grant, so it shows as its own row.
+  const USER_SCOPE_KEY = 'user-scope';
+  const change = { label: 'Change', onClick: (): void => setBrowseOpen(true) };
+  const items: CapabilityItem[] =
+    scope === 'USER'
+      ? [
+          {
+            key: USER_SCOPE_KEY,
+            name: 'Each person’s own access',
+            description: 'It reads whatever the person using it can read.',
+            edit: change,
+          },
+        ]
+      : labels.map(grant => ({
+          key: grant.key,
+          name: grant.label,
+          description: grant.detail ?? '',
+          edit: change,
+        }));
+
   return (
-    <div className='flex w-full flex-col gap-1.5'>
-      <div className='flex w-full items-center justify-between gap-4'>
-        <div className='flex min-w-0 items-center gap-4'>
-          <div className='flex shrink-0 items-center gap-2'>
-            <span className='text-sm leading-[1.2] tracking-[-0.1px] text-foreground'>
-              Knowledge
-            </span>
-          </div>
-          {(scope === 'USER' || grants.length > 0) && (
-            <span className='truncate text-xs leading-5 tracking-[-0.24px] text-muted-foreground'>
-              {scope === 'USER'
-                ? 'Matches the running user’s access'
-                : `${grants.length} grant${grants.length === 1 ? '' : 's'} attached`}
-            </span>
-          )}
-        </div>
-
-        <button
-          type='button'
-          onClick={() => setBrowseOpen(true)}
-          aria-label='Browse knowledge'
-          data-track-category='Claw Agents'
-          data-track-name='Create agent v2: browse knowledge'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-        >
-          <PlusDefault className='size-4' aria-hidden />
-        </button>
-      </div>
-
-      {scope === 'COLLECTIONS' && labels.length > 0 && (
-        <div className='flex flex-wrap items-start gap-2 pt-1'>
-          {labels.map(grant => (
-            <span
-              key={grant.key}
-              className='flex shrink-0 items-center gap-1.5 overflow-hidden rounded-[10px] border-[0.8px] border-solid border-border bg-muted py-1 pl-2.5 pr-2 transition-colors hover:bg-muted/70'
-            >
-              <button
-                type='button'
-                onClick={() => setBrowseOpen(true)}
-                title={grant.detail ? `${grant.label} · ${grant.detail}` : grant.label}
-                aria-label={`Open ${grant.label}`}
-                data-track-category='Claw Agents'
-                data-track-name='Create agent v2: open KB grant'
-                className='flex min-w-0 flex-col items-start rounded-md'
-              >
-                <span className='max-w-[220px] truncate text-sm font-medium leading-5 text-foreground'>
-                  {grant.label}
-                </span>
-                {grant.detail && (
-                  <span className='max-w-[220px] truncate text-xs leading-4 text-muted-foreground'>
-                    {grant.detail}
-                  </span>
-                )}
-              </button>
-              <button
-                type='button'
-                onClick={() => onGrantsChange(removeGrant(grants, grant.selection))}
-                aria-label={`Remove ${grant.label}`}
-                data-track-category='Claw Agents'
-                data-track-name='Create agent v2: remove KB grant'
-                className='flex shrink-0 items-center rounded-md text-muted-foreground transition-colors hover:text-foreground'
-              >
-                <MultipleCrossCancelDefault className='size-3 shrink-0' aria-hidden />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
+    <CapabilitySection
+      icon={<FolderDefault className='size-4' />}
+      title='Knowledge'
+      hint='Documents and folders it can read to answer questions.'
+      addLabel='Add knowledge'
+      onAdd={() => setBrowseOpen(true)}
+      trackName='Create agent v2: browse knowledge'
+      emptyLabel='Choose documents and folders'
+      items={items}
+      shown={shown}
+      openSignal={openSignal}
+      onRemove={item => {
+        if (item.key === USER_SCOPE_KEY) {
+          onScopeChange('COLLECTIONS');
+          return;
+        }
+        const grant = labels.find(candidate => candidate.key === item.key);
+        if (grant) onGrantsChange(removeGrant(grants, grant.selection));
+      }}
+    >
       <BrowseKnowledgeDialog
         open={browseOpen}
         onOpenChange={setBrowseOpen}
@@ -104,6 +80,6 @@ export function KnowledgeCapabilityRow({
         grants={grants}
         onGrantsChange={onGrantsChange}
       />
-    </div>
+    </CapabilitySection>
   );
 }

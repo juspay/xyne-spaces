@@ -36,7 +36,9 @@ jobs:
       ref: ${{ steps.set.outputs.ref }}
       sync_charts: ${{ steps.set.outputs.sync_charts }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Restrict to allowed image builders
         if: github.event_name == 'workflow_dispatch'
@@ -110,16 +112,18 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
 
       - name: Resolve image name and commit
         id: meta
         env:
           OWNER: ${{ github.repository_owner }}
+          MATRIX_IMAGE: ${{ matrix.image }}
         run: |
-          echo "image=ghcr.io/$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$(printf '%s' "${OWNER}" | tr '[:upper:]' '[:lower:]')/${MATRIX_IMAGE}" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short=10 HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -154,11 +158,16 @@ jobs:
         if: always()
         run: |
           {
-            echo "### ${{ matrix.name }}"
+            echo "### ${MATRIX_NAME}"
             echo ""
-            echo "- \`${{ steps.meta.outputs.image }}:${{ needs.prepare.outputs.version }}\`"
-            echo "- \`${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}\`"
+            echo "- \`${IMAGE}:${VERSION}\`"
+            echo "- \`${IMAGE}:sha-${SHORT_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
 
   sync-charts:
     name: Stamp charts
@@ -167,8 +176,7 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: ./.github/workflows/sync-chart-version.yml
+    uses: $/.github/workflows/sync-chart-version.yml
     with:
       version_tag: ${{ needs.prepare.outputs.version }}
       check_images: true
-    secrets: inherit

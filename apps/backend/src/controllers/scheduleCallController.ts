@@ -1,14 +1,13 @@
-import { Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import { createRecurringSeriesTx, scheduleCallTx, updateRecurringSeriesTx } from '@/bypassAcl/transactions/scheduleCallController';
 import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { type Prisma } from '@prisma/client';
-import { CallOrigin, CallStatus,  RecurringCallSeriesStatus, CalendarVisibility, ChannelScopeType } from '@xyne/shared';
-import { ZodError } from 'zod';
+import { api, CallOrigin, CallStatus, ChannelScopeType, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/shared';
+import { z } from 'zod';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
-import { ScheduleCallSchema, RecurringScheduleCallSchema, UpdateScheduleCallSchema, UpdateRecurringSeriesSchema, CancelScheduledCallSchema, CancelRecurringSeriesSchema } from '@/validators/callValidator';
 import { recurringCallService } from '@/services/recurringCallService';
 import { addHHMMDuration } from '@/utils/dateUtils';
 import { findNewEmails, normalizeEmailList } from '@/utils/email';
@@ -28,12 +27,46 @@ import { queueCallCalendarPush, queueCallCalendarPushMany } from '@/queues/callC
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { ContractError } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 
 // Number of milliseconds to buffer recurring call instances ahead of time (60 days)
 export const INSTANCE_BUFFER_DAYS = 60 * 24 * 60 * 60 * 1000;
 
 type ExternalInvitationDelivery = 'standalone' | 'conversation_reply';
+
+/** A bad schedule body, answered as POST /calls/schedule always has. */
+export const invalidScheduleRequest = (issues: z.core.$ZodIssue[]) =>
+  new ContractError(400, { success: false, error: 'Invalid schedule call request', details: issues });
+
+/** A bad edit body (a call or a series): zod's message, the issues as JSON, as the edit routes always answered. */
+export const invalidEditRequest = (issues: z.core.$ZodIssue[]) =>
+  new ContractError(400, { success: false, error: new z.ZodError(issues).message });
+
+/** Answers an Express request with what `run` returns, or with the ContractError it throws. */
+async function answer(req: Request, res: Response, run: (user: AuthenticatedUser) => Promise<object>): Promise<void> {
+  if (!req.user?.id) {
+    res.status(401).json({ success: false, error: 'Unauthorized' });
+    return;
+  }
+  try {
+    res.json(await run(req.user));
+  } catch (error) {
+    if (!(error instanceof ContractError)) throw error;
+    res.status(error.status).json(error.body);
+  }
+}
+
+/** `value` checked against a contract's body schema, or its refusal. */
+function checked<T extends z.ZodType>(
+  schema: T,
+  value: unknown,
+  invalid: (issues: z.core.$ZodIssue[]) => ContractError,
+): z.output<T> {
+  const parsed = schema.safeParse(value ?? {});
+  if (!parsed.success) throw invalid(parsed.error.issues);
+  return parsed.data;
+}
 
 function defaultCallInvitation(timezone?: string | null): CallInvitationParams['invitation'] {
   return {
@@ -71,7 +104,7 @@ export class ScheduleCallController {
     });
   }
 
-  private sendCallChangeEmailsInBackground(context: string, params: CallChangeEmailParams): void {
+  sendCallChangeEmailsInBackground(context: string, params: CallChangeEmailParams): void {
     setImmediate(() => {
       void sendCallChangeEmails(params).catch((error) => {
         logger.error(
@@ -245,26 +278,24 @@ export class ScheduleCallController {
    */
   private async canPinSummaryTemplate(
     summaryTemplateId: string,
-    req: Request,
+    workspaceId: string,
     organizerId: string,
   ): Promise<boolean> {
     const template = await summaryTemplateService.findAccessibleById(
       summaryTemplateId,
-      req.user!.workspaceId!,
+      workspaceId,
       organizerId,
     );
     return template !== null;
   }
 
-  // POST /api/calls/series - Create a recurring call series
-  createRecurringSeries = async (req: Request, res: Response): Promise<void> => {
+  /** POST /api/calls/series: create a recurring call series. */
+  async createSeries(
+    user: AuthenticatedUser,
+    body: RouteBody<typeof api.calls.series.create>,
+  ): Promise<RouteResponse<typeof api.calls.series.create>> {
+    const userId = user.id;
     try {
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
       const {
         title,
         description,
@@ -282,12 +313,11 @@ export class ScheduleCallController {
         notifyParticipantsByEmail,
         summaryTemplateId,
         ringNotification,
-      } = RecurringScheduleCallSchema.parse(req.body);
+      } = body;
       const normalizedExternalInvitees = normalizeEmailList(externalInvitees);
 
-      if (summaryTemplateId && !(await this.canPinSummaryTemplate(summaryTemplateId, req, userId))) {
-        res.status(400).json({ success: false, error: 'Invalid summary template' });
-        return;
+      if (summaryTemplateId && !(await this.canPinSummaryTemplate(summaryTemplateId, user.workspaceId!, userId))) {
+        throw new ContractError(400, { success: false, error: 'Invalid summary template' });
       }
 
       // Scope is fully decided by the frontend; the backend does NO scopeType inspection:
@@ -304,7 +334,7 @@ export class ScheduleCallController {
           userId,
           targetUserIds ?? [],
           repositories.channelParticipants,
-          req.user!.workspaceId!,
+          user.workspaceId!,
         );
       }
 
@@ -318,11 +348,10 @@ export class ScheduleCallController {
       // #7 — Guard: if the RRULE/endsOn resolves to a date that is not after startsOn,
       // the rule produces no future occurrences — reject early.
       if (resolvedEndsOn && resolvedEndsOn.getTime() <= startsOn) {
-        res.status(400).json({
+        throw new ContractError(400, {
           success: false,
           error: 'The recurrence rule produces no future occurrences from startsOn (UNTIL/COUNT resolves to a past date)',
         });
-        return;
       }
 
       const recurringParticipantUserIds = await this.resolveRecurringInternalParticipantUserIds({
@@ -334,7 +363,7 @@ export class ScheduleCallController {
       // Create series and pre-create all instances for the next 60 days
       // Only the first upcoming instance notifies participants (to avoid spam)
       let createdCallIds: string[] = [];
-      ({ createdCallIds } = await createRecurringSeriesTx(dbClient, seriesId, title, description, req, userId, finalChannelId, recurrenceRule, timezone, startTime, endTime, startsOn, resolvedEndsOn, callUpdatesChannel, recurringParticipantUserIds, normalizedExternalInvitees, createdCallIds, summaryTemplateId, ringNotification));
+      ({ createdCallIds } = await createRecurringSeriesTx(dbClient, seriesId, title, description, { user } as Request, userId, finalChannelId, recurrenceRule, timezone, startTime, endTime, startsOn, resolvedEndsOn, callUpdatesChannel, recurringParticipantUserIds, normalizedExternalInvitees, createdCallIds, summaryTemplateId, ringNotification));
 
       logger.info(
         `Recurring series ${seriesId} created by ${userId} — ${createdCallIds.length} instances pre-created`,
@@ -384,28 +413,21 @@ export class ScheduleCallController {
         }
       }
 
-      res.json({
-        success: true,
-        seriesId,
-        channelId: finalChannelId,
-      });
+      return { success: true as const, seriesId, channelId: finalChannelId! };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Failed to create recurring call series:', error);
-      res.status(500).json({ success: false, error: 'Failed to create recurring call series' });
+      throw new ContractError(500, { success: false, error: 'Failed to create recurring call series' });
     }
-  };
+  }
 
-  // POST /api/calls/schedule - Schedule a call for a future time
-  scheduleCall = async (req: Request, res: Response): Promise<void> => {
+  /** POST /api/calls/schedule: schedule a call for a future time. */
+  async schedule(
+    user: AuthenticatedUser,
+    body: RouteBody<typeof api.calls.schedule.create>,
+  ): Promise<RouteResponse<typeof api.calls.schedule.create>> {
+    const userId = user.id;
     try {
-      const userId = req.user?.id;
-
-      if (!userId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      // Validate request body with Zod
       const {
         title,
         startsAt,
@@ -420,11 +442,10 @@ export class ScheduleCallController {
         notifyParticipantsByEmail,
         summaryTemplateId,
         ringNotification,
-      } = ScheduleCallSchema.parse(req.body);
+      } = body;
 
-      if (summaryTemplateId && !(await this.canPinSummaryTemplate(summaryTemplateId, req, userId))) {
-        res.status(400).json({ success: false, error: 'Invalid summary template' });
-        return;
+      if (summaryTemplateId && !(await this.canPinSummaryTemplate(summaryTemplateId, user.workspaceId!, userId))) {
+        throw new ContractError(400, { success: false, error: 'Invalid summary template' });
       }
 
       // Scope is fully decided by the frontend; the backend does NO scopeType inspection
@@ -437,14 +458,13 @@ export class ScheduleCallController {
 
       if (!channelId) {
         if (conversationId && !targetUserIds?.length) {
-          res.status(400).json({ success: false, error: 'channelId is required for a thread-linked call' });
-          return;
+          throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
           userId,
           targetUserIds ?? [],
           repositories.channelParticipants,
-          req.user!.workspaceId!,
+          user.workspaceId!,
         );
       }
 
@@ -471,7 +491,7 @@ export class ScheduleCallController {
       const db = DatabaseClient.getInstance();
       const resolvedCallOrigin = conversationId ? CallOrigin.CONVERSATION : CallOrigin.CHANNEL;
 
-      const { participantUserIds, pillConversationId } = await scheduleCallTx(db, callId, externalId, title, userId, finalChannelId, conversationId, roomLink, startsAt, endsAt, targetUserIds, callUpdatesChannel, normalizedExternalInvitees, resolvedCallOrigin, req, summaryTemplateId, ringNotification);
+      const { participantUserIds, pillConversationId } = await scheduleCallTx(db, callId, externalId, title, userId, finalChannelId, conversationId, roomLink, startsAt, endsAt, targetUserIds, callUpdatesChannel, normalizedExternalInvitees, resolvedCallOrigin, { user } as Request, summaryTemplateId, ringNotification);
 
       // Eager, so initial_message_md is populated before the response returns.
       if (pillConversationId) {
@@ -565,53 +585,31 @@ export class ScheduleCallController {
 
       logger.info(`Scheduled call created: ${externalId} for channel ${finalChannelId} by user ${userId}`);
 
-      res.json({
-        success: true,
-        callId: callId,
-        externalId: externalId,
-        channelId: finalChannelId,
-      });
+      return { success: true as const, callId, externalId, channelId: finalChannelId! };
     } catch (error) {
-      if (error instanceof ZodError) {
-        res.status(400).json({
-          success: false,
-          error: 'Invalid schedule call request',
-          details: error.issues,
-        });
-        return;
-      }
-
+      if (error instanceof ContractError) throw error;
       const message = error instanceof Error ? error.message : 'Unknown error';
       logger.error(`Failed to schedule call: ${message}`);
-      res.status(500).json({ success: false, error: 'Failed to schedule call', message });
+      throw new ContractError(500, { success: false, error: 'Failed to schedule call', message });
     }
-  };
+  }
 
   /**
-   * PATCH /api/calls/:callId
+   * POST /api/calls/:callId/update
    * Update a single SCHEDULED call instance (title, time, participants).
    * The organizer can edit every field. A non-organizer participant of a direct
    * (DM/GROUP_DM-backed) call may only change the invite list — adding anyone, and
    * removing only the people they themselves added — and nothing else.
    * Only SCHEDULED calls may be edited.
    */
-  updateScheduledCall = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId: externalId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!externalId) {
-      res.status(400).json({ success: false, error: 'callId is required' });
-      return;
-    }
-
+  async updateCall(
+    user: AuthenticatedUser,
+    externalId: string,
+    body: RouteBody<typeof api.calls.call.update>,
+  ): Promise<RouteResponse<typeof api.calls.call.update>> {
+    const userId = user.id;
     try {
-      const parsedBody = UpdateScheduleCallSchema.parse(req.body);
-      const { title, startsAt, endsAt, targetUserIds, channelId: reqChannelId, callUpdatesChannel: reqCallUpdatesChannel, externalInvitees, summaryTemplateId, notifyParticipantsByEmail, ringNotification } = parsedBody;
+      const { title, startsAt, endsAt, targetUserIds, channelId: reqChannelId, callUpdatesChannel: reqCallUpdatesChannel, externalInvitees, summaryTemplateId, notifyParticipantsByEmail, ringNotification } = body;
       const normalizedExternalInvitees = externalInvitees !== undefined
         ? normalizeEmailList(externalInvitees)
         : undefined;
@@ -621,8 +619,7 @@ export class ScheduleCallController {
       const call = await repositories.calls.findByExternalId(externalId);
       if (!call) {
         logger.warn(`[updateScheduledCall] call not found | externalId=${externalId}`);
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       logger.info(`[updateScheduledCall] call found | callId=${call.externalId} currentChannelId=${call.channelId} status=${call.status} organizer=${call.createdByUserId}`);
@@ -649,21 +646,18 @@ export class ScheduleCallController {
         loadParticipants: () => repositories.calls.findParticipants(call.id),
       });
       if (!auth.allowed) {
-        res.status(auth.status).json({ success: false, error: auth.error });
-        return;
+        throw new ContractError(auth.status, { success: false, error: auth.error });
       }
 
       if (call.status !== CallStatus.SCHEDULED) {
-        res.status(400).json({ success: false, error: 'Only SCHEDULED calls can be edited' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Only SCHEDULED calls can be edited' });
       }
 
       if (
         summaryTemplateId &&
-        !(await this.canPinSummaryTemplate(summaryTemplateId, req, call.createdByUserId))
+        !(await this.canPinSummaryTemplate(summaryTemplateId, user.workspaceId!, call.createdByUserId))
       ) {
-        res.status(400).json({ success: false, error: 'Invalid summary template' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Invalid summary template' });
       }
 
       // Channel/participant/broadcast changes are detected from which fields the frontend sent.
@@ -702,7 +696,7 @@ export class ScheduleCallController {
             call.createdByUserId,
             desiredParticipantIds!.filter((id) => id !== call.createdByUserId),
             repositories.channelParticipants,
-            req.user!.workspaceId!,
+            user.workspaceId!,
           );
         }
         // callUpdatesChannel is orthogonal: apply the organizer's requested value, clearing it
@@ -898,19 +892,16 @@ export class ScheduleCallController {
       }
 
       logger.info(`Call ${externalId} updated by organizer ${userId}`);
-      res.json({ success: true });
+      return { success: true as const };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Failed to update scheduled call:', error);
-      if (error instanceof ZodError) {
-        res.status(400).json({ success: false, error: error.message });
-        return;
-      }
-      res.status(500).json({ success: false, error: 'Failed to update scheduled call' });
+      throw new ContractError(500, { success: false, error: 'Failed to update scheduled call' });
     }
-  };
+  }
 
   /**
-   * PATCH /api/calls/series/:seriesId
+   * POST /api/calls/series/:seriesId/update
    * Update a recurring call series (title, recurrence rule, time, participants).
    * The organizer can edit every field. A non-organizer participant of a direct
    * (DM/GROUP_DM-backed) series may only change the invite list — adding anyone, and
@@ -920,23 +911,14 @@ export class ScheduleCallController {
    *
    * Scope: All SCHEDULED instances in the series are affected by series edits.
    */
-  updateRecurringSeries = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { seriesId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!seriesId) {
-      res.status(400).json({ success: false, error: 'seriesId is required' });
-      return;
-    }
-
+  async updateSeries(
+    user: AuthenticatedUser,
+    seriesId: string,
+    body: RouteBody<typeof api.calls.series.update>,
+  ): Promise<RouteResponse<typeof api.calls.series.update>> {
+    const userId = user.id;
     try {
-      const parsedBody = UpdateRecurringSeriesSchema.parse(req.body);
-      const { title, recurrenceRule, startTime, endTime, endsOn, timezone, targetUserIds, channelId: reqChannelId, callUpdatesChannel: reqCallUpdatesChannel, externalInvitees, summaryTemplateId, notifyParticipantsByEmail, ringNotification } = parsedBody;
+      const { title, recurrenceRule, startTime, endTime, endsOn, timezone, targetUserIds, channelId: reqChannelId, callUpdatesChannel: reqCallUpdatesChannel, externalInvitees, summaryTemplateId, notifyParticipantsByEmail, ringNotification } = body;
       const normalizedExternalInvitees = externalInvitees !== undefined
         ? normalizeEmailList(externalInvitees)
         : undefined;
@@ -947,8 +929,7 @@ export class ScheduleCallController {
       const series = await repositories.recurringCallSeries.findById(seriesId);
 
       if (!series) {
-        res.status(404).json({ success: false, error: 'Series not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Series not found' });
       }
 
       logger.info(`[updateRecurringSeries] series found | currentChannelId=${series.channelId} organizerId=${series.organizerId}`);
@@ -978,8 +959,7 @@ export class ScheduleCallController {
           repositories.recurringCallParticipants.findInternalParticipants(series.id),
       });
       if (!auth.allowed) {
-        res.status(auth.status).json({ success: false, error: auth.error });
-        return;
+        throw new ContractError(auth.status, { success: false, error: auth.error });
       }
 
       // The frontend omits the viewer from `targetUserIds`, so fold the actor back in, along
@@ -992,16 +972,14 @@ export class ScheduleCallController {
           : undefined;
 
       if (series.status === 'CANCELLED') {
-        res.status(400).json({ success: false, error: 'Cannot edit a cancelled series' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Cannot edit a cancelled series' });
       }
 
       if (
         summaryTemplateId &&
-        !(await this.canPinSummaryTemplate(summaryTemplateId, req, series.organizerId))
+        !(await this.canPinSummaryTemplate(summaryTemplateId, user.workspaceId!, series.organizerId))
       ) {
-        res.status(400).json({ success: false, error: 'Invalid summary template' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Invalid summary template' });
       }
 
       // Channel/participant/broadcast changes are detected from which fields the frontend sent.
@@ -1043,7 +1021,7 @@ export class ScheduleCallController {
             series.organizerId,
             desiredParticipantIds!.filter((id) => id !== series.organizerId),
             repositories.channelParticipants,
-            req.user!.workspaceId!,
+            user.workspaceId!,
           );
         }
         // callUpdatesChannel is orthogonal: apply the organizer's requested value, clearing it
@@ -1088,7 +1066,7 @@ export class ScheduleCallController {
 
       logger.info(`[updateRecurringSeries] seriesUpdate payload=${JSON.stringify(seriesUpdate)}`);
 
-      const updatedSeries = await updateRecurringSeriesTx(db, seriesId, seriesUpdate, recurringParticipantUserIds, series, userId, req, normalizedExternalInvitees, ringNotification);
+      const updatedSeries = await updateRecurringSeriesTx(db, seriesId, seriesUpdate, recurringParticipantUserIds, series, userId, { user } as Request, normalizedExternalInvitees, ringNotification);
 
       logger.info(`[updateRecurringSeries] source transaction committed | newChannelId=${updatedSeries.channelId}`);
 
@@ -1363,58 +1341,43 @@ export class ScheduleCallController {
       }
 
       logger.info(`[updateRecurringSeries] done | seriesId=${seriesId} resolvedChannelId=${resolvedChannelId}`);
-      res.json({ success: true, seriesId });
+      return { success: true as const, seriesId };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Failed to update recurring series:', error);
-      if (error instanceof ZodError) {
-        res.status(400).json({ success: false, error: error.message });
-        return;
-      }
-      res.status(500).json({ success: false, error: 'Failed to update recurring series' });
+      throw new ContractError(500, { success: false, error: 'Failed to update recurring series' });
     }
-  };
+  }
+
   /**
    * DELETE /api/calls/:callId
    * Cancel a single SCHEDULED call instance.
    * Marks the instance as CANCELLED (preserves record) and triggers buffer
    * replenishment so the 60-day buffer is maintained.
    */
-  cancelScheduledCall = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { callId: externalId } = req.params;
-
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-
-    if (!externalId) {
-      res.status(400).json({ success: false, error: 'callId is required' });
-      return;
-    }
-
+  async cancelCall(
+    user: AuthenticatedUser,
+    externalId: string,
+    query: RouteQuery<typeof api.calls.call.cancel>,
+  ): Promise<RouteResponse<typeof api.calls.call.cancel>> {
+    const userId = user.id;
     try {
-      CancelScheduledCallSchema.parse(req.body);
-
       const call = await repositories.calls.findByExternalId(externalId);
       if (!call) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
+        throw new ContractError(404, { success: false, error: 'Call not found' });
       }
 
       if (call.createdByUserId !== userId) {
-        res.status(403).json({ success: false, error: 'Only the organizer can cancel a scheduled call' });
-        return;
+        throw new ContractError(403, { success: false, error: 'Only the organizer can cancel a scheduled call' });
       }
 
       if (call.status !== CallStatus.SCHEDULED) {
-        res.status(400).json({ success: false, error: 'Only SCHEDULED calls can be cancelled' });
-        return;
+        throw new ContractError(400, { success: false, error: 'Only SCHEDULED calls can be cancelled' });
       }
 
       await recurringCallService.cancelScheduledCall(call, 'cancelScheduledCall');
 
-      if (req.query.notifyParticipantsByEmail === 'true' && call.startsAt && call.endsAt) {
+      if (query.notifyParticipantsByEmail === 'true' && call.startsAt && call.endsAt) {
         this.sendCallChangeEmailsInBackground('cancelScheduledCall', {
           kind: 'cancelled',
           externalId,
@@ -1431,202 +1394,31 @@ export class ScheduleCallController {
 
       logger.info(`Call ${externalId} cancelled by organizer ${userId}`);
 
-      res.json({ success: true });
+      return { success: true as const };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error('Failed to cancel scheduled call:', error);
-      res.status(500).json({ success: false, error: 'Failed to cancel scheduled call' });
+      throw new ContractError(500, { success: false, error: 'Failed to cancel scheduled call' });
     }
-  };
+  }
 
-  /**
-   * DELETE /api/calls/series/:seriesId
-   * Cancel an entire recurring series.
-   * Marks all future SCHEDULED instances as CANCELLED (preserves records),
-   * removes their Bull jobs, and marks the series as CANCELLED.
-   */
-  cancelRecurringSeries = async (req: Request, res: Response): Promise<void> => {
-    const userId = req.user?.id;
-    const { seriesId } = req.params;
+  // ── The bot routes (/api/apps/calls) are still Express routes; they reuse these three. ──
 
-    if (!userId) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
+  scheduleCall = (req: Request, res: Response): Promise<void> =>
+    answer(req, res, (user) =>
+      this.schedule(user, checked(api.calls.schedule.create.body, req.body, invalidScheduleRequest)));
 
-    if (!seriesId) {
-      res.status(400).json({ success: false, error: 'seriesId is required' });
-      return;
-    }
+  updateScheduledCall = (req: Request, res: Response): Promise<void> =>
+    answer(req, res, (user) =>
+      this.updateCall(user, req.params.callId!, checked(api.calls.call.update.body, req.body, invalidEditRequest)));
 
-    try {
-      CancelRecurringSeriesSchema.parse(req.body);
-
-      const series = await repositories.recurringCallSeries.findById(seriesId);
-
-      if (!series) {
-        res.status(404).json({ success: false, error: 'Series not found' });
-        return;
-      }
-
-      if (series.organizerId !== userId) {
-        res.status(403).json({ success: false, error: 'Only the organizer can cancel this series' });
-        return;
-      }
-
-      if (series.status === RecurringCallSeriesStatus.CANCELLED) {
-        res.status(400).json({ success: false, error: 'Series is already cancelled' });
-        return;
-      }
-
-      // Snapshot before cancelling: no SCHEDULED instance is left to link to afterwards.
-      const notifyByEmail = req.query.notifyParticipantsByEmail === 'true';
-      const emailInstance = notifyByEmail
-        ? await repositories.scheduledCalls.findFirstUpcomingSeriesInstance({ seriesId })
-        : null;
-      const emailExternals = notifyByEmail
-        ? await repositories.recurringCallParticipants.findExternalInviteeEmails(seriesId)
-        : [];
-      const emailInternals = notifyByEmail
-        ? await repositories.recurringCallParticipants.findInternalParticipantUserIds(seriesId)
-        : [];
-
-      const { cancelledCalls } = await recurringCallService.cancelSeries(seriesId);
-
-      if (emailInstance?.startsAt && emailInstance.endsAt) {
-        this.sendCallChangeEmailsInBackground('cancelRecurringSeries', {
-          kind: 'cancelled',
-          externalId: emailInstance.externalId,
-          callTitle: series.title,
-          startsAt: emailInstance.startsAt,
-          endsAt: emailInstance.endsAt,
-          timezone: series.timezone,
-          organizerUserId: series.organizerId,
-          externalEmails: emailExternals,
-          internalUserIds: emailInternals,
-          changeLines: ['This recurring series has been cancelled.'],
-        });
-      }
-
-      logger.info(`Series ${seriesId} cancelled by organizer ${userId}: ${cancelledCalls} future instances cancelled`);
-      res.json({ success: true, cancelledCalls });
-    } catch (error) {
-      logger.error('Failed to cancel recurring series:', error);
-      res.status(500).json({ success: false, error: 'Failed to cancel recurring series' });
-    }
-  };
-
-  // GET /api/calls/user/:userId/scheduled
-  getOtherUserScheduledCalls = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const requesterId = req.user?.id;
-      if (!requesterId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      const { userId } = req.params;
-      const { from, to } = req.query;
-
-      if (!from || !to) {
-        res.status(400).json({ success: false, error: '`from` and `to` query params are required' });
-        return;
-      }
-
-      const fromDate = new Date(from as string);
-      const toDate = new Date(to as string);
-
-      if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) {
-        res.status(400).json({ success: false, error: '`from` and `to` must be valid ISO dates' });
-        return;
-      }
-
-      const targetUser = await repositories.users.findById(userId!);
-      if (!targetUser) {
-        res.status(404).json({ success: false, error: 'User not found' });
-        return;
-      }
-
-      if (targetUser.workspaceId !== req.user!.workspaceId!) {
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
-      }
-
-      // Widen this ONE read to workspace scope: the per-user Call ACL would keep only the
-      // calls the requester is also on, which is not the set this endpoint exists to show.
-      // Workspace membership is checked above; the projection below still governs disclosure.
-      const calls = await withWorkspaceScope(() =>
-        repositories.calls.getCalendarCallsForUser(userId!, fromDate, toDate),
-      );
-
-      const busySlots = calls.map(c => ({ startsAt: c.startsAt, endsAt: c.endsAt }));
-
-      if (targetUser.calendarVisibility === CalendarVisibility.PRIVATE) {
-        res.json({ success: true, calendarVisibility: CalendarVisibility.PRIVATE, calls: busySlots });
-        return;
-      }
-
-      // PUBLIC calendar: the owner's calendar setting alone decides disclosure, so every
-      // call shows its title. Participants are fetched per call, when one is opened.
-      // Allowlist projection — nothing beyond these fields leaves.
-      const safeCalls = calls.map(c => ({
-        id: c.id,
-        title: c.title,
-        startsAt: c.startsAt,
-        endsAt: c.endsAt,
-        isRecurring: c.isRecurring,
-        status: c.status,
-      }));
-      res.json({ success: true, calendarVisibility: CalendarVisibility.PUBLIC, calls: safeCalls });
-    } catch (error) {
-      logger.error('Failed to fetch other user scheduled calls:', error);
-      res.status(500).json({ success: false, error: 'Failed to fetch scheduled calls' });
-    }
-  };
-
-  // GET /api/calls/user/:userId/scheduled/:callId/participants
-  getOtherUserCallParticipants = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const requesterId = req.user?.id;
-      if (!requesterId) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
-
-      const { userId, callId } = req.params;
-
-      const targetUser = await repositories.users.findById(userId!);
-      if (!targetUser) {
-        res.status(404).json({ success: false, error: 'User not found' });
-        return;
-      }
-
-      if (targetUser.workspaceId !== req.user!.workspaceId!) {
-        res.status(403).json({ success: false, error: 'Forbidden' });
-        return;
-      }
-
-      // A private calendar shows only busy slots, so it never discloses who is on a call.
-      if (targetUser.calendarVisibility === CalendarVisibility.PRIVATE) {
-        res.status(403).json({ success: false, error: 'Calendar is private' });
-        return;
-      }
-
-      // Workspace scope for the same reason as getOtherUserScheduledCalls; the query
-      // itself only matches a call that is on the target user's calendar.
-      const participantIds = await withWorkspaceScope(() =>
-        repositories.calls.getCalendarCallParticipantIds(callId!, userId!),
-      );
-      if (!participantIds) {
-        res.status(404).json({ success: false, error: 'Call not found' });
-        return;
-      }
-
-      res.json({ success: true, participantIds });
-    } catch (error) {
-      logger.error('Failed to fetch other user call participants:', error);
-      res.status(500).json({ success: false, error: 'Failed to fetch call participants' });
-    }
-  };
+  cancelScheduledCall = (req: Request, res: Response): Promise<void> =>
+    answer(req, res, (user) => {
+      const notify = req.query.notifyParticipantsByEmail;
+      return this.cancelCall(user, req.params.callId!, {
+        notifyParticipantsByEmail: typeof notify === 'string' ? notify : undefined,
+      });
+    });
 }
 
 export const scheduleCallController = new ScheduleCallController();

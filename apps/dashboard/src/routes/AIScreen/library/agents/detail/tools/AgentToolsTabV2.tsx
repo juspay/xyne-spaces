@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
-import type { ToolboxSelection } from '@/services/claw/clawToolsTypes';
+import type { IntegrationToolEntry, ToolboxSelection } from '@/services/claw/clawToolsTypes';
 import { BrowseBuiltinToolsDialog } from '../../../shared/pickers/builtin/BrowseBuiltinToolsDialog';
 import {
   disableEntry as disableBuiltinEntry,
@@ -15,6 +15,7 @@ import {
   humanizeToolName,
   isEntryEnabled as isMcpEnabled,
   selectedTools as selectedMcpTools,
+  unlistedDirectKeys,
 } from '../../../shared/pickers/mcp/mcpCatalog';
 import { useMcpCatalog } from '../../../shared/pickers/mcp/useMcpCatalog';
 import { BrowseSubagentsDialog } from '../../../shared/pickers/subagent/BrowseSubagentsDialog';
@@ -40,9 +41,18 @@ import { DelegationStatusBadge } from './DelegationStatusBadge';
 
 const LOCK_NOTE = 'Only the owner, a contributor, or an admin can change this agent’s tools.';
 
+const UNLISTED_KEY = 'unlisted-direct-tools';
+
 function toolCountLabel(count: number): string {
   return `${count} ${count === 1 ? 'tool' : 'tools'}`;
 }
+
+const toolRows = (tools: readonly IntegrationToolEntry[]): NonNullable<DetailListItem['tools']> =>
+  tools.map(tool => ({
+    key: tool.slug,
+    name: humanizeToolName(tool.name),
+    description: tool.description,
+  }));
 
 function ManageButton({ label, onClick }: { label: string; onClick: () => void }): ReactElement {
   return (
@@ -101,9 +111,15 @@ export function AgentToolsTabV2({
     [subagents.entries, saved],
   );
 
+  // Saved keys no server publishes any more; v3 lists these in its selection tray.
+  const unlisted = useMemo(
+    () => (mcp.entries.length > 0 ? unlistedDirectKeys(mcp.entries, saved) : []),
+    [mcp.entries, saved],
+  );
+
   const mcpItems = useMemo<DetailListItem[]>(
-    () =>
-      mcp.entries
+    () => [
+      ...mcp.entries
         .filter(entry => isMcpEnabled(saved, entry))
         .map(entry => {
           const picked = selectedMcpTools(saved, entry);
@@ -114,9 +130,27 @@ export function AgentToolsTabV2({
             description:
               entry.description || picked.map(tool => humanizeToolName(tool.name)).join(', '),
             meta: toolCountLabel(picked.length),
+            tools: toolRows(picked),
           };
         }),
-    [mcp.entries, saved],
+      ...(unlisted.length > 0
+        ? [
+            {
+              key: UNLISTED_KEY,
+              iconType: '',
+              name: 'Unlisted tools',
+              description: `No server publishes these now: ${unlisted.map(humanizeToolName).join(', ')}`,
+              meta: toolCountLabel(unlisted.length),
+              tools: unlisted.map(key => ({
+                key,
+                name: humanizeToolName(key.split('__').pop() ?? key),
+                description: key,
+              })),
+            },
+          ]
+        : []),
+    ],
+    [mcp.entries, saved, unlisted],
   );
 
   const builtinItems = useMemo<DetailListItem[]>(
@@ -131,6 +165,7 @@ export function AgentToolsTabV2({
             name: entry.label,
             description: picked.map(tool => humanizeToolName(tool.name)).join(', '),
             meta: toolCountLabel(picked.length),
+            tools: toolRows(picked),
           };
         }),
     [builtin.entries, saved],
@@ -256,6 +291,11 @@ export function AgentToolsTabV2({
           note={note}
           removeLabel={item => `Remove ${item.name}`}
           onRemove={item => {
+            if (item.key === UNLISTED_KEY) {
+              const direct = saved.direct.filter(key => !unlisted.includes(key));
+              tools.commit({ ...saved, direct }, 'Unlisted tools removed');
+              return;
+            }
             const entry = mcp.entries.find(candidate => candidate.slug === item.key);
             if (!entry) return;
             tools.commit(

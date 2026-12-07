@@ -18,7 +18,6 @@ import { ExternalSourceRepository } from '@/database/repositories/externalSource
 import {
   AppFetchConfigSchema,
   AppFetchVariables,
-  buildDefaultFetchConfig,
   buildSignedFetchRequest,
   mapExportPage,
   parseFetchConfig,
@@ -72,68 +71,7 @@ export class FetchConfigController {
   }
 
   /**
-   * GET /apps/installed/:installedAppId/fetch-config
-   *
-   * Returns the stored config, or a suggested default derived from the install's
-   * webhook URL when none is stored yet, so the form opens pre-filled rather than
-   * blank. `configured` tells the two apart.
-   */
-  getFetchConfig = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { installedAppId } = req.params;
-      const workspaceId = req.user?.workspaceId;
-      if (!installedAppId || !workspaceId) {
-        res.status(400).json({ error: 'installedAppId and workspace are required' });
-        return;
-      }
-
-      const install = await this.findOwnedInstall(installedAppId, workspaceId);
-      if (!install) {
-        res.status(404).json({
-          error: 'Installed app not found in this workspace',
-          code: 'INSTALLED_APP_NOT_FOUND',
-        });
-        return;
-      }
-
-      if (install.fetchConfig) {
-        // Parsed rather than passed through raw: a config stored before a schema
-        // change should surface as an error here, where someone can fix it, not
-        // at fetch time in a worker.
-        try {
-          res.status(200).json({
-            configured: true,
-            config: redactFetchConfig(parseFetchConfig(install.fetchConfig, 'This install')),
-          });
-        } catch (error) {
-          res.status(200).json({
-            configured: true,
-            config: null,
-            invalid: true,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return;
-      }
-
-      const suggested = install.webhookUrl?.trim()
-        ? (() => {
-            try {
-              return buildDefaultFetchConfig(install.webhookUrl!.trim());
-            } catch {
-              return null;
-            }
-          })()
-        : null;
-      res.status(200).json({ configured: false, config: suggested });
-    } catch (error) {
-      logger.error('Error reading app fetch config:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * PUT /apps/installed/:installedAppId/fetch-config
+   * PUT /app-management/installed/:installedAppId/fetch-config
    * Body is the config itself, validated by the shared schema. Secret header
    * values arrive redacted unless the admin retyped them — see
    * preserveRedactedSecrets.
@@ -203,38 +141,7 @@ export class FetchConfigController {
   };
 
   /**
-   * DELETE /apps/installed/:installedAppId/fetch-config
-   * Clearing the config disables history pulls for this install; live inbound
-   * delivery is a separate path and is unaffected.
-   */
-  deleteFetchConfig = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { installedAppId } = req.params;
-      const workspaceId = req.user?.workspaceId;
-      if (!installedAppId || !workspaceId) {
-        res.status(400).json({ error: 'installedAppId and workspace are required' });
-        return;
-      }
-
-      const install = await this.findOwnedInstall(installedAppId, workspaceId);
-      if (!install) {
-        res.status(404).json({
-          error: 'Installed app not found in this workspace',
-          code: 'INSTALLED_APP_NOT_FOUND',
-        });
-        return;
-      }
-
-      await repositories.installedApps.update(install.id, { fetchConfig: null });
-      res.status(200).json({ configured: false });
-    } catch (error) {
-      logger.error('Error clearing app fetch config:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  };
-
-  /**
-   * POST /apps/installed/:installedAppId/fetch-config/test
+   * POST /app-management/installed/:installedAppId/fetch-config/test
    *
    * One real, signed request over a recent 24-hour window, with nothing
    * ingested. Exists because the alternative is configuring blind and
@@ -257,8 +164,7 @@ export class FetchConfigController {
       if (!install) {
         res.status(404).json({
           error: 'Installed app not found in this workspace',
-          code: 'INSTALLED_APP_NOT_FOUND',
-        });
+          code: 'INSTALLED_APP_NOT_FOUND' });
         return;
       }
 
@@ -357,7 +263,7 @@ export class FetchConfigController {
           durationMs,
           error: error instanceof Error ? error.message : String(error),
           sent,
-        });
+      });
         return;
       }
       const preview = text.slice(0, TEST_BODY_PREVIEW_LIMIT);
@@ -369,8 +275,7 @@ export class FetchConfigController {
           durationMs,
           error: `App returned ${response.status}`,
           responsePreview: preview,
-          sent,
-        });
+          sent });
         return;
       }
 
@@ -387,8 +292,7 @@ export class FetchConfigController {
           durationMs,
           error: 'Response was not valid JSON',
           responsePreview: preview,
-          sent,
-        });
+          sent });
         return;
       }
 
@@ -406,8 +310,7 @@ export class FetchConfigController {
           durationMs,
           error: error instanceof Error ? error.message : String(error),
           responsePreview: preview,
-          sent,
-        });
+          sent });
         return;
       }
 
@@ -431,8 +334,7 @@ export class FetchConfigController {
         // The mapped message, so an operator sees what Xyne derived rather than
         // what the app sent — that is where a wrong mapping shows up.
         sampleMessage: page.messages[0] ?? null,
-        sent,
-      });
+        sent });
     } catch (error) {
       logger.error('Error testing app fetch config:', error);
       res.status(500).json({ error: 'Internal server error' });

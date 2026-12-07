@@ -1,13 +1,13 @@
-import { Request, Response } from 'express';
-import { AccessType, AuthProvider, OrgRole, ProjectType, WorkspaceRole } from '@xyne/shared';
+import { api, AccessType, AuthProvider, OrgRole, ProjectType, WorkspaceRole } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { UserService } from '@/services/userService';
 import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
-import { completeLogin, respondDeviceKeyRequired } from '@/services/loginCompletionService';
+import { completeLogin, deviceKeyRequiredAnswer } from '@/services/loginCompletionService';
 import { readWorkspaceJwt } from '@/services/accessTokenService';
 import { DatabaseClient } from '@/database/client';
 import { TestAuthSeeder } from '@/controllers/testAuthSeeder';
+import { ContractError, controller } from '@/framework/api';
 
 interface TestUserData {
   googleId: string;
@@ -138,32 +138,31 @@ export class TestAuthController {
     };
   }
 
-  testLogin = async (req: Request, res: Response): Promise<void> => {
+  testLogin = controller(api.test.login, async (input, reply) => {
     const requestId = `TEST_LOGIN_${Date.now()}`;
 
     try {
       const enableDevAuth = config.enableDevAuth && config.env === 'development';
       if (!config.isTestEnv && !enableDevAuth) {
         logger.error(`[${requestId}] Test login attempted in non-test environment!`);
-        res.status(403).json({
+        throw new ContractError(403, {
           error: 'Forbidden',
           message: 'Test authentication is only available in test environment',
         });
-        return;
       }
 
       const setAsNewUser = TestAuthController.parseBooleanFlag(
-        req.query.setAsNewUser ?? req.body.setAsNewUser
+        input.query.setAsNewUser ?? input.body.setAsNewUser
       );
-      const email = typeof req.query.email === 'string'
-        ? req.query.email
-        : typeof req.body.email === 'string'
-          ? req.body.email
+      const email = typeof input.query.email === 'string'
+        ? input.query.email
+        : typeof input.body.email === 'string'
+          ? input.body.email
           : null;
-      const isAdminFlag = req.body.isAdmin === true || req.query.isAdmin === 'true';
+      const isAdminFlag = input.body.isAdmin === true || input.query.isAdmin === 'true';
       const useSecondaryWorkspace =
-        req.query.workspace === 'secondary' || req.body.workspace === 'secondary';
-      let useFixedUser = req.query.fixed === 'true' || req.body.fixed === true;
+        input.query.workspace === 'secondary' || input.body.workspace === 'secondary';
+      let useFixedUser = input.query.fixed === 'true' || input.body.fixed === true;
 
       if (config.isSandboxTestMode) {
         useFixedUser = true;
@@ -194,11 +193,10 @@ export class TestAuthController {
         const selectedTestUser = TestAuthController.getTestUserByEmail(email);
 
         if (!selectedTestUser) {
-          res.status(400).json({
+          throw new ContractError(400, {
             error: 'Invalid test user email',
             message: 'Email must use the format test-(user|admin)-email-{n}@xyne-test.local',
           });
-          return;
         }
 
         testUserData = selectedTestUser;
@@ -425,6 +423,7 @@ export class TestAuthController {
             }
           }
         } catch (orgError) {
+          if (orgError instanceof ContractError) throw orgError;
           logger.error(`[${requestId}] Failed to add user to default organization or grant admin access:`, orgError);
         }
       }
@@ -440,7 +439,7 @@ export class TestAuthController {
       // Auth session (xs) + workspace JWT cookie + last-workspace pointer, exactly like a real
       // login. Test traffic runs over http, so the cookies are not marked secure.
       logger.info(`[${requestId}] Creating test auth session`);
-      const { sessionId } = await completeLogin(req, res, {
+      const { sessionId } = await completeLogin(input, reply, {
         user: { ...user, picture: testUserData.picture ?? user.picture, orgMemberId: orgMember.memberId },
         orgId: orgMember.orgId,
         loginMethod: 'TEST',
@@ -454,13 +453,13 @@ export class TestAuthController {
         path: '/',
       };
 
-      res.cookie('xyne_session', sessionId, {
+      reply.cookie('xyne_session', sessionId, {
         ...cookieOptions,
         maxAge: config.session.expiryDays * 24 * 60 * 60 * 1000,
       });
 
       if (effectiveIsNewUser) {
-        res.cookie('is_new_user', 'true', {
+        reply.cookie('is_new_user', 'true', {
           httpOnly: false,
           secure: false,
           sameSite: 'strict',
@@ -471,8 +470,8 @@ export class TestAuthController {
 
       logger.info(`[${requestId}] Test login successful for: ${user.email}`);
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         message: 'Test login successful',
         user: {
           id: user.id,
@@ -485,19 +484,21 @@ export class TestAuthController {
           memberId: orgMember.memberId,
         },
         sessionId,
-      });
+      };
     } catch (error) {
-      if (respondDeviceKeyRequired(res, error)) return;
+      if (error instanceof ContractError) throw error;
+      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
       logger.error(`[${requestId}] Test login failed:`, error);
 
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Test login failed',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 
-  testLogout = async (req: Request, res: Response): Promise<void> => {
+  testLogout = controller(api.test.logout, async (input, reply) => {
     const requestId = `TEST_LOGOUT_${Date.now()}`;
 
     try {
@@ -506,36 +507,37 @@ export class TestAuthController {
       // Mirror the real logout: revoke the auth session (from the JWT's sid; xs is only sent
       // to /auth/refresh-session) and clear the cookies, otherwise the browser keeps a valid
       // xs and re-login sees stale data.
-      const jwtRead = readWorkspaceJwt(req);
+      const jwtRead = readWorkspaceJwt(input);
       const sessionId = jwtRead.status === 'valid' ? jwtRead.payload.sid : undefined;
       if (sessionId) {
         await authSessionService.revokeById(sessionId, AuthSessionRevokeReason.TEST_CLEANUP).catch((err: unknown) =>
           logger.warn(`[${requestId}] Session revoke failed: ${err instanceof Error ? err.message : String(err)}`)
         );
       }
-      await authSessionService.revokeOnLogout(req, res, { sessionId });
+      await authSessionService.revokeOnLogout(input, reply, { sessionId });
 
       // Clear all workspace-scoped token cookies
-      for (const cookieName of Object.keys(req.cookies || {})) {
+      for (const cookieName of Object.keys(input.cookies || {})) {
         if (cookieName.startsWith('xyne_ws_') && cookieName.endsWith('_token')) {
-          res.clearCookie(cookieName, { path: '/' });
+          reply.clearCookie(cookieName, { path: '/' });
         }
       }
-      res.clearCookie('xyne_last_workspace', { path: '/' });
-      res.clearCookie('xyne_session', { path: '/' });
-      res.clearCookie('is_new_user', { path: '/' });
+      reply.clearCookie('xyne_last_workspace', { path: '/' });
+      reply.clearCookie('xyne_session', { path: '/' });
+      reply.clearCookie('is_new_user', { path: '/' });
 
-      res.status(200).json({
-        success: true,
+      return {
+        success: true as const,
         message: 'Test logout successful',
-      });
+      };
     } catch (error) {
+      if (error instanceof ContractError) throw error;
       logger.error(`[${requestId}] Test logout failed:`, error);
 
-      res.status(500).json({
+      throw new ContractError(500, {
         error: 'Test logout failed',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Internal server error',
       });
     }
-  };
+  });
 }

@@ -115,6 +115,7 @@ import {
   writeFormEntityValueCreate,
   writeFormEntityValueUpdate,
   moveFormEntityValue,
+  newValueOf,
 } from './formsMutatorHelpers.js';
 import type { MessageType as MessageTypeEnum } from './schema.js';
 import { extractAllMentions } from '../utils/mentionParser.js';
@@ -9688,6 +9689,42 @@ export const mutators = defineMutators({
       }),
       async ({ tx, args }) => {
         const write = await writeFormEntityValueUpdate(tx, args);
+        await assertFormEntityValueWrites(tx, [write]);
+      },
+    ),
+    // createV3 / updateV2 take a STRING field's text in textValue, which the client encrypts on the way to the server.
+    createV3: defineMutator(
+      z.object({
+        id: z.string(),
+        entityId: z.string(),
+        entityType: z.nativeEnum(FormEntityType),
+        fieldId: z.string(),
+        formId: z.string(),
+        newValue: z.array(z.string()),
+        textValue: z.string().nullable().optional(),
+        timestamp: z.number(),
+        contextId: z.string().optional(),
+        version: z.number().optional(),
+      }),
+      async ({ tx, ctx, args }) => {
+        const write = await writeFormEntityValueCreate(tx, {
+          ...args,
+          newValue: newValueOf(args),
+          workspaceId: ctx.workspaceId,
+        });
+        await assertFormEntityValueWrites(tx, [write]);
+      },
+    ),
+    updateV2: defineMutator(
+      z.object({
+        formEntityValueId: z.string(),
+        newValue: z.array(z.string()),
+        textValue: z.string().nullable().optional(),
+        updatedAt: z.number(),
+        expectedValueUpdatedAt: z.number().nullable().optional(),
+      }),
+      async ({ tx, args }) => {
+        const write = await writeFormEntityValueUpdate(tx, { ...args, newValue: newValueOf(args) });
         await assertFormEntityValueWrites(tx, [write]);
       },
     ),

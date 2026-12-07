@@ -2859,7 +2859,7 @@ function extractWorkspaceId(req: Request): string | undefined {
 
 // Spaces' `authenticate` reads the user JWT ONLY from the
 // `xyne_ws_<workspaceId>_token` cookie (workspace from `x-workspace-id`) and
-// never reads Authorization, so without that cookie every /api/apps/* call
+// never reads Authorization, so without that cookie every /api/app-management/* call
 // here is a 401 TOKEN_MISSING. The Bearer header, `xyne_session` and
 // `xyne_last_workspace` stay for Spaces routes that still read them.
 export function spacesUserAuthHeaders(
@@ -2894,7 +2894,7 @@ router.post("/:slug/create-app", requireAgentOwnerOrAdmin, async (req: Request<{
     const spacesUrl = CONFIG.spacesInternalUrl;
     const sessionId = extractSessionId(req);
     const workspaceId = extractWorkspaceId(req);
-    const createRes = await fetch(`${spacesUrl}/api/apps/create`, {
+    const createRes = await fetch(`${spacesUrl}/api/app-management/create`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) },
       body: JSON.stringify({ name: agent.name, description: agent.description }),
@@ -2953,7 +2953,7 @@ router.post("/:slug/install-app", requireAgentOwnerOrAdmin, async (req: Request<
     const spacesUrl = CONFIG.spacesInternalUrl;
     const sessionId = extractSessionId(req);
     const workspaceId = extractWorkspaceId(req);
-    const installRes = await fetch(`${spacesUrl}/api/apps/install/${agent.spacesAppId}`, {
+    const installRes = await fetch(`${spacesUrl}/api/app-management/install/${agent.spacesAppId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) },
     });
@@ -3011,7 +3011,7 @@ router.post("/:slug/configure-webhook", requireAgentOwnerOrAdmin, async (req: Re
     const workspaceId = extractWorkspaceId(req);
     const webhookUrl = `${CONFIG.selfUrl}/claw/api/v1/webhook/app/${agent.spacesAppId}`;
 
-    const configRes = await fetch(`${spacesUrl}/api/apps/configureWebhook/${agent.spacesAppId}`, {
+    const configRes = await fetch(`${spacesUrl}/api/app-management/configureWebhook/${agent.spacesAppId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...spacesUserAuthHeaders(userToken, sessionId, workspaceId) },
       body: JSON.stringify({ webhookUrl }),
@@ -3094,7 +3094,7 @@ router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Re
     //    what we want and what exists. Robust across local / staging / prod.
     let grantScopes = CLAW_APP_PERMISSIONS;
     try {
-      const availRes = await fetch(`${spacesUrl}/api/apps/permissions`, { method: "GET", headers });
+      const availRes = await fetch(`${spacesUrl}/api/app-management/permissions`, { method: "GET", headers });
       if (availRes.ok) {
         const availBody = (await availRes.json()) as { permissions?: Array<{ name?: string; type?: string }> };
         const available = new Set(
@@ -3115,7 +3115,7 @@ router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Re
     }
 
     // Replace the app's permission set with the grantable scopes.
-    const permRes = await fetch(`${spacesUrl}/api/apps/permissions/${agent.spacesAppId}`, {
+    const permRes = await fetch(`${spacesUrl}/api/app-management/permissions/${agent.spacesAppId}`, {
       method: "POST",
       headers,
       body: JSON.stringify({ permissions: grantScopes }),
@@ -3127,7 +3127,7 @@ router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Re
     }
 
     // 2. Re-install to APPROVE the just-granted permissions + re-issue the JWT.
-    const installRes = await fetch(`${spacesUrl}/api/apps/install/${agent.spacesAppId}`, {
+    const installRes = await fetch(`${spacesUrl}/api/app-management/install/${agent.spacesAppId}`, {
       method: "POST",
       headers,
     });
@@ -3165,7 +3165,7 @@ router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Re
   }
 });
 
-// ── Upload bot picture (proxies to spaces /api/apps/upload-picture/:appId) ──────────
+// ── Upload bot picture (proxies to spaces /api/app-management/upload-picture/:appId) ──────────
 const pictureUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
@@ -3194,7 +3194,7 @@ router.post(
       const spacesUrl = CONFIG.spacesInternalUrl;
       const sessionId = extractSessionId(req);
       const workspaceId = extractWorkspaceId(req);
-      const uploadRes = await fetch(`${spacesUrl}/api/apps/upload-picture/${agent.spacesAppId}`, {
+      const uploadRes = await fetch(`${spacesUrl}/api/app-management/upload-picture/${agent.spacesAppId}`, {
         method: "POST",
         headers: spacesUserAuthHeaders(userToken, sessionId, workspaceId),
         body: form,

@@ -8,6 +8,7 @@ import {
 } from "./middleware";
 import { requirePermission } from "@/middleware/requirePermission";
 
+
 const router = Router();
 const controller = new SlackController();
 
@@ -20,37 +21,8 @@ router.post(
 );
 
 router.use(slackAuthenticateApp);
+// Typed routes: src/api (the router tree), contracts in @xyne/shared (packages/shared/src/api).
 
-router.get("/auth.test", controller.authTest);
-router.post("/auth.test", controller.authTest);
-
-router.post(
-	"/chat.postMessage",
-	requirePermission("chat:write"),
-	slackChannelValidation("body"),
-	controller.chatPostMessage,
-);
-
-router.post(
-	"/chat.postEphemeral",
-	requirePermission("chat:write"),
-	slackChannelValidation("body"),
-	controller.chatPostEphemeral,
-);
-
-router.post(
-	"/chat.update",
-	requirePermission("chat:write"),
-	slackChannelValidation("body"),
-	controller.chatUpdate,
-);
-
-router.post(
-	"/chat.delete",
-	requirePermission("chat:delete"),
-	slackChannelValidation("body"),
-	controller.chatDelete,
-);
 
 router.get(
 	"/conversations.history",
@@ -77,44 +49,6 @@ router.post(
 	slackChannelValidation("body"),
 	controller.conversationsReplies,
 );
-
-router.get(
-	"/conversations.info",
-	requirePermission("channels:read"),
-	slackChannelValidation("query"),
-	controller.conversationsInfo,
-);
-router.post(
-	"/conversations.info",
-	requirePermission("channels:read"),
-	slackChannelValidation("body"),
-	controller.conversationsInfo,
-);
-
-router.get("/conversations.list", requirePermission("channels:read"), controller.conversationsList);
-router.post("/conversations.list", requirePermission("channels:read"), controller.conversationsList);
-
-router.post("/conversations.open", requirePermission("im:write"), controller.conversationsOpen);
-
-router.get("/users.info", requirePermission("users:read"), controller.usersInfo);
-router.post("/users.info", requirePermission("users:read"), controller.usersInfo);
-
-router.get("/users.lookupByEmail", requirePermission("users:read"), controller.usersLookupByEmail);
-router.post("/users.lookupByEmail", requirePermission("users:read"), controller.usersLookupByEmail);
-
-router.get(
-	"/users.conversations",
-	requirePermission("channels:read"),
-	controller.usersConversations,
-);
-router.post(
-	"/users.conversations",
-	requirePermission("channels:read"),
-	controller.usersConversations,
-);
-
-router.get("/usergroups.list", requirePermission("usergroups:read"), controller.usergroupsList);
-router.post("/usergroups.list", requirePermission("usergroups:read"), controller.usergroupsList);
 
 router.post(
 	"/files.upload",
