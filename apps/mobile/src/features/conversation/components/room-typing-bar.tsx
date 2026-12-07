@@ -97,7 +97,7 @@ const FIELD_METRICS: ComposerFieldMetrics = {
   lineHeight: TYPING_BAR_LINE_HEIGHT,
   maxLines: TYPING_BAR_MAX_LINES,
 };
-/** The card draws the edge and shadow; the field and the schedule host inside it are bare. */
+/** The card draws the edge and shadow; the field inside it and the schedule host around it are bare. */
 const PILL_CLASS = 'shadow-none';
 /**
  * The field is filled with the card's own colour, not left clear: the same
@@ -106,7 +106,6 @@ const PILL_CLASS = 'shadow-none';
  */
 const FIELD_SURFACE_CLASS = 'bg-spaces-background dark:bg-spaces-surface';
 const FIELD_HOST_CLASS = 'bg-transparent shadow-none';
-const FIELD_HOST_STYLE = { borderRadius: TYPING_BAR_CARD_RADIUS - TYPING_BAR_CARD_BORDER } as const;
 const CARD_CLASS = 'border border-spaces-outline bg-spaces-background dark:bg-spaces-surface';
 const CARD_SHAPE_STYLE = [
   { borderRadius: TYPING_BAR_CARD_RADIUS, borderWidth: TYPING_BAR_CARD_BORDER },
@@ -313,13 +312,14 @@ function RoomBarCard({ disabled, onFocus, onBlur }: RoomFieldProps): ReactElemen
         className='w-full flex-col gap-2 px-4'
       >
         <RoomEditStrip />
-        <Animated.View layout={CARD_LAYOUT} className={CARD_CLASS} style={CARD_SHAPE_STYLE}>
-          <ComposerScheduleHost
-            className={FIELD_HOST_CLASS}
-            style={FIELD_HOST_STYLE}
-            SchedulePicker={ScheduleTray}
-            ScheduledBannerView={ScheduledPill}
-          >
+        {/* The host draws the scheduled pill before its children, so it sits above the card
+            and leaves the card's top corner and border clear. */}
+        <ComposerScheduleHost
+          className={FIELD_HOST_CLASS}
+          SchedulePicker={ScheduleTray}
+          ScheduledBannerView={ScheduledPill}
+        >
+          <Animated.View layout={CARD_LAYOUT} className={CARD_CLASS} style={CARD_SHAPE_STYLE}>
             <View className='w-full flex-row items-end'>
               {plus && !isOpen ? (
                 <Animated.View entering={PLUS_IN} exiting={PLUS_OUT} style={PLUS_SLOT_STYLE}>
@@ -338,8 +338,8 @@ function RoomBarCard({ disabled, onFocus, onBlur }: RoomFieldProps): ReactElemen
                 </ComposerTwinAssistHost>
               </View>
             </View>
-          </ComposerScheduleHost>
-        </Animated.View>
+          </Animated.View>
+        </ComposerScheduleHost>
       </View>
       {tray.open ? <PlusTray heldKeyboard={tray.heldKeyboard} onClosed={handleClosed} /> : null}
     </>

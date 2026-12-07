@@ -10,7 +10,6 @@ import {
   SCHEDULED_PILL_GAP,
   SCHEDULED_PILL_HEIGHT,
   SCHEDULED_PILL_ICON_SIZE,
-  SCHEDULED_PILL_MARGIN_BOTTOM,
   SCHEDULED_PILL_PADDING_X,
 } from '../constants';
 import { useNow } from '../hooks/use-now';
@@ -22,9 +21,9 @@ const HIT_SLOP_Y = (MIN_TOUCH_TARGET - SCHEDULED_PILL_HEIGHT) / 2;
 const HIT_SLOP = { top: HIT_SLOP_Y, bottom: HIT_SLOP_Y } as const;
 
 /**
- * The room's scheduled-message notice: a quiet pill 8 above
- * the field, in line with it, saying when the next one sends. A tap opens the
- * scheduled list, as the classic strip does.
+ * The room's scheduled-message notice: a quiet pill above the card, in line
+ * with it (the bar's column gap spaces them), saying when the next one sends.
+ * A tap opens the scheduled list, as the classic strip does.
  */
 export const ScheduledPill = memo(function ScheduledPill({
   upcomingCount,
@@ -62,6 +61,5 @@ const styles = StyleSheet.create({
     minHeight: SCHEDULED_PILL_HEIGHT,
     paddingHorizontal: SCHEDULED_PILL_PADDING_X,
     columnGap: SCHEDULED_PILL_GAP,
-    marginBottom: SCHEDULED_PILL_MARGIN_BOTTOM,
   },
 });

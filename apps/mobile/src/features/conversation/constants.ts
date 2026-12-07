@@ -730,7 +730,6 @@ export const SCHEDULED_PILL_HEIGHT = 32;
 export const SCHEDULED_PILL_PADDING_X = 12;
 export const SCHEDULED_PILL_GAP = 6;
 export const SCHEDULED_PILL_ICON_SIZE = 14;
-export const SCHEDULED_PILL_MARGIN_BOTTOM = 8;
 
 /**
  * Mentions card: the @ / # suggestions, floating 8 above the typing bar and 16
