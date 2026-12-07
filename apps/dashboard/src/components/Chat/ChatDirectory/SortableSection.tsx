@@ -23,7 +23,7 @@ import {
 } from '../../ui/dropdown-menu';
 import { cn } from '../../../utils/classNames';
 import Badge from '../../ui/Badge';
-import SortableChannelItem from './SortableChannelItem';
+import SidebarChannelList from './SidebarChannelList';
 import SectionSettingsMenu, { MENU_ROW } from './SectionSettingsMenu';
 import { DEFAULT_FILTER_MODE } from './ChatDirectory.utils';
 import { renderEmoji } from '../../../utils/customEmojiUtils';
@@ -216,16 +216,13 @@ const SortableSection = ({
           {channels.length === 0 ? (
             <div className='px-2 py-1 text-xs'>No channels yet</div>
           ) : (
-            channels.map(channel => (
-              <SortableChannelItem
-                key={channel.id}
-                channel={channel}
-                unreadCount={unreadCounts[channel.id] ?? 0}
-                isActive={activeChannelId === channel.id}
-                hasSections={hasSections}
-                onMoveToSection={onMoveChannelToSection}
-              />
-            ))
+            <SidebarChannelList
+              channels={channels}
+              unreadCounts={unreadCounts}
+              activeChannelId={activeChannelId}
+              hasSections={hasSections}
+              onMoveToSection={onMoveChannelToSection}
+            />
           )}
         </div>
       </Accordion.Content>
