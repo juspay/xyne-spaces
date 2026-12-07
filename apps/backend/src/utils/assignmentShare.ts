@@ -71,7 +71,8 @@ export function resolveShareWindowConfig(
  *   it is manually moved on (otherwise handing tickets away would earn more of them);
  * - tickets created in the window whose current assignee is the user, which covers the
  *   assignment paths that do not write an activity row.
- * With basis OPEN, only tickets still TODO/STARTED count, so closing one frees up share.
+ * With basis OPEN, only tickets still TODO/STARTED and not archived count, so closing or
+ * archiving one frees up share.
  */
 export async function countRecentAssignmentsByUser(
   boardId: string,
@@ -81,6 +82,9 @@ export async function countRecentAssignmentsByUser(
   basis: PercentageShareBasis,
 ): Promise<Map<string, number>> {
   const openOnly = basis === 'OPEN';
+  // "Still open" means workable: an archived ticket is hidden and cannot be closed, so it no
+  // longer holds share, matching how workload counts treat it.
+  const openFilter = openOnly && { statusV2: { in: OPEN_STATUSES }, isArchived: false };
   const pool = new Set(userIds);
   const ticketsByUser = new Map<string, Set<string>>(userIds.map(id => [id, new Set<string>()]));
 
@@ -93,7 +97,7 @@ export async function countRecentAssignmentsByUser(
           ticket: {
             boardId,
             userGroupId,
-            ...(openOnly && { statusV2: { in: OPEN_STATUSES } }),
+            ...openFilter,
           },
         },
         select: { ticketId: true, value: true },
@@ -106,7 +110,7 @@ export async function countRecentAssignmentsByUser(
           userGroupId,
           createdAt: { gte: since },
           assignedTo: { in: userIds },
-          ...(openOnly && { statusV2: { in: OPEN_STATUSES } }),
+          ...openFilter,
         },
         select: { id: true, assignedTo: true },
       }),
