@@ -1,5 +1,5 @@
 import { useNavigation, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Keyboard } from 'react-native';
 
 import type { ChannelService } from '@/src/services/ChannelService';
@@ -46,9 +46,12 @@ export function useCreateChannel({
   const router = useRouter();
   const navigation = useNavigation<FlowNavigation>();
   const [isCreating, setIsCreating] = useState(false);
+  // The guard is a ref, not the state: two taps in one frame both read the
+  // state from the same render, both saw `false`, and made two channels.
+  const isCreatingRef = useRef(false);
 
   const create = async (): Promise<void> => {
-    if (isCreating) return;
+    if (isCreatingRef.current) return;
     if (!isUsableHandle(handle) || handleStatus === 'taken') {
       onRejectName();
       return;
@@ -58,8 +61,10 @@ export function useCreateChannel({
       return;
     }
 
+    isCreatingRef.current = true;
     setIsCreating(true);
     const result = await submitChannel(service, handle, projectId, handleStatus === 'available');
+    isCreatingRef.current = false;
     setIsCreating(false);
 
     if (result.kind === 'taken') {
