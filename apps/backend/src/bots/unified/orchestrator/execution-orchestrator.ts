@@ -222,7 +222,7 @@ class ExecutionOrchestrator {
     /**
      * Ensure bot message exists - creates lazily on first content
      */
-    const ensureMessageExists = async (initialContent: string): Promise<string> => {
+    const ensureMessageExists = async (initialContent: string | UnreadableString, contentLength?: number): Promise<string> => {
       if (messageId) return messageId;
 
       // Use the bot's DB user ID as sender
@@ -233,6 +233,8 @@ class ExecutionOrchestrator {
         senderId,
         content: initialContent,
         msgType: MessageType.BOT,
+        // A sealed content's visible length, measured by the encryption service (the length limit).
+        ...(contentLength !== undefined ? { contentLength } : {}),
       });
       messageId = botMessage.messageId;
       logger.info('[ExecutionOrchestrator] Created bot message:', messageId);
@@ -253,6 +255,15 @@ class ExecutionOrchestrator {
             // Forward event with messageId
             yield { ...event, messageId };
             break;
+
+          case 'sealed_content': {
+            // An external bot's whole answer as its message, sealed: stored as it is. No socket
+            // broadcast: there is no text to send; the message reaches clients as stored.
+            const msgId = await ensureMessageExists(event.content, event.contentLength);
+            await messageRepository.update(msgId, { content: event.content });
+            yield { ...event, messageId: msgId };
+            break;
+          }
 
           case 'tool_input':
             // Forward tool input events (for thinking/processing UI)

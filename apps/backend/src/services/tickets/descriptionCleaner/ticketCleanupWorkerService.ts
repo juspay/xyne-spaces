@@ -4,6 +4,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import vespaClient from '@/vespa/client';
+import { textForIndex } from '@/vespa/indexText';
 import { ticketSchema } from '@/vespa/src/types';
 import { descCleanerSealed } from './index';
 import { claimFailedCleanupLogsTx } from '@/bypassAcl/transactions/ticketCleanupWorkerService';
@@ -141,7 +142,8 @@ class TicketCleanupWorkerService {
         return;
       }
 
-      await this.updateVespaTicketDescription(ticket.id, cleaned.description_clean, attempt);
+      // Sealed when the egress gateway is on: it goes to the index as stored, as every sealed text does.
+      await this.updateVespaTicketDescription(ticket.id, textForIndex(cleaned.description_clean), attempt);
       await this.deleteProcessedLog(log.id, ticket.id, attempt);
 
       logger.info('[TicketCleanupWorker] Cleanup succeeded', {

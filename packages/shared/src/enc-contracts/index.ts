@@ -6,6 +6,8 @@ export { COMPOSE_TEMPLATES, defineComposeTemplate, forwardedMessageEditTemplate,
 export type { ComposeInputs, ComposeResult, ComposeTemplate, ComposeTemplateName } from './compose.js';
 export * from './templates/area2.js';
 export * from './templates/area3.js';
+export * from './templates/gatewayAnswers.js';
+export * from './gateway-answers.js';
 export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './define.js';
 export { matchesRoute, normalizeRequestPath } from './route-match.js';
 export { isMutatorName, mutatorContracts } from './mutator-contracts.js';

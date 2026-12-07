@@ -8,6 +8,7 @@ set -euo pipefail
 #   CEK -> DEK + facts   encryption provider transformRequest  zero/encryptedMutation.ts (mutators),
 #                                                                middleware/encryptedRoute.ts (REST),
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
+#                                                                services/encryption/gatewayAnswer.ts (egress gateway answers)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
 #   DEK -> new DEK       encryption provider compose            services/encryption/compose.ts (composeBatch)
 #   UnreadableString ->  reveal()                               zero/unreadableTransaction.ts (the write unwrap),
@@ -50,7 +51,7 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 # Adding a file needs a reason: it is a place where an encrypted value crosses one of these lines.
 RULES=$(cat <<'EOF'
 apps/backend/src|reveal|word|zero/unreadableTransaction.ts,services/encryption/compose.ts,framework/unreadableResponse.ts,services/websocketService.ts,services/encryption/egress.ts,vespa/indexText.ts|Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
-apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
+apps/backend/src|transformRequest|member|zero/encryptedMutation.ts,middleware/encryptedRoute.ts,services/callAi/gatewayLlm.ts,services/encryption/gatewayAnswer.ts|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|zero/unreadableTransaction.ts|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/compose.ts|Build the value with composeSafe() from services/encryption/compose.ts.
 packages/shared/src|reveal|name|enc-contracts/unreadable-string.ts,enc-contracts/index.ts,enc-contracts/compose.ts|Shared code carries an UnreadableString and never reads it: no helper here may reveal on the backend's behalf. The compose template runner (runComposeTemplate) is the one user.

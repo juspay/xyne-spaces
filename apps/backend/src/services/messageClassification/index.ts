@@ -9,9 +9,9 @@ import {
   derive,
 } from '@xyne/shared';
 import { readFacts } from '@/database/readFacts';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { chatCompletion, chatCompletionSealed } from '@/services/llm/llmTransport';
 import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';
-import type { SealedChatMessage } from '@/services/encryption/egress';
+import { isEgressGatewayOn, type SealedChatMessage } from '@/services/encryption/egress';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -509,6 +509,53 @@ async function callLiteLLM(
   }
 }
 
+/**
+ * callLiteLLM through the egress gateway, for a reply the backend does not open: the encryption
+ * service reads its thread types as classifyThread does (`threadTypesReply`). Null when the reply
+ * does not parse. Same request and 429 backoff as callLiteLLM.
+ */
+async function callLiteLLMSealed(
+  credential: OrgLLMCredential,
+  model: string,
+  messages: SealedChatMessage[],
+  workspaceId: string,
+): Promise<{ threadTypes: unknown } | null> {
+  const supportsThinkingToggle = /glm/i.test(model);
+
+  logLLMCallStart(AGENT_NAME, model, 'ORG_LITELLM_SERVICE_ACCOUNT');
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { facts } = await chatCompletionSealed({
+        credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
+        model,
+        messages,
+        workspaceId,
+        answer: 'thread-types',
+        derive: ['threadTypesReply'],
+        options: {
+          temperature: 0,
+          ...(supportsThinkingToggle && { chat_template_kwargs: { enable_thinking: false } }),
+        },
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        operation: AGENT_NAME,
+      });
+      logger.info(`${TAG} LLM answered`, { sealed: true });
+      return (facts.threadTypesReply ?? null) as { threadTypes: unknown } | null;
+    } catch (error) {
+      const rateLimited = error instanceof Error && error.message.endsWith('answered 429');
+      if (rateLimited && attempt < RATE_LIMIT_MAX_RETRIES) {
+        const waitMs = Math.min(30_000, 1500 * 2 ** attempt) + Math.floor(Math.random() * 500);
+        logger.warn(`${TAG} Rate limited, backing off`, { attempt: attempt + 1, waitMs, model });
+        await sleep(waitMs);
+        continue;
+      }
+      logLLMError(AGENT_NAME, error);
+      throw error;
+    }
+  }
+}
+
 interface ClassifierMessage {
   id: string;
   /** The sealed body, HTML stripped inside the compose that builds the input. */
@@ -609,21 +656,26 @@ async function classifyThread(
 
   // The input holds sealed bodies: its JSON is built by a compose, sent as one sealed part.
   const userInput = await sealedJson(input, { workspaceId, indent: 2 });
-  const output = await callLiteLLM(
-    credential,
-    modelName,
-    [
-      { role: 'system', content: buildClassifierPrompt(vocabulary) },
-      { role: 'user', content: userInput },
-    ],
-    workspaceId,
-  );
+  const messages: SealedChatMessage[] = [
+    { role: 'system', content: buildClassifierPrompt(vocabulary) },
+    { role: 'user', content: userInput },
+  ];
 
-  // Strip reasoning blocks and pull the first JSON object out — models wrap output in
-  // prose or fences no matter how firmly the prompt says not to.
-  const cleaned = output.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-  const parsed = RawOutputSchema.parse(JSON.parse(jsonMatch ? jsonMatch[0] : cleaned));
+  let parsed: z.infer<typeof RawOutputSchema>;
+  if (isEgressGatewayOn()) {
+    // The reply is not opened here: the encryption service reads it as below (threadTypesReply).
+    const reply = await callLiteLLMSealed(credential, modelName, messages, workspaceId);
+    if (!reply) throw new Error('Thread type classifier reply is not valid JSON of the expected shape');
+    parsed = RawOutputSchema.parse(reply);
+  } else {
+    const output = await callLiteLLM(credential, modelName, messages, workspaceId);
+
+    // Strip reasoning blocks and pull the first JSON object out — models wrap output in
+    // prose or fences no matter how firmly the prompt says not to.
+    const cleaned = output.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    parsed = RawOutputSchema.parse(JSON.parse(jsonMatch ? jsonMatch[0] : cleaned));
+  }
 
   // Only ids that were actually sent. Blocks a hallucinated citation, which would otherwise
   // become a Prisma update against a message that does not exist.

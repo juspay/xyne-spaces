@@ -5,6 +5,7 @@
  * This provides a consistent interface for consumers of bot responses.
  */
 
+import type { UnreadableString } from '@xyne/shared';
 import type { ToolOutput, FlowJson } from './unified-bot.js';
 
 // ============================================================================
@@ -20,7 +21,8 @@ export type BotEventType =
   | 'tool_output'
   | 'message_created'
   | 'done'
-  | 'error';
+  | 'error'
+  | 'sealed_content';
 
 // ============================================================================
 // Individual Event Interfaces
@@ -135,6 +137,20 @@ export interface ErrorEvent extends BotEventBase {
 // ============================================================================
 
 /**
+ * Sealed content event - an external bot's whole answer as the bot message it ends as, built by
+ * the encryption service from the answer the egress gateway encrypted (never opened here).
+ */
+export interface SealedContentEvent extends BotEventBase {
+  readonly type: 'sealed_content';
+  /** The bot message's content, under the workspace's key. */
+  readonly content: UnreadableString;
+  /** Its visible length, measured by the encryption service (the message length limit). */
+  readonly contentLength: number;
+  /** Message ID */
+  readonly messageId?: string | null;
+}
+
+/**
  * Union of all bot event types
  */
 export type BotEvent =
@@ -143,7 +159,8 @@ export type BotEvent =
   | ToolOutputEvent
   | MessageCreatedEvent
   | DoneEvent
-  | ErrorEvent;
+  | ErrorEvent
+  | SealedContentEvent;
 
 // ============================================================================
 // Event Factories

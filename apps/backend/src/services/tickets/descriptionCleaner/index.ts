@@ -1,6 +1,7 @@
 import { logger } from '@/utils/logger';
 import { cleanTicketDescriptionHtml } from './htmlCleaner';
-import { cleanTicketDescriptionWithLlm } from '@/agents/ticket-cleaning-and-themes';
+import { cleanTicketDescriptionWithLlm, cleanTicketDescriptionWithLlmSealed } from '@/agents/ticket-cleaning-and-themes';
+import { isEgressGatewayOn } from '@/services/encryption/egress';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose, ChannelType, UnreadableString, derive } from '@xyne/shared';
 import { readRowFacts } from '@/database/readFacts';
@@ -11,6 +12,14 @@ export interface TicketDescriptionCleanerResult {
   description_images: string[];
   usedLlm: boolean;
   llmError?: string;
+}
+
+/**
+ * descCleanerSealed's result: the cleaned description is encrypted under the workspace's key when
+ * the egress gateway is on (the answer is never opened here), else the text as before.
+ */
+export interface TicketDescriptionCleanerSealedResult extends Omit<TicketDescriptionCleanerResult, 'description_clean'> {
+  description_clean: string | UnreadableString;
 }
 
 export async function descCleaner(
@@ -72,7 +81,7 @@ export async function descCleanerSealed(
   title: string,
   projectId: string | null,
   workspaceId: string,
-): Promise<TicketDescriptionCleanerResult> {
+): Promise<TicketDescriptionCleanerSealedResult> {
   const facts = await readRowFacts('Ticket', { description }, { description: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
   if (facts.description?.textIsEmpty !== false) {
     return { description_clean: '', description_images: [], usedLlm: false, llmError: 'empty_description' };
@@ -86,10 +95,12 @@ export async function descCleanerSealed(
   }
 
   try {
-    const result = await cleanTicketDescriptionWithLlm(
-      { title: title || '', description: shaped(description, { steps: ['stripHtml'] }), description_images: [] },
-      { projectId, workspaceId },
-    );
+    const input = { title: title || '', description: shaped(description, { steps: ['stripHtml'] }), description_images: [] };
+    if (isEgressGatewayOn()) {
+      const result = await cleanTicketDescriptionWithLlmSealed(input, { projectId, workspaceId });
+      return { description_clean: result.description, description_images: [], usedLlm: true };
+    }
+    const result = await cleanTicketDescriptionWithLlm(input, { projectId, workspaceId });
     return { description_clean: result.description, description_images: [], usedLlm: true };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);

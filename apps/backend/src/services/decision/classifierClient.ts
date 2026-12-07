@@ -1,6 +1,7 @@
 import { logger } from '@/utils/logger';
 import { config as envConfig } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
+import { openGatewayAnswer } from '@/services/encryption/gatewayAnswer';
 import type {
   AskFailure,
   ClassifierEngine,
@@ -55,6 +56,36 @@ const readErrorType = (body: unknown): string => {
 };
 
 const isProbability = (p: unknown): p is number => typeof p === 'number' && p >= 0 && p <= 1;
+
+/**
+ * Through the egress gateway every string of the answer comes back encrypted for the lane: each
+ * answer's `choice` (an option key the backend sent) is read by the encryption service as a token
+ * (openGatewayAnswer), never opened here. Probabilities and scores are numbers, sent as they are.
+ */
+const withOpenedChoices = async (
+  answers: Record<string, unknown> | undefined,
+  workspaceId: string,
+  operation: string
+): Promise<Record<string, unknown> | undefined> => {
+  if (!answers || typeof answers !== 'object') return answers;
+  const choices: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(answers)) {
+    const choice = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).choice : undefined;
+    if (typeof choice === 'string') choices[key] = choice;
+  }
+  if (Object.keys(choices).length === 0) return answers;
+  const opened = await openGatewayAnswer(
+    'classifier-answers',
+    choices,
+    Object.fromEntries(Object.keys(choices).map((key) => [key, ['token'] as const])),
+    { workspaceId, operation }
+  );
+  return Object.fromEntries(
+    Object.entries(answers).map(([key, raw]) =>
+      key in choices ? [key, { ...(raw as Record<string, unknown>), choice: opened.facts[key]?.token ?? null }] : [key, raw]
+    )
+  );
+};
 
 /**
  * Jev reports a score as the expected level index (0..n-1, e.g. 1.98 with 3 levels). Derived
@@ -214,10 +245,14 @@ export const requestClassifierAnswers = async (
     };
     const usage = readUsage(body.usage);
     if (usage) onUsage?.(usage);
+    const rawAnswers =
+      response.viaGateway && workspaceId
+        ? await withOpenedChoices(body.answers, workspaceId, `decision:${engine}`)
+        : body.answers;
     const answers: Record<string, DecisionAnswer> = {};
     const unusable: string[] = [];
     for (const [key, question] of Object.entries(questions)) {
-      const answer = readAnswer(question, body.answers?.[key]);
+      const answer = readAnswer(question, rawAnswers?.[key]);
       if (answer) {
         answers[key] = answer;
       } else {

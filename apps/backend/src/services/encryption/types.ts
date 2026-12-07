@@ -124,6 +124,8 @@ export type SealEventTarget =
       headers?: Record<string, string>;
       sign?: { secret: string };
       encryptReply?: boolean;
+      /** The answer comes back as one encrypted string, even when it is JSON. */
+      replyAsText?: boolean;
       timeoutSecs?: number;
     };
 

@@ -10,8 +10,9 @@
 
 import { z } from 'zod';
 import type { TraceEvent } from '@/agents/llmClient';
-import type { UnreadableString } from '@xyne/shared';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { ticketDescriptionCleanerReplyTemplate, type UnreadableString } from '@xyne/shared';
+import { chatCompletion, chatCompletionSealed } from '@/services/llm/llmTransport';
+import { composeSafe } from '@/services/encryption/compose';
 import { sealedJson, type ShapedSealed } from '@/services/llm/sealedPrompt';
 
 import { config } from '../../config/env.js';
@@ -209,6 +210,42 @@ async function runJsonPrompt(
   }
 }
 
+/**
+ * runJsonPrompt through the egress gateway, for a reply the backend does not open: it comes back
+ * as workspace-key ciphertext (chatCompletionSealed).
+ */
+async function runJsonPromptSealed(
+  operation: string,
+  prompt: string,
+  input: unknown,
+  projectId: string,
+  workspaceId: string,
+): Promise<UnreadableString> {
+  const [credential, userContent] = await Promise.all([
+    resolveCredential(projectId),
+    sealedJson(input, { workspaceId }),
+  ]);
+  try {
+    const { content } = await chatCompletionSealed({
+      credential,
+      model: DEFAULT_MODEL,
+      messages: [
+        { role: 'system', content: prompt },
+        { role: 'user', content: userContent },
+      ],
+      workspaceId,
+      answer: 'ticket-description-clean',
+      options: { temperature: 0 },
+      operation,
+    });
+    logger.info(`[${operation}] LLM output`, { sealed: true });
+    return content;
+  } catch (error) {
+    logger.error(`[${operation}] LLM run failed`, { error: error instanceof Error ? error.message : error });
+    throw error;
+  }
+}
+
 export async function cleanTicketDescriptionWithLlm(
   input: TicketDescriptionCleanerInput,
   context: { projectId: string; workspaceId?: string },
@@ -226,6 +263,38 @@ export async function cleanTicketDescriptionWithLlm(
     throw new Error(`Ticket description cleaning failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   return parseTicketDescriptionCleanerOutput(output);
+}
+
+/**
+ * cleanTicketDescriptionWithLlm with the egress gateway on: the answer is not opened here. The
+ * encryption service parses and validates it as parseTicketDescriptionCleanerOutput does (compose
+ * ticketDescriptionCleanerReply) and returns the cleaned description encrypted under the
+ * workspace's key. Throws as cleanTicketDescriptionWithLlm does when the call or the answer fails.
+ */
+export async function cleanTicketDescriptionWithLlmSealed(
+  input: TicketDescriptionCleanerInput,
+  context: { projectId: string; workspaceId: string },
+): Promise<{ description: UnreadableString }> {
+  const prompt = await getTicketDescriptionCleanerPrompt();
+  const promptInput = {
+    title: input.title || '',
+    description: input.description || '',
+    description_images: Array.isArray(input.description_images) ? input.description_images : [],
+  };
+  let reply: UnreadableString;
+  try {
+    reply = await runJsonPromptSealed('TicketDescriptionCleaner', prompt, promptInput, context.projectId, context.workspaceId);
+  } catch (error) {
+    throw new Error(`Ticket description cleaning failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const cleaned = await composeSafe(
+    { template: ticketDescriptionCleanerReplyTemplate, inputs: { reply } },
+    { workspaceId: context.workspaceId },
+  );
+  if (cleaned.unchanged) {
+    throw new Error('Ticket description cleaning returned no description');
+  }
+  return { description: cleaned.value };
 }
 
 export async function generateSingleClusterThemeWithLlm(

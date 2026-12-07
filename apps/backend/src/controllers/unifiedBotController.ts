@@ -261,6 +261,13 @@ function formatEventForSSE(event: BotEvent): Record<string, unknown> {
         messageId: event.messageId,
       };
 
+    case 'sealed_content':
+      // The bot's message is sealed: no text to stream; the client reads the stored message.
+      return {
+        type: 'sealed_content',
+        messageId: event.messageId,
+      };
+
     default:
       return event;
   }

@@ -20,6 +20,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/compose';
 import { sendExternal } from '@/services/encryption/egress';
+import { openGatewayAnswer } from '@/services/encryption/gatewayAnswer';
 
 export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem';
 
@@ -279,7 +280,39 @@ export interface GraphAnswer {
   status: number;
   text: () => Promise<string>;
   json: () => Promise<unknown>;
+  /**
+   * Through the egress gateway, a failed answer's error message as workspace-key ciphertext (it is
+   * never opened here): carried whole in an API answer, the answer step re-encrypts it for the
+   * caller (CEK), whose client opens it. See SealedGraphError.
+   */
+  sealedErrorMessage?: string;
 }
+
+/**
+ * A Graph call that failed through the egress gateway: its error message, which the backend
+ * cannot read, as workspace-key ciphertext (`sealedMessage`). `message` holds the status only.
+ */
+export class SealedGraphError extends Error {
+  constructor(
+    readonly status: number,
+    readonly sealedMessage: string,
+  ) {
+    super(`${status}`);
+    this.name = 'SealedGraphError';
+  }
+}
+
+/**
+ * The fields a Graph answer's callers read, per answer (GATEWAY_ANSWER_KINDS), and the fact each
+ * is read as: through the egress gateway they come back encrypted and the encryption service reads
+ * them (ids as tokens, the upload session as an https link).
+ */
+const GRAPH_ANSWER_FIELDS = {
+  'outlook-draft': { id: 'token', internetMessageId: 'token', conversationId: 'token' },
+  'outlook-upload-session': { uploadUrl: 'httpsUrl' },
+} as const satisfies Record<string, Record<string, 'token' | 'httpsUrl'>>;
+
+export type GraphAnswerKind = keyof typeof GRAPH_ANSWER_FIELDS;
 
 /**
  * A Microsoft Graph JSON request (`url` under config.microsoftGraph.baseUrl). With a box in the
@@ -292,6 +325,8 @@ export async function graphJsonRequest(params: {
   body: unknown;
   workspaceId?: string;
   operation: string;
+  /** The answer's fields the caller reads (json()), when it reads any. */
+  answer?: GraphAnswerKind;
 }): Promise<GraphAnswer> {
   const authorization = `Bearer ${params.accessToken}`;
   if (!holdsBox(params.body)) {
@@ -311,12 +346,51 @@ export async function graphJsonRequest(params: {
   });
   const parsed = parseJsonBody(response.body);
   const ok = response.status >= 200 && response.status < 300;
-  return {
-    ok,
-    status: response.status,
-    text: async () => (typeof parsed === 'string' ? parsed : JSON.stringify(parsed ?? null)),
-    json: async () => parsed,
-  };
+  if (!response.viaGateway) {
+    return {
+      ok,
+      status: response.status,
+      text: async () => (typeof parsed === 'string' ? parsed : JSON.stringify(parsed ?? null)),
+      json: async () => parsed,
+    };
+  }
+
+  // Through the egress gateway every string of the answer comes back encrypted for the lane: it is
+  // never opened here. A failure's message (extractGraphErrorMessage's: `error.message`, or the
+  // whole answer when it is not JSON) comes back under the workspace's key, for the caller's
+  // client; the fields a success is read for come back as facts.
+  if (!ok) {
+    const errorMessage =
+      parsed && typeof parsed === 'object' ? (parsed as { error?: { message?: unknown } }).error?.message : parsed;
+    const opened = await openGatewayAnswer('outlook-error', { message: errorMessage }, {}, {
+      workspaceId: params.workspaceId,
+      operation: params.operation,
+    });
+    return {
+      ok,
+      status: response.status,
+      text: async () => '',
+      json: async () => null,
+      ...(opened.stored.message ? { sealedErrorMessage: opened.stored.message } : {}),
+    };
+  }
+  if (!params.answer) {
+    return { ok, status: response.status, text: async () => '', json: async () => null };
+  }
+  const fields: Record<string, 'token' | 'httpsUrl'> = GRAPH_ANSWER_FIELDS[params.answer];
+  const answer = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+  const opened = await openGatewayAnswer(
+    params.answer,
+    Object.fromEntries(Object.keys(fields).map((field) => [field, answer[field]])),
+    Object.fromEntries(Object.entries(fields).map(([field, fact]) => [field, [fact]])),
+    { workspaceId: params.workspaceId, operation: params.operation },
+  );
+  const values: Record<string, unknown> = {};
+  for (const [field, fact] of Object.entries(fields)) {
+    const value = opened.facts[field]?.[fact];
+    if (typeof value === 'string') values[field] = value;
+  }
+  return { ok, status: response.status, text: async () => JSON.stringify(values), json: async () => values };
 }
 
 /** The workspace of a desk mailbox (ExternalSource), for the keys its sealed mail is built under. */

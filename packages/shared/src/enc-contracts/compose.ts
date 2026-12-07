@@ -28,6 +28,7 @@ import { AREA_0_TEMPLATES } from './templates/area0.js';
 import { AREA_1_TEMPLATES } from './templates/area1.js';
 import { AREA_2_TEMPLATES } from './templates/area2.js';
 import { AREA_3_TEMPLATES } from './templates/area3.js';
+import { GATEWAY_ANSWER_TEMPLATES } from './templates/gatewayAnswers.js';
 
 /**
  * A forwarded message's content (`ForwardedMessage` XML): built from the original message as the
@@ -504,6 +505,7 @@ export const COMPOSE_TEMPLATES = {
   ...AREA_1_TEMPLATES,
   ...AREA_2_TEMPLATES,
   ...AREA_3_TEMPLATES,
+  ...GATEWAY_ANSWER_TEMPLATES,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

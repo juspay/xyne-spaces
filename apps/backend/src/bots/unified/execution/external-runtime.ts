@@ -22,9 +22,10 @@ import {
 } from '../types/index.js';
 import { sseParserRegistry } from '../adapters/index.js';
 import { logger } from '@/utils/logger';
-import { UnreadableString, joinTextTemplate } from '@xyne/shared';
+import { UnreadableString, externalBotReplyTemplate, joinTextTemplate } from '@xyne/shared';
 import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { composeSafe } from '@/services/encryption/compose';
+import { factsOfSealed, openGatewayAnswer } from '@/services/encryption/gatewayAnswer';
 
 /**
  * External Bot Runtime
@@ -88,8 +89,10 @@ class ExternalBotRuntime {
   }
 
   /**
-   * Send the request through the egress gateway (bot-api target) and turn its answer into the
-   * same events a direct response gives.
+   * Send the request through the egress gateway, which encrypts the whole answer for the lane
+   * (`replyAsText`). It is never opened here: the encryption service turns it into the bot message
+   * it ends as (compose externalBotReply: the same parsing and error lines as consumeResponse and
+   * the orchestrator), under the workspace's key, and one sealed_content event carries it.
    */
   private async *executeViaGateway(
     definition: ExternalBotDefinition,
@@ -98,18 +101,34 @@ class ExternalBotRuntime {
     context: BotExecutionContext
   ): AsyncGenerator<BotEvent> {
     const { externalApi } = definition;
+    const operation = `external-bot:${definition.id}`;
+    const workspaceId = context.triggerMessage?.workspaceId;
+    if (!workspaceId) throw new Error('External bot answer: no workspace to open it under');
     const delivered = await sendExternal({
       direct: { url: externalApi.endpoint, method: externalApi.method, headers },
       body: requestBody,
-      workspaceId: context.triggerMessage?.workspaceId,
+      workspaceId,
       timeoutMs: 120_000,
-      operation: `external-bot:${definition.id}`,
+      operation,
+      replyAsText: true,
     });
-    const text = typeof delivered.body === 'string' ? delivered.body : JSON.stringify(delivered.body ?? null);
-    if (delivered.status < 200 || delivered.status >= 300) {
-      throw new Error(`External API error: ${delivered.status} - ${text}`);
+    const answer = externalApi.responseType === 'streaming' ? 'bot-stream-reply' : 'bot-json-reply';
+    const opened = await openGatewayAnswer(answer, { reply: delivered.body }, {}, { workspaceId, operation });
+    const reply = opened.sealed.reply ?? UnreadableString.make('');
+    const message = await composeSafe(
+      {
+        template: externalBotReplyTemplate,
+        inputs: { reply, status: delivered.status, responseType: externalApi.responseType },
+      },
+      { workspaceId }
+    );
+    if (message.unchanged) throw new Error('External bot answer: no message built');
+    const facts = await factsOfSealed('ExternalBotReply', message.value, ['rawLength', 'textLength'], workspaceId);
+    // An answer that makes no message (no content, no tool output, no error) writes nothing, as before.
+    if (facts.rawLength !== 0) {
+      yield { type: 'sealed_content', content: message.value, contentLength: Number(facts.textLength ?? 0) };
     }
-    yield* this.consumeResponse(new Response(text), definition);
+    yield createDoneEvent('');
   }
 
   private async *consumeResponse(response: Response, definition: ExternalBotDefinition): AsyncGenerator<BotEvent> {

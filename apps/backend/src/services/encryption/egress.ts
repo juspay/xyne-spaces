@@ -105,6 +105,11 @@ export interface ExternalRequest {
   /** Through the gateway: encrypt every string of the answer for this lane (AI answers). */
   encryptReply?: boolean;
   /**
+   * Through the gateway: the answer comes back whole, as one encrypted string, even when it is
+   * JSON (an external bot's answer, which the transformer reads as the bot runtime does).
+   */
+  replyAsText?: boolean;
+  /**
    * One of our own in-cluster services (Claw): always sent direct, never through the gateway,
    * which only delivers to public https hosts. The body's boxes go as the values they hold, as
    * they did before the gateway existed. Claw will register as an encryption client and the
@@ -142,6 +147,7 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
       method: request.direct.method ?? 'POST',
       headers: { 'Content-Type': 'application/json', ...request.direct.headers },
       ...(request.encryptReply ? { encryptReply: true } : {}),
+      ...(request.replyAsText ? { replyAsText: true } : {}),
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
     };
     const { sealed } = await getEncryptionProvider().sealEvent({

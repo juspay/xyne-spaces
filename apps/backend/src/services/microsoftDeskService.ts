@@ -16,6 +16,7 @@ import { config } from '../config/env';
 import { ExternalSourceRepository } from '../database/repositories/externalSourceRepository';
 import { AttachmentUploadError, type OutgoingAttachment } from '../integrations/core/baseMailReplySender';
 import {
+  SealedGraphError,
   graphJsonRequest,
   graphMailField,
   mailTextLabel,
@@ -738,6 +739,11 @@ export class MicrosoftDeskService {
       operation: 'graph.attachments.add',
     });
     if (!res.ok) {
+      // Through the egress gateway Graph's message is sealed: it goes on, whole, to the caller's client.
+      if (res.sealedErrorMessage) {
+        logger.error(`Microsoft attachment add failed (${res.status}) for ${label}`);
+        throw new SealedGraphError(res.status, res.sealedErrorMessage);
+      }
       const errBody = await res.text();
       logger.error(`Microsoft attachment add failed (${res.status}) for ${label}: ${errBody}`);
       throw new Error(`${res.status}: ${extractGraphErrorMessage(errBody)}`);
@@ -779,8 +785,13 @@ export class MicrosoftDeskService {
       },
       workspaceId,
       operation: 'graph.attachments.createUploadSession',
+      answer: 'outlook-upload-session',
     });
     if (!sessionRes.ok) {
+      if (sessionRes.sealedErrorMessage) {
+        logger.error(`Microsoft createUploadSession failed (${sessionRes.status}) for ${label}`);
+        throw new SealedGraphError(sessionRes.status, sessionRes.sealedErrorMessage);
+      }
       const errBody = await sessionRes.text();
       logger.error(
         `Microsoft createUploadSession failed (${sessionRes.status}) for ${label}: ${errBody}`,
@@ -929,6 +940,7 @@ export class MicrosoftDeskService {
             },
             workspaceId,
             operation: 'graph.messages.createReply',
+            answer: 'outlook-draft',
           });
 
           if (!createReplyResponse.ok) {
@@ -988,7 +1000,13 @@ export class MicrosoftDeskService {
                 const att = attachments[i];
                 failedAttachments.push({
                   name: att ? mailTextLabel(att.name, `attachment-${i}`) : `attachment-${i}`,
-                  reason: r.reason instanceof Error ? r.reason.message : String(r.reason),
+                  // A sealed Graph message goes whole: the answer step re-encrypts it for the caller.
+                  reason:
+                    r.reason instanceof SealedGraphError
+                      ? r.reason.sealedMessage
+                      : r.reason instanceof Error
+                        ? r.reason.message
+                        : String(r.reason),
                 });
               }
             });

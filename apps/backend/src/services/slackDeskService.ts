@@ -7,6 +7,7 @@ import {
 } from '@xyne/shared';
 import { randomUUID } from 'crypto';
 import { sendExternal } from '@/services/encryption/egress';
+import { openGatewayAnswer } from '@/services/encryption/gatewayAnswer';
 import { DatabaseClient } from '@/database/client';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
@@ -334,7 +335,19 @@ export class SlackDeskService {
       const rawComplete = completeResp.body;
       const completeData = (typeof rawComplete === 'string' ? JSON.parse(rawComplete || '{}') : rawComplete ?? {}) as { ok: boolean; error?: string };
       if (!completeData.ok) {
-        throw new Error(`files.completeUploadExternal failed: ${completeData.error ?? 'unknown'}`);
+        // Through the egress gateway the answer's strings come back encrypted (`ok` is a boolean,
+        // sent as it is): Slack's error code is read by the encryption service, never opened here.
+        const error = completeResp.viaGateway
+          ? (
+              await openGatewayAnswer(
+                'slack-api-result',
+                { error: completeData.error },
+                { error: ['token'] },
+                { workspaceId, operation: 'slack.files.completeUploadExternal' },
+              )
+            ).facts.error?.token
+          : completeData.error;
+        throw new Error(`files.completeUploadExternal failed: ${error ?? 'unknown'}`);
       }
       logger.info(`${TAG} Uploaded attachment to Slack thread`, { name: uploadName, threadTs });
     }

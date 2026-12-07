@@ -18,7 +18,8 @@ import type {
   PriorityClassificationResult,
 } from '../types/classification.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { chatCompletion } from '@/services/llm/llmTransport';
+import { chatCompletion, chatCompletionSealed } from '@/services/llm/llmTransport';
+import { isEgressGatewayOn } from '@/services/encryption/egress';
 import { composeSafe } from '@/services/encryption/compose';
 import { readRowFacts } from '@/database/readFacts';
 import { ticketDuplicateService } from '@/services/ticketDuplicateService';
@@ -689,7 +690,16 @@ export class EmailClassificationService {
       workspaceId,
       maxTokens: 8192,
     });
-    return { output: this.parseClassificationOutput(content.text), model: modelName, usage: content.usage };
+    return { output: this.classificationOutput(content), model: modelName, usage: content.usage };
+  }
+
+  /**
+   * An LLM answer as the classification's raw output: parsed here when the reply came back as
+   * text (egress gateway off); else as the encryption service parsed it, by the same rule
+   * (`classificationReply`, parseClassificationOutput's logic).
+   */
+  private classificationOutput(content: { text?: string; output?: ClassificationRawOutput }): ClassificationRawOutput {
+    return content.output ?? this.parseClassificationOutput(content.text ?? '');
   }
 
   /** One chat completion on the desk owner's LiteLLM credential, retried as the agents' client did. */
@@ -701,7 +711,7 @@ export class EmailClassificationService {
     ownerUserId: string | null | undefined;
     workspaceId: string | undefined;
     maxTokens: number;
-  }): Promise<{ text: string; usage: LlmOutput['usage'] }> {
+  }): Promise<{ text?: string; output?: ClassificationRawOutput; usage: LlmOutput['usage'] }> {
     const credential = await orgLLMCredentialService.getCredentialByUserId(
       request.ownerUserId,
       OrgLLMServiceAccountPurpose.DEFAULT,
@@ -713,14 +723,13 @@ export class EmailClassificationService {
     logLLMCallStart(request.agentName, request.modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
     for (let attempt = 1; ; attempt++) {
       try {
-        const { content, usage } = await chatCompletion({
+        const completion = {
           credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
           model: request.modelName,
           messages: [
-            { role: 'system', content: request.systemPrompt },
-            { role: 'user', content: request.userMessage },
+            { role: 'system' as const, content: request.systemPrompt },
+            { role: 'user' as const, content: request.userMessage },
           ],
-          ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
           options: {
             temperature: 0.1,
             max_tokens: request.maxTokens,
@@ -728,6 +737,25 @@ export class EmailClassificationService {
           },
           timeoutMs: LLM_TIMEOUT_MS,
           operation: request.agentName,
+        };
+        if (isEgressGatewayOn() && request.workspaceId) {
+          // The reply is not opened here: the encryption service parses it as
+          // parseClassificationOutput does and hands back the JSON object.
+          const { facts, usage } = await chatCompletionSealed({
+            ...completion,
+            workspaceId: request.workspaceId,
+            answer: 'email-classification',
+            derive: ['classificationReply'],
+          });
+          logger.info(`[${request.agentName}] Success`, { sealed: true });
+          return {
+            output: (facts.classificationReply ?? {}) as ClassificationRawOutput,
+            usage: { promptTokens: usage?.prompt_tokens ?? 0, completionTokens: usage?.completion_tokens ?? 0 },
+          };
+        }
+        const { content, usage } = await chatCompletion({
+          ...completion,
+          ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
         });
         logger.info(`[${request.agentName}] Success`, { chars: content.length });
         return {
@@ -796,7 +824,7 @@ export class EmailClassificationService {
       workspaceId,
       maxTokens: 4096,
     });
-    return { output: this.parseClassificationOutput(content.text), model: modelName, usage: content.usage };
+    return { output: this.classificationOutput(content), model: modelName, usage: content.usage };
   }
 
   private parsePriorityOutput(rawOutput: ClassificationRawOutput): PriorityClassificationResult | null {

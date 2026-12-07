@@ -46,6 +46,10 @@ export const EXTRACTORS = [
   'flowAppId',
   'stageMoveTo',
   'markupFormat',
+  'token',
+  'httpsUrl',
+  'threadTypesReply',
+  'classificationReply',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -159,6 +163,20 @@ export interface ExtractorOutput {
   stageMoveTo: string | null;
   /** HTML (has tags) or markdown (starts with a heading); null when neither. */
   markupFormat: 'html' | 'markdown' | null;
+  /** The text as one token (an id, an error code, a choice key: printable, no whitespace); null otherwise. */
+  token: string | null;
+  /** The text as one https URL; null otherwise. */
+  httpsUrl: string | null;
+  /**
+   * The thread-type classifier's reply (services/messageClassification), read as it reads it: its
+   * `threadTypes` (still to coerce onto the vocabulary); null when the reply does not parse.
+   */
+  threadTypesReply: { threadTypes: unknown } | null;
+  /**
+   * An email desk's classification reply (services/emailClassificationService), read as it reads
+   * it: the JSON object, `{}` when the reply holds none or it does not parse.
+   */
+  classificationReply: Record<string, unknown>;
 }
 
 /**
@@ -233,6 +251,10 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionGroupIds: z.array(z.string()).optional(),
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
   emojiShortcodes: z.array(z.string()).optional(),
+  token: z.string().nullable().optional(),
+  httpsUrl: z.string().nullable().optional(),
+  threadTypesReply: z.object({ threadTypes: z.unknown() }).nullable().optional(),
+  classificationReply: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

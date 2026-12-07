@@ -8,6 +8,7 @@
 import { type GCalEvent, type GCalListResponse } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
 import { sendExternal } from '@/services/encryption/egress';
+import { openGatewayAnswer } from '@/services/encryption/gatewayAnswer';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
 
@@ -172,6 +173,27 @@ export async function writeGoogleEventSealed(params: {
   });
   if (params.eventId && (res.status === 404 || res.status === 410)) {
     throw new GoogleCalendarEventGoneError(params.eventId);
+  }
+  if (res.viaGateway) {
+    // Every string of the answer comes back encrypted for the lane: `id` and `htmlLink` are read
+    // by the encryption service (a token, an https link), never opened here. Its error text is
+    // encrypted too, so only the status is reported.
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Google Calendar API ${res.status}`);
+    }
+    const event = (res.body && typeof res.body === 'object' ? res.body : {}) as Record<string, unknown>;
+    const opened = await openGatewayAnswer(
+      'google-calendar-event',
+      { id: event.id, htmlLink: event.htmlLink },
+      { id: ['token'], htmlLink: ['httpsUrl'] },
+      { workspaceId: params.workspaceId, operation: params.eventId ? 'google-calendar.events.patch' : 'google-calendar.events.insert' },
+    );
+    const id = opened.facts.id?.token;
+    const htmlLink = opened.facts.htmlLink?.httpsUrl;
+    return {
+      ...(typeof id === 'string' ? { id } : {}),
+      ...(typeof htmlLink === 'string' ? { htmlLink } : {}),
+    } as Pick<GCalEvent, 'id' | 'htmlLink'>;
   }
   let answer: unknown = res.body;
   if (typeof answer === 'string') {
