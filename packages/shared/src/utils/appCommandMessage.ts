@@ -17,11 +17,11 @@ export function extractFlowJSONFromHtml(html: string): Record<string, unknown> |
   try {
     const decoded = match[1]
       .replace(/&quot;/g, '"')
-      .replace(/&amp;/g, '&')
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&#39;/g, "'")
-      .replace(/&apos;/g, "'");
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
     return JSON.parse(decoded) as Record<string, unknown>;
   } catch {
     return null;
@@ -40,11 +40,14 @@ export function extractFlowJSONFromHtml(html: string): Record<string, unknown> |
 export function resolveMentionsFromHtml(html: string): string {
   let text = html;
   // Step 1: Replace user mentions with safe placeholders (so they survive HTML stripping)
-  text = text.replace(/<[^>]*data-user-id="([^"]*)"[^>]*>[^<]*<\/[^>]*>/g, '___XYNE_USER__$1___');
+  text = text.replace(/<[^<>]*data-user-id="([^"]*)"[^<>]*>[^<]*<\/[^<>]*>/g, '___XYNE_USER__$1___');
   // Step 2: Replace group mentions with safe placeholders
-  text = text.replace(/<[^>]*data-group-id="([^"]*)"[^>]*>[^<]*<\/[^>]*>/g, '___XYNE_GROUP__$1___');
+  text = text.replace(/<[^<>]*data-group-id="([^"]*)"[^<>]*>[^<]*<\/[^<>]*>/g, '___XYNE_GROUP__$1___');
   // Step 3: Strip any remaining HTML tags
-  text = text.replace(/<[^>]+>/g, '');
+  for (let previous = ''; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^>]+>/g, '');
+  }
   // Step 4: Convert placeholders to the final mention notation
   text = text.replace(/___XYNE_USER__(.+?)___/g, '<userid:$1>');
   text = text.replace(/___XYNE_GROUP__(.+?)___/g, '<groupid:$1>');

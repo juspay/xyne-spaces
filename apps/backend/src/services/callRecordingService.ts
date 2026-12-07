@@ -9,6 +9,7 @@ import { getEncryptionProvider } from '@/services/encryption';
 import { openEgressObject, openRecordingGrant, parseClientKey } from '@/services/recordingSegmentCrypto';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
+import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { getStorageService } from '@/services/storage';
 import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
@@ -605,9 +606,9 @@ class CallRecordingService {
           await repositories.messageAttachments.update(attachment.id, { originalFilename });
         }
       }
-      logger.info(`[CallRecording] Updated recording filenames for call ${callExternalId}`);
+      logger.info(`[CallRecording] Updated recording filenames for call ${sanitizeForLog(callExternalId)}`);
     } catch (err) {
-      logger.warn(`[CallRecording] Failed to update recording filename for call ${callExternalId}:`, err);
+      logger.warn(`[CallRecording] Failed to update recording filename for call ${sanitizeForLog(callExternalId)}:`, err);
     }
   }
 

@@ -80,8 +80,9 @@ export function redactUnreadable<T>(value: T, seen: WeakSet<object> = new WeakSe
     const item = (value as Record<string | symbol, unknown>)[key];
     const redacted = redactUnreadable(item, seen);
     if (redacted !== item) {
-      out ??= Object.assign(Object.create(proto) as Record<string | symbol, unknown>, value);
-      out[key] = redacted;
+      // Descriptors, not assignment: an own key named `__proto__` (JSON.parse makes one) must not reach the prototype setter.
+      out ??= Object.create(proto, Object.getOwnPropertyDescriptors(value)) as Record<string | symbol, unknown>;
+      Object.defineProperty(out, key, { value: redacted, enumerable: true, writable: true, configurable: true });
     }
   }
   return (out ?? value) as T;
