@@ -23,6 +23,17 @@ const S2S_KEY = vi.hoisted(() => "test-s2s-key");
 /** Populated in beforeAll with a real ES256 public key, so the signed-event
  *  tests below verify against the REAL verifier rather than a stub. */
 const keys = vi.hoisted(() => ({ spaces: {} as Record<string, string> }));
+/** The agent the principal resolves to. "digital-twin" unlocks the USER_MENTIONED
+ *  fan-out (webhook.ts:985 refuses USER_MENTIONED for any other slug). */
+const agentState = vi.hoisted(() => ({ slug: "helper" }));
+/** Spaces identity -> canonical Claw user, as users-jit would resolve it. */
+const identities = vi.hoisted(() => ({
+  map: {
+    "spaces-u1": "u-1",
+    "spaces-twin-a": "u-twin-a",
+    "spaces-twin-b": "u-twin-b",
+  } as Record<string, string>,
+}));
 /** Observability for the route's three ingress outcomes. */
 const probes = vi.hoisted(() => ({
   resolvedAgent: [] as unknown[],
@@ -57,7 +68,7 @@ vi.mock("../db.js", () => ({
       // resolver, then the full row for res.locals.clawAgentRow.
       findUnique: vi.fn(async () => ({
         id: "agent-1",
-        slug: "helper",
+        slug: agentState.slug,
         name: "Helper",
         orgId: "org-1",
         spacesAppId: null,
@@ -91,7 +102,15 @@ vi.mock("../repositories/index.js", () => {
     userRepository: {
       findFirst: vi.fn(async () => null),
       findUnique: vi.fn(async () => null),
-      findById: vi.fn(async () => ({ id: "u-1", email: "u1@example.invalid" })),
+      findById: vi.fn(async (id: string) => ({
+      id,
+      email: `${id}@example.invalid`,
+      // Twin eligibility (webhook.ts:1902). The sender is twin-enabled too, so a
+      // self-mention is dispatchable — which is what lets one request prove both
+      // halves of the target-equality rule.
+      digitalTwinEnabled: true,
+      digitalTwinRespondPolicy: "always",
+    })),
     },
   };
   const emptyRepo = new Proxy(
@@ -146,7 +165,7 @@ vi.mock("../redis.js", () => {
 vi.mock("../lib/users-jit.js", () => ({
   orgIdForSpacesUser: vi.fn(async () => null),
   ensureUserExists: vi.fn(async () => null),
-  resolveClawUserIdForSpacesIdentity: vi.fn(async () => "u-1"),
+  resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string) => identities.map[id]),
   spacesUserIdForClawUser: vi.fn(async () => "spaces-u1"),
 }));
 
@@ -169,6 +188,18 @@ vi.mock("../lib/spaces-agent-client.js", () => ({
   }),
   getSpacesAuthForAgent: vi.fn(async () => null),
   getAgentAuth: vi.fn(async () => null),
+}));
+
+// Twin eligibility: the twin agent must be allowed to act for each MENTIONED
+// user in Spaces (webhook.ts:1909). Real network; stubbed to "allowed".
+vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  resolveAgentSpacesAuth: vi.fn(async () => ({ agentToken: "at", workspaceId: "ws-1" })),
+  resolveUserSpacesAuth: vi.fn(async () => null),
+  clawAgentIdForSlug: vi.fn(async () => "agent-1"),
+}));
+
+vi.mock("../services/twinMentionIntake.js", () => ({
+  twinGateAllowsDispatch: vi.fn(async () => true),
 }));
 
 // Provider resolution reads several credential tables; it decides which model a
@@ -315,6 +346,30 @@ describe("Spaces webhooks: only the signed agent route remains", () => {
   });
 });
 
+/** One real event token, signed by the key generated in beforeAll. */
+async function token(
+  bodyBytes: Buffer,
+  opts: { prp?: string | undefined; omitPrp?: boolean; jti?: string; bh?: string } = {},
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const claims: Record<string, unknown> = {
+    ws: "ws-1",
+    pid: "p-1",
+    bh: opts.bh ?? createHash("sha256").update(bodyBytes).digest("hex"),
+  };
+  if (!opts.omitPrp) claims["prp"] = opts.prp;
+  return new SignJWT(claims)
+    .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: "claw-event+jwt" })
+    .setIssuer("xyne-spaces")
+    .setAudience("xyne-claw-auth")
+    .setSubject("spaces-u1")
+    .setIssuedAt(now)
+    .setExpirationTime(now + 300)
+    .setJti(opts.jti ?? `jti-${++jtiSeq}`)
+    .sign(eventSigner);
+}
+
+
 /**
  * The signed PURPOSE is what the mention ingress acts on.
  *
@@ -348,28 +403,6 @@ describe("the mention ingress acts on the signed purpose", () => {
       }),
       "utf8",
     );
-
-  async function token(
-    bodyBytes: Buffer,
-    opts: { prp?: string | undefined; omitPrp?: boolean; jti?: string; bh?: string } = {},
-  ): Promise<string> {
-    const now = Math.floor(Date.now() / 1000);
-    const claims: Record<string, unknown> = {
-      ws: "ws-1",
-      pid: "p-1",
-      bh: opts.bh ?? createHash("sha256").update(bodyBytes).digest("hex"),
-    };
-    if (!opts.omitPrp) claims["prp"] = opts.prp;
-    return new SignJWT(claims)
-      .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: "claw-event+jwt" })
-      .setIssuer("xyne-spaces")
-      .setAudience("xyne-claw-auth")
-      .setSubject("spaces-u1")
-      .setIssuedAt(now)
-      .setExpirationTime(now + 300)
-      .setJti(opts.jti ?? `jti-${++jtiSeq}`)
-      .sign(eventSigner);
-  }
 
   /** POST an event, returning the status, body and what the request reached. */
   async function deliver(
@@ -496,5 +529,107 @@ describe("the mention ingress acts on the signed purpose", () => {
     const r = await deliver("APP_MENTIONED", { bh: createHash("sha256").update("other bytes").digest("hex") });
     expect(r.status).toBe(401);
     expect(r.reached.resolvedAgent).toBe(0);
+  });
+});
+
+/**
+ * USER_MENTIONED fans out one run per mentioned user, and the sealed actor
+ * describes the SENDER. So the actor belongs to exactly the dispatch whose
+ * target is its own user, and to no other.
+ *
+ * One request proves both halves: the sender mentions themself AND someone
+ * else, so the same fan-out produces one run that may carry the actor and one
+ * that must not. Driven through the real route with a real signed token; the
+ * twin eligibility checks (registered, twin-enabled, agent may act for them)
+ * all run for real against the stubbed data layer.
+ */
+describe("USER_MENTIONED: the actor rides only its own target's run", () => {
+  // A fresh conversation per request: the dispatcher holds a per-conversation
+  // slot for a run's duration, so reusing one would queue the next request
+  // instead of fanning it out.
+  let twinSeq = 0;
+  const twinBody = (mentionedUserIds: string[]) => {
+    const n = ++twinSeq;
+    return Buffer.from(
+      JSON.stringify({
+        eventType: "USER_MENTIONED",
+        payload: {
+          userId: "spaces-u1",
+          workspaceId: "ws-1",
+          channelId: "c-1",
+          conversationId: `conv-twin-${n}`,
+          cleanContent: "hey @you",
+          messageId: `m-twin-${n}`,
+          mentionedUserIds,
+        },
+      }),
+      "utf8",
+    );
+  };
+
+  /** POST a USER_MENTIONED event and return every run it started. */
+  async function fanOut(mentionedUserIds: string[]): Promise<Array<{ userId: unknown; actor: unknown; isInternalRun: unknown }>> {
+    probes.startRun.length = 0;
+    const bytes = twinBody(mentionedUserIds);
+    const res = await fetch(`${baseUrl}/webhook/agent/p-1`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-spaces-event": await token(bytes, { prp: "event:USER_MENTIONED" }) },
+      body: bytes,
+    });
+    expect(res.status).toBe(200);
+    const count = () => probes.startRun.length;
+    for (let quiet = 0, waited = 0; quiet < 3 && waited < 3000; waited += 25) {
+      const before = count();
+      await new Promise((r) => setTimeout(r, 25));
+      quiet = count() === before ? quiet + 1 : 0;
+    }
+    return probes.startRun.map((i) => {
+      const input = i as { body?: { userId?: unknown }; actor?: unknown; isInternalRun?: unknown };
+      return { userId: input.body?.userId, actor: input.actor, isInternalRun: input.isInternalRun };
+    });
+  }
+
+  beforeAll(() => {
+    // webhook.ts:985 drops USER_MENTIONED for any agent but the twin.
+    agentState.slug = "digital-twin";
+  });
+  afterAll(() => {
+    agentState.slug = "helper";
+  });
+
+  it("gives the actor to the sender's own twin run and to no other", async () => {
+    const runs = await fanOut(["spaces-u1", "spaces-twin-b"]);
+    expect(runs.map((r) => r.userId)).toEqual(["u-1", "u-twin-b"]);
+
+    const mine = runs.find((r) => r.userId === "u-1");
+    const theirs = runs.find((r) => r.userId === "u-twin-b");
+
+    // The sender IS the actor's user, so this run is the one it describes.
+    expect(isVerifiedActor(mine?.actor)).toBe(true);
+    expect(mine?.actor).toMatchObject({ kind: "spacesMention", userId: "u-1" });
+
+    // A different user's run gets nothing — not a different actor, nothing.
+    expect(theirs?.actor).toBeUndefined();
+  });
+
+  it("gives no actor to any run when the sender mentioned only other people", async () => {
+    const runs = await fanOut(["spaces-twin-a", "spaces-twin-b"]);
+    expect(runs.map((r) => r.userId)).toEqual(["u-twin-a", "u-twin-b"]);
+    for (const run of runs) expect(run.actor).toBeUndefined();
+  });
+
+  it("still fans out one run per mentioned user, shaped as before", async () => {
+    const runs = await fanOut(["spaces-twin-a", "spaces-twin-b"]);
+    expect(runs).toHaveLength(2);
+    // Unchanged from before the actor work: each run is internal and carries its
+    // own target as the body user.
+    for (const run of runs) expect(run.isInternalRun).toBe(true);
+    expect(new Set(runs.map((r) => r.userId))).toEqual(new Set(["u-twin-a", "u-twin-b"]));
+  });
+
+  it("skips a mentioned user who has no Claw identity, without dropping the rest", async () => {
+    const runs = await fanOut(["spaces-twin-a", "spaces-nobody"]);
+    expect(runs.map((r) => r.userId)).toEqual(["u-twin-a"]);
+    expect(runs[0]?.actor).toBeUndefined();
   });
 });

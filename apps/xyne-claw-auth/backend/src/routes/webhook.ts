@@ -1694,14 +1694,22 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         // rather than trusted from locals. Absent on an unattributed event, and
         // absent for every caller that is not POST /agent/:principalId — both
         // keep LEAST_PRIVILEGE, which is what this path had before.
+        //
+        // It must also BE this run's actor. This closure runs once per dispatch
+        // TARGET, and USER_MENTIONED fans out to the mentioned users rather than
+        // the sender, so the sealed actor describes only the dispatch whose target
+        // is its own user. A mismatch gets NO actor — not a second identity lookup
+        // and not a freshly minted one: a twin never authorised anything, so there
+        // is no evidence to mint from and least privilege is the answer.
         const spacesActor = res.locals["spacesActor"];
+        const actorIsForThisRun = isVerifiedActor(spacesActor) && spacesActor.userId === targetUserId;
         const started = await startRun(
           {
             body: dispatchPayload as unknown as Record<string, unknown>,
             isInternalRun: true,
             wantsSse: false,
             ...(approval?.deviceSignature ? { browser: approval } : {}),
-            ...(isVerifiedActor(spacesActor) ? { actor: spacesActor } : {}),
+            ...(actorIsForThisRun ? { actor: spacesActor } : {}),
           },
         );
         body = started.ok
