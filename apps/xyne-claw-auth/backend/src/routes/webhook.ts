@@ -581,6 +581,7 @@ import {
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { dispatchSpacesRun } from "../surfaces/spaces/dispatch.js";
+import { stripIdentityFields } from "../surfaces/spaces/schema.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
 import { handleWebhookCommands, type PendingGoalStart } from "../lib/webhook-commands/index.js";
 import {
@@ -2398,10 +2399,36 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           }).catch(() => {});
         }
         const planActor = await resultCallbackActor(sessionId, "continuation");
-        const run = await runFor(dispatchPayload, {
-          userId: planRunOwnerId,
-          ...(planActor ? { actor: planActor } : {}),
-        });
+        // Principal == subject for a plan continuation, CHECKED rather than
+        // assumed. The branch above requires responseMode "conversation", and
+        // the only writer of mode "plan" (surfaces/spaces/mention-dispatch.ts)
+        // excludes USER_MENTIONED — so the AgentRun this actor was sealed from
+        // is owned by the sender, which is what planRunOwnerId is.
+        //
+        // The org comparison is what makes supplying the org as the subject a
+        // no-op rather than a change: today orgId rides in the body and is
+        // IGNORED for a human-owned run (lib/start-run.ts resolves the owner's
+        // own org instead), so the boundary is taken only when ctx.agentOrgId is
+        // the org Turn 1 actually ran under. It is server-resolved either way —
+        // /result fills a session missing one from the agent row above
+        // (ensureSessionContextOrg). A divergence keeps today's call: this is a
+        // pre-dispatch eligibility test, not a boundary refusal.
+        const planBoundaryOrgId = ctx.agentOrgId;
+        const run =
+          planActor &&
+          isVerifiedActor(planActor) &&
+          planActor.userId === planRunOwnerId &&
+          planBoundaryOrgId &&
+          planActor.orgId === planBoundaryOrgId
+            ? await dispatchSpacesRun({
+                actor: planActor,
+                subject: { userId: planRunOwnerId, orgId: planBoundaryOrgId },
+                body: stripIdentityFields(dispatchPayload),
+              })
+            : await runFor(dispatchPayload, {
+                userId: planRunOwnerId,
+                ...(planActor ? { actor: planActor } : {}),
+              });
         if (run.ok) {
           // Register Turn 2's session so its /result resolves agent context and
           // its todo-write updates the SAME plan card (carry planMessageId). The
