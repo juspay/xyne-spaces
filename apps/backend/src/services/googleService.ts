@@ -5,7 +5,8 @@
  */
 
 import { google, gmail_v1 } from 'googleapis';
-import { DeskType, UnreadableString } from '@xyne/shared';
+import { DeskType } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { OAuth2Client } from 'google-auth-library';
 import { PubSub, type ClientConfig } from '@google-cloud/pubsub';
 import { decrypt, encrypt } from './encryptionService';

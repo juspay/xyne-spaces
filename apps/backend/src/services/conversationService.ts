@@ -19,7 +19,9 @@ import { ChannelParticipantRepository } from '@/database/repositories/channelPar
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
 import { UserRepository } from '@/database/repositories/users';
-import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd, initialMessageMdTemplate, storedMessageContentTemplate, derive, UnreadableString, type ComposeInputs } from '@xyne/shared';
+import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
+import { initialMessageMdTemplate, storedMessageContentTemplate, type ComposeInputs } from '@xyne/spec';
+import { derive, UnreadableString } from '@xyne/spec';
 import { uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
 import { openForSocket, websocketService } from './websocketService';
 import { redisService } from './redisService';

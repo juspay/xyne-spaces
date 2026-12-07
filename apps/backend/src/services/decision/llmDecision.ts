@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { config as envConfig } from '@/config/env';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';

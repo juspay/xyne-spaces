@@ -1,12 +1,7 @@
-import {
-  UnreadableString,
-  isCiphertextValue,
-  reveal,
-  runComposeTemplate,
-  type ComposeInputs,
-  type ComposeResult,
-  type ComposeTemplate,
-} from '@xyne/shared';
+import { isCiphertextValue } from '@xyne/shared';
+import { runComposeTemplate } from '@xyne/transform';
+import { type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { UnreadableString, reveal } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';

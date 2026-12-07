@@ -1,6 +1,6 @@
 import { storageService } from '@/services/storage/index';
 import { logger } from '@/utils/logger';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 
 interface PriorAttachmentRow {

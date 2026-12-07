@@ -1,4 +1,5 @@
-import { UnreadableString, joinTextTemplate } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/compose';
 import type { ACLContext } from '@/database/acl/base-acl';

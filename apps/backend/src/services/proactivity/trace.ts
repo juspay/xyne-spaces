@@ -1,6 +1,6 @@
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { askDecision } from '@/services/decision/ask';
 import type { DecisionAnswer, DecisionQuestion, DecisionState } from '@/services/decision/types';
 import { sealedTextValue } from '@/services/llm/sealedPrompt';

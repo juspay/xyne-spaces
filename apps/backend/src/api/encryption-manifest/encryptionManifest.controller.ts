@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
 import { getEncryptionProvider } from '@/services/encryption';

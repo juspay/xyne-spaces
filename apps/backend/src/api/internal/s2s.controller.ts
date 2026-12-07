@@ -1,4 +1,6 @@
-import { api, EXTRACTORS, isComposeTemplateName, runComposeTemplate, runExtractors, type ExtractorName } from '@xyne/shared';
+import { runComposeTemplate, runExtractors } from '@xyne/transform';
+import { isComposeTemplateName } from '@xyne/spec';
+import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
 import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
@@ -52,11 +54,11 @@ export const internalReactAsUser = controller(api.internal.reactAsUser, options,
   }
 });
 
-// TEMPORARY (XYNE-67075): content extraction for the encryption service's transform-request (the
-// REST reply route and the conversations.send mutator) and derive-facts (tx.read), until the
-// extractor runs as a sidecar container in the encryption-api pod (apps/encryption-extractor in
-// the private repo; switch back by pointing EXTRACTOR_URL at it and deleting these routes). They
-// cannot be switched off before then: client-encrypted writes need them.
+// The encryption service's EXTRACTOR_URL (XYNE-67075): it decrypts, then sends the plaintext here
+// for @xyne/transform to extract facts (transform-request for client-encrypted writes, derive-facts
+// for tx.read / readFacts) or compose a value, and encrypts what comes back. Prod and the local
+// merged stack use these routes; client-encrypted writes need them. The private
+// apps/encryption-extractor serves the same API from the same package and could stand in for them.
 const knownExtractors = new Set<string>(EXTRACTORS);
 const isExtractItem = (item: unknown): item is { text: string; extractors: ExtractorName[] } => {
   const { text, extractors } = (item ?? {}) as { text?: unknown; extractors?: unknown };

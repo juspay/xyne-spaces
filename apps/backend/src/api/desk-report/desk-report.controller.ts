@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { api, AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { normalizeStoragePath } from '@xyne/storage';
 import { config } from '@/config/env';
 import { db } from '@/database/client';

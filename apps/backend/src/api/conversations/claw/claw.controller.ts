@@ -1,4 +1,4 @@
-import { api, type DerivedFacts, type RouteResponse } from '@xyne/shared';
+import { api, type DerivedFacts, type RouteResponse } from '@xyne/spec';
 import { ConversationController } from '@/controllers/conversationController';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';

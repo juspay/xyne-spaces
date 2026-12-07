@@ -7,8 +7,8 @@ import {
   derivedNames,
   makeUnreadable,
   sourceFieldNames,
-} from '@xyne/shared';
-import type { RequestContract } from '@xyne/shared';
+} from '@xyne/spec';
+import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import {
   getEncryptionProvider,

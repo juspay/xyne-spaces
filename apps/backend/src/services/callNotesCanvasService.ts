@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
-import { CanvasRole, joinTextTemplate } from '@xyne/shared';
+import { CanvasRole } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
 import { db } from '@/database/client';
 import { resolveCanvasConnectId } from '@/database/connectGroup';
 import { repositories } from '@/database/repositories';

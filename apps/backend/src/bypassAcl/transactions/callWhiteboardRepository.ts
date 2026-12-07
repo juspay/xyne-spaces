@@ -1,6 +1,7 @@
 import { transaction } from '../base';
 import { CallWhiteboardRepository, SaveCallWhiteboardAttachmentInput } from '@/database/repositories/callWhiteboardRepository';
-import { AttachmentEntityType, MessageType, repliesMdAddReplierTemplate } from '@xyne/shared';
+import { AttachmentEntityType, MessageType } from '@xyne/shared';
+import { repliesMdAddReplierTemplate } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
 import { escapeHtml } from '@/utils/htmlEscape';

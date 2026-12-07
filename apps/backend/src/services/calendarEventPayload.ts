@@ -12,7 +12,7 @@
  */
 
 import { createHash } from 'crypto';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 /**
  * Value of the `xyneOrigin` extended property on a Calendar event that Xyne

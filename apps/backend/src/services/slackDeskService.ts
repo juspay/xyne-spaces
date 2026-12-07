@@ -1,10 +1,6 @@
 import { Prisma } from '@prisma/client';
-import {
-  EmailType,
-  ActivityType,
-  AttachmentEntityType,
-  type UnreadableString,
-} from '@xyne/shared';
+import { EmailType, ActivityType, AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'crypto';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';

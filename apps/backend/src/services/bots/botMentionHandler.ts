@@ -1,5 +1,6 @@
 import { logger } from '@/utils/logger';
-import { UserType, type UnreadableString } from '@xyne/shared';
+import { UserType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { executionOrchestrator } from '@/bots/unified/orchestrator/execution-orchestrator';
 import { typingService } from '@/services/typingService';
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';

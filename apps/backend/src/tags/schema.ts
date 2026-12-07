@@ -1,21 +1,20 @@
 import { z } from 'zod';
+import { CategoryConfigSchema, TagsConfigShapeSchema } from '@xyne/shared';
 import {
-  CategoryConfigSchema,
   CreateTagBodySchema,
   CreateTagsConfigBodySchema,
   DeleteTagBodySchema,
   SetManualTagsBodySchema,
   TagMethodSchema,
-  TagsConfigShapeSchema,
   UpdateTagBodySchema,
   UpdateTagsConfigBodySchema,
-} from '@xyne/shared';
+} from '@xyne/spec';
 
 // CategoryConfigSchema and TagsConfigShapeSchema live in @xyne/shared (tags/index.ts), so the
 // typed route for a channel's tags config validates its body with them.
 export { CategoryConfigSchema, TagsConfigShapeSchema };
 
-// The request bodies of the tag routes are their contracts' (packages/shared/src/api/tags).
+// The request bodies of the tag routes are their contracts' (packages/spec/src/contract/api/tags).
 export {
   CreateTagBodySchema,
   CreateTagsConfigBodySchema,

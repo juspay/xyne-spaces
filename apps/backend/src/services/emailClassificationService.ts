@@ -31,10 +31,9 @@ import {
   FormEntityType,
   FormFieldType,
   OrgLLMServiceAccountPurpose,
-  UnreadableString,
-  priorityPromptTemplate,
-  derive,
 } from '@xyne/shared';
+import { priorityPromptTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import {
   findFormEntityValues,
   upsertFormEntityValue,

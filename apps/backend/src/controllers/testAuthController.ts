@@ -1,4 +1,5 @@
-import { api, AccessType, AuthProvider, OrgRole, ProjectType, WorkspaceRole } from '@xyne/shared';
+import { AccessType, AuthProvider, OrgRole, ProjectType, WorkspaceRole } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { UserService } from '@/services/userService';

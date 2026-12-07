@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
 import z from 'zod';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller, stream as streamAnswer } from '@/framework/api';
 import { normalizeMulterError } from '@/middleware/upload';
 import { superpositionClient } from '@/services/superpositionClient';

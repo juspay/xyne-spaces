@@ -4,7 +4,8 @@
  * (descriptionActivityTemplate); TicketActivity.value is sealed on DESCRIPTION rows only
  * (SEALED_ON_ROW). Whether it changed is decided on the two descriptions' digests, never on the text.
  */
-import { UnreadableString, derive, descriptionActivityTemplate } from '@xyne/shared';
+import { descriptionActivityTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/compose';
 

@@ -1,4 +1,5 @@
-import { api, isValidProjectCode, sanitizeProjectCode } from '@xyne/shared';
+import { isValidProjectCode, sanitizeProjectCode } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { ProjectRepository } from '@/database/repositories/projectRepository';
 import { ContractError, controller } from '@/framework/api';

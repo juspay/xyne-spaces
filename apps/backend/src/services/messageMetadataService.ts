@@ -6,11 +6,9 @@ import {
   addReactionToData,
   removeReactionFromData,
   serializeRepliesMd,
-  initialMessageMdTemplate,
-  parentMessageMdTemplate,
-  repliesMdAddReplierTemplate,
-  type UnreadableString,
 } from '@xyne/shared';
+import { initialMessageMdTemplate, parentMessageMdTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import type { Db } from '@/database/db';
 import { composeSafe } from '@/services/encryption/compose';
 

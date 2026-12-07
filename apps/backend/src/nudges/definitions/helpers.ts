@@ -6,9 +6,8 @@ import {
   MessageType,
   SurfaceAreaType,
   ChannelScopeType,
-  UnreadableString,
-  derive,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import { readFacts, readRowFacts } from '@/database/readFacts';
 import { parseAgentOutput } from '@/services/agents/utils';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';

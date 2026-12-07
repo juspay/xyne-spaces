@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
-import { MessageType, ActivityType, type UnreadableString } from '@xyne/shared';
+import { MessageType, ActivityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import type { DbTx } from '@/database/db';
 

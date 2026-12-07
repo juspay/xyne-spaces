@@ -9,8 +9,8 @@
  * With client encryption on, one encryption-service call derives every fact asked for (the values
  * may be workspace-DEK ciphertext); off, they are extracted here (deriveFactsFor).
  */
-import type { DerivedSpec, FieldDerived } from '@xyne/shared';
-import { deriveFactsFor } from '@/zero/unreadableTransaction';
+import type { DerivedSpec, FieldDerived } from '@xyne/spec';
+import { deriveFactsFor } from '@/services/encryption/facts';
 import { type SealedColumn, type SealedModel, sealedColumnsOf } from './sealedColumns';
 
 /** Per sealed column of model `M`, the facts asked for, as a contract's `sourceToDerived` lists them. */

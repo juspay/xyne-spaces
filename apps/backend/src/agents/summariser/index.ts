@@ -10,7 +10,8 @@
 import { z } from 'zod';
 
 import type { Attachment, Message, TraceEvent } from '@/agents/llmClient';
-import { UnreadableString, summaryOutputTemplate, summaryPromptTemplate } from '@xyne/shared';
+import { summaryOutputTemplate, summaryPromptTemplate } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 
 // Import langfuse for prompt management
 import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.js';

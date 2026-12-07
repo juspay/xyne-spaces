@@ -24,7 +24,9 @@
  */
 import { logger } from '../../utils/logger';
 import { ExternalEntityType, MessageDirection, MessageType } from '@xyne/shared';
-import { buildInitialMessageMd, serializeRepliesMd, serializeParentMessageMd, parentMessageMdTemplate, type InitialMessageSummary, type UnreadableString } from '@xyne/shared';
+import { buildInitialMessageMd, serializeRepliesMd, serializeParentMessageMd, type InitialMessageSummary } from '@xyne/shared';
+import { parentMessageMdTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { createId } from '@paralleldrive/cuid2';
 import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';

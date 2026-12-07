@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';

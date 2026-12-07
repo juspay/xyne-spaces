@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 import fluentLogger from 'fluent-logger';
 import type { Socket } from 'net';
 import { config } from '@/config/env';
-import { redactUnreadable } from '@xyne/shared';
+import { redactUnreadable } from '@xyne/spec';
 
 export interface LogContext {
   requestId?: string;

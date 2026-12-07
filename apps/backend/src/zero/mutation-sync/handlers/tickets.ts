@@ -1,9 +1,6 @@
 import type { Transaction } from '@rocicorp/zero';
-import {
-  Schema,
-  ticketMdTemplate,
-  updateParentSubTicketsMdFromZero,
-} from '@xyne/shared';
+import { Schema, updateParentSubTicketsMdFromZero } from '@xyne/shared';
+import { ticketMdTemplate } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { zql } from '../../queries';
 import { unreadableTransaction } from '../../unreadableTransaction';

@@ -5,9 +5,9 @@ import {
   serializeAppliedTags,
   type AppliedTag,
   type ThreadTypeEntry,
-  derive,
-  type ThreadTypeCitation,
 } from '@xyne/shared';
+import { type ThreadTypeCitation } from '@xyne/transform';
+import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';

@@ -1,4 +1,5 @@
-import { api, AuthProvider } from '@xyne/shared';
+import { AuthProvider } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { USER_PREFERENCE_NOTIFICATION_DEFAULTS } from '@/constants/userPreferenceDefaults';
 import { db } from '@/database/client';

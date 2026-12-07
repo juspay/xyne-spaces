@@ -1,10 +1,11 @@
-import { UnreadableString } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { Request, Response } from 'express';
 import type { AuthenticatedUser } from '@/types/express';
-import { api, isEncryptedField } from '@xyne/shared';
+import { isEncryptedField } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import type { DerivedFacts, FieldFacts } from '@xyne/shared';
-import { derive } from '@xyne/shared';
+import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import { derive } from '@xyne/spec';
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import {
   ConversationRepository,
@@ -53,7 +54,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { messageSchema } from '@/vespa/src/types';
 import { db } from '@/database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
-import { pulseItemSentTemplate, pulseMerchantTemplate, ticketSuggestionCreatedTemplate } from '@xyne/shared';
+import { pulseItemSentTemplate, pulseMerchantTemplate, ticketSuggestionCreatedTemplate } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { ConversationV3Repository } from '../database/repositories/conversationV3Repository';

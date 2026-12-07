@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
-import { api, CallStatus, CallType, derive, type RouteBody } from '@xyne/shared';
+import { CallStatus, CallType } from '@xyne/shared';
+import { api, derive, type RouteBody } from '@xyne/spec';
 import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';

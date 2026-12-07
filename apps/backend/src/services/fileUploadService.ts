@@ -1,7 +1,8 @@
 import { storageService } from './storage/index.js';
 import { logger } from '../utils/logger';
 import { decodeUploadFilename } from '../utils/filename';
-import { isHeicBuffer, type UnreadableString } from '@xyne/shared';
+import { isHeicBuffer } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
 import { config } from '../config/env';

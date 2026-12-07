@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { toDisplayFilename } from '@/utils/filename';
 import { storageService, getStorageService } from './storage/index';
 import { decryptStream } from '../migration/self-serve/migrationCrypto';

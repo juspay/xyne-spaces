@@ -1,3 +1,24 @@
+// Contract parts: @xyne/spec (contract/types). Re-exported here so existing imports keep working; the rest is client code.
+export * from '@xyne/spec/contract/types';
+import { DESK_METRIC_KEYS } from '@xyne/spec/contract/types';
+
+export const parseDeskMetricsGuestVisibility = (raw?: string | null): Record<string, boolean> => {
+  try {
+    return (JSON.parse(raw || '{}') as Record<string, boolean> | null) ?? {};
+  } catch {
+    return {};
+  }
+};
+
+const ACCESS_RANK: Record<string, number> = { READ: 1, WRITE: 2, ADMIN: 3 };
+
+/** Any SUPPORT access type at or above the desk's metricsMinAccess (null = WRITE). */
+export const meetsDeskInsightsAccess = (
+  supportAccessTypes: readonly string[],
+  metricsMinAccess?: string | null,
+): boolean =>
+  supportAccessTypes.some(type => ACCESS_RANK[type] >= ACCESS_RANK[metricsMinAccess ?? 'WRITE']);
+
 /**
  * Desk metrics dashboard payload — GET /api/channels/:channelId/metrics.
  *
@@ -98,23 +119,6 @@ export interface DeskMetricsResponse {
   guestVisibility?: Record<string, boolean>;
 }
 
-export const parseDeskMetricsGuestVisibility = (raw?: string | null): Record<string, boolean> => {
-  try {
-    return (JSON.parse(raw || '{}') as Record<string, boolean> | null) ?? {};
-  } catch {
-    return {};
-  }
-};
-
-const ACCESS_RANK: Record<string, number> = { READ: 1, WRITE: 2, ADMIN: 3 };
-
-/** Any SUPPORT access type at or above the desk's metricsMinAccess (null = WRITE). */
-export const meetsDeskInsightsAccess = (
-  supportAccessTypes: readonly string[],
-  metricsMinAccess?: string | null,
-): boolean =>
-  supportAccessTypes.some(type => ACCESS_RANK[type] >= ACCESS_RANK[metricsMinAccess ?? 'WRITE']);
-
 export interface DeskMetricsPerDeskRow {
   channelId: string;
   channelName: string | null;
@@ -141,23 +145,8 @@ export interface DeskMetricsAggregateResponse extends DeskMetricsResponse {
   skipped: DeskMetricsSkippedDesk[];
 }
 
-export const DESK_METRICS_MAX_AGGREGATE_DESKS = 20;
-// Agent-facing API — GET /api/desk-metrics/desks and
-// POST /api/desk-metrics/claw/query, behind the spaces-desk-metrics MCP tool.
-export const DESK_METRIC_KEYS = [
-  'frt',
-  'rt',
-  'csat',
-  'counts',
-  'priority',
-  'trend',
-  'agents',
-  'tags',
-  'aiCategories',
-  'customFields',
-  'tickets',
-] as const;
 export type DeskMetricKey = (typeof DESK_METRIC_KEYS)[number];
+
 export const DEFAULT_DESK_METRIC_KEYS: DeskMetricKey[] = ['frt', 'rt', 'csat', 'counts'];
 
 /** A metrics run with only the requested slices populated. */
@@ -179,7 +168,6 @@ export interface DeskMetricsPartial {
   tickets?: DeskMetricsTicketRow[];
   ticketsTruncated?: boolean;
 }
-
 
 export interface DeskMetricsAiCategoryCount {
   aiCategory: string;

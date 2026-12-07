@@ -1,4 +1,5 @@
-import { AccessType, api } from '@xyne/shared';
+import { AccessType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { group, implement } from '@/framework/api';

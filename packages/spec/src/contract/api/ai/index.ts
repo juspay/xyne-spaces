@@ -1,0 +1,32 @@
+import { route } from '../../../core/api-route.js';
+import { z } from 'zod';
+
+// ─── AI helpers (/ai/...): dashboard login. ─────────────────────────────────────────────
+// One LLM call each on the org's LiteLLM account. A broken body answers 400 `{ error }` with
+// the field's message, as before.
+
+/** `/ai`: ticket titles and desk-composer rewrites. Key order is the mount order. */
+export const ai = route('/ai', {
+  /** A ticket title and type from its description. */
+  generateTitle: {
+    method: 'POST',
+    path: '/generate-title',
+    body: z.object({
+      description: z
+        .string({ message: 'Description is required and must be a string' })
+        .trim()
+        .min(5, 'Description must be at least 5 characters'),
+      maxLength: z.number().int().positive().optional(),
+    }),
+    response: z.object({ title: z.string(), ticketType: z.string() }),
+  },
+  /** The desk composer's rewrite: `query` is the whole prompt, built by the dashboard. */
+  rewriteEmail: {
+    method: 'POST',
+    path: '/rewrite-email',
+    body: z.object({
+      query: z.string({ message: 'query is required and must be a string' }).trim().min(1, 'query cannot be empty'),
+    }),
+    response: z.object({ rewrittenText: z.string() }),
+  },
+});

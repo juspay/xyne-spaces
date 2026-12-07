@@ -9,10 +9,6 @@ import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { randomUUID } from 'crypto';
 import {
-  initialMessageMdTemplate,
-  derive,
-  sha256Hex,
-  type UnreadableString,
   BaseTicketType,
   ActivityType,
   AttachmentEntityType,
@@ -28,6 +24,9 @@ import {
   TicketStatusV2,
   assertFormFieldType,
 } from '@xyne/shared';
+import { sha256Hex } from '@xyne/transform';
+import { initialMessageMdTemplate } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
 import { adfToHtmlAsync, adfToText } from '@/services/jira/adfHtml';
 import { JiraMigrationClient } from '@/services/jira/client';
 import { JiraUserResolver, type UnresolvedJiraUser } from '@/services/jira/userResolver';

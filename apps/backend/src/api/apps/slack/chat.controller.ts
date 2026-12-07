@@ -1,4 +1,5 @@
-import { api, MessageType, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { api, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/spec';
 import { findOrCreateConversation, updateConversation } from '@/apps/core/conversationUtils';
 import { deliverEphemeralMessage } from '@/apps/core/ephemeralDelivery';
 import { repositories } from '@/database/repositories';

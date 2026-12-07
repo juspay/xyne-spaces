@@ -28,7 +28,8 @@
  * back would duplicate the event it was derived from.
  */
 
-import { AuthProvider, CallOrigin, CallStatus, derive } from '@xyne/shared';
+import { AuthProvider, CallOrigin, CallStatus } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { repositories } from '@/database/repositories';
 import type {

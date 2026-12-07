@@ -1,4 +1,4 @@
-import { appActionActionedTemplate } from '@xyne/shared';
+import { appActionActionedTemplate } from '@xyne/spec';
 import { db } from '@/database/client';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { withWorkspaceScope } from '@/database/tenant/context';

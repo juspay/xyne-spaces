@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
@@ -6,7 +6,9 @@ import { findOrCreateConversation, updateConversation, deleteConversationMessage
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
-import { api, MessageType, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, deriveFactsFromPlaintext, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
+import { api, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
 import { ContractError } from '@/framework/api';
 import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';

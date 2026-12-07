@@ -1,13 +1,13 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { z, ZodError, type ZodType } from 'zod';
 import {
-  api,
   bootstrapSdlcRuntimeCredentialSchema,
   createSdlcPullRequestSchema,
   listSdlcWikiPagesSchema,
   resolveSdlcAgentRepositorySchema,
   writeSdlcWikiPageSchema,
 } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller, type CheckInput } from '@/framework/api';

@@ -11,16 +11,10 @@ import {
   SDLC_WIKI_FOLDER,
   SDLC_TRACK_FLAT_RELATION,
   SDLC_STRUCTURAL_RELATIONS,
-  
   sdlcRepoIds,
-  
-  
   CanvasRole,
   ChannelRole,
-  
   ChannelType,
-  UnreadableString,
-  derive,
   type AttachSdlcRepositoryInput,
   type CreateSdlcChannelInput,
   type CreateSdlcClawArtifactInput,
@@ -35,6 +29,7 @@ import {
   type MoveSdlcClawArtifactInput,
   type ArchiveSdlcClawArtifactInput,
 } from '@xyne/shared';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { SdlcNavTarget } from '@xyne/shared/sdlc';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { readFacts } from '@/database/readFacts';

@@ -3,11 +3,9 @@ import {
   resolveConversationAnchorType,
   buildTicketCardSummary,
   SUB_TICKETS_MD_LIMIT,
-  UnreadableString,
-  derive,
-  parentMessageMdTemplate,
-  ticketMdTemplate,
 } from '@xyne/shared';
+import { parentMessageMdTemplate, ticketMdTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { TicketCardSummary, ParentMessageSummary } from '@xyne/shared';
 import type { Db, DbTicket } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';

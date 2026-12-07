@@ -8,7 +8,8 @@ import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, track
 import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
 import { pkceServiceV2 } from '../services/pkceServiceV2';
 import { MicrosoftAuthController } from './microsoftAuthController';
-import { AccessType, api, AuthProvider, OrgRole, UserStatus, WorkspaceType } from '@xyne/shared';
+import { AccessType, AuthProvider, OrgRole, UserStatus, WorkspaceType } from '@xyne/shared';
+import { api } from '@xyne/spec';
 
 import '../types/express';
 import { config } from '@/config/env';

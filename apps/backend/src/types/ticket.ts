@@ -1,4 +1,5 @@
-import { TicketStatusV2, TicketPriority, type EntityLinkOwner, type UnreadableString } from '@xyne/shared';
+import { TicketStatusV2, TicketPriority, type EntityLinkOwner } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 
 export interface CreateTicketRequest {
   /** Internal idempotency hook (used by FLOW materialization). */

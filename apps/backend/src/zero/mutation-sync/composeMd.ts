@@ -1,11 +1,7 @@
 import type { Transaction } from '@rocicorp/zero';
-import {
-  UnreadableString,
-  derive,
-  initialMessageMdTemplate,
-  parentMessageMdTemplate,
-  updateParentSubTicketsMdFromZero,
-} from '@xyne/shared';
+import { updateParentSubTicketsMdFromZero } from '@xyne/shared';
+import { initialMessageMdTemplate, parentMessageMdTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import type { Schema } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/compose';
 import { zql } from '../queries';

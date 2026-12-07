@@ -13,7 +13,8 @@ import { getHeicRendition, HeicRenditionError, isHeicAttachment } from '../servi
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { getVideoRendition, isVideoMimetype } from '../services/videoRenditionService';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
-import { api, AttachmentEntityType, ChannelVisibility, derive } from '@xyne/shared';
+import { AttachmentEntityType, ChannelVisibility } from '@xyne/shared';
+import { api, derive } from '@xyne/spec';
 import {
   isAllowedSdlcUpload,
   SDLC_TRACK_FLAT_RELATION,

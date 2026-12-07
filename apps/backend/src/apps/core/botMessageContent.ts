@@ -1,19 +1,19 @@
 import {
-  botMessageContentTemplate,
   collectAllSlackGroupIds,
   collectAllSlackUserIds,
   collectShortcodeNames,
   findSlackMentionIds,
   findSlackMentionTokens,
-  markdownContentTemplate,
   mergeSlackMentionIds,
-  mutatorContracts,
+  type CustomEmojiRef,
+} from '@xyne/transform';
+import {
+  botMessageContentTemplate,
+  markdownContentTemplate,
   type ComposeInputs,
   type ComposeTemplate,
-  type CustomEmojiRef,
-  type FieldFacts,
-  type UnreadableString,
-} from '@xyne/shared';
+} from '@xyne/spec';
+import { mutatorContracts, type FieldFacts, type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
 import { resolveBlockKitIdMaps } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitToFlowJSON';

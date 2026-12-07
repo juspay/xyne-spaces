@@ -3,7 +3,8 @@
  * is shaped by compose templates next to the plaintext (area1 templates in @xyne/shared), so
  * the backend never reads it; what comes back is one box, sent as one whole message part.
  */
-import { UnreadableString, sealedJsonTemplate, joinTextTemplate } from '@xyne/shared';
+import { sealedJsonTemplate, joinTextTemplate } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import type { SealedPart, SealedText } from '@/services/encryption/egress';
 

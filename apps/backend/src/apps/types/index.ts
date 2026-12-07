@@ -1,5 +1,5 @@
 import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 /**
  * Enum for chat event types

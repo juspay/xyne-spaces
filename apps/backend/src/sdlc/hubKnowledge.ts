@@ -6,8 +6,8 @@ import {
   sdlcHubKnowledgeFolderId,
   type SdlcHubKnowledgeLinks,
   type SdlcHubPin,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';

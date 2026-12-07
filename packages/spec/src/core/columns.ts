@@ -1,0 +1,150 @@
+/**
+ * Which columns are unreadable: their value is carried as an `UnreadableString`, never read as
+ * text. One list per table, used by both maps below, so the Zero side and the Prisma side cannot
+ * disagree on a table both of them list.
+ *
+ * The names are checked where the schemas are known: UNREADABLE_COLUMNS against the Zero schema
+ * (backend zero/unreadableColumns.ts), SEALED_COLUMNS against the Prisma models (backend
+ * database/sealedColumns.ts). A table, model or column name that does not exist is a compile error
+ * there.
+ */
+
+const call = ['title', 'aiSummary'] as const;
+const canvas = ['title'] as const;
+const canvasComment = ['body'] as const;
+const canvasCommentThread = ['anchorText'] as const;
+const channel = ['callSummaryPrompt'] as const;
+const channelUserStatus = ['customRecapPrompt'] as const;
+const coe = ['action'] as const;
+const collection = ['description'] as const;
+const conversation = ['initial_message_md', 'parent_message_md', 'replies_md', 'ticket_md'] as const;
+const dashboard = ['description'] as const;
+// Claw's set-meta stores it as workspace-key ciphertext (POST /dashboard/claw/set-meta).
+const dynamicDashboard = ['description'] as const;
+// The recap's JSON, built from the summariser's reply by compose (recapSummary).
+const recap = ['summary'] as const;
+// A nudge's title and description (model text). Its `actions` JSON still holds the model's
+// suggestions in plain form: sealed whole once the nudge mutator and engine read it as facts.
+const surfaceNudge = ['title', 'description'] as const;
+const delayedMessage = ['content'] as const;
+const draftMessage = ['content'] as const;
+const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
+const emailDraft = ['subject', 'draftContent'] as const;
+const emailSignature = ['content'] as const;
+const impact = ['impact'] as const;
+const link = ['description'] as const;
+const message = ['content', 'link_preview_md'] as const;
+const messageArtifact = ['messagePreview'] as const;
+const messageAttachment = ['originalFilename'] as const;
+const rca = ['title', 'summary', 'rootCause'] as const;
+const role = ['description'] as const;
+const scheduledMessage = ['title', 'messageContent'] as const;
+const sdlcTrack = ['description'] as const;
+const subTicket = ['title', 'description'] as const;
+const ticket = ['description'] as const;
+const ticketDescription = ['description'] as const;
+const user = ['statusContent'] as const;
+const userPresence = ['statusContent'] as const;
+const workspace = ['description'] as const;
+// Zero only: SEALED_COLUMNS has no FormEntityValue entry (backend sealedColumnsProblems reports it).
+const formEntityValue = ['textValue'] as const;
+
+/**
+ * Per Zero table, the columns a mutator defined with defineContractMutator reads as
+ * `UnreadableString`: it can carry them, it cannot read them. Every other column passes through.
+ */
+export const UNREADABLE_COLUMNS = {
+  canvas_comment_threads: canvasCommentThread,
+  canvas_comments: canvasComment,
+  canvases: canvas,
+  channel_user_status: channelUserStatus,
+  channels: channel,
+  coes: coe,
+  collections: collection,
+  conversations: conversation,
+  dashboards: dashboard,
+  delayed_messages: delayedMessage,
+  draft_messages: draftMessage,
+  email_drafts: emailDraft,
+  email_channel_preferences: emailChannelPreference,
+  email_signatures: emailSignature,
+  form_entity_values: formEntityValue,
+  impacts: impact,
+  links: link,
+  message_artifacts: messageArtifact,
+  message_attachments: messageAttachment,
+  messages: message,
+  rcas: rca,
+  roles: role,
+  sdlc_tracks: sdlcTrack,
+  sub_tickets: subTicket,
+  ticket_descriptions: ticketDescription,
+  tickets: ticket,
+  user_presence: userPresence,
+  users: user,
+  workspaces: workspace,
+} as const;
+
+/**
+ * Per Prisma model, the columns whose value the backend carries but does not read: the unreadable
+ * layer (backend database/unreadableLayer.ts) returns them from `db` as `UnreadableString` and
+ * stores the value an `UnreadableString` holds when one is written. Every column not listed is
+ * plain text.
+ *
+ * Any model can be listed, whatever its Postgres schema (public, workflow, non_zero). Two lists
+ * must stay inside this one (backend sealedColumnsProblems checks both): UNREADABLE_COLUMNS, and
+ * the encryption service's encrypted_field_configs (what it encrypts at rest).
+ */
+export const SEALED_COLUMNS = {
+  Call: call,
+  Canvas: canvas,
+  CanvasComment: canvasComment,
+  CanvasCommentThread: canvasCommentThread,
+  Channel: channel,
+  ChannelUserStatus: channelUserStatus,
+  COE: coe,
+  Collection: collection,
+  Conversation: conversation,
+  Dashboard: dashboard,
+  DynamicDashboard: dynamicDashboard,
+  Recap: recap,
+  SurfaceNudge: surfaceNudge,
+  DelayedMessage: delayedMessage,
+  DraftMessage: draftMessage,
+  EmailChannelPreference: emailChannelPreference,
+  EmailDraft: emailDraft,
+  EmailSignature: emailSignature,
+  Impact: impact,
+  Link: link,
+  Message: message,
+  MessageArtifact: messageArtifact,
+  MessageAttachment: messageAttachment,
+  RCA: rca,
+  Role: role,
+  ScheduledMessage: scheduledMessage,
+  SdlcTrack: sdlcTrack,
+  SubTicket: subTicket,
+  Ticket: ticket,
+  TicketDescription: ticketDescription,
+  User: user,
+  UserPresence: userPresence,
+  Workspace: workspace,
+} as const;
+
+/**
+ * TicketActivity.value is plain JSON (status, stage, assignee changes, ...) except on DESCRIPTION
+ * rows, where it is the whole `{ field, oldValue, newValue }` built by compose and encrypted once
+ * (the description is sealed). Read: that row's `value` comes back as an UnreadableString; write: a
+ * box is stored as the value it holds.
+ */
+const ticketActivityDescription = { column: 'value', when: { activityType: 'DESCRIPTION' } } as const;
+
+/** Zero tables with a column unreadable on some rows only, by a value of the same row. */
+export const UNREADABLE_ON_ROW: Readonly<Record<string, { column: string; when: Readonly<Record<string, string>> }>> = {
+  ticket_activities: ticketActivityDescription,
+};
+
+/** Prisma models with a column sealed on some rows only, by a value of the same row. */
+export const SEALED_ON_ROW = {
+  TicketActivity: ticketActivityDescription,
+} as const;

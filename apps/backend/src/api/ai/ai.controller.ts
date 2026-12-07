@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { rewriteEmailText } from '@/agents/email-quick-rewrite/index';
 import { generateTitle } from '@/services/agents/title-generator';

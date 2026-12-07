@@ -1,14 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
-import {
-  botMentionQuestionHtmlTemplate,
-  derive,
-  getSlashCommandArtifactDefinition,
-  joinTextTemplate,
-  messagePreviewMdTemplate,
-  type UnreadableString,
-} from '@xyne/shared';
+import { getSlashCommandArtifactDefinition } from '@xyne/shared';
+import { botMentionQuestionHtmlTemplate, joinTextTemplate, messagePreviewMdTemplate } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { readRowFacts, type RowFacts } from '@/database/readFacts';
 

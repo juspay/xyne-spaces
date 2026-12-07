@@ -1,4 +1,4 @@
-import { api } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';

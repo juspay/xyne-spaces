@@ -9,14 +9,9 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
-import {
-  ConversationParticipation,
-  MessageType,
-  UnreadableString,
-  appShortcutFlowJsonTemplate,
-  appShortcutTextTemplate,
-  derive,
-} from '@xyne/shared';
+import { ConversationParticipation, MessageType } from '@xyne/shared';
+import { appShortcutFlowJsonTemplate, appShortcutTextTemplate } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { readRowFacts } from '@/database/readFacts';

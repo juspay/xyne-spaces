@@ -1,4 +1,5 @@
-import { api, DashboardToolCallSchema, type DashboardToolCall, type UnreadableString } from '@xyne/shared';
+import { DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
+import { api, type UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';

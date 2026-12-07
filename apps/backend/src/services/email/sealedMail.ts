@@ -8,14 +8,9 @@
  * Mail with no sealed part is built here with the same builder and sent as before.
  */
 import { randomBytes, randomUUID } from 'crypto';
-import {
-  UnreadableString,
-  mailTextTemplate,
-  buildMailMime,
-  mailMimeTemplate,
-  toBase64Url,
-  type ComposeInputs,
-} from '@xyne/shared';
+import { buildMailMime, toBase64Url } from '@xyne/transform';
+import { mailTextTemplate, mailMimeTemplate, type ComposeInputs } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/compose';

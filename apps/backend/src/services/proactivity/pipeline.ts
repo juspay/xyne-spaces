@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
-import { ChannelScopeType, ChannelType, MessageType, UserType, derive } from '@xyne/shared';
+import { ChannelScopeType, ChannelType, MessageType, UserType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { db } from '@/database/client';
 import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';

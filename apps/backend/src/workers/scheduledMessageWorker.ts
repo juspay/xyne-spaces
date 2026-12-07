@@ -1,5 +1,6 @@
 import Bull from 'bull';
-import { MessageType, AuthProvider, UserStatus, UserType, OrgRole, joinTextTemplate } from '@xyne/shared';
+import { MessageType, AuthProvider, UserStatus, UserType, OrgRole } from '@xyne/shared';
+import { joinTextTemplate } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/compose';

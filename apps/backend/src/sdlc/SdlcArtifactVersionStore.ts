@@ -4,8 +4,8 @@ import {
   sdlcSectionForCanvas,
   SDLC_CONTAINMENT_RELATION,
   SDLC_TRACK_FLAT_RELATION,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';

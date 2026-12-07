@@ -6,7 +6,7 @@ import {
   type SideEffectOperation,
 } from './types';
 import { DeleteID, Transaction } from '@rocicorp/zero';
-import { derive } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { zql } from '../queries';
 import { unreadableTransaction } from '../unreadableTransaction';
 import {logger} from '@/utils/logger';

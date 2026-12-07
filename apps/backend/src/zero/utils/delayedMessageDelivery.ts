@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { deliverDelayedServerMessage } from '@/services/messageDeliveryService';
 import { db } from '@/database/client';

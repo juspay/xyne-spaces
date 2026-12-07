@@ -6,12 +6,8 @@ import { extractAllSlackIds, resolveApiGroup } from '@/integrations/adapters/sla
 import { WebClient } from '@slack/web-api';
 import { getBotConfigByWorkspaceId } from '@/migration/slack/slackMigrationBotConfig';
 import { composeSafe } from '@/services/encryption/compose';
-import {
-  unknownGroupMentionsTemplate,
-  unknownGroupProbeTemplate,
-  type ComposeInputs,
-  type UnreadableString,
-} from '@xyne/shared';
+import { unknownGroupMentionsTemplate, unknownGroupProbeTemplate, type ComposeInputs } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 
 const TAG = '[UnknownGroupBackfill]';
 

@@ -2,16 +2,12 @@
 import { setVisibilityTx, validateGrantTargetsTx, grantTx2, revokeTx, linkTicketTx, unlinkTicketTx } from '@/bypassAcl/transactions/recordingSharingService';
 import { Prisma, type EntityAccess } from '@prisma/client';
 import {
-  
   EntityUserAccess,
-  
-  
-  
   type GrantableEntityUserAccess,
   CallVisibility,
   CanvasRole,
-  type UnreadableString,
 } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import { isRecording, shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { logger } from '@/utils/logger';
 import { queueRecordingTranscriptRefresh } from '@/services/callVespaQueue';

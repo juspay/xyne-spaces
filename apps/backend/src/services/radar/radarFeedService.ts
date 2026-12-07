@@ -6,7 +6,8 @@ import {
 } from '@/services/radar/radarAcl';
 import { radarScopeFor, scopeKeyFor, type RadarScope } from '@/services/radar/radarScope';
 import { explainItemMute, mutedItemIds } from '@/services/radar/radarRuleEvaluator';
-import { type UnreadableString, radarThreadPreviewTemplate } from '@xyne/shared';
+import { radarThreadPreviewTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/compose';
 import { shapedText } from '@/services/llm/sealedPrompt';
 

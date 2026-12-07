@@ -9,7 +9,7 @@ import { normalizeStoragePath } from '@xyne/storage';
 import { setSafeDownloadHeaders } from '@/utils/safeAttachmentDownload';
 import { assertAttachmentAccess } from '@/services/attachmentAccessService';
 import { config } from '@/config/env';
-import { derive } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 
 const UploadFilesBodySchema = z.object({

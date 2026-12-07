@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { EncryptedTableConfig } from '@xyne/shared';
+import { SEALED_COLUMNS as CONTRACT_SEALED_COLUMNS, SEALED_ON_ROW as CONTRACT_SEALED_ON_ROW } from '@xyne/spec';
 import { UNREADABLE_COLUMNS } from '@/zero/unreadableColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
@@ -15,63 +16,24 @@ export type StringField<M extends Prisma.ModelName> = {
  * (unreadableLayer.ts) returns them from `db` as `UnreadableString` and stores the value an
  * `UnreadableString` holds when one is written. Every column not listed is plain text.
  *
- * Any model can be listed, whatever its Postgres schema (public, workflow, non_zero). A model or
- * column name that does not exist, or a column that is not a `String`, is a compile error.
+ * The list is in @xyne/spec (core/columns.ts); checked here against the Prisma models: a
+ * model or column name that does not exist, or a column that is not a `String`, is a compile error.
  *
  * Two lists must stay inside this one (sealedColumnsProblems checks both):
  * - UNREADABLE_COLUMNS (zero/unreadableColumns.ts), the Zero mutators' list;
  * - the encryption service's encrypted_field_configs (what it encrypts at rest).
  */
-export const SEALED_COLUMNS = {
-  Call: ['title', 'aiSummary'],
-  Canvas: ['title'],
-  CanvasComment: ['body'],
-  CanvasCommentThread: ['anchorText'],
-  Channel: ['callSummaryPrompt'],
-  ChannelUserStatus: ['customRecapPrompt'],
-  COE: ['action'],
-  Collection: ['description'],
-  Conversation: ['initial_message_md', 'parent_message_md', 'replies_md', 'ticket_md'],
-  Dashboard: ['description'],
-  // Claw's set-meta stores it as workspace-key ciphertext (POST /dashboard/claw/set-meta).
-  DynamicDashboard: ['description'],
-  // The recap's JSON, built from the summariser's reply by compose (recapSummary).
-  Recap: ['summary'],
-  // A nudge's title and description (model text). Its `actions` JSON still holds the model's
-  // suggestions in plain form: sealed whole once the nudge mutator and engine read it as facts.
-  SurfaceNudge: ['title', 'description'],
-  DelayedMessage: ['content'],
-  DraftMessage: ['content'],
-  EmailChannelPreference: ['classificationPrompt', 'priorityClassificationPrompt'],
-  EmailDraft: ['subject', 'draftContent'],
-  EmailSignature: ['content'],
-  Impact: ['impact'],
-  Link: ['description'],
-  Message: ['content', 'link_preview_md'],
-  MessageArtifact: ['messagePreview'],
-  MessageAttachment: ['originalFilename'],
-  RCA: ['title', 'summary', 'rootCause'],
-  Role: ['description'],
-  ScheduledMessage: ['title', 'messageContent'],
-  SdlcTrack: ['description'],
-  SubTicket: ['title', 'description'],
-  Ticket: ['description'],
-  TicketDescription: ['description'],
-  User: ['statusContent'],
-  UserPresence: ['statusContent'],
-  Workspace: ['description'],
-} as const satisfies { readonly [M in Prisma.ModelName]?: readonly StringField<M>[] };
+export const SEALED_COLUMNS = CONTRACT_SEALED_COLUMNS satisfies { readonly [M in Prisma.ModelName]?: readonly StringField<M>[] } & {
+  readonly [M in Exclude<keyof typeof CONTRACT_SEALED_COLUMNS, Prisma.ModelName>]: never;
+};
 
 /**
- * Columns sealed on some rows only, by a value of the same row. TicketActivity.value is plain JSON
- * (status, stage, assignee changes, ...) except on DESCRIPTION rows, where it is the whole
- * `{ field, oldValue, newValue }` built by compose and encrypted once (the description is
- * sealed). Read: that row's `value` comes back as an UnreadableString; write: a box is stored as
- * the value it holds.
+ * Columns sealed on some rows only, by a value of the same row (@xyne/spec core/columns.ts explains
+ * TicketActivity.value). Checked here against the Prisma models.
  */
-export const SEALED_ON_ROW = {
-  TicketActivity: { column: 'value', when: { activityType: 'DESCRIPTION' } },
-} as const satisfies { readonly [M in Prisma.ModelName]?: { column: string; when: Readonly<Record<string, string>> } };
+export const SEALED_ON_ROW = CONTRACT_SEALED_ON_ROW satisfies {
+  readonly [M in Prisma.ModelName]?: { column: string; when: Readonly<Record<string, string>> };
+} & { readonly [M in Exclude<keyof typeof CONTRACT_SEALED_ON_ROW, Prisma.ModelName>]: never };
 
 export type SealedModel = keyof typeof SEALED_COLUMNS;
 export type SealedColumn<M extends SealedModel> = (typeof SEALED_COLUMNS)[M][number];

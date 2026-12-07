@@ -1,4 +1,4 @@
-import { internalApi } from '@xyne/shared';
+import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
 

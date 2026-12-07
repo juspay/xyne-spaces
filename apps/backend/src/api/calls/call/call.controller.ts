@@ -1,5 +1,4 @@
 import {
-  api,
   CallOrigin,
   CallStatus,
   CallType,
@@ -11,6 +10,7 @@ import {
   RingStatus,
   SUPPORTED_TRANSCRIPT_LANGUAGES,
 } from '@xyne/shared';
+import { api } from '@xyne/spec';
 import { TrackSource } from 'livekit-server-sdk';
 import { v4 as uuidv4 } from 'uuid';
 import { hideCallTx } from '@/bypassAcl/transactions/callController';

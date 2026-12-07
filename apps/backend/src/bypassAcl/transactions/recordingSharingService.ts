@@ -1,6 +1,8 @@
 import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSharingError, RecordingShareTarget, RECORDING_SHARE_INTENT, asSharePost, targetData, targetWhere, canvasRoleFor } from '@/services/recordingSharingService';
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
-import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd, initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate, type UnreadableString } from '@xyne/shared';
+import { EntityUserAccess, MessageType, serializeRepliesMd, ConversationParticipation, CallVisibility, CanvasVisibility, type GrantableEntityUserAccess, buildInitialMessageMd } from '@xyne/shared';
+import { initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
 import type { RecordingAccessActivity } from '@/services/recordingSharingNotificationService';

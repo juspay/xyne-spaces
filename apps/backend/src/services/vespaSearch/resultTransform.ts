@@ -14,7 +14,7 @@
      VespaCallDocument
    } from '@/vespa/src/types';
    import { logger } from '@/utils/logger';
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import type { Db } from '@/database/db';
 
 /**

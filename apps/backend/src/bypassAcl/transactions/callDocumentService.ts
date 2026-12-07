@@ -1,4 +1,5 @@
-import { CanvasVisibility, CallOrigin, CanvasRole, type UnreadableString } from '@xyne/shared';
+import { CanvasVisibility, CallOrigin, CanvasRole } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import {  INITIAL_DETAILED_SUMMARY_CANVAS_VERSION } from '@/services/callDocumentService';
 import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, ConnectEntityType } from '@/database/connectGroup';
 import { transaction, type TableName } from '../base';

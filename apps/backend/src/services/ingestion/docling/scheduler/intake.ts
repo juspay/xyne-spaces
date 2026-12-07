@@ -18,7 +18,8 @@
  */
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
-import { IngestionStatus, AttachmentEntityType, derive } from '@xyne/shared';
+import { IngestionStatus, AttachmentEntityType } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { routeDoclingIntake } from '@/bypassAcl/doclingIngestServices';
 import { SubApp } from '@/vespa/src/types';
 import { config } from '@/config/env';

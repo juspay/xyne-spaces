@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { transaction } from '../base';
 import { db } from '@/database/client';
 import { WriteContext, CreateComponentInput, assertDashboardEditAccess, autoPlacePosition, resolveDashboardIdForQuery, UpdateComponentInput, resolveDashboardAccess, notFound, forbidden, assertNoDashboardNameClash } from '@/services/dynamicDashboard/componentWrites';

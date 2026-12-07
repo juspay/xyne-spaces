@@ -1,6 +1,7 @@
 import { DatabaseClient } from '../client';
 import { type Prisma } from '@prisma/client';
-import { AttachmentEntityType, type UnreadableString } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
 export interface CreateMessageAttachmentInput {

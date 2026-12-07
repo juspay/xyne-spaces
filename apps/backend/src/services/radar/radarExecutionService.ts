@@ -2,7 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { AttachmentEntityType, type UnreadableString, derive } from '@xyne/shared';
+import { AttachmentEntityType } from '@xyne/shared';
+import { type UnreadableString, derive } from '@xyne/spec';
 import { joined, shaped } from '@/services/llm/sealedPrompt';
 
 /** An attachment as the parser reads it, "[image: <name>]", kept in parts: the name is sealed. */

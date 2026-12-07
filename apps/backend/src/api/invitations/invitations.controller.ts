@@ -1,5 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
-import { api, OrgRole, ProjectType, UnreadableString, WorkspaceRole } from '@xyne/shared';
+import { OrgRole, ProjectType, WorkspaceRole } from '@xyne/shared';
+import { api, UnreadableString } from '@xyne/spec';
 import {
   countActiveUsersByEmail,
   deleteInvitationOrgWide,

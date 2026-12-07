@@ -311,9 +311,15 @@ importers:
       '@xyne/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../../packages/spec
       '@xyne/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@xyne/transform':
+        specifier: workspace:*
+        version: link:../../packages/transform
       '@xyne/vespa-ts':
         specifier: 1.6.0
         version: 1.6.0(typescript@5.9.3)
@@ -2119,6 +2125,12 @@ importers:
       '@standard-schema/spec':
         specifier: 1.1.0
         version: 1.1.0
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../spec
+      '@xyne/transform':
+        specifier: workspace:*
+        version: link:../transform
       fast-xml-parser:
         specifier: 5.10.1
         version: 5.10.1
@@ -2190,6 +2202,16 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  packages/spec:
+    dependencies:
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   packages/storage:
     dependencies:
       '@aws-sdk/client-s3':
@@ -2220,6 +2242,49 @@ importers:
       '@types/uuid':
         specifier: 9.0.8
         version: 9.0.8
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
+  packages/transform:
+    dependencies:
+      '@clearfeed-ai/slack-to-html':
+        specifier: 1.2.7
+        version: 1.2.7
+      '@noble/hashes':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../spec
+      fast-xml-parser:
+        specifier: 5.10.1
+        version: 5.10.1
+      isomorphic-dompurify:
+        specifier: 2.36.0
+        version: 2.36.0(@noble/hashes@1.8.0)
+      js-yaml:
+        specifier: 4.3.2
+        version: 4.3.2
+      remark-frontmatter:
+        specifier: 5.0.0
+        version: 5.0.0
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
+      uuid:
+        specifier: 11.1.1
+        version: 11.1.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@types/js-yaml':
+        specifier: 4.0.9
+        version: 4.0.9
       typescript:
         specifier: 5.9.3
         version: 5.9.3
