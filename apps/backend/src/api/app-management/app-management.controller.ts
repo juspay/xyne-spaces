@@ -129,13 +129,19 @@ export const configureAppWebhook = controller(api.appManagement.configureWebhook
   try {
     const workspaceId = input.user?.workspaceId;
     if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
-    return await configureWebhook(input.params.appId, input.body.webhookUrl, workspaceId);
+    return await configureWebhook(input.params.appId, input.body.webhookUrl, workspaceId, input.user?.id);
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('Error configuring webhook:', error);
     if (isNotFound(error)) throw new ContractError(404, { error: error.message, code: 'INSTALLED_APP_NOT_FOUND' });
     if (error instanceof Error && error.message.includes('Invalid webhook URL')) {
       throw new ContractError(400, { error: error.message, code: 'INVALID_WEBHOOK_URL' });
+    }
+    if (error instanceof Error && error.message.includes('webhook host is reserved')) {
+      throw new ContractError(403, {
+        error: "This webhook host is reserved. Only the app's creator can point the app at it.",
+        code: 'WEBHOOK_HOST_RESERVED',
+      });
     }
     throw new ContractError(500, { error: 'Internal server error' });
   }
