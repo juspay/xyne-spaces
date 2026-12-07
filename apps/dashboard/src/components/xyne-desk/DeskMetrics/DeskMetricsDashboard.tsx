@@ -499,8 +499,8 @@ const downloadCsv = (
 
 const agentDisplayName = (row: DeskMetricsAgentRow): string => row.assigneeName ?? 'Unassigned';
 
-const resolvedRate = (row: DeskMetricsAgentRow): number | null =>
-  row.assigned > 0 ? row.resolved / row.assigned : null;
+const disposedRate = (row: DeskMetricsAgentRow): number | null =>
+  row.assigned > 0 ? row.disposed / row.assigned : null;
 
 const getAgentStageCount = (row: DeskMetricsAgentRow, stageName: string): number =>
   row.stageCounts
@@ -532,9 +532,8 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
     'Agent',
     'Assigned',
     ...stageNames.map(stageName => `Stage: ${stageName}`),
-    'Resolved',
-    'Reopened',
-    'Resolved %',
+    'Total Disposed',
+    'Disposed %',
     'Avg FRT',
     'Avg RT',
     'CSAT',
@@ -543,13 +542,12 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
     'Replies Sent',
   ];
   const rows = agents.map(a => {
-    const rate = resolvedRate(a);
+    const rate = disposedRate(a);
     return [
       `"${agentDisplayName(a).replace(/"/g, '""')}"`,
       a.assigned,
       ...stageNames.map(stageName => getAgentStageCount(a, stageName)),
-      a.resolved,
-      a.reopened,
+      a.disposed,
       rate !== null ? `${Math.round(rate * 100)}%` : '',
       formatHms(a.avgFrtSeconds),
       formatHms(a.avgRtSeconds),
@@ -572,14 +570,13 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
 
 type AgentMetricSortKey =
   | 'assigned'
-  | 'resolved'
-  | 'reopened'
+  | 'disposed'
   | 'avgFrtSeconds'
   | 'avgRtSeconds'
   | 'csatAvgScore'
   | 'emailReplies';
 
-type AgentSortKey = 'assigneeName' | AgentMetricSortKey | 'resolvedRate' | `stage:${string}`;
+type AgentSortKey = 'assigneeName' | AgentMetricSortKey | 'disposedRate' | `stage:${string}`;
 
 const AGENT_COLUMNS: Array<{
   key: AgentSortKey;
@@ -595,18 +592,13 @@ const AGENT_COLUMNS: Array<{
     title: 'Tickets created in this range that are currently assigned to this agent',
   },
   {
-    key: 'resolved',
-    label: 'Resolved',
+    key: 'disposed',
+    label: 'Total Disposed',
     numeric: true,
-    title: 'Assigned tickets that reached a resolved stage',
+    title:
+      'Assigned tickets now in a closed stage such as CLOSED or RESOLVED (any stage whose status is Completed or Cancelled)',
   },
-  {
-    key: 'reopened',
-    label: 'Reopened',
-    numeric: true,
-    title: 'Distinct assigned tickets reopened at least once within this range',
-  },
-  { key: 'resolvedRate', label: 'Resolved %', numeric: true },
+  { key: 'disposedRate', label: 'Disposed %', numeric: true, title: 'Total Disposed ÷ Assigned' },
   { key: 'avgFrtSeconds', label: 'Avg FRT', numeric: true, title: 'Average first response time' },
   { key: 'avgRtSeconds', label: 'Avg RT', numeric: true, title: 'Average resolution time' },
   { key: 'csatAvgScore', label: 'CSAT', numeric: true },
@@ -620,7 +612,7 @@ const AGENT_COLUMNS: Array<{
 
 const agentSortValue = (row: DeskMetricsAgentRow, key: AgentSortKey): string | number | null => {
   if (key === 'assigneeName') return agentDisplayName(row);
-  if (key === 'resolvedRate') return resolvedRate(row);
+  if (key === 'disposedRate') return disposedRate(row);
   if (key.startsWith('stage:')) return getAgentStageCount(row, key.slice('stage:'.length));
   return row[key as AgentMetricSortKey];
 };
@@ -791,7 +783,7 @@ const MetricsAgentTable = ({
           </thead>
           <tbody>
             {pageRows.map((row, i) => {
-              const rate = resolvedRate(row);
+              const rate = disposedRate(row);
               return (
                 <tr
                   key={row.assigneeId ?? '__unassigned__'}
@@ -836,10 +828,7 @@ const MetricsAgentTable = ({
                     </td>
                   ))}
                   <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
-                    {row.resolved}
-                  </td>
-                  <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
-                    {row.reopened}
+                    {row.disposed}
                   </td>
                   <td className='whitespace-nowrap px-4 py-2 text-right'>
                     {rate === null ? (

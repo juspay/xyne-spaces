@@ -120,6 +120,8 @@ interface MetricsContext {
   resolvedPredicate: Prisma.Sql;
   reopenedSql: Prisma.Sql;
   ticketScopeExists: Prisma.Sql;
+  /** Stages a ticket counts as disposed in: their default status is Completed or Cancelled. */
+  disposedStageNames: string[];
 }
 
 export class DeskMetricsRepository {
@@ -200,7 +202,8 @@ export class DeskMetricsRepository {
             AND ta."timestamp" > c.created_at))`;
     };
 
-    const resolvedStageNames = await this.resolvedStageNamesForChannel(channelId);
+    const { resolved: resolvedStageNames, disposed: disposedStageNames } =
+      await this.terminalStageNamesForChannel(channelId);
     const resolvedPredicate = ((): Prisma.Sql => {
       const statusArm = Prisma.sql`(${statusV2Change} AND ta.value->>'newValue' = ${TicketStatusV2.COMPLETED})`;
       if (resolvedStageNames.length === 0) return statusArm;
@@ -404,6 +407,7 @@ export class DeskMetricsRepository {
       resolvedPredicate,
       reopenedSql,
       ticketScopeExists,
+      disposedStageNames,
     };
   }
 
@@ -425,6 +429,7 @@ export class DeskMetricsRepository {
       resolvedPredicate,
       reopenedSql,
       ticketScopeExists,
+      disposedStageNames,
     } = ctx;
 
     const [
@@ -459,6 +464,7 @@ export class DeskMetricsRepository {
           gte,
           lte,
           assigneeIds,
+          disposedStageNames,
           ticketScopeExists
         ),
         this.tagCategoryBreakdown(db, cohortCte),
@@ -510,6 +516,7 @@ export class DeskMetricsRepository {
       resolvedPredicate,
       reopenedSql,
       ticketScopeExists,
+      disposedStageNames,
     } = ctx;
 
     const wanted = new Set(params.metrics);
@@ -568,6 +575,7 @@ export class DeskMetricsRepository {
               gte,
               lte,
               assigneeIds,
+              disposedStageNames,
               ticketScopeExists
             )
           : null,
@@ -860,15 +868,29 @@ export class DeskMetricsRepository {
     );
   }
 
-  private async resolvedStageNamesForChannel(channelId: string): Promise<string[]> {
+  /**
+   * The desk board's terminal stages. Entering a Completed one resolves a ticket; sitting in a
+   * Completed or Cancelled one means it is disposed.
+   */
+  private async terminalStageNamesForChannel(
+    channelId: string
+  ): Promise<{ resolved: string[]; disposed: string[] }> {
     const db = this.getDbInstance();
     const boardId = await this.boardIdForChannel(channelId);
-    if (!boardId) return [];
+    if (!boardId) return { resolved: [], disposed: [] };
     const stages = await db.stage.findMany({
-      where: { boardId, defaultTicketStatusV2: TicketStatusV2.COMPLETED },
-      select: { name: true },
+      where: {
+        boardId,
+        defaultTicketStatusV2: { in: [TicketStatusV2.COMPLETED, TicketStatusV2.CANCELLED] },
+      },
+      select: { name: true, defaultTicketStatusV2: true },
     });
-    return stages.map((s) => s.name);
+    return {
+      resolved: stages
+        .filter((s) => s.defaultTicketStatusV2 === TicketStatusV2.COMPLETED)
+        .map((s) => s.name),
+      disposed: stages.map((s) => s.name),
+    };
   }
 
   private async boardIdForChannel(channelId: string): Promise<string | null> {
@@ -1160,6 +1182,7 @@ export class DeskMetricsRepository {
     gte: Date,
     lte: Date,
     assigneeIds: string[],
+    disposedStageNames: string[],
     customFieldExists: Prisma.Sql = Prisma.sql``
   ): Promise<DeskMetricsAgentRow[]> {
     const replyActorFilter =
@@ -1261,12 +1284,18 @@ export class DeskMetricsRepository {
     ]);
 
     const UNASSIGNED = '__unassigned__';
+    const disposedStages = new Set(disposedStageNames);
     const stageCountsByAgent = new Map<string, Array<{ stageName: string; count: number }>>();
+    // Tickets now in a Completed/Cancelled stage, however they got there (bot-created closed too).
+    const disposedByAgent = new Map<string, number>();
     for (const row of stageRows) {
       const key = row.assignee_id ?? UNASSIGNED;
       const counts = stageCountsByAgent.get(key) ?? [];
       counts.push({ stageName: row.stage_name, count: row.count });
       stageCountsByAgent.set(key, counts);
+      if (disposedStages.has(row.stage_name)) {
+        disposedByAgent.set(key, (disposedByAgent.get(key) ?? 0) + row.count);
+      }
     }
     for (const counts of stageCountsByAgent.values()) {
       counts.sort((a, b) => b.count - a.count || a.stageName.localeCompare(b.stageName));
@@ -1280,6 +1309,7 @@ export class DeskMetricsRepository {
         assigneeName: r.assignee_name,
         assigned: r.assigned,
         stageCounts: stageCountsByAgent.get(key) ?? [],
+        disposed: disposedByAgent.get(key) ?? 0,
         responded: r.responded,
         resolved: r.resolved,
         reopened: r.reopened,
@@ -1303,6 +1333,7 @@ export class DeskMetricsRepository {
         assigneeName: r.user_name,
         assigned: 0,
         stageCounts: [],
+        disposed: 0,
         responded: 0,
         resolved: 0,
         reopened: 0,
