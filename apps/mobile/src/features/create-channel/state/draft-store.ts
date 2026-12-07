@@ -1,6 +1,6 @@
 import { batch, observable, type Observable } from '@legendapp/state';
 
-import type { ChannelVisibility } from '../model/channel-handle';
+import type { ChannelVisibility } from '../model/channel-fields';
 
 type CreateChannelDraft = {
   /**
@@ -11,7 +11,7 @@ type CreateChannelDraft = {
   /** The same people in the order they were picked: the chips, the members card. */
   order: string[];
   /** The chip tapped once, waiting for a second tap to remove it. */
-  armedId: string | null;
+  armedChipId: string | null;
   name: string;
   description: string;
   tags: string[];
@@ -25,7 +25,7 @@ function emptyDraft(): CreateChannelDraft {
   return {
     selected: {},
     order: [],
-    armedId: null,
+    armedChipId: null,
     name: '',
     description: '',
     tags: [],
@@ -48,7 +48,7 @@ export const createChannelDraft$ = observable<CreateChannelDraft>(emptyDraft());
  * Whether one person is picked, as a node a row can subscribe to alone.
  * Legend creates a record's node on first access, picked or not.
  */
-export function isPicked$(id: string): Observable<true> {
+export function isPersonPicked$(id: string): Observable<true> {
   return createChannelDraft$.selected[id]!;
 }
 
@@ -58,28 +58,28 @@ export function resetCreateChannelDraft(): void {
 
 export function togglePerson(id: string): void {
   batch(() => {
-    if (isPicked$(id).peek() === true) {
-      removePersonNow(id);
+    if (isPersonPicked$(id).peek() === true) {
+      unpickPerson(id);
     } else {
-      isPicked$(id).set(true);
+      isPersonPicked$(id).set(true);
       // A new array, never `push`: `push` changes the array in place, and a
       // component that memoises on the array (the compiler does) would keep
       // showing the old one.
       createChannelDraft$.order.set(order => [...order, id]);
     }
-    createChannelDraft$.armedId.set(null);
+    createChannelDraft$.armedChipId.set(null);
   });
 }
 
 export function removePerson(id: string): void {
   batch(() => {
-    removePersonNow(id);
-    createChannelDraft$.armedId.set(null);
+    unpickPerson(id);
+    createChannelDraft$.armedChipId.set(null);
   });
 }
 
-function removePersonNow(id: string): void {
-  isPicked$(id).delete();
+function unpickPerson(id: string): void {
+  isPersonPicked$(id).delete();
   createChannelDraft$.order.set(order => order.filter(other => other !== id));
 }
 
@@ -87,11 +87,11 @@ function removePersonNow(id: string): void {
  * A tap on a chip: the first arms it, showing that a second will remove it;
  * the second removes it. Arming one disarms any other.
  */
-export function pressChip(id: string): void {
-  if (createChannelDraft$.armedId.peek() === id) {
+export function tapPersonChip(id: string): void {
+  if (createChannelDraft$.armedChipId.peek() === id) {
     removePerson(id);
   } else {
-    createChannelDraft$.armedId.set(id);
+    createChannelDraft$.armedChipId.set(id);
   }
 }
 

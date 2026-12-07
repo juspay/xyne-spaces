@@ -16,7 +16,7 @@ const SEARCH_LIMIT = 60;
  * The search is in memory over the workspace's users, so the caller should
  * hand it a deferred query to keep typing smooth on a large workspace.
  */
-export function usePeople(query: string): User[] {
+export function usePickablePeople(query: string): User[] {
   const { user } = useAuth();
   const selfId = user?.user_id;
   const people = useActiveUsers();

@@ -7,7 +7,7 @@ import { haptics } from '@/src/utils/haptics';
 import { openBaseChatRoute } from '@/src/utils/openChatRoute';
 import { showMessageToast } from '@/src/utils/toast';
 
-import { effectiveVisibility, isUsableHandle } from '../model/channel-handle';
+import { effectiveVisibility, isUsableHandle } from '../model/channel-fields';
 import { createChannelDraft$ } from '../state/draft-store';
 import { rememberChannelProject } from './use-channel-project';
 import type { HandleStatus } from './use-handle-check';

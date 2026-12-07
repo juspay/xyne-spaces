@@ -9,8 +9,8 @@ import { useUniwind } from 'uniwind';
 
 import { BlurTarget } from '@/src/ui/chrome-blur';
 
-import { usePeople } from '../hooks/use-people';
-import { FLOW_FAB_CLEARANCE, FlowFab } from './flow-fab';
+import { usePickablePeople } from '../hooks/use-pickable-people';
+import { STEP_BUTTON_CLEARANCE, StepButton } from './step-button';
 import { CHIPS_MAX_HEIGHT, PeopleHeader, usePeopleHeaderBaseHeight } from './people-header';
 import { PERSON_ROW_HEIGHT, PersonRow } from './person-row';
 
@@ -41,7 +41,7 @@ export function PeopleScreen(): ReactElement {
   const [query, setQuery] = useState('');
   // Searching every user on each keystroke can lag behind fast typing on a
   // big workspace; the field stays responsive and the list catches up.
-  const people = usePeople(useDeferredValue(query));
+  const people = usePickablePeople(useDeferredValue(query));
 
   const chipsHeight = useSharedValue(0);
   const listAnimatedStyle = useAnimatedStyle(() => ({
@@ -79,7 +79,7 @@ export function PeopleScreen(): ReactElement {
               paddingTop: headerBaseHeight + LIST_TOP_GAP,
               // The list sits lower by the chips' height, so its end needs as
               // much more room to scroll clear of the button.
-              paddingBottom: insets.bottom + FLOW_FAB_CLEARANCE + CHIPS_MAX_HEIGHT,
+              paddingBottom: insets.bottom + STEP_BUTTON_CLEARANCE + CHIPS_MAX_HEIGHT,
               flexGrow: people.length === 0 ? 1 : undefined,
             }}
             ListEmptyComponent={<NoPeople searching={query.trim().length > 0} />}
@@ -89,7 +89,7 @@ export function PeopleScreen(): ReactElement {
 
       <PeopleHeader chipsHeight={chipsHeight} query={query} onChangeQuery={setQuery} />
 
-      <FlowFab
+      <StepButton
         icon='next'
         accessibilityLabel='Next'
         // Singular: a double tap that lands before the push settles must not

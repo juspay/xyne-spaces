@@ -1,5 +1,5 @@
 /** The least a person needs for the list to place them. */
-export type ListedPerson = { id: string; name: string };
+type ListedPerson = { id: string; name: string };
 
 /** Everyone but you, from A to Z: the list before anything is typed. */
 export function browsePeople<P extends ListedPerson>(

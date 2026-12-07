@@ -21,16 +21,16 @@ import {
 import { haptics } from '@/src/utils/haptics';
 
 /** Above the home indicator, and above the keyboard while it is up. */
-export const FLOW_FAB_GAP = 16;
+const STEP_BUTTON_GAP = 16;
 
 /** How much room the button takes at the bottom: pad a list's end by this. */
-export const FLOW_FAB_CLEARANCE = ACTION_BUTTON_SIZE + FLOW_FAB_GAP * 2;
+export const STEP_BUTTON_CLEARANCE = ACTION_BUTTON_SIZE + STEP_BUTTON_GAP * 2;
 
 const PRESS_SCALE = 0.92;
 const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } satisfies WithSpringConfig;
 const ICON_ENTER = FadeIn.duration(150);
 
-type FlowFabProps = {
+type StepButtonProps = {
   /** `next` moves on through the flow; `done` finishes it. */
   icon: 'next' | 'done';
   accessibilityLabel: string;
@@ -47,12 +47,12 @@ type FlowFabProps = {
  * with the tab screens' quick-action button, so the flow opens with the
  * button where the one that started it was.
  */
-export function FlowFab({
+export function StepButton({
   icon,
   accessibilityLabel,
   onPress,
   busy = false,
-}: FlowFabProps): ReactElement {
+}: StepButtonProps): ReactElement {
   const insets = useSafeAreaInsets();
   const onAccent = useCSSVariable('--color-spaces-accent-foreground') as string;
   const pressed = useSharedValue(0);
@@ -69,7 +69,7 @@ export function FlowFab({
       // that inset is under the keyboard, so it gives it back.
       offset={{ closed: 0, opened: insets.bottom }}
       pointerEvents='box-none'
-      style={[styles.dock, { bottom: insets.bottom + FLOW_FAB_GAP }]}
+      style={[styles.dock, { bottom: insets.bottom + STEP_BUTTON_GAP }]}
     >
       <Pressable
         accessibilityRole='button'

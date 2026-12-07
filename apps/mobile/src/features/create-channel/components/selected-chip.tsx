@@ -17,7 +17,7 @@ import { useUser } from '@/src/hooks/useUsers';
 import { AvatarFace } from '@/src/ui/avatar';
 import { haptics } from '@/src/utils/haptics';
 
-import { createChannelDraft$, pressChip } from '../state/draft-store';
+import { createChannelDraft$, tapPersonChip } from '../state/draft-store';
 
 export const CHIP_HEIGHT = 32;
 /** The avatar fills the chip's height: a circle at its start. */
@@ -42,7 +42,7 @@ const ARM_TIMING = { duration: 120 } satisfies WithTimingConfig;
  */
 export function SelectedChip({ id }: { id: string }): ReactElement {
   const person = useUser(id);
-  const armed = useValue(() => createChannelDraft$.armedId.get() === id);
+  const armed = useValue(() => createChannelDraft$.armedChipId.get() === id);
   const surface = useCSSVariable(cssVar('surface')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
@@ -68,7 +68,7 @@ export function SelectedChip({ id }: { id: string }): ReactElement {
         accessibilityHint={armed ? 'Removes them' : 'Tap again to remove them'}
         onPress={() => {
           void haptics.selection();
-          pressChip(id);
+          tapPersonChip(id);
         }}
       >
         <Animated.View style={[styles.chip, chipAnimatedStyle]}>

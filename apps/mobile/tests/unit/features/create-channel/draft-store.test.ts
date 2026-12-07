@@ -4,8 +4,8 @@ import { beforeEach, describe, it } from 'node:test';
 import {
   addTag,
   createChannelDraft$,
-  isPicked$,
-  pressChip,
+  isPersonPicked$,
+  tapPersonChip,
   removeLastPerson,
   resetCreateChannelDraft,
   togglePerson,
@@ -34,22 +34,22 @@ describe('create-channel draft', () => {
 
   it('picks and puts back', () => {
     togglePerson('a');
-    assert.equal(isPicked$('a').get(), true);
+    assert.equal(isPersonPicked$('a').get(), true);
     togglePerson('a');
-    assert.equal(isPicked$('a').get(), undefined);
+    assert.equal(isPersonPicked$('a').get(), undefined);
     assert.deepEqual(createChannelDraft$.order.get(), []);
   });
 
   it('removes a chip on the second tap only', () => {
     togglePerson('a');
     togglePerson('b');
-    pressChip('a');
-    assert.equal(createChannelDraft$.armedId.get(), 'a');
-    pressChip('b');
-    assert.equal(createChannelDraft$.armedId.get(), 'b');
-    pressChip('b');
+    tapPersonChip('a');
+    assert.equal(createChannelDraft$.armedChipId.get(), 'a');
+    tapPersonChip('b');
+    assert.equal(createChannelDraft$.armedChipId.get(), 'b');
+    tapPersonChip('b');
     assert.deepEqual(createChannelDraft$.order.get(), ['a']);
-    assert.equal(createChannelDraft$.armedId.get(), null);
+    assert.equal(createChannelDraft$.armedChipId.get(), null);
   });
 
   it('takes the last pick on backspace', () => {
@@ -57,7 +57,7 @@ describe('create-channel draft', () => {
     togglePerson('b');
     removeLastPerson();
     assert.deepEqual(createChannelDraft$.order.get(), ['a']);
-    assert.equal(isPicked$('b').get(), undefined);
+    assert.equal(isPersonPicked$('b').get(), undefined);
   });
 
   it('ignores a tag twice or empty', () => {

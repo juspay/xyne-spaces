@@ -25,10 +25,10 @@ import {
   channelHandle,
   effectiveVisibility,
   type ChannelVisibility,
-} from '../model/channel-handle';
+} from '../model/channel-fields';
 import { createChannelDraft$ } from '../state/draft-store';
 import { AboutCard } from './about-card';
-import { FLOW_FAB_CLEARANCE, FlowFab } from './flow-fab';
+import { STEP_BUTTON_CLEARANCE, StepButton } from './step-button';
 import { MembersCard } from './members-card';
 import { NameCard } from './name-card';
 import { ProjectTray } from './project-tray';
@@ -98,7 +98,7 @@ export function DetailsScreen(): ReactElement {
     <View style={styles.fill}>
       <SettingsScreen
         title='New channel'
-        contentContainerStyle={{ paddingBottom: insets.bottom + FLOW_FAB_CLEARANCE }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + STEP_BUTTON_CLEARANCE }}
       >
         <NameCard
           inputRef={nameRef}
@@ -163,7 +163,12 @@ export function DetailsScreen(): ReactElement {
         </View>
       </SettingsScreen>
 
-      <FlowFab icon='done' accessibilityLabel='Create channel' busy={isCreating} onPress={create} />
+      <StepButton
+        icon='done'
+        accessibilityLabel='Create channel'
+        busy={isCreating}
+        onPress={create}
+      />
 
       <ProjectTray
         open={isProjectTrayOpen}

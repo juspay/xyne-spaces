@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { ChannelService } from '@/src/services/ChannelService';
 
-import { isUsableHandle } from '../model/channel-handle';
+import { isUsableHandle } from '../model/channel-fields';
 
 /** How long typing must pause before the server is asked. */
 const CHECK_DELAY_MS = 500;
@@ -49,7 +49,7 @@ export function useHandleCheck(
         },
       );
     }, CHECK_DELAY_MS);
-    return () => {
+    return (): void => {
       live = false;
       clearTimeout(timer);
     };

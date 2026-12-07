@@ -6,7 +6,7 @@ import {
   effectiveVisibility,
   isUsableHandle,
   normalizeTag,
-} from '@/src/features/create-channel/model/channel-handle';
+} from '@/src/features/create-channel/model/channel-fields';
 import { browsePeople, searchPeople } from '@/src/features/create-channel/model/people';
 
 describe('channelHandle', () => {

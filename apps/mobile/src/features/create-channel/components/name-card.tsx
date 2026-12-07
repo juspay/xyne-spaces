@@ -10,7 +10,7 @@ import { HashIcon } from '@/src/ui/icons';
 
 import type { HandleStatus } from '../hooks/use-handle-check';
 import type { ShakeAnimatedStyle } from '../hooks/use-shake';
-import { CHANNEL_NAME_MIN_LENGTH } from '../model/channel-handle';
+import { CHANNEL_NAME_MIN_LENGTH } from '../model/channel-fields';
 
 const TILE_SIZE = 56;
 /** The server's cap on the handle; the name may run a little longer before it is cut. */

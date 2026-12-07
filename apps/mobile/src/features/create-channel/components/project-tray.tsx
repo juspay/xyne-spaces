@@ -9,7 +9,7 @@ import { Radio } from '@/src/ui/radio';
 import { OptionRow, TrayTitle } from '@/src/ui/tray/parts';
 
 /** Past this many, a search field above the list earns its place. */
-const SEARCH_FROM = 8;
+const SEARCH_FROM_PROJECT_COUNT = 8;
 const ICON_SIZE = 20;
 
 type ProjectOption = { id: string; name: string };
@@ -64,7 +64,7 @@ function ProjectTrayView({
     <View className='px-3 pt-5 pb-2' style={styles.shrink}>
       <TrayTitle>Project</TrayTitle>
 
-      {projects.length > SEARCH_FROM ? (
+      {projects.length > SEARCH_FROM_PROJECT_COUNT ? (
         <View
           className='mx-3 mb-2 flex-row items-center rounded-full bg-spaces-surface px-3.5'
           style={styles.search}

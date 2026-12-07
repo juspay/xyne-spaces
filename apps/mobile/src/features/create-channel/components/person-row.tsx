@@ -9,7 +9,7 @@ import { Avatar } from '@/src/ui';
 import { Checkbox } from '@/src/ui/checkbox';
 import { haptics } from '@/src/utils/haptics';
 
-import { isPicked$, togglePerson } from '../state/draft-store';
+import { isPersonPicked$, togglePerson } from '../state/draft-store';
 
 export const PERSON_ROW_HEIGHT = 64;
 const ROW_INSET = 16;
@@ -40,7 +40,7 @@ export const PersonRow = memo(function PersonRow({
   person,
   onPicked,
 }: PersonRowProps): ReactElement {
-  const checked = useValue(() => isPicked$(person.id).get() === true);
+  const checked = useValue(() => isPersonPicked$(person.id).get() === true);
   const background = useCSSVariable(cssVar('background')) as string;
   const highlight = useCSSVariable(cssVar('highlight')) as string;
   const userIds = useMemo(() => [person.id], [person.id]);

@@ -15,7 +15,7 @@ import { SettingsCard, SettingsTextField } from '@/src/features/settings/setting
 import { SETTINGS_TEXT_INSET } from '@/src/features/settings/constants';
 import { haptics } from '@/src/utils/haptics';
 
-import { normalizeTag } from '../model/channel-handle';
+import { normalizeTag } from '../model/channel-fields';
 import { addTag, createChannelDraft$, removeTag } from '../state/draft-store';
 
 const DESCRIPTION_MAX_LENGTH = 250;
