@@ -730,6 +730,8 @@ export const SCHEDULED_PILL_HEIGHT = 32;
 export const SCHEDULED_PILL_PADDING_X = 12;
 export const SCHEDULED_PILL_GAP = 6;
 export const SCHEDULED_PILL_ICON_SIZE = 14;
+/** Pulls the pill 4 into the typing bar's 8 column gap, so it sits 4 above the card. */
+export const SCHEDULED_PILL_MARGIN_BOTTOM = -4;
 
 /**
  * Mentions card: the @ / # suggestions, floating 8 above the typing bar and 16
