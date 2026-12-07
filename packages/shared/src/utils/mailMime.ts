@@ -40,6 +40,12 @@ export interface MailMimeInput {
 
 const CRLF = '\r\n';
 
+/**
+ * A header value on one line: every line break becomes a space, as nodemailer's MailComposer does
+ * (without it a value such as `Hi\r\nBcc: x@y.z` would start a header of its own).
+ */
+const oneLine = (value: string): string => value.replace(/\r?\n|\r/g, ' ');
+
 function utf8Bytes(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
@@ -139,13 +145,15 @@ function encodeWords(value: string, maxLength = 52): string[] {
 }
 
 /** A header text value: as is when it is plain ASCII, else encoded words folded onto lines. */
-function headerText(value: string): string {
+function headerText(raw: string): string {
+  const value = oneLine(raw);
   if (!NOT_PLAIN.test(value)) return value;
   return encodeWords(value).join(CRLF + ' ');
 }
 
 /** `"Name" <a@b>` as MailComposer writes it: the name bare when it needs no quotes, encoded when not ASCII. */
-function addressHeader(value: string): string {
+function addressHeader(raw: string): string {
+  const value = oneLine(raw);
   const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(value);
   if (!match || !match[1]) return value.trim();
   const [, name, address] = match;
@@ -154,7 +162,8 @@ function addressHeader(value: string): string {
   return `${display} <${address}>`;
 }
 
-function domainOf(from: string): string {
+function domainOf(rawFrom: string): string {
+  const from = oneLine(rawFrom);
   const address = /<([^>]+)>/.exec(from)?.[1] ?? from;
   return address.split('@').pop()?.trim() || 'localhost';
 }
@@ -230,9 +239,9 @@ const EXTENSIONS: Record<string, string> = {
 function attachmentPart(attachment: MailMimeAttachment, index: number): Part {
   // MailComposer names an inline part it was given no file name for `attachment-<n>.<ext>`.
   const name = attachment.cid ? `attachment-${index}.${EXTENSIONS[attachment.contentType.toLowerCase()] ?? 'bin'}` : attachment.name;
-  const headers: [string, string][] = [['Content-Type', `${attachment.contentType}; name=${nameParam(name)}`]];
+  const headers: [string, string][] = [['Content-Type', `${oneLine(attachment.contentType)}; name=${nameParam(name)}`]];
   if (attachment.cid) {
-    headers.push(['X-Attachment-ID', attachment.cid], ['Content-ID', `<${attachment.cid}>`]);
+    headers.push(['X-Attachment-ID', oneLine(attachment.cid)], ['Content-ID', `<${oneLine(attachment.cid)}>`]);
   }
   headers.push(['Content-Transfer-Encoding', 'base64'], ['Content-Disposition', `${attachment.cid ? 'inline' : 'attachment'}; ${filenameParam(name)}`]);
   const base64 = 'base64' in attachment.content ? attachment.content.base64 : textToBase64(attachment.content.text);
@@ -271,8 +280,8 @@ export function buildMailMime(input: MailMimeInput): string {
   const headers: [string, string][] = [['From', addressHeader(input.from)], ['To', input.to.map(addressHeader).join(', ')]];
   if (input.cc?.length) headers.push(['Cc', input.cc.map(addressHeader).join(', ')]);
   if (input.replyTo) headers.push(['Reply-To', addressHeader(input.replyTo)]);
-  if (input.inReplyTo) headers.push(['In-Reply-To', input.inReplyTo]);
-  if (input.references) headers.push(['References', input.references]);
+  if (input.inReplyTo) headers.push(['In-Reply-To', oneLine(input.inReplyTo)]);
+  if (input.references) headers.push(['References', oneLine(input.references)]);
   headers.push(['Subject', headerText(input.subject)], ['Message-ID', `<${input.messageId}@${domainOf(input.from)}>`]);
 
   let partNumber = 0;
