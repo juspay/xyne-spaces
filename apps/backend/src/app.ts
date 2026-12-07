@@ -109,6 +109,7 @@ import { scheduledMessageQueue } from '@/queues/scheduledMessageQueue';
 // import { teamIntelligenceQueue } from '@/team-intelligence/queue';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
+import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 // Disabled (LLM)
 // import { autoDraftQueue } from '@/queues/autoDraftQueue';
 // import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
@@ -541,6 +542,11 @@ export class App {
           await onCallRotationQueue.initialize();
         })(),
         (async () => {
+          // The agent's transcript-ready work (summary): the webhook only enqueues.
+          logger.info('Starting transcript-ready consumer...');
+          transcriptReadyQueue.startConsumer();
+        })(),
+        (async () => {
           logger.info('Initializing scheduled message queue...');
           await scheduledMessageQueue.initialize();
         })(),
@@ -593,6 +599,11 @@ export class App {
 
       logger.info('Initializing on-call rotation queue...');
       await onCallRotationQueue.initialize();
+
+      // The agent's transcript-ready work (summary): consumed here, where it ran before it was
+      // queued; the webhook only enqueues.
+      logger.info('Starting transcript-ready consumer...');
+      transcriptReadyQueue.startConsumer();
 
       logger.info('Initializing scheduled message queue...');
       await scheduledMessageQueue.initialize();
@@ -858,6 +869,8 @@ export class App {
 
       // Close call transcription queue
       await callTranscriptionQueue.close();
+
+      await transcriptReadyQueue.close();
 
       // Close radar execution producer queue (initialized above when enabled)
       // Disabled (LLM)

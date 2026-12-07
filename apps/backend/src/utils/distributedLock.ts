@@ -109,6 +109,24 @@ export async function renewLock(handle: LockHandle | null, ttlSeconds: number): 
 }
 
 /**
+ * Keep a held lock from expiring while long work runs: renews it to `ttlSeconds` every third of
+ * that, until the returned stop function is called or the lock is found no longer ours. Call
+ * stop before releasing the lock.
+ */
+export function keepLockAlive(handle: LockHandle | null, ttlSeconds: number): () => void {
+  if (!handle) return () => {};
+  const timer = setInterval(() => {
+    void renewLock(handle, ttlSeconds).then((owned) => {
+      if (owned) return;
+      clearInterval(timer);
+      logger.warn('[distributedLock] lock_lost_while_held', { key: handle.key });
+    });
+  }, Math.max(1000, (ttlSeconds * 1000) / 3));
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+/**
  * Leader-election acquire: like {@link acquireLock} but FAILS CLOSED. A Redis error returns `null`
  * (stay a follower) instead of a handle, so a blip can never elect two leaders. Try-once, no waiting.
  */

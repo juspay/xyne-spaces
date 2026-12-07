@@ -37,7 +37,7 @@ import { callSubject } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { RECORDING_TITLE_PROMPT } from '@/services/recordingSummaryTemplates';
-import { acquireLock, releaseLock } from '@/utils/distributedLock';
+import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
 import { mapWithConcurrency } from '@/utils/concurrency';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService'; // framework removed
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
@@ -2170,6 +2170,9 @@ export class TranscriptService {
       });
       return;
     }
+    // A run (LLM calls) can outlast the TTL: keep the lock held until it ends, so a queue retry
+    // or the reconcile cannot start a second run alongside it.
+    const stopKeepingLock = keepLockAlive(lockHandle, 180);
 
     let pendingDetailedSummary:
       | ReturnType<typeof callDocumentService.generateAndPostDetailedSummary>
@@ -2517,6 +2520,7 @@ export class TranscriptService {
           });
         }
       }
+      stopKeepingLock();
       await releaseLock(lockHandle);
     }
   }

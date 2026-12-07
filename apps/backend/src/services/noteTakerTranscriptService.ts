@@ -5,7 +5,7 @@ import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRe
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { acquireLock, releaseLock } from '@/utils/distributedLock';
+import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
 import {
   SEALED_TRANSCRIPT_NUMBERED_PLACEHOLDER,
   SEALED_TRANSCRIPT_PLACEHOLDER,
@@ -113,6 +113,8 @@ class NoteTakerTranscriptService {
       });
       return;
     }
+    // A run (LLM calls) can outlast the TTL: keep the lock held until it ends.
+    const stopKeepingLock = keepLockAlive(lockHandle, 180);
 
     try {
       if (!hasTranscript) {
@@ -197,6 +199,7 @@ class NoteTakerTranscriptService {
       // earlier share already succeeded.
       await this.shareThreadRecordingIfLinked(call);
     } finally {
+      stopKeepingLock();
       await releaseLock(lockHandle);
     }
   }

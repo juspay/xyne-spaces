@@ -6,10 +6,9 @@ import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { runWithContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
-import { transcriptService } from '@/services/transcriptService';
-import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
+import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
@@ -84,8 +83,10 @@ class TranscriptionAgentController {
 
   /**
    * POST /internal/transcription-agent/:callId/transcript-ready
-   * Webhook called by Python transcription agent when transcript file is uploaded to GCS
-   * The agent calls this after successfully closing the GCS stream
+   * Webhook called by Python transcription agent when transcript file is uploaded to GCS.
+   * Answers once the processing (summary, or the note-taker pipeline) is queued: a slow summary
+   * never makes the agent retry, and a backend restart mid-run retries the job instead of
+   * losing it. A sealed transcript is queued once per stored entry count.
    */
   transcriptReadyAnswer = async (callId: string, body: unknown): Promise<AgentAnswer> => {
     if (!callId) {
@@ -132,28 +133,22 @@ class TranscriptionAgentController {
         entries: sealed?.stats?.entryCount,
       });
 
-      // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message —
-      // route straight to their own pipeline, skipping the message lookup entirely.
-      if (call.callType === CallType.HEADLESS) {
-        await noteTakerTranscriptService.processTranscript(call, hasTranscript ?? true);
-        return { status: 200, body: { success: true, message: 'Note taker call processed' } };
-      }
-
-      // Find the call system message
-      const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
-
-      if (!callMessage) {
+      // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message; any other
+      // call needs its system message, checked now so the agent hears about a missing one.
+      if (call.callType !== CallType.HEADLESS && !(await repositories.messages.findHeadMessageByCallId(callId))) {
         logger.error(`[TranscriptReady] Call message not found for call: ${callId}`);
         return { status: 404, body: { success: false, error: 'Call message not found' } };
       }
 
-      // Process transcript and generate AI summary
-      await transcriptService.processCallWithSummary(callId, callMessage.messageId, hasTranscript);
-
-      return { status: 200, body: { success: true, message: 'Transcript processed successfully' } };
+      // Success only once the job is in Redis; if it can't be queued the agent gets a 500 and retries.
+      const queued = await transcriptReadyQueue.enqueue(
+        { callId, hasTranscript: hasTranscript ?? true },
+        sealed?.stats?.entryCount,
+      );
+      return { status: 200, body: { success: true, message: queued ? 'Transcript queued' : 'Transcript already queued' } };
     } catch (error) {
-      logger.error(`[TranscriptReady] Failed to process transcript for call ${callId}:`, error);
-      return { status: 500, body: { success: false, error: 'Failed to process transcript' } };
+      logger.error(`[TranscriptReady] Failed to accept transcript for call ${callId}:`, error);
+      return { status: 500, body: { success: false, error: 'Failed to accept transcript' } };
     }
   };
 
