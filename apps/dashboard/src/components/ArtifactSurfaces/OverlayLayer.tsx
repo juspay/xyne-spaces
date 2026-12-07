@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ReactArtifactView } from '../AIScreen/ReactArtifact';
+import { ReactArtifactView } from '../AIScreen/ReactArtifact/LazyReactArtifactView';
 import type { XyneAppContext } from '../AIScreen/ReactArtifact';
 import { reportSurfaceFailure, reportSurfaceReady, turnOffOverlayFor } from './surfacesStore';
 import { useSurfaceApp } from './useSurfaceApp';
