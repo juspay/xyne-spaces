@@ -39,7 +39,10 @@ function serve(contract: AnyRouteContract) {
       if (error instanceof ContractError) throw refusal(error.status, error.body);
       throw error;
     }
-    if (answer.headers) res.set(answer.headers);
+    // Only the header these routes set (the manifest's `Cache-Control: no-store`): never a
+    // header the answer could carry from the request, such as its Content-Type.
+    const cacheControl = answer.headers?.['Cache-Control'];
+    if (cacheControl) res.set('Cache-Control', cacheControl);
     res.status(answer.status).json(answer.body);
   };
 }
