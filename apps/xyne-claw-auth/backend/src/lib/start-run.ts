@@ -63,6 +63,8 @@ import {
 import { encryptSurfaceSecret } from "./surface-resolver.js";
 import { isClawAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
+import { capabilitiesFor, isVerifiedActor } from "./run-actor.js";
+import { conversationAccessError } from "./conversation-access.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
 import { createLogger } from "../logger.js";
@@ -414,6 +416,16 @@ export interface StartRunInput {
   browser?: BrowserRun | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
+  /**
+   * Who is starting this run, if anyone proved it.
+   *
+   * Deliberately `unknown`: the declared type must not be what decides, or a
+   * cast at a call site would be enough to elevate. `isVerifiedActor` checks
+   * object identity against the seal held in run-actor.ts, so a body, a Redis
+   * record or a copied object can never pass. Absent or unverified means
+   * LEAST_PRIVILEGE, never an error a caller can turn into permission.
+   */
+  actor?: unknown;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }
 
@@ -550,6 +562,28 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
       JSON.stringify({ type: "agent_start", sessionId: prepared.sessionId, agentSlug: prepared.agentSlug || "assistant" }),
     )
     .catch(() => {});
+}
+
+/**
+ * The conditions under which a run's conversation access is re-checked.
+ *
+ * Pure so the conditions can be tested without a dispatch. An automation or
+ * scheduled event legitimately acts on a conversation its caller does not own,
+ * which is why eventType excuses the check — and why eventType is an
+ * allowlisted value per actor rather than anything a caller may name.
+ */
+export function shouldRunOwnershipBackstop(input: {
+  authenticatedUserId: string | undefined;
+  skipOwnershipBackstop: boolean;
+  eventType: unknown;
+  hasConversation: boolean;
+}): boolean {
+  return Boolean(
+    input.authenticatedUserId &&
+      !input.skipOwnershipBackstop &&
+      !isScheduledOrAutomationEvent(input.eventType) &&
+      input.hasConversation,
+  );
 }
 
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
@@ -718,6 +752,44 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     if (!isAgentRunUser(resolved.userId) && !isAgentInvocableBy(agent.config as Record<string, unknown> | null, resolved.userId)) {
       log.warn(`[run] invocation denied (not whitelisted) agentSlug=${agentSlug} userId=${resolved.userId}`);
       return { ok: false, status: 403, error: `agent "${agentSlug}" is restricted — you don't have access to it` };
+    }
+
+    // Capabilities come from the actor, derived HERE rather than passed in, and
+    // only from one this module can prove it sealed. `capabilitiesFor` checks
+    // again independently — two checks, so a mistake in either is not permission.
+    const verifiedActor = isVerifiedActor(input.actor) ? input.actor : undefined;
+    const capabilities = capabilitiesFor(verifiedActor);
+
+    // Conversation-ownership backstop. Claw sessions are keyed by conversationId
+    // (not userId), so a caller supplying someone else's conversationId would
+    // attach to that thread's shared session. userId is pinned above; this stops
+    // the cross-user hijack. Non-existent and new conversations pass.
+    //
+    // Gated on a verified actor on purpose. Callers not yet migrated keep exactly
+    // the behaviour they have today — this commit changes what a Spaces actor
+    // gets, not what the other surfaces do.
+    if (
+      verifiedActor &&
+      shouldRunOwnershipBackstop({
+        authenticatedUserId,
+        skipOwnershipBackstop: capabilities.skipOwnershipBackstop,
+        eventType,
+        hasConversation: Boolean(conversationId || piSessionConversationId),
+      })
+    ) {
+      // conversation participants match on the workspace-scoped Spaces id, so
+      // translate the canonical userId back before asking.
+      const spacesCheckId = await spacesUserIdForClawUser(resolved.userId).catch(() => resolved.userId);
+      const accessError = await conversationAccessError(spacesCheckId, [
+        conversationId,
+        piSessionConversationId,
+      ]);
+      if (accessError) {
+        log.warn(
+          `[run] conversation access denied actor=${verifiedActor.kind} userId=${spacesCheckId} conversationId=${conversationId ?? piSessionConversationId ?? ""}`,
+        );
+        return { ok: false, status: 403, error: accessError };
+      }
     }
 
     // Per-run provider/model pin. Validate up-front (clean 400) — once the SSE
