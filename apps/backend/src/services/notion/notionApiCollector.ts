@@ -119,7 +119,7 @@ export class NotionApiCollector {
   // -------------------------------------------------------------------------------------------
   // HTTP
   // -------------------------------------------------------------------------------------------
-  private async request(method: 'GET' | 'POST', pathname: string, body?: unknown): Promise<Json> {
+  private async request(method: 'GET' | 'POST' | 'PATCH', pathname: string, body?: unknown): Promise<Json> {
     if (this.authError) throw this.authError;
     let refreshed = false;
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -177,7 +177,7 @@ export class NotionApiCollector {
    * Who the token belongs to — checked before a long run. A personal access token's bot is owned by
    * the person who created it (`bot.owner.user`); an integration token's by the workspace.
    */
-  async whoAmI(): Promise<{ name: string; workspace?: string; personal: boolean; ownerEmail?: string }> {
+  async whoAmI(): Promise<{ name: string; workspace?: string; personal: boolean; ownerId?: string; ownerEmail?: string }> {
     const me = await this.request('GET', '/users/me');
     const owner = me.bot?.owner;
     const personal = owner?.type === 'user' && Boolean(owner.user?.id);
@@ -185,13 +185,49 @@ export class NotionApiCollector {
     if (personal && !ownerEmail) {
       ownerEmail = (await this.request('GET', `/users/${owner.user.id}`).catch(() => undefined))?.person?.email;
     }
-    return { name: me.name ?? 'token', workspace: me.bot?.workspace_name, personal, ownerEmail: ownerEmail?.toLowerCase() };
+    return { name: me.name ?? 'token', workspace: me.bot?.workspace_name, personal, ownerId: personal ? bare(owner.user.id) : undefined, ownerEmail: ownerEmail?.toLowerCase() };
   }
 
   // -------------------------------------------------------------------------------------------
   // Collect
   // -------------------------------------------------------------------------------------------
-  async collect(onProgress?: (msg: string) => void): Promise<NotionCollectResult> {
+  /** The ids of every page and database this token can read (no content). OAuth: the pages the user has full access to. */
+  async accessibleIds(): Promise<Set<string>> {
+    const results = await this.paginate('POST', '/search', {});
+    return new Set(results.filter(r => !r.archived && !r.in_trash).map(r => bare(r.id)));
+  }
+
+  /** Whether this token can open the page (or database) — OAuth: it was shared with the app, i.e. full access. */
+  async canRead(id: string, kind: 'page' | 'database'): Promise<boolean> {
+    try {
+      await this.request('GET', `/${kind === 'database' ? 'databases' : 'pages'}/${id}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Everyone in the Notion workspace, with emails (OAuth can list them; a personal access token can't). */
+  async workspaceUsers(): Promise<NotionUser[]> {
+    return this.listUsers([]);
+  }
+
+  /**
+   * Whether this token may edit the page (or database): a write that changes nothing (`in_trash: false`
+   * on a page that isn't in the trash). Notion still records it as an edit by the token's owner.
+   * Any refusal or error counts as "can't edit".
+   */
+  async canEdit(id: string, kind: 'page' | 'database'): Promise<boolean> {
+    try {
+      await this.request('PATCH', `/${kind === 'database' ? 'databases' : 'pages'}/${id}`, { in_trash: false });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** `users`: people already known (from an OAuth connection), so this token doesn't have to list them. */
+  async collect(onProgress?: (msg: string) => void, opts: { users?: NotionUser[] } = {}): Promise<NotionCollectResult> {
     const results = await this.paginate('POST', '/search', {});
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notion-api-'));
     const items = new Map<string, Item>();
@@ -287,7 +323,7 @@ export class NotionApiCollector {
       onProgress?.(`Collected ${done}/${queue.length}: ${item.title}`);
     }
 
-    const users = await this.listUsers([
+    const users = opts.users ?? await this.listUsers([
       ...[...items.values()].map(item => item.raw.created_by?.id),
       ...[...this.commentsByPage.values()].flat().map(c => c.authorId),
     ].filter((id): id is string => Boolean(id)).map(bare));

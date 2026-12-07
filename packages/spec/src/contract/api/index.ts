@@ -472,7 +472,7 @@ export const auth = defineAuth(api, {
   ticketReports: 'session',
   notionMigration: {
     oauthCallback: 'public',
-    tokenImport: 'session',
+    combinedImport: 'session',
     mine: 'session',
     job: 'session',
     channels: 'session',

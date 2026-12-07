@@ -380,7 +380,7 @@ import {
   notionImportJob,
   notionMyImports,
   notionOAuthCallback,
-  notionTokenImport,
+  notionCombinedImport,
   numberOfCalls,
   numberOfCanvases,
   numberOfTickets,
@@ -1546,7 +1546,7 @@ export const routes = implement(api, {
   },
   notionMigration: {
     oauthCallback: notionOAuthCallback,
-    tokenImport: notionTokenImport,
+    combinedImport: notionCombinedImport,
     mine: notionMyImports,
     job: notionImportJob,
     channels: notionChannels,

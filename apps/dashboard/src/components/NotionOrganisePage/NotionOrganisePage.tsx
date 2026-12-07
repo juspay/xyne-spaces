@@ -56,7 +56,6 @@ export function NotionOrganisePage({
   // —— State and hooks ———
   // Only pages they created in Notion: everyone else's are imported where their owners put them.
   const pages = useMemo(() => ownPages(job.pages ?? []), [job.pages]);
-  const othersCount = (job.pages?.length ?? 0) - pages.length;
   const [dests, setDests] = useState<Destinations>(() => initialDestinations(pages));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -436,11 +435,9 @@ export function NotionOrganisePage({
           </div>
         </div>
         <p className='m-0 text-[13px] text-muted-foreground'>
-          {job.kind === 'token'
-            ? 'Each page stays private to the person who created it in Notion (you, when they’re not on Spaces), wherever you put it. To share one with a channel, use the canvas’s Share menu after import.'
-            : 'Access stays as in Notion: only you and people who have these pages in Notion can open them, wherever you put them. To share one with a channel, use the canvas’s Share menu after import.'}
-          {othersCount > 0 &&
-            ` ${othersCount} page${othersCount === 1 ? '' : 's'} owned by others will be imported where their owners put them.`}
+          Access stays as in Notion: only you and people who have these pages in Notion can open
+          them, wherever you put them. To share one with a channel, use the canvas’s Share menu
+          after import.
         </p>
 
         {notMember.size > 0 && (

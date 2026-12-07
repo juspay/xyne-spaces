@@ -29,7 +29,6 @@ import { superpositionClient } from '@/services/superpositionClient';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { externalSourceSyncRoutes } from '@/integrations';
 import googleAuthRoutes from '@/integrations/routes/google-auth';
-import notionMigrationRoutes from '@/routes/notionMigration';
 import migrationRoutes from '@/migration';
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
@@ -152,7 +151,6 @@ export class App {
     // Desk integration management (disconnect / reconnect-init) — auth-gated
     // per-route via the desk-owner check inside each handler.
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
-    this.app.use('/api/notion-migration', notionMigrationRoutes);
 
     // Migration routes (body parsing handled in route file). Only mounted when
     // MIGRATION_ROUTES_ENABLED=true; otherwise these paths fall through to 404.

@@ -1,16 +1,17 @@
 /**
  * Notion import jobs in Redis, so History survives restarts and any API pod can answer /mine or
  * take an Approve. One JSON record per job (only the process running a phase writes it) plus a
- * per-user index. Notion tokens are never part of a job.
+ * per-user index. Notion tokens are never part of a job (a personal access token waits, encrypted,
+ * only for the minutes the user spends on Notion's consent page).
  */
 import { createRedisClient } from '@/services/redisFactory';
-import type { NotionImportSummary, NotionPageItem } from './notionCanvasImporter';
+import type { NotionImportSummary, NotionPageAccess, NotionPageItem } from './notionCanvasImporter';
 
 export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | 'completed' | 'failed' | 'cancelled';
 
 export interface NotionImportJob {
   id: string;
-  kind: 'token' | 'oauth';
+  kind: 'token' | 'oauth' | 'combined' | 'integration'; // token: personal access token; combined: OAuth + one; integration: an integration token
   userId: string;
   userEmail: string;
   workspaceId: string;
@@ -19,6 +20,8 @@ export interface NotionImportJob {
   notionWorkspaceId?: string; // OAuth imports: scopes the access check to pages from this Notion workspace
   log: string[];
   pages?: NotionPageItem[]; // waiting in Organise (token and OAuth)
+  /** Combined imports: the importer's access per page they didn't create — full (OAuth), edit (probe) or view. */
+  access?: Record<string, NotionPageAccess>;
   summary?: NotionImportSummary;
   error?: string;
   startedAt: number;
@@ -32,6 +35,7 @@ const HISTORY_LIMIT = 50;
 const KEY = (id: string) => `notionmig:job:${id}`;
 const USER_INDEX = (workspaceId: string, userId: string) => `notionmig:user:${workspaceId}:${userId}`;
 const CLAIM = (id: string) => `notionmig:claim:${id}`;
+const PENDING = (nonce: string) => `notionmig:pat:${nonce}`;
 
 // A running phase saves at least this often; a job silent for longer lost its process.
 export const NOTION_JOB_HEARTBEAT_MS = 30_000;
@@ -72,5 +76,17 @@ export const notionJobStore = {
   /** Exactly one Approve starts the ingest, whichever pod or click gets there first. */
   async claim(id: string): Promise<boolean> {
     return (await redis().set(CLAIM(id), '1', 'EX', TTL_SECONDS, 'NX')) === 'OK';
+  },
+
+  /**
+   * OAuth + personal access token: the token waits (encrypted, at most `ttlSeconds`) while the user
+   * is on Notion's consent page — the callback may reach another pod. Read once, then gone.
+   */
+  async holdPersonalToken(nonce: string, sealed: string, ttlSeconds: number): Promise<void> {
+    await redis().set(PENDING(nonce), sealed, 'EX', ttlSeconds);
+  },
+  async takePersonalToken(nonce: string): Promise<string | null> {
+    const result = await redis().multi().get(PENDING(nonce)).del(PENDING(nonce)).exec();
+    return (result?.[0]?.[1] as string | null | undefined) ?? null;
   },
 };

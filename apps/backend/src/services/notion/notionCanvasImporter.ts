@@ -67,9 +67,11 @@ export interface NotionPageItem {
   kind: 'page' | 'database';
   parentKey: string | null;
   depth: number;
-  canPlace: boolean; // the importer may choose where it goes (OAuth: they created it in Notion; token: always)
+  canPlace: boolean; // the importer may choose where it goes: only when they created it in Notion
   owner?: string; // its Notion creator in Spaces, when that's someone else
   notionOwner?: string; // its Notion creator's name, when they have no Spaces account
+  access?: 'editor' | 'viewer'; // someone else's page (OAuth imports): what the importer gets on it
+  noOwner?: 'not_on_spaces' | 'unknown'; // its Notion creator isn't on Spaces / couldn't be identified: it won't be imported
   rows?: number; // a database: how many of its rows (Notion pages) are written inside its canvas
   /** Already in Spaces: where it is now. */
   current?: { channelId: string | null; channelName?: string; folderId: string | null; folderName?: string; placedBy?: string };
@@ -78,14 +80,19 @@ export interface NotionPageItem {
 /**
  * An import after Organise (OAuth or token). Every canvas is private: one canvas per Notion page,
  * owned by its Notion creator (or the importer, when the creator has no Spaces account).
- * - OAuth: the importer places only pages they created, and is added to every page in their import
- *   (they can open it in Notion). Each person's OAuth import adds them.
- * - Token: the importer (typically the Notion admin) places any page, and is not added to other
- *   people's pages — a token isn't a person, so it says nothing about who can open what.
+ * - Every import: the importer places only pages they created in Notion; others' pages stay where
+ *   they are (or, new, go to their creator's Canvases), and only that owner can move them later.
+ * - OAuth: the importer is added to every page in their import (they can open it in Notion).
+ * - Token: the importer is not added to other people's pages.
  */
+/** Combined imports: what the importer may do with a page they didn't create, as far as Notion's API can tell. */
+export type NotionPageAccess = 'full' | 'edit' | 'view';
+
 export interface NotionImportPlan {
   via: 'oauth' | 'token';
   userId: string;
+  /** Combined imports (OAuth + personal access token), per page key: full/edit → editor, view → viewer. Absent: OAuth's editor. */
+  access?: Record<string, NotionPageAccess>;
   notionWorkspaceId?: string;
   /** From Organise, per page key. Pages left out keep their place (or go to My Canvases when new). */
   placements?: Record<string, OAuthPlacement>;
@@ -141,8 +148,9 @@ interface NotionNode {
 interface Placement {
   channelId: string | null;
   projectId: string | null;
-  ownerIds: string[]; // first one is the canvas creator
+  ownerIds: string[]; // first one is the canvas creator; then the importer, when they have full access in Notion
   editorIds: string[]; // also given access (OAuth imports: the importer, when they didn't create the page)
+  viewerIds: string[]; // given view access (combined imports: the importer, on pages they can only view in Notion)
   creatorKnown?: boolean; // ownerIds[0] is the page's Notion creator (not a fallback) — re-imports correct the owner
   placed?: boolean; // chosen on Organise by someone allowed to place it (applies to an existing canvas too)
   folderId?: string | null; // placed in a channel: its chosen folder (null = the channel's root)
@@ -178,9 +186,13 @@ async function loadStaged(root: string, workspaceId: string) {
 /**
  * Organise rows: every page and database (rows of a database are part of its canvas), parents before
  * children, with whether the importer may place each one and where it already is in Spaces.
- * OAuth: only pages the importer created. Token (`placeAll`): every page.
+ * Every import: only pages the importer created in Notion — others' pages go to their own creator's Canvases.
  */
-export async function listNotionPages(root: string, workspaceId: string, importerId: string, opts: { placeAll?: boolean } = {}): Promise<NotionPageItem[]> {
+/**
+ * `joinAccess`: OAuth imports — the importer joins others' pages (combined imports: per page, view → viewer;
+ * everything else, and plain OAuth, → editor). Token imports join nothing.
+ */
+export async function listNotionPages(root: string, workspaceId: string, importerId: string, opts: { joinAccess?: Record<string, NotionPageAccess> } = {}): Promise<NotionPageItem[]> {
   const { nodes, owners, createdBy, usersById } = await loadStaged(root, workspaceId);
   const byPath = new Map(nodes.map(n => [n.relPath, n]));
   const pages: NotionPageItem[] = [];
@@ -199,9 +211,13 @@ export async function listNotionPages(root: string, workspaceId: string, importe
       kind: node.kind,
       parentKey: parent?.key ?? null,
       depth,
-      canPlace: Boolean(opts.placeAll) || owner?.id === importerId,
+      // A page whose creator isn't on Spaces won't be imported, so nobody places it.
+      canPlace: Boolean(owner) && owner?.id === importerId,
+      ...(!owner ? { noOwner: usersById.get(creatorId) ? 'not_on_spaces' as const : 'unknown' as const } : {}),
       ...(owner && owner.id !== importerId ? { owner: owner.display || owner.email } : {}),
       ...(!owner && usersById.get(creatorId) ? { notionOwner: usersById.get(creatorId)!.name } : {}),
+      // Someone else's page in an OAuth import: the importer joins it (an unknown creator makes it theirs instead).
+      ...(opts.joinAccess && owner && owner.id !== importerId ? { access: opts.joinAccess[node.key] === 'view' ? 'viewer' as const : 'editor' as const } : {}),
       ...(current ? { current } : {}),
       ...(node.kind === 'database' ? { rows: nodes.filter(r => r.rowOf === node.relPath).length } : {}),
     });
@@ -314,7 +330,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
   const kept = new Set<string>(); // Notion keys whose existing canvas was left untouched
   if (nodes.length === 0) throw new Error('No pages found — nothing was shared with the integration.');
 
-  // Report Notion creators with no Spaces account (they fall back to the importer as owner).
+  // Report Notion creators with no Spaces account (their pages aren't imported).
   const unresolved = new Map<string, { name: string; email?: string }>();
   const commentAuthors = [...commentsByPage.values()].flat().map(c => c.authorId);
   for (const id of new Set([...createdBy.values(), ...commentAuthors])) {
@@ -361,14 +377,23 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
     const author = owners.get(createdBy.get(node.key) ?? '')?.id;
     // Owned by its Notion creator. OAuth: the importer can see it too (they found it in their Notion).
     const { via, userId } = plan;
-    const owner = author ?? userId;
+    const owner = author ?? userId; // author is always known here: ownerless pages were skipped
+    const joins = via === 'oauth' && owner !== userId;
+    // Their Notion level on someone else's page: full access → owner (they can share and remove people
+    // in Notion too), can view → viewer, anything else → editor. The creator stays the canvas's creator.
+    const level = joins ? plan.access?.[node.key] : undefined;
+    const coOwner = joins && level === 'full';
+    const viewOnly = joins && level === 'view';
     const base: Placement = {
       channelId: null, projectId: null,
-      ownerIds: [owner], editorIds: via === 'oauth' && owner !== userId ? [userId] : [], creatorKnown: Boolean(author),
+      ownerIds: coOwner ? [owner, userId] : [owner],
+      editorIds: joins && !coOwner && !viewOnly ? [userId] : [],
+      viewerIds: viewOnly ? [userId] : [],
+      creatorKnown: Boolean(author),
     };
-    // OAuth: only the page's known Notion creator decides where it goes. Token: the importer places every page.
+    // Only the page's known Notion creator decides where it goes, whichever way it was imported.
     const choice = plan.placements?.[node.key];
-    if (!choice || (via === 'oauth' && author !== userId)) return base;
+    if (!choice || author !== userId) return base;
     const channel = choice.channelId ? placeChannels.get(choice.channelId) : undefined;
     if (!channel) return { ...base, placed: true };
     return {
@@ -399,7 +424,23 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
     return (await db.user.findMany({ where: { id: { in: ids } }, select: { email: true } })).map(u => u.email).sort();
   };
 
+  // A page is imported only under its own Notion creator: one who isn't on Spaces (or can't be identified,
+  // e.g. Notion AI's pages, or other people's pages read with a personal access token) fails instead of
+  // falling to the importer.
+  const ownerless = (node: NotionNode): string | null => {
+    if (owners.get(createdBy.get(node.key) ?? '')) return null;
+    const creator = notionUsers.get(createdBy.get(node.key) ?? '');
+    return creator
+      ? `Not imported: its Notion creator (${creator.name}${creator.email ? `, ${creator.email}` : ''}) isn't on Spaces.`
+      : 'Not imported: its Notion creator couldn’t be identified as a person on Spaces.';
+  };
+
   for (const node of canvasNodes) {
+    const noOwner = ownerless(node);
+    if (noOwner) {
+      summary.failed.push({ what: node.kind, title: node.title, reason: noOwner });
+      continue;
+    }
     const placement = placementOf(node);
     // A folder only when one was chosen in Organise; otherwise the top level of the channel or of My Canvases.
     const folderId = placement.placed && placement.channelId ? placement.folderId ?? null : null;
@@ -415,7 +456,8 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
   const resolveRef = notionRefResolver(nodes, target.workspaceId);
 
   for (const node of canvasNodes) {
-    const canvasId = node.canvasId!;
+    if (!node.canvasId) continue; // not imported (no owner on Spaces)
+    const canvasId = node.canvasId;
     const placement = placementOf(node);
     const ownerEmail = owners.get(createdBy.get(node.key) ?? '')?.email;
     if (node.joinedOnly) {
@@ -604,7 +646,7 @@ interface StoredNotionMeta {
 function importMeta(placement: Placement, plan: NotionImportPlan): Pick<StoredNotionMeta, 'seenBy' | 'granted' | 'notionWorkspaceId'> {
   return {
     seenBy: uniqueIds([plan.via === 'oauth' ? plan.userId : undefined]),
-    granted: uniqueIds([...placement.ownerIds, ...placement.editorIds]),
+    granted: uniqueIds([...placement.ownerIds, ...placement.editorIds, ...placement.viewerIds]),
     ...(plan.notionWorkspaceId ? { notionWorkspaceId: plan.notionWorkspaceId } : {}),
   };
 }
@@ -1096,8 +1138,14 @@ async function findOrCreateCanvasLocked(
       }
       await ensureOwners(existing.id, p.ownerIds, t.workspaceId);
     }
-    // OAuth: the importer has this page in Notion, so they join as editor. Token: nobody is added.
-    if (organise.joins && !(p.creatorKnown && p.ownerIds[0] === organise.userId)) await ensureOwners(existing.id, [organise.userId], t.workspaceId, CanvasRole.EDITOR);
+    // OAuth: the importer has this page in Notion, so they join with their level there — owner (full
+    // access), editor, or viewer. Joining never lowers a role they already have. Token: nobody is added.
+    if (organise.joins && !(p.creatorKnown && p.ownerIds[0] === organise.userId)) {
+      const role = p.ownerIds.includes(organise.userId)
+        ? CanvasRole.OWNER
+        : p.viewerIds.includes(organise.userId) ? CanvasRole.VIEWER : CanvasRole.EDITOR;
+      await ensureOwners(existing.id, [organise.userId], t.workspaceId, role);
+    }
     return { id: existing.id, created: false };
   }
 
@@ -1133,6 +1181,7 @@ async function findOrCreateCanvasLocked(
   );
   await ensureOwners(canvasId, p.ownerIds, t.workspaceId);
   await ensureOwners(canvasId, p.editorIds, t.workspaceId, CanvasRole.EDITOR);
+  await ensureOwners(canvasId, p.viewerIds, t.workspaceId, CanvasRole.VIEWER);
   return { id: canvasId, created: true };
 }
 

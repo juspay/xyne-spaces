@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import { notionMigrationApi, type NotionImportJob } from '../api/notionMigrationApi';
 import { NotionOrganisePage } from '../components/NotionOrganisePage/NotionOrganisePage';
-import { SegmentedToggle } from '../components/ui/SegmentedToggle/SegmentedToggle';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
+import { Checkbox } from '../components/ui/Checkbox/Checkbox';
 import { cn } from '../utils/classNames';
 import { openLink } from '../utils/openLink';
 
@@ -28,14 +28,23 @@ const STATUS: Record<
   cancelled: { label: 'Discarded', variant: 'secondary' },
 };
 
+/** Getting a personal access token, then connecting Notion with it. */
 const TOKEN_STEPS: Array<{ text: string; note: string }> = [
   {
-    text: 'In Notion, open notion.so/developers/tokens',
+    text: 'Create a Notion personal access token (PAT): open notion.so/developers/tokens',
     note: ' · signed in with your own account',
   },
-  { text: 'New token → turn on Notion API access', note: '' },
+  { text: 'Click New token and turn on Notion API access', note: '' },
   { text: 'Pick this workspace and an expiry, then Create token', note: ' · 7 days is enough' },
-  { text: 'Copy the token and paste it here', note: ' · it reads every page you can see' },
+  {
+    text: 'Copy the PAT, paste it below and click Continue to Notion',
+    note: ' · it reads every page you can see',
+  },
+  { text: 'In the Notion window: sign in, Select all pages, then Allow', note: '' },
+  {
+    text: 'Back here, open Organise pages in History: put your pages in Canvases or a channel, then Import',
+    note: ' · nothing is created until you click Import',
+  },
 ];
 
 const errorMessage = (e: unknown, fallback: string): string =>
@@ -49,31 +58,29 @@ const formatDate = (ms: number): string => {
 
 const shortName = (email: string): string => email.split('@')[0] ?? email;
 
-type ImportMethod = 'oauth' | 'token';
-const METHOD_OPTIONS: Array<{ value: ImportMethod; label: string }> = [
-  { value: 'oauth', label: 'OAuth' },
-  { value: 'token', label: 'Token' },
-];
-
 const isRunning = (job: NotionImportJob): boolean =>
   job.status === 'collecting' || job.status === 'ingesting';
 
 // ---------------------------------------------------------------------------------------------
-// Token import (the user's own pasted Notion personal access token)
+// OAuth + personal access token: paste the token, then go through Notion's consent
 // ---------------------------------------------------------------------------------------------
-function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }): React.JSX.Element {
+function CombinedImportCard({
+  onContinue,
+}: {
+  onContinue: (token: string, probe: boolean) => Promise<void>;
+}): React.JSX.Element {
   const [token, setToken] = useState('');
+  const [probe, setProbe] = useState(true);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stepsOpen, setStepsOpen] = useState(false);
 
   const start = async (): Promise<void> => {
     setError(null);
     setStarting(true);
     try {
-      await notionMigrationApi.startWithToken(token.trim());
+      await onContinue(token.trim(), probe);
       setToken('');
-      await onStarted();
     } catch (e) {
       setError(errorMessage(e, 'Could not start the import'));
     } finally {
@@ -83,23 +90,45 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
 
   return (
     <section className='flex flex-col gap-4 rounded-xl border border-border bg-card p-5'>
-      <div className='flex flex-col gap-1'>
-        <div className='text-sm font-semibold'>Import with a personal access token</div>
-        <div className='text-[13px] text-muted-foreground'>
-          Every page you can see in Notion is imported — no need to connect pages one by one.
-        </div>
+      <div className='flex flex-col gap-2'>
+        <button
+          className='flex w-fit select-none items-center gap-1.5 text-[13px] font-medium'
+          onClick={() => setStepsOpen(open => !open)}
+          aria-expanded={stepsOpen}
+          data-track-category='NOTION_MIGRATION'
+          data-track-name='TOGGLE_STEPS'
+        >
+          <span className='inline-block w-3 text-muted-foreground'>{stepsOpen ? '▾' : '▸'}</span>
+          Steps
+        </button>
+        {stepsOpen && (
+          <ol className='m-0 flex list-none flex-col gap-0.5 p-0 text-[13px]'>
+            {TOKEN_STEPS.map((step, i) => (
+              <li
+                key={step.text}
+                className='grid grid-cols-[18px_minmax(0,1fr)] items-baseline gap-2.5 py-1'
+              >
+                <span className='font-mono text-xs text-muted-foreground'>{i + 1}</span>
+                <span>
+                  {step.text}
+                  <span className='text-muted-foreground'>{step.note}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
 
       <div className='flex flex-col gap-2'>
-        <label htmlFor='notion-token' className='text-[13px] font-medium'>
+        <label htmlFor='notion-combined-token' className='text-[13px] font-medium'>
           Personal access token
         </label>
         <div className='flex flex-wrap gap-2'>
           <div className='min-w-0 flex-[1_1_280px]'>
             <Input
-              id='notion-token'
+              id='notion-combined-token'
               type='password'
-              placeholder='Paste your token'
+              placeholder='Paste your personal access token (PAT)'
               value={token}
               onChange={e => setToken(e.target.value)}
               className='font-mono'
@@ -108,49 +137,30 @@ function WorkspaceImportCard({ onStarted }: { onStarted: () => Promise<void> }):
           <Button
             disabled={starting || !TOKEN_PATTERN.test(token.trim())}
             loading={starting}
-            trackId='notion_migration_start'
+            trackId='notion_migration_combined_continue'
             onClick={() => void start()}
             data-track-category='NOTION_MIGRATION'
-            data-track-name='START_WITH_TOKEN'
+            data-track-name='START_COMBINED'
           >
-            Start import
+            Continue to Notion
           </Button>
         </div>
         {error && <div className='text-xs text-destructive'>{error}</div>}
-        <div className='text-xs text-muted-foreground'>
-          Use a token created with your own Notion account. You’ll choose where the pages go before
-          anything is created. Each page stays private to its Notion owner. Token is used once,
-          never stored.
-        </div>
       </div>
 
-      <div className='flex flex-col gap-2.5 border-t border-border pt-3'>
-        <button
-          className='flex w-fit select-none items-center gap-1.5 text-[13px] font-medium'
-          onClick={() => setStepsOpen(open => !open)}
-          aria-expanded={stepsOpen}
+      <div className='flex flex-col gap-1.5 border-t border-border pt-3'>
+        <Checkbox
+          label='Keep my edit access from Notion'
+          checked={probe}
+          onChange={setProbe}
           data-track-category='NOTION_MIGRATION'
-          data-track-name='TOGGLE_TOKEN_STEPS'
-        >
-          <span className='inline-block w-3 text-muted-foreground'>{stepsOpen ? '▾' : '▸'}</span>
-          How to get a token
-        </button>
-        {stepsOpen && (
-          <div className='flex flex-col gap-0.5 text-[13px]'>
-            {TOKEN_STEPS.map((s, i) => (
-              <div
-                key={s.text}
-                className='grid grid-cols-[18px_minmax(0,1fr)] items-baseline gap-2.5 py-1.5 pl-[18px]'
-              >
-                <span className='font-mono text-xs text-muted-foreground'>{i + 1}</span>
-                <span>
-                  {s.text}
-                  <span className='text-muted-foreground'>{s.note}</span>
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+          data-track-name='TOGGLE_EDIT_PROBE'
+        />
+        <div className='pl-6 text-xs text-muted-foreground'>
+          {probe
+            ? 'Pages you can edit in Notion come in with you as editor. To find them, Spaces makes a write that changes nothing, so Notion shows those pages as edited by you, just now.'
+            : 'Off: pages you can edit (but don’t fully control) come in with you as viewer. Nothing is written to Notion.'}
+        </div>
       </div>
     </section>
   );
@@ -198,7 +208,7 @@ function HistoryRow({
     }
   };
   const status = STATUS[job.status];
-  const name = `${job.kind === 'oauth' ? 'Notion (OAuth)' : 'Notion (token)'}${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
+  const name = `Notion${job.notionWorkspace ? ` · ${job.notionWorkspace}` : ''}`;
   const summary = job.summary;
   const failed = summary?.failed ?? [];
   const canvases = summary?.canvases ?? [];
@@ -394,7 +404,6 @@ function HistoryRow({
 const NotionMigration = (): React.JSX.Element => {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(searchParams.get('error'));
   // Set while the user is on Notion's consent screen in another tab / the system browser.
   const [waitingForNotion, setWaitingForNotion] = useState<{ since: number; url: string } | null>(
@@ -402,28 +411,34 @@ const NotionMigration = (): React.JSX.Element => {
   );
   // Expanded history rows; the newest import starts open.
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
-  // How to import: OAuth (Connect Notion) or a pasted token. One at a time.
-  const [method, setMethod] = useState<ImportMethod>('oauth');
   // The import being organised (full-page Organise view), if any.
   const [organisingId, setOrganisingId] = useState<string | null>(null);
 
-  const connect = async (): Promise<void> => {
+  // The token is checked and held first; then Notion's consent opens in another window.
+  const connectCombined = async (token: string, probe: boolean): Promise<void> => {
     setError(null);
-    setConnecting(true);
-    try {
-      const url = await notionMigrationApi.connectUrl();
-      // Never navigate the app itself to Notion: on desktop this opens the system browser, on the
-      // web a new tab. The consent finishes there; this page picks the new import up by polling.
-      openLink(url, null, { force: 'external' });
-      setWaitingForNotion({ since: Date.now(), url });
-    } catch (e) {
-      setError(errorMessage(e, 'Could not start the Notion connection'));
-    } finally {
-      setConnecting(false);
-    }
+    const url = await notionMigrationApi.combinedUrl(token, probe);
+    openLink(url, null, { force: 'external' });
+    setWaitingForNotion({ since: Date.now(), url });
   };
 
-  const { data, isLoading } = useQuery({
+  // Shown under the card while the consent is open in another window.
+  const waitingNote = waitingForNotion && (
+    <div className='text-xs text-muted-foreground'>
+      Finish in the Notion window that just opened, then come back — this page updates by itself.
+      Didn’t open?{' '}
+      <button
+        className='underline'
+        onClick={() => openLink(waitingForNotion.url, null, { force: 'external' })}
+        data-track-category='NOTION_MIGRATION'
+        data-track-name='REOPEN_CONSENT'
+      >
+        Open Notion again
+      </button>
+    </div>
+  );
+
+  const { data } = useQuery({
     queryKey: MINE_QUERY_KEY,
     queryFn: notionMigrationApi.listMine,
     refetchInterval: query =>
@@ -493,59 +508,10 @@ const NotionMigration = (): React.JSX.Element => {
               </div>
             )}
 
-            <SegmentedToggle
-              className='self-start'
-              options={METHOD_OPTIONS}
-              value={method}
-              onChange={setMethod}
-              trackCategory='NOTION_MIGRATION'
-              trackPrefix='METHOD'
-            />
-
-            {method === 'oauth' ? (
-              <section className='flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4'>
-                <div className='flex flex-wrap items-center justify-between gap-4'>
-                  <div className='flex min-w-0 flex-[1_1_320px] flex-col gap-1'>
-                    <div className='text-sm font-semibold'>Connect with Notion</div>
-                    <div className='text-[13px] text-muted-foreground'>
-                      Sign in to Notion and pick the pages to import —{' '}
-                      <b className='font-medium text-foreground'>Select all</b> brings everything
-                      you can see. Before anything is created, you choose where your pages go.
-                    </div>
-                  </div>
-                  <Button
-                    disabled={connecting}
-                    loading={connecting}
-                    trackId='notion_migration_connect'
-                    onClick={() => void connect()}
-                    data-track-category='NOTION_MIGRATION'
-                    data-track-name='CONNECT_MEMBER'
-                  >
-                    Connect Notion
-                  </Button>
-                </div>
-                {waitingForNotion && (
-                  <div className='text-xs text-muted-foreground'>
-                    Finish in the Notion window that just opened, then come back — this page updates
-                    by itself. Didn’t open?{' '}
-                    <button
-                      className='underline'
-                      onClick={() => openLink(waitingForNotion.url, null, { force: 'external' })}
-                      data-track-category='NOTION_MIGRATION'
-                      data-track-name='REOPEN_CONSENT'
-                    >
-                      Open Notion again
-                    </button>
-                  </div>
-                )}
-              </section>
-            ) : (
-              !isLoading && (
-                <WorkspaceImportCard
-                  onStarted={() => queryClient.invalidateQueries({ queryKey: MINE_QUERY_KEY })}
-                />
-              )
-            )}
+            <div className='flex flex-col gap-2'>
+              <CombinedImportCard onContinue={connectCombined} />
+              {waitingNote}
+            </div>
 
             {jobs.length > 0 && (
               <section className='flex flex-col gap-3'>

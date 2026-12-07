@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import { api } from '@xyne/spec';
+import { decrypt, encrypt } from '@/services/encryptionService';
 import { ContractError, controller, html, type AccessCheck } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { NotionApiCollector } from '@/services/notion/notionApiCollector';
@@ -14,20 +16,23 @@ import {
 import {
   finishPage,
   ingest,
+  NOTION_AUTHORIZE,
   notionTokenRequest,
   oauthConfig,
   oauthTokenSource,
   persist,
   publicView,
   removeStaging,
+  signState,
   startJob,
+  STATE_TTL_MS,
   verifyState,
   type ImportJob,
+  type PersonalTokenPass,
 } from './notion-migration.jobs';
 
 /**
- * Notion migration routes on the typed framework (GET /connect stays on Express in
- * routes/notionMigration.ts). The jobs, the OAuth helpers and collect/ingest are in
+ * Notion migration routes on the typed framework. The jobs, the OAuth helpers and collect/ingest are in
  * notion-migration.jobs.ts.
  */
 
@@ -61,11 +66,19 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
       return html(finishPage('Wrong Notion account', `That Notion account (${notionEmail ?? 'email unavailable'}) isn't yours in Spaces (${state.e}). Sign in to Notion as yourself and click Connect Notion again.`, false), { status: 403 });
     }
 
+    // The personal access token they pasted before going to Notion: every import uses both.
+    const sealed = state.p ? await notionJobStore.takePersonalToken(state.p) : null;
+    const held = sealed ? (JSON.parse(decrypt(sealed)) as PersonalTokenPass & { u: string }) : null;
+    if (!held || held.u !== state.u) {
+      return html(finishPage('Link expired', 'Your personal access token is no longer held (it waits 10 minutes). Go back to Spaces → Migrations → Notion, paste it and continue to Notion again.', false), { status: 400 });
+    }
+    const personal: PersonalTokenPass = { token: held.token, probe: held.probe };
+
     await startJob({
-      kind: 'oauth', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
+      kind: 'combined', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
       ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
-      firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}`,
-    }, oauthTokenSource(oauth, { ...token, access_token: accessToken }));
+      firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token${personal.probe ? ' (checking which pages you can edit)' : ''}`,
+    }, oauthTokenSource(oauth, { ...token, access_token: accessToken }), personal);
     // The consent ran in a separate tab (web) or the system browser (desktop app), so don't send
     // that window to the dashboard — the app is still open and picks the new import up by itself.
     return html(finishPage('Notion connected', `Importing from “${token.workspace_name ?? 'Notion'}”. Go back to Spaces to follow the progress — you can close this tab.`, true));
@@ -76,11 +89,11 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
 });
 
 /**
- * Token import: collect with the pasted personal access token, then wait for Organise. Only the
- * paster's own personal access token is accepted — it reads exactly what they can see in Notion.
+ * The pasted token must be the signed-in user's own Notion personal access token: it reads exactly
+ * what they can see in Notion. Integration tokens and other people's tokens are refused.
  */
-export const notionTokenImport = controller(api.notionMigration.tokenImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input, reply) => {
-  const token = typeof input.body.token === 'string' ? input.body.token.trim() : '';
+async function checkPersonalToken(raw: unknown, user: { email: string }): Promise<{ token: string; me: Awaited<ReturnType<NotionApiCollector['whoAmI']>> }> {
+  const token = typeof raw === 'string' ? raw.trim() : '';
   if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) {
     throw new ContractError(400, { error: 'VALIDATION_ERROR', message: 'Paste a Notion personal access token.' });
   }
@@ -93,16 +106,25 @@ export const notionTokenImport = controller(api.notionMigration.tokenImport, { c
   if (!me.personal) {
     throw new ContractError(400, { error: 'NOT_A_PERSONAL_TOKEN', message: 'This is an integration token. Create a personal access token at notion.so/developers/tokens and paste that instead.' });
   }
-  const user = input.user!;
   if (!me.ownerEmail || me.ownerEmail !== user.email.toLowerCase()) {
     throw new ContractError(403, { error: 'TOKEN_NOT_YOURS', message: `This token belongs to ${me.ownerEmail ?? 'another Notion account'}. Paste a personal access token created with your own Notion account (${user.email}).` });
   }
-  const job = await startJob({
-    kind: 'token', userId: user.id, userEmail: user.email, workspaceId: user.workspaceId!, notionWorkspace: me.workspace,
-    firstLog: `Using the personal access token "${me.name}" of ${me.ownerEmail} in Notion workspace "${me.workspace ?? '?'}"`,
-  }, token);
-  reply.status(202);
-  return publicView(job);
+  return { token, me };
+}
+
+/**
+ * OAuth + personal access token: the token is checked now and waits (encrypted, 10 minutes) while
+ * the user goes through Notion's consent; the import starts in the OAuth callback with both.
+ */
+export const notionCombinedImport = controller(api.notionMigration.combinedImport, { checks: { bodyLimit: bodyLimit(16 * 1024) } }, async (input) => {
+  const oauth = oauthConfig();
+  if (!oauth) throw new ContractError(503, { error: 'NOTION_OAUTH_NOT_CONFIGURED', message: 'Notion sign-in is not set up on this server.' });
+  const user = input.user!;
+  const { token } = await checkPersonalToken(input.body.token, user);
+  const held = crypto.randomBytes(16).toString('hex');
+  await notionJobStore.holdPersonalToken(held, encrypt(JSON.stringify({ token, probe: input.body.probe === true, u: user.id })), STATE_TTL_MS / 1000);
+  const state = signState({ u: user.id, w: user.workspaceId!, e: user.email, x: Date.now() + STATE_TTL_MS, n: crypto.randomBytes(8).toString('hex'), p: held });
+  return { url: `${NOTION_AUTHORIZE}?${new URLSearchParams({ client_id: oauth.clientId, response_type: 'code', owner: 'user', redirect_uri: oauth.redirectUri, state })}` };
 });
 
 /** The signed-in user's imports. */
@@ -210,11 +232,17 @@ async function approveOrganised(job: ImportJob, sent: Record<string, { channelId
   job.log.push(`Organised by ${job.userEmail}: ${inChannels} page${inChannels === 1 ? '' : 's'} placed in channels`);
   job.status = 'ingesting';
   await persist(job, true);
-  void ingest(job, { via: job.kind, userId: job.userId, ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}), placements });
+  // A combined import is an OAuth import that also knows the importer's level on each page.
+  void ingest(job, {
+    via: 'oauth', userId: job.userId,
+    ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}),
+    ...(job.access ? { access: job.access } : {}),
+    placements,
+  });
   return publicView(job);
 }
 
-/** Import, after Organise (token and OAuth imports alike): see approveOrganised. */
+/** Import, after Organise: see approveOrganised. */
 export const notionApproveImport = controller(api.notionMigration.approve, { checks: { bodyLimit: bodyLimit(1024 * 1024) } }, async (input) => {
   const job: ImportJob | null = await notionJobStore.get(input.params.id);
   if (!job || job.userId !== input.user!.id) {
@@ -222,6 +250,9 @@ export const notionApproveImport = controller(api.notionMigration.approve, { che
   }
   if (job.status !== 'awaiting_review' || !job.pages) {
     throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import waiting to be organised can be imported (current: ${job.status})` });
+  }
+  if (job.kind !== 'combined') {
+    throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import used a way in that was removed. Discard it and start again with OAuth + PAT.' });
   }
   return approveOrganised(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
 });

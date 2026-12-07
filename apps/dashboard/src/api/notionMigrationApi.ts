@@ -34,6 +34,10 @@ export interface NotionPageItem {
   owner?: string;
   /** Its Notion creator's name, when they have no Spaces account. */
   notionOwner?: string;
+  /** Someone else's page (OAuth imports): the access the user gets on it. */
+  access?: 'editor' | 'viewer';
+  /** Its Notion creator isn't on Spaces, or couldn't be identified: the page won't be imported. */
+  noOwner?: 'not_on_spaces' | 'unknown';
   /** A database: how many of its rows are written inside its canvas. */
   rows?: number;
   /** Already in Spaces: where it is now. */
@@ -59,8 +63,11 @@ export interface NotionChannel {
 
 export interface NotionImportJob {
   id: string;
-  /** token = token import (the user's own pasted Notion personal access token); oauth = OAuth import (Connect Notion, the user's own pages) */
-  kind: 'token' | 'oauth';
+  /**
+   * combined = OAuth + the user's own personal access token (the only way in now). Older imports in
+   * History may be token (PAT only), oauth (OAuth only) or integration (an integration token).
+   */
+  kind: 'token' | 'oauth' | 'combined' | 'integration';
   userId: string;
   status: NotionImportStatus;
   notionWorkspace?: string;
@@ -113,13 +120,12 @@ export interface NotionImportJob {
 }
 
 export const notionMigrationApi = {
-  /** Notion's consent + page-picker URL for the signed-in user; the caller navigates there. */
-  connectUrl: async (): Promise<string> =>
-    (await apiInstance.get<{ url: string }>(`${BASE}/connect?format=json`)).data.url,
-
-  /** Start an import from the user's own Notion personal access token. */
-  startWithToken: async (token: string): Promise<NotionImportJob> =>
-    (await apiInstance.post<NotionImportJob>(`${BASE}/token-import`, { token })).data,
+  /**
+   * OAuth + personal access token: checks the token, then answers Notion's consent URL (the token
+   * waits 10 minutes for the consent). `probe`: test-write pages to tell "can edit" from "can view".
+   */
+  combinedUrl: async (token: string, probe: boolean): Promise<string> =>
+    (await apiInstance.post<{ url: string }>(`${BASE}/combined-import`, { token, probe })).data.url,
 
   listMine: async (): Promise<{ jobs: NotionImportJob[] }> =>
     (await apiInstance.get<{ jobs: NotionImportJob[] }>(`${BASE}/mine`)).data,

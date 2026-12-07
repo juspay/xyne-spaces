@@ -1,8 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
-// ── Notion migration (/notion-migration): OAuth callback, token import, history, Organise, import, discard ──
-// (GET /connect stays on Express: its redirect target, api.notion.com, is not an allowed redirect host.)
+// ── Notion migration (/notion-migration): OAuth + personal access token, OAuth callback, history, Organise, import, discard ──
 
 const importSummary = z.object({
   created: z.number(),
@@ -47,6 +46,10 @@ const notionPage = z.object({
   canPlace: z.boolean(),
   owner: z.string().optional(),
   notionOwner: z.string().optional(),
+  /** Someone else's page (OAuth imports): the access the importer gets on it. */
+  access: z.enum(['editor', 'viewer']).optional(),
+  /** Its Notion creator isn't on Spaces, or couldn't be identified: the page won't be imported. */
+  noOwner: z.enum(['not_on_spaces', 'unknown']).optional(),
   /** A database: how many of its rows are written inside its canvas. */
   rows: z.number().optional(),
   /** Already in Spaces: where it is now. */
@@ -62,7 +65,7 @@ const notionPage = z.object({
 /** An import as the dashboard sees it (no storage locations). */
 const importJob = z.object({
   id: z.string(),
-  kind: z.enum(['token', 'oauth']),
+  kind: z.enum(['token', 'oauth', 'combined', 'integration']),
   userId: z.string(),
   userEmail: z.string(),
   workspaceId: z.string(),
@@ -90,12 +93,15 @@ export const notionMigration = route('/notion-migration', {
     response: z.never(),
     html: true,
   },
-  /** The handler checks the token itself (its own 400). */
-  tokenImport: {
+  /**
+   * OAuth + personal access token: checks the token (the user's own), keeps it for 10 minutes and
+   * answers Notion's consent URL. The import starts when Notion calls back.
+   */
+  combinedImport: {
     method: 'POST',
-    path: '/token-import',
-    body: z.object({ token: z.unknown().optional() }),
-    response: importJob,
+    path: '/combined-import',
+    body: z.object({ token: z.unknown().optional(), probe: z.boolean().optional() }),
+    response: z.object({ url: z.string() }),
   },
   mine: {
     method: 'GET',
