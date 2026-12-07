@@ -3,7 +3,7 @@ Cleanup manager - handles graceful shutdown when all participants leave
 """
 import asyncio
 import logging
-from typing import Awaitable, Callable, Dict, List, Optional
+from typing import Awaitable, Callable, List, Optional
 
 from livekit import rtc
 from transcription import TranscriptionStorage
@@ -22,7 +22,6 @@ class CleanupManager:
     def __init__(
         self,
         call_id: str,
-        stt_tasks: Dict[str, asyncio.Task],
         storage: TranscriptionStorage,
         webhook: WebhookNotifier,
         room: rtc.Room,
@@ -30,7 +29,6 @@ class CleanupManager:
         additional_storages: Optional[List[TranscriptionStorage]] = None,
     ):
         self.call_id = call_id
-        self.stt_tasks = stt_tasks
         self.storage = storage
         self.webhook = webhook
         self.room = room
@@ -103,52 +101,11 @@ class CleanupManager:
         # 2. Send transcript to BE using S2S api
         await self._notify_backend()
         
-        # 3. If any pending STT are left, wait for completion and update transcript
-        await self._drain_and_update_stt()
-        
-        # 4. Delete REDIS entry
+        # 3. Delete REDIS entry
         await self._cleanup_state()
         
-        # 5. Close LiveKit room
+        # 4. Close LiveKit room
         await self._disconnect()
-
-    async def _drain_and_update_stt(self):
-        """Wait for pending STT tasks and upload any remaining transcripts."""
-        if not self.stt_tasks:
-            return
-            
-        # Grace period for in-flight STT
-        await asyncio.sleep(3)
-
-        # Wait for pending tasks to complete (don't cancel immediately)
-        pending_tasks = [t for t in self.stt_tasks.values() if not t.done()]
-        if pending_tasks:
-            logger.info(f"stt_drain_started | pending_tasks={len(pending_tasks)}")
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*pending_tasks, return_exceptions=True),
-                    timeout=10.0,
-                )
-            except asyncio.TimeoutError:
-                logger.warning(f"stt_drain_timeout | cancelling_remaining=true")
-                for task in pending_tasks:
-                    if not task.done():
-                        task.cancel()
-        
-        # Flush any remaining transcripts from pending STT
-        try:
-            await self.storage.flush()
-            logger.info(f"storage_flush_completed | stage=post_stt_drain")
-        except Exception:
-            logger.error(f"storage_flush_failed | stage=post_stt_drain", exc_info=True)
-        
-        # Notify backend again if we had pending STT (transcript updated)
-        if pending_tasks:
-            try:
-                await self.webhook.notify_transcript_ready(self.call_id, **self._transcript_report())
-                logger.info(f"backend_webhook_retry | reason=transcript_updated")
-            except Exception:
-                logger.error(f"backend_webhook_failed | stage=retry", exc_info=True)
 
     async def _drain_transcriber(self):
         if self.transcriber_drain is None:

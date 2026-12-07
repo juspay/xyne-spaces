@@ -572,10 +572,8 @@ async def entrypoint(ctx: JobContext):
     # Initialize cleanup manager
     participant_tracker = ParticipantTracker()
     
-    # Note: We'll pass stt_tasks after RoomLifecycle creates them
     cleanup_manager = CleanupManager(
         call_id=call_id,
-        stt_tasks={},  # Will be updated by room_lifecycle
         storage=transcription_storage,
         webhook=webhook,
         room=ctx.room,
@@ -593,8 +591,6 @@ async def entrypoint(ctx: JobContext):
         ai_manager=ai_manager,
     )
     
-    # Update cleanup manager with stt_tasks reference (empty for MultiUserTranscriber)
-    cleanup_manager.stt_tasks = room_lifecycle.get_stt_tasks()
     # Cleanup waits for the transcriber's last speech and final eval batch before it flushes
     cleanup_manager.transcriber_drain = multi_user_transcriber.drain
     
