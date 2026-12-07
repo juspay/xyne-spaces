@@ -527,7 +527,6 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
     'Agent',
     'Assigned',
     ...stageNames.map(stageName => `Stage: ${stageName}`),
-    'Responded',
     'Resolved',
     'Reopened',
     'Resolved %',
@@ -544,7 +543,6 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
       `"${agentDisplayName(a).replace(/"/g, '""')}"`,
       a.assigned,
       ...stageNames.map(stageName => getAgentStageCount(a, stageName)),
-      a.responded,
       a.resolved,
       a.reopened,
       rate !== null ? `${Math.round(rate * 100)}%` : '',
@@ -569,7 +567,6 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
 
 type AgentMetricSortKey =
   | 'assigned'
-  | 'responded'
   | 'resolved'
   | 'reopened'
   | 'avgFrtSeconds'
@@ -593,16 +590,10 @@ const AGENT_COLUMNS: Array<{
     title: 'Tickets created in this range that are currently assigned to this agent',
   },
   {
-    key: 'responded',
-    label: 'Responded',
-    numeric: true,
-    title: 'Assigned tickets with a recorded first response',
-  },
-  {
     key: 'resolved',
     label: 'Resolved',
     numeric: true,
-    title: 'Of those, how many reached a resolved stage',
+    title: 'Assigned tickets that reached a resolved stage',
   },
   {
     key: 'reopened',
@@ -839,9 +830,6 @@ const MetricsAgentTable = ({
                       {getAgentStageCount(row, stageName)}
                     </td>
                   ))}
-                  <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
-                    {row.responded}
-                  </td>
                   <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
                     {row.resolved}
                   </td>
