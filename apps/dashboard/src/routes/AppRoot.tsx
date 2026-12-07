@@ -33,10 +33,7 @@ import { MobileCallHeader } from '../components/Call/MobileCallHeader/MobileCall
 import { NotificationHandler } from '../components/NotificationHandler/NotificationHandler';
 import { EphemeralFlowHost } from '../components/flowUI/EphemeralFlowHost';
 import { ElectronBadgeSync } from '../components/ElectronBadgeSync/ElectronBadgeSync';
-import {
-  ElectronUpdateNudge,
-  ELECTRON_UPDATE_NUDGE_ENABLED,
-} from '../components/ElectronUpdateNudge/ElectronUpdateNudge';
+import { PassiveBundleUpdate } from '../components/PassiveBundleUpdate/PassiveBundleUpdate';
 import { SosAlertBanner } from '../components/SosAlert/SosAlertBanner';
 import { SlashCommandArtifactSideEffectProvider } from '../components/Chat/SlashCommandArtifactSideEffects';
 import { CallFromRecentsHandler } from '../components/CallFromRecentsHandler/CallFromRecentsHandler';
@@ -1030,7 +1027,7 @@ const AppRoot = (): ReactElement => {
                         <NotificationHandler />
                         <EphemeralFlowHost />
                         <ElectronBadgeSync />
-                        {ELECTRON_UPDATE_NUDGE_ENABLED && <ElectronUpdateNudge />}
+                        <PassiveBundleUpdate />
                         <SosAlertBanner />
                         <CallFromRecentsHandler />
                         <CloudAgentFloatingHost />
