@@ -37,3 +37,22 @@ export function isIssuedByDeviceCa(certificatePem: string): boolean {
         return false;
     }
 }
+
+// Whether `now` falls inside a validity period.
+export function isWithinValidity(validFrom: Date, validTo: Date, now: Date = new Date()): boolean {
+    return validFrom.getTime() <= now.getTime() && now.getTime() < validTo.getTime();
+}
+
+/**
+ * Whether the certificate can be presented now. The gateway refuses an expired client
+ * certificate in the handshake, so an expired device identity counts as no identity: the
+ * app re-enrolls instead of failing on every launch.
+ */
+export function isCurrentlyValid(certificatePem: string, now: Date = new Date()): boolean {
+    try {
+        const cert = new X509Certificate(certificatePem);
+        return isWithinValidity(new Date(cert.validFrom), new Date(cert.validTo), now);
+    } catch {
+        return false;
+    }
+}

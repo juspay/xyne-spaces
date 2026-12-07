@@ -328,10 +328,11 @@ class WinKeychainService implements IKeychain {
         let issuer = '';
         try {
             issuer = deviceCaCommonName();
-            // Must have Private Key to be valid
+            // Must have Private Key and be valid now (the gateway refuses an expired certificate)
             const cmd = `
-                $cert = Get-ChildItem Cert:\\CurrentUser\\My | 
-                Where-Object { (${this.issuedByDeviceCaFilter(issuer)}) -and $_.HasPrivateKey -eq $true } | 
+                $now = Get-Date;
+                $cert = Get-ChildItem Cert:\\CurrentUser\\My |
+                Where-Object { (${this.issuedByDeviceCaFilter(issuer)}) -and $_.HasPrivateKey -eq $true -and $_.NotBefore -le $now -and $_.NotAfter -gt $now } |
                 Sort-Object NotBefore -Descending | 
                 Select-Object -First 1;
                 
