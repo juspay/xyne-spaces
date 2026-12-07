@@ -51,9 +51,18 @@ export const customFieldValue = (
   return set.map(({ field, value }) => `${subIssueBranch(field)}: ${value}`).join('; ');
 };
 
-/** "OPEN → IN_PROGRESS (00:05:12)": the move, and how long the ticket sat in `from`. */
-export const formatStageMove = (move: DeskMetricsStageMove): string =>
-  `${move.from} → ${move.to} (${formatHms(move.seconds)})`;
+/** "OPEN → IN_PROGRESS". */
+export const stageMoveLabel = (move: DeskMetricsStageMove): string => `${move.from} → ${move.to}`;
 
-export const formatStageMoves = (moves: DeskMetricsStageMove[] | null): string =>
-  (moves ?? []).map(formatStageMove).join('; ');
+/** How many "Move N" column groups the tickets need: the most moves on any one ticket. */
+export const maxStageMoves = (tickets: DeskMetricsTicketRow[]): number =>
+  tickets.reduce((max, ticket) => Math.max(max, ticket.stageMoves?.length ?? 0), 0);
+
+/** "Move 1", "Move 1 By", "Move 1 At", "Move 1 Duration", "Move 2", … (Duration: time in `from`). */
+export const stageMoveHeaders = (count: number): string[] =>
+  Array.from({ length: count }, (_, i) => i + 1).flatMap(n => [
+    `Move ${n}`,
+    `Move ${n} By`,
+    `Move ${n} At`,
+    `Move ${n} Duration`,
+  ]);

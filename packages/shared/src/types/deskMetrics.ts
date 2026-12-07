@@ -15,6 +15,7 @@ export interface DeskMetricsStageMove {
   to: string;
   at: number; // epoch ms
   seconds: number | null;
+  by: string | null; // who made the change; 'Automation' when an automation did
 }
 
 /** Per-ticket drill-down row (newest cohort tickets). */
