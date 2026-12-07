@@ -493,6 +493,7 @@ class RecordingService {
     if (!keyring) throw new Error('Transit keys are not ready to open this transcript');
     const opened = await openSealedTranscript(keyring, response.data);
     // Counts only: the text never leaves this tab.
+    // eslint-disable-next-line no-console -- the e2ee trace's browser hop (counts only, never text)
     console.info('[e2ee] transcript opened in this browser', {
       callId,
       keyVersion: response.data.keyVersion,
