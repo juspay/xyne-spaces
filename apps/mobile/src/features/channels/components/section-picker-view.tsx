@@ -5,12 +5,13 @@ import { ScrollView, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { LayersIcon } from '@/src/features/bottom-navigation/icons';
+import { Radio } from '@/src/ui/radio';
 import { useTray } from '@/src/ui/tray';
 
 import { useChannelActions } from '../hooks/use-channel-actions';
 import { channelRow$, channelSections$ } from '../state/rows-store';
 import { sectionPicker$ } from '../state/section-picker-store';
-import { OptionRow, Radio, TrayTitle } from './section-tray-parts';
+import { OptionRow, TrayTitle } from './section-tray-parts';
 
 const ICON_SIZE = 22;
 
@@ -56,7 +57,7 @@ export function SectionPickerView(): ReactElement {
             label={section.name}
             highlighted={section.id === currentSectionId}
             leading={<LayersIcon width={ICON_SIZE} height={ICON_SIZE} color={muted} />}
-            trailing={<Radio selected={section.id === currentSectionId} />}
+            trailing={<Radio.Mark checked={section.id === currentSectionId} />}
             onPress={() => choose(section.id)}
           />
         ))}
@@ -64,7 +65,7 @@ export function SectionPickerView(): ReactElement {
           label='No section'
           highlighted={currentSectionId === null}
           leading={<X size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
-          trailing={<Radio selected={currentSectionId === null} />}
+          trailing={<Radio.Mark checked={currentSectionId === null} />}
           onPress={() => choose(null)}
         />
       </ScrollView>

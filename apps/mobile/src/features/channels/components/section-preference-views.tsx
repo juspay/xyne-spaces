@@ -5,10 +5,11 @@ import {
   CHANNEL_FILTER_OPTIONS,
   CHANNEL_SORT_OPTIONS,
 } from '@/src/components/chat/channel-list/channel-group-preferences';
+import { Radio } from '@/src/ui/radio';
 import { useTray } from '@/src/ui/tray';
 
 import { useGroupPreference } from '../hooks/use-group-preference';
-import { BackHeader, OptionRow, Radio } from './section-tray-parts';
+import { BackHeader, OptionRow } from './section-tray-parts';
 
 /**
  * Which of a group's channels it shows. Choosing goes back to the options, where
@@ -29,7 +30,7 @@ export function SectionFilterView(): ReactElement {
             label={option.label}
             {...(option.description !== undefined ? { description: option.description } : {})}
             highlighted={selected}
-            trailing={<Radio selected={selected} />}
+            trailing={<Radio.Mark checked={selected} />}
             onPress={() => {
               if (!selected) group?.setFilter(option.value);
               goBack();
@@ -62,7 +63,7 @@ export function SectionSortView(): ReactElement {
             key={option.label}
             label={option.label}
             highlighted={selected}
-            trailing={<Radio selected={selected} />}
+            trailing={<Radio.Mark checked={selected} />}
             onPress={() => {
               if (!selected) group?.setSort(option.value);
               goBack();
