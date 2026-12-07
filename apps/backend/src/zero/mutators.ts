@@ -9538,6 +9538,20 @@ export function createMutators(
             updatedAt: now,
             ...(connectId ? { canvasConnectId: connectId } : {}),
           });
+
+          // A home channel grants its members read access; the creator stays OWNER.
+          if (resolvedChannelId) {
+            await tx.mutate.canvas_participants.insert({
+              workspaceId: authData.workspaceId,
+              id: `${participantId}-channel`,
+              canvasId: id,
+              channelId: resolvedChannelId,
+              role: CanvasRole.VIEWER,
+              joinedAt: now,
+              updatedAt: now,
+              ...(connectId ? { canvasConnectId: connectId } : {}),
+            });
+          }
           asyncTasks.push(async () => {
             try {
               logger.info('analytics_event', {
