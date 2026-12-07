@@ -20,7 +20,7 @@ vi.mock("xyne-claw-shared", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
 }));
 
-const { startRun } = await import("./start-run.js");
+const { startRun, refuseLostProviderIntent } = await import("./start-run.js");
 
 describe("startRun validation failures", () => {
   const input = (body: Record<string, unknown>) => ({
@@ -69,5 +69,60 @@ describe("startRun validation failures", () => {
       error:
         "recordingRefs must contain at most four valid video references, each no larger than 1 GB",
     });
+  });
+});
+
+/**
+ * Provider intent, bound to the configuration the run will actually use.
+ *
+ * The goal refire asks the same question before dispatching, but that answer
+ * comes from a separate resolution — a credential revoked in between, or the
+ * providerOverride block rewriting the set, would both leave the run on a
+ * provider nobody chose. This is the rule that binds it.
+ */
+describe("provider intent is only enforced for subject-scoped callers", () => {
+  const cfg = (p: string) => ({ [p]: { apiKey: "k", model: "m" } });
+
+  it("refuses when the named provider is no longer resolved", () => {
+    expect(
+      refuseLostProviderIntent({ subjectScoped: true, intended: "claude", resolved: cfg("openai") }),
+    ).toMatchObject({ status: 409 });
+  });
+
+  it("names the provider it refused on", () => {
+    const r = refuseLostProviderIntent({ subjectScoped: true, intended: "claude", resolved: {} });
+    expect(r?.error).toContain("claude");
+  });
+
+  it("allows it through when the provider IS resolved", () => {
+    expect(
+      refuseLostProviderIntent({ subjectScoped: true, intended: "claude", resolved: cfg("claude") }),
+    ).toBeUndefined();
+  });
+
+  it("leaves every other caller alone, even with the provider missing", () => {
+    // The opt-in is what makes this rule apply. Without it a dispatch naming an
+    // unresolved provider keeps whatever behaviour it had.
+    expect(
+      refuseLostProviderIntent({ subjectScoped: false, intended: "claude", resolved: {} }),
+    ).toBeUndefined();
+  });
+
+  it("has no intent to betray when the run named no provider", () => {
+    for (const intended of [undefined, null, "", "   ", 7, {}]) {
+      expect(refuseLostProviderIntent({ subjectScoped: true, intended, resolved: {} })).toBeUndefined();
+    }
+  });
+
+  it("treats the keyless platform default as never a substitution", () => {
+    expect(
+      refuseLostProviderIntent({ subjectScoped: true, intended: "spaces", resolved: {} }),
+    ).toBeUndefined();
+  });
+
+  it("refuses when nothing resolved at all", () => {
+    expect(
+      refuseLostProviderIntent({ subjectScoped: true, intended: "claude", resolved: undefined }),
+    ).toMatchObject({ status: 409 });
   });
 });

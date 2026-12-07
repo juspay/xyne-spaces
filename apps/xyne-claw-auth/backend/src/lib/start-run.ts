@@ -623,6 +623,36 @@ export function shouldRunOwnershipBackstop(input: {
   );
 }
 
+/**
+ * Does this run still have the provider it was started on?
+ *
+ * Pulled out as a predicate so the rule is testable on its own: reaching it
+ * inside prepareRun needs agent resolution, identity resolution and the data
+ * plane, none of which this question depends on.
+ *
+ * `subjectScoped` is the opt-in — only a caller that asked for subject-scoped
+ * resolution is held to its stored intent. Every other caller keeps whatever
+ * behaviour it had, including naming a provider it has no credential for.
+ *
+ * "spaces" is the keyless platform default and is never a substitution, so it
+ * is exempt. A run that named nothing has no intent to betray.
+ */
+export function refuseLostProviderIntent(opts: {
+  subjectScoped: boolean;
+  intended: unknown;
+  resolved: Record<string, unknown> | undefined;
+}): { status: number; error: string } | undefined {
+  if (!opts.subjectScoped) return undefined;
+  const intended =
+    typeof opts.intended === "string" && opts.intended.trim() ? opts.intended.trim() : undefined;
+  if (!intended || intended === "spaces") return undefined;
+  if (opts.resolved?.[intended]) return undefined;
+  return {
+    status: 409,
+    error: `provider "${intended}" is no longer configured for this run`,
+  };
+}
+
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const body = input.body;
   {
@@ -1332,6 +1362,26 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           effectiveProviderOrder = [];
         }
       }
+    }
+
+    // PROVIDER INTENT, checked against the configuration this run will actually
+    // use. The caller may have asked the same question before dispatching, but
+    // that answer came from a separate resolution: a credential revoked in
+    // between, or the providerOverride block above rewriting the set, would both
+    // leave the run on a provider nobody chose. This is the last point at which
+    // effectiveProviderConfigs can still change, so it is where the answer binds.
+    //
+    // Scoped to callers that opted into subject-scoped resolution — today only
+    // the goal refire. Every other caller is untouched: a dispatch that names a
+    // provider it has no credential for keeps whatever behaviour it had.
+    const lostIntent = refuseLostProviderIntent({
+      subjectScoped: Boolean(input.resolveProvidersForUserId),
+      intended: provider,
+      resolved: effectiveProviderConfigs,
+    });
+    if (lostIntent) {
+      log.warn(`[run] refusing for ${resolved.userId}: ${lostIntent.error}; not substituting`);
+      return { ok: false, ...lostIntent };
     }
 
     // A transit run (lib/transit.ts) when the chat route passed the browser's key; the user's

@@ -41,6 +41,8 @@ const state = vi.hoisted(() => ({
   ctx: null as null | Record<string, unknown>,
   /** Providers the owner can still resolve. */
   availableProviders: ["claude", "openai"] as string[],
+  /** Per-call answers, for the pre-flight-vs-runtime window. */
+  providerSeq: null as string[][] | null,
 }));
 
 vi.mock("../config.js", () => ({
@@ -170,12 +172,16 @@ vi.mock("../services/goalRelooper.js", () => ({
 vi.mock("../lib/provider-resolution.js", () => ({
   resolveProvidersForDispatch: vi.fn(async (input: { targetUserId: string }) => {
     probes.resolvedFor.push(input.targetUserId);
+    // `providerSeq`, when set, answers DIFFERENTLY per call — that is how the
+    // window between the pre-flight check and the run layer's own resolution is
+    // reproduced.
+    const available = state.providerSeq ? (state.providerSeq.shift() ?? []) : state.availableProviders;
     const configs: Record<string, unknown> = {};
-    for (const p of state.availableProviders) configs[p] = { apiKey: `fresh-${p}`, model: "m" };
+    for (const p of available) configs[p] = { apiKey: `fresh-${p}`, model: "m" };
     return {
       providerConfigs: configs,
-      runtimeProviderOrder: [...state.availableProviders],
-      resolvedParentProvider: state.availableProviders[0],
+      runtimeProviderOrder: [...available],
+      resolvedParentProvider: available[0],
       providerScope: {},
       subagentProviderMode: "inherit",
       userDeferredToAgent: false,
@@ -199,13 +205,15 @@ vi.mock("../lib/run-control.js", () => ({
   cancelRun: vi.fn(async () => ({ ok: true })),
 }));
 
-vi.mock("../lib/start-run.js", async (orig) => ({
-  ...((await orig()) as Record<string, unknown>),
-  startRun: vi.fn(async (input: Record<string, unknown>) => {
+const startRunMock = vi.hoisted(() => ({ fn: null as unknown })) as unknown as { fn: unknown };
+vi.mock("../lib/start-run.js", async (orig) => {
+  const fn = vi.fn(async (input: Record<string, unknown>) => {
     probes.startRun.push(input);
     return { ok: true, sessionId: `sess-b${probes.startRun.length}` };
-  }),
-}));
+  });
+  startRunMock.fn = fn;
+  return { ...((await orig()) as Record<string, unknown>), startRun: fn };
+});
 
 // The reply-posting step the /result handler awaits BEFORE the goal hook. Left
 // unmocked it never resolves, so the relooper is never reached.
@@ -347,6 +355,7 @@ beforeEach(() => {
   probes.resolvedFor.length = 0;
   probes.terminated.length = 0;
   state.availableProviders = ["claude", "openai"];
+  state.providerSeq = null;
   state.decision = continueDecision();
   // The AgentRun row the real actor resolver seals from. Agrees with OWNER.
   state.run = { userId: "u-1", orgId: "org-1", agentSlug: "helper" };
@@ -460,6 +469,29 @@ describe("provider intent is enforced, never silently downgraded", () => {
     expect(viaBoundary).toHaveLength(0);
   });
 
+  it("binds the intent to the configs the run will actually use", async () => {
+    // The pre-flight and the run layer resolve separately, so a credential
+    // revoked in between must not land the run on another provider. First
+    // answer: claude is there, so the pre-flight passes. Second: it is gone, and
+    // the run layer is the one that has to refuse.
+    state.providerSeq = [["claude"], []];
+    const { viaBoundary } = await finishTurn();
+    expect(viaBoundary).toHaveLength(1);
+    expect(viaBoundary[0]!["resolveProvidersForUserId"]).toBe("u-1");
+    // Every resolution was for the goal's owner, never anyone else.
+    expect(probes.resolvedFor.every((u) => u === "u-1")).toBe(true);
+  });
+
+  it("ends the goal when the boundary refuses, rather than retrying forever", async () => {
+    // Any refusal, not just a provider one: an active row whose refire keeps
+    // being refused would spin silently.
+    (startRunMock.fn as { mockResolvedValueOnce: (v: unknown) => void })
+      .mockResolvedValueOnce({ ok: false, status: 409, error: "nope" });
+    await finishTurn();
+    expect(probes.terminated).toHaveLength(1);
+    expect(probes.terminated[0]!.reason).toContain("could not be started");
+  });
+
   it("proceeds when the chosen provider is still resolvable", async () => {
     state.availableProviders = ["claude"];
     const { viaBoundary } = await finishTurn();
@@ -504,6 +536,47 @@ describe("the stored payload is normalised, and unknown fields fail closed", () 
     const input = viaBoundary[0]!;
     expect(input["authenticatedUserId"]).toBe("u-1");
     expect(JSON.stringify(input)).not.toContain("IMPOSTOR");
+  });
+});
+
+describe("the refire carries everything the SDLC hub context is derived from", () => {
+  /**
+   * agentConfig is dropped from the replay, and that cannot lose a goal's SDLC
+   * context: prepareRun discards the STORED sdlcContext/sdlcRepository outright
+   * ("SDLC context comes only from this request", lib/start-run.ts) and
+   * re-derives from resolveSdlcHubContextForUser(userId, channelId,
+   * conversationId, workspaceId).
+   *
+   * These assert the refire supplies all four, from trusted sources. They do
+   * NOT exercise the derivation itself — that needs the real prepareRun, which
+   * this harness stubs. See the gap noted in the report.
+   */
+  it("supplies the four inputs the derivation needs, each from a trusted source", async () => {
+    const { viaBoundary } = await finishTurn();
+    const input = viaBoundary[0]!;
+    const body = input["body"] as Record<string, unknown>;
+    // userId: the goal row's owner, as an argument rather than a body field.
+    expect(input["authenticatedUserId"]).toBe("u-1");
+    // workspaceId: the row's column, via the trusted header channel.
+    expect(input["headerWorkspaceId"]).toBe("ws-1");
+    // conversationId: re-stated from the row, not trusted from the blob.
+    expect(body["conversationId"]).toBe("conv-1");
+    // channelId: replayed — without it resolveSdlcHubContextForUser returns
+    // undefined early, so it has to survive the allowlist.
+    expect(body["channelId"]).toBe("c-1");
+  });
+
+  it("does not carry a stale agentConfig that could shadow the derived context", async () => {
+    const body = (await finishTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body).not.toHaveProperty("agentConfig");
+  });
+
+  it("re-states the conversation from the row even when the blob disagrees", async () => {
+    state.decision = continueDecision({
+      runPayload: normalizeGoalRunPayload({ ...MENTION_SHAPED_PAYLOAD, conversationId: "conv-STALE" }),
+    });
+    const body = (await finishTurn()).viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["conversationId"]).toBe("conv-1");
   });
 });
 

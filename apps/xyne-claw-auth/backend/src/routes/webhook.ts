@@ -3492,8 +3492,17 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               // fresh ones for the subject.
               resolveProvidersForSubject: true,
             })
-              .then((run) => {
-                if (!run.ok) log.warn("[goal] refire refused", { status: run.status, error: run.error });
+              .then(async (run) => {
+                if (run.ok) return;
+                // A refusal must not leave the row active: the next turn would
+                // ask the same question and be refused again, so the loop would
+                // spin without telling anyone.
+                log.warn("[goal] refire refused", { status: run.status, error: run.error });
+                await endGoalWithNotice(
+                  ctx,
+                  owner,
+                  `I had to stop this goal: its next turn could not be started (${run.error}).`,
+                );
               })
               .catch((err) => {
                 log.warn("[goal] refire failed", { error: errMsg(err) });
