@@ -24,6 +24,8 @@ import {
   TicketBoardCandidate,
   TicketBoardAnalysis,
   TicketBoardSuggestionResponse,
+  TicketDuplicateCheckRequest,
+  TicketDuplicateCheckResponse,
 } from '../types/ticket';
 import { evaluateAssignmentRule } from '../utils/assignmentEngine';
 import { syncUserWorkload } from '../utils/workloadUtils';
@@ -1453,6 +1455,37 @@ export class TicketController {
    * Re-runs duplicate detection for an existing ticket on demand. Append-only: a newly
    * found possible duplicate is linked, existing links are left alone.
    */
+  checkDuplicateTickets = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { title, description, projectId, limit = 10 } = req.body as TicketDuplicateCheckRequest;
+
+      const userId = req.user?.id;
+      if (!userId) {
+        res.status(401).json({ error: 'User not authenticated' });
+        return;
+      }
+
+      const { candidates, analysis } = await ticketDuplicateService.checkDuplicates({
+        title,
+        description,
+        projectId,
+        userId,
+        limit,
+        jevOnly: true,
+      });
+
+      const response: TicketDuplicateCheckResponse = {
+        candidates,
+        analysis,
+      };
+
+      res.json({ success: true, data: response });
+    } catch (error) {
+      logger.error('Error checking ticket duplicates:', error);
+      res.status(500).json({ error: 'Failed to check ticket duplicates' });
+    }
+  };
+
   recheckTicketDuplicates = async (req: Request, res: Response): Promise<void> => {
     const { ticketId } = req.params;
     const userId = req.user?.id;

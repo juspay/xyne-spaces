@@ -15,14 +15,15 @@ export { getCall, getSummaryTemplate, listSummaryTemplates } from '@/api/apps/ca
 export { channelInfo, deskChannelConfig, listChannels, openDm, updateChannel } from '@/api/apps/channel/channel.controller';
 export { listChannelCommands } from '@/api/app-management/channel/commands.controller';
 export { agentProgress, deleteMessage, postEphemeral, postMessage, updateMessage } from '@/api/apps/chat/chat.controller';
+export { channelHistory as appsChatChannelHistory, conversationReplies as appsChatConversationReplies, conversationAttachments as appsChatConversationAttachments } from '@/api/apps/chat/chat.controller';
 export { createAppCommand, deleteAppCommand, listAppCommands, updateAppCommand } from '@/api/app-management/commands.controller';
 export { fileInfo } from '@/api/apps/files/files.controller';
 export { appGuestToken, createAppGuest, listAppGuests, updateAppGuest } from '@/api/apps/guests/guests.controller';
 export { createIncomingWebhook, listIncomingWebhooks, revokeIncomingWebhook, updateIncomingWebhook } from '@/api/app-management/incoming-webhooks/incoming-webhooks.controller';
 export { activateInstalledPermissions, deleteFetchConfig, getFetchConfig, getInstalledPermissions, listAttachedResources, listInstalledCommands, setAttachedResources, setInstalledPermissions, updateInstalledApp } from '@/api/app-management/installed/installed.controller';
 export { getAppPermissions, listAvailablePermissions, setAppPermissions } from '@/api/app-management/permissions/permissions.controller';
-export { slackAuthTestGet, slackAuthTestPost, slackChatDelete, slackChatPostEphemeral, slackChatPostMessage, slackChatUpdate, slackConversationsInfoGet, slackConversationsInfoPost, slackConversationsListGet, slackConversationsListPost, slackConversationsOpen, slackUsergroupsListGet, slackUsergroupsListPost, slackUsersConversationsGet, slackUsersConversationsPost, slackUsersInfoGet, slackUsersInfoPost, slackUsersLookupByEmailGet, slackUsersLookupByEmailPost } from '@/api/apps/slack/slack.controller';
-export { listBoards, listBoardStages, listBySender } from '@/api/apps/ticket/ticket.controller';
+export { slackAuthTestGet, slackAuthTestPost, slackChatDelete, slackChatPostEphemeral, slackChatPostMessage, slackChatUpdate, slackConversationsHistoryGet, slackConversationsHistoryPost, slackConversationsRepliesGet, slackConversationsRepliesPost, slackConversationsInfoGet, slackConversationsInfoPost, slackConversationsListGet, slackConversationsListPost, slackConversationsOpen, slackUsergroupsListGet, slackUsergroupsListPost, slackUsersConversationsGet, slackUsersConversationsPost, slackUsersInfoGet, slackUsersInfoPost, slackUsersLookupByEmailGet, slackUsersLookupByEmailPost } from '@/api/apps/slack/slack.controller';
+export { listBoards, listBoardStages, listBySender, ticketInfo } from '@/api/apps/ticket/ticket.controller';
 export { userInfo } from '@/api/apps/user/user.controller';
 export { listUserGroups } from '@/api/apps/usergroups/usergroups.controller';
 export { authV2Controller, emailAuthController, me, meV2, microsoftAuthController, providers, validate, validateV2 } from '@/api/auth/auth.controller';
