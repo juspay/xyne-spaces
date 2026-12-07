@@ -1,3 +1,4 @@
+import { MARK_READ_REQUEST_MAX_CHANNELS } from '../../zero/channelReadConstants.js';
 import { route } from '../../enc-contracts/api-route.js';
 import { z } from 'zod';
 import { tagsConfig } from './tags-config/index.js';
@@ -90,6 +91,13 @@ export const channels = route('/channels', {
     path: '/member-counts',
     body: z.object({ channelIds: z.array(z.string()).max(10000, 'channelIds exceeds the maximum of 10000') }),
     response: z.object({ success: z.literal(true), data: z.object({ counts: z.record(z.string(), z.number()) }) }),
+  },
+  /** Marks these channels read for the caller (never anyone else: the user comes from the login). */
+  markRead: {
+    method: 'POST',
+    path: '/mark-read',
+    body: z.object({ channelIds: z.array(z.string()).max(MARK_READ_REQUEST_MAX_CHANNELS, `channelIds exceeds the maximum of ${MARK_READ_REQUEST_MAX_CHANNELS} per request`) }),
+    response: z.object({ success: z.literal(true), data: z.object({ channelsUpdated: z.number(), activitiesRead: z.number() }) }),
   },
   /** Channels the caller can publish docs to (default and document scope; no DMs). */
   publishTargets: {
