@@ -6152,6 +6152,8 @@ export const mutators = defineMutators({
         id: z.string(),
         title: z.string(),
         channelId: z.string().optional(),
+        // Location alone must not grant channel access to duplicates/version copies.
+        shareWithChannel: z.boolean().optional(),
         folderId: z.string().optional(),
         projectId: z.string().optional(),
         visibility: z.nativeEnum(CanvasVisibility).optional(),
@@ -6178,6 +6180,7 @@ export const mutators = defineMutators({
           id,
           title,
           channelId,
+          shareWithChannel,
           folderId,
           projectId,
           visibility,
@@ -6252,8 +6255,8 @@ export const mutators = defineMutators({
           ...(connectId ? { canvasConnectId: connectId } : {}),
         });
 
-        // A home channel grants its members read access; the creator stays OWNER.
-        if (resolvedChannelId) {
+        // Sharing is explicit: preserving a copy's channel is not a sharing grant.
+        if (resolvedChannelId && shareWithChannel === true) {
           await tx.mutate.canvas_participants.insert({
             workspaceId: ctx.workspaceId,
             id: `${participantId}-channel`,
