@@ -12,7 +12,7 @@ export type NotionImportStatus =
   | 'cancelled';
 
 /**
- * Where the user puts a page they created in Notion (OAuth import): a channel (its root, one of its folders, or a new
+ * Where the user puts a page they created in Notion: a channel (its root, one of its folders, or a new
  * folder) or Canvases (channelId null). Access stays as in Notion either way; this only decides where it's listed.
  */
 export interface NotionPlacement {
@@ -21,7 +21,7 @@ export interface NotionPlacement {
   newFolder?: string;
 }
 
-/** One page or database in an OAuth import — a row in Organise. */
+/** One page or database in an import — a row in Organise. */
 export interface NotionPageItem {
   key: string;
   title: string;
@@ -30,14 +30,6 @@ export interface NotionPageItem {
   depth: number;
   /** The user created it in Notion, so they choose where it goes. */
   canPlace: boolean;
-  /** Its Notion creator in Spaces, when that's someone else. */
-  owner?: string;
-  /** Its Notion creator's name, when they have no Spaces account. */
-  notionOwner?: string;
-  /** Someone else's page (OAuth imports): the access the user gets on it. */
-  access?: 'editor' | 'viewer';
-  /** Its Notion creator isn't on Spaces, or couldn't be identified: the page won't be imported. */
-  noOwner?: 'not_on_spaces' | 'unknown';
   /** A database: how many of its rows are written inside its canvas. */
   rows?: number;
   /** Already in Spaces: where it is now. */
@@ -63,11 +55,6 @@ export interface NotionChannel {
 
 export interface NotionImportJob {
   id: string;
-  /**
-   * combined = OAuth + the user's own personal access token (the only way in now). Older imports in
-   * History may be token (PAT only), oauth (OAuth only) or integration (an integration token).
-   */
-  kind: 'token' | 'oauth' | 'combined' | 'integration';
   userId: string;
   status: NotionImportStatus;
   notionWorkspace?: string;

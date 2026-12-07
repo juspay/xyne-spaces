@@ -209,7 +209,13 @@ export class NotionApiCollector {
 
   /** Everyone in the Notion workspace, with emails (OAuth can list them; a personal access token can't). */
   async workspaceUsers(): Promise<NotionUser[]> {
-    return this.listUsers([]);
+    try {
+      return (await this.paginate('GET', '/users'))
+        .filter(u => u.type === 'person')
+        .map(u => ({ id: bare(u.id), name: u.name ?? 'Unknown', email: u.person?.email?.toLowerCase() }));
+    } catch (error) {
+      throw new Error(`Notion didn't list the workspace's people, so page owners can't be matched: ${errorText(error)}`);
+    }
   }
 
   /**
@@ -226,8 +232,8 @@ export class NotionApiCollector {
     }
   }
 
-  /** `users`: people already known (from an OAuth connection), so this token doesn't have to list them. */
-  async collect(onProgress?: (msg: string) => void, opts: { users?: NotionUser[] } = {}): Promise<NotionCollectResult> {
+  /** `users`: the workspace's people, from the OAuth connection (a personal access token can't list them). */
+  async collect(onProgress: (msg: string) => void, users: NotionUser[]): Promise<NotionCollectResult> {
     const results = await this.paginate('POST', '/search', {});
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notion-api-'));
     const items = new Map<string, Item>();
@@ -253,8 +259,8 @@ export class NotionApiCollector {
       }
     }
     for (const id of skipped) items.delete(id);
-    if (skipped.size) onProgress?.(`Skipped Notion's People directory (${skipped.size - 1} member rows)`);
-    onProgress?.(`Found ${[...items.values()].filter(i => i.kind === 'page').length} pages, ${[...items.values()].filter(i => i.kind === 'database').length} databases`);
+    if (skipped.size) onProgress(`Skipped Notion's People directory (${skipped.size - 1} member rows)`);
+    onProgress(`Found ${[...items.values()].filter(i => i.kind === 'page').length} pages, ${[...items.values()].filter(i => i.kind === 'database').length} databases`);
 
     // Lay out paths: "<Title> <id>" nested under the parent's folder.
     const relBase = new Map<string, string>();
@@ -320,13 +326,9 @@ export class NotionApiCollector {
       }
       await this.stopIfAuthLost(dir);
       done++;
-      onProgress?.(`Collected ${done}/${queue.length}: ${item.title}`);
+      onProgress(`Collected ${done}/${queue.length}: ${item.title}`);
     }
 
-    const users = opts.users ?? await this.listUsers([
-      ...[...items.values()].map(item => item.raw.created_by?.id),
-      ...[...this.commentsByPage.values()].flat().map(c => c.authorId),
-    ].filter((id): id is string => Boolean(id)).map(bare));
     await this.stopIfAuthLost(dir);
 
     const manifest: NotionManifest = {
@@ -373,7 +375,7 @@ export class NotionApiCollector {
         const message = error instanceof Error ? error.message : String(error);
         if (/\b403\b|restricted_resource|insufficient/i.test(message)) {
           this.commentsUnavailable = true;
-          this.failures.push({ what: 'comments', title: 'All pages', reason: 'Comments were not imported: turn on "Read comments" for the Notion integration and run again.' });
+          this.failures.push({ what: 'comments', title: 'All pages', reason: 'Comments were not imported: Notion refused to return them for this token.' });
           return;
         }
         this.failures.push({ what: 'comments', title: page.title, reason: message, pageId });
@@ -395,38 +397,11 @@ export class NotionApiCollector {
     if (out.length) this.commentsByPage.set(pageId, out);
   }
 
-  /** Workspace people with emails (needs the "read user information including emails" capability). */
   /** Per-page errors are caught and noted, but a lost token must end the whole collect. */
   private async stopIfAuthLost(dir: string): Promise<void> {
     if (!this.authError) return;
     await fs.rm(dir, { recursive: true, force: true });
     throw this.authError;
-  }
-
-  /**
-   * The people we need (page creators, comment authors). Lists the workspace when the token may;
-   * a personal access token can't, so each one is looked up by id instead.
-   */
-  private async listUsers(ids: string[]): Promise<NotionUser[]> {
-    const toUser = (u: Json): NotionUser => ({ id: bare(u.id), name: u.name ?? 'Unknown', email: u.person?.email?.toLowerCase() });
-    try {
-      return (await this.paginate('GET', '/users')).filter(u => u.type === 'person').map(toUser);
-    } catch (listError) {
-      const found: NotionUser[] = [];
-      let lastError: unknown = ids.length ? undefined : listError;
-      for (const id of new Set(ids)) {
-        try {
-          const u = await this.request('GET', `/users/${id}`);
-          if (u.type === 'person') found.push(toUser(u));
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      if (lastError) {
-        this.failures.push({ what: 'users', title: 'Notion users', reason: `Some owners won't be mapped: ${errorText(lastError)}` });
-      }
-      return found;
-    }
   }
 
   /** Page/database parent → the nearest page or database id we can see (walks up through blocks). */
@@ -512,7 +487,7 @@ export class NotionApiCollector {
         const sourceId = v.synced_from?.block_id;
         if (!sourceId) return this.childrenOf(block, ctx, depth);
         try { return await this.renderChildren(bare(sourceId), ctx, depth); }
-        catch { this.warnings.push(`Synced block source ${sourceId} is not shared with the integration`); return ''; }
+        catch { this.warnings.push(`Synced block source ${sourceId} isn't visible to your token`); return ''; }
       }
       case 'child_page':
       case 'child_database': {
@@ -522,7 +497,7 @@ export class NotionApiCollector {
         const title = block.type === 'child_page' ? v.title : v.title || 'Database';
         if (!known && block.type === 'child_database') {
           // Linked database views point at a database elsewhere; if that one isn't shared we can't read it.
-          this.warnings.push(`A database view ("${v.title || 'linked view'}") points to a database not shared with the integration`);
+          this.warnings.push(`A database view ("${v.title || 'linked view'}") points to a database your token can't see`);
           return `> 🗂️ Notion database view${v.title ? ` "${v.title}"` : ''} — its source database wasn't shared with the import, so it wasn't migrated.\n\n`;
         }
         return `[${mdText(title)}](${notionRef(id)})\n\n`;

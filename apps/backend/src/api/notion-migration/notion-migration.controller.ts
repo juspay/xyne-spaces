@@ -82,7 +82,7 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
     const personal: PersonalTokenPass = { token: held.token };
 
     await startJob({
-      kind: 'combined', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
+      userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
       ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
       firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token`,
     }, oauthTokenSource(oauth, { ...token, access_token: accessToken }), personal);
@@ -193,7 +193,7 @@ function treeSplitBy(pages: NotionPageItem[], placements: Record<string, OAuthPl
 
 /**
  * After Organise. Body: { placements: { [pageKey]: { channelId: string | null, folderId?, newFolder? } } }
- * Only pages marked placeable can be placed (OAuth: the ones the importer created in Notion; token: all);
+ * Only pages marked placeable (the ones the importer created in Notion) can be placed;
  * a channel must be one they're in, a folder must be in that channel. Pages left out keep their place
  * (or go to My Canvases when new). Every canvas stays private to its Notion owner.
  */
@@ -239,9 +239,8 @@ async function approveOrganised(job: ImportJob, sent: Record<string, { channelId
   job.log.push(`Organised by ${job.userEmail}: ${inChannels} page${inChannels === 1 ? '' : 's'} placed in channels`);
   job.status = 'ingesting';
   await persist(job, true);
-  // A combined import is an OAuth import that also knows the importer's level on each page.
   void ingest(job, {
-    via: 'oauth', userId: job.userId,
+    userId: job.userId,
     ...(job.notionWorkspaceId ? { notionWorkspaceId: job.notionWorkspaceId } : {}),
     ...(job.access ? { access: job.access } : {}),
     placements,
@@ -257,9 +256,6 @@ export const notionApproveImport = controller(api.notionMigration.approve, { che
   }
   if (job.status !== 'awaiting_review' || !job.pages) {
     throw new ContractError(409, { error: 'INVALID_STATE', message: `Only an import waiting to be organised can be imported (current: ${job.status})` });
-  }
-  if (job.kind !== 'combined') {
-    throw new ContractError(409, { error: 'INVALID_STATE', message: 'This import used a way in that was removed. Discard it and start again with OAuth + PAT.' });
   }
   return approveOrganised(job, (input.body.placements ?? {}) as Record<string, { channelId?: unknown; folderId?: unknown; newFolder?: unknown }>);
 });

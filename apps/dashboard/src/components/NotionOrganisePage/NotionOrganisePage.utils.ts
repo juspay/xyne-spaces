@@ -142,7 +142,7 @@ export function placementsFor(
   const out: Record<string, NotionPlacement> = {};
   for (const page of pages) {
     const dest = dests[page.key] ?? nowhere;
-    if (!page.canPlace || (page.current && !isMoving(page, dest))) continue;
+    if (page.current && !isMoving(page, dest)) continue;
     if (!dest.channelId) out[page.key] = { channelId: null };
     else if (dest.newFolder)
       out[page.key] = { channelId: dest.channelId, newFolder: dest.newFolder };

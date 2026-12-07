@@ -1,6 +1,6 @@
 /**
  * Notion migration (jobs, OAuth helpers, collect and ingest). One way in: OAuth + the user's own
- * personal access token (kind 'combined'). The token reads every page they can see (content);
+ * personal access token. The token reads every page they can see (content);
  * OAuth tells which pages they fully control and who created each page (a personal access token
  * can't look anyone up but its own creator). Their role on others' pages: full access → owner,
  * can edit (a write that changes nothing succeeds) → editor, otherwise viewer.
@@ -18,8 +18,7 @@
  * restarts; any pod answers /mine and Approve). Pages waiting for review are staged in the migration
  * bucket. Collect and ingest still run inside the API process that started them.
  *
- * The routes are in notion-migration.controller.ts. (Older imports in History may have kind 'token', 'oauth' or
- * 'integration' — ways in that were removed.)
+ * The routes are in notion-migration.controller.ts.
  */
 import crypto from 'crypto';
 import fs from 'fs/promises';
@@ -39,7 +38,7 @@ import {
   type NotionPageAccess,
 } from '@/services/notion/notionCanvasImporter';
 
-/** Combined import: the user's own personal access token, read alongside their OAuth connection. */
+/** The user's own personal access token, read alongside their OAuth connection. */
 export interface PersonalTokenPass {
   token: string;
 }
@@ -93,7 +92,7 @@ async function withHeartbeat(job: ImportJob, run: () => Promise<void>): Promise<
 
 /** Record a new import and start reading Notion in the background (the request doesn't wait). */
 export async function startJob(
-  init: Pick<ImportJob, 'kind' | 'userId' | 'userEmail' | 'workspaceId' | 'notionWorkspaceId'> & { notionWorkspace: string | undefined; firstLog: string },
+  init: Pick<ImportJob, 'userId' | 'userEmail' | 'workspaceId' | 'notionWorkspaceId'> & { notionWorkspace: string | undefined; firstLog: string },
   accessToken: string | NotionTokenSource,
   personal: PersonalTokenPass,
 ): Promise<ImportJob> {
@@ -245,7 +244,7 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
 
   const viaToken = new NotionApiCollector(personal.token);
   const me = await viaToken.whoAmI();
-  const collected = await viaToken.collect(log, { users });
+  const collected = await viaToken.collect(log, users);
 
   const items = collected.manifest.items;
   const kindOf = new Map(items.map(i => [i.id, i.kind]));
@@ -275,9 +274,9 @@ async function collectAndStage(job: ImportJob, read: () => Promise<NotionCollect
   if (collected.pages + collected.databases === 0) {
     throw new Error('Your personal access token can see no pages in this Notion workspace.');
   }
-  // Every kind waits here for Organise. The importer places only the pages they created in Notion.
+  // Wait here for Organise. The importer places only the pages they created in Notion.
   job.pages = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
-    listNotionPages(collected.dir, job.workspaceId, job.userId, { joinAccess: job.access ?? {} }));
+    listNotionPages(collected.dir, job.workspaceId, job.userId));
   const own = job.pages.filter(p => p.canPlace); // Organise shows only these
   const ownKeys = new Set(own.map(p => p.key));
   const top = own.filter(p => !p.parentKey || !ownKeys.has(p.parentKey)).length; // under someone else's page = top-level for them

@@ -11,23 +11,22 @@ export type NotionJobStatus = 'collecting' | 'awaiting_review' | 'ingesting' | '
 
 export interface NotionImportJob {
   id: string;
-  kind: 'token' | 'oauth' | 'combined' | 'integration'; // token: personal access token; combined: OAuth + one; integration: an integration token
   userId: string;
   userEmail: string;
   workspaceId: string;
   status: NotionJobStatus;
   notionWorkspace?: string;
-  notionWorkspaceId?: string; // OAuth imports: scopes the access check to pages from this Notion workspace
+  notionWorkspaceId?: string; // scopes the access-removal check to pages from this Notion workspace
   log: string[];
-  pages?: NotionPageItem[]; // waiting in Organise (token and OAuth)
-  /** Combined imports: the importer's access per page they didn't create — full (OAuth), edit (a no-change write succeeded) or view. */
+  pages?: NotionPageItem[]; // waiting in Organise
+  /** The importer's access per page they didn't create — full (OAuth), edit (a no-change write succeeded) or view. */
   access?: Record<string, NotionPageAccess>;
   summary?: NotionImportSummary;
   error?: string;
   startedAt: number;
   updatedAt: number; // also the liveness signal while collecting/ingesting
   finishedAt?: number;
-  stagingPrefix?: string; // collected pages in the migration bucket, kept until ingest (token imports)
+  stagingPrefix?: string; // collected pages in the migration bucket, kept until ingest
 }
 
 const TTL_SECONDS = 60 * 60 * 24 * 30;
@@ -79,7 +78,7 @@ export const notionJobStore = {
   },
 
   /**
-   * OAuth + personal access token: the token waits (encrypted, at most `ttlSeconds`) while the user
+   * The personal access token waits (encrypted, at most `ttlSeconds`) while the user
    * is on Notion's consent page — the callback may reach another pod. Read once, then gone.
    */
   async holdPersonalToken(nonce: string, sealed: string, ttlSeconds: number): Promise<void> {

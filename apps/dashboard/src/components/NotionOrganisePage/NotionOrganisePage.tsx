@@ -108,7 +108,7 @@ export function NotionOrganisePage({
   // —— Derived values ———
   const rows = visibleRows(pages, expanded, query);
   // Every page can be picked: ticking a page also ticks the pages under it (untick any to leave it behind).
-  const placeable = rows.filter(p => p.canPlace).map(p => p.key);
+  const placeable = rows.map(p => p.key);
   const allChecked = placeable.length > 0 && placeable.every(k => selected.has(k));
   const someChecked = !allChecked && placeable.some(k => selected.has(k));
   const childrenOf = useMemo(() => {
@@ -146,9 +146,7 @@ export function NotionOrganisePage({
   // —— Handlers ———
   const toggleRow = (page: NotionPageItem, on: boolean): void => {
     // A page takes the pages under it along; untick a sub-page afterwards to leave it where it is.
-    const keys = [page.key, ...descendantsOf(pages, page.key)].filter(
-      k => pages.find(p => p.key === k)?.canPlace,
-    );
+    const keys = [page.key, ...descendantsOf(pages, page.key)];
     setSelected(sel => {
       const next = new Set(sel);
       keys.forEach(k => (on ? next.add(k) : next.delete(k)));
@@ -342,7 +340,6 @@ export function NotionOrganisePage({
                     label=''
                     checked={selected.has(page.key)}
                     onChange={on => toggleRow(page, on)}
-                    disabled={!page.canPlace}
                     ariaLabel={page.title}
                     data-track-category='NOTION_MIGRATION'
                     data-track-name='ORGANISE_SELECT_PAGE'
@@ -380,12 +377,6 @@ export function NotionOrganisePage({
                         table · {page.rows} row{page.rows === 1 ? '' : 's'}
                       </span>
                     )}
-                    {/* Token import: someone else's page — say whose it stays. */}
-                    {isTop && (page.owner ?? page.notionOwner) && (
-                      <span className='ml-1.5 shrink-0 truncate text-xs text-muted-foreground'>
-                        · {page.owner ?? `${page.notionOwner ?? ''} (not on Spaces)`}
-                      </span>
-                    )}
                     {subCount > 0 && (
                       <span className='ml-1.5 shrink-0 text-xs text-muted-foreground'>
                         +{subCount} sub-page{subCount === 1 ? '' : 's'}
@@ -396,9 +387,7 @@ export function NotionOrganisePage({
                     <span
                       className={cn(
                         'truncate',
-                        dest.channelId && page.canPlace
-                          ? 'text-foreground'
-                          : 'text-muted-foreground',
+                        dest.channelId ? 'text-foreground' : 'text-muted-foreground',
                       )}
                       title={dest.channelId ? undefined : CANVASES_HINT}
                     >

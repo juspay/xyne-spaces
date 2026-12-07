@@ -35,7 +35,7 @@ const importSummary = z.object({
   })),
 });
 
-/** One page or database in an OAuth import: a row in Organise. */
+/** One page or database in an import: a row in Organise. */
 const notionPage = z.object({
   key: z.string(),
   title: z.string(),
@@ -44,12 +44,6 @@ const notionPage = z.object({
   depth: z.number(),
   /** The importer created it in Notion, so they choose where it goes. */
   canPlace: z.boolean(),
-  owner: z.string().optional(),
-  notionOwner: z.string().optional(),
-  /** Someone else's page (OAuth imports): the access the importer gets on it. */
-  access: z.enum(['editor', 'viewer']).optional(),
-  /** Its Notion creator isn't on Spaces, or couldn't be identified: the page won't be imported. */
-  noOwner: z.enum(['not_on_spaces', 'unknown']).optional(),
   /** A database: how many of its rows are written inside its canvas. */
   rows: z.number().optional(),
   /** Already in Spaces: where it is now. */
@@ -65,7 +59,6 @@ const notionPage = z.object({
 /** An import as the dashboard sees it (no storage locations). */
 const importJob = z.object({
   id: z.string(),
-  kind: z.enum(['token', 'oauth', 'combined', 'integration']),
   userId: z.string(),
   userEmail: z.string(),
   workspaceId: z.string(),
