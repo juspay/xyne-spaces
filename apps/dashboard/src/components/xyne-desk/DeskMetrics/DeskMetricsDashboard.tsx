@@ -436,13 +436,17 @@ const trendLabels = (
   });
 };
 
-const downloadCsv = (tickets: DeskMetricsTicketRow[]): string => {
+const downloadCsv = (
+  tickets: DeskMetricsTicketRow[],
+  channelNameOf: (channelId: string) => string,
+): string => {
   const filename = 'desk-metrics.csv';
   const customKeys = customFieldColumns(tickets);
   const headers = [
     'ID',
     'Title',
     'Assignee',
+    'Channel',
     'Priority',
     'Stage',
     'Status',
@@ -461,6 +465,7 @@ const downloadCsv = (tickets: DeskMetricsTicketRow[]): string => {
     t.xyneId ?? t.ticketId.slice(0, 8),
     `"${(t.title ?? '').replace(/"/g, '""')}"`,
     `"${(t.assigneeName ?? 'Unassigned').replace(/"/g, '""')}"`,
+    `"${channelNameOf(t.channelId).replace(/"/g, '""')}"`,
     t.priority,
     `"${(t.stageName ?? '—').replace(/"/g, '""')}"`,
     t.statusV2,
@@ -883,6 +888,7 @@ const MetricsAgentTable = ({
 
 const MetricsTicketTable = ({
   tickets,
+  channelNameOf,
   onDownload,
   onTicketClick,
   onAssigneeClick,
@@ -890,6 +896,7 @@ const MetricsTicketTable = ({
   trackMetadata,
 }: {
   tickets: DeskMetricsTicketRow[];
+  channelNameOf: (channelId: string) => string;
   onDownload: () => void;
   onTicketClick: (ticket: DeskMetricsTicketRow) => void;
   onAssigneeClick: (assigneeId: string) => void;
@@ -966,15 +973,16 @@ const MetricsTicketTable = ({
         <table
           className={cn(
             'w-full text-sm',
+            // Column 4 is Channel, which has no guest setting.
             hide('id') && '[&_td:nth-child(1)]:hidden [&_th:nth-child(1)]:hidden',
             hide('title') && '[&_td:nth-child(2)]:hidden [&_th:nth-child(2)]:hidden',
             hide('assignee') && '[&_td:nth-child(3)]:hidden [&_th:nth-child(3)]:hidden',
-            hide('priority') && '[&_td:nth-child(4)]:hidden [&_th:nth-child(4)]:hidden',
-            hide('stage') && '[&_td:nth-child(5)]:hidden [&_th:nth-child(5)]:hidden',
-            hide('frt') && '[&_td:nth-child(6)]:hidden [&_th:nth-child(6)]:hidden',
-            hide('rt') && '[&_td:nth-child(7)]:hidden [&_th:nth-child(7)]:hidden',
-            hide('csat') && '[&_td:nth-child(8)]:hidden [&_th:nth-child(8)]:hidden',
-            hide('tags') && '[&_td:nth-child(9)]:hidden [&_th:nth-child(9)]:hidden',
+            hide('priority') && '[&_td:nth-child(5)]:hidden [&_th:nth-child(5)]:hidden',
+            hide('stage') && '[&_td:nth-child(6)]:hidden [&_th:nth-child(6)]:hidden',
+            hide('frt') && '[&_td:nth-child(7)]:hidden [&_th:nth-child(7)]:hidden',
+            hide('rt') && '[&_td:nth-child(8)]:hidden [&_th:nth-child(8)]:hidden',
+            hide('csat') && '[&_td:nth-child(9)]:hidden [&_th:nth-child(9)]:hidden',
+            hide('tags') && '[&_td:nth-child(10)]:hidden [&_th:nth-child(10)]:hidden',
             hide('createdAt') && '[&_td:nth-last-child(5)]:hidden [&_th:nth-last-child(5)]:hidden',
             hide('resolvedAt') && '[&_td:nth-last-child(4)]:hidden [&_th:nth-last-child(4)]:hidden',
             hide('resolvedBy') && '[&_td:nth-last-child(3)]:hidden [&_th:nth-last-child(3)]:hidden',
@@ -992,6 +1000,9 @@ const MetricsTicketTable = ({
               </th>
               <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
                 Assignee
+              </th>
+              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+                Channel
               </th>
               <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
                 Priority
@@ -1101,6 +1112,11 @@ const MetricsTicketTable = ({
                   ) : (
                     <div className='max-w-[140px] truncate'>Unassigned</div>
                   )}
+                </td>
+                <td className='px-4 py-2 text-xs text-muted-foreground'>
+                  <div className='max-w-[180px] truncate' title={channelNameOf(row.channelId)}>
+                    {channelNameOf(row.channelId)}
+                  </div>
                 </td>
                 <td className='whitespace-nowrap px-4 py-2'>
                   <span
@@ -1659,6 +1675,10 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
     for (const desk of availableDesks) map.set(desk.id, desk.name);
     return map;
   }, [channelId, channelName, availableDesks]);
+  const channelNameOf = useCallback(
+    (id: string): string => deskNameById.get(id) ?? id,
+    [deskNameById],
+  );
 
   // Stage and custom fields differ per board; desk needs several desks; tag:* follows chart:tags.
   // resolutionTrend lives outside this dropdown, as its own fixed card below the ticket table.
@@ -1913,9 +1933,9 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
 
   const handleDownload = useCallback(() => {
     if (!data?.tickets) return;
-    const filename = downloadCsv(data.tickets);
+    const filename = downloadCsv(data.tickets, channelNameOf);
     showDownloadCompleteToast(filename);
-  }, [data?.tickets]);
+  }, [data?.tickets, channelNameOf]);
 
   const agents = useMemo(() => data?.agents ?? [], [data?.agents]);
 
@@ -3340,6 +3360,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                     {data.tickets.length > 0 && canSee('ticketTable') && (
                       <MetricsTicketTable
                         tickets={data.tickets}
+                        channelNameOf={channelNameOf}
                         onDownload={handleDownload}
                         onTicketClick={onTicketClick}
                         onAssigneeClick={handleAssigneeClick}
