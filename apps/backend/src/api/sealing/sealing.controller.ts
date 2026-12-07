@@ -3,7 +3,6 @@ import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { hasTransitCaller } from '@/middleware/decryptionMiddleware';
-import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 
@@ -81,9 +80,8 @@ export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.
  * `clientManifest` is an ENC:…|tk-… string the client decrypts with its keyring (plain JSON when
  * transit is not configured).
  *
- * The transit caller is the session's access token (transitCaller on a session login): the
- * workspace's token cookie the login read (workspace from `x-workspace-id`, else the last
- * workspace cookie).
+ * The transit caller is the session's access token the login verified (transitCaller): the
+ * workspace's token cookie, or on the SDK API a Bearer header.
  */
 export const encryptionManifest = controller(api.encryptionManifest.get, async (input, reply) => {
   const subject = input.user?.sid;
@@ -93,10 +91,7 @@ export const encryptionManifest = controller(api.encryptionManifest.get, async (
 
   // Only one manifest family exists today.
   const tag = 'default';
-  const workspaceHeader = input.headers['x-workspace-id'];
-  const workspaceId = (typeof workspaceHeader === 'string' ? workspaceHeader : undefined) || input.cookies[LAST_WORKSPACE_COOKIE];
-  const authToken = workspaceId ? input.cookies[workspaceTokenCookieName(workspaceId)] : undefined;
-  const caller = authToken ? { authToken } : {};
+  const caller = input.transitCaller;
   if (!hasTransitCaller(caller)) {
     throw new ContractError(400, { error: 'Client manifest requires the client transit key', code: 'TRANSIT_KEY_REQUIRED' });
   }

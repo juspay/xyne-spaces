@@ -36,6 +36,7 @@ import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { getEncryptionProvider } from '@/services/encryption';
 import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
+import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import { authenticateApp } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
@@ -223,6 +224,11 @@ export type CheckInput<C> = {
   cookies: Readonly<Record<string, string | undefined>>;
   /** The request's protocol (`http` / `https`, Express's req.protocol): the URL helpers' fallback behind the forwarded one. */
   protocol: string;
+  /**
+   * Whom the request's transit operations are for (transitCaller): the access token the login
+   * verified, from the cookie or, on the SDK API, a Bearer header; or the transit proxy.
+   */
+  transitCaller: TransitCaller;
 };
 
 /**
@@ -536,7 +542,8 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     route: { method: req.method, path: req.originalUrl.split('?')[0] },
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
-    protocol: req.protocol };
+    protocol: req.protocol,
+    transitCaller: transitCaller(req) };
 }
 
 function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHandler {
@@ -1060,6 +1067,7 @@ export async function callTyped(contract: AnyRouteContract, req: Request, raw: R
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
     protocol: req.protocol,
+    transitCaller: transitCaller(req),
   };
   const access = impl.checks ? await runChecks(impl.checks, input) : {};
   const { reply, state } = newReply(contract);

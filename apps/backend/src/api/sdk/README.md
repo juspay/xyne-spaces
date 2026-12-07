@@ -1,8 +1,8 @@
 # `/api/sdk` — the Xyne Spaces public API
 
 The HTTP surface behind [`@xyne/spaces-sdk`](https://www.npmjs.com/package/@xyne/spaces-sdk).
-It authenticates via session cookies (same as the dashboard), then hands the work
-to code the product itself already runs.
+It authenticates the caller's Spaces session (the dashboard's cookie, or the same JWT as a
+Bearer header), then hands the work to code the product itself already runs.
 
 That last point is the design. This directory contains **no business logic** — no
 ACL, no search ranking, no sequence allocation, no indexing. Those live in the
@@ -43,8 +43,22 @@ product.
 
 ## Authentication
 
-The SDK uses cookie-based authentication, reusing the existing Spaces session
-(same as the dashboard). This is handled by `authMiddleware.authenticate`.
+The SDK acts with the user's own Spaces session from Xyne SSO; there is no
+SDK-specific token. `authenticateSdk` (`middleware/sdkAuth.ts`) takes it two ways:
+
+- **`Authorization: Bearer <session JWT>`**, which only `/api/sdk` accepts
+  (`authMiddleware.authenticateWithBearer`). A browser cannot send a `Cookie`
+  header, so this is how a browser client authenticates. The workspace is the
+  token's own; an `x-workspace-id` naming another is refused.
+- **The session cookie** (`xyne_ws_<ws>_token`, workspace from `x-workspace-id`,
+  else `xyne_last_workspace`), as the dashboard sends it. A Bearer, when present,
+  is used instead.
+
+Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
+session, a user removed from the workspace or org, the email-domain policy. An
+app guest token (aud `xyne-spaces-token`) as Bearer is resolved separately, as
+before. Cross-origin browsers are served only from the CORS allow-list
+(`CORS_ORIGIN`, plus `FRONTEND_URL`).
 
 ### Authorization
 
@@ -61,17 +75,23 @@ second thing to keep correct.
 v3 runs behind the backend's transit encryption (XYNE-67075), the same as the
 dashboard. The SDK (0.3.0 and later) does its half:
 
-- **Key.** It generates a P-256 key pair in memory, registers the public key
-  with `POST /api/transit/register` (stored against the auth session's `sid`)
+- **Key.** It generates a P-256 key pair, registers the public key with
+  `POST /api/sdk/v3/transit/register` (stored against the auth session's `sid`)
   and derives its AES-256-GCM keys from the server keys that call returns.
+  `transit.ts` serves the dashboard's transit routes under v3, behind the SDK's
+  login, through their own typed controllers: `GET /transit/config`,
+  `GET /transit/server-keys`, `POST /transit/register` (the same per-session
+  rate limit) and `GET /encryption-manifest`. SDK 0.3.0–0.3.3 call the
+  dashboard's `/api/transit/*` and `/api/encryption-manifest` with the cookie,
+  which still works.
 - **Responses.** `encryptResponseBodyMiddleware` encrypts every JSON response
   for the session's registered key (`ENC:v1|tk-<version>|…`); the SDK decrypts.
   Event streams are not encrypted. A session with no registered key gets
   `400 TRANSIT_KEY_REQUIRED` for any body that needs encrypting.
 - **Client-encrypted writes.** A Zero mutator with a manifest `MUTATOR` rule must
   arrive with the rule's `client: true` fields encrypted. The SDK reads the rules
-  from the client manifest (`GET /api/encryption-manifest`, encrypted for its
-  key) and learns which operation runs which ruled mutator from
+  from the client manifest (`GET /api/sdk/v3/encryption-manifest`, encrypted for
+  its key) and learns which operation runs which ruled mutator from
   `GET /api/sdk/v3/encryption-rules`
   (`{ ops: { [opId]: { mutator, mentionFields } } }`). It expands mention
   shorthand in a `mentionFields` field before encrypting it, since the server

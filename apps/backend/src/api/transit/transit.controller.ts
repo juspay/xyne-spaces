@@ -15,7 +15,8 @@ const unavailable = () => new ContractError(502, { error: 'Encryption service un
 // Base64 of a 65-byte uncompressed P-256 point (leading 0x04 encodes as 'B').
 const P256_POINT_BASE64 = /^B[A-Za-z0-9+/]{86}=$/;
 
-const registerLimiter = rateLimit({
+/** 30 registrations a minute per session; shared with the SDK API's copy of this route (api/sdk/transit.ts). */
+export const transitRegisterLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
   keyGenerator: (req): string => req.user?.sid ?? req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
@@ -61,7 +62,7 @@ export const transitServerKeys = controller(api.transit.serverKeys, async (input
 export const transitRegister = controller(
   api.transit.register,
   // A body that is not an object has no publicKey: the same answer as a bad one.
-  { rateLimit: registerLimiter, invalidRequest: badPublicKey },
+  { rateLimit: transitRegisterLimiter, invalidRequest: badPublicKey },
   async (input) => {
     const sid = input.user?.sid;
     if (!input.user || !sid) throw new ContractError(401, { error: 'Unauthorized' });

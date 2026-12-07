@@ -180,8 +180,8 @@ export class App {
       this.app.use(`/api/sdk/${version}`, createSdkRetiredRouter(version));
     }
 
-    // Public SDK API. Uses the same cookie-based auth as the dashboard via
-    // authMiddleware.authenticate. When disabled, nothing is mounted here
+    // Public SDK API. authenticateSdk: the dashboard's session login, which here also takes the
+    // session as a Bearer header (browser clients). When disabled, nothing is mounted here
     // and a request falls through to the app's own `notFoundHandler` further down.
     //
     // Two routers at the same prefix: the public one (version/health) is
