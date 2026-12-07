@@ -3,14 +3,17 @@ package expo.modules.xynetoast
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -52,7 +55,8 @@ interface ToastControllerDelegate {
  * Only the card takes touches. The window is wider and taller than it, and
  * another window never sees a touch that lands in this one, so a touch beside
  * the card — or anywhere on a toast that is leaving — is handed on to the
- * activity below, where it would have gone with no toast up.
+ * window that would have had it with no toast up: a sheet or dialog open over
+ * the activity, or the activity itself.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class ToastController(
@@ -124,7 +128,7 @@ class ToastController(
     // only identifies a sub-window's parent, and adding with it fails with BadTokenException.
     params.token = activity.window.attributes.token
     params.windowAnimations = 0
-    params.title = "XyneToast"
+    params.title = WINDOW_TITLE
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       params.fitInsetsTypes = 0
     }
@@ -168,15 +172,22 @@ class ToastController(
       card.layout(x, y, x + card.measuredWidth, y + card.measuredHeight)
     }
 
-    /** Whether the gesture under way began off the card, and so belongs to the activity. */
-    private var forwarding = false
+    /**
+     * The window a gesture that began off the card belongs to, picked at its
+     * first touch and kept to its end; `null` while the card has the gesture.
+     */
+    private var forwardTarget: View? = null
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
       if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-        forwarding = phase == Phase.EXITING || !inCard(event.x, event.y)
+        val offCard = phase == Phase.EXITING || !inCard(event.x, event.y)
+        forwardTarget = if (offCard) windowBelow(event.rawX, event.rawY) else null
       }
-      if (!forwarding) return super.dispatchTouchEvent(event)
-      forwardToActivity(event)
+      val target = forwardTarget ?: return super.dispatchTouchEvent(event)
+      forwardTo(target, event)
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        forwardTarget = null
+      }
       return true
     }
 
@@ -184,18 +195,50 @@ class ToastController(
   }
 
   private val rootOnScreen = IntArray(2)
-  private val decorOnScreen = IntArray(2)
+  private val targetOnScreen = IntArray(2)
+  private val targetFrame = Rect()
 
-  /** Replays a touch on the activity's window, at the same point on screen. */
-  private fun forwardToActivity(event: MotionEvent) {
+  /**
+   * The app window just beneath this toast that takes a touch at this point
+   * on screen: the topmost one under it that is showing, takes touches, and
+   * either covers the point or, as a modal dialog does, takes every touch.
+   *
+   * Handing everything to the activity sent a touch beside the card past an
+   * open sheet or dialog to the screen behind it. Windows are listed in the
+   * order they were added, which for the app's own windows is their order on
+   * screen. Before Android 10 they can't be listed, and the activity has it.
+   */
+  private fun windowBelow(screenX: Float, screenY: Float): View {
+    val activityWindow = activity.window.decorView
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return activityWindow
+    val windows = WindowInspector.getGlobalWindowViews()
+    val own = windows.indexOf(root)
+    for (index in own - 1 downTo 0) {
+      val window = windows[index]
+      val params = window.layoutParams as? WindowManager.LayoutParams ?: continue
+      if (!window.isShown || params.title?.toString() == WINDOW_TITLE) continue
+      if (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) continue
+      val takesEveryTouch = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL == 0
+      window.getGlobalVisibleRect(targetFrame)
+      if (takesEveryTouch || targetFrame.contains(screenX.toInt(), screenY.toInt())) return window
+    }
+    return activityWindow
+  }
+
+  /** Replays a touch on another window, at the same point on screen. */
+  private fun forwardTo(target: View, event: MotionEvent) {
+    // Closed part way through the gesture: the rest of it has nowhere to go.
+    if (!target.isAttachedToWindow) return
     root.getLocationOnScreen(rootOnScreen)
-    activity.window.decorView.getLocationOnScreen(decorOnScreen)
+    target.getLocationOnScreen(targetOnScreen)
     val moved = MotionEvent.obtain(event)
     moved.offsetLocation(
-      (rootOnScreen[0] - decorOnScreen[0]).toFloat(),
-      (rootOnScreen[1] - decorOnScreen[1]).toFloat(),
+      (rootOnScreen[0] - targetOnScreen[0]).toFloat(),
+      (rootOnScreen[1] - targetOnScreen[1]).toFloat(),
     )
-    activity.dispatchTouchEvent(moved)
+    // A window's root hands the touch to its activity or dialog first, as a
+    // touch arriving from the system would.
+    target.dispatchTouchEvent(moved)
     moved.recycle()
   }
 
@@ -450,5 +493,7 @@ class ToastController(
     const val PRESSED_SCALE = 0.98f
     /** px/s, as the platform's gesture detector reports it. */
     const val FLING_VELOCITY = 2000f
+    /** Every toast's window carries it, so a touch is never handed from one toast to another. */
+    const val WINDOW_TITLE = "XyneToast"
   }
 }
