@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { useDndContext } from '@dnd-kit/core';
 import type { VisibleChannel } from '../../../machines/stateMachine';
@@ -6,8 +6,13 @@ import SortableChannelItem from './SortableChannelItem';
 
 /** Groups longer than this render only the rows near the viewport. */
 export const VIRTUALIZE_THRESHOLD = 100;
-/** ChannelItemV2 is `h-9 mt-px`: 36px plus a 1px top margin. */
-const ROW_HEIGHT = 37;
+/**
+ * ChannelItemV2 is `h-9 mt-px`: 2.25rem plus a 1px top margin, so 37px at the default 16px root
+ * font. Read from the root font size rather than hardcoded, or a larger browser font setting
+ * makes rows taller than the slots they are placed in and they overlap.
+ */
+const readRowHeight = (): number =>
+  2.25 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) + 1;
 const OVERSCAN = 10;
 
 interface SidebarChannelListProps {
@@ -47,6 +52,7 @@ const findScrollParent = (el: HTMLElement): HTMLElement | null => {
 interface VirtualRowsProps extends SidebarChannelListProps {
   listEl: HTMLElement;
   scrollEl: HTMLElement;
+  rowHeight: number;
 }
 
 /**
@@ -55,7 +61,7 @@ interface VirtualRowsProps extends SidebarChannelListProps {
  * virtualizer is measured relative to the list's own top on every scroll and every layout
  * change in the scroller, so rows line up however the groups above it move.
  */
-const VirtualRows = ({ listEl, scrollEl, ...props }: VirtualRowsProps): ReactElement => {
+const VirtualRows = ({ listEl, scrollEl, rowHeight, ...props }: VirtualRowsProps): ReactElement => {
   const { channels } = props;
   const offsetInList = useCallback(
     () => scrollEl.getBoundingClientRect().top - listEl.getBoundingClientRect().top,
@@ -80,7 +86,7 @@ const VirtualRows = ({ listEl, scrollEl, ...props }: VirtualRowsProps): ReactEle
   const virtualizer = useVirtualizer({
     count: channels.length,
     getScrollElement: () => scrollEl,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: OVERSCAN,
     getItemKey: index => channels[index]?.id ?? index,
     rangeExtractor,
@@ -134,13 +140,21 @@ const VirtualRows = ({ listEl, scrollEl, ...props }: VirtualRowsProps): ReactEle
 const SidebarChannelList = (props: SidebarChannelListProps): ReactElement => {
   const { channels } = props;
   const virtualize = channels.length > VIRTUALIZE_THRESHOLD;
+  // Read whenever the list becomes virtual, which includes each time the group is opened.
+  const rowHeight = useMemo(() => (virtualize ? readRowHeight() : 0), [virtualize]);
   const listRef = useRef<HTMLDivElement>(null);
   const [elements, setElements] = useState<{ listEl: HTMLElement; scrollEl: HTMLElement } | null>(
     null,
   );
 
   useLayoutEffect(() => {
-    if (!virtualize || elements || !listRef.current) return;
+    // The list element goes away while the group is short, so forget it; otherwise growing past
+    // the threshold again would measure against the detached element and place no rows.
+    if (!virtualize) {
+      setElements(null);
+      return;
+    }
+    if (elements || !listRef.current) return;
     const scrollEl = findScrollParent(listRef.current);
     if (scrollEl) setElements({ listEl: listRef.current, scrollEl });
   }, [virtualize, elements]);
@@ -157,8 +171,8 @@ const SidebarChannelList = (props: SidebarChannelListProps): ReactElement => {
 
   return (
     // Reserves the full height until the scroller is known, so the group opens at its real size.
-    <div ref={listRef} style={elements ? undefined : { height: channels.length * ROW_HEIGHT }}>
-      {elements && <VirtualRows {...props} {...elements} />}
+    <div ref={listRef} style={elements ? undefined : { height: channels.length * rowHeight }}>
+      {elements && <VirtualRows {...props} {...elements} rowHeight={rowHeight} />}
     </div>
   );
 };
