@@ -1,7 +1,12 @@
 import { z } from "zod";
 import {
   DEFAULT_REPO_CONFIGS,
+  GitScopeError,
+  bakedReposMissingFromProfile,
   buildEffectiveRepoConfigs,
+  gitScopeReposForProfile,
+  repoAddressProblem,
+  templateRuleMessage,
   type RepoConfigMap,
   type RepoConfigOverride,
   type RepoSetupConfig,
@@ -87,6 +92,62 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
   const issue = parsed.error.issues[0];
   const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
   return { ok: false, error: `${where}${issue?.message ?? "invalid config"}` };
+}
+
+/**
+ * What each template's disk holds, for the template rule. The one place that
+ * knows where that comes from: the save check and the list signer both ask
+ * here, so they cannot disagree. Today it is the built-in profiles that ship
+ * in code (a template holds the repos of the built-ins that name it).
+ */
+export function templateDiskRecord(): RepoConfigMap {
+  return DEFAULT_REPO_CONFIGS;
+}
+
+/**
+ * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
+ * shape:
+ *  - no repo address may carry a login, a query or a fragment. The profile
+ *    keeps the address as plain text and shows it to everyone who can see the
+ *    profile, so a token must never be written there. The error names the
+ *    field, never the address.
+ *  - every address must be one the signer can put on a list (reducible to
+ *    host/path), so a profile that could never be signed is refused when it is
+ *    written and not later at sandbox creation.
+ *  - the template rule: the profile's template must hold no code other than
+ *    this profile's repos (the signer repeats it for rows saved before the rule).
+ * Both save routes use this. Stored rows are still read with
+ * parseRepoSetupConfig, so nothing already saved disappears.
+ */
+export function parseRepoSetupConfigForSave(
+  input: unknown,
+  key = "",
+  builtIns: RepoConfigMap = templateDiskRecord(),
+): RepoConfigParseResult {
+  const parsed = parseRepoSetupConfig(input);
+  if (!parsed.ok) return parsed;
+  const refuse = (field: string, problem: string): RepoConfigParseResult => ({
+    ok: false,
+    error: `${field} ${problem}; a repository address must not carry a login, a query or a fragment`,
+  });
+  const mainProblem = parsed.config.repoUrl ? repoAddressProblem(parsed.config.repoUrl) : null;
+  if (mainProblem) return refuse("repoUrl", mainProblem);
+  for (const [index, aux] of (parsed.config.auxRepos ?? []).entries()) {
+    const problem = repoAddressProblem(aux.url);
+    if (problem) return refuse(`auxRepos[${index}] ("${aux.name}").url`, problem);
+  }
+  try {
+    gitScopeReposForProfile(parsed.config);
+    // the template rule: a sandbox must hold no code other than its profile's repos
+    const missing = bakedReposMissingFromProfile(builtIns, parsed.config);
+    if (missing.length > 0) {
+      return { ok: false, error: templateRuleMessage(key || parsed.config.slug, parsed.config.template, missing) };
+    }
+  } catch (err) {
+    if (err instanceof GitScopeError) return { ok: false, error: err.message };
+    throw err;
+  }
+  return parsed;
 }
 
 export async function loadRepoConfigOverrides(): Promise<RepoConfigOverride[]> {
