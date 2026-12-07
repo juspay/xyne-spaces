@@ -24,8 +24,8 @@ function RoomFormatButtonComponent({
   inactiveColor,
   disabled,
 }: RoomFormatButtonProps): ReactElement {
-  const { styleState, selection } = useChatInputRichState();
-  const { inputRef } = useChatInputHandlers();
+  const { styleState } = useChatInputRichState();
+  const { inputRef, getSelection } = useChatInputHandlers();
   const { openLinkModal } = useChatInputActions();
   // Every style's state carries `isActive`; the editor's plain value (alignment) and its
   // custom style colours do not.
@@ -35,8 +35,8 @@ function RoomFormatButtonComponent({
   const press = useCallback((): void => {
     const input = inputRef.current;
     if (!input) return;
-    config.onPress({ input, selection, openLinkModal });
-  }, [config, inputRef, openLinkModal, selection]);
+    config.onPress({ input, selection: getSelection(), openLinkModal });
+  }, [config, getSelection, inputRef, openLinkModal]);
 
   return (
     <IconButton

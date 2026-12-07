@@ -3,11 +3,7 @@ import { useCallback, useRef, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import {
-  useChatInputActions,
-  useChatInputHandlers,
-  useChatInputRichState,
-} from '@/src/components/input-composer';
+import { useChatInputActions, useChatInputHandlers } from '@/src/components/input-composer';
 
 import {
   TYPING_BAR_ICON_SIZE,
@@ -35,8 +31,8 @@ export function RoomTools({
   focusFormatting?: boolean;
 }): ReactElement {
   const { setIsFormattingVisibleState, openLinkModal } = useChatInputActions();
-  const { inputRef } = useChatInputHandlers();
-  const { selection } = useChatInputRichState();
+  // The caret is read on press, so moving it doesn't re-render the tools.
+  const { inputRef, getSelection } = useChatInputHandlers();
   const color = colorOf(useCSSVariable('--color-spaces-muted'));
   const formattingRef = useRef<View>(null);
   useMountAccessibilityFocus(formattingRef, focusFormatting, TYPING_BAR_TOOLS_SWAP_MS);
@@ -46,7 +42,10 @@ export function RoomTools({
     [setIsFormattingVisibleState],
   );
   const mention = useCallback((): void => inputRef.current?.startMention('@'), [inputRef]);
-  const link = useCallback((): void => openLinkModal(selection), [openLinkModal, selection]);
+  const link = useCallback(
+    (): void => openLinkModal(getSelection()),
+    [getSelection, openLinkModal],
+  );
 
   return (
     <View className='flex-row items-center' style={ROW_STYLE}>

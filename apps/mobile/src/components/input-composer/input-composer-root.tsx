@@ -195,6 +195,7 @@ const RootComponent = ({
     selectionRef.current = next;
     setSelectionValue(next);
   }, []);
+  const getSelection = useCallback((): ChatInputSelection | null => selectionRef.current, []);
 
   const inputRef = useRef<EnrichedTextInputInstance | null>(null);
   const isInputFocusedRef = useRef(false);
@@ -851,6 +852,7 @@ const RootComponent = ({
       setHtmlState,
       setStyleState: setStyleStateValue,
       setSelection,
+      getSelection,
       notifyComposerNativeTextChange,
       notifyUserSelectionChange,
       flushDraftPersist,
@@ -869,6 +871,7 @@ const RootComponent = ({
       confirmSchedule,
       endTwinEdit,
       flushDraftPersist,
+      getSelection,
       insertEmoji,
       notifyComposerNativeTextChange,
       notifyUserSelectionChange,

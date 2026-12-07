@@ -157,6 +157,8 @@ export type ChatInputHandlers = {
   setHtmlState: (html: string) => void;
   setStyleState: (styleState: OnChangeStateEvent | null) => void;
   setSelection: (selection: ChatInputSelection | null) => void;
+  /** The caret as of the last selection event, for press handlers that must not re-render on every move. */
+  getSelection: () => ChatInputSelection | null;
   /** Apply pending cursor-at-end once native `onChangeText` has content. */
   notifyComposerNativeTextChange: (nativeText: string) => void;
   /** Abandon a pending cursor-at-end when the user moves their own caret. */
