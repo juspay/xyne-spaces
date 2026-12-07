@@ -48,8 +48,9 @@ import {
   customFieldColumns,
   customFieldValue,
   formatHms,
-  formatStageMove,
-  formatStageMoves,
+  maxStageMoves,
+  stageMoveHeaders,
+  stageMoveLabel,
   subIssueFields,
 } from './ticketColumns';
 import { isGuestVisible } from './guestVisibility';
@@ -80,6 +81,7 @@ import {
   type DeskMetricsDateBasis,
   type DeskMetricsPerDeskRow,
   type DeskMetricsSkippedDesk,
+  type DeskMetricsStageMove,
   type DeskMetricsTicketRow,
 } from '@xyne/shared';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
@@ -261,6 +263,17 @@ const formatTicketTimestamp = (epochMs: number): string =>
     minute: '2-digit',
   });
 
+/** One "Move N" group's cells (change, by, at, duration); dashes past the ticket's last move. */
+const stageMoveCells = (move: DeskMetricsStageMove | undefined): string[] =>
+  move
+    ? [
+        stageMoveLabel(move),
+        move.by ?? '—',
+        formatTicketTimestamp(move.at),
+        formatHms(move.seconds),
+      ]
+    : ['—', '—', '—', '—'];
+
 const HOUR_S = 3600;
 const DAY_S = 86400;
 // Recharts spaces ticks evenly in seconds, landing on values like 45000 ("1d 13h").
@@ -303,9 +316,6 @@ const tickIntervalFor = (pointCount: number): number => {
   if (pointCount <= 31) return 4;
   return Math.floor(pointCount / 6);
 };
-
-/** Moves listed in a table cell before the rest collapse into "+N more". */
-const MAX_STAGE_MOVES_SHOWN = 4;
 
 interface SeriesChart {
   rows: Array<Record<string, number | string>>;
@@ -442,6 +452,7 @@ const downloadCsv = (
 ): string => {
   const filename = 'desk-metrics.csv';
   const customKeys = customFieldColumns(tickets);
+  const moveCount = maxStageMoves(tickets);
   const headers = [
     'ID',
     'Title',
@@ -459,7 +470,7 @@ const downloadCsv = (
     'Created At',
     'Resolved At',
     'Resolved By',
-    'Stage Movement',
+    ...stageMoveHeaders(moveCount),
     'Age',
   ];
   const rows = tickets.map(t => [
@@ -482,7 +493,9 @@ const downloadCsv = (
     `"${formatTicketTimestamp(t.createdAt)}"`,
     t.resolvedAt !== null ? `"${formatTicketTimestamp(t.resolvedAt)}"` : '—',
     `"${(t.resolvedByName ?? '—').replace(/"/g, '""')}"`,
-    `"${(formatStageMoves(t.stageMoves) || '—').replace(/"/g, '""')}"`,
+    ...Array.from({ length: moveCount }, (_, m) => stageMoveCells(t.stageMoves?.[m]))
+      .flat()
+      .map(value => `"${value.replace(/"/g, '""')}"`),
     `${ageInDays(t.createdAt)}d`,
   ]);
   const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -900,6 +913,8 @@ const MetricsTicketTable = ({
   const pageRows = tickets.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const customFieldKeys = useMemo(() => customFieldColumns(tickets), [tickets]);
   const subIssueFieldNames = useMemo(() => subIssueFields(tickets), [tickets]);
+  // Over every ticket, not just this page, so the Move N columns don't change between pages.
+  const moveCount = useMemo(() => maxStageMoves(tickets), [tickets]);
   const hide = (column: string): boolean => !canSee(`column:${column}`);
   const canSeeField = (field: string): boolean => !hide(`field:${field}`);
   // The merged Sub Issue column shows while any of its fields may be seen.
@@ -974,11 +989,7 @@ const MetricsTicketTable = ({
             hide('rt') && '[&_td:nth-child(8)]:hidden [&_th:nth-child(8)]:hidden',
             hide('csat') && '[&_td:nth-child(9)]:hidden [&_th:nth-child(9)]:hidden',
             hide('tags') && '[&_td:nth-child(10)]:hidden [&_th:nth-child(10)]:hidden',
-            hide('createdAt') && '[&_td:nth-last-child(5)]:hidden [&_th:nth-last-child(5)]:hidden',
-            hide('resolvedAt') && '[&_td:nth-last-child(4)]:hidden [&_th:nth-last-child(4)]:hidden',
-            hide('resolvedBy') && '[&_td:nth-last-child(3)]:hidden [&_th:nth-last-child(3)]:hidden',
-            hide('stageMoves') && '[&_td:nth-last-child(2)]:hidden [&_th:nth-last-child(2)]:hidden',
-            hide('age') && '[&_td:nth-last-child(1)]:hidden [&_th:nth-last-child(1)]:hidden',
+            // Created At onwards hide per cell: the Move N column count varies.
           )}
         >
           <thead>
@@ -1028,19 +1039,37 @@ const MetricsTicketTable = ({
                   {key}
                 </th>
               ))}
-              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              <th
+                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('createdAt')}
+              >
                 Created At
               </th>
-              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              <th
+                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('resolvedAt')}
+              >
                 Resolved At
               </th>
-              <th className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              <th
+                className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('resolvedBy')}
+              >
                 Resolved By
               </th>
-              <th className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
-                Stage Movement
-              </th>
-              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              {stageMoveHeaders(moveCount).map(header => (
+                <th
+                  key={header}
+                  className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                  hidden={hide('stageMoves')}
+                >
+                  {header}
+                </th>
+              ))}
+              <th
+                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('age')}
+              >
                 Age
               </th>
             </tr>
@@ -1170,33 +1199,36 @@ const MetricsTicketTable = ({
                     </div>
                   </td>
                 ))}
-                <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
+                <td
+                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                  hidden={hide('createdAt')}
+                >
                   {formatTicketTimestamp(row.createdAt)}
                 </td>
-                <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
+                <td
+                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                  hidden={hide('resolvedAt')}
+                >
                   {row.resolvedAt !== null ? formatTicketTimestamp(row.resolvedAt) : '—'}
                 </td>
-                <td className='px-4 py-2 text-xs text-muted-foreground'>
+                <td className='px-4 py-2 text-xs text-muted-foreground' hidden={hide('resolvedBy')}>
                   <div className='max-w-[140px] truncate'>{row.resolvedByName ?? '—'}</div>
                 </td>
-                <td className='px-4 py-2 font-mono text-xs text-muted-foreground'>
-                  {row.stageMoves && row.stageMoves.length > 0 ? (
-                    <div
-                      className='flex flex-col gap-0.5 whitespace-nowrap'
-                      title={formatStageMoves(row.stageMoves)}
+                {Array.from({ length: moveCount }, (_, m) =>
+                  stageMoveCells(row.stageMoves?.[m]).map((value, c) => (
+                    <td
+                      key={`move-${m}-${c}`}
+                      className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                      hidden={hide('stageMoves')}
                     >
-                      {row.stageMoves.slice(0, MAX_STAGE_MOVES_SHOWN).map((move, i) => (
-                        <span key={`${i}:${move.at}`}>{formatStageMove(move)}</span>
-                      ))}
-                      {row.stageMoves.length > MAX_STAGE_MOVES_SHOWN && (
-                        <span>+{row.stageMoves.length - MAX_STAGE_MOVES_SHOWN} more</span>
-                      )}
-                    </div>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-                <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
+                      {value}
+                    </td>
+                  )),
+                )}
+                <td
+                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                  hidden={hide('age')}
+                >
                   {ageInDays(row.createdAt)}d
                 </td>
               </tr>

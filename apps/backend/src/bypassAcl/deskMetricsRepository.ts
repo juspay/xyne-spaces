@@ -1013,13 +1013,18 @@ export class DeskMetricsRepository {
             'from', m.from_stage,
             'to', m.to_stage,
             'at', (EXTRACT(EPOCH FROM m.moved_at) * 1000)::bigint,
-            'seconds', EXTRACT(EPOCH FROM (m.moved_at - COALESCE(m.prev_at, c.created_at)))::float
+            'seconds', EXTRACT(EPOCH FROM (m.moved_at - COALESCE(m.prev_at, c.created_at)))::float,
+            'byName', COALESCE(mu."displayName", mu.name),
+            'byAutomation', m.by_automation
           ) ORDER BY m.moved_at, m.id
         ) AS moves
         FROM (
           SELECT ta.id, ta."timestamp" AS moved_at,
             ta.value->>'oldValue' AS from_stage,
             ta.value->>'newValue' AS to_stage,
+            ta."updatedBy" AS by_id,
+            COALESCE(ta.value->>'isAutomation' = 'true' OR ta.value->>'source' = 'AUTOMATION', false)
+              AS by_automation,
             LAG(ta."timestamp") OVER (ORDER BY ta."timestamp", ta.id) AS prev_at
           FROM "public"."ticket_activities" ta
           WHERE ta."ticketId" = c."ticketId"
@@ -1028,6 +1033,7 @@ export class DeskMetricsRepository {
             AND ta.value->>'oldValue' IS DISTINCT FROM ta.value->>'newValue'
             AND ta.value->>'source' IS DISTINCT FROM 'STAGE_RECONSTRUCTION'
         ) m
+        LEFT JOIN "public"."users" mu ON mu.id = m.by_id
         -- Setting the first stage is not a move, but it still starts the clock for the next one.
         WHERE NULLIF(m.from_stage, '') IS NOT NULL AND NULLIF(m.to_stage, '') IS NOT NULL
       ) sm ON true`;
@@ -1061,7 +1067,14 @@ export class DeskMetricsRepository {
         resolved_by_id: string | null;
         resolved_by_name: string | null;
         resolved_by_automation: boolean | null;
-        stage_moves: Array<{ from: string; to: string; at: number; seconds: number | null }> | null;
+        stage_moves: Array<{
+          from: string;
+          to: string;
+          at: number;
+          seconds: number | null;
+          byName: string | null;
+          byAutomation: boolean;
+        }> | null;
         csat_value: { rating?: string; score?: number | string | null } | null;
         custom_fields: Record<string, string> | null;
         text_value_ids: Record<string, string> | null;
@@ -1179,6 +1192,8 @@ export class DeskMetricsRepository {
             to: move.to,
             at: move.at,
             seconds: move.seconds !== null && move.seconds >= 0 ? move.seconds : null,
+            // Automations log their creator as the actor, so credit the automation instead.
+            by: move.byAutomation ? 'Automation' : move.byName,
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: r.csat_value?.rating ?? null,
