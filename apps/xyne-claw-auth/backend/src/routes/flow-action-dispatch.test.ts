@@ -1,0 +1,371 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import { createHash } from "node:crypto";
+import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
+
+/**
+ * A route harness for the signed flow-click surface.
+ *
+ * POST /flow/agent/:principalId/action is the only way a card click reaches a
+ * run, and until now the whole 2,900-line module was tested by reading its
+ * source. This boots the REAL agentFlowActionRouter with the REAL
+ * verifyAgentFlowClick middleware and drives it with REAL ES256-signed click
+ * tokens, so the layered checks on the way to a dispatch are exercised rather
+ * than described.
+ *
+ * The `user-answer` action is the path driven here. It carries three
+ * independent proofs that the clicker is the card's subject, and a click has to
+ * pass all of them before any run starts:
+ *
+ *   1. verifyAgentFlowClick  the envelope's context.userId must be the token's sub
+ *   2. matchesCallerUserId   the card's baked subject must be the clicker
+ *   3. questionSet.userId    the SERVER-side question record must agree too
+ *
+ * Only the data layer and the outbound edges are stubbed. The middleware, the
+ * HMAC gate, the ownership ladder and the dispatch decision all run for real.
+ */
+
+const probes = vi.hoisted(() => ({
+  runFor: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
+}));
+const state = vi.hoisted(() => ({
+  /** The server-side question record `getQuestion` returns. */
+  question: null as null | Record<string, unknown>,
+  /** Whether the card's HMAC verifies. */
+  signatureOk: true,
+  keys: {} as Record<string, string>,
+}));
+
+vi.mock("../config.js", () => ({
+  CONFIG: {
+    internalUrl: "http://claw.invalid",
+    selfUrl: "https://auth.example.invalid",
+    xyneClawUrl: "http://claw.local",
+    spacesAppUrl: "https://spaces.invalid",
+    encryptionKey: "test-encryption-key-32-bytes-aaaaaa",
+    xyneClawS2sKey: "k",
+    get spacesDelegationPublicKeys() {
+      return state.keys;
+    },
+  },
+}));
+
+vi.mock("../logger.js", () => ({
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+  createTraceId: () => "trace-1",
+}));
+
+vi.mock("../db.js", () => ({
+  prisma: {
+    agent: {
+      findUnique: vi.fn(async () => ({ id: "agent-1", slug: "helper", name: "Helper", orgId: "org-1", spacesAppId: null, isDefault: false, config: null })),
+      findFirst: vi.fn(async () => ({ id: "agent-1", slug: "helper", name: "Helper", orgId: "org-1", spacesAppId: null, isDefault: false, config: null })),
+      findMany: vi.fn(async () => []),
+    },
+    user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
+  },
+}));
+
+vi.mock("../repositories/index.js", () => {
+  const empty = new Proxy({}, { get: () => vi.fn(async () => null) });
+  return new Proxy({}, { get: () => empty, has: () => true });
+});
+
+vi.mock("../crypto.js", () => ({ decrypt: vi.fn(() => "s"), encrypt: vi.fn(() => "a:b:c") }));
+
+vi.mock("../redis.js", () => {
+  const store = new Map<string, string>();
+  const known: Record<string, unknown> = {
+    set: async (...a: unknown[]) => {
+      const [k, v] = a as [string, string];
+      if (a.includes("NX") && store.has(k)) return null;
+      store.set(k, v);
+      return "OK";
+    },
+    get: async (...a: unknown[]) => store.get((a as [string])[0]) ?? null,
+    del: async (...a: unknown[]) => (store.delete((a as [string])[0]) ? 1 : 0),
+    exists: async (...a: unknown[]) => (store.has((a as [string])[0]) ? 1 : 0),
+  };
+  const conn = new Proxy(known, { get: (t, k: string) => (k in t ? t[k] : async () => null), has: () => true });
+  return { redisService: { getConnection: () => conn } };
+});
+
+// The clicker's Spaces id resolves to a canonical Claw user; anything else is
+// unresolvable, which is how the divergence cases below are built.
+vi.mock("../lib/users-jit.js", () => ({
+  resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string) =>
+    ({ "spaces-clicker": "u-clicker", "u-clicker": "u-clicker", "spaces-other": "u-other" } as Record<string, string>)[id],
+  ),
+  spacesUserIdForClawUser: vi.fn(async () => "spaces-clicker"),
+  ensureUserExists: vi.fn(async () => null),
+  getWorkspaceIdForUser: vi.fn(async () => "ws-1"),
+}));
+
+// The run boundary. Captures instead of running.
+vi.mock("../lib/run-control.js", () => ({
+  runFor: vi.fn(async (body: Record<string, unknown>, who: Record<string, unknown>) => {
+    probes.runFor.push({ body, who });
+    return { ok: true, sessionId: `sess-${probes.runFor.length}` };
+  }),
+  cancelRun: vi.fn(async () => ({ ok: true })),
+}));
+
+// The card HMAC and the server-side question record: both reached by dynamic
+// import inside the handler, so both are mockable here.
+vi.mock("./mcp.js", () => ({
+  verifyActionSignature: vi.fn(() => state.signatureOk),
+  verifyActionSignatureAny: vi.fn(() => state.signatureOk),
+  writeActionPayload: vi.fn(() => ({})),
+}));
+
+vi.mock("./pending-questions.js", () => ({
+  getQuestion: vi.fn(async () => state.question),
+  consumeQuestion: vi.fn(async () => state.question),
+  pendingQuestionsRouter: express.Router(),
+}));
+
+vi.mock("./webhook.js", () => ({
+  setSession: vi.fn(async () => undefined),
+  getSession: vi.fn(async () => null),
+  getSessionByConv: vi.fn(async () => null),
+  drainNextQueued: vi.fn(async () => undefined),
+  reconcileStoppedRuns: vi.fn(async () => ({})),
+  handleAutomationWebhook: vi.fn(async () => undefined),
+  fetchConversationHistory: vi.fn(async () => undefined),
+  threadAwarenessContext: vi.fn(() => ""),
+  webhookRouter: express.Router(),
+}));
+
+// The principal directory the click resolver cross-checks the token against.
+vi.mock("../lib/spaces-agent-client.js", () => ({
+  findPrincipalById: vi.fn(async () => ({
+    id: "p-1",
+    workspaceId: "ws-1",
+    orgId: "org-1",
+    clawAgentId: "agent-1",
+    name: "Helper",
+    botUserId: "bot-1",
+    status: "ACTIVE",
+  })),
+  primeAgentAuthFromEvent: vi.fn(async () => null),
+  getSpacesAuthForAgent: vi.fn(async () => null),
+  getAgentAuth: vi.fn(async () => null),
+}));
+
+vi.mock("../lib/spaces-bot.js", () => ({
+  getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot-1", token: "t" })),
+  botBearer: vi.fn(async () => "bearer"),
+  spacesBotUrl: vi.fn(() => "https://spaces.invalid"),
+}));
+
+vi.mock("../surfaces/spaces/client.js", () => ({
+  spacesAppFetchGet: vi.fn(async () => ({ ok: true, body: {} })),
+  spacesAppFetchPost: vi.fn(async () => ({ ok: true, body: {} })),
+}));
+
+vi.mock("../surfaces/spaces/post-message.js", () => ({
+  postAgentMessage: vi.fn(async () => ({ ok: true, messageId: "m-1" })),
+  editAgentMessage: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("@prisma/client", () => ({
+  Prisma: { JsonNull: Symbol("JsonNull") },
+  PrismaClient: class MockPrismaClient {},
+}));
+
+vi.mock("../services/storageService.js", () => ({
+  gcsService: {
+    uploadFile: vi.fn(async () => ({})),
+    getSignedUrl: vi.fn(async () => "https://storage.invalid/s"),
+    downloadFile: vi.fn(async () => Buffer.alloc(0)),
+    deleteFile: vi.fn(async () => undefined),
+  },
+}));
+
+const { agentFlowActionRouter } = await import("./flow-action.js");
+
+let baseUrl: string;
+let server: ReturnType<typeof express>;
+let signer: CryptoKey;
+let jtiSeq = 0;
+
+beforeAll(async () => {
+  server = express();
+  // main.ts sets req.rawBody via the json verify callback; the click token's
+  // `bh` covers these exact bytes, so the harness must do the same.
+  server.use(
+    express.json({
+      verify: (req: express.Request, _res: express.Response, buf: Buffer) => {
+        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    }),
+  );
+  server.use("/flow/agent", agentFlowActionRouter);
+  const listener = server.listen(0);
+  await new Promise<void>((resolve) => listener.on("listening", resolve));
+  const address = listener.address();
+  baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  (server as unknown as { _listener: unknown })._listener = listener;
+
+  const pair = await generateKeyPair("ES256", { extractable: true });
+  signer = pair.privateKey;
+  state.keys = { "spaces-1": await exportSPKI(pair.publicKey) };
+});
+
+afterAll(async () => {
+  const listener = (server as unknown as { _listener?: { close: (cb: () => void) => void } })._listener;
+  if (listener) await new Promise<void>((resolve) => listener.close(() => resolve()));
+});
+
+/** A real flow-click token over `bytes`, as Spaces mints one. */
+async function clickToken(bytes: Buffer, opts: { sub?: string; prp?: string } = {}): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({
+    ws: "ws-1",
+    pid: "p-1",
+    prp: opts.prp ?? "event:flow_action",
+    bh: createHash("sha256").update(bytes).digest("hex"),
+  })
+    .setProtectedHeader({ alg: "ES256", kid: "spaces-1", typ: "claw-event+jwt" })
+    .setIssuer("xyne-spaces")
+    .setAudience("xyne-claw-auth")
+    .setSubject(opts.sub ?? "spaces-clicker")
+    .setIssuedAt(now)
+    .setExpirationTime(now + 300)
+    .setJti(`jti-${++jtiSeq}`)
+    .sign(signer);
+}
+
+interface ClickOpts {
+  /** The subject baked into the card. */
+  cardUserId?: string;
+  /** The user named in the envelope (what verifyAgentFlowClick checks). */
+  envelopeUserId?: string;
+  /** The Spaces user the token is signed for. */
+  tokenSub?: string;
+  prp?: string;
+}
+
+/** Drive one user-answer click and return the runs it started. */
+async function clickUserAnswer(opts: ClickOpts = {}) {
+  probes.runFor.length = 0;
+  const n = ++jtiSeq;
+  const body = {
+    actionId: "submit-user-answer",
+    values: { answers: { q1: "because" } },
+    context: {
+      flowJSON: {
+        data: {
+          actionType: "user-answer",
+          questionId: `q-${n}`,
+          agentSlug: "helper",
+          spacesAppId: "app-1",
+          channelId: "c-1",
+          conversationId: `conv-${n}`,
+          userId: opts.cardUserId ?? "u-clicker",
+          signature: "card-hmac",
+        },
+      },
+      messageId: `m-${n}`,
+      conversationId: `conv-${n}`,
+      userId: opts.envelopeUserId ?? "spaces-clicker",
+    },
+  };
+  const bytes = Buffer.from(JSON.stringify(body), "utf8");
+  const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-spaces-event": await clickToken(bytes, {
+        ...(opts.tokenSub ? { sub: opts.tokenSub } : {}),
+        ...(opts.prp ? { prp: opts.prp } : {}),
+      }),
+    },
+    body: bytes,
+  });
+  // The handler answers before its dispatch tail finishes; wait for quiet.
+  for (let quiet = 0, waited = 0; quiet < 3 && waited < 2500; waited += 25) {
+    const before = probes.runFor.length;
+    await new Promise((r) => setTimeout(r, 25));
+    quiet = probes.runFor.length === before ? quiet + 1 : 0;
+  }
+  return { status: res.status, runs: probes.runFor };
+}
+
+beforeEach(() => {
+  probes.runFor.length = 0;
+  state.signatureOk = true;
+  // The server-side record agrees with the card by default.
+  state.question = {
+    questionId: "q",
+    userId: "u-clicker",
+    agentSlug: "helper",
+    channelId: "c-1",
+    conversationId: "conv",
+    // UserQuestion shape: `question` + `type`, not prompt/kind.
+    questions: [{ id: "q1", question: "why?", type: "open_ended", required: true }],
+  };
+});
+
+describe("the signed flow-click route reaches a run", () => {
+  it("dispatches a user-answer click for the card's subject", async () => {
+    const { status, runs } = await clickUserAnswer();
+    expect(status).toBe(200);
+    expect(runs).toHaveLength(1);
+    // Whichever way identity travels, the run is for this user.
+    const named = runs[0]!.who["userId"] ?? runs[0]!.body["userId"];
+    expect(named).toBe("u-clicker");
+  });
+
+  it("carries a sealed actor, so the run is not least-privilege", async () => {
+    const { runs } = await clickUserAnswer();
+    const { isVerifiedActor } = await import("../lib/run-actor.js");
+    expect(isVerifiedActor(runs[0]!.who["actor"])).toBe(true);
+  });
+});
+
+describe("a click has to pass every ownership proof before anything runs", () => {
+  it("refuses when the envelope names someone the token does not", async () => {
+    // verifyAgentFlowClick: context.userId must be the token's sub.
+    const { status, runs } = await clickUserAnswer({ envelopeUserId: "spaces-other" });
+    expect(status).toBe(401);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("refuses when the card's subject is not the clicker", async () => {
+    // matchesCallerUserId: the baked subject must be this clicker. The stored
+    // record is moved to the same user so it AGREES with the card — otherwise
+    // the questionSet.userId check below would catch this first and this test
+    // would pass without exercising the gate it names.
+    state.question = { ...(state.question as Record<string, unknown>), userId: "u-other" };
+    const { runs } = await clickUserAnswer({ cardUserId: "u-other" });
+    expect(runs).toHaveLength(0);
+  });
+
+  it("refuses when the server-side question belongs to someone else", async () => {
+    // The third proof: the stored record has to agree too.
+    state.question = { ...(state.question as Record<string, unknown>), userId: "u-other" };
+    const { status, runs } = await clickUserAnswer();
+    expect(status).toBe(403);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("refuses a card whose HMAC does not verify", async () => {
+    state.signatureOk = false;
+    const { status, runs } = await clickUserAnswer();
+    expect(status).toBe(422);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("starts nothing when the question set is already consumed", async () => {
+    state.question = null;
+    const { runs } = await clickUserAnswer();
+    expect(runs).toHaveLength(0);
+  });
+
+  it("refuses a token minted for another purpose", async () => {
+    const { status, runs } = await clickUserAnswer({ prp: "event:APP_MENTIONED" });
+    expect(status).toBe(401);
+    expect(runs).toHaveLength(0);
+  });
+});
