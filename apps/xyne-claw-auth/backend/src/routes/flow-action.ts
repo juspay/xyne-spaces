@@ -2513,7 +2513,27 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             fastMode: fastModeEnabled,
           };
 
-          const run = await runFor(dispatchPayload, { userId: goalUserId, ...(flowActor ? { actor: flowActor } : {}) });
+          // `goalUserId` is the card-baked form, which may be a legacy raw Spaces
+          // id; compare its CANONICAL form. The click guard above
+          // (`matchesCallerUserId(goalUserId)`) already proved the clicker is this
+          // card's subject — these two comparisons prove the canonical forms
+          // agree, since a card id resolves unscoped while an actor's user
+          // resolves workspace-scoped, and `agent.orgId` is the subject agent's
+          // org while the actor carries the principal agent's. A divergence keeps
+          // today's call rather than refusing a click.
+          //
+          // `dispatchPayload` itself is left intact: persistGoalStart stores it as
+          // the ActiveGoal runPayload the relooper replays, so only the copy
+          // handed to the boundary is stripped.
+          const goalSubjectUserId = await resolveCardUserId(goalUserId);
+          const run =
+            flowActor && flowActor.userId === goalSubjectUserId && flowActor.orgId === agent.orgId
+              ? await dispatchSpacesRun({
+                  actor: flowActor,
+                  subject: { userId: flowActor.userId, orgId: agent.orgId },
+                  body: stripIdentityFields(dispatchPayload),
+                })
+              : await runFor(dispatchPayload, { userId: goalUserId, ...(flowActor ? { actor: flowActor } : {}) });
 
           if (run.ok) {
             // Register session so /webhook/result can resolve agent context
@@ -2850,7 +2870,21 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             ...(planDocForCard ? { document: planDocForCard } : {}),
           }).catch(() => {});
 
-          const run = await runFor(dispatchPayload, { userId: planUserId, ...(flowActor ? { actor: flowActor } : {}) });
+          // Same rule as the goal card: the canonical form of the card's
+          // subject, and the subject agent's org, both compared against the actor
+          // before the shared boundary is used. `planUserId` comes from the
+          // server-side plan binding rather than the flow envelope, and
+          // `matchesCallerUserId(planUserId)` already proved it is this clicker.
+          // Divergence keeps today's call.
+          const planSubjectUserId = await resolveCardUserId(planUserId);
+          const run =
+            flowActor && flowActor.userId === planSubjectUserId && flowActor.orgId === agent.orgId
+              ? await dispatchSpacesRun({
+                  actor: flowActor,
+                  subject: { userId: flowActor.userId, orgId: agent.orgId },
+                  body: stripIdentityFields(dispatchPayload),
+                })
+              : await runFor(dispatchPayload, { userId: planUserId, ...(flowActor ? { actor: flowActor } : {}) });
 
           if (run.ok) {
             // Light the "working" pill immediately. Turn 2 is dispatched DIRECT through

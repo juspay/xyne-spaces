@@ -30,6 +30,8 @@ const probes = vi.hoisted(() => ({
   runFor: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   /** The shared boundary: dispatchSpacesRun ends up here with identity as args. */
   startRun: [] as Array<Record<string, unknown>>,
+  /** What persistGoalStart stored — the ActiveGoal payload a refire replays. */
+  persistedGoals: [] as Array<Record<string, unknown>>,
 }));
 const state = vi.hoisted(() => ({
   /** The server-side question record `getQuestion` returns. */
@@ -40,6 +42,10 @@ const state = vi.hoisted(() => ({
   scopedSuffix: "",
   /** Non-empty => the subject's org differs from the actor's. */
   subjectOrg: "",
+  /** The outstanding plan card `getActivePlanCard` returns. */
+  activePlan: null as null | Record<string, unknown>,
+  /** The conversation session, whose senderId owns the plan. */
+  priorCtx: null as null | Record<string, unknown>,
   keys: {} as Record<string, string>,
 }));
 
@@ -133,6 +139,38 @@ vi.mock("../lib/start-run.js", async (orig) => ({
   }),
 }));
 
+// Plan-approval server state: the outstanding card and its todos live here, and
+// the plan's owner comes from the conversation session (or a binding), never
+// from the submitted flow JSON.
+vi.mock("../lib/session-context.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  getActivePlanCard: vi.fn(async () => state.activePlan),
+  clearActivePlanCard: vi.fn(async () => undefined),
+  setPlanExecMeta: vi.fn(async () => undefined),
+  clearPlanExecMeta: vi.fn(async () => undefined),
+  normalizePlanTitle: vi.fn((t: string) => t),
+}));
+
+vi.mock("../lib/agent-widget-binding.js", () => ({
+  findPlanBindingByMessageId: vi.fn(async () => null),
+  readPlanBindingData: vi.fn(() => null),
+  consumePlanBinding: vi.fn(async () => true),
+}));
+
+// The goal relooper: `start-goal` normalises its condition here, asks for the
+// first turn's task, and persists the ActiveGoal the refire later replays.
+vi.mock("../services/goalRelooper.js", () => ({
+  normalizeGoalCondition: vi.fn((c: unknown) => String(c ?? "")),
+  handleSlashCommandBeforeRun: vi.fn(async () => ({
+    kind: "goalStarted",
+    firstTurnTask: "work towards the goal",
+    condition: "until done",
+  })),
+  persistGoalStart: vi.fn(async (args: Record<string, unknown>) => {
+    probes.persistedGoals.push(args);
+  }),
+}));
+
 // The card HMAC and the server-side question record: both reached by dynamic
 // import inside the handler, so both are mockable here.
 vi.mock("./mcp.js", () => ({
@@ -150,7 +188,7 @@ vi.mock("./pending-questions.js", () => ({
 vi.mock("./webhook.js", () => ({
   setSession: vi.fn(async () => undefined),
   getSession: vi.fn(async () => null),
-  getSessionByConv: vi.fn(async () => null),
+  getSessionByConv: vi.fn(async () => state.priorCtx),
   drainNextQueued: vi.fn(async () => undefined),
   reconcileStoppedRuns: vi.fn(async () => ({})),
   handleAutomationWebhook: vi.fn(async () => undefined),
@@ -331,9 +369,12 @@ async function clickUserAnswer(opts: ClickOpts = {}) {
 beforeEach(() => {
   probes.runFor.length = 0;
   probes.startRun.length = 0;
+  probes.persistedGoals.length = 0;
   state.signatureOk = true;
   state.scopedSuffix = "";
   state.subjectOrg = "";
+  state.activePlan = null;
+  state.priorCtx = null;
   // The server-side record agrees with the card by default.
   state.question = {
     questionId: "q",
@@ -479,5 +520,226 @@ describe("a click has to pass every ownership proof before anything runs", () =>
     const { status, runs } = await clickUserAnswer({ prp: "event:APP_MENTIONED" });
     expect(status).toBe(401);
     expect(runs).toHaveLength(0);
+  });
+});
+
+/**
+ * Site 12 — the `start-goal` card. Same S1 rule as the continuation runs, with
+ * one extra thing worth pinning: the ActiveGoal payload persisted for the
+ * relooper must keep its identity even though the dispatch body loses it.
+ */
+describe("site 12: the goal card goes through the shared boundary", () => {
+  /** Drive one start-goal click. No signed envelope => the legacy nonce path. */
+  async function clickStartGoal(opts: { cardUserId?: string } = {}) {
+    probes.runFor.length = 0;
+    probes.startRun.length = 0;
+    probes.persistedGoals.length = 0;
+    const n = ++jtiSeq;
+    const conv = `conv-g${n}`;
+    const body = {
+      actionId: "start-goal",
+      values: {},
+      context: {
+        flowJSON: {
+          data: {
+            actionType: "start-goal",
+            condition: "until the tests pass",
+            agentSlug: "helper",
+            spacesAppId: "app-1",
+            channelId: "c-1",
+            conversationId: conv,
+            userId: opts.cardUserId ?? "u-clicker",
+          },
+        },
+        messageId: `m-g${n}`,
+        conversationId: conv,
+        userId: "spaces-clicker",
+      },
+    };
+    const bytes = Buffer.from(JSON.stringify(body), "utf8");
+    const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-spaces-event": await clickToken(bytes) },
+      body: bytes,
+    });
+    const mine = <T extends { body?: Record<string, unknown> }>(xs: T[]) =>
+      xs.filter((x) => x.body?.["conversationId"] === conv);
+    const count = () =>
+      mine(probes.runFor).length + mine(probes.startRun as Array<{ body?: Record<string, unknown> }>).length;
+    for (let quiet = 0, waited = 0; quiet < 4 && waited < 2500; waited += 25) {
+      const before = count();
+      await new Promise((r) => setTimeout(r, 25));
+      quiet = count() === before ? quiet + 1 : 0;
+    }
+    return {
+      status: res.status,
+      runs: mine(probes.runFor),
+      viaBoundary: mine(probes.startRun as Array<{ body?: Record<string, unknown> }>) as Array<Record<string, unknown>>,
+    };
+  }
+
+  it("sends identity as an argument and strips it from the body", async () => {
+    const { status, runs, viaBoundary } = await clickStartGoal();
+    expect(status).toBe(200);
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(1);
+    const input = viaBoundary[0]!;
+    expect(input["authenticatedUserId"]).toBe("u-clicker");
+    expect(input["headerOrgId"]).toBe("org-1");
+    expect(input["body"]).not.toHaveProperty("userId");
+    expect(input["body"]).not.toHaveProperty("orgId");
+    const { isVerifiedActor } = await import("../lib/run-actor.js");
+    expect(isVerifiedActor(input["actor"])).toBe(true);
+  });
+
+  it("keeps the payload otherwise intact", async () => {
+    const { viaBoundary } = await clickStartGoal();
+    const body = viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["callbackUrl"]).toContain("/webhook/result");
+    expect(body["progressUrl"]).toContain("/webhook/progress");
+    expect(body["task"]).toBe("work towards the goal");
+    expect(body).toHaveProperty("fastMode");
+    expect(body).not.toHaveProperty("eventType");
+    expect(body).not.toHaveProperty("workspaceId");
+  });
+
+  it("still persists the goal with its identity, which the refire replays", async () => {
+    // The dispatch body is stripped; the stored ActiveGoal payload must NOT be,
+    // or the relooper's refire loses the user it belongs to.
+    await clickStartGoal();
+    expect(probes.persistedGoals).toHaveLength(1);
+    const stored = probes.persistedGoals[0]!;
+    expect(stored["userId"]).toBe("u-clicker");
+    expect(stored["orgId"]).toBe("org-1");
+    expect((stored["runPayload"] as Record<string, unknown>)["userId"]).toBe("u-clicker");
+  });
+
+  it("uses the boundary for a LEGACY card id clicked by its owner", async () => {
+    // Only works because eligibility compares the CANONICAL form of the baked
+    // id; comparing the baked form would refuse a legacy card's own owner.
+    const { runs, viaBoundary } = await clickStartGoal({ cardUserId: "spaces-clicker" });
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(1);
+    expect(viaBoundary[0]!["authenticatedUserId"]).toBe("u-clicker");
+  });
+
+  it("falls back to the old path when scoped and unscoped users disagree", async () => {
+    state.scopedSuffix = "-ws";
+    const { runs, viaBoundary } = await clickStartGoal({ cardUserId: "spaces-clicker" });
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.who["userId"]).toBe("spaces-clicker");
+    expect(runs[0]!.body["userId"]).toBe("spaces-clicker");
+  });
+
+  it("falls back to the old path when the subject's org is not the actor's", async () => {
+    state.subjectOrg = "org-OTHER";
+    const { runs, viaBoundary } = await clickStartGoal();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.body["orgId"]).toBe("org-OTHER");
+  });
+});
+
+/**
+ * Site 13 — the `plan-approval` card. Its subject has the strongest provenance
+ * of the four: the plan's owner comes from server-side state (a binding, else
+ * the conversation session), never from the submitted flow JSON.
+ */
+describe("site 13: the plan card goes through the shared boundary", () => {
+  async function clickPlanApproval(opts: { ownerUserId?: string } = {}) {
+    probes.runFor.length = 0;
+    probes.startRun.length = 0;
+    const n = ++jtiSeq;
+    const conv = `conv-p${n}`;
+    const messageId = `m-p${n}`;
+    // Server state: the outstanding card, and the session that owns the plan.
+    state.activePlan = { messageId, todos: [{ id: "t1", title: "Do the thing" }], title: "Plan" };
+    state.priorCtx = {
+      senderId: opts.ownerUserId ?? "u-clicker",
+      agentSlug: "helper",
+      spacesAppId: "app-1",
+      channelId: "c-1",
+      conversationId: conv,
+    };
+    const body = {
+      actionId: "plan-approve",
+      values: { plan: ["t1"] },
+      context: {
+        flowJSON: { data: { actionType: "plan-approval", agentSlug: "helper", conversationId: conv } },
+        messageId,
+        conversationId: conv,
+        userId: "spaces-clicker",
+      },
+    };
+    const bytes = Buffer.from(JSON.stringify(body), "utf8");
+    const res = await fetch(`${baseUrl}/flow/agent/p-1/action`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-spaces-event": await clickToken(bytes) },
+      body: bytes,
+    });
+    const mine = <T extends { body?: Record<string, unknown> }>(xs: T[]) =>
+      xs.filter((x) => x.body?.["conversationId"] === conv);
+    const count = () =>
+      mine(probes.runFor).length + mine(probes.startRun as Array<{ body?: Record<string, unknown> }>).length;
+    for (let quiet = 0, waited = 0; quiet < 4 && waited < 2500; waited += 25) {
+      const before = count();
+      await new Promise((r) => setTimeout(r, 25));
+      quiet = count() === before ? quiet + 1 : 0;
+    }
+    return {
+      status: res.status,
+      runs: mine(probes.runFor),
+      viaBoundary: mine(probes.startRun as Array<{ body?: Record<string, unknown> }>) as Array<Record<string, unknown>>,
+    };
+  }
+
+  it("sends identity as an argument and strips it from the body", async () => {
+    const { runs, viaBoundary } = await clickPlanApproval();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(1);
+    const input = viaBoundary[0]!;
+    expect(input["authenticatedUserId"]).toBe("u-clicker");
+    expect(input["headerOrgId"]).toBe("org-1");
+    expect(input["body"]).not.toHaveProperty("userId");
+    expect(input["body"]).not.toHaveProperty("orgId");
+    const { isVerifiedActor } = await import("../lib/run-actor.js");
+    expect(isVerifiedActor(input["actor"])).toBe(true);
+  });
+
+  it("keeps the payload otherwise intact", async () => {
+    const { viaBoundary } = await clickPlanApproval();
+    const body = viaBoundary[0]!["body"] as Record<string, unknown>;
+    expect(body["callbackUrl"]).toContain("/webhook/result");
+    expect(body["progressUrl"]).toContain("/webhook/progress");
+    expect(body["mode"]).toBe("auto");
+    expect(body["planContinuation"]).toBe(true);
+    expect(body["task"]).toContain("Do the thing");
+    expect(body).not.toHaveProperty("eventType");
+    expect(body).not.toHaveProperty("workspaceId");
+  });
+
+  it("uses the boundary for a LEGACY owner id held in server state", async () => {
+    const { runs, viaBoundary } = await clickPlanApproval({ ownerUserId: "spaces-clicker" });
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(1);
+    expect(viaBoundary[0]!["authenticatedUserId"]).toBe("u-clicker");
+  });
+
+  it("falls back to the old path when scoped and unscoped users disagree", async () => {
+    state.scopedSuffix = "-ws";
+    const { runs, viaBoundary } = await clickPlanApproval({ ownerUserId: "spaces-clicker" });
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.who["userId"]).toBe("spaces-clicker");
+    expect(runs[0]!.body["userId"]).toBe("spaces-clicker");
+  });
+
+  it("falls back to the old path when the subject's org is not the actor's", async () => {
+    state.subjectOrg = "org-OTHER";
+    const { runs, viaBoundary } = await clickPlanApproval();
+    expect(viaBoundary).toHaveLength(0);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.body["orgId"]).toBe("org-OTHER");
   });
 });
