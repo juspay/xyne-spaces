@@ -11,22 +11,24 @@
  * Open by calling:
  *   attachmentCitationPreviewStore.open({ attachmentId, fileName, mimeType, initialPage })
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { X, Download, FileText } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { fetchFile, downloadFile } from '../../services/clients/fileFetchService';
-import { CitationPdfViewer } from './CitationPdfViewer';
-import { DocxViewer } from './DocxViewer';
-import CsvViewer from './CsvViewer';
-import ExcelViewer from './ExcelViewer';
-import ReadmeViewer from './ReadmeViewer';
 import TxtViewer from './TxtViewer';
-import HtmlViewer from './HtmlViewer';
 import ImageViewer from './ImageViewer';
-import PptxFileViewer from './PptxFileViewer';
+import { DelayedSpinner } from '../ui/DelayedSpinner';
 import { DocumentOperationsProvider } from '../../contexts/DocumentOperationsContext';
 import type { DocumentOperations } from '../../contexts/DocumentOperationsContext';
 import { useScopedFind } from '../../hooks/useScopedFind';
+
+const CitationPdfViewer = lazy(() => import('./CitationPdfViewer'));
+const DocxViewer = lazy(() => import('./DocxViewer'));
+const CsvViewer = lazy(() => import('./CsvViewer'));
+const ExcelViewer = lazy(() => import('./ExcelViewer'));
+const ReadmeViewer = lazy(() => import('./ReadmeViewer'));
+const HtmlViewer = lazy(() => import('./HtmlViewer'));
+const PptxFileViewer = lazy(() => import('./PptxFileViewer'));
 
 // ----------------------------------------------------------------- store
 
@@ -384,7 +386,13 @@ const AttachmentCitationPreviewInner: React.FC = () => {
             {!loading && !fetchError && (
               // containerRef scopes useScopedFind's text search to the viewer area
               <div ref={containerRef} className='h-full' data-container-ref='true'>
-                {viewerElement}
+                <Suspense
+                  fallback={
+                    <DelayedSpinner className='flex h-full w-full items-center justify-center' />
+                  }
+                >
+                  {viewerElement}
+                </Suspense>
               </div>
             )}
           </div>

@@ -432,25 +432,27 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   };
 
   const handleEditInCanvas = (): void => {
-    try {
-      const sanitizedContent = sanitizeHtmlString(message.content);
-      const blocks = convertHtmlToBlocks(sanitizedContent);
-      // Navigate to new canvas route with state for editing message
-      void navigate('/chat/canvas/new', {
-        state: {
-          mode: 'edit-message',
-          messageId: message.messageId,
-          initialContent: blocks,
-          channelId: channelId,
-        },
-      });
-    } catch {
-      toast.error('Error', {
-        description:
-          'Failed to convert message to canvas format. The message may contain invalid formatting.',
-        duration: 3000,
-      });
-    }
+    void (async (): Promise<void> => {
+      try {
+        const sanitizedContent = sanitizeHtmlString(message.content);
+        const blocks = await convertHtmlToBlocks(sanitizedContent);
+        // Navigate to new canvas route with state for editing message
+        void navigate('/chat/canvas/new', {
+          state: {
+            mode: 'edit-message',
+            messageId: message.messageId,
+            initialContent: blocks,
+            channelId: channelId,
+          },
+        });
+      } catch {
+        toast.error('Error', {
+          description:
+            'Failed to convert message to canvas format. The message may contain invalid formatting.',
+          duration: 3000,
+        });
+      }
+    })();
   };
 
   const handlePinMessage = (): void => {
