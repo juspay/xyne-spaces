@@ -70,6 +70,17 @@ async function callbackActor(kind: "continuation" | "agentTrigger") {
   return r.actor;
 }
 
+/**
+ * The subject a self-acting caller passes: the actor's own identity, which is
+ * the only shape S1 authorizes. Written out rather than derived inside the
+ * boundary, because the whole point is that the caller states who the run is
+ * for and the boundary checks it.
+ */
+const selfOf = (actor: { userId: string; orgId?: string | undefined }) => ({
+  userId: actor.userId,
+  orgId: actor.orgId ?? "org-1",
+});
+
 beforeEach(() => {
   verifyEvent.mockReset();
   findRun.mockReset();
@@ -117,17 +128,109 @@ describe("schema: identity travels as an argument, never as a field", () => {
 
 // ── the dispatch boundary ─────────────────────────────────────────────────────
 
+describe("principal and subject are separate, and S1 is the only authorization", () => {
+  it("accepts a caller acting as itself", async () => {
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({ actor, subject: { userId: "u-1", orgId: "org-1" }, body: { task: "hi" } });
+    expect(r).toMatchObject({ ok: true });
+  });
+
+  it("refuses a caller acting for a DIFFERENT user", async () => {
+    // The card paths read their subject from a stored record, so this is the
+    // shape that would otherwise have made the run act as the clicker.
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({ actor, subject: { userId: "u-SOMEONE-ELSE", orgId: "org-1" }, body: { task: "hi" } });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+    expect(startRunMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller acting in a DIFFERENT org", async () => {
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({ actor, subject: { userId: "u-1", orgId: "org-OTHER" }, body: { task: "hi" } });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+    expect(startRunMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no user", { userId: "", orgId: "org-1" }],
+    ["no org", { userId: "u-1", orgId: "" }],
+  ])("refuses a subject with %s", async (_label, subject) => {
+    const actor = await flowCardActor();
+    expect(await dispatchSpacesRun({ actor, subject, body: { task: "hi" } })).toMatchObject({ ok: false, status: 403 });
+    expect(startRunMock).not.toHaveBeenCalled();
+  });
+
+  it("authorizes before it looks at the body", async () => {
+    // A body that would ALSO fail refuseBody must still report the 403, so a
+    // caller cannot learn about body policy it was never authorized to reach.
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({
+      actor,
+      subject: { userId: "u-OTHER", orgId: "org-1" },
+      body: { task: "hi", eventType: "automation", awakening: {} },
+    });
+    expect(r).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("the run acts as the SUBJECT, not the actor", async () => {
+    const actor = await flowCardActor();
+    await dispatchSpacesRun({ actor, subject: { userId: "u-1", orgId: "org-1" }, body: { task: "hi" } });
+    const input = startRunMock.mock.calls[0]?.[0] as { authenticatedUserId?: string; headerOrgId?: string };
+    expect(input.authenticatedUserId).toBe("u-1");
+    expect(input.headerOrgId).toBe("org-1");
+  });
+
+  it("both entry points gate identically", async () => {
+    const actor = await flowCardActor();
+    const bad = { actor, subject: { userId: "u-OTHER", orgId: "org-1" }, body: { task: "hi" } };
+    expect(await dispatchSpacesRun(bad)).toMatchObject({ ok: false, status: 403 });
+    expect(await prepareSpacesRun(bad)).toMatchObject({ ok: false, status: 403 });
+  });
+});
+
+describe("trusted workspace reaches the run without entering the body", () => {
+  it("passes subject.workspaceId as headerWorkspaceId", async () => {
+    const actor = await flowCardActor();
+    await dispatchSpacesRun({
+      actor,
+      subject: { userId: "u-1", orgId: "org-1", workspaceId: "ws-trusted" },
+      body: { task: "hi" },
+    });
+    const input = startRunMock.mock.calls[0]?.[0] as { headerWorkspaceId?: string; body: Record<string, unknown> };
+    expect(input.headerWorkspaceId).toBe("ws-trusted");
+    // And it is NOT smuggled into the body, which still carries no identity.
+    expect(input.body).not.toHaveProperty("workspaceId");
+  });
+
+  it("omits headerWorkspaceId entirely when the caller has none to prove", async () => {
+    const actor = await flowCardActor();
+    await dispatchSpacesRun({ actor, subject: { userId: "u-1", orgId: "org-1" }, body: { task: "hi" } });
+    expect(startRunMock.mock.calls[0]?.[0]).not.toHaveProperty("headerWorkspaceId");
+  });
+
+  it("still refuses a body that carries workspaceId, subject or not", async () => {
+    // The trusted channel does not create a body exemption.
+    const actor = await flowCardActor();
+    const r = await dispatchSpacesRun({
+      actor,
+      subject: { userId: "u-1", orgId: "org-1", workspaceId: "ws-trusted" },
+      body: { task: "hi", workspaceId: "ws-trusted" },
+    });
+    expect(r).toMatchObject({ ok: false, status: 400 });
+  });
+});
+
 describe("the boundary refuses body-supplied identity", () => {
   it.each(IDENTITY_FIELDS)("refuses %s on dispatch", async (field) => {
     const actor = await flowCardActor();
-    const r = await dispatchSpacesRun({ actor, body: { task: "hi", [field]: "x" } });
+    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", [field]: "x" } });
     expect(r).toMatchObject({ ok: false, status: 400 });
     expect(startRunMock).not.toHaveBeenCalled();
   });
 
   it("refuses it on the streaming path too", async () => {
     const actor = await flowCardActor();
-    const r = await prepareSpacesRun({ actor, body: { task: "hi", userId: "u" } });
+    const r = await prepareSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", userId: "u" } });
     expect(r).toMatchObject({ ok: false, status: 400 });
     expect(prepareRunMock).not.toHaveBeenCalled();
   });
@@ -136,14 +239,14 @@ describe("the boundary refuses body-supplied identity", () => {
 describe("privileged fields are refused unless the actor was granted them", () => {
   it("a flow card may send callbackUrl and progressUrl", async () => {
     const actor = await flowCardActor();
-    const r = await dispatchSpacesRun({ actor, body: { task: "hi", callbackUrl: "u", progressUrl: "p" } });
+    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", callbackUrl: "u", progressUrl: "p" } });
     expect(r.ok).toBe(true);
   });
 
   it("an agent trigger may send callbackUrl but NOT progressUrl", async () => {
     const actor = await callbackActor("agentTrigger");
-    expect((await dispatchSpacesRun({ actor, body: { task: "hi", callbackUrl: "u" } })).ok).toBe(true);
-    const r = await dispatchSpacesRun({ actor, body: { task: "hi", progressUrl: "p" } });
+    expect((await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", callbackUrl: "u" } })).ok).toBe(true);
+    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", progressUrl: "p" } });
     expect(r).toMatchObject({ ok: false, status: 400 });
     if (!r.ok) expect(r.error).toContain("progressUrl");
   });
@@ -151,7 +254,7 @@ describe("privileged fields are refused unless the actor was granted them", () =
   it("no actor here may send agentConfig, providerConfigs or sessionToken", async () => {
     for (const actor of [await flowCardActor(), await callbackActor("continuation"), await callbackActor("agentTrigger")]) {
       for (const field of ["agentConfig", "providerConfigs", "sessionToken"]) {
-        const r = await dispatchSpacesRun({ actor, body: { task: "hi", [field]: {} } });
+        const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", [field]: {} } });
         expect(r).toMatchObject({ ok: false, status: 400 });
       }
     }
@@ -161,32 +264,32 @@ describe("privileged fields are refused unless the actor was granted them", () =
 describe("eventType and triggerSource are checked by VALUE, not just by name", () => {
   it("a continuation may send APP_MENTIONED", async () => {
     const actor = await callbackActor("continuation");
-    expect((await dispatchSpacesRun({ actor, body: { task: "hi", eventType: "APP_MENTIONED" } })).ok).toBe(true);
+    expect((await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", eventType: "APP_MENTIONED" } })).ok).toBe(true);
   });
 
   it("a continuation may NOT send automation, the value that skips the ownership check", async () => {
     const actor = await callbackActor("continuation");
-    const r = await dispatchSpacesRun({ actor, body: { task: "hi", eventType: "automation" } });
+    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", eventType: "automation" } });
     expect(r).toMatchObject({ ok: false, status: 400 });
     if (!r.ok) expect(r.error).toContain("automation");
   });
 
   it("a flow card may not send eventType at all — it was never granted the field", async () => {
     const actor = await flowCardActor();
-    const r = await dispatchSpacesRun({ actor, body: { task: "hi", eventType: "APP_MENTIONED" } });
+    const r = await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", eventType: "APP_MENTIONED" } });
     expect(r).toMatchObject({ ok: false, status: 400 });
   });
 
   it("a non-string eventType is refused, never coerced", async () => {
     const actor = await callbackActor("continuation");
     for (const value of [["APP_MENTIONED"], { toString: () => "APP_MENTIONED" }, 1]) {
-      expect(await dispatchSpacesRun({ actor, body: { task: "hi", eventType: value } })).toMatchObject({ ok: false });
+      expect(await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", eventType: value } })).toMatchObject({ ok: false });
     }
   });
 
   it("none of these actors may name a triggerSource", async () => {
     for (const actor of [await flowCardActor(), await callbackActor("continuation")]) {
-      expect(await dispatchSpacesRun({ actor, body: { task: "hi", triggerSource: "slack" } })).toMatchObject({ ok: false });
+      expect(await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi", triggerSource: "slack" } })).toMatchObject({ ok: false });
     }
   });
 });
@@ -194,7 +297,7 @@ describe("eventType and triggerSource are checked by VALUE, not just by name", (
 describe("what reaches the run layer", () => {
   it("passes the sealed ACTOR, not capability booleans", async () => {
     const actor = await flowCardActor();
-    await dispatchSpacesRun({ actor, body: { task: "hi" } });
+    await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" } });
     const input = startRunMock.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(input["actor"]).toBe(actor);
     expect(input).not.toHaveProperty("skipOwnershipBackstop");
@@ -203,7 +306,7 @@ describe("what reaches the run layer", () => {
 
   it("identity goes as an argument and never in the body", async () => {
     const actor = await flowCardActor();
-    await dispatchSpacesRun({ actor, body: { task: "hi" } });
+    await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" } });
     const input = startRunMock.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(input["authenticatedUserId"]).toBe("u-1");
     expect(input["headerOrgId"]).toBe("org-1");
@@ -213,8 +316,8 @@ describe("what reaches the run layer", () => {
   it("both entry points run the SAME checks, so they cannot drift", async () => {
     const actor = await callbackActor("continuation");
     const bad = { task: "hi", eventType: "automation" };
-    expect(await dispatchSpacesRun({ actor, body: bad })).toMatchObject({ ok: false, status: 400 });
-    expect(await prepareSpacesRun({ actor, body: bad })).toMatchObject({ ok: false, status: 400 });
+    expect(await dispatchSpacesRun({ actor, subject: selfOf(actor), body: bad })).toMatchObject({ ok: false, status: 400 });
+    expect(await prepareSpacesRun({ actor, subject: selfOf(actor), body: bad })).toMatchObject({ ok: false, status: 400 });
     expect(startRunMock).not.toHaveBeenCalled();
     expect(prepareRunMock).not.toHaveBeenCalled();
   });
@@ -222,7 +325,7 @@ describe("what reaches the run layer", () => {
   it("forwards queued and queuePosition rather than swallowing them", async () => {
     startRunMock.mockResolvedValue({ ok: true, sessionId: "s", queued: true, queuePosition: 3 });
     const actor = await flowCardActor();
-    expect(await dispatchSpacesRun({ actor, body: { task: "hi" } })).toEqual({
+    expect(await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" } })).toEqual({
       ok: true, sessionId: "s", queued: true, queuePosition: 3,
     });
   });
@@ -230,7 +333,7 @@ describe("what reaches the run layer", () => {
   it("passes a run-layer refusal straight back", async () => {
     startRunMock.mockResolvedValue({ ok: false, status: 403, error: "nope" });
     const actor = await flowCardActor();
-    expect(await dispatchSpacesRun({ actor, body: { task: "hi" } })).toEqual({ ok: false, status: 403, error: "nope" });
+    expect(await dispatchSpacesRun({ actor, subject: selfOf(actor), body: { task: "hi" } })).toEqual({ ok: false, status: 403, error: "nope" });
   });
 });
 

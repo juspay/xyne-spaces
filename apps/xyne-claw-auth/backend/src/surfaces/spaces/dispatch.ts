@@ -52,8 +52,31 @@ export const GATED_BODY_FIELDS: readonly string[] = [
   ...new Set<string>([...PRIVILEGED_BODY_FIELDS, ...TRUST_BEARING_FIELDS]),
 ];
 
+/**
+ * Who a run is FOR, as distinct from who started it.
+ *
+ * The actor is the principal — the caller whose evidence we verified. The
+ * subject is the user the run acts as. They are usually the same person and
+ * sometimes not: a card someone else posted is actioned by a clicker who is not
+ * its owner. Collapsing the two would make the run act as the wrong user, so
+ * this is an argument of its own rather than something read off the actor.
+ *
+ * Every field here must come from TRUSTED SERVER-SIDE STATE — a signed token's
+ * claims, a row this service owns. Never from the dispatch body: that is what
+ * `rejectIdentityFields` exists to stop.
+ */
+export interface RunSubject {
+  userId: string;
+  orgId: string;
+  /** Scoping this run's workspace, when the caller has one it can prove. */
+  workspaceId?: string | undefined;
+}
+
 export interface SpacesDispatchInput {
+  /** The verified principal. Decides CAPABILITIES, never identity. */
   actor: VerifiedActor;
+  /** Who the run acts for. Decides IDENTITY, never capabilities. */
+  subject: RunSubject;
   body: Record<string, unknown>;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
 }
@@ -68,6 +91,35 @@ export type SpacesDispatchResult =
 export type SpacesPrepareResult =
   | { ok: true; prepared: PreparedRun }
   | { ok: false; status: number; error: string };
+
+/**
+ * May this actor start a run for this subject?
+ *
+ * S1 — SELF. The only rule implemented. The principal must BE the subject, in
+ * both user and org. Proven equality, not an assumption: callers whose subject
+ * comes from a stored record are refused here rather than quietly acting as the
+ * clicker.
+ *
+ * Anything else is a 403. There is deliberately no delegated form: proving that
+ * one user may act for another needs evidence this service does not yet have,
+ * and inventing it is how an authorization bug gets written. A caller that
+ * needs delegation must be refused until that evidence exists.
+ */
+function refuseSubject(input: SpacesDispatchInput): { status: number; error: string } | undefined {
+  const { actor, subject } = input;
+  if (!subject.userId || !subject.orgId) {
+    return { status: 403, error: "a run subject needs both a user and an org" };
+  }
+  if (subject.userId !== actor.userId) {
+    log.warn(`[spaces-dispatch] ${actor.kind} actor may not act for another user`);
+    return { status: 403, error: "this caller is not authorized to act for that user" };
+  }
+  if (subject.orgId !== actor.orgId) {
+    log.warn(`[spaces-dispatch] ${actor.kind} actor may not act in another org`);
+    return { status: 403, error: "this caller is not authorized to act in that organization" };
+  }
+  return undefined;
+}
 
 /**
  * The four body checks, in order, shared by both entry points so the JSON and
@@ -131,15 +183,24 @@ function runInput(input: SpacesDispatchInput, caps: ActorCapabilities, wantsSse:
     body: stripIdentityFields(input.body),
     isInternalRun: caps.runShaping,
     wantsSse,
+    // The ACTOR decides what the run may do.
     actor: input.actor,
-    authenticatedUserId: input.actor.userId,
-    headerOrgId: input.actor.orgId,
+    // The SUBJECT decides who it acts as. Taken from here and not from the
+    // actor, so the two can never be silently conflated — refuseSubject has
+    // already proved they agree.
+    authenticatedUserId: input.subject.userId,
+    headerOrgId: input.subject.orgId,
+    ...(input.subject.workspaceId ? { headerWorkspaceId: input.subject.workspaceId } : {}),
     ...(input.resolveSpacesAuth ? { resolveSpacesAuth: input.resolveSpacesAuth } : {}),
   };
 }
 
 export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<SpacesDispatchResult> {
   const caps = capabilitiesFor(input.actor);
+  // Authorization before shape: who this run acts as is decided before anything
+  // in the body is considered.
+  const unauthorized = refuseSubject(input);
+  if (unauthorized) return { ok: false, ...unauthorized };
   const refusal = refuseBody(input, caps);
   if (refusal) return { ok: false, ...refusal };
 
@@ -165,6 +226,10 @@ export async function dispatchSpacesRun(input: SpacesDispatchInput): Promise<Spa
  */
 export async function prepareSpacesRun(input: SpacesDispatchInput): Promise<SpacesPrepareResult> {
   const caps = capabilitiesFor(input.actor);
+  // Authorization before shape: who this run acts as is decided before anything
+  // in the body is considered.
+  const unauthorized = refuseSubject(input);
+  if (unauthorized) return { ok: false, ...unauthorized };
   const refusal = refuseBody(input, caps);
   if (refusal) return { ok: false, ...refusal };
 

@@ -330,10 +330,17 @@ function toRunSkill(skill: Prisma.SkillGetPayload<{ include: { files: true } }>)
   };
 }
 
-/** The agent's bot for this run: the workspace the caller named, else the agent's only one. */
-function runBotRef(clawAgentId: string, body: unknown): BotRef {
-  const ws = (body as { workspaceId?: unknown } | null)?.workspaceId;
-  return { clawAgentId, workspaceId: typeof ws === "string" && ws.trim() ? ws.trim() : null };
+/**
+ * The agent's bot for this run: the workspace the caller named, else the agent's
+ * only one.
+ *
+ * `trusted` is the server-side workspace (StartRunInput.headerWorkspaceId) and
+ * wins when present, because it was proved rather than asserted. A caller that
+ * passes none keeps the body behaviour unchanged.
+ */
+function runBotRef(clawAgentId: string, body: unknown, trusted?: string | undefined): BotRef {
+  const named = trusted ?? (body as { workspaceId?: unknown } | null)?.workspaceId;
+  return { clawAgentId, workspaceId: typeof named === "string" && named.trim() ? named.trim() : null };
 }
 
 async function resolveAgent(
@@ -416,6 +423,20 @@ export interface StartRunInput {
   browser?: BrowserRun | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
+  /**
+   * The workspace this run is scoped to, from TRUSTED SERVER-SIDE STATE only.
+   *
+   * It exists because the Spaces boundary refuses a body carrying identity, and
+   * `workspaceId` is one of those fields — so a caller that has a workspace it
+   * can prove (a signed event's `ws` claim, an ActiveGoal row) needs a way to
+   * hand it over that is not the body. This is that way.
+   *
+   * MUST NOT be set from request-body or any other caller-supplied input. The
+   * only writer is surfaces/spaces/dispatch.ts, from `subject.workspaceId`.
+   * Every other caller leaves it undefined and keeps reading `body.workspaceId`
+   * exactly as before.
+   */
+  headerWorkspaceId?: string | undefined;
   /**
    * Who is starting this run, if anyone proved it.
    *
@@ -1043,10 +1064,11 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           : "");
       // Automation/queued dispatch bodies may carry the hub's workspace;
       // without it a two-workspace user's identity resolution is ambiguous.
-      const bodyWorkspaceId = (body as { workspaceId?: unknown }).workspaceId;
+      // Trusted server-side workspace first, then the body, exactly as before.
+      const namedWorkspaceId = input.headerWorkspaceId ?? (body as { workspaceId?: unknown }).workspaceId;
       const hubWorkspaceHint =
-        typeof bodyWorkspaceId === "string" && bodyWorkspaceId.trim() ? bodyWorkspaceId.trim() : undefined;
-      sdlcAgentRunContext = parseSdlcAgentRunContext(
+        typeof namedWorkspaceId === "string" && namedWorkspaceId.trim() ? namedWorkspaceId.trim() : undefined;
+        sdlcAgentRunContext = parseSdlcAgentRunContext(
         await resolveSdlcHubContextForUser(
           resolved.userId,
           hubChannelId,
@@ -1388,7 +1410,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // this cannot be used to self-declare an unattended run from a browser.
     if (awakeningBlock) {
       try {
-        const bot = runBotRef(agent.id, body);
+        const bot = runBotRef(agent.id, body, input.headerWorkspaceId);
         const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
         const kind = String((awakeningBlock as Record<string, unknown>)["kind"] ?? "");
         const { setSession } = await import("../routes/webhook.js");
@@ -1467,7 +1489,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
 
     if (injectedCallbackUrl) {
       try {
-        const bot = runBotRef(agent.id, body);
+        const bot = runBotRef(agent.id, body, input.headerWorkspaceId);
         const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
         const sessionContext: SessionContext = {
           mentionedUserId: botUserId,
