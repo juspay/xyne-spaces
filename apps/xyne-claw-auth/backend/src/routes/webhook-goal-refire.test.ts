@@ -1,0 +1,443 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+
+/**
+ * A route harness for the goal refire — the turn-N dispatch that the relooper
+ * fires from POST /webhook/result when a goal is not yet met.
+ *
+ * It boots the REAL webhookRouter and drives the REAL /result handler. The
+ * relooper's decision is stubbed (it is a judge, not a trust boundary), but
+ * everything that matters here executes: the owner/actor equality guard, the
+ * real actorFromResultCallback sealing a real actor from the AgentRun row, and
+ * the dispatch itself.
+ *
+ * This harness deliberately pins TODAY's behaviour, including two things that
+ * are about to change:
+ *
+ *   - the refire dispatches through runFor, not the shared boundary
+ *   - the stored runPayload's providerConfigs are REPLAYED verbatim, which is
+ *     how decrypted credentials reach a turn-N run
+ *
+ * Pinning them now means the Stage 2 migration shows up as a visible diff in
+ * these expectations rather than as silence.
+ */
+
+const probes = vi.hoisted(() => ({
+  runFor: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
+  startRun: [] as Array<Record<string, unknown>>,
+  posted: [] as Array<Record<string, unknown>>,
+}));
+
+const state = vi.hoisted(() => ({
+  /** What the relooper decides for the finishing turn. */
+  decision: null as null | Record<string, unknown>,
+  /** The AgentRun row the real actor resolver reads. */
+  run: null as null | Record<string, unknown>,
+  /** The session context the /result handler resolves for this session. */
+  ctx: null as null | Record<string, unknown>,
+}));
+
+vi.mock("../config.js", () => ({
+  CONFIG: {
+    internalUrl: "http://claw.invalid",
+    selfUrl: "https://auth.example.invalid",
+    xyneClawUrl: "http://claw.local",
+    spacesAppUrl: "https://spaces.invalid",
+    encryptionKey: "test-encryption-key-32-bytes-aaaaaa",
+    xyneClawS2sKey: "k",
+    spacesDelegationPublicKeys: {},
+    runRecoveryMaxRetries: 1,
+    runRecoveryTimeoutMs: 1000,
+    runRecoveryBackoffMs: 10,
+  },
+}));
+
+vi.mock("../logger.js", () => ({
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+  createTraceId: () => "trace-1",
+}));
+
+vi.mock("../db.js", () => ({
+  prisma: {
+    agent: {
+      findUnique: vi.fn(async () => ({ id: "agent-1", slug: "helper", name: "Helper", orgId: "org-1", spacesAppId: null, isDefault: false, config: null })),
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+    },
+    user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
+  },
+}));
+
+// agentRunRepository.findBySessionId feeds the REAL actorFromResultCallback, so
+// the actor under test is genuinely sealed rather than a fixture.
+vi.mock("../repositories/index.js", () => {
+  // Any repository method the dispatch tail touches resolves to null; only
+  // findBySessionId is meaningful, because it feeds the real actor resolver.
+  const stub = (overrides: Record<string, unknown> = {}) =>
+    new Proxy(overrides, {
+      get: (t, k: string) => (k in t ? (t as Record<string, unknown>)[k] : vi.fn(async () => null)),
+      has: () => true,
+    });
+  const explicit: Record<string, unknown> = {
+    agentRunRepository: stub({ findBySessionId: vi.fn(async () => state.run) }),
+  };
+  return new Proxy(explicit, {
+    get: (t, k: string) => (k in t ? (t as Record<string, unknown>)[k] : stub()),
+    has: () => true,
+  });
+});
+// Override only findBySessionId; the module also exports clawMetricsFields and
+// others that webhook.ts imports, so the rest must come from the real module.
+vi.mock("../repositories/agentRunRepository.js", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return {
+    ...actual,
+    agentRunRepository: {
+      ...(actual["agentRunRepository"] as Record<string, unknown>),
+      findBySessionId: vi.fn(async () => state.run),
+    },
+  };
+});
+
+vi.mock("../crypto.js", () => ({ decrypt: vi.fn(() => "s"), encrypt: vi.fn(() => "a:b:c") }));
+
+vi.mock("../redis.js", () => {
+  const store = new Map<string, string>();
+  const known: Record<string, unknown> = {
+    set: async (...a: unknown[]) => {
+      const [k, v] = a as [string, string];
+      if (a.includes("NX") && store.has(k)) return null;
+      store.set(k, v);
+      return "OK";
+    },
+    get: async (...a: unknown[]) => store.get((a as [string])[0]) ?? null,
+    del: async (...a: unknown[]) => (store.delete((a as [string])[0]) ? 1 : 0),
+  };
+  const conn = new Proxy(known, { get: (t, k: string) => (k in t ? t[k] : async () => null), has: () => true });
+  return { redisService: { getConnection: () => conn } };
+});
+
+vi.mock("../lib/users-jit.js", () => ({
+  resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string) => id),
+  spacesUserIdForClawUser: vi.fn(async () => "spaces-u1"),
+  ensureUserExists: vi.fn(async () => null),
+  getWorkspaceIdForUser: vi.fn(async () => "ws-1"),
+}));
+
+// The two middlewares guarding /result. Both are satisfied upstream of anything
+// this harness is about, so both pass through.
+vi.mock("../lib/service-assertion.js", () => ({
+  requireRuntime: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireSpacesService: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireAnyService: (_req: unknown, _res: unknown, next: () => void) => next(),
+  callerService: vi.fn(() => "runtime"),
+  serviceAuthHeaders: vi.fn(() => ({})),
+  signWithServiceKey: vi.fn(() => "sig"),
+  verifyServiceAssertion: vi.fn(() => ({ ok: true })),
+}));
+
+vi.mock("../middleware/require-auth.js", () => ({
+  requireResultToken: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireClawAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
+// The relooper is a judge, not a trust boundary: its verdict is stubbed so the
+// guard and the dispatch below can be driven directly.
+vi.mock("../services/goalRelooper.js", () => ({
+  recordTurnAndDecide: vi.fn(async () => state.decision),
+  normalizeGoalCondition: vi.fn((c: unknown) => String(c ?? "")),
+  persistGoalStart: vi.fn(async () => undefined),
+  handleSlashCommandBeforeRun: vi.fn(async () => ({ kind: "goalStarted", firstTurnTask: "t", condition: "c" })),
+}));
+
+vi.mock("../lib/goal-phase.js", () => ({
+  postGoalPhase: vi.fn(async () => undefined),
+  USE_EPHEMERAL_PROGRESS: false,
+}));
+
+vi.mock("../lib/run-control.js", () => ({
+  runFor: vi.fn(async (body: Record<string, unknown>, who: Record<string, unknown>) => {
+    probes.runFor.push({ body, who });
+    return { ok: true, sessionId: `sess-r${probes.runFor.length}` };
+  }),
+  cancelRun: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("../lib/start-run.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  startRun: vi.fn(async (input: Record<string, unknown>) => {
+    probes.startRun.push(input);
+    return { ok: true, sessionId: `sess-b${probes.startRun.length}` };
+  }),
+}));
+
+// The reply-posting step the /result handler awaits BEFORE the goal hook. Left
+// unmocked it never resolves, so the relooper is never reached.
+vi.mock("../surfaces/spaces/attachments.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  prepareAgentResultForPosting: vi.fn(async (text: string) => ({ text, attachments: [] })),
+}));
+
+vi.mock("../surfaces/spaces/post-message.js", () => ({
+  postAgentMessage: vi.fn(async (_bot: unknown, msg: Record<string, unknown>) => {
+    probes.posted.push(msg);
+    return { ok: true, messageId: "m-1" };
+  }),
+  editAgentMessage: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("../lib/session-context.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  getSession: vi.fn(async () => state.ctx),
+  setSession: vi.fn(async () => undefined),
+  getSessionByConv: vi.fn(async () => state.ctx),
+  resolveSessionContext: vi.fn(async () => state.ctx),
+}));
+
+vi.mock("../lib/spaces-agent-client.js", () => ({
+  findPrincipalById: vi.fn(async () => null),
+  primeAgentAuthFromEvent: vi.fn(async () => null),
+  getSpacesAuthForAgent: vi.fn(async () => null),
+  getAgentAuth: vi.fn(async () => null),
+}));
+
+vi.mock("./servers.js", () => ({ isVisibleToUser: vi.fn(() => true), parseConnectorMeta: vi.fn(() => ({})) }));
+vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }));
+vi.mock("@prisma/client", () => ({ Prisma: { JsonNull: Symbol("JsonNull") }, PrismaClient: class {} }));
+vi.mock("../services/storageService.js", () => ({
+  gcsService: {
+    uploadFile: vi.fn(async () => ({})),
+    getSignedUrl: vi.fn(async () => "https://storage.invalid/s"),
+    downloadFile: vi.fn(async () => Buffer.alloc(0)),
+    deleteFile: vi.fn(async () => undefined),
+  },
+}));
+
+const { webhookRouter } = await import("./webhook.js");
+
+let baseUrl: string;
+let server: ReturnType<typeof express>;
+
+beforeAll(async () => {
+  server = express();
+  server.use(
+    express.json({
+      verify: (req: express.Request, _res: express.Response, buf: Buffer) => {
+        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    }),
+  );
+  server.use("/webhook", webhookRouter);
+  const listener = server.listen(0);
+  await new Promise<void>((resolve) => listener.on("listening", resolve));
+  const address = listener.address();
+  baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  (server as unknown as { _listener: unknown })._listener = listener;
+});
+
+afterAll(async () => {
+  const listener = (server as unknown as { _listener?: { close: (cb: () => void) => void } })._listener;
+  if (listener) await new Promise<void>((resolve) => listener.close(() => resolve()));
+});
+
+/** A stored runPayload shaped like the mention writer's — the widest of the three. */
+const MENTION_SHAPED_PAYLOAD = {
+  task: "turn 1",
+  context: "ctx",
+  conversationId: "conv-1",
+  channelId: "c-1",
+  agentSlug: "helper",
+  eventType: "USER_MENTIONED",
+  callbackUrl: "http://claw.invalid/claw/api/v1/webhook/result",
+  progressUrl: "http://claw.invalid/claw/api/v1/webhook/progress",
+  provider: "claude",
+  providerOrder: ["claude", "openai"],
+  providerOverride: { provider: "claude" },
+  // The credential material the mention writer persists today.
+  providerConfigs: { claude: { apiKey: "sk-PLAINTEXT-SECRET", model: "sonnet" } },
+  agentConfig: { replyFormat: "markdown" },
+  skills: [{ name: "s1", content: "..." }],
+  recordingRefs: [{ attachmentId: "abcdefgh", fileName: "v.mp4", mimeType: "video/mp4", fileSize: 10 }],
+  fastMode: false,
+};
+
+const OWNER = {
+  userId: "u-1",
+  orgId: "org-1",
+  agentSlug: "helper",
+  conversationId: "conv-1",
+  workspaceId: "ws-1",
+};
+
+function continueDecision(over: Record<string, unknown> = {}) {
+  return {
+    kind: "continue",
+    owner: { ...OWNER },
+    runPayload: { ...MENTION_SHAPED_PAYLOAD },
+    nextTurnTask: "turn 2 task",
+    replyToUser: "still working",
+    ...over,
+  };
+}
+
+/** POST a finished turn to /webhook/result and return what it dispatched. */
+async function finishTurn(sessionId = "s-1") {
+  probes.runFor.length = 0;
+  probes.startRun.length = 0;
+  probes.posted.length = 0;
+  const res = await fetch(`${baseUrl}/webhook/result`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-session-token": "tok" },
+    body: JSON.stringify({
+      sessionId,
+      status: "completed",
+      result: "I made progress on the goal.",
+    }),
+  });
+  const count = () => probes.runFor.length + probes.startRun.length + probes.posted.length;
+  for (let quiet = 0, waited = 0; quiet < 4 && waited < 3000; waited += 25) {
+    const before = count();
+    await new Promise((r) => setTimeout(r, 25));
+    quiet = count() === before ? quiet + 1 : 0;
+  }
+  return { status: res.status, runs: probes.runFor, viaBoundary: probes.startRun, posted: probes.posted };
+}
+
+beforeEach(() => {
+  probes.runFor.length = 0;
+  probes.startRun.length = 0;
+  probes.posted.length = 0;
+  state.decision = continueDecision();
+  // The AgentRun row the real actor resolver seals from. Agrees with OWNER.
+  state.run = { userId: "u-1", orgId: "org-1", agentSlug: "helper" };
+  state.ctx = {
+    conversationId: "conv-1",
+    agentSlug: "helper",
+    agentOrgId: "org-1",
+    agentId: "agent-1",
+    senderId: "u-1",
+    channelId: "c-1",
+    channelName: "c-1",
+    task: "turn 1",
+    mentionedUserId: "bot-1",
+    spacesAppId: "app-1",
+    spacesAppUserId: "bot-1",
+    responseMode: "conversation",
+    bot: { clawAgentId: "agent-1", workspaceId: "ws-1" },
+  };
+});
+
+describe("the goal refire dispatches turn N", () => {
+  it("fires exactly one dispatch, for the owner on the goal row", async () => {
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs.length + viaBoundary.length).toBe(1);
+    // TODAY: through runFor. After the Stage 2 migration this flips to the
+    // shared boundary and `runs` becomes empty.
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.who["userId"]).toBe("u-1");
+    expect(runs[0]!.body["userId"]).toBe("u-1");
+    expect(runs[0]!.body["orgId"]).toBe("org-1");
+  });
+
+  it("carries a genuinely sealed continuation actor", async () => {
+    const { runs } = await finishTurn();
+    const { isVerifiedActor } = await import("../lib/run-actor.js");
+    const actor = runs[0]!.who["actor"];
+    expect(isVerifiedActor(actor)).toBe(true);
+    expect(actor).toMatchObject({ kind: "continuation", userId: "u-1", orgId: "org-1" });
+  });
+
+  it("takes the next turn's task from the relooper, not the stored payload", async () => {
+    const { runs } = await finishTurn();
+    expect(runs[0]!.body["task"]).toBe("turn 2 task");
+  });
+
+  it("replays the stored payload's non-identity fields", async () => {
+    const { runs } = await finishTurn();
+    const body = runs[0]!.body;
+    expect(body["context"]).toBe("ctx");
+    expect(body["eventType"]).toBe("USER_MENTIONED");
+    expect(body["provider"]).toBe("claude");
+    expect(body["providerOrder"]).toEqual(["claude", "openai"]);
+    expect(body["providerOverride"]).toEqual({ provider: "claude" });
+  });
+});
+
+describe("the owner/actor equality guard", () => {
+  it.each([
+    ["user", { userId: "u-OTHER" }],
+    ["org", { orgId: "org-OTHER" }],
+    ["agent", { agentSlug: "other-agent" }],
+  ])("refuses the refire when the %s disagrees with the finishing run", async (_label, over) => {
+    state.decision = continueDecision({ owner: { ...OWNER, ...over } });
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(0);
+  });
+
+  it("refuses when the goal's conversation is not the finishing run's", async () => {
+    state.decision = continueDecision({ owner: { ...OWNER, conversationId: "conv-OTHER" } });
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(0);
+  });
+
+  it("refuses when the finishing run has no owner to prove", async () => {
+    state.run = { userId: null, orgId: null, agentSlug: "helper" };
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(0);
+  });
+
+  it("refuses when the goal row itself names no owner", async () => {
+    state.decision = continueDecision({ owner: { ...OWNER, userId: "", orgId: "" } });
+    const { runs, viaBoundary } = await finishTurn();
+    expect(runs).toHaveLength(0);
+    expect(viaBoundary).toHaveLength(0);
+  });
+});
+
+describe("what the stored payload does today, before the migration", () => {
+  it("REPLAYS decrypted provider credentials — the exposure Stage 2 removes", async () => {
+    // Pinning the defect deliberately. When Stage 2 lands, this expectation
+    // inverts to `not.toHaveProperty("providerConfigs")` and the plaintext
+    // assertion becomes `not.toContain`.
+    const { runs } = await finishTurn();
+    const body = runs[0]!.body;
+    expect(body).toHaveProperty("providerConfigs");
+    expect(JSON.stringify(body)).toContain("sk-PLAINTEXT-SECRET");
+  });
+
+  it("replays fields the continuation grant does not allow", async () => {
+    // These are why the current actor cannot authorize this payload: a
+    // USER_MENTIONED eventType plus agentConfig / skills / recordingRefs.
+    const { runs } = await finishTurn();
+    const body = runs[0]!.body;
+    expect(body["eventType"]).toBe("USER_MENTIONED");
+    expect(body).toHaveProperty("agentConfig");
+    expect(body).toHaveProperty("skills");
+    expect(body).toHaveProperty("recordingRefs");
+  });
+
+  it("passes an unknown stored field straight through", async () => {
+    // No normalisation today. Stage 2 fails closed on this instead.
+    state.decision = continueDecision({
+      runPayload: { ...MENTION_SHAPED_PAYLOAD, someFutureField: "whatever" },
+    });
+    const { runs } = await finishTurn();
+    expect(runs[0]!.body).toHaveProperty("someFutureField");
+  });
+
+  it("never lets the stored payload's identity override the row's", async () => {
+    // runPayloadOf strips userId/orgId/workspaceId before the refire is built,
+    // so a tampered stored blob cannot choose who the turn acts as.
+    state.decision = continueDecision({
+      runPayload: { ...MENTION_SHAPED_PAYLOAD, userId: "u-IMPOSTOR", orgId: "org-IMPOSTOR" },
+    });
+    const { runs } = await finishTurn();
+    expect(runs[0]!.body["userId"]).toBe("u-1");
+    expect(runs[0]!.body["orgId"]).toBe("org-1");
+  });
+});
