@@ -48,8 +48,9 @@ import {
   customFieldColumns,
   customFieldValue,
   formatHms,
-  formatStageMove,
-  formatStageMoves,
+  lastMoveInto,
+  movedIntoStages,
+  stageMoveHeaders,
   subIssueFields,
 } from './ticketColumns';
 import { isGuestVisible } from './guestVisibility';
@@ -80,6 +81,7 @@ import {
   type DeskMetricsDateBasis,
   type DeskMetricsPerDeskRow,
   type DeskMetricsSkippedDesk,
+  type DeskMetricsStageMove,
   type DeskMetricsTicketRow,
 } from '@xyne/shared';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
@@ -261,6 +263,12 @@ const formatTicketTimestamp = (epochMs: number): string =>
     minute: '2-digit',
   });
 
+/** One stage's cells (by, at, duration) from the move into it; dashes if the ticket never entered it. */
+const stageMoveCells = (move: DeskMetricsStageMove | undefined): string[] =>
+  move
+    ? [move.by ?? '—', formatTicketTimestamp(move.at), formatHms(move.seconds)]
+    : ['—', '—', '—'];
+
 const HOUR_S = 3600;
 const DAY_S = 86400;
 // Recharts spaces ticks evenly in seconds, landing on values like 45000 ("1d 13h").
@@ -303,9 +311,6 @@ const tickIntervalFor = (pointCount: number): number => {
   if (pointCount <= 31) return 4;
   return Math.floor(pointCount / 6);
 };
-
-/** Moves listed in a table cell before the rest collapse into "+N more". */
-const MAX_STAGE_MOVES_SHOWN = 4;
 
 interface SeriesChart {
   rows: Array<Record<string, number | string>>;
@@ -436,13 +441,19 @@ const trendLabels = (
   });
 };
 
-const downloadCsv = (tickets: DeskMetricsTicketRow[]): string => {
+const downloadCsv = (
+  tickets: DeskMetricsTicketRow[],
+  channelNameOf: (channelId: string) => string,
+  stageOrder: readonly string[],
+): string => {
   const filename = 'desk-metrics.csv';
   const customKeys = customFieldColumns(tickets);
+  const moveStages = movedIntoStages(tickets, stageOrder);
   const headers = [
     'ID',
     'Title',
     'Assignee',
+    'Channel',
     'Priority',
     'Stage',
     'Status',
@@ -450,17 +461,17 @@ const downloadCsv = (tickets: DeskMetricsTicketRow[]): string => {
     'RT',
     'CSAT',
     'Tags',
+    'Merged',
     ...customKeys,
     'Created At',
-    'Resolved At',
-    'Resolved By',
-    'Stage Movement',
+    ...stageMoveHeaders(moveStages),
     'Age',
   ];
   const rows = tickets.map(t => [
     t.xyneId ?? t.ticketId.slice(0, 8),
     `"${(t.title ?? '').replace(/"/g, '""')}"`,
     `"${(t.assigneeName ?? 'Unassigned').replace(/"/g, '""')}"`,
+    `"${channelNameOf(t.channelId).replace(/"/g, '""')}"`,
     t.priority,
     `"${(t.stageName ?? '—').replace(/"/g, '""')}"`,
     t.statusV2,
@@ -471,15 +482,17 @@ const downloadCsv = (tickets: DeskMetricsTicketRow[]): string => {
       .map(tg => `${tg.tagCategory}:${tg.tag}`)
       .join('; ')
       .replace(/"/g, '""')}"`,
+    t.hasMergedTickets ? 'Yes' : 'No',
     ...customKeys.map(k => `"${customFieldValue(t.customFields, k).replace(/"/g, '""')}"`),
     `"${formatTicketTimestamp(t.createdAt)}"`,
-    t.resolvedAt !== null ? `"${formatTicketTimestamp(t.resolvedAt)}"` : '—',
-    `"${(t.resolvedByName ?? '—').replace(/"/g, '""')}"`,
-    `"${(formatStageMoves(t.stageMoves) || '—').replace(/"/g, '""')}"`,
+    ...moveStages
+      .flatMap(stage => stageMoveCells(lastMoveInto(t.stageMoves, stage)))
+      .map(value => `"${value.replace(/"/g, '""')}"`),
     `${ageInDays(t.createdAt)}d`,
   ]);
   const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  // The BOM tells Excel the file is UTF-8; without it "—" and non-English text show as junk.
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -491,8 +504,8 @@ const downloadCsv = (tickets: DeskMetricsTicketRow[]): string => {
 
 const agentDisplayName = (row: DeskMetricsAgentRow): string => row.assigneeName ?? 'Unassigned';
 
-const resolvedRate = (row: DeskMetricsAgentRow): number | null =>
-  row.assigned > 0 ? row.resolved / row.assigned : null;
+const disposedRate = (row: DeskMetricsAgentRow): number | null =>
+  row.assigned > 0 ? row.disposed / row.assigned : null;
 
 const getAgentStageCount = (row: DeskMetricsAgentRow, stageName: string): number =>
   row.stageCounts
@@ -524,10 +537,8 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
     'Agent',
     'Assigned',
     ...stageNames.map(stageName => `Stage: ${stageName}`),
-    'Responded',
-    'Resolved',
-    'Reopened',
-    'Resolved %',
+    'Total Disposed',
+    'Disposed %',
     'Avg FRT',
     'Avg RT',
     'CSAT',
@@ -536,14 +547,12 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
     'Replies Sent',
   ];
   const rows = agents.map(a => {
-    const rate = resolvedRate(a);
+    const rate = disposedRate(a);
     return [
       `"${agentDisplayName(a).replace(/"/g, '""')}"`,
       a.assigned,
       ...stageNames.map(stageName => getAgentStageCount(a, stageName)),
-      a.responded,
-      a.resolved,
-      a.reopened,
+      a.disposed,
       rate !== null ? `${Math.round(rate * 100)}%` : '',
       formatHms(a.avgFrtSeconds),
       formatHms(a.avgRtSeconds),
@@ -554,7 +563,8 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
     ];
   });
   const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  // The BOM tells Excel the file is UTF-8; without it "—" and non-English text show as junk.
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -566,15 +576,13 @@ const downloadAgentCsv = (agents: DeskMetricsAgentRow[]): string => {
 
 type AgentMetricSortKey =
   | 'assigned'
-  | 'responded'
-  | 'resolved'
-  | 'reopened'
+  | 'disposed'
   | 'avgFrtSeconds'
   | 'avgRtSeconds'
   | 'csatAvgScore'
   | 'emailReplies';
 
-type AgentSortKey = 'assigneeName' | AgentMetricSortKey | 'resolvedRate' | `stage:${string}`;
+type AgentSortKey = 'assigneeName' | AgentMetricSortKey | 'disposedRate' | `stage:${string}`;
 
 const AGENT_COLUMNS: Array<{
   key: AgentSortKey;
@@ -590,24 +598,13 @@ const AGENT_COLUMNS: Array<{
     title: 'Tickets created in this range that are currently assigned to this agent',
   },
   {
-    key: 'responded',
-    label: 'Responded',
+    key: 'disposed',
+    label: 'Total Disposed',
     numeric: true,
-    title: 'Assigned tickets with a recorded first response',
+    title:
+      'Assigned tickets no longer open or in progress, e.g. PENDING, RESOLVED or CLOSED (any stage whose status is not To Do or Started)',
   },
-  {
-    key: 'resolved',
-    label: 'Resolved',
-    numeric: true,
-    title: 'Of those, how many reached a resolved stage',
-  },
-  {
-    key: 'reopened',
-    label: 'Reopened',
-    numeric: true,
-    title: 'Distinct assigned tickets reopened at least once within this range',
-  },
-  { key: 'resolvedRate', label: 'Resolved %', numeric: true },
+  { key: 'disposedRate', label: 'Disposed %', numeric: true, title: 'Total Disposed ÷ Assigned' },
   { key: 'avgFrtSeconds', label: 'Avg FRT', numeric: true, title: 'Average first response time' },
   { key: 'avgRtSeconds', label: 'Avg RT', numeric: true, title: 'Average resolution time' },
   { key: 'csatAvgScore', label: 'CSAT', numeric: true },
@@ -621,7 +618,7 @@ const AGENT_COLUMNS: Array<{
 
 const agentSortValue = (row: DeskMetricsAgentRow, key: AgentSortKey): string | number | null => {
   if (key === 'assigneeName') return agentDisplayName(row);
-  if (key === 'resolvedRate') return resolvedRate(row);
+  if (key === 'disposedRate') return disposedRate(row);
   if (key.startsWith('stage:')) return getAgentStageCount(row, key.slice('stage:'.length));
   return row[key as AgentMetricSortKey];
 };
@@ -792,7 +789,7 @@ const MetricsAgentTable = ({
           </thead>
           <tbody>
             {pageRows.map((row, i) => {
-              const rate = resolvedRate(row);
+              const rate = disposedRate(row);
               return (
                 <tr
                   key={row.assigneeId ?? '__unassigned__'}
@@ -837,13 +834,7 @@ const MetricsAgentTable = ({
                     </td>
                   ))}
                   <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
-                    {row.responded}
-                  </td>
-                  <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
-                    {row.resolved}
-                  </td>
-                  <td className='whitespace-nowrap px-4 py-2 text-right font-mono text-xs tabular-nums text-foreground'>
-                    {row.reopened}
+                    {row.disposed}
                   </td>
                   <td className='whitespace-nowrap px-4 py-2 text-right'>
                     {rate === null ? (
@@ -895,6 +886,8 @@ const MetricsAgentTable = ({
 
 const MetricsTicketTable = ({
   tickets,
+  channelNameOf,
+  stageOrder,
   onDownload,
   onTicketClick,
   onAssigneeClick,
@@ -902,6 +895,9 @@ const MetricsTicketTable = ({
   trackMetadata,
 }: {
   tickets: DeskMetricsTicketRow[];
+  channelNameOf: (channelId: string) => string;
+  /** The desk board's stage names in board order: the order of the per-stage column groups. */
+  stageOrder: readonly string[];
   onDownload: () => void;
   onTicketClick: (ticket: DeskMetricsTicketRow) => void;
   onAssigneeClick: (assigneeId: string) => void;
@@ -914,6 +910,8 @@ const MetricsTicketTable = ({
   const pageRows = tickets.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const customFieldKeys = useMemo(() => customFieldColumns(tickets), [tickets]);
   const subIssueFieldNames = useMemo(() => subIssueFields(tickets), [tickets]);
+  // Over every ticket, not just this page, so the stage columns don't change between pages.
+  const moveStages = useMemo(() => movedIntoStages(tickets, stageOrder), [tickets, stageOrder]);
   const hide = (column: string): boolean => !canSee(`column:${column}`);
   const canSeeField = (field: string): boolean => !hide(`field:${field}`);
   // The merged Sub Issue column shows while any of its fields may be seen.
@@ -978,20 +976,17 @@ const MetricsTicketTable = ({
         <table
           className={cn(
             'w-full text-sm',
+            // Column 4 is Channel, which has no guest setting.
             hide('id') && '[&_td:nth-child(1)]:hidden [&_th:nth-child(1)]:hidden',
             hide('title') && '[&_td:nth-child(2)]:hidden [&_th:nth-child(2)]:hidden',
             hide('assignee') && '[&_td:nth-child(3)]:hidden [&_th:nth-child(3)]:hidden',
-            hide('priority') && '[&_td:nth-child(4)]:hidden [&_th:nth-child(4)]:hidden',
-            hide('stage') && '[&_td:nth-child(5)]:hidden [&_th:nth-child(5)]:hidden',
-            hide('frt') && '[&_td:nth-child(6)]:hidden [&_th:nth-child(6)]:hidden',
-            hide('rt') && '[&_td:nth-child(7)]:hidden [&_th:nth-child(7)]:hidden',
-            hide('csat') && '[&_td:nth-child(8)]:hidden [&_th:nth-child(8)]:hidden',
-            hide('tags') && '[&_td:nth-child(9)]:hidden [&_th:nth-child(9)]:hidden',
-            hide('createdAt') && '[&_td:nth-last-child(5)]:hidden [&_th:nth-last-child(5)]:hidden',
-            hide('resolvedAt') && '[&_td:nth-last-child(4)]:hidden [&_th:nth-last-child(4)]:hidden',
-            hide('resolvedBy') && '[&_td:nth-last-child(3)]:hidden [&_th:nth-last-child(3)]:hidden',
-            hide('stageMoves') && '[&_td:nth-last-child(2)]:hidden [&_th:nth-last-child(2)]:hidden',
-            hide('age') && '[&_td:nth-last-child(1)]:hidden [&_th:nth-last-child(1)]:hidden',
+            hide('priority') && '[&_td:nth-child(5)]:hidden [&_th:nth-child(5)]:hidden',
+            hide('stage') && '[&_td:nth-child(6)]:hidden [&_th:nth-child(6)]:hidden',
+            hide('frt') && '[&_td:nth-child(7)]:hidden [&_th:nth-child(7)]:hidden',
+            hide('rt') && '[&_td:nth-child(8)]:hidden [&_th:nth-child(8)]:hidden',
+            hide('csat') && '[&_td:nth-child(9)]:hidden [&_th:nth-child(9)]:hidden',
+            hide('tags') && '[&_td:nth-child(10)]:hidden [&_th:nth-child(10)]:hidden',
+            // Created At onwards hide per cell: the Move N column count varies.
           )}
         >
           <thead>
@@ -1004,6 +999,9 @@ const MetricsTicketTable = ({
               </th>
               <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
                 Assignee
+              </th>
+              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+                Channel
               </th>
               <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
                 Priority
@@ -1023,6 +1021,12 @@ const MetricsTicketTable = ({
               <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
                 Tags
               </th>
+              <th
+                className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                title='Yes if other tickets were merged into this one. The merged tickets are archived, so they are not listed.'
+              >
+                Merged
+              </th>
               {customFieldKeys.map(key => (
                 <th
                   key={key}
@@ -1032,19 +1036,25 @@ const MetricsTicketTable = ({
                   {key}
                 </th>
               ))}
-              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              <th
+                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('createdAt')}
+              >
                 Created At
               </th>
-              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
-                Resolved At
-              </th>
-              <th className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
-                Resolved By
-              </th>
-              <th className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
-                Stage Movement
-              </th>
-              <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
+              {stageMoveHeaders(moveStages).map(header => (
+                <th
+                  key={header}
+                  className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                  hidden={hide('stageMoves')}
+                >
+                  {header}
+                </th>
+              ))}
+              <th
+                className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                hidden={hide('age')}
+              >
                 Age
               </th>
             </tr>
@@ -1114,6 +1124,11 @@ const MetricsTicketTable = ({
                     <div className='max-w-[140px] truncate'>Unassigned</div>
                   )}
                 </td>
+                <td className='px-4 py-2 text-xs text-muted-foreground'>
+                  <div className='max-w-[180px] truncate' title={channelNameOf(row.channelId)}>
+                    {channelNameOf(row.channelId)}
+                  </div>
+                </td>
                 <td className='whitespace-nowrap px-4 py-2'>
                   <span
                     className={cn(
@@ -1155,6 +1170,9 @@ const MetricsTicketTable = ({
                     <span className='text-xs text-muted-foreground'>—</span>
                   )}
                 </td>
+                <td className='whitespace-nowrap px-4 py-2 text-xs text-muted-foreground'>
+                  {row.hasMergedTickets ? 'Yes' : 'No'}
+                </td>
                 {customFieldKeys.map(key => (
                   <td
                     key={key}
@@ -1166,33 +1184,27 @@ const MetricsTicketTable = ({
                     </div>
                   </td>
                 ))}
-                <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
+                <td
+                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                  hidden={hide('createdAt')}
+                >
                   {formatTicketTimestamp(row.createdAt)}
                 </td>
-                <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
-                  {row.resolvedAt !== null ? formatTicketTimestamp(row.resolvedAt) : '—'}
-                </td>
-                <td className='px-4 py-2 text-xs text-muted-foreground'>
-                  <div className='max-w-[140px] truncate'>{row.resolvedByName ?? '—'}</div>
-                </td>
-                <td className='px-4 py-2 font-mono text-xs text-muted-foreground'>
-                  {row.stageMoves && row.stageMoves.length > 0 ? (
-                    <div
-                      className='flex flex-col gap-0.5 whitespace-nowrap'
-                      title={formatStageMoves(row.stageMoves)}
+                {moveStages.flatMap(stage =>
+                  stageMoveCells(lastMoveInto(row.stageMoves, stage)).map((value, c) => (
+                    <td
+                      key={`${stage}-${c}`}
+                      className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                      hidden={hide('stageMoves')}
                     >
-                      {row.stageMoves.slice(0, MAX_STAGE_MOVES_SHOWN).map((move, i) => (
-                        <span key={`${i}:${move.at}`}>{formatStageMove(move)}</span>
-                      ))}
-                      {row.stageMoves.length > MAX_STAGE_MOVES_SHOWN && (
-                        <span>+{row.stageMoves.length - MAX_STAGE_MOVES_SHOWN} more</span>
-                      )}
-                    </div>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-                <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
+                      {value}
+                    </td>
+                  )),
+                )}
+                <td
+                  className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'
+                  hidden={hide('age')}
+                >
                   {ageInDays(row.createdAt)}d
                 </td>
               </tr>
@@ -1671,6 +1683,12 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
     for (const desk of availableDesks) map.set(desk.id, desk.name);
     return map;
   }, [channelId, channelName, availableDesks]);
+  const channelNameOf = useCallback(
+    (id: string): string => deskNameById.get(id) ?? id,
+    [deskNameById],
+  );
+  // Board order (availableStages is sorted by sequenceNumber), for the per-stage column groups.
+  const stageOrder = useMemo(() => availableStages.map(stage => stage.name), [availableStages]);
 
   // Stage and custom fields differ per board; desk needs several desks; tag:* follows chart:tags.
   // resolutionTrend lives outside this dropdown, as its own fixed card below the ticket table.
@@ -1925,9 +1943,9 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
 
   const handleDownload = useCallback(() => {
     if (!data?.tickets) return;
-    const filename = downloadCsv(data.tickets);
+    const filename = downloadCsv(data.tickets, channelNameOf, stageOrder);
     showDownloadCompleteToast(filename);
-  }, [data?.tickets]);
+  }, [data?.tickets, channelNameOf, stageOrder]);
 
   const agents = useMemo(() => data?.agents ?? [], [data?.agents]);
 
@@ -3352,6 +3370,8 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                     {data.tickets.length > 0 && canSee('ticketTable') && (
                       <MetricsTicketTable
                         tickets={data.tickets}
+                        channelNameOf={channelNameOf}
+                        stageOrder={stageOrder}
                         onDownload={handleDownload}
                         onTicketClick={onTicketClick}
                         onAssigneeClick={handleAssigneeClick}
