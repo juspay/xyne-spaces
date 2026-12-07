@@ -1,0 +1,13 @@
+# Lima VM that runs Claw's Kata sandbox stack on a Mac (Apple M3 or newer, macOS 15+); kata/up.sh
+# creates it. Kata needs /dev/kvm; OrbStack doesn't expose it, but Lima's vz VMs can with nested
+# virtualization.
+base: template://default          # Ubuntu LTS
+vmType: vz
+nestedVirtualization: true        # gives the VM /dev/kvm
+cpus: 6
+memory: 12GiB
+disk: 60GiB
+mounts: []                        # the VM sees nothing from the Mac's disk
+containerd:
+  system: true                    # Kata needs the system (rootful) containerd, not rootless
+  user: false

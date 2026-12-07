@@ -1,0 +1,37 @@
+# Claw's kata-workspace-template (claw-deployments/kata-infra/02-sandbox-template.yaml), for the Lima
+# VM: the same name, namespace, RuntimeClass, port, probe and privileges, but the image built from
+# claw-deployments/kata-infra/agent-workspace and imported (no registry), no GKE node pool, and 2 GB
+# of memory instead of 5 so a sandbox fits the VM's huge pages.
+apiVersion: extensions.agents.x-k8s.io/v1alpha1
+kind: SandboxTemplate
+metadata:
+  name: kata-workspace-template
+  namespace: xyne-apps
+spec:
+  podTemplate:
+    metadata:
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      runtimeClassName: kata-qemu
+      containers:
+        - name: workspace
+          image: docker.io/library/kata-workspace:local
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8888
+          readinessProbe:
+            tcpSocket:
+              port: 8888
+            initialDelaySeconds: 10
+            periodSeconds: 3
+            failureThreshold: 60     # a cold nested microVM starts slower than GKE's
+          resources:
+            requests:
+              cpu: "2"
+              memory: "2Gi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          securityContext:
+            privileged: true

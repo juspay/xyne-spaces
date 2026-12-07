@@ -45,10 +45,16 @@ In the backend's `.env.local`: `VOICE_AGENT_SANDBOX_URL=http://localhost:7700` a
 
 ## In the cluster (Claw's Kata)
 
+To try this path on a Mac first, `kata/up.sh` runs Claw's sandbox stack in a local Kata VM; see
+[kata/README.md](kata/README.md).
+
+
 Set on the backend: `KATA_ROUTER_URL` (and `KATA_NAMESPACE` / `VOICE_AGENT_KATA_TEMPLATE` if not
 Claw's defaults), `MING_HOST`, a kubeconfig or service account allowed to create `SandboxClaim`s,
 and `VOICE_AGENT_DIR` pointing at this folder's `agent/` in the backend image. The sandbox needs to
-reach LiveKit, the Ming server and the npm registry.
+reach LiveKit, the Ming server and the npm registry, and the sandboxes' NetworkPolicy blocks private
+addresses, so LiveKit and the Ming server must be at public ones (`VOICE_AGENT_LIVEKIT_URL` overrides
+the LiveKit URL the agent gets). Each sandbox lives up to 12 hours.
 
 ## Known gaps
 

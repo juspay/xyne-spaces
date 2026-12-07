@@ -24,7 +24,10 @@ interface KataSession {
   commands: { run(cmd: string, timeoutMs?: number): Promise<{ exitCode: number; stderr: string }>; runDetached(cmd: string): Promise<string> };
   destroy(): Promise<void>;
 }
-type KataSdk = { KataClient: new (o: { routerUrl: string; namespace?: string; template?: string }) => { createSession(): Promise<KataSession> } };
+type KataSdk = {
+  KataClient: new (o: { routerUrl: string; namespace?: string; template?: string }) => { createSession(o: { timeoutMs: number }): Promise<KataSession> };
+};
+const SANDBOX_LIFETIME_MS = 12 * 60 * 60 * 1000;   // kata-sdk's default is an hour, shorter than many calls
 
 /**
  * callId -> the Ming in it, in this backend process. Each Ming has its own identity, so a webhook
@@ -70,7 +73,7 @@ async function local(path: string, body?: unknown): Promise<Record<string, unkno
 async function startInKata(entry: Ming, joinInfo: unknown): Promise<void> {
   const { KataClient } = (await import(String('@xyne/kata-sdk'))) as KataSdk;
   const client = new KataClient({ routerUrl: kataRouter()!, namespace: process.env.KATA_NAMESPACE, template: process.env.VOICE_AGENT_KATA_TEMPLATE });
-  const sandbox = (entry.sandbox = await client.createSession());
+  const sandbox = (entry.sandbox = await client.createSession({ timeoutMs: SANDBOX_LIFETIME_MS }));
   const source = process.env.VOICE_AGENT_DIR || resolve(process.cwd(), '../../tools/ming-call-sandbox/agent');
   const dir = '/tmp/ming';
   for (const file of ['package.json', ...(await readdir(join(source, 'src'))).map((f) => `src/${f}`)]) {
@@ -103,12 +106,15 @@ export const voiceAgentSandbox = {
     running.set(callId, entry);
     try {
       const token = await livekitService.generateAccessToken({ userIdentity: entry.identity, userName: 'Ming', roomName: callId, ttl: '6h' });
-      const joinInfo = { url: livekitService.getServerUrl(), token, context: await transcriptSoFar(callId) };   // the URL calls join with
+      // The URL calls join with, unless the sandbox reaches LiveKit differently (a local Kata VM: kata/README.md).
+      const url = process.env.VOICE_AGENT_LIVEKIT_URL || livekitService.getServerUrl();
+      const joinInfo = { url, token, context: await transcriptSoFar(callId) };
       if (kataRouter()) await startInKata(entry, joinInfo);
       else if (!(await local('/join', joinInfo)).joined) throw new Error('the local agent is in another call');
       // Removed (or replaced) while it was starting: undo, so no Ming is left behind untracked.
       if (running.get(callId) !== entry) return await stop(callId, entry);
-      logger.info(`[VoiceAgent] joined | callId=${callId}, identity=${entry.identity}`);
+      // In Kata the agent joins by itself once started; its log is /tmp/ming/ming.log in the sandbox.
+      logger.info(`[VoiceAgent] ${kataRouter() ? 'started' : 'joined'} | callId=${callId}, identity=${entry.identity}`);
     } catch (error) {
       await this.remove(callId, entry.identity);
       throw error;
