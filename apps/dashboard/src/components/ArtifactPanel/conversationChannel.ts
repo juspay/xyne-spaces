@@ -10,16 +10,9 @@ const CONVERSATION_LIST_SEGMENTS: Readonly<Record<string, ReadonlySet<string>>> 
   dir: new Set(['threads']),
 };
 
-const NON_THREAD_SEGMENTS = new Set(['profile', 'group', 'tickets', 'canvas']);
-
 export const GLOBAL_ARTIFACT_SCOPE = 'global';
 
-interface ConversationRoute {
-  channelId: string;
-  conversationId: string | null;
-}
-
-const parseConversationRoute = (pathname: string): ConversationRoute | null => {
+export const getConversationChannelId = (pathname: string): string | null => {
   const segments = pathname.split('/').filter(Boolean);
   const chatIndex = segments.indexOf('chat');
   if (chatIndex === -1) return null;
@@ -32,15 +25,10 @@ const parseConversationRoute = (pathname: string): ConversationRoute | null => {
       : chatIndex + 2;
   const channelId = segments[channelIndex];
   if (!channelId || NON_CHANNEL_SEGMENTS[section]?.has(channelId)) return null;
-  const next = segments[channelIndex + 1];
-  return { channelId, conversationId: next && !NON_THREAD_SEGMENTS.has(next) ? next : null };
+  return channelId;
 };
 
-export const getConversationChannelId = (pathname: string): string | null =>
-  parseConversationRoute(pathname)?.channelId ?? null;
-
 export const getArtifactScope = (pathname: string): string => {
-  const route = parseConversationRoute(pathname);
-  if (!route) return GLOBAL_ARTIFACT_SCOPE;
-  return route.conversationId ? `thread:${route.conversationId}` : `channel:${route.channelId}`;
+  const channelId = getConversationChannelId(pathname);
+  return channelId ? `channel:${channelId}` : GLOBAL_ARTIFACT_SCOPE;
 };
