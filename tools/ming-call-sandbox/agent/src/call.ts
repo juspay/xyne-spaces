@@ -10,17 +10,22 @@ export const onJoin = (fn: (r: Room) => unknown): void => { joinHooks.push(fn); 
 export const onLeave = (fn: () => void): void => { leaveHooks.push(fn); };
 const isPerson = (p: RemoteParticipant): boolean => !p.identity.startsWith('agent-');
 
+// An agent keeps a room alive, so leave once nobody is there (or nobody came).
+function leaveIfAlone(r: Room, afterMs: number): void {
+  setTimeout(() => {
+    if (room === r && ![...r.remoteParticipants.values()].some(isPerson)) void leaveCall();
+  }, afterMs);
+}
+
 export async function joinCall({ url, token }: { url: string; token: string }): Promise<boolean> {
   if (room) return false;
   const next = new Room();
   next.on(RoomEvent.Disconnected, () => { if (room === next) void leaveCall(); });
-  // An agent keeps a room alive, so leave a while after the last person has gone.
-  next.on(RoomEvent.ParticipantDisconnected, () => setTimeout(() => {
-    if (room === next && ![...next.remoteParticipants.values()].some(isPerson)) void leaveCall();
-  }, 15000));
+  next.on(RoomEvent.ParticipantDisconnected, () => leaveIfAlone(next, 15000));
   await next.connect(url, token, { autoSubscribe: false, dynacast: true });
   room = next;
   log('[call] joined', next.name, 'as', next.localParticipant?.identity);
+  leaveIfAlone(next, 120000);   // Ming joins as the call starts, before anyone may have arrived
   for (const fn of joinHooks) await fn(next);
   return true;
 }

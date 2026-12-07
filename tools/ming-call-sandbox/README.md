@@ -1,17 +1,18 @@
 # Ming voice agent
 
-Puts **Ming** (Ming-3.0-audio-flash, a speech-to-speech model) in a Xyne call as a LiveKit agent
-(identity `agent-voice-ming`, no Xyne account). People add it from the call's People panel, talk to
-it one at a time, and can ask it to search the web, open and read pages, and share its browser.
+Puts **Ming** (Ming-3.0-audio-flash, a speech-to-speech model) in every Xyne call as a LiveKit agent
+(identity `agent-voice-ming-*`, no Xyne account). People talk to it one at a time and can ask it to
+search the web, open and read pages, and share its browser.
 
 ## How it works
 
-- **Adding Ming** (`apps/backend/src/services/voiceAgentSandbox.ts`): the backend mints Ming's
-  LiveKit token, reads the call's transcript so far, and starts the agent:
+- **Joining** (`apps/backend/src/services/voiceAgentSandbox.ts`): as a call starts (or its room is
+  recreated on rejoin), the backend sends Ming in, in the background so starting the call never
+  waits. It mints Ming's LiveKit token, reads the call's transcript so far, and starts the agent:
   - with `KATA_ROUTER_URL` set, in a fresh sandbox from **Claw's Kata template** (`@xyne/kata-sdk`,
     the same template, router and namespace Claw uses; its image already has Node and Chromium).
-    The agent's files are copied in and started with a `JOIN_FILE`. Removing Ming, or the call
-    ending, destroys the sandbox.
+    The agent's files are copied in and started with a `JOIN_FILE`. Ming leaving (it does once
+    nobody is in the call) or the call ending destroys the sandbox.
   - otherwise with `VOICE_AGENT_SANDBOX_URL` set (local development), through the control API of an
     agent you started yourself.
 - **Who talks to Ming** reuses Xyne AI's ownership protocol on LiveKit data (`ai_voice_toggle`,
@@ -40,7 +41,7 @@ cd agent && npm install && npm start  # Ming waits on localhost:7700
 ```
 
 In the backend's `.env.local`: `VOICE_AGENT_SANDBOX_URL=http://localhost:7700` and
-`LOCAL_DISABLE_CALL_E2EE=true`, then restart it. Start a call and add Ming from the People panel.
+`LOCAL_DISABLE_CALL_E2EE=true`, then restart it. Start a call: Ming joins within a few seconds.
 
 ## In the cluster (Claw's Kata)
 
@@ -53,5 +54,6 @@ reach LiveKit, the Ming server and the npm registry.
 
 - **Encrypted calls**: Ming doesn't get the call key yet, so calls must be created unencrypted
   (`LOCAL_DISABLE_CALL_E2EE=true`, ignored in production).
-- One Ming per backend process locally; a Kata sandbox per call in the cluster.
+- Locally there is one agent, so only one call at a time gets Ming; in the cluster every call gets
+  its own Kata sandbox (2 CPUs, 5 GiB, plus an `npm install`), whether or not anyone talks to Ming.
 - Google shows bots a captcha, so search uses DuckDuckGo.

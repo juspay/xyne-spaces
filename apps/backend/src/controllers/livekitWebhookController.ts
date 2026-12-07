@@ -243,9 +243,15 @@ export class LiveKitWebhookController {
    * Called when all participants have left and the room is being cleaned up.
    * This is guaranteed to fire AFTER the room is actually closed.
    */
-  /** Ming left or the call ended: its Kata sandbox, if it has one, goes. */
-  private endVoiceAgent(callId: string): void {
-    voiceAgentSandbox.remove(callId).catch((error) => logger.error(`[LiveKit Webhook] voice_agent_end_failed | room=${callId}, error=${error}`));
+  /**
+   * Ming left (`identity`) or the call ended: its Kata sandbox, if it has one, goes. A room that
+   * finished but exists again was recreated on rejoin, with a new Ming in it.
+   */
+  private endVoiceAgent(callId: string, identity?: string): void {
+    void (async () => {
+      if (!identity && (await livekitService.getRoomInfo(callId))) return;
+      await voiceAgentSandbox.remove(callId, identity);
+    })().catch((error) => logger.error(`[LiveKit Webhook] voice_agent_end_failed | room=${callId}, error=${error}`));
   }
 
   private async handleRoomFinished(event: WebhookEvent): Promise<void> {
@@ -520,7 +526,7 @@ export class LiveKitWebhookController {
     // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
-      if (isVoiceAgentIdentity(participant.identity)) return this.endVoiceAgent(callId);
+      if (isVoiceAgentIdentity(participant.identity)) return this.endVoiceAgent(callId, participant.identity);
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {

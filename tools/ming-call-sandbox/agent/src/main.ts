@@ -1,6 +1,6 @@
-// Ming, a voice agent in Xyne calls. The backend adds it to a call (apps/backend/src/services/
-// voiceAgentSandbox.ts) with { url, token, context }: through this control API when it runs
-// locally, or in a JOIN_FILE when it starts in a Kata sandbox. See ../../README.md.
+// Ming, a voice agent in Xyne calls. The backend sends it into each call as it starts (apps/backend/
+// src/services/voiceAgentSandbox.ts) with { url, token, context }: through this control API when it
+// runs locally, or in a JOIN_FILE when it starts in a Kata sandbox. See ../../README.md.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { bridge, type ContextLine } from './bridge.ts';

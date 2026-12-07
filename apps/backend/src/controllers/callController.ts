@@ -59,6 +59,7 @@ import { canvasAuthService } from '@/services/canvasAuthService';
 import { validateOwnerInChannel } from '@/sdlc/entityLinkService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
+import { voiceAgentSandbox } from '@/services/voiceAgentSandbox';
 
 /** The upload step of POST /api/calls/:callId/save-whiteboard: one `file`, up to 15 MB, streamed to storage. */
 const saveWhiteboardUpload = uploadSingle({ fieldName: 'file', maxBytes: 15 * 1024 * 1024 });
@@ -673,6 +674,7 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
+      voiceAgentSandbox.joinInBackground(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -931,6 +933,7 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
+        voiceAgentSandbox.joinInBackground(callId, { replace: true });
       }
 
       // Removed users re-enter through the admit queue.
