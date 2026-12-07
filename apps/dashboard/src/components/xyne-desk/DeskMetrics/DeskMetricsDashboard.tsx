@@ -454,6 +454,7 @@ const downloadCsv = (
     'RT',
     'CSAT',
     'Tags',
+    'Merged',
     ...customKeys,
     'Created At',
     'Resolved At',
@@ -476,6 +477,7 @@ const downloadCsv = (
       .map(tg => `${tg.tagCategory}:${tg.tag}`)
       .join('; ')
       .replace(/"/g, '""')}"`,
+    t.hasMergedTickets ? 'Yes' : 'No',
     ...customKeys.map(k => `"${customFieldValue(t.customFields, k).replace(/"/g, '""')}"`),
     `"${formatTicketTimestamp(t.createdAt)}"`,
     t.resolvedAt !== null ? `"${formatTicketTimestamp(t.resolvedAt)}"` : '—',
@@ -1011,6 +1013,12 @@ const MetricsTicketTable = ({
               <th className='px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
                 Tags
               </th>
+              <th
+                className='whitespace-nowrap px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'
+                title='Yes if other tickets were merged into this one. The merged tickets are archived, so they are not listed.'
+              >
+                Merged
+              </th>
               {customFieldKeys.map(key => (
                 <th
                   key={key}
@@ -1147,6 +1155,9 @@ const MetricsTicketTable = ({
                   ) : (
                     <span className='text-xs text-muted-foreground'>—</span>
                   )}
+                </td>
+                <td className='whitespace-nowrap px-4 py-2 text-xs text-muted-foreground'>
+                  {row.hasMergedTickets ? 'Yes' : 'No'}
                 </td>
                 {customFieldKeys.map(key => (
                   <td

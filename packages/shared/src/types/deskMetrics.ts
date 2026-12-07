@@ -39,6 +39,8 @@ export interface DeskMetricsTicketRow {
   csatRating: string | null; // GOOD | BAD
   customFields: Record<string, string> | null; // form field name → value; only fields with non-empty values included
   tags: Array<{ tagCategory: string; tag: string }> | null; // desk-email tags from the ticket's conversation
+  /** Other tickets were merged into this one. Merged tickets are archived, so they are never rows. */
+  hasMergedTickets: boolean;
 }
 
 /** Ticket metrics use current ownership; emailReplies uses the sending actor. */

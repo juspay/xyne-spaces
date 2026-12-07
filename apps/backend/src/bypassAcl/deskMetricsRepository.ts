@@ -13,6 +13,7 @@ import {
   DeskMetricsResponse,
   DeskMetricsTicketRow,
   TicketPriority,
+  TicketReferenceRelation,
   TicketStatusV2,
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
@@ -41,6 +42,7 @@ const DESK_METRICS_TABLES: TableName[] = [
   'GlobalField',
   'FormFields',
   'FormEntityValues',
+  'TicketReferenceMapping',
 ];
 
 /**
@@ -1064,6 +1066,7 @@ export class DeskMetricsRepository {
         custom_fields: Record<string, string> | null;
         text_value_ids: Record<string, string> | null;
         ticket_tags: Array<{ tagCategory: string; tag: string }> | null;
+        has_merged_tickets: boolean;
       }>
     >(
       Prisma.sql`
@@ -1116,7 +1119,13 @@ export class DeskMetricsRepository {
             ORDER BY ta."timestamp" DESC LIMIT 1) AS csat_value,
           fv.custom_fields,
           fv.text_value_ids,
-          tta.tags AS ticket_tags
+          tta.tags AS ticket_tags,
+          -- Other tickets were merged into this one (a merge archives them, so they are never rows).
+          EXISTS (
+            SELECT 1 FROM "public"."ticket_reference_mappings" trm
+            WHERE trm."targetTicketId" = c."ticketId"
+              AND trm."relationType" = ${TicketReferenceRelation.MERGED_INTO}
+          ) AS has_merged_tickets
         FROM cohort c
         JOIN "public"."tickets" t ON t.id = c."ticketId"
         LEFT JOIN "public"."users" u ON u.id = t."assignedTo"
@@ -1175,6 +1184,7 @@ export class DeskMetricsRepository {
         csatRating: r.csat_value?.rating ?? null,
         customFields: customFieldsOf(r),
         tags: r.ticket_tags ?? null,
+        hasMergedTickets: r.has_merged_tickets === true,
       };
     });
   }
