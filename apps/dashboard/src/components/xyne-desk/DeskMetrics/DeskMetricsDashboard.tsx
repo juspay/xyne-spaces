@@ -608,7 +608,7 @@ const AGENT_COLUMNS: Array<{
     label: 'Total Disposed',
     numeric: true,
     title:
-      'Assigned tickets now in a closed stage such as CLOSED or RESOLVED (any stage whose status is Completed or Cancelled)',
+      'Assigned tickets no longer open or in progress, e.g. PENDING, RESOLVED or CLOSED (any stage whose status is not To Do or Started)',
   },
   { key: 'disposedRate', label: 'Disposed %', numeric: true, title: 'Total Disposed ÷ Assigned' },
   { key: 'avgFrtSeconds', label: 'Avg FRT', numeric: true, title: 'Average first response time' },

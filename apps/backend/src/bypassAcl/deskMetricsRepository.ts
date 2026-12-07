@@ -123,7 +123,7 @@ interface MetricsContext {
   resolvedPredicate: Prisma.Sql;
   reopenedSql: Prisma.Sql;
   ticketScopeExists: Prisma.Sql;
-  /** Stages a ticket counts as disposed in: their default status is Completed or Cancelled. */
+  /** Stages a ticket counts as disposed in: any whose default status is not To Do or Started. */
   disposedStageNames: string[];
 }
 
@@ -206,7 +206,7 @@ export class DeskMetricsRepository {
     };
 
     const { resolved: resolvedStageNames, disposed: disposedStageNames } =
-      await this.terminalStageNamesForChannel(channelId);
+      await this.disposedStageNamesForChannel(channelId);
     const resolvedPredicate = ((): Prisma.Sql => {
       const statusArm = Prisma.sql`(${statusV2Change} AND ta.value->>'newValue' = ${TicketStatusV2.COMPLETED})`;
       if (resolvedStageNames.length === 0) return statusArm;
@@ -917,10 +917,10 @@ export class DeskMetricsRepository {
   }
 
   /**
-   * The desk board's terminal stages. Entering a Completed one resolves a ticket; sitting in a
-   * Completed or Cancelled one means it is disposed.
+   * The desk board's stages past To Do and Started. Entering a Completed one resolves a ticket;
+   * sitting in any of them (Paused, Completed or Cancelled) means it is disposed.
    */
-  private async terminalStageNamesForChannel(
+  private async disposedStageNamesForChannel(
     channelId: string
   ): Promise<{ resolved: string[]; disposed: string[] }> {
     const db = this.getDbInstance();
@@ -929,7 +929,7 @@ export class DeskMetricsRepository {
     const stages = await db.stage.findMany({
       where: {
         boardId,
-        defaultTicketStatusV2: { in: [TicketStatusV2.COMPLETED, TicketStatusV2.CANCELLED] },
+        defaultTicketStatusV2: { notIn: [TicketStatusV2.TODO, TicketStatusV2.STARTED] },
       },
       select: { name: true, defaultTicketStatusV2: true },
     });
@@ -1362,7 +1362,7 @@ export class DeskMetricsRepository {
     const UNASSIGNED = '__unassigned__';
     const disposedStages = new Set(disposedStageNames);
     const stageCountsByAgent = new Map<string, Array<{ stageName: string; count: number }>>();
-    // Tickets now in a Completed/Cancelled stage, however they got there (bot-created closed too).
+    // Tickets now in a Paused/Completed/Cancelled stage, however they got there (bot-created closed too).
     const disposedByAgent = new Map<string, number>();
     for (const row of stageRows) {
       const key = row.assignee_id ?? UNASSIGNED;
