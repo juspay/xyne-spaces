@@ -36,6 +36,7 @@ export class ArchiveTicketStep extends BaseActionStep<typeof ArchiveTicketConfig
   ): Promise<ArchiveTicketOutput> {
     const ticketId = config.ticketId as string;
     const archived = config.archived;
+    // updateTicketFields refreshes the workload counts when the archived flag changes.
     await repositories.tickets.updateTicketFields(
       ticketId,
       { isArchived: archived },
