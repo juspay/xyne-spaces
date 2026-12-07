@@ -1150,13 +1150,42 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
 
 
   // For USER_MENTIONED: run as the mentioned user (their tools, their twin).
+  //
+  // FAIL CLOSED on an unresolved mention. This used to fall back to the raw
+  // Spaces id, which is not a Claw user — the run then acted as an id nothing
+  // owns, and that id was persisted into the queue and the run row as though it
+  // were one. A mention we cannot resolve is a mention we cannot run.
   const allMentionedIds = (payload as { mentionedUserIds?: string[] }).mentionedUserIds ?? [];
-  const targetUserId = eventType === "USER_MENTIONED" && allMentionedIds.length > 0
-    ? (await resolveClawUserIdForSpacesIdentity(
-        allMentionedIds[0]!,
-        payload.workspaceId,
-      ).catch(() => undefined) ?? allMentionedIds[0]!)
-    : clawSenderId;
+  let targetUserId = clawSenderId;
+  if (eventType === "USER_MENTIONED" && allMentionedIds.length > 0) {
+    const mentionedSpacesId = allMentionedIds[0]!;
+    const resolvedMentioned = await resolveClawUserIdForSpacesIdentity(
+      mentionedSpacesId,
+      payload.workspaceId,
+    ).catch(() => undefined);
+    if (!resolvedMentioned) {
+      log.warn(
+        `[webhook] refusing USER_MENTIONED: no Claw identity for Spaces user ${mentionedSpacesId} in workspace ${payload.workspaceId ?? ""}`,
+      );
+      // The request was acknowledged above, so silence here would read as the
+      // agent ignoring the mention. Say so where it was asked.
+      if (payload.conversationId) {
+        void postAgentMessage(
+          { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+          {
+            channelId: payload.channelId,
+            conversationId: payload.conversationId,
+            markdownText: systemNote(
+              "That person is not set up in Claw yet, so I can't run as them. Ask them to open Xyne AI once, then mention them again.",
+            ),
+            metadata: { contentFormat: "markdown" },
+          },
+        ).catch(() => {});
+      }
+      return;
+    }
+    targetUserId = resolvedMentioned;
+  }
 
   // Twin dispatch uses the agent selected by the /webhook/digital-twin route.
   const runAgentSlug = agent.slug;
@@ -2196,8 +2225,19 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 // minted per drained attempt.
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
-  const dispatch: Record<string, unknown> = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
-  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined });
+  // Identity comes from the queue record's own field, which the enqueuing code
+  // wrote, not from the stored payload it is carrying. The payload is a blob:
+  // whatever put it in Redis would otherwise decide who the run acts as.
+  if (!msg.userId) {
+    throw new Error(`queued twin redispatch has no user conv=${msg.conversationId} agent=${msg.agentSlug}`);
+  }
+  const dispatch: Record<string, unknown> = {
+    ...(msg.dispatchPayload as Record<string, unknown>),
+    traceId,
+    userId: msg.userId,
+    ...(msg.orgId ? { orgId: msg.orgId } : {}),
+  };
+  const body = await runFor(dispatch, { userId: msg.userId });
   if (!body.ok) {
     throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
   }
