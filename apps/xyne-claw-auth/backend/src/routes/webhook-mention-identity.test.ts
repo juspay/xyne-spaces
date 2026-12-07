@@ -1,72 +1,450 @@
-import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const here = dirname(fileURLToPath(import.meta.url));
-// The code these pin moved to surfaces/spaces/mention-dispatch.ts in the
-// XYNE-67486 pure-move split; the assertions are unchanged. Note that the two
-// `not.toMatch` pins below pass vacuously against the wrong file, so this path
-// matters more than it looks.
-const webhookSrc = readFileSync(resolve(here, "../surfaces/spaces/mention-dispatch.ts"), "utf8");
+/**
+ * The two places a Spaces run used to take its identity from something that is
+ * not evidence of identity.
+ *
+ * These were source-reading pins until the XYNE-67486 split gave the handlers a
+ * module of their own. They now call the REAL handleWebhook and the REAL
+ * drainNextQueued and assert on what reaches the run boundary, so a regression
+ * has to change behaviour to get past them rather than just move a line of text.
+ *
+ * Only the data layer and the outbound edges are stubbed. Identity resolution,
+ * the mention refusal, the twin fan-out and both drains run for real.
+ */
 
-// Regression pins for the two places a Spaces run used to take its identity
-// from something that is not evidence of identity.
-//
-// handleWebhook and the queue drains are not reachable from a unit test — they
-// live inside a 6,754-line module with no seam — so these assert on the source,
-// the same way webhook-twin-slot-release.test.ts pins its own regression. They
-// prove the shape is right, not that the path behaves; a behavioural test needs
-// the webhook.ts split, which is tracked separately.
+const state = vi.hoisted(() => ({
+  /** Spaces identity -> canonical Claw user. Anything absent is unresolvable. */
+  identities: { "spaces-sender": "u-sender", "spaces-mentioned": "u-mentioned" } as Record<string, string>,
+  agentSlug: "digital-twin",
+  queued: null as unknown,
+}));
+
+const probes = vi.hoisted(() => ({
+  startRun: [] as Array<Record<string, unknown>>,
+  runFor: [] as Array<{ dispatch: Record<string, unknown>; opts: Record<string, unknown> }>,
+  posted: [] as Array<Record<string, unknown>>,
+  releasedSlots: [] as unknown[],
+  droppedNotices: [] as unknown[],
+}));
+
+vi.mock("../config.js", () => ({
+  CONFIG: {
+    internalUrl: "http://claw.invalid",
+    selfUrl: "https://auth.example.invalid",
+    xyneClawUrl: "http://claw.local",
+    spacesAppUrl: "https://spaces.invalid",
+    encryptionKey: "test-encryption-key-32-bytes-aaaaaa",
+    xyneClawS2sKey: "k",
+    clawSseTransport: false,
+    spacesDelegationPublicKeys: {},
+    runRecoveryMaxRetries: 1,
+    runRecoveryTimeoutMs: 1000,
+    runRecoveryBackoffMs: 10,
+  },
+}));
+
+vi.mock("../logger.js", () => ({
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+  createTraceId: () => "test-trace-id",
+}));
+
+vi.mock("../db.js", () => ({
+  prisma: {
+    agent: {
+      findUnique: vi.fn(async () => ({
+        id: "agent-1",
+        slug: state.agentSlug,
+        name: "Twin",
+        orgId: "org-1",
+        spacesAppId: null,
+        isDefault: false,
+        config: null,
+      })),
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+    },
+    user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
+  },
+}));
+
+// Everything else the dispatch tail touches in the data layer, auto-stubbed.
+// None of it can manufacture an identity: every assertion below is about which
+// userId reaches a run boundary, and that value is produced only by the real
+// resolution code under test.
+vi.mock("../repositories/index.js", () => {
+  const explicit: Record<string, unknown> = {
+    agentRepository: {
+      findBySpacesAppId: vi.fn(async () => null),
+      findBySlug: vi.fn(async () => null),
+      findByAppUserId: vi.fn(async () => null),
+      findBySlugWithRelations: vi.fn(async () => null),
+    },
+    userRepository: {
+      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
+      findById: vi.fn(async (id: string) => ({
+        id,
+        email: `${id}@example.invalid`,
+        digitalTwinEnabled: true,
+        digitalTwinRespondPolicy: "always",
+      })),
+    },
+  };
+  const empty = new Proxy({}, { get: () => vi.fn(async () => null) });
+  return new Proxy(explicit, { get: (t, k: string) => (k in t ? t[k] : empty), has: () => true });
+});
+
+vi.mock("../crypto.js", () => ({ decrypt: vi.fn(() => "s"), encrypt: vi.fn(() => "a:b:c") }));
+
+vi.mock("../redis.js", () => {
+  const store = new Map<string, string>();
+  const known: Record<string, unknown> = {
+    set: async (...a: unknown[]) => {
+      const [k, v] = a as [string, string];
+      if (a.includes("NX") && store.has(k)) return null;
+      store.set(k, v);
+      return "OK";
+    },
+    get: async (...a: unknown[]) => store.get((a as [string])[0]) ?? null,
+    del: async (...a: unknown[]) => (store.delete((a as [string])[0]) ? 1 : 0),
+    exists: async (...a: unknown[]) => (store.has((a as [string])[0]) ? 1 : 0),
+    lrange: async () => [],
+    keys: async () => [],
+    hgetall: async () => ({}),
+  };
+  const conn = new Proxy(known, { get: (t, k: string) => (k in t ? t[k] : async () => null), has: () => true });
+  return { redisService: { getConnection: () => conn } };
+});
+
+vi.mock("../lib/users-jit.js", () => ({
+  resolveClawUserIdForSpacesIdentity: vi.fn(async (id: string) => state.identities[id]),
+  spacesUserIdForClawUser: vi.fn(async () => "spaces-sender"),
+  ensureUserExists: vi.fn(async () => null),
+  orgIdForSpacesUser: vi.fn(async () => "org-1"),
+  getWorkspaceIdForUser: vi.fn(async () => "ws-1"),
+}));
+
+vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  resolveAgentSpacesAuth: vi.fn(async () => ({ agentToken: "at", workspaceId: "ws-1" })),
+  resolveUserSpacesAuth: vi.fn(async () => null),
+  clawAgentIdForSlug: vi.fn(async () => "agent-1"),
+}));
+
+vi.mock("../services/twinMentionIntake.js", () => ({ twinGateAllowsDispatch: vi.fn(async () => true) }));
+
+vi.mock("../lib/provider-resolution.js", () => ({
+  resolveProvidersForDispatch: vi.fn(async () => ({
+    runtimeProviderOrder: [],
+    providerConfigs: {},
+    providerScope: {},
+    subagentProviderMode: "inherit",
+    userDeferredToAgent: false,
+    agentProviderOrder: [],
+    mentionSpeed: "default",
+  })),
+  personalProviderDispatch: vi.fn(() => ({})),
+}));
+
+vi.mock("../lib/resolved-agent.js", () => ({
+  toResolvedAgent: vi.fn(async (row: { id: string; slug: string; orgId: string }) => ({
+    id: row.id,
+    slug: row.slug,
+    name: row.slug,
+    orgId: row.orgId,
+    spacesAppId: null,
+    spacesAppUserId: "bot-1",
+    isDefault: false,
+    bot: { clawAgentId: row.id, workspaceId: "ws-1" },
+    config: null,
+  })),
+}));
+
+// The two run boundaries. handleWebhook dispatches through startRun; the queue
+// drains go through runFor. Both capture instead of running.
+vi.mock("../lib/start-run.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  startRun: vi.fn(async (input: Record<string, unknown>) => {
+    probes.startRun.push(input);
+    return { ok: true, sessionId: `sess-${probes.startRun.length}` };
+  }),
+}));
+
+vi.mock("../lib/run-control.js", () => ({
+  runFor: vi.fn(async (dispatch: Record<string, unknown>, opts: Record<string, unknown>) => {
+    probes.runFor.push({ dispatch, opts });
+    return { ok: true, sessionId: `sess-q${probes.runFor.length}` };
+  }),
+  cancelRun: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("../surfaces/spaces/post-message.js", () => ({
+  postAgentMessage: vi.fn(async (_bot: unknown, msg: Record<string, unknown>) => {
+    probes.posted.push(msg);
+    return { ok: true, messageId: "m-posted" };
+  }),
+  editAgentMessage: vi.fn(async () => ({ ok: true })),
+}));
+
+vi.mock("../lib/message-queue.js", () => ({
+  dequeueMessage: vi.fn(async () => {
+    const q = state.queued;
+    state.queued = null;
+    return q;
+  }),
+  releaseSlot: vi.fn(async (...a: unknown[]) => {
+    probes.releasedSlots.push(a);
+  }),
+  refreshSlot: vi.fn(async () => undefined),
+  queueDepth: vi.fn(async () => 0),
+  attachSlotSession: vi.fn(async () => undefined),
+  enqueueMessage: vi.fn(async () => undefined),
+  clearQueue: vi.fn(async () => undefined),
+  tryAcquireSlot: vi.fn(async () => "slot-token"),
+}));
+
+vi.mock("../lib/queue-notice.js", () => ({
+  refreshQueueNotice: vi.fn(async () => undefined),
+  publishQueueNotice: vi.fn(async () => undefined),
+  queueEventFor: vi.fn(() => null),
+  queueNoticeTargetFor: vi.fn(async () => ({ conversationId: "conv-q", agentSlug: "digital-twin" })),
+  postDroppedNotice: vi.fn(async (...a: unknown[]) => {
+    probes.droppedNotices.push(a);
+  }),
+}));
+
+vi.mock("../lib/session-context.js", async (orig) => ({
+  ...((await orig()) as Record<string, unknown>),
+  setSession: vi.fn(async () => undefined),
+  getSession: vi.fn(async () => null),
+  getSessionByConv: vi.fn(async () => null),
+  resolveSessionContext: vi.fn(async () => null),
+}));
+
+vi.mock("../queue/run-recovery-worker.js", () => ({
+  registerRunRecovery: vi.fn(async () => undefined),
+  cancelRunRecovery: vi.fn(async () => undefined),
+}));
+
+// The thin drain checks the agent is actually in the Spaces workspace before
+// dispatching; that is a Spaces lookup, not identity, so it is stubbed to "yes".
+vi.mock("../lib/spaces-bot.js", () => ({
+  botUserIdFor: vi.fn(async () => "bot-1"),
+  botBearer: vi.fn(async () => "bearer"),
+  spacesBotUrl: vi.fn(() => "https://spaces.invalid"),
+}));
+
+vi.mock("../lib/fast-mode.js", () => ({ resolveFastMode: vi.fn(async () => false) }));
+
+vi.mock("./servers.js", () => ({ isVisibleToUser: vi.fn(() => true), parseConnectorMeta: vi.fn(() => ({})) }));
+vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }));
+vi.mock("@prisma/client", () => ({
+  Prisma: { JsonNull: Symbol("JsonNull") },
+  PrismaClient: class MockPrismaClient {},
+}));
+vi.mock("../services/storageService.js", () => ({
+  gcsService: {
+    uploadFile: vi.fn(async () => ({})),
+    getSignedUrl: vi.fn(async () => "https://storage.invalid/s"),
+    downloadFile: vi.fn(async () => Buffer.alloc(0)),
+    deleteFile: vi.fn(async () => undefined),
+  },
+}));
+
+const { handleWebhook, drainNextQueued } = await import("../surfaces/spaces/mention-dispatch.js");
+
+/** A minimal express pair: handleWebhook uses body, params, locals and the reply verbs. */
+function fakeReqRes(body: unknown, locals: Record<string, unknown>) {
+  const res = {
+    locals,
+    statusCode: 200,
+    payload: undefined as unknown,
+    status(c: number) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b: unknown) {
+      this.payload = b;
+      return this;
+    },
+    type() {
+      return this;
+    },
+    send(b: unknown) {
+      this.payload = b;
+      return this;
+    },
+  };
+  return { req: { body, params: {}, headers: {} }, res };
+}
+
+const agentRow = {
+  id: "agent-1",
+  slug: "digital-twin",
+  name: "Twin",
+  orgId: "org-1",
+  spacesAppId: null,
+  isDefault: false,
+  config: null,
+};
+
+let convSeq = 0;
+
+/** Drive the real handleWebhook the way POST /agent/:principalId does, then let its async tail settle. */
+async function deliver(event: Record<string, unknown>) {
+  const { req, res } = fakeReqRes(event, { clawAgentRow: agentRow, spacesEvent: { workspaceId: "ws-1" } });
+  await handleWebhook(req as never, res as never);
+  const count = () => probes.startRun.length + probes.posted.length;
+  for (let quiet = 0, waited = 0; quiet < 3 && waited < 3000; waited += 25) {
+    const before = count();
+    await new Promise((r) => setTimeout(r, 25));
+    quiet = count() === before ? quiet + 1 : 0;
+  }
+  return res;
+}
+
+const mentionEvent = (eventType: string, extra: Record<string, unknown> = {}) => ({
+  eventType,
+  payload: {
+    userId: "spaces-sender",
+    workspaceId: "ws-1",
+    channelId: "c-1",
+    // A fresh conversation per event: the dispatcher holds a per-conversation
+    // slot for a run's duration, so reuse would queue instead of dispatch.
+    conversationId: `conv-${++convSeq}`,
+    cleanContent: "hello there",
+    messageId: `m-${convSeq}`,
+    ...extra,
+  },
+  timestamp: new Date(0).toISOString(),
+});
+
+const userIdsSeen = () => [
+  ...probes.startRun.map((i) => (i["body"] as { userId?: unknown } | undefined)?.userId),
+  ...probes.runFor.map((c) => c.dispatch["userId"]),
+];
+
+beforeEach(() => {
+  probes.startRun.length = 0;
+  probes.runFor.length = 0;
+  probes.posted.length = 0;
+  probes.releasedSlots.length = 0;
+  probes.droppedNotices.length = 0;
+  state.queued = null;
+  state.agentSlug = "digital-twin";
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
 
 describe("an unresolved Spaces mention never becomes a user id", () => {
-  it("does not fall back to the raw Spaces id", () => {
-    // The bug shape: `?? allMentionedIds[0]!` made the Spaces string the run's
-    // userId when the lookup found no Claw identity. That id owns nothing, and
-    // it was then written into the queue and the run row as though it did.
-    expect(webhookSrc).not.toMatch(/\?\?\s*allMentionedIds\[0\]/);
+  // The next two assert real outcomes but no single-point mutation can break
+  // them: the refusal and the twin fan-out's own per-user skip each prevent the
+  // run independently, and the raw-id mechanism is structurally gone (the
+  // dispatchRunForTarget parameter shadows the outer targetUserId, whose only
+  // remaining consumer is gated on NOT USER_MENTIONED). Kept as invariant
+  // documentation; the load-bearing regression detector is the notice test below.
+  it("starts no run when the mentioned user has no Claw identity", async () => {
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-ghost"] }));
+    expect(probes.startRun).toHaveLength(0);
+    expect(probes.runFor).toHaveLength(0);
   });
 
-  it("refuses the dispatch when the mention does not resolve", () => {
-    expect(webhookSrc).toContain("refusing USER_MENTIONED: no Claw identity for Spaces user");
+  it("never uses the raw Spaces id as the run's user", async () => {
+    // The original bug: `?? allMentionedIds[0]!` made the Spaces string the
+    // userId. That id owns nothing, and it was then written into the queue and
+    // the run row as though it did.
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-ghost"] }));
+    expect(userIdsSeen()).not.toContain("spaces-ghost");
   });
 
-  it("tells the user instead of failing silently", () => {
-    // The webhook acknowledged before this point, so a bare `return` would read
-    // as the agent ignoring the mention.
-    const refusal = webhookSrc.slice(
-      webhookSrc.indexOf("refusing USER_MENTIONED"),
-      webhookSrc.indexOf("targetUserId = resolvedMentioned"),
+  it("tells the user instead of failing silently", async () => {
+    // The webhook acknowledged before this point, so a bare return would read as
+    // the agent ignoring the mention.
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-ghost"] }));
+    expect(probes.posted.map((m) => String(m["markdownText"] ?? "")).join("\n")).toContain(
+      "not set up in Claw yet",
     );
-    expect(refusal).toContain("postAgentMessage");
-    expect(refusal).toContain("not set up in Claw yet");
   });
 
-  it("still runs as the sender when the event is not a user mention", () => {
-    expect(webhookSrc).toContain("let targetUserId = clawSenderId;");
+  it("runs as the sender when the event is not a user mention", async () => {
+    await deliver(mentionEvent("APP_MENTIONED"));
+    expect(probes.startRun).toHaveLength(1);
+    expect((probes.startRun[0]!["body"] as { userId?: unknown }).userId).toBe("u-sender");
+  });
+
+  it("still dispatches for a mentioned user who DOES resolve", async () => {
+    // The complement of the refusal: the guard must not swallow a good mention.
+    await deliver(mentionEvent("USER_MENTIONED", { mentionedUserIds: ["spaces-mentioned"] }));
+    expect(probes.startRun).toHaveLength(1);
+    expect((probes.startRun[0]!["body"] as { userId?: unknown }).userId).toBe("u-mentioned");
   });
 });
 
 describe("the twin drain takes identity from the queue record, not its payload", () => {
-  it("does not read userId out of the stored dispatch payload", () => {
-    // The bug shape: `dispatch["userId"]` let whatever wrote the blob into Redis
-    // decide who the run acts as.
-    expect(webhookSrc).not.toMatch(/dispatch\["userId"\]/);
+  const storedRecord = (over: Record<string, unknown> = {}) => ({
+    conversationId: "conv-q",
+    agentSlug: "digital-twin",
+    userId: "u-queue",
+    orgId: "org-1",
+    workspaceId: "ws-1",
+    twinUserScopeId: "u-queue",
+    // The blob a previous turn stored in Redis. Whatever wrote it must not get
+    // to decide who the run acts as.
+    dispatchPayload: { userId: "payload-impostor", orgId: "org-IMPOSTOR", task: "do the thing" },
+    sessionContext: { agentSlug: "digital-twin", agentOrgId: "org-1" },
+    ...over,
   });
 
-  it("uses the queue record's own user field", () => {
-    expect(webhookSrc).toContain("const body = await runFor(dispatch, { userId: msg.userId });");
+  it("dispatches as the queue record's user, not the payload's", async () => {
+    state.queued = storedRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.runFor).toHaveLength(1);
+    expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
+    expect(probes.runFor[0]!.opts["userId"]).toBe("u-queue");
   });
 
-  it("overrides any identity the payload still carries", () => {
-    const drain = webhookSrc.slice(
-      webhookSrc.indexOf("async function redispatchStoredQueuedMessage"),
-      webhookSrc.indexOf("const body = await runFor(dispatch, { userId: msg.userId });"),
-    );
-    expect(drain).toContain("userId: msg.userId,");
+  it("lets the payload's identity reach nothing", async () => {
+    state.queued = storedRecord();
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(JSON.stringify(probes.runFor)).not.toContain("payload-impostor");
+    expect(JSON.stringify(probes.runFor)).not.toContain("org-IMPOSTOR");
   });
 
-  it("refuses a queue record with no user rather than dispatching as nobody", () => {
-    expect(webhookSrc).toContain("queued twin redispatch has no user");
+  it("refuses a queue record with no user rather than dispatching as nobody", async () => {
+    state.queued = storedRecord({ userId: undefined });
+    await drainNextQueued("conv-q", "digital-twin", "tok", "u-queue");
+    expect(probes.runFor).toHaveLength(0);
+    // The drain's failure path: hand the slot back and say the message dropped.
+    expect(probes.releasedSlots.length).toBeGreaterThan(0);
+    expect(probes.droppedNotices.length).toBeGreaterThan(0);
   });
+});
+
+describe("the conversation-mode drain attributes its own run", () => {
+  const thinRecord = (over: Record<string, unknown> = {}) => ({
+    conversationId: "conv-t",
+    agentSlug: "digital-twin",
+    userId: "u-queue",
+    orgId: "org-1",
+    workspaceId: "ws-1",
+    task: "do the thin thing",
+    ...over,
+  });
+
+  it("takes the thin path when there is no stored payload, as its own user", async () => {
+    // No dispatchPayload/sessionContext => redispatchQueuedMessage, which
+    // re-derives context instead of replaying a blob.
+    state.queued = thinRecord();
+    await drainNextQueued("conv-t", "digital-twin", "tok");
+    expect(probes.runFor).toHaveLength(1);
+    expect(probes.runFor[0]!.dispatch["userId"]).toBe("u-queue");
+  });
+
+  // GAP: the thin drain's "no org to attribute the run to" refusal has no
+  // behavioural test. A record with no orgId does fail to dispatch, but removing
+  // the orgId guard does not change that, so the test I wrote was passing for an
+  // unverified reason and is not worth having. Covering it needs the drain's
+  // org-recovery chain (session -> agentRun -> agent) driven deliberately.
 });
