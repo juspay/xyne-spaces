@@ -519,15 +519,14 @@ export type ResolveSdlcAgentRepositoryInput = z.infer<
   typeof resolveSdlcAgentRepositorySchema
 >;
 
-export const bootstrapSdlcRuntimeCredentialSchema = z
+/** A run asking where a repository lives and which commit identity to use. Carries no key: nothing secret is sent back. */
+export const sdlcRepositoryAccessSchema = z
   .object({
     repoId: z.string().min(1),
-    sandboxId: z.string().min(1).max(256),
-    sandboxPublicKey: z.string().min(32).max(1024),
     ...sdlcRunAuthorityFields,
   });
-export type BootstrapSdlcRuntimeCredentialInput = z.infer<
-  typeof bootstrapSdlcRuntimeCredentialSchema
+export type SdlcRepositoryAccessInput = z.infer<
+  typeof sdlcRepositoryAccessSchema
 >;
 
 export interface SdlcEnvironmentRow {
@@ -591,16 +590,6 @@ export interface SdlcSandboxProfileList {
   profiles: SdlcSandboxProfile[];
   /** Repos the viewer may add a profile to. */
   canCreateRepoIds: string[];
-}
-
-export interface SdlcSandboxGitCredential {
-  provider: SdlcVcsProvider;
-  host: string;
-  cloneUrl: string;
-  username: string;
-  password: string;
-  accountName: string;
-  accountEmail: string;
 }
 
 export const listSdlcEntityLinksSchema = z.object({

@@ -2,10 +2,10 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { z, ZodError, type ZodType } from 'zod';
 import {
   api,
-  bootstrapSdlcRuntimeCredentialSchema,
   createSdlcPullRequestSchema,
   listSdlcWikiPagesSchema,
   resolveSdlcAgentRepositorySchema,
+  sdlcRepositoryAccessSchema,
   writeSdlcWikiPageSchema,
 } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -217,13 +217,13 @@ export const internalSdlcArtifactsList = controller(api.internal.sdlc.artifactVe
 
 // ─── /internal/sdlc/vcs ─────────────────────────────────────────────────────
 
-export const internalSdlcRuntimeCredentialsBootstrap = controller(api.internal.sdlc.vcs.runtimeCredentialsBootstrap, options, async ({ body }) =>
+// Where the repository lives and its commit identity. No login is issued for a sandbox:
+// its git goes through git-gateway.
+export const internalSdlcRepositoryAccess = controller(api.internal.sdlc.vcs.repositoryAccess, options, async ({ body }) =>
   asBefore(async () => {
-    const input = bootstrapSdlcRuntimeCredentialSchema.parse(body);
-    const { envelope, repository } = await sdlcVcs.bootstrapSandboxCredential(input);
-    return envelope
-      ? { success: true as const, envelope, repository }
-      : { success: true as const, anonymous: true as const, repository };
+    const input = sdlcRepositoryAccessSchema.parse(body);
+    const { repository, identity } = await sdlcVcs.sandboxRepositoryAccess(input);
+    return { success: true as const, repository, identity };
   }),
 );
 

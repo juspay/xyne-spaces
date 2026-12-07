@@ -9,7 +9,7 @@ import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
-import { cleanRepoAddress, findSandboxKeys, resolveSandboxProfile } from "./repo-url.js";
+import { cleanRepoAddress, findSandboxKeys, normalizeRepoUrl, resolveSandboxProfile } from "./repo-url.js";
 // asks claw-auth for a sandbox's signed repo list
 import { gitScopeForProfile, isSharedSandboxProfileKey } from "./git-scope-signer.js";
 import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
@@ -21,10 +21,12 @@ import {
   sharedSandboxes,
   sharedSandboxResultMessage,
 } from "./shared-sandbox.js";
+import { gitScopeReposForProfile } from "../../git-scope/repos.js";
 import {
   cleanupSdlcGitCredentialMaterial,
-  installSdlcRepositoryAccess,
-} from "./sdlc-credential-bootstrap.js";
+  requestSdlcRepositoryAccess,
+  setSdlcCommitIdentity,
+} from "./sdlc-repository-access.js";
 
 const sandboxLog = createLogger("sandbox-tools");
 
@@ -426,7 +428,7 @@ function sessionProfile(session: Session): string | undefined {
 
 /**
  * createSession options that request and attach the signed git scope for `profile`.
- * claw-auth signs it; the call goes the way the SDLC credential bootstrap does
+ * claw-auth signs it; the call goes the way the SDLC repository access call does
  * (runtime service proof + this run's session token).
  */
 function gitScopeOptions(context: ToolExecutionContext, profile: string) {
@@ -530,7 +532,10 @@ export function getSandboxSession(storeKey: string): Session | undefined {
   return SESSION_STORE.get(storeKey);
 }
 
-/** Remove run-bound Git credential material without destroying reusable sandboxes. */
+/**
+ * Remove the commit identities a run set, without destroying reusable sandboxes. Also removes
+ * any git login an older version left in a sandbox (the current one never writes one).
+ */
 export async function cleanupSdlcSandboxCredentialsForContext(
   context: ToolExecutionContext,
 ): Promise<void> {
@@ -3121,15 +3126,47 @@ function isSafeGitRef(value: string): boolean {
     !value.includes("..") && !value.includes("//") && !value.endsWith(".") && !value.endsWith("/");
 }
 
+/**
+ * Why git for `repository` will not work from this sandbox, or undefined when it is on the
+ * sandbox's list. The list is the profile the sandbox was created for (its signed git scope
+ * was made from that profile); a sandbox created for no profile has no list at all.
+ * The gateway enforces the signed list itself: this only gives the agent the reason up front.
+ */
+async function notOnSandboxList(
+  session: Session,
+  repository: { name: string; cloneUrl: string },
+  context: ToolExecutionContext,
+): Promise<string | undefined> {
+  const howTo = `Create a sandbox for this repository with sandbox-create and repoUrl ${repository.cloneUrl} (sandbox-list-profiles shows its profiles), then call this tool with that sessionId.`;
+  const profileKey = sessionProfile(session);
+  const profile = profileKey ? (await runRepoConfigs(context))[profileKey] : undefined;
+  if (!profileKey || !profile) {
+    return `Error: This sandbox was not created for a repository profile, so it has no git access to "${repository.name}". ${howTo}`;
+  }
+  let listed: string[];
+  try {
+    listed = gitScopeReposForProfile({ ...profile, slug: profileKey });
+  } catch (err) {
+    return `Error: The repository list of this sandbox's profile "${profileKey}" could not be read (${err instanceof Error ? err.message : "unknown error"}).`;
+  }
+  const wanted = normalizeRepoUrl(repository.cloneUrl);
+  if (!wanted || !listed.includes(wanted)) {
+    return `Error: "${repository.name}" is not on this sandbox's repository list (profile "${profileKey}"), so git for it would be refused. ${howTo}`;
+  }
+  return undefined;
+}
+
 export const sdlcRepositoryAccess: ToolDefinition = {
   slug: "sdlc-repository-access",
   name: "SDLC Repository Access",
   description:
-    "Give a sandbox git access to one SDLC repository. Installs that repository's credential and commit identity, " +
-    "then returns its clone URL and base branch. Afterwards use plain git in the sandbox: " +
-    "`git clone <cloneUrl>`, commit, push. Clone with the exact cloneUrl returned, or commits lose their identity. " +
-    "Call it once per repository per run; access is removed when the run ends. Get repoId from " +
-    "spaces-sdlc-list-repositories and sessionId from sandbox-create.",
+    "Prepare a sandbox to work on one SDLC repository. Checks that you may use the repository and that it is on " +
+    "this sandbox's repository list, sets the commit name and email, and returns the clone URL and base branch. " +
+    "No login is put in the sandbox: fetch and push go through the git gateway, which only serves the repositories " +
+    "on the sandbox's list. Afterwards use plain git: `git clone <cloneUrl>`, commit, push. Clone with the exact " +
+    "cloneUrl returned, or commits lose their identity. Call it once per repository per run; the commit identity is " +
+    "removed when the run ends. The sandbox must have been created for this repository (sandbox-create with its " +
+    "repoUrl). Get repoId from spaces-sdlc-list-repositories and sessionId from sandbox-create.",
   source: "custom:sandbox",
   configSchema: SANDBOX_CONFIG_SCHEMA,
   inputSchema: {
@@ -3155,7 +3192,7 @@ export const sdlcRepositoryAccess: ToolDefinition = {
     // meta.userId (canonical Claw id) live in different id namespaces, so no
     // equality check is possible here. The authoritative binding — actorUserId
     // must be one of the session-token user's own ids — is enforced by
-    // claw-auth's runtime-credentials bootstrap route, which this call hits.
+    // claw-auth's sdlc/repository-access route, which this call hits.
     // The tool's sessionId is the sandbox. claw-auth checks the run session the token was minted for.
     const runSessionId = context.sessionId;
     const sessionToken = context.sessionToken;
@@ -3166,11 +3203,11 @@ export const sdlcRepositoryAccess: ToolDefinition = {
       return unauthorizedSessionMessage(sessionId);
     }
     if (READONLY_SESSIONS.has(session.id) || SHARED_SESSIONS.has(session.id)) {
-      return "Error: A shared read-only sandbox cannot hold repository credentials. Call sandbox-create for your own sandbox.";
+      return "Error: A shared read-only sandbox cannot be set up for a repository of your own. Call sandbox-create for your own sandbox.";
     }
     try {
-      const { mode, repository } = await installSdlcRepositoryAccess(
-        session,
+      // Spaces checks the run's user may use the repository, and says where it lives. No login comes back.
+      const access = await requestSdlcRepositoryAccess(
         { repoId, workspaceId, actorUserId },
         {
           authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
@@ -3179,10 +3216,16 @@ export const sdlcRepositoryAccess: ToolDefinition = {
           sessionToken,
         },
       );
+      const { repository } = access;
+      // git-gateway serves a sandbox only the repositories on the list signed for its profile.
+      // Say so here, with the reason, instead of letting the agent find out from a refused clone.
+      const refusal = await notOnSandboxList(session, repository, context);
+      if (refusal) return refusal;
+      await setSdlcCommitIdentity(session, access);
       return JSON.stringify({
         sessionId,
         repoId,
-        access: mode === "credential" ? "read-write" : "anonymous read-only (public repository, no credential)",
+        access: "fetch and push through the git gateway; no login is stored in the sandbox",
         name: repository.name,
         cloneUrl: repository.cloneUrl,
         baseBranch: repository.baseBranch,

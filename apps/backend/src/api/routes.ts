@@ -271,8 +271,8 @@ import {
   internalSdlcHubKnowledge,
   internalSdlcHubSkill,
   internalSdlcPullRequests,
+  internalSdlcRepositoryAccess,
   internalSdlcRepositoryContext,
-  internalSdlcRuntimeCredentialsBootstrap,
   internalSdlcWikiPagesList,
   internalSdlcWikiPagesWrite,
   internalTransitProxyClientManifest,
@@ -1761,7 +1761,7 @@ export const routes = implement(api, {
         list: internalSdlcArtifactsList,
       },
       vcs: {
-        runtimeCredentialsBootstrap: internalSdlcRuntimeCredentialsBootstrap,
+        repositoryAccess: internalSdlcRepositoryAccess,
         pullRequests: internalSdlcPullRequests,
       },
       wiki: {

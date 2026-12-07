@@ -439,3 +439,24 @@ test('/apps is the bot API only; the dashboard side is /app-management', () => {
   assert.equal(api.appManagement.installed.permissions.key, 'GET /app-management/installed/:installedAppId/permissions');
   assert.equal(api.appManagement.channel.commands.key, 'GET /app-management/channel/:channelId/commands');
 });
+
+test('SDLC: no route hands a git login to a sandbox, and the repository-access answer is cut to its three fields', () => {
+  const contract = api.internal.sdlc.vcs.repositoryAccess;
+  assert.equal(contract.key, 'POST /internal/sdlc/vcs/repository-access');
+  const repository = { name: 'app', cloneUrl: 'https://git.example.test/acme/app.git', baseBranch: 'main' };
+  const identity = { name: 'Test Committer', email: 'committer@example.test' };
+  // An answer built by mistake with a login in it: the contract is what the framework sends, and it drops all of it.
+  const sent = contract.response.parse({
+    success: true,
+    repository: { ...repository, token: 'TEST-ONLY-login' },
+    identity: { ...identity, password: 'TEST-ONLY-login' },
+    envelope: { version: 1, ciphertext: 'TEST-ONLY-login' },
+    username: 'someone',
+    password: 'TEST-ONLY-login',
+  });
+  assert.deepEqual(sent, { success: true, repository, identity });
+  assert.deepEqual(contract.response.parse({ success: true, repository, identity: null }), { success: true, repository, identity: null });
+  // the route that used to return a sandbox's credential envelope is gone
+  assert.deepEqual(Object.keys(api.internal.sdlc.vcs).sort(), ['pullRequests', 'repositoryAccess']);
+  assert.deepEqual(routeContracts(api.internal.sdlc).filter((c) => /credential/i.test(c.path)).map((c) => c.key), []);
+});
