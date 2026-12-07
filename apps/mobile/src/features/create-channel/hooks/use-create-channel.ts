@@ -3,9 +3,9 @@ import { useRef, useState } from 'react';
 import { Alert, Keyboard } from 'react-native';
 
 import type { ChannelService } from '@/src/services/ChannelService';
+import { escapeToastMarkup, toast } from '@/src/ui/toast';
 import { haptics } from '@/src/utils/haptics';
 import { openBaseChatRoute } from '@/src/utils/openChatRoute';
-import { showMessageToast } from '@/src/utils/toast';
 
 import { effectiveVisibility, isUsableHandle } from '../model/channel-fields';
 import { createChannelDraft$ } from '../state/draft-store';
@@ -82,7 +82,10 @@ export function useCreateChannel({
     navigation.getParent()?.goBack();
     openBaseChatRoute(router, result.channelId, { surface: 'channels' });
     // Over the new channel as it opens; the success tone brings the haptic.
-    showMessageToast('Channel created', 'success');
+    toast.success({
+      title: 'Channel created',
+      description: `**#${escapeToastMarkup(handle)}** is ready for messages.`,
+    });
   };
 
   return { create: () => void create(), isCreating };
