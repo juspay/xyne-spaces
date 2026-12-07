@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Execution queue for `@xyne/workflow-sdk`.
  *
@@ -43,7 +44,7 @@ class WorkflowsQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<WorkflowsJobData>(WORKFLOWS_QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<WorkflowsJobData>(WORKFLOWS_QUEUE_NAME, {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -67,7 +68,7 @@ class WorkflowsQueue {
           stalledInterval: LOCK_DURATION_MS,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

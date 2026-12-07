@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { getOrgId, getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
 import { errMsg } from "../lib/errors.js";
@@ -32,7 +33,7 @@ function fail(res: Response, err: unknown, what: string): void {
 }
 
 /** Catalog size against what the bank holds, plus the bank's resolved config. */
-toolIndexRouter.get("/overview", async (_req, res) => {
+toolIndexRouter.get("/overview", trackHttpHandler(async (_req, res) => {
   try {
     const [tools, enabled, bankConfig] = await Promise.all([
       prisma.tool.count(),
@@ -43,20 +44,20 @@ toolIndexRouter.get("/overview", async (_req, res) => {
   } catch (err) {
     fail(res, err, "overview");
   }
-});
+}));
 
 /** Full rebuild. Idempotent — unchanged tools are skipped by content hash. */
-toolIndexRouter.post("/rebuild", async (req, res) => {
+toolIndexRouter.post("/rebuild", trackHttpHandler(async (req, res) => {
   if (!(await requireAdmin(req, res))) return;
   try {
     res.json({ success: true, data: await rebuildToolIndex() });
   } catch (err) {
     fail(res, err, "rebuild");
   }
-});
+}));
 
 /** Recall tester — the debug loop for "why was my tool not found?". */
-toolIndexRouter.post("/search", async (req, res) => {
+toolIndexRouter.post("/search", trackHttpHandler(async (req, res) => {
   try {
     const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
     const orgId = getOrgId(req);
@@ -66,4 +67,4 @@ toolIndexRouter.post("/search", async (req, res) => {
   } catch (err) {
     fail(res, err, "search");
   }
-});
+}));

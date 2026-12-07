@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { nudgeEvaluationEngine } from '@/nudges/engine';
@@ -34,7 +35,7 @@ class ProactiveNudgeWorker {
     this.queuePromise = (async () => {
       const redisConfig = { ...redisService.getRedisConfig(), lazyConnect: false };
 
-      const queue = new Bull<ProactiveNudgeJobData>(PROACTIVE_NUDGE_QUEUE_NAME, {
+      const queue = registerShutdownQueue(new Bull<ProactiveNudgeJobData>(PROACTIVE_NUDGE_QUEUE_NAME, {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -44,7 +45,7 @@ class ProactiveNudgeWorker {
           stalledInterval: 30 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.queue = queue;
       return queue;

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Search Evals — run creation (background job) + status/results polling.
  */
@@ -46,7 +47,7 @@ function parseRankProfileInputs(raw: unknown): Record<string, number> | null {
 }
 
 // GET /search-evals/sheets/:id/runs — run history for a sheet (newest first)
-router.get("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/sheets/:id/runs", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const [sheet, runs] = await Promise.all([
       searchEvalRepository.getSheet(req.params.id),
@@ -66,10 +67,10 @@ router.get("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Respons
     log.error("[search-evals] listRunsForSheet error:", err);
     res.status(500).json({ success: false, error: "Failed to list runs" });
   }
-});
+}));
 
 // POST /search-evals/sheets/:id/runs — kick off a background run
-router.post("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Response) => {
+router.post("/sheets/:id/runs", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const orgId = getOrgId(req);
   const userId = getRequesterId(req);
   if (!orgId || !userId) {
@@ -120,10 +121,10 @@ router.post("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Respon
     log.error("[search-evals] createRun error:", err);
     res.status(500).json({ success: false, error: "Failed to start run" });
   }
-});
+}));
 
 // GET /search-evals/runs/:id — status + progress, and results once available
-router.get("/runs/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/runs/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const run = await searchEvalRepository.getRunWithResults(req.params.id);
     if (!run) {
@@ -178,6 +179,6 @@ router.get("/runs/:id", async (req: Request<{ id: string }>, res: Response) => {
     log.error("[search-evals] getRun error:", err);
     res.status(500).json({ success: false, error: "Failed to load run" });
   }
-});
+}));
 
 export { router as searchEvalRunsRouter };

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Search Evals — full per-query run export as a real .xlsx workbook (not
  * CSV): every query's every fetched result (up to 20, same set the debug
@@ -45,7 +46,7 @@ function titleOf(r: SearchEvalTopResult): string {
 }
 
 // GET /search-evals/runs/:id/export — full per-query result data as .xlsx
-router.get("/runs/:id/export", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/runs/:id/export", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const run = await searchEvalRepository.getRunWithResults(req.params.id);
     if (!run) {
@@ -187,6 +188,6 @@ router.get("/runs/:id/export", async (req: Request<{ id: string }>, res: Respons
       res.status(500).json({ success: false, error: "Failed to export run" });
     }
   }
-});
+}));
 
 export { router as searchEvalExportRouter };

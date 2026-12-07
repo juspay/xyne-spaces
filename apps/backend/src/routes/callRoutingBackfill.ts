@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { AccessType } from '@xyne/shared';
@@ -75,10 +76,10 @@ function callerWorkspaceId(req: Request, res: Response): string | null {
 /** @route GET /api/admin/call-routing-backfill/status — `pending` is the caller's workspace's connections left to move. */
 router.get(
   '/status',
-  authMiddleware.authenticate,
-  adminAuth,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(adminAuth),
   // Workspace scope, not the admin's own channels, so private desks are moved too.
-  workspaceScopedRoute,
+  trackHttpHandler(workspaceScopedRoute),
   route(async (req, res) => {
     const workspaceId = callerWorkspaceId(req, res);
     if (!workspaceId) return;
@@ -90,9 +91,9 @@ router.get(
 /** @route POST /api/admin/call-routing-backfill/run — body `{ dryRun?: true }`; runs on the caller's workspace. */
 router.post(
   '/run',
-  authMiddleware.authenticate,
-  adminAuth,
-  workspaceScopedRoute,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(adminAuth),
+  trackHttpHandler(workspaceScopedRoute),
   route(async (req, res) => {
     const workspaceId = callerWorkspaceId(req, res);
     if (!workspaceId) return;

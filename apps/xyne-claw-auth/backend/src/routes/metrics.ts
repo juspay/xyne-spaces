@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Run-level metrics for the v3 Metrics page, the agent tools and apps/dashboard.
  * One cached block per card (lib/run-analytics.ts); the legacy GET /global and
@@ -107,7 +108,7 @@ const judgeBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.judge, w
 const sentimentBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.sentiment, window: w }, METRIC_TTL.current, () => fetchSentiment(w));
 
 /** GET /summary — headline figures for the window and the previous window of equal length. */
-metricsRouter.get("/summary", async (req: Request, res: Response) => {
+metricsRouter.get("/summary", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/summary");
     const { value, cached } = await summaryBlock(window);
@@ -115,10 +116,10 @@ metricsRouter.get("/summary", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/summary", err);
   }
-});
+}));
 
 /** GET /runs/daily?tz= — zero-filled calendar days in `tz`, plus the trigger breakdown. */
-metricsRouter.get("/runs/daily", async (req: Request, res: Response) => {
+metricsRouter.get("/runs/daily", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/runs/daily");
     const tz = parseTz(req);
@@ -127,10 +128,10 @@ metricsRouter.get("/runs/daily", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/runs/daily", err);
   }
-});
+}));
 
 /** GET /agents/top?limit=20 — agent leaderboard by runs. */
-metricsRouter.get("/agents/top", async (req: Request, res: Response) => {
+metricsRouter.get("/agents/top", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/agents/top");
     const limit = parseIntParam(req.query["limit"], DEFAULT_TOP_AGENTS, 1, MAX_TOP_AGENTS);
@@ -139,10 +140,10 @@ metricsRouter.get("/agents/top", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/agents/top", err);
   }
-});
+}));
 
 /** GET /agents/active — agents with a finished run in the last 30 days whatever the page's range, for the agent picker. */
-metricsRouter.get("/agents/active", async (req: Request, res: Response) => {
+metricsRouter.get("/agents/active", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window: base, scope } = await resolveRequestWindow(req, "/metrics/agents/active");
     const window: AnalyticsWindow = {
@@ -155,10 +156,10 @@ metricsRouter.get("/agents/active", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/agents/active", err);
   }
-});
+}));
 
 /** GET /routes — run-level route (agent_runs.provider) x model table. */
-metricsRouter.get("/routes", async (req: Request, res: Response) => {
+metricsRouter.get("/routes", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/routes");
     const { value, cached } = await routesBlock(window);
@@ -166,9 +167,9 @@ metricsRouter.get("/routes", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/routes", err);
   }
-});
+}));
 
-metricsRouter.get("/judge", async (req: Request, res: Response) => {
+metricsRouter.get("/judge", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/judge");
     const { value, cached } = await judgeBlock(window);
@@ -176,10 +177,10 @@ metricsRouter.get("/judge", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/judge", err);
   }
-});
+}));
 
 /** GET /sentiment?agentSlug=<one> — ratings, behavioural rates and memory recall for ONE agent. */
-metricsRouter.get("/sentiment", async (req: Request, res: Response) => {
+metricsRouter.get("/sentiment", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/sentiment");
     if (agentSlugs.length !== 1) {
@@ -191,7 +192,7 @@ metricsRouter.get("/sentiment", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/sentiment", err);
   }
-});
+}));
 
 /** Always present, in this order; newer groups follow only when non-zero. */
 const LEGACY_TRIGGER_GROUPS = ["user", "automation", "scheduled", "api"] as const;
@@ -493,7 +494,7 @@ async function legacyToolLatency(w: AnalyticsWindow): Promise<ToolLatencyRow[]> 
 }
 
 /** GET /agent/:slug — legacy shape (apps/dashboard): /global for one agent plus tool latency, sentiment and memory recall. */
-metricsRouter.get("/agent/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+metricsRouter.get("/agent/:slug", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const { window: base, scope } = await resolveRequestWindow(req, "/metrics/agent");
     const slug = req.params.slug;
@@ -533,10 +534,10 @@ metricsRouter.get("/agent/:slug", async (req: Request<{ slug: string }>, res: Re
   } catch (err) {
     sendError(res, "/agent", err);
   }
-});
+}));
 
 /** GET /global — legacy shape (apps/dashboard): workspace run-level rollup. */
-metricsRouter.get("/global", async (req: Request, res: Response) => {
+metricsRouter.get("/global", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { window: w, scope } = await resolveRequestWindow(req, "/metrics/global");
     const days = parseDays(req);
@@ -567,7 +568,7 @@ metricsRouter.get("/global", async (req: Request, res: Response) => {
   } catch (err) {
     sendError(res, "/global", err);
   }
-});
+}));
 
 // ── Improvement candidates (FailureCurator) ────────────────────────────
 //
@@ -615,7 +616,7 @@ async function authorizeAgentEdit(req: Request, res: Response, agentSlug: string
   return null;
 }
 
-metricsRouter.get("/agent/:slug/improvements", async (req: Request<{ slug: string }>, res: Response) => {
+metricsRouter.get("/agent/:slug/improvements", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const authorized = await authorizeAgentEdit(req, res, req.params.slug);
     if (!authorized) return;
@@ -644,9 +645,9 @@ metricsRouter.get("/agent/:slug/improvements", async (req: Request<{ slug: strin
     log.error("[metrics/improvements] list error:", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));
 
-metricsRouter.post("/improvements/:id/apply", async (req: Request<{ id: string }>, res: Response) => {
+metricsRouter.post("/improvements/:id/apply", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     // Resolve the candidate first so we know which agent to gate on.
     const candidate = await prisma.agentImprovementCandidate.findUnique({
@@ -673,9 +674,9 @@ metricsRouter.post("/improvements/:id/apply", async (req: Request<{ id: string }
     log.error("[metrics/improvements] apply error:", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));
 
-metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string }>, res: Response) => {
+metricsRouter.post("/improvements/:id/dismiss", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const candidate = await prisma.agentImprovementCandidate.findUnique({
       where: { id: req.params.id },
@@ -706,7 +707,7 @@ metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string
     log.error("[metrics/improvements] dismiss error:", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));
 
 /**
  * POST /api/v1/metrics/improvements/backfill
@@ -725,7 +726,7 @@ metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string
  * agents. Typical wall-clock at p95 ~10-30s per agent (LLM call), so 50
  * agents ≈ 3-5 min. Sync response.
  */
-metricsRouter.post("/improvements/backfill", async (req: Request, res: Response) => {
+metricsRouter.post("/improvements/backfill", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const userId = String(req.headers["x-user-id"] ?? "");
     if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
@@ -741,7 +742,7 @@ metricsRouter.post("/improvements/backfill", async (req: Request, res: Response)
     log.error("[metrics/improvements/backfill] error:", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));
 
 /**
  * GET /metrics/awakening — activity for agents that wake on their own.
@@ -756,7 +757,7 @@ metricsRouter.post("/improvements/backfill", async (req: Request, res: Response)
  * requires: is it running, what is it deciding, and is anything broken.
  * Scoped by org only; there is no user dimension to scope by.
  */
-metricsRouter.get("/awakening", async (req: Request, res: Response) => {
+metricsRouter.get("/awakening", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { orgFilter, scopeOrgId } = await resolveMetricsScope(req, "/metrics/awakening");
     const days = parseDays(req);
@@ -888,7 +889,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
     log.error("[metrics/awakening] error:", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));
 
 /**
  * GET /metrics/awakening/:agentId/runs — one agent's wake history, paginated.
@@ -905,7 +906,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
  * WAKE KIND, so drilling into an agent's heartbeat row must not return its
  * reflex wakes as well.
  */
-metricsRouter.get("/awakening/:agentId/runs", async (req: Request<{ agentId: string }>, res: Response) => {
+metricsRouter.get("/awakening/:agentId/runs", trackHttpHandler(async (req: Request<{ agentId: string }>, res: Response) => {
   try {
     const { scopeOrgId } = await resolveMetricsScope(req, "/metrics/awakening/runs");
     const { agentId } = req.params;
@@ -989,4 +990,4 @@ metricsRouter.get("/awakening/:agentId/runs", async (req: Request<{ agentId: str
     log.error("[metrics/awakening/runs] error:", err);
     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));

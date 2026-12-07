@@ -10,10 +10,19 @@ import traceback
 
 import httpx
 import websockets
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse, RedirectResponse
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_app):
+    try:
+        yield
+    finally:
+        await asyncio.wait_for(_client.aclose(), timeout=5)
+
+app = FastAPI(lifespan=lifespan)
 
 DEFAULT_SANDBOX_PORT = 8888
 DEFAULT_NAMESPACE = "default"
@@ -214,11 +223,13 @@ async def proxy_claw_preview_ws(websocket: WebSocket, sandbox_path: str):
                 except Exception as e:
                     print(f"[claw-preview WS] u2c error '{sandbox_id}': {e}")
 
-            await asyncio.gather(
-                client_to_upstream(),
-                upstream_to_client(),
-                return_exceptions=True,
-            )
+            pumps = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            try:
+                await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for pump in pumps:
+                    pump.cancel()
+                await asyncio.gather(*pumps, return_exceptions=True)
 
     except websockets.InvalidHandshake as e:
         print(f"[claw-preview WS] upstream handshake failed '{sandbox_id}': {e}")
@@ -424,11 +435,13 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
                 except Exception as e:
                     print(f"WS u2c error for {sandbox_id}: {e}")
 
-            await asyncio.gather(
-                client_to_upstream(),
-                upstream_to_client(),
-                return_exceptions=True,
-            )
+            pumps = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            try:
+                await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for pump in pumps:
+                    pump.cancel()
+                await asyncio.gather(*pumps, return_exceptions=True)
 
     except websockets.InvalidHandshake as e:
         print(f"WS upstream handshake failed for {sandbox_id}: {e}")

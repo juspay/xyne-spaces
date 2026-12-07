@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -44,7 +45,7 @@ class CallTranscriptionQueue {
   private ensureQueue(): Bull.Queue<CallTranscriptionJobData> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull<CallTranscriptionJobData>(QUEUE_NAME, {
+    this.queue = registerShutdownQueue(new Bull<CallTranscriptionJobData>(QUEUE_NAME, {
       redis: { ...redisService.getRedisConfig(), lazyConnect: false },
       defaultJobOptions: {
         attempts: 3,
@@ -59,7 +60,7 @@ class CallTranscriptionQueue {
       // A job can hold for ~45 min, so a rolling
       // deploy can stall the same job more than once. Bull's default of 1 would fail it.
       settings: { maxStalledCount: 3 },
-    });
+    }));
     this.queue.on('error', (error) => {
       logger.error(`${TAG} Queue error:`, error);
     });

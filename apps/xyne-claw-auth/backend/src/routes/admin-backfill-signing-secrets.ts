@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * TEMPORARY admin endpoint to backfill `agents.signingSecret` for agents
  * that existed before the column was introduced.
@@ -57,7 +58,7 @@ function fingerprint(s: string): string {
  *   - secretsMatch=true  → secrets agree, yet webhooks mismatch → root cause is body
  *                          canonicalization (rawBody differs from what Spaces signed), NOT the secret.
  */
-router.get("/diagnose-signing-secret/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/diagnose-signing-secret/:slug", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -130,7 +131,7 @@ router.get("/diagnose-signing-secret/:slug", async (req: Request<{ slug: string 
     success: true,
     data: { slug: agent.slug, agentId: agent.id, spacesAppId: agent.spacesAppId, stored, db, secretsMatch },
   });
-});
+}));
 
 /**
  * Backfill / re-sync `agents.signingSecret` from the authoritative Spaces DB.
@@ -147,7 +148,7 @@ router.get("/diagnose-signing-secret/:slug", async (req: Request<{ slug: string 
  * `overwrite=true` to fix one mismatching agent, confirm its webhook starts
  * verifying, then run the full overwrite.
  */
-router.post("/backfill-signing-secrets", async (req: Request, res: Response) => {
+router.post("/backfill-signing-secrets", trackHttpHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -191,6 +192,6 @@ router.post("/backfill-signing-secrets", async (req: Request, res: Response) => 
     success: true,
     data: { overwrite, slug: slug ?? null, total: agents.length, ok: okCount, failed: failCount, results },
   });
-});
+}));
 
 export { router as adminBackfillSigningSecretsRouter };

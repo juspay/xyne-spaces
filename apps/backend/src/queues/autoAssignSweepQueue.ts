@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { EmailType, TicketStatusV2 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
@@ -52,7 +53,7 @@ class AutoAssignSweepQueue {
     try {
       const redisConfig = { ...redisService.getRedisConfig(), lazyConnect: false };
 
-      this.queue = new Bull<AutoAssignSweepJobData>('auto-assign-sweep', {
+      this.queue = registerShutdownQueue(new Bull<AutoAssignSweepJobData>('auto-assign-sweep', {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -60,7 +61,7 @@ class AutoAssignSweepQueue {
           removeOnComplete: false,
           removeOnFail: false,
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

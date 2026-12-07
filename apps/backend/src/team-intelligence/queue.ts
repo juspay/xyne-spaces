@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -19,7 +20,7 @@ class TeamIntelligenceQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<TeamIntelligenceQueuedJobData>('team-intelligence-user-ingestion', {
+      this.queue = registerShutdownQueue(new Bull<TeamIntelligenceQueuedJobData>('team-intelligence-user-ingestion', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -38,7 +39,7 @@ class TeamIntelligenceQueue {
           stalledInterval: 5 * 60 * 1000,
           maxStalledCount: 3,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

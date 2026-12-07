@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Slack Migration Nightly Worker
  *
@@ -354,7 +355,7 @@ class SlackMigrationWorker {
 
     // ── Snapshot cron: 12 AM IST = 18:30 UTC ───────────────────────────────────
     // Handles all rows: daily (yesterday window) + one-time (explicit date)
-    this.snapshotQueue = new Bull('slack-migration-snapshot-cron', { redis: redisConfig });
+    this.snapshotQueue = registerShutdownQueue(new Bull('slack-migration-snapshot-cron', { redis: redisConfig }));
     this.snapshotQueue.process(async () => { await snapshotAndEnqueue(); });
     // Remove ALL existing repeatables before re-registering.
     // removeRepeatableByKey(jobId) does NOT work when the cron expression changes between
@@ -382,7 +383,7 @@ class SlackMigrationWorker {
     logger.info(`[SLACK-MIGRATION-WORKER] Registered snapshot cron: ${config.autoSyncSlackChannel.syncCron}`);
 
     // ── Cleanup cron: 7 AM IST = 01:30 UTC ───────────────────────────────────
-    this.cleanupQueue = new Bull('slack-migration-cleanup-cron', { redis: redisConfig });
+    this.cleanupQueue = registerShutdownQueue(new Bull('slack-migration-cleanup-cron', { redis: redisConfig }));
     this.cleanupQueue.process(async () => { await cleanupExpiredJobs(); });
     try {
       const existingCleanupRepeatables = await this.cleanupQueue.getRepeatableJobs();

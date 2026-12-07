@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
@@ -41,7 +42,7 @@ export async function resolveSandboxAccess(
   return { allow: false, reason: "denied" };
 }
 
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const spacesUserId = typeof req.headers["x-spaces-user-id"] === "string" && req.headers["x-spaces-user-id"]
     ? (req.headers["x-spaces-user-id"] as string)
@@ -59,6 +60,6 @@ router.get("/", async (req: Request, res: Response) => {
     log.error(`[sandbox-access] lookup failed sandbox=${sandboxId}: ${err instanceof Error ? err.message : String(err)}`);
     res.status(503).json({ allow: false });
   }
-});
+}));
 
 export default router;

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -32,7 +33,7 @@ class RadarExecutionQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<RadarExecutionJobData>('radar-execution', {
+      this.queue = registerShutdownQueue(new Bull<RadarExecutionJobData>('radar-execution', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -53,7 +54,7 @@ class RadarExecutionQueue {
           stalledInterval: 60 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

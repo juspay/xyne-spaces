@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * The reflex check worker: one cheap COUNT per agent per interval, escalating
  * to a full collect only when enough has actually happened.
@@ -230,10 +231,10 @@ async function processReflex(job: Job<AwakeningReflexJobData>): Promise<void> {
 
 export function initAwakeningReflexWorker(): Worker<AwakeningReflexJobData> {
   if (worker) return worker;
-  worker = new Worker<AwakeningReflexJobData>(REFLEX_QUEUE_NAME, processReflex, {
+  worker = registerWorker(new Worker<AwakeningReflexJobData>(REFLEX_QUEUE_NAME, processReflex, {
     connection: redisService.getConnection(),
     concurrency: Number(process.env["AWAKENING_REFLEX_CONCURRENCY"] ?? 10),
-  });
+  }));
   worker.on("failed", (job, err) =>
     log.error(`[awakening] reflex job ${job?.data.agentId ?? job?.id} failed: ${err.message}`),
   );

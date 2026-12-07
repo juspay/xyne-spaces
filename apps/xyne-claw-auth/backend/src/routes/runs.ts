@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
@@ -352,7 +353,7 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
 //   - status: optional filter (running / completed / failed / cancelled)
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/by-agent/:slug", requireStrictS2S, async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/by-agent/:slug", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const slug = req.params.slug;
     if (!slug || typeof slug !== "string") {
@@ -421,11 +422,11 @@ router.get("/by-agent/:slug", requireStrictS2S, async (req: Request<{ slug: stri
     log.error("[runs] /by-agent error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /runs/session/export — download a full session (thread + agent) as Claude Code .jsonl or markdown.
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/session/export", async (req: Request, res: Response) => {
+router.get("/session/export", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -530,10 +531,10 @@ router.get("/session/export", async (req: Request, res: Response) => {
     log.error("[runs] session export error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /runs/:sessionId — single run detail
-router.get("/:sessionId", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -555,10 +556,10 @@ router.get("/:sessionId", async (req: Request<{ sessionId: string }>, res: Respo
     log.error("[runs] get error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /runs/:sessionId/share — promote an offline CLI session into Spaces.
-router.post("/:sessionId/share", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/share", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   const { sessionId } = req.params;
   try {
     const requesterId = getRequesterId(req);
@@ -698,14 +699,14 @@ router.post("/:sessionId/share", async (req: Request<{ sessionId: string }>, res
     log.error(`[runs/share] error sessionId=${sessionId}:`, err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /runs/by-message/:chatMessageId/rate — thumbs up/down + optional comment,
 // keyed by the assistant ChatMessage id (available to the client the instant a
 // turn completes, unlike the run sessionId which lags behind a /messages fetch).
 router.post(
   "/by-message/:chatMessageId/rate",
-  async (req: Request<{ chatMessageId: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ chatMessageId: string }>, res: Response) => {
     try {
       const userId = getRequesterId(req);
       if (!userId) {
@@ -732,11 +733,11 @@ router.post(
       log.error("[runs] rate-by-message error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // POST /runs/:sessionId/rate — thumbs up/down + optional comment
-router.post("/:sessionId/rate", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/rate", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -763,6 +764,6 @@ router.post("/:sessionId/rate", async (req: Request<{ sessionId: string }>, res:
     log.error("[runs] rate error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 export const runsRouter = router;

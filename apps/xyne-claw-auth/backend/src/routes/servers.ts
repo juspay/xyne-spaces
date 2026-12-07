@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
@@ -443,14 +444,14 @@ router.post("/:id/request-publish", asyncHandler(async (req, res) => {
   ok(res, updated);
 }));
 
-router.get("/publish-requests", requireClawAdmin, asyncHandler(async (_req, res) => {
+router.get("/publish-requests", trackHttpHandler(requireClawAdmin), asyncHandler(async (_req, res) => {
   // Platform-global by design: MCP Publish reviews promote connector definitions for all orgs.
   const servers = await mcpServerAny.findMany({ orderBy: { updatedAt: "desc" } });
   const pending = servers.filter((s: any) => parseConnectorMeta(s.connectorMeta).publishStatus === "pending");
   ok(res, pending);
 }));
 
-router.post("/publish-requests/:id/approve", requireClawAdmin, asyncHandler(async (req, res) => {
+router.post("/publish-requests/:id/approve", trackHttpHandler(requireClawAdmin), asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
   const reviewerId = getRequesterId(req)!;
   const server = await mcpServerAny.findUnique({ where: { id } });
@@ -476,7 +477,7 @@ router.post("/publish-requests/:id/approve", requireClawAdmin, asyncHandler(asyn
   ok(res, updated);
 }));
 
-router.post("/publish-requests/:id/reject", requireClawAdmin, asyncHandler(async (req, res) => {
+router.post("/publish-requests/:id/reject", trackHttpHandler(requireClawAdmin), asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
   const reviewerId = getRequesterId(req)!;
   const { note } = req.body as { note?: string };
@@ -512,7 +513,7 @@ router.post("/publish-requests/:id/reject", requireClawAdmin, asyncHandler(async
 //   admin rejects              → /edit-requests/:id/reject  (request closed, live row untouched)
 //   submitter cancels own      → /edit-requests/:id/cancel  (no admin needed)
 
-router.get("/edit-requests", requireClawAdmin, asyncHandler(async (_req: Request, res: Response) => {
+router.get("/edit-requests", trackHttpHandler(requireClawAdmin), asyncHandler(async (_req: Request, res: Response) => {
   // Platform-global by design: global MCP connector edits mutate shared registry rows.
   const requests = await prisma.mcpConnectorEditRequest.findMany({
     where: { status: "pending" },
@@ -522,7 +523,7 @@ router.get("/edit-requests", requireClawAdmin, asyncHandler(async (_req: Request
   ok(res, requests);
 }));
 
-router.post("/edit-requests/:id/approve", requireClawAdmin, asyncHandler(async (req, res) => {
+router.post("/edit-requests/:id/approve", trackHttpHandler(requireClawAdmin), asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
   const reviewerId = getRequesterId(req)!;
   const editRequest = await prisma.mcpConnectorEditRequest.findUnique({
@@ -589,7 +590,7 @@ router.post("/edit-requests/:id/approve", requireClawAdmin, asyncHandler(async (
   ok(res, { editRequestId: editRequest.id, server: after });
 }));
 
-router.post("/edit-requests/:id/reject", requireClawAdmin, asyncHandler(async (req, res) => {
+router.post("/edit-requests/:id/reject", trackHttpHandler(requireClawAdmin), asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
   const reviewerId = getRequesterId(req)!;
   const { note } = req.body as { note?: string };
@@ -656,7 +657,7 @@ router.post("/edit-requests/:id/cancel", asyncHandler(async (req, res) => {
   ok(res);
 }));
 
-router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const id = req.params.id;
     const requesterId = getRequesterId(req);
@@ -705,6 +706,6 @@ router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
     log.error("[servers] delete error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 export { router as serversRouter, validateConnectorConfig };

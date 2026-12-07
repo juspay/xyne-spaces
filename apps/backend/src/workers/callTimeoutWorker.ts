@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { InvitationResponse, NotificationType } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -24,13 +25,13 @@ export class CallTimeoutWorker {
       })
     };
 
-    this.queue = new Bull(CALL_TIMEOUT_QUEUE_NAME, {
+    this.queue = registerShutdownQueue(new Bull(CALL_TIMEOUT_QUEUE_NAME, {
       redis: redisConfig,
       defaultJobOptions: {
         removeOnComplete: true,
         removeOnFail: 1000,
       }
-    });
+    }));
   }
 
   // Producer Methods

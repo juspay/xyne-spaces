@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * RapidAPI LinkedIn (Fresh LinkedIn Profile Data) connector routes.
  *
@@ -100,7 +101,7 @@ async function storeApiKey(userId: string, apiKey: string): Promise<void> {
 const router = Router();
 
 // CSRF / IDOR guard — userId in path must match the session user.
-router.use("/:userId", pinUserIdParam);
+router.use("/:userId", trackHttpHandler(pinUserIdParam));
 
 // ── GET /:userId/oauth/rapidapi-linkedin/token ─────────────────────────────
 
@@ -110,7 +111,7 @@ router.use("/:userId", pinUserIdParam);
  */
 router.get(
   "/:userId/oauth/rapidapi-linkedin/token",
-  requireSessionTokenForUserParam,
+  trackHttpHandler(requireSessionTokenForUserParam),
   asyncHandler(async (req: Request, res: Response) => {
     const { userId } = req.params as { userId: string };
 

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { createHash } from 'crypto';
 import { normalizeStoragePath } from '@xyne/storage';
@@ -50,7 +51,7 @@ class VideoRenditionQueue {
   async initialize(): Promise<void> {
     if (this.isInitialized) return;
     try {
-      this.queue = new Bull<VideoRenditionJob>(QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<VideoRenditionJob>(QUEUE_NAME, {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         settings: { lockDuration: LOCK_DURATION_MS, maxStalledCount: 1 },
         defaultJobOptions: {
@@ -58,7 +59,7 @@ class VideoRenditionQueue {
           removeOnComplete: true,
           removeOnFail: true,
         },
-      });
+      }));
       this.queue.on('error', (err) => logger.error('[VideoRenditionQueue] error:', err));
       this.isInitialized = true;
       logger.info('[VideoRenditionQueue] Initialized');

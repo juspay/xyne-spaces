@@ -1,3 +1,4 @@
+import { managedTimeout } from '../lib/shutdown-resources.js';
 /**
  * Digital Twin daily curator — runs once per day per opt-in user.
  *
@@ -154,7 +155,7 @@ function scheduleNextRun(): void {
   const msUntil = nextRunUTC.getTime() - now.getTime();
   logger.info("[daily] next run scheduled", { nextRun: nextRunUTC.toISOString(), inMs: String(msUntil) });
 
-  setTimeout(async () => {
+  managedTimeout(async () => {
     try {
       // Multi-replica guard: every pod arms this timer; only the pod that wins
       // the date-scoped Redis lock actually runs the sync (cron-leader-lock.ts).

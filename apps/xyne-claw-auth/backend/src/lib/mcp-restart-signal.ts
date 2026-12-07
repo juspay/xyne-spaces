@@ -1,3 +1,4 @@
+import { registerStopHook, registerProducer, trackBackgroundTask } from './shutdown-resources.js';
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
@@ -13,6 +14,8 @@ export function startMcpRestartListener(): void {
   if (subscribed) return;
   subscribed = true;
   const sub = redisService.getConnection().duplicate();
+  registerStopHook(() => sub.unsubscribe());
+  registerProducer({ close: async () => { await sub.quit(); } });
   sub
     .subscribe(CHANNEL, MCP_EVICT_CHANNEL)
     .then(() => log.info(`[mcp-restart] subscribed to ${CHANNEL}, ${MCP_EVICT_CHANNEL}`))
@@ -35,7 +38,7 @@ export function startMcpRestartListener(): void {
         return;
       }
       if (!userId || !serverType) return;
-      evictSessionLocal(userId, serverType, agentSlug).catch((err) =>
+      trackBackgroundTask(evictSessionLocal(userId, serverType, agentSlug)).catch((err) =>
         log.error(`[mcp-restart] evict failed: ${errMsg(err)}`),
       );
       return;
@@ -47,7 +50,7 @@ export function startMcpRestartListener(): void {
     } catch {
       serverType = undefined;
     }
-    restartMcpServers(serverType).catch((err) => log.error(`[mcp-restart] restart failed: ${errMsg(err)}`));
+    trackBackgroundTask(restartMcpServers(serverType)).catch((err) => log.error(`[mcp-restart] restart failed: ${errMsg(err)}`));
   });
   sub.on("error", (err: Error) => log.error(`[mcp-restart] subscriber error: ${err.message}`));
 }

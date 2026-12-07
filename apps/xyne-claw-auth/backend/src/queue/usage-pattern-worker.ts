@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * Worker for the usage-pattern queue. One job is one agent's synthesis pass,
  * awaited to completion while holding a cluster-global LLM slot.
@@ -91,10 +92,10 @@ async function processJob(job: Job<UsagePatternJobData>): Promise<unknown> {
 
 export function initUsagePatternWorker(): Worker<UsagePatternJobData> {
   const concurrency = CONFIG.usagePatternConcurrency;
-  worker = new Worker<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, processJob, {
+  worker = registerWorker(new Worker<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, processJob, {
     connection: redisService.getConnection(),
     concurrency,
-  });
+  }));
 
   worker.on("failed", (job, err) => {
     log.warn(`[usage-pattern-worker] job ${job?.id} (${job?.data?.agentSlug}) failed: ${errMsg(err)}`);

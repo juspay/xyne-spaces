@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * TEMPORARY admin endpoint to migrate the per-agent free-text design system
  * (`agent.config.designSystem`) into `DesignSystem` rows.
@@ -75,7 +76,7 @@ async function linkAgent(agentId: string, designSystemId: string): Promise<boole
   return false;
 }
 
-router.post("/backfill-design-systems", async (req: Request, res: Response): Promise<void> => {
+router.post("/backfill-design-systems", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -186,7 +187,7 @@ router.post("/backfill-design-systems", async (req: Request, res: Response): Pro
   }
 
   res.json({ success: true, dryRun, summary, outcomes });
-});
+}));
 
 function summarize(outcomes: Outcome[]): Record<string, number> {
   return outcomes.reduce<Record<string, number>>((acc, o) => {

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AppCallController } from '../controllers/callController';
 import { requirePermission } from '@/middleware/requirePermission';
@@ -10,17 +11,17 @@ import { requirePermission } from '@/middleware/requirePermission';
 const router = Router();
 const callController = new AppCallController();
 
-router.post('/schedule', requirePermission('calls:write'), callController.scheduleCall);
+router.post('/schedule', requirePermission('calls:write'), trackHttpHandler(callController.scheduleCall));
 
-router.get('/:callId/transcript', requirePermission('calls:read'), callController.getTranscript);
-router.get('/:callId/summary', requirePermission('summaries:read'), callController.getSummary);
+router.get('/:callId/transcript', requirePermission('calls:read'), trackHttpHandler(callController.getTranscript));
+router.get('/:callId/summary', requirePermission('summaries:read'), trackHttpHandler(callController.getSummary));
 // Disabled (LLM)
 // router.post(
 //   '/:callId/regenerate-summary',
 //   requirePermission('summaries:write'),
 //   callController.regenerateSummary,
 // );
-router.patch('/:callId', requirePermission('calls:write'), callController.updateScheduledCall);
-router.delete('/:callId', requirePermission('calls:write'), callController.cancelScheduledCall);
+router.patch('/:callId', requirePermission('calls:write'), trackHttpHandler(callController.updateScheduledCall));
+router.delete('/:callId', requirePermission('calls:write'), trackHttpHandler(callController.cancelScheduledCall));
 
 export default router;

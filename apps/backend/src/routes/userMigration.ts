@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router, Request, Response } from 'express';
 import { AccessType } from '@xyne/shared';
 import { authorize } from '@/middleware/authorize';
@@ -22,7 +23,7 @@ const router = Router();
 router.post(
   '/backfill-presence-status',
   authorize('User_Migration', AccessType.ADMIN),
-  async (req: Request, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
     try {
       const { batchSize, sleepMs } = req.body as Partial<PresenceBackfillConfig>;
       const config: Partial<PresenceBackfillConfig> = {};
@@ -52,7 +53,7 @@ router.post(
 
       res.status(500).json(response);
     }
-  },
+  }),
 );
 
 export default router;

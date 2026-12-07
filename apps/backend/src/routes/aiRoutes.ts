@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * Routes for AI-powered features
  * All AI-related endpoints are defined here
@@ -14,12 +15,12 @@ const router = express.Router();
  * POST /api/ai/generate-title
  * Generate a title from a description
  */
-router.post('/generate-title', generateTitleFromDescription);
+router.post('/generate-title', trackHttpHandler(generateTitleFromDescription));
 
 /**
  * POST /api/ai/rewrite-email
  * Rewrite email text based on an action or custom instruction
  */
-router.post('/rewrite-email', rewriteEmail);
+router.post('/rewrite-email', trackHttpHandler(rewriteEmail));
 
 export default router;

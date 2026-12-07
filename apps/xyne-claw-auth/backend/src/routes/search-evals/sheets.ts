@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Search Evals — sheet upload/list/detail. The frontend parses the uploaded
  * CSV client-side (same convention as evals/folders.ts's paste-import: the
@@ -46,7 +47,7 @@ function normalizeQueries(raw: unknown): { queries: SearchEvalQueryInput[] } | {
 }
 
 // POST /search-evals/sheets — upload a parsed sheet
-router.post("/sheets", async (req: Request, res: Response) => {
+router.post("/sheets", trackHttpHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
   if (!orgId) {
     res.status(400).json({ success: false, error: "Could not resolve org for this request" });
@@ -97,10 +98,10 @@ router.post("/sheets", async (req: Request, res: Response) => {
     log.error("[search-evals] createSheet error:", err);
     res.status(500).json({ success: false, error: "Failed to create sheet" });
   }
-});
+}));
 
 // GET /search-evals/sheets — list sheets for the caller's org
-router.get("/sheets", async (req: Request, res: Response) => {
+router.get("/sheets", trackHttpHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
   if (!orgId) {
     res.status(400).json({ success: false, error: "Could not resolve org for this request" });
@@ -113,10 +114,10 @@ router.get("/sheets", async (req: Request, res: Response) => {
     log.error("[search-evals] listSheets error:", err);
     res.status(500).json({ success: false, error: "Failed to list sheets" });
   }
-});
+}));
 
 // GET /search-evals/sheets/:id — sheet detail incl. its query rows
-router.get("/sheets/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/sheets/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const sheet = await searchEvalRepository.getSheet(req.params.id);
     if (!sheet) {
@@ -128,6 +129,6 @@ router.get("/sheets/:id", async (req: Request<{ id: string }>, res: Response) =>
     log.error("[search-evals] getSheet error:", err);
     res.status(500).json({ success: false, error: "Failed to load sheet" });
   }
-});
+}));
 
 export { router as searchEvalSheetsRouter };

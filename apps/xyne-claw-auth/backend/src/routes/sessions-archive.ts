@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Session archive / restore — S2S endpoints used by xyne-claw to move
  * old session JSONLs off PVC into GCS before TTL deletion, and to lazy-
@@ -90,7 +91,7 @@ export const sessionsArchiveRouter = Router();
  * dir; we just persist them verbatim. If any single upload fails, the whole
  * request returns 500 — caller MUST treat that as "do not delete locally".
  */
-sessionsArchiveRouter.post("/archive", async (req: Request, res: Response) => {
+sessionsArchiveRouter.post("/archive", trackHttpHandler(async (req: Request, res: Response) => {
   const body = req.body as ArchiveRequestBody;
   const conversationId = body.conversationId;
   const files = body.files;
@@ -136,7 +137,7 @@ sessionsArchiveRouter.post("/archive", async (req: Request, res: Response) => {
     log.error(`[sessions-archive] archive failed conversationId=${conversationId}: ${msg}`);
     res.status(500).json({ success: false, error: msg });
   }
-});
+}));
 
 /**
  * GET /restore/:conversationId
@@ -153,7 +154,7 @@ function isNotFound(err: unknown): boolean {
   return /not found|does not exist|no such bucket/i.test(errMsg(err));
 }
 
-sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: Response) => {
+sessionsArchiveRouter.get("/restore/:conversationId", trackHttpHandler(async (req: Request, res: Response) => {
   const rawParam = req.params["conversationId"];
   const conversationId = typeof rawParam === "string" ? rawParam : undefined;
 
@@ -193,13 +194,13 @@ sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: 
     log.error(`[sessions-archive] restore failed conversationId=${conversationId}: ${msg}`);
     res.status(500).json({ success: false, error: msg });
   }
-});
+}));
 
 /**
  * GET /lock/:conversationId
  * Non-mutating status check for migration/backfill tooling.
  */
-sessionsArchiveRouter.get("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.get("/lock/:conversationId", trackHttpHandler(async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   if (!isSafeConversationId(conversationId)) {
     res.status(400).json({ success: false, error: "conversationId required" });
@@ -213,14 +214,14 @@ sessionsArchiveRouter.get("/lock/:conversationId", async (req: Request<{ convers
     log.warn(`[sessions-archive] lock status error for ${conversationId}:`, err instanceof Error ? err.message : err);
     res.status(503).json({ success: false, error: "lock status unavailable" });
   }
-});
+}));
 
 /**
  * POST /lock/:conversationId  body { holder, ttlMs }
  * Acquire the conversation lock. Returns { success, acquired }. `acquired` is
  * false when another holder already owns it. SET NX PX = atomic acquire+expire.
  */
-sessionsArchiveRouter.post("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.post("/lock/:conversationId", trackHttpHandler(async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -239,13 +240,13 @@ sessionsArchiveRouter.post("/lock/:conversationId", async (req: Request<{ conver
     log.warn(`[sessions-archive] lock acquire error for ${conversationId}:`, err instanceof Error ? err.message : err);
     res.json({ success: true, acquired: true, degraded: true });
   }
-});
+}));
 
 /**
  * POST /lock/:conversationId/refresh  body { holder, ttlMs }
  * Extend the TTL, but only if the caller still owns the lock.
  */
-sessionsArchiveRouter.post("/lock/:conversationId/refresh", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.post("/lock/:conversationId/refresh", trackHttpHandler(async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -269,13 +270,13 @@ sessionsArchiveRouter.post("/lock/:conversationId/refresh", async (req: Request<
     log.warn(`[sessions-archive] lock refresh error for ${conversationId}:`, err instanceof Error ? err.message : err);
     res.json({ success: true, refreshed: false, degraded: true });
   }
-});
+}));
 
 /**
  * DELETE /lock/:conversationId  body { holder }
  * Release the lock, but only if the caller owns it (compare-and-delete).
  */
-sessionsArchiveRouter.delete("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.delete("/lock/:conversationId", trackHttpHandler(async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder } = (req.body ?? {}) as { holder?: string };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -295,4 +296,4 @@ sessionsArchiveRouter.delete("/lock/:conversationId", async (req: Request<{ conv
     log.warn(`[sessions-archive] lock release error for ${conversationId}:`, err instanceof Error ? err.message : err);
     res.json({ success: true, released: false, degraded: true });
   }
-});
+}));

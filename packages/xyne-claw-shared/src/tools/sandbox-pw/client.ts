@@ -25,7 +25,7 @@
  * Cache keyed by storeKey (`<userId>_<conversationId>_<agentSlug>`). On stale-session
  * detection (cached.sessionId !== current session.id), we evict + respawn.
  *
- * Process exit: SIGTERM/SIGINT cleanup kills every cached child. We
+ * Process exit: the host closes cached children after admitted tool calls drain. We
  * deliberately do NOT register `uncaughtException`/`unhandledRejection`
  * handlers — the kata-sdk's earlier mistake of doing that destroyed every
  * live SandboxClaim on any unrelated rejection (e.g. a worktree git fetch),
@@ -49,16 +49,19 @@ interface SandboxPwCacheEntry {
 }
 
 const CACHE = new Map<string, SandboxPwCacheEntry>();
+const CLOSING = new Set<Promise<void>>();
 const INFLIGHT = new Map<string, Promise<SandboxPwClientResult>>();
 
 const IDLE_TTL_MS = Number(process.env["SANDBOX_PW_IDLE_TTL_MS"]) > 0 ? Number(process.env["SANDBOX_PW_IDLE_TTL_MS"]) : 15 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
 
 let sweeperStarted = false;
+let sweeper: ReturnType<typeof setInterval> | undefined;
+let draining = false;
 function startIdleSweeperOnce(): void {
-  if (sweeperStarted) return;
+  if (draining || sweeperStarted) return;
   sweeperStarted = true;
-  setInterval(() => {
+  sweeper = setInterval(() => {
     const cutoff = Date.now() - IDLE_TTL_MS;
     for (const [storeKey, entry] of CACHE) {
       if (entry.lastUsedAt < cutoff) {
@@ -69,27 +72,32 @@ function startIdleSweeperOnce(): void {
   }, SWEEP_INTERVAL_MS).unref();
 }
 
-let signalHandlersInstalled = false;
-function installSignalHandlersOnce(): void {
-  if (signalHandlersInstalled) return;
-  signalHandlersInstalled = true;
-  const cleanup = (): void => {
-    for (const [, entry] of CACHE) {
-      try { void entry.client.close(); } catch { /* ignore */ }
-      try { void entry.transport.close(); } catch { /* ignore */ }
-    }
-    CACHE.clear();
-  };
-  process.once("SIGTERM", cleanup);
-  process.once("SIGINT", cleanup);
+export function beginSandboxPwDrain(): void {
+  draining = true;
+  if (sweeper) clearInterval(sweeper);
+  sweeper = undefined;
+}
+
+export async function closeSandboxPwClients(): Promise<void> {
+  await Promise.allSettled([...INFLIGHT.values()]);
+  const entries = [...CACHE.values()];
+  CACHE.clear();
+  await Promise.all([...CLOSING, ...entries.map(closeEntry)]);
+}
+
+async function closeEntry(entry: SandboxPwCacheEntry): Promise<void> {
+  const results = await Promise.allSettled([entry.client.close(), entry.transport.close()]);
+  const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed.length) throw new Error(`Playwright cleanup failed: ${failed.map(r => String(r.reason)).join('; ')}`);
 }
 
 function evict(storeKey: string): void {
   const entry = CACHE.get(storeKey);
   if (!entry) return;
-  try { void entry.client.close(); } catch { /* ignore */ }
-  try { void entry.transport.close(); } catch { /* ignore */ }
   CACHE.delete(storeKey);
+  const task = closeEntry(entry);
+  CLOSING.add(task);
+  void task.finally(() => CLOSING.delete(task)).catch(error => log.warn(`[sandbox-pw] cleanup failed: ${String(error)}`));
 }
 
 export type SandboxPwClientResult =
@@ -106,7 +114,6 @@ export async function getOrSpawnSandboxPwClient(
   storeKey: string,
   routerUrl: string,
 ): Promise<SandboxPwClientResult> {
-  installSignalHandlersOnce();
   startIdleSweeperOnce();
 
   const inflight = INFLIGHT.get(storeKey);

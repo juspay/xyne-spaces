@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { userStatusService } from '@/services/userStatusService';
@@ -37,7 +38,7 @@ class PresenceCleanupQueue {
         })
       };
 
-      this.queue = new Bull<PresenceCleanupJobData>('presence-cleanup', {
+      this.queue = registerShutdownQueue(new Bull<PresenceCleanupJobData>('presence-cleanup', {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -53,7 +54,7 @@ class PresenceCleanupQueue {
           stalledInterval: 30000,
           maxStalledCount: 2,
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

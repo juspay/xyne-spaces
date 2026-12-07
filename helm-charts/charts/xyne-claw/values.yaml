@@ -100,12 +100,13 @@ livenessProbe:
   timeoutSeconds: 10
   failureThreshold: 10
 readinessProbe:
-  tcpSocket:
+  httpGet:
+    path: /healthz/ready
     port: http
   initialDelaySeconds: 45
   periodSeconds: 5
   timeoutSeconds: 20
-  failureThreshold: 10
+  failureThreshold: 1
 lifecycle: {}
 
 resources:

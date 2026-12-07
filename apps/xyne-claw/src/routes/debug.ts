@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * S2S debug-artifact server.
  *
@@ -792,7 +793,7 @@ function fail(res: Response, status: number, error: string, code: "invalid_id" |
   res.status(status).json({ success: false, error, code, ...(extra ?? {}) });
 }
 
-router.get("/internal/sessions/:convId/debug", validateS2SKey, async (req: Request<{ convId: string }>, res: Response) => {
+router.get("/internal/sessions/:convId/debug", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request<{ convId: string }>, res: Response) => {
   try {
     const { convId } = req.params;
     const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
@@ -1009,7 +1010,7 @@ router.get("/internal/sessions/:convId/debug", validateS2SKey, async (req: Reque
     log.error("[debug] artifacts error:", err);
     fail(res, 500, "Internal server error", "internal");
   }
-});
+}));
 
 // ── GET /internal/sessions/:convId/debug/blob/:hash ─────────────────────────
 
@@ -1018,8 +1019,8 @@ const BLOB_HASH_RE = /^[a-f0-9]{8,64}$/;
 
 router.get(
   "/internal/sessions/:convId/debug/blob/:hash",
-  validateS2SKey,
-  async (req: Request<{ convId: string; hash: string }>, res: Response) => {
+  trackHttpHandler(validateS2SKey),
+  trackHttpHandler(async (req: Request<{ convId: string; hash: string }>, res: Response) => {
     try {
       const { convId, hash } = req.params;
       const runId = typeof req.query["runId"] === "string" ? req.query["runId"] : undefined;
@@ -1073,10 +1074,10 @@ router.get(
       metric.count("debug_blob", { result: "internal" });
       res.status(500).json({ success: false, error: "Internal server error", code: "internal" });
     }
-  },
+  }),
 );
 
-router.get("/debug/loop-watchdog", validateS2SKey, async (req: Request, res: Response) => {
+router.get("/debug/loop-watchdog", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const dir = watchdogDir();
     const requested = typeof req.query["file"] === "string" ? req.query["file"] : undefined;
@@ -1120,6 +1121,6 @@ router.get("/debug/loop-watchdog", validateS2SKey, async (req: Request, res: Res
     log.error("[debug] loop-watchdog error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 export { router as debugRouter };

@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * BullMQ worker for background search-eval runs. For every query row in the
  * run's sheet, searches Vespa (scoped per `permissionMode`) and checks
@@ -223,10 +224,10 @@ let worker: Worker<SearchEvalRunJobData> | undefined;
 
 export function initSearchEvalRunWorker(): Worker<SearchEvalRunJobData> {
   if (worker) return worker;
-  worker = new Worker<SearchEvalRunJobData>(QUEUE_NAME, processJob, {
+  worker = registerWorker(new Worker<SearchEvalRunJobData>(QUEUE_NAME, processJob, {
     connection: redisService.getConnection(),
     concurrency: 2,
-  });
+  }));
   worker.on("failed", (job, err) => {
     log.error(`[search-eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
     if (job?.data?.runId) void searchEvalRepository.updateRunStatus(job.data.runId, "failed").catch(() => {});

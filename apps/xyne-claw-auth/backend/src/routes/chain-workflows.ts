@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
@@ -604,7 +605,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   res.status(201).json({ success: true, data: created });
 }));
 
-router.put("/bindings/upsert", async (req: Request, res: Response) => {
+router.put("/bindings/upsert", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -682,7 +683,7 @@ router.put("/bindings/upsert", async (req: Request, res: Response) => {
     const msg = errMsg(err);
     res.status(500).json({ success: false, error: msg });
   }
-});
+}));
 
 router.patch("/bindings/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = requireRequester(req, "x-user-id required");
@@ -934,7 +935,7 @@ router.put("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Respon
   ok(res, row);
 }));
 
-router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -980,7 +981,7 @@ router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
     log.error("[chain-workflows] delete error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 function buildTriggerInitialMessage(triggerPayload: Record<string, unknown> | undefined): string {
   if (!triggerPayload) return "Automation event triggered.";
@@ -997,7 +998,7 @@ function buildTriggerInitialMessage(triggerPayload: Record<string, unknown> | un
   return `Automation event triggered: ${type ?? "unknown"}`;
 }
 
-router.post("/:id/trigger", requireStrictS2S, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/:id/trigger", trackHttpHandler(requireStrictS2S), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { userId, triggerPayload, conversationId: bodyConversationId, targetChannelId } = req.body as {
     userId?: string;
     triggerPayload?: Record<string, unknown>;

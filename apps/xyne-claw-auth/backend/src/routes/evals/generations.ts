@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../../http-work.js';
 /**
  * Evals — generations: background generation creation, job polling, generation
  * detail (+ judge summary), per-folder listings.
@@ -126,7 +127,7 @@ function summarizeRun(turns: Array<{ conversationId: string; matchScore: number 
 // a comparisonId so the UI can align them side by side. Same-provider agents
 // serialize naturally on the worker's per-provider stream slot. The legacy
 // single-agent shape { agentSlug, genProvider?, genModel? } still works.
-router.post("/generations/background", async (req: Request, res: Response) => {
+router.post("/generations/background", trackHttpHandler(async (req: Request, res: Response) => {
   const { conversationIds, folderId } = req.body as { conversationIds?: string[]; folderId?: string };
   const parsed = parseAgentSpecs(req.body);
   if ("error" in parsed) {
@@ -225,10 +226,10 @@ router.post("/generations/background", async (req: Request, res: Response) => {
     log.error("[evals] background run enqueue error:", err);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to start run" });
   }
-});
+}));
 
 // GET /evals/generation-jobs/:jobId — background run progress.
-router.get("/generation-jobs/:jobId", async (req: Request<{ jobId: string }>, res: Response) => {
+router.get("/generation-jobs/:jobId", trackHttpHandler(async (req: Request<{ jobId: string }>, res: Response) => {
   try {
     const status = await getEvalGenerationStatus(req.params.jobId);
     if (!status) {
@@ -240,10 +241,10 @@ router.get("/generation-jobs/:jobId", async (req: Request<{ jobId: string }>, re
     log.error("[evals] run-job status error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch run status" });
   }
-});
+}));
 
 // POST /evals/generation-jobs/:jobId/cancel
-router.post("/generation-jobs/:jobId/cancel", async (req: Request<{ jobId: string }>, res: Response) => {
+router.post("/generation-jobs/:jobId/cancel", trackHttpHandler(async (req: Request<{ jobId: string }>, res: Response) => {
   try {
     const ok = await cancelEvalGeneration(req.params.jobId);
     res.json({ success: ok });
@@ -251,10 +252,10 @@ router.post("/generation-jobs/:jobId/cancel", async (req: Request<{ jobId: strin
     log.error("[evals] run-job cancel error:", err);
     res.status(500).json({ success: false, error: "Failed to cancel run" });
   }
-});
+}));
 
 // GET /evals/generations/:id — run + turn results + judge summary (UI polls / reloads)
-router.get("/generations/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/generations/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const run = await evalRepository.getRun(req.params.id);
     if (!run) {
@@ -266,10 +267,10 @@ router.get("/generations/:id", async (req: Request<{ id: string }>, res: Respons
     log.error("[evals] getRun error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch run" });
   }
-});
+}));
 
 // GET /evals/folders/:id/generations — all runs for this folder (compare picker)
-router.get("/folders/:id/generations", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/folders/:id/generations", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const runs = await evalRepository.listRunsForFolder(req.params.id);
     res.json({ success: true, runs });
@@ -277,10 +278,10 @@ router.get("/folders/:id/generations", async (req: Request<{ id: string }>, res:
     log.error("[evals] listRunsForFolder error:", err);
     res.status(500).json({ success: false, error: "Failed to list runs" });
   }
-});
+}));
 
 // GET /evals/folders/:id/latest-generation — latest run targeting this folder (overlay)
-router.get("/folders/:id/latest-generation", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/folders/:id/latest-generation", trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   try {
     const run = await evalRepository.latestRunForFolder(req.params.id);
     res.json({ success: true, run });
@@ -288,11 +289,11 @@ router.get("/folders/:id/latest-generation", async (req: Request<{ id: string }>
     log.error("[evals] latestRunForFolder error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch latest run" });
   }
-});
+}));
 
 // GET /evals/comparisons/:comparisonId — all sibling agent runs of a comparison,
 // each with its turn results + a per-agent score summary (for side-by-side view).
-router.get("/comparisons/:comparisonId", async (req: Request<{ comparisonId: string }>, res: Response) => {
+router.get("/comparisons/:comparisonId", trackHttpHandler(async (req: Request<{ comparisonId: string }>, res: Response) => {
   try {
     const runs = await evalRepository.getComparison(req.params.comparisonId);
     // Cross-org guard: a comparison is only visible within its own org (all its
@@ -308,6 +309,6 @@ router.get("/comparisons/:comparisonId", async (req: Request<{ comparisonId: str
     log.error("[evals] getComparison error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch comparison" });
   }
-});
+}));
 
 export { router as evalGenerationsRouter };

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { EventEmitter } from 'node:events';
 import { config as appConfig } from '@/config/env';
@@ -122,7 +123,7 @@ export class TagGenerationPipeline extends EventEmitter {
   // ─── Lifecycle ───────────────────────────────────────────────────────────────
 
   private createQueue(): Bull.Queue<TagGenerationJobData> {
-    return new Bull<TagGenerationJobData>('tag-generation', {
+    return registerShutdownQueue(new Bull<TagGenerationJobData>('tag-generation', {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -138,7 +139,7 @@ export class TagGenerationPipeline extends EventEmitter {
         stalledInterval: 60 * 1000,
         maxStalledCount: 1,
       },
-    });
+    }));
   }
 
   async connectQueue(): Promise<void> {

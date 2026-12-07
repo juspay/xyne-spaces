@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import express, { Router } from 'express';
 import { incomingWebhookController } from '../controllers/incomingWebhookController';
 import chatRoutes from './chat';
@@ -25,38 +26,38 @@ platformRegistry.register(new SlackAdapter());
 
 // Type-prefixed webhook routes must stay ABOVE the 3-segment catch-all below,
 // otherwise the prefix is captured as :workspaceId.
-router.post('/webhooks/sentinel/:workspaceId/:appId/:secret', webhookLimiter, incomingWebhookController.handleSentinelIncoming);
+router.post('/webhooks/sentinel/:workspaceId/:appId/:secret', trackHttpHandler(webhookLimiter), trackHttpHandler(incomingWebhookController.handleSentinelIncoming));
 // Amazon SNS posts JSON with `Content-Type: text/plain`, which the global
 // express.json() ignores — parse the body as text here and JSON.parse it in the
 // controller.
-router.post('/webhooks/sns/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), webhookLimiter, incomingWebhookController.handleAmazonSnsIncoming);
-router.post('/webhooks/pingdom/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), webhookLimiter, incomingWebhookController.handlePingdomIncoming);
-router.post('/webhooks/gcp/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), webhookLimiter, incomingWebhookController.handleGcpIncoming);
-router.post('/webhooks/hubspot/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), webhookLimiter, incomingWebhookController.handleHubspotIncoming);
-router.post('/webhooks/:workspaceId/:appId/:secret', webhookLimiter, incomingWebhookController.handleIncoming);
+router.post('/webhooks/sns/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), trackHttpHandler(webhookLimiter), trackHttpHandler(incomingWebhookController.handleAmazonSnsIncoming));
+router.post('/webhooks/pingdom/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), trackHttpHandler(webhookLimiter), trackHttpHandler(incomingWebhookController.handlePingdomIncoming));
+router.post('/webhooks/gcp/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), trackHttpHandler(webhookLimiter), trackHttpHandler(incomingWebhookController.handleGcpIncoming));
+router.post('/webhooks/hubspot/:workspaceId/:appId/:secret', express.text({ type: '*/*', limit: '1mb' }), trackHttpHandler(webhookLimiter), trackHttpHandler(incomingWebhookController.handleHubspotIncoming));
+router.post('/webhooks/:workspaceId/:appId/:secret', trackHttpHandler(webhookLimiter), trackHttpHandler(incomingWebhookController.handleIncoming));
 
 // Channel routes
-router.use("/channel", authenticateApp, channelRoutes);
+router.use("/channel", trackHttpHandler(authenticateApp), trackHttpHandler(channelRoutes));
 
 // Chat routes
-router.use("/chat", authenticateApp, chatRoutes);
+router.use("/chat", trackHttpHandler(authenticateApp), trackHttpHandler(chatRoutes));
 
 // File routes
-router.use('/files', authenticateApp, uploadMultiple, fileRoutes);
+router.use('/files', trackHttpHandler(authenticateApp), trackHttpHandler(uploadMultiple), trackHttpHandler(fileRoutes));
 
 // Ticket routes
-router.use("/ticket", authenticateApp, ticketRoutes);
+router.use("/ticket", trackHttpHandler(authenticateApp), trackHttpHandler(ticketRoutes));
 
 
 
 // Email routes
-router.use("/email", authenticateApp, emailRoutes);
+router.use("/email", trackHttpHandler(authenticateApp), trackHttpHandler(emailRoutes));
 
 // Call routes
-router.use("/calls", authenticateApp, callRoutes);
+router.use("/calls", trackHttpHandler(authenticateApp), trackHttpHandler(callRoutes));
 
 // Workflow routes
-router.use("/workflows", authenticateApp, workflowRoutes);
+router.use("/workflows", trackHttpHandler(authenticateApp), trackHttpHandler(workflowRoutes));
 
 // Platform adapter routes
 platformRegistry.mountAll(router);

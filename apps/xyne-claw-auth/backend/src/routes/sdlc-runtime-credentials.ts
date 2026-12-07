@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
@@ -8,11 +9,11 @@ import { requireSessionToken } from "../middleware/require-session-token.js";
 const router = Router();
 
 // Scoped to /sdlc: a bare "/:sessionId" guard shadows other /sessions/:id routes (see routes/mcp.ts).
-router.use("/:sessionId/sdlc", requireStrictS2S, requireSessionToken);
+router.use("/:sessionId/sdlc", trackHttpHandler(requireStrictS2S), trackHttpHandler(requireSessionToken));
 
 // xyne-claw has no Spaces URL, so it bootstraps sandbox git credentials through here.
 // The actor comes from the run's session token, not the body. Bodies carry the envelope: never log them.
-router.post("/:sessionId/sdlc/runtime-credentials/bootstrap", async (req: Request, res: Response) => {
+router.post("/:sessionId/sdlc/runtime-credentials/bootstrap", trackHttpHandler(async (req: Request, res: Response) => {
   // The session token pins the canonical Claw id, while the pod's hub context
   // carries the workspace-scoped Spaces id (SdlcAgentContextService
   // actorUserId). Accept ANY id form of the token's own user — and no one
@@ -44,6 +45,6 @@ router.post("/:sessionId/sdlc/runtime-credentials/bootstrap", async (req: Reques
   } catch (e) {
     res.status(502).json({ success: false, error: `Spaces unreachable: ${errMsg(e)}` });
   }
-});
+}));
 
 export { router as sdlcRuntimeCredentialsRouter };

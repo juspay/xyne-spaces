@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 /**
  * BullMQ queue for Digital Twin backfill jobs.
  *
@@ -39,7 +40,7 @@ let queue: Queue<BackfillJobData> | undefined;
 
 function getBackfillQueue(): Queue<BackfillJobData> {
   if (!queue) {
-    queue = new Queue<BackfillJobData>(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, {
+    queue = registerProducer(new Queue<BackfillJobData>(DIGITAL_TWIN_BACKFILL_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // The curator can fail (LLM rate-limit, Spaces 5xx) — keep retrying.
@@ -48,7 +49,7 @@ function getBackfillQueue(): Queue<BackfillJobData> {
         removeOnComplete: 100,
         removeOnFail: 100,
       },
-    });
+    }));
   }
   return queue;
 }

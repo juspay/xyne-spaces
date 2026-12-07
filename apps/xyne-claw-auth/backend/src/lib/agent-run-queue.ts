@@ -1,3 +1,4 @@
+import { managedTimeout, managedInterval } from './shutdown-resources.js';
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
@@ -287,9 +288,9 @@ let pendingDrain: ReturnType<typeof setTimeout> | null = null;
 
 export function scheduleAgentRunQueueDrain(delayMs = 2000): void {
   if (pendingDrain) return;
-  pendingDrain = setTimeout(() => {
+  pendingDrain = managedTimeout(() => {
     pendingDrain = null;
-    void drainAgentRunQueues();
+    return drainAgentRunQueues();
   }, delayMs);
   pendingDrain.unref?.();
 }
@@ -298,7 +299,7 @@ let interval: ReturnType<typeof setInterval> | null = null;
 
 export function initAgentRunQueue(): void {
   if (interval) return;
-  interval = setInterval(() => void drainAgentRunQueues(), DRAIN_INTERVAL_MS);
+  interval = managedInterval(() => drainAgentRunQueues(), DRAIN_INTERVAL_MS);
   interval.unref?.();
 }
 

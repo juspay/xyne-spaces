@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -47,7 +48,7 @@ class DeskLabelBackfillQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<DeskLabelBackfillJobData>('desk-label-backfill', {
+      this.queue = registerShutdownQueue(new Bull<DeskLabelBackfillJobData>('desk-label-backfill', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -65,7 +66,7 @@ class DeskLabelBackfillQueue {
           stalledInterval: 60 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

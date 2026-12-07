@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { removeRetiredQueues, schedulerRedisConfig, startPersonalizationSyncQueue } from './personalizationSchedule';
 import { redisService } from '@/services/redisService';
@@ -104,7 +105,7 @@ export class WorkerScheduler {
             // }
 
             // Initialize Recap Cleanup Queue
-            this.recapCleanupQueue = new Bull('recap-cleanup', {
+            this.recapCleanupQueue = registerShutdownQueue(new Bull('recap-cleanup', {
                 redis: { ...redisService.getRedisConfig(), lazyConnect: false },
                 defaultJobOptions: {
                     removeOnComplete: true,
@@ -119,7 +120,7 @@ export class WorkerScheduler {
                     stalledInterval: 10 * 60 * 1000, // 10 minutes for cleanup jobs
                     maxStalledCount: 1,
                 },
-            });
+            }));
 
             this.recapCleanupQueue.process(async (job) => {
                 logger.info(`[WORKER_SCHEDULER] Processing recap cleanup job ${job.id}...`);
@@ -174,7 +175,7 @@ export class WorkerScheduler {
 
         // Initialize Desk Report Generation Queue
         if (config.deskReportScheduler.enabled) {
-            this.deskReportGenerationQueue = new Bull('desk-report-generation', {
+            this.deskReportGenerationQueue = registerShutdownQueue(new Bull('desk-report-generation', {
                 redis: { ...redisService.getRedisConfig(), lazyConnect: false },
                 defaultJobOptions: {
                     removeOnComplete: true,
@@ -189,7 +190,7 @@ export class WorkerScheduler {
                     stalledInterval: 30 * 60 * 1000, // 30 minutes - dispatch loop over many desks
                     maxStalledCount: 1,
                 },
-            });
+            }));
             
             this.deskReportGenerationQueue.process(async (job) => {
                 logger.info(`[WORKER_SCHEDULER] Processing desk report generation job ${job.id}...`);
@@ -237,7 +238,7 @@ export class WorkerScheduler {
                 logger.warn(`[WORKER_SCHEDULER] Desk report generation will not be automatically scheduled. Manual triggers will still work.`);
             }
             // Initialize Desk Report Cleanup Queue
-            this.deskReportCleanupQueue = new Bull('desk-report-cleanup', {
+            this.deskReportCleanupQueue = registerShutdownQueue(new Bull('desk-report-cleanup', {
                 redis: { ...redisService.getRedisConfig(), lazyConnect: false },
                 defaultJobOptions: {
                     removeOnComplete: true,
@@ -252,7 +253,7 @@ export class WorkerScheduler {
                     stalledInterval: 10 * 60 * 1000,
                     maxStalledCount: 1,
                 },
-            });
+            }));
 
             this.deskReportCleanupQueue.process(async (job) => {
                 logger.info(`[WORKER_SCHEDULER] Processing desk report cleanup job ${job.id}...`);
@@ -304,7 +305,7 @@ export class WorkerScheduler {
 
         // Instagram long-lived token refresh — runs daily at 03:17 UTC
         if (config.enableInstagramTokenRefreshWorker) {
-            this.instagramTokenRefreshQueue = new Bull('instagram-token-refresh', { redis: workerRedisConfig });
+            this.instagramTokenRefreshQueue = registerShutdownQueue(new Bull('instagram-token-refresh', { redis: workerRedisConfig }));
             this.instagramTokenRefreshQueue.process(async (job) => {
                 logger.info(`[WORKER_SCHEDULER] Processing Instagram token refresh job ${job.id}...`);
                 try {
@@ -333,7 +334,7 @@ export class WorkerScheduler {
 
         // Facebook Page catch-up — runs hourly at minute 7; pulls what a webhook missed
         if (config.enableSocialMediaSyncWorker) {
-            this.facebookCatchUpQueue = new Bull('facebook-catch-up', { redis: workerRedisConfig });
+            this.facebookCatchUpQueue = registerShutdownQueue(new Bull('facebook-catch-up', { redis: workerRedisConfig }));
             this.facebookCatchUpQueue.process(async (job) => {
                 logger.info(`[WORKER_SCHEDULER] Processing Facebook catch-up job ${job.id}...`);
                 try {

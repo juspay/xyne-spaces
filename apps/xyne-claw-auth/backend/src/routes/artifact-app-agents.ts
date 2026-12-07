@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Claw agent runs triggered from inside an artifact app.
  *
@@ -245,7 +246,7 @@ async function listReachableAgents(
 }
 
 /** GET /agents?appId=|attachmentId= — the agent picker's source of truth. */
-artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/agents", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -268,10 +269,10 @@ artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Prom
 
   const agents = await listReachableAgents(requesterId, orgId, resolved.ctx.declaredAgents);
   res.json({ success: true, agents, declared: resolved.ctx.declaredAgents });
-});
+}));
 
 /** POST /runs — dispatch a detached run and return its ids immediately. */
-artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.post("/runs", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -385,7 +386,7 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
     log.error(`dispatch failed appRun=${row.id}: ${message}`);
     res.status(502).json({ success: false, error: "Could not start the agent." });
   }
-});
+}));
 
 async function releaseStuck(id: string, error: string): Promise<void> {
   await prisma.artifactAppAgentRun
@@ -597,7 +598,7 @@ function stripCreateApp(config: unknown): unknown {
 }
 
 /** GET /runs?appId=|attachmentId=&key= — the resync read on app open. */
-artifactAppAgentsRouter.get("/runs", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/runs", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -636,10 +637,10 @@ artifactAppAgentsRouter.get("/runs", async (req: Request, res: Response): Promis
 
   const runs = await hydrate(rows);
   res.json({ success: true, runs });
-});
+}));
 
 /** GET /runs/:id — one run, joined to its durable result. */
-artifactAppAgentsRouter.get("/runs/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/runs/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -654,7 +655,7 @@ artifactAppAgentsRouter.get("/runs/:id", async (req: Request<{ id: string }>, re
 
   const [run] = await hydrate([row]);
   res.json({ success: true, run });
-});
+}));
 
 /**
  * Join app-run rows to the durable answer.
@@ -715,7 +716,7 @@ async function hydrate(
 }
 
 /** POST /runs/:id/cancel — stop a run the caller started. */
-artifactAppAgentsRouter.post("/runs/:id/cancel", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppAgentsRouter.post("/runs/:id/cancel", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -756,4 +757,4 @@ artifactAppAgentsRouter.post("/runs/:id/cancel", async (req: Request<{ id: strin
     return;
   }
   res.json({ success: true, status: "cancelled" });
-});
+}));

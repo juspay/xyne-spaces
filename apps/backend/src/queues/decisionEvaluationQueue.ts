@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -40,7 +41,7 @@ class DecisionEvaluationQueue {
   /** Called by the API and worker processes when DECISION_EVAL_ENABLED is on. Until then add() does nothing. */
   async initialize(): Promise<void> {
     if (this.queue) return;
-    this.queue = new Bull('decision-evaluation', {
+    this.queue = registerShutdownQueue(new Bull('decision-evaluation', {
       redis: { ...redisService.getRedisConfig(), lazyConnect: false },
       defaultJobOptions: {
         attempts: 3,
@@ -48,7 +49,7 @@ class DecisionEvaluationQueue {
         removeOnComplete: true,
         removeOnFail: true,
       },
-    });
+    }));
     this.queue.on('error', (error) => logger.error('[DECISION-EVALUATION] Queue error', { error: error.message }));
     logger.info('[DECISION-EVALUATION] Queue initialized');
   }

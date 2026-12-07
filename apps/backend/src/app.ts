@@ -1,3 +1,5 @@
+import { trackHttpHandler, drainHttpHandlers } from '@/utils/httpWork';
+import { beginQueueDrain, drainQueues, closeQueues } from '@/utils/shutdownQueues';
 import express, { Application, Request, Response } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
@@ -127,11 +129,18 @@ import { authenticateSdk } from '@/middleware/sdkAuth';
 export class App {
   public app: Application;
   public httpServer: HttpServer;
+  private draining = false;
 
   constructor() {
     // createApp installs the contract gate, what every request gets (security headers, CORS,
     // logging, tenant scope...) and the typed routes; this file only adds the untyped routes.
-    this.app = createApp();
+    this.app = createApp((_req, res, next) => {
+      if (this.draining) {
+        res.status(503).set('Connection', 'close').json({ error: 'Service draining' });
+        return;
+      }
+      next();
+    });
     // Every typed route, once: the router tree of src/api over the API table (@xyne/shared).
     mountApi(routes);
     // The internal API's typed routes (`/internal/...`), mounted at the app's root.
@@ -146,27 +155,27 @@ export class App {
 
     // External source sync routes (body parsing handled in route file)
     //Don't add any middleware here, add in api/external-source-sync.ts file otherwise API will not work.
-    this.app.use('/api/external-source-sync', externalSourceSyncRoutes);
+    this.app.use('/api/external-source-sync', trackHttpHandler(externalSourceSyncRoutes));
 
     // Google OAuth routes (public - no auth required)
-    this.app.use('/api/integrations/google', googleAuthRoutes);
+    this.app.use('/api/integrations/google', trackHttpHandler(googleAuthRoutes));
 
     // Desk integration management (disconnect / reconnect-init) — auth-gated
     // per-route via the desk-owner check inside each handler.
     // Notion → Canvas migration: an admin pastes a merchant's Notion integration token, reviews, imports.
-    this.app.use('/api/notion-migration', notionMigrationRoutes);
+    this.app.use('/api/notion-migration', trackHttpHandler(notionMigrationRoutes));
 
     // Migration routes (body parsing handled in route file). Only mounted when
     // MIGRATION_ROUTES_ENABLED=true; otherwise these paths fall through to 404.
     if (config.migrationRoutes.enabled) {
-      this.app.use('/api/migration', migrationRoutes);
-      this.app.use('/migrate/api/migration', migrationRoutes);
+      this.app.use('/api/migration', trackHttpHandler(migrationRoutes));
+      this.app.use('/migrate/api/migration', trackHttpHandler(migrationRoutes));
       logger.info('Migration routes mounted at /api/migration and /migrate/api/migration');
     }
 
     // Google Calendar webhook route (Microsoft's is a typed route)
 
-    this.app.use('/api/workflows-v2', workflowsPublicRouter);
+    this.app.use('/api/workflows-v2', trackHttpHandler(workflowsPublicRouter));
 
     // Body parsing for all other routes (10mb limit)
     this.app.use(express.json({ limit: '10mb' }));
@@ -193,9 +202,9 @@ export class App {
     if (config.sdk.enabled) {
       // Xyne SSO device flow, mounted before authMiddleware: init/poll/consent
       // are public, status/approve authenticate the dashboard session themselves.
-      this.app.use('/api/sdk/auth/sso', sdkSsoRoutes);
+      this.app.use('/api/sdk/auth/sso', trackHttpHandler(sdkSsoRoutes));
       this.app.use('/api/sdk', createSdkPublicRouter());
-      this.app.use('/api/sdk', authenticateSdk, createSdkRouter(), sdkErrorHandler);
+      this.app.use('/api/sdk', trackHttpHandler(authenticateSdk), createSdkRouter(), sdkErrorHandler);
       logger.info('Public SDK API mounted at /api/sdk');
     }
 
@@ -224,8 +233,8 @@ export class App {
 
     // /internal/transcription-agent/* is typed (api/internal-api/transcription-agent).
 
-    this.app.use('/api/admin', backfillMountGuard);
-    this.app.use('/migrate/api/admin', backfillMountGuard);
+    this.app.use('/api/admin', trackHttpHandler(backfillMountGuard));
+    this.app.use('/migrate/api/admin', trackHttpHandler(backfillMountGuard));
 
     // Internal-only migration/backfill admin routes (Postman/curl-invoked one-off
     // data-fix endpoints, not part of the public product). Real implementation
@@ -240,28 +249,28 @@ export class App {
     // Copies custom-field values written before the typed columns existed; spans every workspace
     // (runs as the system actor), and the '-backfill' suffix puts it behind backfillMountGuard.
     // Moves call routing saved on connections before per-desk settings onto the desks; caller's workspace only.
-    this.app.use('/api/admin/call-routing-backfill', callRoutingBackfillRoutes);
+    this.app.use('/api/admin/call-routing-backfill', trackHttpHandler(callRoutingBackfillRoutes));
     // Same shape: the one-off SDLC multi-repo data migration spans every workspace,
     // so it opens its own runAsSystem scope rather than taking workspaceScopedRoute.
 
-    this.app.use('/migrate/api/users-data-migration', authMiddleware.authenticate, userMigrationRoutes);
+    this.app.use('/migrate/api/users-data-migration', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(userMigrationRoutes));
 
     // Apply general rate limiter to all API routes from this point onward
 
     // Apply general rate limiter to all API routes from this point onward
     // /api/join-requests and the legacy /api/community join request paths are typed (api/join-requests).
-    this.app.use('/api/bots', unifiedBotRoutes); // Unified bot framework routes
+    this.app.use('/api/bots', trackHttpHandler(unifiedBotRoutes)); // Unified bot framework routes
 
     // Protected routes (auth first, then ACL middleware)
     // Claw MCP route (user + app auth) — must be before /api/tickets
-    this.app.use('/api/tickets/claw', authenticateUserOrApp, ticketRoutes);
+    this.app.use('/api/tickets/claw', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(ticketRoutes));
     this.app.use(
       '/api/tickets',
-      authMiddleware.authenticate,
-      aclMiddleware.checkAccess,
-      ticketRoutes
+      trackHttpHandler(authMiddleware.authenticate),
+      trackHttpHandler(aclMiddleware.checkAccess),
+      trackHttpHandler(ticketRoutes)
     );
-    this.app.use('/api/workflows-v2', authMiddleware.authenticate, workflowsRouter);
+    this.app.use('/api/workflows-v2', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(workflowsRouter));
     // Disabled (LLM)
     // this.app.use('/api/tools', authMiddleware.authenticate, aclMiddleware.checkAccess, toolRoutes);
     // this.app.use(
@@ -275,25 +284,25 @@ export class App {
 
     // New chat schema routes
     // Claw MCP route (user + app auth) — must be before /api/conversations
-    this.app.use('/api/conversations/claw', authenticateUserOrApp, conversationRoutes);
-    this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
+    this.app.use('/api/conversations/claw', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(conversationRoutes));
+    this.app.use('/api/conversations', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(conversationRoutes));
     // Disabled (LLM)
     // this.app.use('/api/radar', authMiddleware.authenticate, radarExecutionRoutes);
-    this.app.use('/api/invitations', invitationRoutes);
+    this.app.use('/api/invitations', trackHttpHandler(invitationRoutes));
     // POST /api/flow/action (flow card actions) is typed (api.flow); kept out of /api/apps on purpose.
 
     // Calls admin panel — must be before /api/calls, whose /:callId routes would shadow it
     // Claw MCP route (user + app auth) — must be before /api/calls
-    this.app.use('/api/calls/claw', authenticateUserOrApp, callRoutes);
-    this.app.use('/api/calls', authMiddleware.authenticate, callRoutes); // Calling feature routes
+    this.app.use('/api/calls/claw', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(callRoutes));
+    this.app.use('/api/calls', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(callRoutes)); // Calling feature routes
 
     // App routes
     // With the ingress transit proxy deployed, every /api/apps call must come through it.
     // (Typed /apps routes get the same check from the framework.)
-    this.app.use('/api/apps', requireTransitProxyIngress, appRoutes);
+    this.app.use('/api/apps', trackHttpHandler(requireTransitProxyIngress), trackHttpHandler(appRoutes));
     // The dashboard side of Xyne Apps (a user's login): kept out of /api/apps, which goes through the ingress
     // transit proxy (bot traffic only). The typed ones are under api.appManagement.
-    this.app.use('/api/app-management', appManagementRoutes);
+    this.app.use('/api/app-management', trackHttpHandler(appManagementRoutes));
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
     // Internal S2S endpoints (trusted service-to-service calls)
@@ -311,47 +320,47 @@ export class App {
     // and the email auto-draft, desk report and desk canvas callbacks are typed (api/internal/s2s.controller.ts).
 
     // Only the Claw services (XYNE_CLAW_S2S_KEY).
-    this.app.use('/api/internal/claw', clawInternalRoutes);
+    this.app.use('/api/internal/claw', trackHttpHandler(clawInternalRoutes));
     this.app.post(
       '/api/internal/automations/claw-callback/:executionId/:stepName',
-      validateS2SKey,
-      handleClawCallback,
+      trackHttpHandler(validateS2SKey),
+      trackHttpHandler(handleClawCallback),
     );
     // Claw's completion callback for a parked RUN_AGENT step. The node path and
     // attempt in the query string say which gate it answers and whether that
     // gate is still current.
     this.app.post(
       '/api/internal/workflows-v2/claw-callback/:executionId',
-      validateS2SKey,
-      handleWorkflowClawCallback,
+      trackHttpHandler(validateS2SKey),
+      trackHttpHandler(handleWorkflowClawCallback),
     );
     // /api/internal/sdlc/{vcs,agent,wiki,artifact-versions} are typed (api/internal/sdlc.controller.ts).
     // Claw's terminal result for a call AI run (CALL_AI_USE_CLAW_AGENT); the
     // dispatching worker picks it up from Redis.
     this.app.post(
       `${CLAW_CALL_AI_CALLBACK_PATH}/:runKey`,
-      validateS2SKey,
-      handleClawCallAiCallback,
+      trackHttpHandler(validateS2SKey),
+      trackHttpHandler(handleClawCallAiCallback),
     );
 
     // Internal canvas read/update (S2S-only, used by MCP tools) is typed (api/internal/canvas.controller.ts).
-    this.app.use('/api/canvas/claw', authenticateUserOrApp, canvasRoutes);
-    this.app.use('/api/vespaSearch/claw', authenticateUserOrApp, vespaSearchRoutes);
-    this.app.use('/api/dashboard/claw', authenticateUserOrApp, dashboardClawRouter);
+    this.app.use('/api/canvas/claw', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(canvasRoutes));
+    this.app.use('/api/vespaSearch/claw', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(vespaSearchRoutes));
+    this.app.use('/api/dashboard/claw', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(dashboardClawRouter));
 
 
     // /api/ysweet/{auth,validate} and /internal/ysweet/{validate,storage-key} are typed (api/ysweet,
     // api/internal-api/ysweet); the y-sweet server's calls take the `ysweet-token` login.
     // The session login for every /api route below that has none of its own,
     // as the attachment routers mounted here used to run it (their uploads are typed routes now).
-    this.app.use('/api', authMiddleware.authenticate);
+    this.app.use('/api', trackHttpHandler(authMiddleware.authenticate));
 
     // User management routes - admin operations with ACL protection
     this.app.use(
       '/api/user-management',
-      authMiddleware.authenticate,
-      aclMiddleware.checkAccess,
-      userManagementRoutes
+      trackHttpHandler(authMiddleware.authenticate),
+      trackHttpHandler(aclMiddleware.checkAccess),
+      trackHttpHandler(userManagementRoutes)
     );
 
 
@@ -362,22 +371,22 @@ export class App {
     // The SDLC screen creates artifacts, artifact types and links through these routes.
     // User auth only: 25c3a5cc3 took this router away from Claw app tokens
     // (authenticateUserOrApp), and that stays so.
-    this.app.use('/api/sdlc/claw', authMiddleware.authenticate, sdlcClawRoutes);
+    this.app.use('/api/sdlc/claw', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(sdlcClawRoutes));
     // The rest of /api/sdlc is typed (api/sdlc).
 
 
     // Knowledge routes (auth required)
 
     // Memory routes (auth handled internally by dualAuthenticate middleware)
-    this.app.use('/api/memory', memoryRoutes);
+    this.app.use('/api/memory', trackHttpHandler(memoryRoutes));
 
 
     // Generic query route (auth required)
 
     // Canvas file upload routes (auth required)
-    this.app.use('/api/canvas', authMiddleware.authenticate, canvasRoutes);
+    this.app.use('/api/canvas', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(canvasRoutes));
 
-    this.app.use('/api/dashboard', authMiddleware.authenticate, dashboardRouter);
+    this.app.use('/api/dashboard', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(dashboardRouter));
 
 
     // Summarization routes (auth required, uses JAF agent)
@@ -392,7 +401,7 @@ export class App {
 
 
     // Automations routes (auth required, no ACL — matches /api/calls)
-    this.app.use('/api/automations', authMiddleware.authenticate, automationRoutes);
+    this.app.use('/api/automations', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(automationRoutes));
 
     // /api/form-field-values and /api/office-conversion/pdf are typed (api.formFieldValues, api.officeConversion).
 
@@ -401,7 +410,7 @@ export class App {
     // Chat routes (auth only, no ACL for now)
 
     // New chat schema routes
-    this.app.use('/api/conversations', authMiddleware.authenticate, conversationRoutes);
+    this.app.use('/api/conversations', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(conversationRoutes));
     // Disabled (LLM)
     // this.app.use('/api/thread-type-vocabulary', authMiddleware.authenticate, threadTypeVocabularyRoutes);
 
@@ -414,7 +423,7 @@ export class App {
     //   authMiddleware.authenticate,
     //   discussionTitleRouter
     // );
-    this.app.use('/api/vespaSearch', authMiddleware.authenticate, vespaSearchRoutes);
+    this.app.use('/api/vespaSearch', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(vespaSearchRoutes));
 
     // Disabled (LLM)
     // this.app.use('/api/assistant/route', authMiddleware.authenticate, assistantRouteRoutes);
@@ -424,13 +433,13 @@ export class App {
     // /internal/org-members/check and /internal/auth/email/login are typed (api/internal-api).
 
     // API versioning placeholder
-    this.app.use('/api/v1', (_req, res) => {
+    this.app.use('/api/v1', trackHttpHandler((_req, res) => {
       res.json({
         success: true,
         message: 'API v1 endpoint - ready for implementation',
         timestamp: new Date().toISOString(),
       });
-    });
+    }));
   }
 
   private initializeErrorHandling(): void {
@@ -776,16 +785,29 @@ export class App {
     //   await slackMigrationWorker.start();
     // }
 
+    if (this.draining) return;
     this.httpServer.listen(config.port, config.host, () => {
       logger.info(`Server is running on ${config.host}:${config.port} in ${config.env} mode`);
       logger.info('WebSocket server ready for connections');
     });
   }
 
+  public beginDrain(): void { this.draining = true; beginQueueDrain(); }
+
   public async shutdown(): Promise<void> {
+    this.draining = true;
     try {
-      // Shutdown OpenTelemetry
-      await shutdownOpenTelemetry();
+      // Stop intake and join HTTP + Socket.IO cleanup while DB, Redis and
+      // producers remain available. Socket.IO also closes the shared server.
+      const httpClosed = new Promise<void>((resolve, reject) => {
+        this.httpServer.close(error => {
+          if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error);
+          else resolve();
+        });
+      });
+      this.httpServer.closeIdleConnections();
+      await Promise.all([websocketService.shutdown(), httpClosed, drainQueues()]);
+      await drainHttpHandlers();
 
       // Close superposition client
       await superpositionClient.close();
@@ -855,6 +877,7 @@ export class App {
       // Shutdown bookmark reminder service
       await bookmarkReminderService.shutdown();
 
+      await closeQueues();
       await DatabaseClient.disconnect();
       await CommonDatabaseClient.disconnect();
       await redisService.disconnect();
@@ -863,14 +886,12 @@ export class App {
       // // Stop Slack migration nightly worker if running
       // await slackMigrationWorker.stop();
 
-      // Close HTTP server
-      this.httpServer.close(() => {
-        logger.info('HTTP server closed');
-      });
+      await shutdownOpenTelemetry();
 
       logger.info('Application shutdown complete');
     } catch (error) {
       logger.error('Error during shutdown:', error);
+      throw error;
     }
   }
 }

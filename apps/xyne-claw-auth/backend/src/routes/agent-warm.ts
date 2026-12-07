@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
@@ -17,7 +18,7 @@ const AGENT_SLUG = /^[\w-]{1,128}$/;
 const router = Router();
 const internalRouter = Router();
 
-router.post("/:slug", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.post("/:slug", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "x-user-id header required" });
@@ -44,9 +45,9 @@ router.post("/:slug", async (req: Request<{ slug: string }>, res: Response): Pro
     body: JSON.stringify({ userId, agentSlug: agent.slug }),
     signal: AbortSignal.timeout(10_000),
   }).catch((err) => log.warn(`[agent-warm] internal warm request failed slug=${agent.slug}: ${errMsg(err)}`));
-});
+}));
 
-internalRouter.post("/mcp", async (req: Request, res: Response): Promise<void> => {
+internalRouter.post("/mcp", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const { userId, agentSlug } = (req.body ?? {}) as { userId?: unknown; agentSlug?: unknown };
   if (typeof userId !== "string" || !userId || typeof agentSlug !== "string" || !AGENT_SLUG.test(agentSlug)) {
     res.status(400).json({ success: false, error: "userId and agentSlug are required" });
@@ -58,6 +59,6 @@ internalRouter.post("/mcp", async (req: Request, res: Response): Promise<void> =
   await warmMcpToolLists(userId, agentSlug)
     .then((servers) => log.info(`[agent-warm] warmed ${servers} MCP server(s) slug=${slug} in ${Date.now() - startedAt}ms`))
     .catch((err) => log.warn(`[agent-warm] warm failed slug=${slug}: ${errMsg(err)}`));
-});
+}));
 
 export { router as agentWarmRouter, internalRouter as agentWarmInternalRouter };

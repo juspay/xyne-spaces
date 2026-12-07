@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Connectors for Spaces artifact apps.
  *
@@ -294,7 +295,7 @@ appConnectorsInternalRouter.post("/call", asyncHandler(async (req: Request, res:
 }));
 
 // POST /connect { userId, serverType, returnTo? } → ConnectResult
-appConnectorsInternalRouter.post("/connect", connectLimiter, asyncHandler(async (req: Request, res: Response) => {
+appConnectorsInternalRouter.post("/connect", trackHttpHandler(connectLimiter), asyncHandler(async (req: Request, res: Response) => {
   const body = parse(connectBody, req.body);
   const row = await loadVisibleConnector(body.serverType, body.userId);
 

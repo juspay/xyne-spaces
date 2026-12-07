@@ -1,3 +1,4 @@
+import { managedTimeout } from '../lib/shutdown-resources.js';
 /**
  * Daily sweep that keeps routing cards current for agents with a Spaces bot. Saving an
  * agent already refreshes its card; this catches edits that don't go through that save,
@@ -23,7 +24,7 @@ function scheduleNextRun(): void {
   next.setUTCHours(RUN_UTC_HOUR, RUN_UTC_MINUTE, 0, 0);
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
 
-  setTimeout(async () => {
+  managedTimeout(async () => {
     try {
       if (await acquireCronLeaderLock("agent-proactivity-cards")) {
         log.info("[card-cron] complete", await refreshStaleRoutingCards());

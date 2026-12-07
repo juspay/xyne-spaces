@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Key-value storage for artifact apps.
  *
@@ -252,7 +253,7 @@ async function overWriteQuota(userId: string): Promise<boolean> {
 const recordSelect = { dynamicKey: true, owner: true, value: true, createdAt: true, updatedAt: true } as const;
 
 /** POST /query — the only read. `op` picks point-get or bounded list. */
-artifactAppStorageRouter.post("/query", async (req: Request, res: Response): Promise<void> => {
+artifactAppStorageRouter.post("/query", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -326,10 +327,10 @@ artifactAppStorageRouter.post("/query", async (req: Request, res: Response): Pro
     records: rows.slice(0, q.limit).map(toWire),
     hasMore: rows.length > q.limit,
   });
-});
+}));
 
 /** POST /put — upsert one record. The unique index is what makes this atomic. */
-artifactAppStorageRouter.post("/put", async (req: Request, res: Response): Promise<void> => {
+artifactAppStorageRouter.post("/put", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -401,10 +402,10 @@ artifactAppStorageRouter.post("/put", async (req: Request, res: Response): Promi
     select: recordSelect,
   });
   res.json({ success: true, record: toWire(row) });
-});
+}));
 
 /** POST /delete — remove one record the caller may write. */
-artifactAppStorageRouter.post("/delete", async (req: Request, res: Response): Promise<void> => {
+artifactAppStorageRouter.post("/delete", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -432,4 +433,4 @@ artifactAppStorageRouter.post("/delete", async (req: Request, res: Response): Pr
     },
   });
   res.json({ success: true, deleted: count > 0 });
-});
+}));

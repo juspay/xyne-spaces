@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { randomBytes } from "node:crypto";
 import { asyncHandler, ok, badRequest, unauthorized, notFound, conflict, HttpError } from "../lib/http.js";
@@ -152,7 +153,7 @@ function requireCliTokensEnabled(_req: Request, res: Response, next: NextFunctio
   next();
 }
 
-router.post("/auth/start", requireCliTokensEnabled, async (req: Request, res: Response) => {
+router.post("/auth/start", trackHttpHandler(requireCliTokensEnabled), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     if (!(await rateLimit(req, res, "start", 12, 60))) return;
     if (parseClientId(req) !== CLIENT_ID) {
@@ -185,9 +186,9 @@ router.post("/auth/start", requireCliTokensEnabled, async (req: Request, res: Re
     log.error("[cli-auth] start failed:", err);
     res.status(500).json({ error: "internal_error" });
   }
-});
+}));
 
-router.post("/auth/token", requireCliTokensEnabled, async (req: Request, res: Response) => {
+router.post("/auth/token", trackHttpHandler(requireCliTokensEnabled), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     if (!(await rateLimit(req, res, "token", 60, 60))) return;
     if (parseClientId(req) !== CLIENT_ID) {
@@ -254,9 +255,9 @@ router.post("/auth/token", requireCliTokensEnabled, async (req: Request, res: Re
     log.error("[cli-auth] token failed:", err);
     res.status(500).json({ error: "internal_error" });
   }
-});
+}));
 
-router.post("/auth/approve", requireCliTokensEnabled, requireApproveAuth, asyncHandler(async (req: Request, res: Response) => {
+router.post("/auth/approve", trackHttpHandler(requireCliTokensEnabled), trackHttpHandler(requireApproveAuth), asyncHandler(async (req: Request, res: Response) => {
   if (!(await rateLimit(req, res, "approve", 20, 60))) return;
 
   const userCode = parseUserCode(req);
@@ -299,7 +300,7 @@ router.post("/auth/approve", requireCliTokensEnabled, requireApproveAuth, asyncH
   ok(res);
 }));
 
-router.get("/tokens", requireApproveAuth, asyncHandler(async (req: Request, res: Response) => {
+router.get("/tokens", trackHttpHandler(requireApproveAuth), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     throw unauthorized("User session required");
@@ -313,7 +314,7 @@ router.get("/tokens", requireApproveAuth, asyncHandler(async (req: Request, res:
   ok(res, tokens);
 }));
 
-router.delete("/tokens/:id", requireApproveAuth, asyncHandler(async (req: Request, res: Response) => {
+router.delete("/tokens/:id", trackHttpHandler(requireApproveAuth), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     throw unauthorized("User session required");

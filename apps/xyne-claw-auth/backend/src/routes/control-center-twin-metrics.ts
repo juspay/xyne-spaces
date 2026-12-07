@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * GET /control-center/twin-reply-metrics — admin Digital-Twin "Reply activity" metrics.
  *
@@ -76,7 +77,7 @@ function twinMetricsResponse(scope: AdminOrgScope, userCount: number, win: Retur
   };
 }
 
-router.get("/twin-reply-metrics", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/twin-reply-metrics", trackHttpHandler(requireClawAdmin), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/twin-reply-metrics");
   const win = parseWindow(req);
   const { since, until, prevSince, prevUntil } = win;

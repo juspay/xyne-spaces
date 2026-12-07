@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { uploadAutomationTemplates } from '@/middleware/upload';
 import { AppError } from '@/middleware/errorHandler';
@@ -17,8 +18,8 @@ router.use((_req, res, next) => {
 
 router.post(
   '/attachments',
-  uploadAutomationTemplates,
-  async (req: Request, res: Response, next: NextFunction) => {
+  trackHttpHandler(uploadAutomationTemplates),
+  trackHttpHandler(async (req: Request, res: Response, next: NextFunction) => {
     const userId = req.user?.id;
     const workspaceId = req.user?.workspaceId;
     if (!userId || !workspaceId) {
@@ -38,7 +39,7 @@ router.post(
       logger.error('[automations] template attachment upload failed', error);
       next(new AppError('Failed to upload template attachment', 500));
     }
-  },
+  }),
 );
 
 export default router;

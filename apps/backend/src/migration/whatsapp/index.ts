@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import multer from 'multer';
@@ -59,27 +60,27 @@ const upload = multer({
 
 router.post(
   '/preview',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(whatsappMigrationAdminAuth),
   upload.fields([
     { name: 'archive', maxCount: 1 },
     { name: 'mappingFile', maxCount: 1 },
   ]),
-  controller.preview,
+  trackHttpHandler(controller.preview),
 );
 router.post(
   '/execute',
-  authMiddleware.authenticate,
-  whatsappMigrationAdminAuth,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(whatsappMigrationAdminAuth),
   upload.fields([
     { name: 'archive', maxCount: 1 },
     { name: 'mappingFile', maxCount: 1 },
   ]),
-  controller.execute,
+  trackHttpHandler(controller.execute),
 );
-router.get('/sources', authMiddleware.authenticate, whatsappMigrationAdminAuth, controller.listSources);
-router.get('/status/:jobId', authMiddleware.authenticate, whatsappMigrationAdminAuth, controller.status);
-router.post('/purge', authMiddleware.authenticate, whatsappMigrationAdminAuth, controller.purgeImport);
-router.use('/bulk', whatsappBulkRoutes);
+router.get('/sources', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(whatsappMigrationAdminAuth), trackHttpHandler(controller.listSources));
+router.get('/status/:jobId', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(whatsappMigrationAdminAuth), trackHttpHandler(controller.status));
+router.post('/purge', trackHttpHandler(authMiddleware.authenticate), trackHttpHandler(whatsappMigrationAdminAuth), trackHttpHandler(controller.purgeImport));
+router.use('/bulk', trackHttpHandler(whatsappBulkRoutes));
 
 export default router;

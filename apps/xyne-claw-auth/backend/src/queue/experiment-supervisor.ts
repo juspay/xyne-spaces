@@ -1,3 +1,4 @@
+import { managedInterval, managedTimeout } from '../lib/shutdown-resources.js';
 import { experimentRepository } from "../repositories/index.js";
 import { errMsg } from "../lib/errors.js";
 import { superviseExperiment } from "../loop-graph/specs/experiment.js";
@@ -23,8 +24,8 @@ async function tickOnce(): Promise<void> {
 
 export function initExperimentSupervisor(): void {
   if (timer) return;
-  timer = setInterval(() => { void tickOnce(); }, INTERVAL_MS);
-  void tickOnce();
+  timer = managedInterval(() => tickOnce(), INTERVAL_MS);
+  managedTimeout(() => tickOnce(), 0);
   log.info("[experiment] supervisor started");
 }
 

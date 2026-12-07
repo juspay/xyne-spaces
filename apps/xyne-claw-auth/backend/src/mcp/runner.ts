@@ -241,6 +241,16 @@ function sweepIdleSessions(): void {
 const idleSweepTimer = setInterval(sweepIdleSessions, SESSION_SWEEP_INTERVAL_MS);
 idleSweepTimer.unref(); // don't keep the process alive for the sweep
 
+export function beginMcpDrain(): void {
+  clearInterval(idleSweepTimer);
+}
+
+export async function closeMcpResources(): Promise<void> {
+  const closing = [...sessions.values()].map(session => session.transport.close());
+  await Promise.all(closing);
+  sessions.clear();
+}
+
 async function getOrCreateSession(
   userId: string,
   serverType: string,

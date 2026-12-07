@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Unified Watch Renewal Queue
  *
@@ -54,7 +55,7 @@ class WatchRenewalQueue {
   private async ensureQueue(): Promise<Bull.Queue> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull('watch-renewal', {
+    this.queue = registerShutdownQueue(new Bull('watch-renewal', {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -65,7 +66,7 @@ class WatchRenewalQueue {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
 
     return this.queue;
   }

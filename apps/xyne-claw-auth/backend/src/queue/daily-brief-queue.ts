@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
 
@@ -11,7 +12,7 @@ let queue: Queue<DailyBriefJobData> | undefined;
 
 export function getDailyBriefQueue(): Queue<DailyBriefJobData> {
   if (!queue) {
-    queue = new Queue<DailyBriefJobData>(QUEUE_NAME, {
+    queue = registerProducer(new Queue<DailyBriefJobData>(QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         attempts: 3,
@@ -22,7 +23,7 @@ export function getDailyBriefQueue(): Queue<DailyBriefJobData> {
         removeOnComplete: { age: 26 * 3600 },
         removeOnFail: 500,
       },
-    });
+    }));
   }
   return queue;
 }

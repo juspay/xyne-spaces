@@ -63,6 +63,7 @@ class AsyncOcrJobRunner:
         else:
             self.global_admission = None
         self._lock = asyncio.Lock()
+        self._draining = False
         self._jobs: dict[str, dict[str, Any]] = {}
         self._active_job_ids: set[str] = set()
 
@@ -133,6 +134,27 @@ class AsyncOcrJobRunner:
             self._prune_locked()
             return len(self._active_job_ids)
 
+    async def drain(self, timeout_seconds: float = 100) -> None:
+        """Join detached result publication before dependencies close.
+
+        The host calls this after Uvicorn joins HTTP upload handlers, so no
+        staged upload can create another task after this snapshot.
+        """
+        async with self._lock:
+            self._draining = True
+            tasks = [job["task"] for job in self._jobs.values() if job.get("task")]
+        if not tasks:
+            return
+        _, pending = await asyncio.wait(tasks, timeout=timeout_seconds)
+        if pending:
+            for task in pending:
+                task.cancel()
+            # Cancellation publishes failure/releases admission with Redis alive.
+            # The host's absolute deadline bounds stuck cancellation/publication.
+            await asyncio.gather(*pending, return_exceptions=True)
+            raise TimeoutError(f"OCR drain incomplete: cancelled {len(pending)} jobs")
+        await asyncio.gather(*tasks)
+
     async def _reserve(
         self,
         *,
@@ -142,6 +164,8 @@ class AsyncOcrJobRunner:
         vespa_doc_id: str | None,
     ) -> AsyncSubmitResult:
         async with self._lock:
+            if self._draining:
+                return AsyncSubmitResult(accepted=False, busy=True, message="OCR service draining")
             self._prune_locked()
             existing = self._jobs.get(job_id)
             if existing and existing.get("state") in {"running", "done"}:
@@ -259,8 +283,8 @@ class AsyncOcrJobRunner:
             )
             self.tracker.done(doc_id)
             await self._mark_done(job_id)
-        except Exception as exc:
-            error = compact_error(exc)
+        except (Exception, asyncio.CancelledError) as exc:
+            error = compact_error("OCR job interrupted by shutdown" if isinstance(exc, asyncio.CancelledError) else exc)
             try:
                 self.tracker.set_stage(doc_id, "redis_failure_publish")
                 event_id = await self.publisher.publish_failure(

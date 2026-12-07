@@ -1,3 +1,4 @@
+import { managedTimeout } from '../lib/shutdown-resources.js';
 /**
  * Daily Brief cron — the ENQUEUE stage of the two-stage fan-out.
  *
@@ -52,7 +53,7 @@ function scheduleNextRun(): void {
   const msUntil = nextRunUTC.getTime() - now.getTime();
   log.info(`[daily-brief-cron] next enqueue scheduled ${nextRunUTC.toISOString()} (in ${msUntil}ms)`);
 
-  setTimeout(async () => {
+  managedTimeout(async () => {
     try {
       // Multi-replica guard: every pod arms this timer; only the pod that wins the
       // date-scoped Redis lock actually enqueues (cron-leader-lock.ts).

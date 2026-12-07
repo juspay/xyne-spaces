@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
@@ -23,18 +24,18 @@ export function initProactiveWorkers(): void {
     void removeProactiveTickScheduler();
     return;
   }
-  ingestWorker = new Worker<InboxIngestJobData>(
+  ingestWorker = registerWorker(new Worker<InboxIngestJobData>(
     INGEST_QUEUE_NAME,
     async (job: Job<InboxIngestJobData>) => ingestGmailSource(job.data.sourceId),
     { connection: redisService.getConnection(), concurrency: PROACTIVE.ingestConcurrency },
-  );
+  ));
   ingestWorker.on("failed", (job, err) => log.warn(`[proactive] ingest ${job?.id} failed: ${errMsg(err)}`));
   ingestWorker.on("error", (err) => log.error(`[proactive] ingest worker error: ${errMsg(err)}`));
 
-  tickWorker = new Worker(TICK_QUEUE_NAME, async () => runProactiveTick(), {
+  tickWorker = registerWorker(new Worker(TICK_QUEUE_NAME, async () => runProactiveTick(), {
     connection: redisService.getConnection(),
     concurrency: 1,
-  });
+  }));
   tickWorker.on("failed", (job, err) => log.warn(`[proactive] tick ${job?.id} failed: ${errMsg(err)}`));
   tickWorker.on("error", (err) => log.error(`[proactive] tick worker error: ${errMsg(err)}`));
 

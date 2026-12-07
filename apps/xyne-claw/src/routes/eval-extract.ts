@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * S2S endpoint exposing the eval-pair extractor to claw-auth.
  *
@@ -13,7 +14,7 @@ const router = Router();
 
 const ROLES = new Set(["customer", "human-agent", "bot", "other"]);
 
-router.post("/eval-extract", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/eval-extract", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = req.body as { messages?: unknown; kind?: unknown; model?: unknown; copilot?: { token?: unknown; model?: unknown } } | undefined;
   if (!body || !Array.isArray(body.messages)) {
     res.status(400).json({ success: false, error: "messages array is required" });
@@ -48,6 +49,6 @@ router.post("/eval-extract", validateS2SKey, async (req: Request, res: Response)
   });
 
   res.json({ success: true, ...result });
-});
+}));
 
 export { router as evalExtractRouter };

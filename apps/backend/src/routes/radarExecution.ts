@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router, type Request, type Response } from 'express';
 import { MAX_RULES, MAX_RULE_VALUES, MAX_RULE_VALUE_LENGTH } from '@xyne/shared';
 import { logger } from '@/utils/logger';
@@ -28,7 +29,7 @@ function handleActionError(res: Response, err: RadarActionError): void {
   res.status(status).json({ success: false, error: err.message });
 }
 
-router.post('/items/:itemId/resolve', async (req: Request<{ itemId: string }>, res: Response) => {
+router.post('/items/:itemId/resolve', trackHttpHandler(async (req: Request<{ itemId: string }>, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -45,9 +46,9 @@ router.post('/items/:itemId/resolve', async (req: Request<{ itemId: string }>, r
     logger.error('[radar-execution] resolve failed:', err);
     res.status(500).json({ success: false, error: 'Failed to resolve execution item' });
   }
-});
+}));
 
-router.post('/items/:itemId/dismiss', async (req: Request<{ itemId: string }>, res: Response) => {
+router.post('/items/:itemId/dismiss', trackHttpHandler(async (req: Request<{ itemId: string }>, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -64,13 +65,13 @@ router.post('/items/:itemId/dismiss', async (req: Request<{ itemId: string }>, r
     logger.error('[radar-execution] dismiss failed:', err);
     res.status(500).json({ success: false, error: 'Failed to dismiss execution item' });
   }
-});
+}));
 
 // The param is a SCOPE key, not always a conversation id: a DM card covers its
 // whole channel, so "all" has to mean everything that card shows.
 router.post(
   '/threads/:scopeKey/dismiss-all',
-  async (req: Request<{ scopeKey: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ scopeKey: string }>, res: Response) => {
     try {
       const auth = getAuthContext(req);
       if (!auth) {
@@ -87,14 +88,14 @@ router.post(
       logger.error('[radar-execution] dismiss-all failed:', err);
       res.status(500).json({ success: false, error: 'Failed to dismiss thread items' });
     }
-  }
+  })
 );
 
 // The param is a SCOPE key, not always a conversation id: a DM card covers its
 // whole channel, so "all" has to mean everything that card shows.
 router.post(
   '/threads/:scopeKey/resolve-all',
-  async (req: Request<{ scopeKey: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ scopeKey: string }>, res: Response) => {
     try {
       const auth = getAuthContext(req);
       if (!auth) {
@@ -111,10 +112,10 @@ router.post(
       logger.error('[radar-execution] resolve-all failed:', err);
       res.status(500).json({ success: false, error: 'Failed to resolve thread items' });
     }
-  }
+  })
 );
 
-router.get('/feed/pending-me', async (req: Request, res: Response) => {
+router.get('/feed/pending-me', trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -127,9 +128,9 @@ router.get('/feed/pending-me', async (req: Request, res: Response) => {
     logger.error('[radar-execution] pending-me feed failed:', err);
     res.status(500).json({ success: false, error: 'Failed to load feed' });
   }
-});
+}));
 
-router.get('/debug/items/:itemId', async (req: Request<{ itemId: string }>, res: Response) => {
+router.get('/debug/items/:itemId', trackHttpHandler(async (req: Request<{ itemId: string }>, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -146,9 +147,9 @@ router.get('/debug/items/:itemId', async (req: Request<{ itemId: string }>, res:
     logger.error('[radar-execution] debug item trail failed:', err);
     res.status(500).json({ success: false, error: 'Failed to load item trail' });
   }
-});
+}));
 
-router.get('/debug/runs', async (req: Request, res: Response) => {
+router.get('/debug/runs', trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -172,9 +173,9 @@ router.get('/debug/runs', async (req: Request, res: Response) => {
     logger.error('[radar-execution] debug runs failed:', err);
     res.status(500).json({ success: false, error: 'Failed to load debug runs' });
   }
-});
+}));
 
-router.get('/feed/waiting-on', async (req: Request, res: Response) => {
+router.get('/feed/waiting-on', trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -187,7 +188,7 @@ router.get('/feed/waiting-on', async (req: Request, res: Response) => {
     logger.error('[radar-execution] waiting-on feed failed:', err);
     res.status(500).json({ success: false, error: 'Failed to load feed' });
   }
-});
+}));
 
 const MAX_PAGE_SIZE = 50;
 const DEFAULT_PAGE_SIZE = 5;
@@ -221,7 +222,7 @@ export const parsePageQuery = (query: Request['query']): PendingOthersPageQuery 
   createdTo: dateParam(query.createdTo),
 });
 
-router.get('/feed/pending-others', async (req: Request, res: Response) => {
+router.get('/feed/pending-others', trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -240,7 +241,7 @@ router.get('/feed/pending-others', async (req: Request, res: Response) => {
     logger.error('[radar-execution] pending-others feed failed:', err);
     res.status(500).json({ success: false, error: 'Failed to load feed' });
   }
-});
+}));
 
 // ── Rules ───────────────────────────────────────────────────────────────────
 // A reader's own rules. Always scoped to the caller — there is no route here
@@ -304,7 +305,7 @@ export function cleanConditions(raw: unknown): CleanResult {
   return { error: 'A rule needs at least one condition' };
 }
 
-router.get('/rules', async (req: Request, res: Response) => {
+router.get('/rules', trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -317,9 +318,9 @@ router.get('/rules', async (req: Request, res: Response) => {
     logger.error('[RADAR-RULES] list failed', { error: err });
     res.status(500).json({ success: false, error: 'Failed to load rules' });
   }
-});
+}));
 
-router.post('/rules', async (req: Request, res: Response) => {
+router.post('/rules', trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -343,9 +344,9 @@ router.post('/rules', async (req: Request, res: Response) => {
     logger.error('[RADAR-RULES] create failed', { error: err });
     res.status(500).json({ success: false, error: 'Failed to save rule' });
   }
-});
+}));
 
-router.patch('/rules/:ruleId', async (req: Request<{ ruleId: string }>, res: Response) => {
+router.patch('/rules/:ruleId', trackHttpHandler(async (req: Request<{ ruleId: string }>, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -367,9 +368,9 @@ router.patch('/rules/:ruleId', async (req: Request<{ ruleId: string }>, res: Res
     logger.error('[RADAR-RULES] update failed', { error: err });
     res.status(500).json({ success: false, error: 'Failed to update rule' });
   }
-});
+}));
 
-router.delete('/rules/:ruleId', async (req: Request<{ ruleId: string }>, res: Response) => {
+router.delete('/rules/:ruleId', trackHttpHandler(async (req: Request<{ ruleId: string }>, res: Response) => {
   try {
     const auth = getAuthContext(req);
     if (!auth) {
@@ -386,6 +387,6 @@ router.delete('/rules/:ruleId', async (req: Request<{ ruleId: string }>, res: Re
     logger.error('[RADAR-RULES] delete failed', { error: err });
     res.status(500).json({ success: false, error: 'Failed to delete rule' });
   }
-});
+}));
 
 export default router;

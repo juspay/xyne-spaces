@@ -1,3 +1,4 @@
+import { managedTimeout, managedInterval } from '../lib/shutdown-resources.js';
 /**
  * Weekly usage-pattern sync, the ENQUEUE stage of the two-stage fan-out.
  *
@@ -146,13 +147,13 @@ export function initUsagePatternCron(): void {
     // to catch up in: a fleet that is down at the slot loses the whole week.
     log.warn("[usage-pattern-cron] slot is Sunday, which leaves no catch-up margin; prefer a weekday");
   }
-  timer = setInterval(() => { void checkOnce(); }, CHECK_MS);
+  timer = managedInterval(() => checkOnce(), CHECK_MS);
   timer.unref?.();
   // Settle first: boot is already contending for Postgres and Redis, and this
   // opens with a groupBy over agent_runs. Held so shutdown can cancel it — an
   // uncancellable one fires into a torn-down queue when a pod is stopped
   // inside its first minute, which reopens the Redis connection it just closed.
-  settleTimer = setTimeout(() => { settleTimer = null; void checkOnce(); }, 60_000);
+  settleTimer = managedTimeout(() => { settleTimer = null; return checkOnce(); }, 60_000);
   settleTimer.unref?.();
 }
 

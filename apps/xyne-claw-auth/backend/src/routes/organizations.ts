@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Organization management — PHASE 1 (org-only foundation).
  *
@@ -66,7 +67,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
  * GET /organizations/:id/surfaces
  * Connected surfaces for an org. Gated OWNER/ADMIN.
  */
-router.get("/:id/surfaces", async (req: Request, res: Response) => {
+router.get("/:id/surfaces", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -114,7 +115,7 @@ router.get("/:id/surfaces", async (req: Request, res: Response) => {
     log.error("[organizations] list surfaces error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /** Org-managed bearer credentials for unattended external callers. */
 router.post("/:id/service-tokens", asyncHandler(async (req: Request, res: Response) => {

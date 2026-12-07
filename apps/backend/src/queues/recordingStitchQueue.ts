@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { callRecordingService } from '@/services/callRecordingService';
@@ -35,7 +36,7 @@ class RecordingStitchQueue {
       }),
     };
 
-    this.queue = new Bull<RecordingStitchJobData>('recording-stitch', {
+    this.queue = registerShutdownQueue(new Bull<RecordingStitchJobData>('recording-stitch', {
       redis: redisConfig,
       defaultJobOptions: {
         attempts: 3,
@@ -46,7 +47,7 @@ class RecordingStitchQueue {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
     this.queue.on('error', (error) => {
       logger.error('[RECORDING-STITCH] Queue error:', error);
     });

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { interact, spacesFetch, type SpacesAuthContext } from "../mcp/servers/xyne-spaces-client.js";
 import { spacesAppFetchGet } from "../lib/spaces-api.js";
@@ -137,7 +138,7 @@ async function resolveAgentAppToken(orgId: string | undefined, agentSlug?: strin
 //      (ACL-scoped to what they can see).
 //   2. No user connection → use the agent's app token with
 //      GET /api/apps/channel/list (authenticateApp, no user session needed).
-router.get("/channels", async (req: Request, res: Response) => {
+router.get("/channels", trackHttpHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -279,10 +280,10 @@ router.get("/channels", async (req: Request, res: Response) => {
       error: err instanceof Error ? err.message : "Failed to list channels",
     });
   }
-});
+}));
 
 // GET /api/v1/spaces/projects?q=&limit=
-router.get("/projects", async (req: Request, res: Response) => {
+router.get("/projects", trackHttpHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -332,10 +333,10 @@ router.get("/projects", async (req: Request, res: Response) => {
       error: err instanceof Error ? err.message : "Failed to list projects",
     });
   }
-});
+}));
 
 // GET /api/v1/spaces/boards?q=&limit=&projectId=
-router.get("/boards", async (req: Request, res: Response) => {
+router.get("/boards", trackHttpHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -390,11 +391,11 @@ router.get("/boards", async (req: Request, res: Response) => {
       error: err instanceof Error ? err.message : "Failed to list boards",
     });
   }
-});
+}));
 
 // GET /api/v1/spaces/automations-schema/triggers
 // Proxies to Spaces GET /api/automations/schema/triggers using the user's stored Spaces token.
-router.get("/automations-schema/triggers", async (req: Request, res: Response) => {
+router.get("/automations-schema/triggers", trackHttpHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -429,11 +430,11 @@ router.get("/automations-schema/triggers", async (req: Request, res: Response) =
     log.error("[spaces/automations-schema/triggers] error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch trigger schema" });
   }
-});
+}));
 
 // GET /api/v1/spaces/automations-schema/triggers/:type
 // Proxies to Spaces GET /api/automations/schema/triggers/:type using the user's stored Spaces token.
-router.get("/automations-schema/triggers/:type", async (req: Request, res: Response) => {
+router.get("/automations-schema/triggers/:type", trackHttpHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -469,6 +470,6 @@ router.get("/automations-schema/triggers/:type", async (req: Request, res: Respo
     log.error("[spaces/automations-schema/triggers/:type] error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch trigger schema" });
   }
-});
+}));
 
 export { router as spacesRouter };

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
@@ -532,7 +533,7 @@ export async function persistRunStreamResult(args: {
  * Spaces backend connects via SSE, and we internally handle the webhook callbacks
  * from xyne-claw, proxying them as SSE events.
  */
-publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, res: Response) => {
+publicRouter.post("/", trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(async (req: Request, res: Response) => {
   const streamId = randomUUID();
   // Periodic keepalive on the frontend leg (Spaces backend ← claw-auth).
   // Started once the SSE response is open, stopped on disconnect and in the
@@ -2031,7 +2032,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
   } finally {
     if (backendKeepalive) clearInterval(backendKeepalive);
   }
-});
+}));
 
 /**
  * POST /claw/api/v1/run/stream/cancel
@@ -2043,7 +2044,7 @@ publicRouter.post("/", requireAuth, requireNoAccessToken, async (req: Request, r
  * claw is what actually persists partial state — this endpoint just
  * triggers it.
  */
-publicRouter.post("/cancel", requireAuth, requireNoAccessToken, async (req: Request, res: Response): Promise<void> => {
+publicRouter.post("/cancel", trackHttpHandler(requireAuth), trackHttpHandler(requireNoAccessToken), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
     if (!userId) {
@@ -2099,7 +2100,7 @@ publicRouter.post("/cancel", requireAuth, requireNoAccessToken, async (req: Requ
     log.error("[run-stream] cancel error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /**
  * POST /claw/api/v1/internal/run-stream/:streamId/progress
@@ -2111,7 +2112,7 @@ publicRouter.post("/cancel", requireAuth, requireNoAccessToken, async (req: Requ
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
-internalRouter.post("/:streamId/progress", (req: Request<{ streamId: string }>, res: Response) => {
+internalRouter.post("/:streamId/progress", trackHttpHandler((req: Request<{ streamId: string }>, res: Response) => {
   res.json({ success: true });
 
   const { streamId } = req.params;
@@ -2235,7 +2236,7 @@ internalRouter.post("/:streamId/progress", (req: Request<{ streamId: string }>, 
   } catch (err) {
     log.error("[run-stream] progress error:", err);
   }
-});
+}));
 
 /**
  * POST /claw/api/v1/internal/run-stream/:streamId/callback
@@ -2248,7 +2249,7 @@ internalRouter.post("/:streamId/progress", (req: Request<{ streamId: string }>, 
  * `event: done`. Redis SETNX on sessionId makes persistence idempotent
  * across claw's 3 callback retries.
  */
-internalRouter.post("/:streamId/callback", async (req: Request<{ streamId: string }>, res: Response) => {
+internalRouter.post("/:streamId/callback", trackHttpHandler(async (req: Request<{ streamId: string }>, res: Response) => {
   // Ack immediately — claw's sendCallback retries on 5xx/429/408 so we want
   // to avoid double-persist races when our handler is slow.
   res.json({ success: true });
@@ -2727,7 +2728,7 @@ internalRouter.post("/:streamId/callback", async (req: Request<{ streamId: strin
   } catch (err) {
     log.error("[run-stream] callback error:", err);
   }
-});
+}));
 
 /**
  * Persists contextual follow-ups that finish after the main answer callback,
@@ -2738,7 +2739,7 @@ internalRouter.post("/:streamId/callback", async (req: Request<{ streamId: strin
 internalRouter.post(
   "/:streamId/callback/follow-ups",
   requireResultToken((req) => extractLateFollowUpSessionId(req.body)),
-  async (req: Request<{ streamId: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ streamId: string }>, res: Response) => {
     const parsed = parseLateFollowUpCallback(req.body);
     if (!parsed.success) {
       res.status(400).json({ success: false, error: "Invalid follow-up callback payload" });
@@ -2795,7 +2796,7 @@ internalRouter.post(
       log.warn(`[follow-ups] failed to persist late suggestions sessionId=${sessionId}:`, errMsg(err));
       res.status(500).json({ success: false, error: "Failed to persist follow-up suggestions" });
     }
-  },
+  }),
 );
 
 // ── SSE transport plumbing ──────────────────────────────────────────────────

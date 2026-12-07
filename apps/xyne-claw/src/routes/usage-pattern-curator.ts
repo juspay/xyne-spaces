@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Internal UsagePatternCurator endpoint — called by claw-auth's daily synthesizer.
  *
@@ -15,7 +16,7 @@ const log = createLogger("usage-pattern-curator");
 
 export const usagePatternCuratorRouter = Router();
 
-usagePatternCuratorRouter.post("/internal/usage-pattern-curator/distill", validateS2SKey, async (req: Request, res: Response) => {
+usagePatternCuratorRouter.post("/internal/usage-pattern-curator/distill", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Partial<UsagePatternRequest>;
     if (!body.agentSlug || !Array.isArray(body.samples)) {
@@ -41,4 +42,4 @@ usagePatternCuratorRouter.post("/internal/usage-pattern-curator/distill", valida
     log.error(`[usage-pattern-curator-route] distill failed: ${err instanceof Error ? err.message : String(err)}`);
     res.status(500).json({ success: false, ok: false, error: err instanceof Error ? err.message : "Internal error" });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Scheduled jobs — CRUD + result callback.
  *
@@ -1151,7 +1152,7 @@ router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Res
 // mounted under requireAuth (which accepts a browser cookie) for job
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
-router.post("/:id/result", requireStrictS2S, async (req: Request<{ id: string }>, res: Response) => {
+router.post("/:id/result", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { id } = req.params;
   const payload = req.body as {
     sessionId?: string;
@@ -1479,6 +1480,6 @@ router.post("/:id/result", requireStrictS2S, async (req: Request<{ id: string }>
   } catch (err) {
     log.error(`[scheduled-jobs/result] Failed to deliver result for job ${id}:`, err);
   }
-});
+}));
 
 export { router as scheduledJobsRouter };

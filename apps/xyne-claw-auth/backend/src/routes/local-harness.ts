@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express-rate-limit";
 import { createHash } from "node:crypto";
@@ -109,8 +110,8 @@ function requireFeature(_req: Request, res: Response, next: NextFunction): void 
 }
 
 const router = Router();
-router.use(requireFeature);
-router.use(userLimiter);
+router.use(trackHttpHandler(requireFeature));
+router.use(trackHttpHandler(userLimiter));
 
 function toDeviceStatus(device: LocalHarnessDevice): LocalHarnessDeviceStatus {
   return {
@@ -124,7 +125,7 @@ function toDeviceStatus(device: LocalHarnessDevice): LocalHarnessDeviceStatus {
   };
 }
 
-router.post("/devices", async (req: Request, res: Response) => {
+router.post("/devices", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) {
@@ -154,9 +155,9 @@ router.post("/devices", async (req: Request, res: Response) => {
     log.error("[local-harness] device registration failed:", err);
     res.status(500).json({ success: false, error: "Failed to register device" });
   }
-});
+}));
 
-router.get("/devices", async (req: Request, res: Response) => {
+router.get("/devices", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -164,9 +165,9 @@ router.get("/devices", async (req: Request, res: Response) => {
   }
   const devices = await localHarnessRepository.listDevices(userId).catch(() => [] as LocalHarnessDevice[]);
   res.json({ success: true, data: devices.map(toDeviceStatus) });
-});
+}));
 
-router.delete("/devices/:deviceId", async (req: Request<{ deviceId: string }>, res: Response) => {
+router.delete("/devices/:deviceId", trackHttpHandler(async (req: Request<{ deviceId: string }>, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -179,12 +180,12 @@ router.delete("/devices/:deviceId", async (req: Request<{ deviceId: string }>, r
   }
   log.info(`[local-harness] device revoked id=${req.params.deviceId} user=${userId}`);
   res.json({ success: true });
-});
+}));
 
 // Per-user default harness — "use this harness for all my agents". Written by
 // onboarding and by the Local harness card in Claw Settings; read by
 // resolveLocalHarnessTarget for every agent the user has no override on.
-router.get("/preferences", async (req: Request, res: Response) => {
+router.get("/preferences", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -192,9 +193,9 @@ router.get("/preferences", async (req: Request, res: Response) => {
   }
   const defaultProvider = await localHarnessRepository.getUserDefaultProvider(userId).catch(() => null);
   res.json({ success: true, data: { defaultProvider } });
-});
+}));
 
-router.put("/preferences", async (req: Request, res: Response) => {
+router.put("/preferences", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -214,9 +215,9 @@ router.put("/preferences", async (req: Request, res: Response) => {
   }
   log.info(`[local-harness] user default harness user=${userId} provider=${defaultProvider ?? "(none)"}`);
   res.json({ success: true, data: { defaultProvider } });
-});
+}));
 
-router.get("/workspace-settings", async (req: Request, res: Response) => {
+router.get("/workspace-settings", trackHttpHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
   if (!orgId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -225,9 +226,9 @@ router.get("/workspace-settings", async (req: Request, res: Response) => {
   const mode = (await localHarnessRepository.getOrgHarnessMode(orgId).catch(() => null))
     ?? (CONFIG.localHarnessDefaultAll ? "all" : "selected");
   res.json({ success: true, data: { mode } });
-});
+}));
 
-router.put("/workspace-settings", async (req: Request, res: Response) => {
+router.put("/workspace-settings", trackHttpHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) {
@@ -246,10 +247,10 @@ router.put("/workspace-settings", async (req: Request, res: Response) => {
   await localHarnessRepository.setOrgHarnessMode(orgId, mode);
   log.info(`[local-harness] workspace mode set org=${orgId} mode=${mode} by=${userId}`);
   res.json({ success: true, data: { mode } });
-});
+}));
 
 const bridgeRouter = Router();
-bridgeRouter.use(requireFeature);
+bridgeRouter.use(trackHttpHandler(requireFeature));
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -278,17 +279,17 @@ async function requireDevice(req: Request, res: Response, next: NextFunction): P
   next();
 }
 
-bridgeRouter.use(bridgeLimiter);
-bridgeRouter.use("/runs/next", pollLimiter);
-bridgeRouter.use(requireDevice);
+bridgeRouter.use(trackHttpHandler(bridgeLimiter));
+bridgeRouter.use("/runs/next", trackHttpHandler(pollLimiter));
+bridgeRouter.use(trackHttpHandler(requireDevice));
 
-bridgeRouter.get("/ping", (_req: Request, res: Response) => {
+bridgeRouter.get("/ping", trackHttpHandler((_req: Request, res: Response) => {
   res.json({ success: true });
-});
+}));
 
 bridgeRouter.get(
   "/runs/:runId/attachments/:attachmentId",
-  async (req: Request<{ runId: string; attachmentId: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ runId: string; attachmentId: string }>, res: Response) => {
     const device = req.localHarnessDevice!;
     const run = await localHarnessRepository.findOwnedRun(req.params.runId, device).catch(() => null);
     if (!run) {
@@ -321,10 +322,10 @@ bridgeRouter.get(
       else res.end();
     });
     stream.pipe(res);
-  },
+  }),
 );
 
-bridgeRouter.get("/runs/:runId/status", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.get("/runs/:runId/status", trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const device = req.localHarnessDevice!;
   const run = await localHarnessRepository.findOwnedRun(req.params.runId, device).catch(() => null);
   if (!run) {
@@ -336,12 +337,12 @@ bridgeRouter.get("/runs/:runId/status", async (req: Request<{ runId: string }>, 
     success: true,
     data: { status: run.status, cancelled: run.status === "cancelled", interruptRequested },
   });
-});
+}));
 
 // Per-harness connect/disconnect from the desktop app. Device-token authed on
 // purpose: re-POSTing /devices would rotate the pairing token and 401 the
 // long-poll this same app has in flight.
-bridgeRouter.put("/installations", async (req: Request, res: Response) => {
+bridgeRouter.put("/installations", trackHttpHandler(async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   if (!isLocalHarnessInstallationSync(req.body)) {
     res.status(400).json({ success: false, error: "Invalid installations payload" });
@@ -361,9 +362,9 @@ bridgeRouter.put("/installations", async (req: Request, res: Response) => {
       .join(",")}]`,
   );
   res.json({ success: true });
-});
+}));
 
-bridgeRouter.get("/runs/next", async (req: Request, res: Response) => {
+bridgeRouter.get("/runs/next", trackHttpHandler(async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
 
   // Draining for shutdown: don't park a new loop, answer idle immediately so
@@ -415,7 +416,7 @@ bridgeRouter.get("/runs/next", async (req: Request, res: Response) => {
     if (remaining <= 0) activePolls.delete(device.id);
     else activePolls.set(device.id, remaining);
   }
-});
+}));
 
 async function ownedRun(req: Request<{ runId: string }>, res: Response) {
   const device = req.localHarnessDevice!;
@@ -449,7 +450,7 @@ function runConversationId(run: { envelope: unknown }): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-bridgeRouter.get("/runs/:runId/session", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.get("/runs/:runId/session", trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   const conversationId = runConversationId(run);
@@ -470,12 +471,12 @@ bridgeRouter.get("/runs/:runId/session", async (req: Request<{ runId: string }>,
     else res.end();
   });
   stream.pipe(res);
-});
+}));
 
 bridgeRouter.put(
   "/runs/:runId/session",
   express.raw({ type: () => true, limit: "32mb" }),
-  async (req: Request<{ runId: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
     const run = await ownedRun(req, res);
     if (!run) return;
     const sessionId = typeof req.query["sessionId"] === "string" ? req.query["sessionId"] : "";
@@ -515,7 +516,7 @@ bridgeRouter.put(
     }
     log.info(`[local-harness] session archived run=${run.id} provider=${run.provider} bytes=${body.length}`);
     res.json({ success: true, data: { sizeBytes: body.length } });
-  },
+  }),
 );
 
 const DELIVER_MAX_FILES = 20;
@@ -527,7 +528,7 @@ function sanitizeDeliveredName(name: string): string {
   return cleaned || "file";
 }
 
-bridgeRouter.post("/runs/:runId/deliver", express.json({ limit: "40mb" }), async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/deliver", express.json({ limit: "40mb" }), trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   const files = (req.body as { files?: unknown } | null)?.files;
@@ -570,9 +571,9 @@ bridgeRouter.post("/runs/:runId/deliver", express.json({ limit: "40mb" }), async
     log.error(`[local-harness] deliver stash failed run=${run.id}:`, err);
     res.status(502).json({ success: false, error: "Failed to stash delivered files" });
   }
-});
+}));
 
-bridgeRouter.get("/runs/:runId/tools", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.get("/runs/:runId/tools", trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   try {
@@ -582,9 +583,9 @@ bridgeRouter.get("/runs/:runId/tools", async (req: Request<{ runId: string }>, r
     log.error(`[local-harness] tool listing failed run=${run.id}:`, err);
     res.status(502).json({ success: false, error: "Failed to list tools" });
   }
-});
+}));
 
-bridgeRouter.post("/runs/:runId/tools/call", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/tools/call", trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   if (!isLocalHarnessToolCallRequest(req.body)) {
@@ -600,9 +601,9 @@ bridgeRouter.post("/runs/:runId/tools/call", async (req: Request<{ runId: string
     log.error(`[local-harness] tool call failed run=${run.id} tool=${serverType}/${toolName}:`, err);
     res.status(502).json({ success: false, error: "Tool execution failed" });
   }
-});
+}));
 
-bridgeRouter.get("/surface-calls/stream", async (req: Request, res: Response) => {
+bridgeRouter.get("/surface-calls/stream", trackHttpHandler(async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   const capabilities = parseDeviceCapabilities(req.query["capabilities"]);
   res.writeHead(200, {
@@ -628,15 +629,15 @@ bridgeRouter.get("/surface-calls/stream", async (req: Request, res: Response) =>
     heartbeatMs: DEVICE_STREAM_HEARTBEAT_MS,
   });
   if (disconnected) stop();
-});
+}));
 
-bridgeRouter.get("/surface-calls/next", async (req: Request, res: Response) => {
+bridgeRouter.get("/surface-calls/next", trackHttpHandler(async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   const call = await nextSurfaceCall(device.id).catch(() => null);
   res.json({ success: true, data: { call } });
-});
+}));
 
-bridgeRouter.post("/surface-calls/:callId/result", async (req: Request<{ callId: string }>, res: Response) => {
+bridgeRouter.post("/surface-calls/:callId/result", trackHttpHandler(async (req: Request<{ callId: string }>, res: Response) => {
   const device = req.localHarnessDevice!;
   const body = req.body as { ok?: unknown; content?: unknown; image?: unknown } | null;
   const image = body?.image as { data?: unknown; mimeType?: unknown } | null | undefined;
@@ -653,18 +654,18 @@ bridgeRouter.post("/surface-calls/:callId/result", async (req: Request<{ callId:
   }).catch(() => false);
 
   res.json({ success: true, data: { accepted } });
-});
+}));
 
-bridgeRouter.post("/devices/focus", async (req: Request, res: Response) => {
+bridgeRouter.post("/devices/focus", trackHttpHandler(async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   const body = req.body as { focused?: unknown; route?: unknown } | null;
   await localHarnessRepository
     .setDeviceFocus(device.id, body?.focused === true, typeof body?.route === "string" ? body.route.slice(0, 300) : null)
     .catch(() => undefined);
   res.json({ success: true });
-});
+}));
 
-bridgeRouter.post("/runs/:runId/progress", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/progress", trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const device = req.localHarnessDevice!;
   const owned = await localHarnessRepository.findOwnedRun(req.params.runId, device).catch(() => null);
   if (owned && owned.status === "cancelled") {
@@ -703,9 +704,9 @@ bridgeRouter.post("/runs/:runId/progress", async (req: Request<{ runId: string }
       await relayProgress(run, { toolLabel: event.label });
       break;
   }
-});
+}));
 
-bridgeRouter.post("/runs/:runId/result", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/result", trackHttpHandler(async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   if (!isLocalHarnessRunResult(req.body)) {
@@ -796,6 +797,6 @@ bridgeRouter.post("/runs/:runId/result", async (req: Request<{ runId: string }>,
     ...(attachments.length ? { attachments } : {}),
   });
   if (delivered.length) await clearDeliveredFiles(run.id);
-});
+}));
 
 export { router as localHarnessRouter, bridgeRouter as localHarnessBridgeRouter };

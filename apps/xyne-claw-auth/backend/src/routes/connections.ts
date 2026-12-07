@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest, notFound, HttpError, unauthorized } from "../lib/http.js";
 import { prisma } from "../db.js";
@@ -18,7 +19,7 @@ const log = createLogger("connections");
 
 const router = Router();
 
-router.use("/:userId", pinUserIdParam);
+router.use("/:userId", trackHttpHandler(pinUserIdParam));
 
 // Route parameters may contain the verified raw Spaces membership ID. Never
 // use that ID for persistence: all Claw connection rows are keyed by the
@@ -173,7 +174,7 @@ router.delete("/:userId/connections/:id", asyncHandler(async (req: Request<{ use
   ok(res);
 }));
 
-router.get("/:userId/connections/:id/health", async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.get("/:userId/connections/:id/health", trackHttpHandler(async (req: Request<{ userId: string; id: string }>, res: Response) => {
   try {
     const userId = canonicalUserId(req);
     const id = req.params.id;
@@ -292,7 +293,7 @@ router.get("/:userId/connections/:id/health", async (req: Request<{ userId: stri
     log.error("[connections] health check error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);

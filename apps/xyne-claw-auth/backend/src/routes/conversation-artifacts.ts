@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
@@ -46,7 +47,7 @@ function canWrite(artifact: NonNullable<ArtifactRow>, requesterAliases: readonly
   return requesterAliases.includes(artifact.createdByUserId);
 }
 
-conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promise<void> => {
+conversationArtifactsRouter.get("/", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -64,9 +65,9 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
     log.error("list failed", err);
     res.status(500).json({ success: false, error: "Failed to list conversation artifacts" });
   }
-});
+}));
 
-conversationArtifactsRouter.get("/by-ref", async (req: Request, res: Response): Promise<void> => {
+conversationArtifactsRouter.get("/by-ref", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -89,9 +90,9 @@ conversationArtifactsRouter.get("/by-ref", async (req: Request, res: Response): 
     log.error("by-ref failed", err);
     res.status(500).json({ success: false, error: "Failed to look up artifacts" });
   }
-});
+}));
 
-conversationArtifactsRouter.get("/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+conversationArtifactsRouter.get("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -108,9 +109,9 @@ conversationArtifactsRouter.get("/:id", async (req: Request<{ id: string }>, res
     log.error("get failed", err);
     res.status(500).json({ success: false, error: "Failed to load artifact" });
   }
-});
+}));
 
-conversationArtifactsRouter.patch("/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+conversationArtifactsRouter.patch("/:id", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -156,7 +157,7 @@ conversationArtifactsRouter.patch("/:id", async (req: Request<{ id: string }>, r
     log.error("patch failed", err);
     res.status(500).json({ success: false, error: "Failed to update artifact" });
   }
-});
+}));
 
 const MAX_COMMENT_CHARS = 8000;
 
@@ -223,7 +224,7 @@ async function readableArtifact(req: Request, res: Response): Promise<NonNullabl
   return artifact;
 }
 
-conversationArtifactsRouter.get("/:id/comments", async (req: Request, res: Response): Promise<void> => {
+conversationArtifactsRouter.get("/:id/comments", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const artifact = await readableArtifact(req, res);
     if (!artifact) return;
@@ -237,9 +238,9 @@ conversationArtifactsRouter.get("/:id/comments", async (req: Request, res: Respo
     log.error("comment list failed", err);
     res.status(500).json({ success: false, error: "Failed to list comments" });
   }
-});
+}));
 
-conversationArtifactsRouter.post("/:id/comments", async (req: Request, res: Response): Promise<void> => {
+conversationArtifactsRouter.post("/:id/comments", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const artifact = await readableArtifact(req, res);
     if (!artifact) return;
@@ -270,9 +271,9 @@ conversationArtifactsRouter.post("/:id/comments", async (req: Request, res: Resp
     log.error("comment create failed", err);
     res.status(500).json({ success: false, error: "Failed to add the comment" });
   }
-});
+}));
 
-conversationArtifactsRouter.patch("/:id/comments/:commentId", async (req: Request, res: Response): Promise<void> => {
+conversationArtifactsRouter.patch("/:id/comments/:commentId", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const artifact = await readableArtifact(req, res);
     if (!artifact) return;
@@ -291,4 +292,4 @@ conversationArtifactsRouter.patch("/:id/comments/:commentId", async (req: Reques
     log.error("comment update failed", err);
     res.status(500).json({ success: false, error: "Failed to update the comment" });
   }
-});
+}));

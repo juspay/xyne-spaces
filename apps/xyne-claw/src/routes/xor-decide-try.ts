@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { validateS2SKey } from "../middleware/auth.js";
 import { decideBatch, validateQuestions, type DecideItem } from "../xor-decide.js";
@@ -9,7 +10,7 @@ const MAX_IMAGE_CHARS = 11_000_000;
 
 const router = Router();
 
-router.post("/xor-decide/try", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/xor-decide/try", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = (req.body ?? {}) as { questions?: unknown; item?: { text?: unknown; image?: unknown }; context?: unknown };
   const q = validateQuestions(body.questions);
   if ("error" in q) {
@@ -44,7 +45,7 @@ router.post("/xor-decide/try", validateS2SKey, async (req: Request, res: Respons
     unavailable: result.unavailable > 0,
     ms: Date.now() - started,
   });
-});
+}));
 
 const MODEL_RE = /^[a-zA-Z0-9._:/-]{1,100}$/;
 
@@ -64,7 +65,7 @@ function parseSamples(raw: unknown): EvalSample[] | string {
   return out;
 }
 
-router.post("/xor-decide/eval", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/xor-decide/eval", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = (req.body ?? {}) as { checks?: unknown; samples?: unknown; models?: unknown; compare?: unknown; variants?: unknown; context?: unknown };
   const q = validateQuestions(body.checks);
   if ("error" in q) {
@@ -100,6 +101,6 @@ router.post("/xor-decide/eval", validateS2SKey, async (req: Request, res: Respon
   const [base, ...rest] = report.models;
   const regressions = base ? rest.map((m) => ({ model: m.model, regressions: findRegressions(base, m) })) : [];
   res.json({ success: true, report, regressions, markdown: formatEvalReport(report) });
-});
+}));
 
 export { router as xorDecideTryRouter };

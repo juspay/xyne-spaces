@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
@@ -31,7 +32,7 @@ const router = Router();
  * `userId` for every Claw URL; retaining the raw Spaces id here is useful only
  * to callers that also need to call Spaces directly.
  */
-router.get("/me", (req: Request, res: Response) => {
+router.get("/me", trackHttpHandler((req: Request, res: Response) => {
   const userId = req.headers["x-user-id"];
   if (typeof userId !== "string" || !userId) {
     res.status(401).json({ success: false, error: "authenticated user required" });
@@ -50,7 +51,7 @@ router.get("/me", (req: Request, res: Response) => {
       ...(typeof spacesOrgMemberId === "string" && spacesOrgMemberId ? { spacesOrgMemberId } : {}),
     },
   });
-});
+}));
 
 /**
  * GET /users[?q=<substr>]

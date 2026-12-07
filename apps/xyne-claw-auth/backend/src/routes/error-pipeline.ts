@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Grafana → error-pipeline ingest (lives in claw-auth: this service owns the
  * bucket rules, the Redis, and the run dispatch — claw stays a stateless
@@ -39,7 +40,7 @@ export const errorPipelineIngestRouter = Router();
  */
 export const errorPipelineInternalRouter = Router();
 
-errorPipelineInternalRouter.post("/run-result", async (req: Request, res: Response) => {
+errorPipelineInternalRouter.post("/run-result", trackHttpHandler(async (req: Request, res: Response) => {
   const p = req.body as {
     sessionId?: string;
     status?: string;
@@ -104,7 +105,7 @@ errorPipelineInternalRouter.post("/run-result", async (req: Request, res: Respon
       log.warn(`[run-result] conversation persistence failed for ${p.sessionId}: ${errMsg(err)}`);
     }
   }
-});
+}));
 
 export const INGEST_JWT_AUDIENCE = "error-pipeline";
 
@@ -205,7 +206,7 @@ function fromGrafanaPayload(body: unknown): IncomingError[] | null {
  * default) and enqueues it on the lane's Redis stream. Responds fast (202);
  * the per-stream doctor-agents work the queues asynchronously.
  */
-errorPipelineIngestRouter.post("/ingest", validateIngestAuth, async (req: Request, res: Response) => {
+errorPipelineIngestRouter.post("/ingest", trackHttpHandler(validateIngestAuth), trackHttpHandler(async (req: Request, res: Response) => {
   const body = req.body as unknown;
   const grafanaItems = fromGrafanaPayload(body);
   const rawItems: unknown[] = grafanaItems ?? (Array.isArray((body as { items?: unknown[] })?.items)
@@ -253,4 +254,4 @@ errorPipelineIngestRouter.post("/ingest", validateIngestAuth, async (req: Reques
     return;
   }
   res.status(202).json({ ok: true, ...summary });
-});
+}));

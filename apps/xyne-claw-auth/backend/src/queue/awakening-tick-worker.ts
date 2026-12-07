@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * The fleet tick: claims every agent whose next beat is due and fans them out.
  *
@@ -218,12 +219,12 @@ async function fanOutReflexChecks(claimedAtMs: number): Promise<void> {
 export function initAwakeningTickWorker(): Worker {
   if (worker) return worker;
 
-  worker = new Worker(TICK_QUEUE_NAME, processTick, {
+  worker = registerWorker(new Worker(TICK_QUEUE_NAME, processTick, {
     connection: redisService.getConnection(),
     // Strictly 1: the claim is safe under concurrency, but there is no reason
     // to run two scans of the same table at the same instant.
     concurrency: 1,
-  });
+  }));
 
   worker.on("failed", (_job, err) => log.error(`[awakening] tick failed: ${err.message}`));
   worker.on("error", (err) => log.error(`[awakening] tick worker error: ${err.message}`));

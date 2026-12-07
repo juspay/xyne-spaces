@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { callController } from '@/controllers/callController';
 import { workspaceScopedRoute } from '@/database/tenant/context';
@@ -12,11 +13,11 @@ const router = Router();
 // dispatcher (initiate, join, leave).
 
 // Call management endpoints
-router.post('/initiate', callController.initiateCall);
+router.post('/initiate', trackHttpHandler(callController.initiateCall));
 // The call link is the invitation: anyone in the call's workspace may join, invited
 // or not. The per-user call ACL would hide an uninvited call and answer 404, so the
 // handler's lookups run at workspace scope. joinCall still checks the workspace itself.
-router.post('/join', workspaceScopedRoute, callController.joinCall);
+router.post('/join', trackHttpHandler(workspaceScopedRoute), trackHttpHandler(callController.joinCall));
 
 // Recordings endpoints (HEADLESS calls)
 // Disabled (LLM)
@@ -77,7 +78,7 @@ router.post('/join', workspaceScopedRoute, callController.joinCall);
 // router.post('/:callId/export-google-doc', recordingGoogleDocController.export);
 
 // Leave call endpoint
-router.post('/:callId/leave', callController.leaveCall);
+router.post('/:callId/leave', trackHttpHandler(callController.leaveCall));
 
 // Pulse actionable proxy (keeps Pulse credentials server-side)
 // Disabled (LLM)

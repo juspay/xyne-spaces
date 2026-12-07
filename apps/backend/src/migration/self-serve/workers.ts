@@ -1,3 +1,4 @@
+import { drainQueues } from '@/utils/shutdownQueues';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { acquireLeadership, releaseLock, renewLock, type LockHandle } from '@/utils/distributedLock';
@@ -46,6 +47,14 @@ export class MigrationWorkers {
     private readonly engine: SlackMigrationEngine,
   ) {}
 
+  private stopping = false;
+  private readonly background = new Set<Promise<void>>();
+
+  private track(task: Promise<void>): void {
+    this.background.add(task);
+    void task.finally(() => this.background.delete(task)).catch(error => logger.error('Migration background task failed', { error }));
+  }
+
   private leaderHandle: LockHandle | null = null;
   private ingestionRegistered = false;
   private readonly collectionLanes = new Set<string>(); // workspaceIds this process has a collection processor for
@@ -61,7 +70,7 @@ export class MigrationWorkers {
     // them (two collectors per workspace would blow Slack's rate limits). A Redis lease elects that one; the winner
     // lazily subscribes to those queues on promote (so a follower never consumes them), and on its death the lease
     // TTL-expires and another worker takes over.
-    void this.runLeaderLoop();
+    this.track(this.runLeaderLoop());
 
     logger.info('[SlackMigration] workers registered', {
       instance: process.env.NODE_APP_INSTANCE ?? 'single', ingestConcurrency: config.slackMigration.ingestConcurrency,
@@ -77,7 +86,7 @@ export class MigrationWorkers {
       try {
         if (this.leaderHandle) {
           if (!(await renewLock(this.leaderHandle, LEADER_TTL_S))) await this.demote();
-        } else {
+        } else if (!this.stopping) {
           const handle = await acquireLeadership(LEADER_KEY, LEADER_TTL_S);
           if (handle) await this.promote(handle);
         }
@@ -85,12 +94,13 @@ export class MigrationWorkers {
         logger.warn('[SlackMigration] leader loop tick failed', { error: e instanceof Error ? e.message : String(e) });
       }
     };
-    this.leaderTimer = setInterval(() => void tick(), LEADER_RENEW_MS);
+    this.leaderTimer = setInterval(() => this.track(tick()), LEADER_RENEW_MS);
     this.leaderTimer.unref?.();
     await tick();
   }
 
   private async promote(handle: LockHandle): Promise<void> {
+    if (this.stopping) { await releaseLock(handle); return; }
     this.leaderHandle = handle;
     logger.info('[SlackMigration] acquired leadership — running collection, ingestion planner & reconcile');
     // Re-elected after a demotion: resume local consumption of the already-registered processors.
@@ -118,7 +128,7 @@ export class MigrationWorkers {
 
   /** One collection lane per workspace, drained one job at a time: tenants collect in parallel, never two per tenant. */
   private openCollectionLane(workspaceId: string): void {
-    if (!this.leaderHandle || !workspaceId || this.collectionLanes.has(workspaceId)) return;
+    if (this.stopping || !this.leaderHandle || !workspaceId || this.collectionLanes.has(workspaceId)) return;
     this.collectionLanes.add(workspaceId);
     this.queues.process(queueFor(QueueName.COLLECTION, workspaceId), (id) =>
       this.guard(QueueName.COLLECTION, id, (j) => j.refreshRequested ? this.refresh(j) : this.collect(j)));
@@ -127,26 +137,40 @@ export class MigrationWorkers {
 
   private startReconcile(): void {
     if (this.reconcileTimer) return;
-    this.reconcileTimer = setInterval(() => void this.reconcile().catch(() => undefined), RECONCILE_EVERY_MS);
+    this.reconcileTimer = setInterval(() => this.track(this.reconcile()), RECONCILE_EVERY_MS);
     this.reconcileTimer.unref?.();
-    void this.reconcile().catch(() => undefined);
+    this.track(this.reconcile());
   }
 
   private stopReconcile(): void {
     if (this.reconcileTimer) { clearInterval(this.reconcileTimer); this.reconcileTimer = null; }
   }
 
-  /** Graceful shutdown: release the lease (if held) so another worker takes over immediately instead of waiting the TTL. */
-  async shutdown(): Promise<void> {
-    if (this.leaderTimer) { clearInterval(this.leaderTimer); this.leaderTimer = null; }
+  /** Stop scheduling first. Keep renewing leadership until queue handlers join. */
+  async stopIntake(): Promise<void> {
+    this.stopping = true;
+    this.stopReconcile();
+    while (this.background.size > 0) await Promise.all([...this.background]);
+  }
+
+  async releaseLeadership(): Promise<void> {
+    if (this.leaderTimer) clearInterval(this.leaderTimer);
+    this.leaderTimer = null;
     const handle = this.leaderHandle;
     this.leaderHandle = null;
     if (handle) await releaseLock(handle);
   }
 
+  async shutdown(): Promise<void> {
+    await this.stopIntake();
+    await drainQueues();
+    await this.releaseLeadership();
+  }
+
   /** Recover running jobs that a live worker can no longer make progress on: pod died (stale heartbeat) → re-enqueue;
    *  or wedged/looping (fresh heartbeat, no progress) → fail resumably. */
   private async reconcile(): Promise<void> {
+    if (this.stopping) return;
     const now = Date.now();
     const { stallLimitMs } = await getMigrationRuntimeConfig();
     const jobs = await this.store.list(1000, 0);

@@ -13,10 +13,17 @@ class SocialMediaSyncWorker {
   private timer: NodeJS.Timeout | null = null;
   private reconcileTimer: NodeJS.Timeout | null = null;
   private running = false;
+  private stopping = false;
+  private readonly active = new Set<Promise<void>>();
+
+  private track(task: Promise<void>): void {
+    this.active.add(task);
+    void task.finally(() => this.active.delete(task)).catch(error => logger.error('Social sync failed', { error }));
+  }
   private reconciling = false;
 
   async runOnce(): Promise<void> {
-    if (this.running) return;
+    if (this.stopping || this.running) return;
     this.running = true;
     try {
       const sources = await db.externalSource.findMany({
@@ -47,7 +54,7 @@ class SocialMediaSyncWorker {
    * pages on an immutable createdDate, so a replied-to review is usually outside it entirely.
    */
   async reconcileOnce(): Promise<void> {
-    if (this.reconciling) return;
+    if (this.stopping || this.reconciling) return;
     this.reconciling = true;
     try {
       const sources = await db.externalSource.findMany({
@@ -70,26 +77,27 @@ class SocialMediaSyncWorker {
 
   start(): void {
     if (this.timer) return;
-    void this.runOnce();
-    this.timer = setInterval(() => void this.runOnce(), SYNC_INTERVAL_MS);
+    this.track(this.runOnce());
+    this.timer = setInterval(() => this.track(this.runOnce()), SYNC_INTERVAL_MS);
     this.timer.unref();
 
-    void this.reconcileOnce();
+    this.track(this.reconcileOnce());
     this.reconcileTimer = setInterval(
-      () => void this.reconcileOnce(),
+      () => this.track(this.reconcileOnce()),
       APP_STORE_RECONCILE_INTERVAL_MS,
     );
     this.reconcileTimer.unref();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
+    this.stopping = true;
     if (this.reconcileTimer) {
       clearInterval(this.reconcileTimer);
       this.reconcileTimer = null;
     }
-    if (!this.timer) return;
-    clearInterval(this.timer);
+    if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await Promise.all([...this.active]);
   }
 }
 

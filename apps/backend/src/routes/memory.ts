@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router} from 'express';
 import { memoryController } from '@/controllers/memoryController';
 import { authenticateUserOrApp } from '@/middleware/authenticateUserOrApp';
@@ -12,7 +13,7 @@ const router = Router();
   * @access Private (user or installed app)
   * @body VespaMemoryDocument
   */
-router.post('/claw/index', authenticateUserOrApp, memoryController.indexMemoryDocument);
+router.post('/claw/index', trackHttpHandler(authenticateUserOrApp), trackHttpHandler(memoryController.indexMemoryDocument));
 
 // Disabled: session recording is not in use.
 // router.post('/turn', authMiddleware.authenticate, memoryController.bufferSessionTurn);

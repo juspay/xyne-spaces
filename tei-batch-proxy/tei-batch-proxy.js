@@ -232,7 +232,19 @@ async function handleEmbeddings(req, res, reqId, t0, kind, upstreamUrl) {
   }));
 }
 
-const server = http.createServer(async (req, res) => {
+let draining = false;
+const activeRequests = new Set();
+const server = http.createServer((req, res) => {
+  if (draining) {
+    res.writeHead(503, { 'content-type': 'application/json', connection: 'close' });
+    res.end(JSON.stringify({ error: 'Service draining' }));
+    return;
+  }
+  const task = handleRequest(req, res);
+  activeRequests.add(task);
+  void task.finally(() => activeRequests.delete(task)).catch(error => log('error', 'request failed', { error: String(error) }));
+});
+async function handleRequest(req, res) {
   // Health probes are frequent — keep them out of the logs.
   if (req.method === "GET" && req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
@@ -269,7 +281,7 @@ const server = http.createServer(async (req, res) => {
       res.end();
     }
   }
-});
+}
 
 server.listen(PORT, "0.0.0.0", () => {
   log("info", "tei-batch-proxy listening", {
@@ -285,3 +297,26 @@ server.listen(PORT, "0.0.0.0", () => {
     logLevel: LOG_LEVEL,
   });
 });
+
+async function shutdown(signal) {
+  if (draining) return;
+  draining = true;
+  log('info', 'shutdown started', { signal });
+  const deadline = setTimeout(() => {
+    log('error', 'shutdown incomplete', { pending: activeRequests.size });
+    process.exit(1);
+  }, 25_000);
+  try {
+    const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    server.closeIdleConnections();
+    await Promise.all([...activeRequests]);
+    await closed;
+    clearTimeout(deadline);
+    process.exit(0);
+  } catch (error) {
+    log('error', 'shutdown failed', { error: String(error) });
+    process.exit(1);
+  }
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));

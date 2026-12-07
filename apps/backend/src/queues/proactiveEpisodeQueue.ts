@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
@@ -48,7 +49,7 @@ class ProactiveEpisodeQueue {
 
   initialize(): Promise<void> {
     this.initializing ??= (async () => {
-      this.queue = new Bull<ProactiveEpisodeJob>('proactive-episode', {
+      this.queue = registerShutdownQueue(new Bull<ProactiveEpisodeJob>('proactive-episode', {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         defaultJobOptions: {
           attempts: 2,
@@ -58,7 +59,7 @@ class ProactiveEpisodeQueue {
           removeOnFail: 200,
         },
         settings: { lockDuration: 60_000, stalledInterval: 30_000, maxStalledCount: 1 },
-      });
+      }));
       this.queue.on('error', (error) =>
         logger.error('[PROACTIVE-EPISODE-QUEUE] Queue error', { error })
       );

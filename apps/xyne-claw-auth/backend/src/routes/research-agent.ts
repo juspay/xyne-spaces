@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Response } from "express";
 import { CONFIG } from "../config.js";
 
@@ -60,7 +61,7 @@ async function proxyOptions(path: string, res: Response): Promise<void> {
   }
 }
 
-router.get("/products", (_req, res) => { void proxyOptions("/api/crud/products", res); });
-router.get("/repositories", (_req, res) => { void proxyOptions("/api/crud/repositories", res); });
+router.get("/products", trackHttpHandler((_req, res) => { void proxyOptions("/api/crud/products", res); }));
+router.get("/repositories", trackHttpHandler((_req, res) => { void proxyOptions("/api/crud/repositories", res); }));
 
 export { router as researchAgentRouter };

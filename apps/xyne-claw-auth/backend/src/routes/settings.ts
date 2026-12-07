@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import crypto from "node:crypto";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
@@ -691,7 +692,7 @@ function generateUserClaudePkce(): { verifier: string; challenge: string } {
   return { verifier, challenge };
 }
 
-router.post("/provider-credentials/claude/oauth/start", oauthLimiter, async (req: Request, res: Response) => {
+router.post("/provider-credentials/claude/oauth/start", trackHttpHandler(oauthLimiter), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     if (!claudeOAuthConfigured()) {
       res.status(503).json({
@@ -731,9 +732,9 @@ router.post("/provider-credentials/claude/oauth/start", oauthLimiter, async (req
     log.error("[settings] claude/oauth/start error:", err);
     res.status(500).json({ success: false, error: "Failed to start Claude login" });
   }
-});
+}));
 
-router.post("/provider-credentials/claude/oauth/exchange", oauthLimiter, async (req: Request, res: Response) => {
+router.post("/provider-credentials/claude/oauth/exchange", trackHttpHandler(oauthLimiter), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     if (!claudeOAuthConfigured()) {
       res.status(503).json({
@@ -834,6 +835,6 @@ router.post("/provider-credentials/claude/oauth/exchange", oauthLimiter, async (
     log.error("[settings] claude/oauth/exchange error:", err);
     res.status(500).json({ success: false, error: "Claude login exchange failed" });
   }
-});
+}));
 
 export const settingsRouter = router;

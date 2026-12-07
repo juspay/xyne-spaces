@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Memory review routes — approve/reject curator-emitted subsystem memory
  * candidates before they reach Hindsight.
@@ -110,7 +111,7 @@ export const memoryRouter = Router();
  * router which accepts x-s2s-key. Degrades to an empty list on any error so a
  * missing/slow file store never breaks a run.
  */
-memoryRouter.get("/agent-prompt-files", requireAuth, async (req, res) => {
+memoryRouter.get("/agent-prompt-files", trackHttpHandler(requireAuth), trackHttpHandler(async (req, res) => {
   try {
     const userId = typeof req.query["userId"] === "string" ? req.query["userId"].trim() : "";
     const agentSlug =
@@ -149,14 +150,14 @@ memoryRouter.get("/agent-prompt-files", requireAuth, async (req, res) => {
     logger.error("[memory] agent-prompt-files failed", { err: errMsg(err) });
     res.json({ success: true, data: { files: [] } });
   }
-});
+}));
 
 /**
  * GET /memory/agent-file?agentSlug=&userId=&name=
  * Internal (S2S): deterministic file read for the mid-chat read-memory-file
  * tool. With `name` → that file's content; without → the list of file names.
  */
-memoryRouter.get("/agent-file", requireAuth, async (req, res) => {
+memoryRouter.get("/agent-file", trackHttpHandler(requireAuth), trackHttpHandler(async (req, res) => {
   try {
     const userId = typeof req.query["userId"] === "string" ? req.query["userId"].trim() : "";
     const agentSlug =
@@ -186,14 +187,14 @@ memoryRouter.get("/agent-file", requireAuth, async (req, res) => {
     logger.error("[memory] agent-file read failed", { err: errMsg(err) });
     res.json({ success: true, data: { file: null, files: [] } });
   }
-});
+}));
 
 /**
  * POST /memory/agent-file  { agentSlug, userId, name, content, mode }
  * Internal (S2S): mid-chat write-memory-file tool. mode "append" (default)
  * concatenates to the existing file; "replace" overwrites. Provenance "agent".
  */
-memoryRouter.post("/agent-file", requireAuth, async (req, res) => {
+memoryRouter.post("/agent-file", trackHttpHandler(requireAuth), trackHttpHandler(async (req, res) => {
   try {
     const body = (req.body ?? {}) as {
       agentSlug?: unknown;
@@ -227,7 +228,7 @@ memoryRouter.post("/agent-file", requireAuth, async (req, res) => {
     logger.error("[memory] agent-file write failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * In-process lock to dedupe concurrent approve requests for the same batch.
@@ -347,7 +348,7 @@ async function checkTwinAccess(
  * GET /memory/reviews
  * List pending memory reviews. Admins only.
  */
-memoryRouter.get("/reviews", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.get("/reviews", trackHttpHandler(requireUserAuth), trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   try {
     const { agentSlug, status = "pending", limit = "20", offset = "0" } = req.query as Record<string, string>;
 
@@ -375,7 +376,7 @@ memoryRouter.get("/reviews", requireUserAuth, requireClawAdmin, async (req, res)
     logger.error("[memory] GET /reviews failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * PATCH /memory/review/:id
@@ -385,10 +386,10 @@ memoryRouter.get("/reviews", requireUserAuth, requireClawAdmin, async (req, res)
  * not emit Spaces per-memory buttons; batch-level approval lives on a
  * different endpoint (POST /memory/batches/:id/approve).
  */
-memoryRouter.patch("/review/:id", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.patch("/review/:id", trackHttpHandler(requireUserAuth), trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   const { action } = req.body as { action?: string };
   await handleReviewAction((req.params["id"] as string) ?? "", action ?? "", res);
-});
+}));
 
 /**
  * POST /memory/reviews/approve-all
@@ -400,7 +401,7 @@ memoryRouter.patch("/review/:id", requireUserAuth, requireClawAdmin, async (req,
  * backlog can't hold the request open forever — the response says how many
  * remain.
  */
-memoryRouter.post("/reviews/approve-all", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/reviews/approve-all", trackHttpHandler(requireUserAuth), trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   try {
     const { agentSlug } = (req.body ?? {}) as { agentSlug?: string };
     const BATCH = 200;
@@ -440,7 +441,7 @@ memoryRouter.post("/reviews/approve-all", requireUserAuth, requireClawAdmin, asy
     logger.error("[memory] POST /reviews/approve-all failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/reviews/reject-all
@@ -450,7 +451,7 @@ memoryRouter.post("/reviews/approve-all", requireUserAuth, requireClawAdmin, asy
  * status flip — nothing was retained for pending rows, so nothing touches
  * the bank. The one-click cleanup for stale blob-era candidate backlogs.
  */
-memoryRouter.post("/reviews/reject-all", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/reviews/reject-all", trackHttpHandler(requireUserAuth), trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   try {
     const { agentSlug } = (req.body ?? {}) as { agentSlug?: string };
     const result = await prisma.pendingMemoryReview.updateMany({
@@ -463,7 +464,7 @@ memoryRouter.post("/reviews/reject-all", requireUserAuth, requireClawAdmin, asyn
     logger.error("[memory] POST /reviews/reject-all failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * Retain one pending review row's content to the agent's (tuned) bank.
@@ -596,7 +597,7 @@ async function handleReviewAction(
 const RANGE_DAYS: Record<string, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
 /** POST /memory/banks/:agentSlug/retention-sweep — admin-only, dry-run by default. */
-memoryRouter.post("/banks/:agentSlug/retention-sweep", requireClawAdmin, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/retention-sweep", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const body = (req.body ?? {}) as { dryRun?: unknown; maxInvalidations?: unknown };
@@ -626,7 +627,7 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", requireClawAdmin, async (
     res.status(message.startsWith("Refusing") || message.includes("disabled") || message.includes("not opted in") ? 400 : 500)
       .json({ success: false, error: message });
   }
-});
+}));
 
 /**
  * GET /memory/banks/:agentSlug/memories
@@ -636,7 +637,7 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", requireClawAdmin, async (
  * last-7d recall-hit counts from MemoryRecallHit. Scope is inferred from
  * the memory's tags (`shared` or `user:{uid}`).
  */
-memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/memories", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const { scope, search, subsystem, limit = "50", offset = "0" } = req.query as Record<string, string>;
@@ -856,7 +857,7 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
     logger.error("[memory] GET /banks/:agentSlug/memories failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * GET /memory/banks/:agentSlug/stats?range=7d|30d|90d
@@ -865,7 +866,7 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
  * total recalls in range, and the top-N hottest memories (ranked by
  * recall hit count) for the Hot Memories panel.
  */
-memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/stats", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const range = (req.query["range"] as string) || "7d";
@@ -1065,7 +1066,7 @@ memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) =>
     logger.error("[memory] GET /banks/:agentSlug/stats failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * GET /memory/banks/:agentSlug/subsystem-graph
@@ -1080,7 +1081,7 @@ memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) =>
  * SAME agent_runs sessions" — i.e., investigating one area touched the
  * other.
  */
-memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/subsystem-graph", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     let userTag = (req.query["userTag"] as string | undefined)?.trim();
@@ -1184,7 +1185,7 @@ memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, async (re
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * GET /memory/banks/:agentSlug/graph
@@ -1196,7 +1197,7 @@ memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, async (re
  * Returns { nodes: [], edges: [] } when the provider doesn't support
  * entity graphs OR the bank is empty.
  */
-memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/graph", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const rawUserTag = (req.query["userTag"] as string | undefined)?.trim();
@@ -1320,7 +1321,7 @@ memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, async (req, res) =>
     logger.error("[memory] GET /banks/:agentSlug/graph failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/recall
@@ -1331,7 +1332,7 @@ memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, async (req, res) =>
  * Does NOT log to MemoryRecallHit (manual test queries shouldn't inflate
  * the hot-memory rankings).
  */
-memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/recall", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   const agentSlug = req.params["agentSlug"] as string;
   try {
     const { query, scope, userId, budget = "low" } = req.body as {
@@ -1412,7 +1413,7 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * DELETE /memory/banks/:agentSlug/memories/:hindsightMemoryId
@@ -1438,8 +1439,8 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
  */
 memoryRouter.get(
   "/banks/:agentSlug/memories/:hindsightMemoryId/history",
-  requireUserAuth,
-  async (req, res) => {
+  trackHttpHandler(requireUserAuth),
+  trackHttpHandler(async (req, res) => {
     try {
       const agentSlug = req.params["agentSlug"] as string;
       const hindsightMemoryId = req.params["hindsightMemoryId"] as string;
@@ -1462,10 +1463,10 @@ memoryRouter.get(
       });
       res.status(500).json({ success: false, error: "Internal error" });
     }
-  },
+  }),
 );
 
-memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUserAuth, async (req, res) => {
+memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const hindsightMemoryId = req.params["hindsightMemoryId"] as string;
@@ -1519,7 +1520,7 @@ memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUser
     }
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/consolidate
@@ -1544,7 +1545,7 @@ memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUser
  * Async: 202 means QUEUED, not done. `deduplicated: true` means an equivalent
  * job was already pending and this call joined it.
  */
-memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/consolidate", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const requesterId = getRequesterId(req);
@@ -1596,7 +1597,7 @@ memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, async (req, 
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /** Curator subsystems a memory may be filed under. An archive carrying anything
  *  else is filed under `context` rather than rejected — an unknown subsystem is
@@ -1652,7 +1653,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  * sending. The response counts records SUBMITTED, not memories created —
  * extraction is async and one record may yield several facts or merge into one.
  */
-memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/memories/import", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const requesterId = getRequesterId(req);
@@ -1792,7 +1793,7 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (r
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/upload-md
@@ -1807,7 +1808,7 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (r
  * NOT retained to the live bank until an admin approves them in the review
  * queue. Nothing about the agent's live memory changes on upload.
  */
-memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/upload-md", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const userId = getRequesterId(req);
@@ -1875,7 +1876,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, async (req, re
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Batch approval — one approval per (agent, night). Approval gate sits BEFORE
@@ -1889,7 +1890,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, async (req, re
  *
  * List batch reviews. Default sort: most recent first.
  */
-memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
+memoryRouter.get("/batches", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const { agentSlug, status, limit = "20", offset = "0" } = req.query as Record<string, string>;
 
@@ -1968,7 +1969,7 @@ memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
     logger.error("[memory] GET /batches failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 // The unauthenticated GET /batches/:id/spaces-action route is deleted. It was
 // the callback for the Spaces digest approve/reject buttons, but that digest
@@ -1983,7 +1984,7 @@ memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
  * GET /memory/batches/:id
  * Returns the batch + per-session previews (task, toolsUsed, tokens). UI only.
  */
-memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
+memoryRouter.get("/batches/:id", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
@@ -2024,7 +2025,7 @@ memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
     logger.error("[memory] GET /batches/:id failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/batches/:id/approve
@@ -2034,7 +2035,7 @@ memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
  * the provider's returned memory IDs in retainedMemoryIds. Updates batch
  * status to "approved" (all approved) or "partial" (subset approved).
  */
-memoryRouter.post("/batches/:id/approve", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/batches/:id/approve", trackHttpHandler(requireUserAuth), trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const body = (req.body ?? {}) as { sessionIds?: string[] };
@@ -2072,7 +2073,7 @@ memoryRouter.post("/batches/:id/approve", requireUserAuth, requireClawAdmin, asy
     logger.error("[memory] POST /batches/:id/approve failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/recall-hits
@@ -2096,7 +2097,7 @@ interface RecallHitInput {
   recalledAt: string;
 }
 
-memoryRouter.post("/recall-hits", requireAuth, async (req, res) => {
+memoryRouter.post("/recall-hits", trackHttpHandler(requireAuth), trackHttpHandler(async (req, res) => {
   try {
     const body = (req.body ?? {}) as { hits?: RecallHitInput[] };
     const hits = Array.isArray(body.hits) ? body.hits : [];
@@ -2148,13 +2149,13 @@ memoryRouter.post("/recall-hits", requireAuth, async (req, res) => {
     logger.error("[memory] POST /recall-hits failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/batches/:id/reject
  * Mark the batch rejected. No transcripts are retained.
  */
-memoryRouter.post("/batches/:id/reject", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/batches/:id/reject", trackHttpHandler(requireUserAuth), trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const ok = await rejectBatch(batchId);
@@ -2167,7 +2168,7 @@ memoryRouter.post("/batches/:id/reject", requireUserAuth, requireClawAdmin, asyn
     logger.error("[memory] POST /batches/:id/reject failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 // ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -2273,7 +2274,7 @@ async function rejectBatch(batchId: string): Promise<boolean> {
  *
  * Range is inclusive on both ends. Max span is 30 days.
  */
-memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/backfill", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     // For digital-twin, backfill is per-user and triggered via
@@ -2363,7 +2364,7 @@ memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * GET /memory/banks/:agentSlug/backfill/:jobId
@@ -2372,7 +2373,7 @@ memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res
  * pretending a 202 means done. Returns the BullMQ state plus the worker's
  * summary (returnvalue) once completed, or the failure reason.
  */
-memoryRouter.get("/banks/:agentSlug/backfill/:jobId", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/backfill/:jobId", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const jobId = req.params["jobId"] as string;
     const job = await getAgentBackfillQueue().getJob(jobId);
@@ -2394,7 +2395,7 @@ memoryRouter.get("/banks/:agentSlug/backfill/:jobId", requireUserAuth, async (re
     logger.error("[memory] GET backfill status failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Memory enrolment toggle
@@ -2422,7 +2423,7 @@ function readMemoryStatus(config: Record<string, unknown> | null | undefined): M
 }
 
 /** GET /memory/banks/:agentSlug/status — current memory flags for the UI toggle. */
-memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/status", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     // For digital-twin, the bank-level status (memoryEnabled flag) is a
@@ -2447,7 +2448,7 @@ memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, async (req, res) =
     logger.error("[memory] GET status failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/enable
@@ -2457,7 +2458,7 @@ memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, async (req, res) =
  * prefetch runs at start, transcript dumps at end, nightly cron picks it up.
  * Idempotent.
  */
-memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/enable", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     if (!(await checkTwinAccess(req, res, agentSlug, "bank-op"))) return;
@@ -2501,7 +2502,7 @@ memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, async (req, res) 
     logger.error("[memory] POST enable failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/disable
@@ -2509,7 +2510,7 @@ memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, async (req, res) 
  * (admin can purge separately). From the next session onwards, no prefetch or
  * transcript-dump fires for this agent.
  */
-memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/disable", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     if (!(await checkTwinAccess(req, res, agentSlug, "bank-op"))) return;
@@ -2544,7 +2545,7 @@ memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, async (req, res)
     logger.error("[memory] POST disable failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/clear-all
@@ -2552,7 +2553,7 @@ memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, async (req, res)
  * Permanently removes every memory in an agent's bank while preserving the
  * bank and its configuration. Owner/admin only because the bank is shared.
  */
-memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/clear-all", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const userId = getRequesterId(req);
@@ -2599,7 +2600,7 @@ memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, async (req, re
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * DELETE /memory/banks/:agentSlug/subsystems/:subsystem
@@ -2609,7 +2610,7 @@ memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, async (req, re
  * slice of the bank, not any one user's data. Twin bank refused: its
  * subsystems (style/expertise/...) span EVERY user's personal facts.
  */
-memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, async (req, res) => {
+memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const subsystem = (req.params["subsystem"] as string).trim().toLowerCase();
@@ -2659,7 +2660,7 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
     });
     res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));
 
 /**
  * POST /memory/banks/:agentSlug/upload-session
@@ -2680,7 +2681,7 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
  * batch approve). Uploaded candidates carry a `<source>-<ts>-<file>` sessionId so
  * admins can spot upload-sourced proposals in the review queue.
  */
-memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/upload-session", trackHttpHandler(requireUserAuth), trackHttpHandler(async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const userId = getRequesterId(req);
@@ -2835,4 +2836,4 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
     });
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal error" });
   }
-});
+}));

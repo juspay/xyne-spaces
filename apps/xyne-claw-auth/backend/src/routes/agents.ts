@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { notifySdlcAgentRegistered } from "../lib/sdlc-repository-context.js";
@@ -251,7 +252,7 @@ async function normalizeGatewayServicesInConfig(config: Record<string, unknown> 
 
 // ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
 
-router.post("/generate-prompt", async (req: Request, res: Response) => {
+router.post("/generate-prompt", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const clawRes = await fetch(`${CONFIG.xyneClawUrl}/generate-prompt`, {
       method: "POST",
@@ -270,13 +271,13 @@ router.post("/generate-prompt", async (req: Request, res: Response) => {
     log.error("[agents] generate-prompt proxy error:", err);
     res.status(500).json({ success: false, error: "Failed to generate prompt" });
   }
-});
+}));
 
 // ── Generate output format (proxy to xyne-claw) ──────────────────────
 // User describes the desired final-answer shape in plain text; xyne-claw
 // generates the structured-output JSON Schema + markdown template pair.
 
-router.post("/generate-output-format", async (req: Request, res: Response) => {
+router.post("/generate-output-format", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const clawRes = await fetch(`${CONFIG.xyneClawUrl}/generate-output-format`, {
       method: "POST",
@@ -295,7 +296,7 @@ router.post("/generate-output-format", async (req: Request, res: Response) => {
     log.error("[agents] generate-output-format proxy error:", err);
     res.status(500).json({ success: false, error: "Failed to generate output format" });
   }
-});
+}));
 
 // ── Suggest tools (proxy to xyne-claw, with catalog from this DB) ────
 //
@@ -304,7 +305,7 @@ router.post("/generate-output-format", async (req: Request, res: Response) => {
 // /suggest-tools route which does the LLM call. The response is a
 // proposal; the UI renders it as a diff for the user to accept.
 
-router.post("/suggest-tools", async (req: Request, res: Response) => {
+router.post("/suggest-tools", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const { systemPrompt, description } = req.body as {
       systemPrompt?: string;
@@ -361,7 +362,7 @@ router.post("/suggest-tools", async (req: Request, res: Response) => {
     log.error("[agents] suggest-tools proxy error:", err);
     res.status(500).json({ success: false, error: "Failed to suggest tools" });
   }
-});
+}));
 
 // ── Name availability check ──────────────────────────────────────────
 
@@ -391,13 +392,13 @@ router.get("/check-name", asyncHandler(async (req: Request, res: Response, next)
  *
  * GET /api/v1/agents/optimizations → { success, data: { groups, optimizations, tierDefaults } }
  */
-router.get("/optimizations", (_req: Request, res: Response) => {
+router.get("/optimizations", trackHttpHandler((_req: Request, res: Response) => {
   ok(res, {
     groups: OPTIMIZATION_GROUPS,
     optimizations: optimizationCatalog(),
     tierDefaults: OPTIMIZATION_TIER_DEFAULTS,
   });
-});
+}));
 
 // ── Agent CRUD ───────────────────────────────────────────────────────
 
@@ -887,7 +888,7 @@ router.patch("/:slug/design-system", asyncHandler(async (req: Request<{ slug: st
   ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
 }));
 
-router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+router.put("/:slug", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const orgId = getOrgId(req);
     if (!orgId) {
@@ -1157,11 +1158,11 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
     log.error("[agents] update error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Prompt versions ──────────────────────────────────────────────────
 // List an agent's prompt version history (newest first) + which is active.
-router.get("/:slug/prompt-versions", requireAgentOwnerOrAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
+router.get("/:slug/prompt-versions", trackHttpHandler(requireAgentOwnerOrAdmin), asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
   const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!agent) {
     logAgentScopedMiss(req, "agents/prompt-versions", req.params.slug);
@@ -1175,7 +1176,7 @@ router.get("/:slug/prompt-versions", requireAgentOwnerOrAdmin, asyncHandler(asyn
 // row (no new version created); the active pointer can move backwards.
 router.post(
   "/:slug/prompt-versions/:version/activate",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   asyncHandler(async (req: Request<{ slug: string; version: string }>, res: Response, next) => {
     const version = Number(req.params.version);
     if (!Number.isInteger(version) || version < 1) {
@@ -1357,7 +1358,7 @@ router.get("/delegation-requests/pending-for-me", asyncHandler(async (req: Reque
 
 router.get(
   "/:slug/delegation-grants",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   asyncHandler(async (req: Request, res: Response) => {
     const caller = req.agentContext!.agent;
     const grants = await prisma.agentDelegationGrant.findMany({
@@ -1394,8 +1395,8 @@ router.get(
 
 router.post(
   "/:slug/delegation-grants",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -1532,12 +1533,12 @@ router.post(
       log.error("[agents] create delegation grant error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.get(
   "/:slug/monitor",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
     const days = Math.min(Math.max(Math.trunc(Number(req.query["days"]) || 7), 1), 90);
@@ -1547,7 +1548,7 @@ router.get(
 
 router.get(
   "/:slug/monitor/runs/:sessionId",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   asyncHandler(async (req: Request<{ slug: string; sessionId: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
     const detail = await agentRunDetail(agent.slug, agent.orgId, req.params.sessionId);
@@ -1558,7 +1559,7 @@ router.get(
 
 router.post(
   "/:slug/monitor/close-lost",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
     const raw = (req.body as { sessionIds?: unknown } | undefined)?.sessionIds;
@@ -1581,8 +1582,8 @@ router.post(
 
 router.get(
   "/:slug/delegation-requests",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const callee = req.agentContext!.agent;
       const requests = await prisma.agentDelegationGrant.findMany({
@@ -1629,13 +1630,13 @@ router.get(
       log.error("[agents] list delegation requests error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/delegation-requests/:grantId/decision",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const callee = req.agentContext!.agent;
       const requesterId = getRequesterId(req)!;
@@ -1690,13 +1691,13 @@ router.post(
       log.error("[agents] decide delegation request error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/delegation-requests/:grantId/revoke",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const callee = req.agentContext!.agent;
       const requesterId = getRequesterId(req)!;
@@ -1746,13 +1747,13 @@ router.post(
       log.error("[agents] revoke delegation request error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.delete(
   "/:slug/delegation-grants/:grantId",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
       const deleted = await prisma.agentDelegationGrant.deleteMany({
@@ -1770,10 +1771,10 @@ router.delete(
       log.error("[agents] delete delegation grant error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
-router.delete("/:slug", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.delete("/:slug", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -1808,12 +1809,12 @@ router.delete("/:slug", requireAgentOwnerOrAdmin, async (req: Request<{ slug: st
     log.error("[agents] delete error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Agent Requests (Push to Spaces / Push to Global) ──────────────────────────
 
 // POST /agents/:slug/request — user submits request
-router.post("/:slug/request", async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/request", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -1846,10 +1847,10 @@ router.post("/:slug/request", async (req: Request<{ slug: string }>, res: Respon
     log.error("[agents] request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/requests/pending — admin lists pending requests
-router.get("/requests/pending", requireClawAdmin, async (req: Request, res: Response) => {
+router.get("/requests/pending", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const scope = getAdminOrgScope(req, "/agents/requests/pending");
     const requests = await agentRequestRepository.listPending(scope.orgId);
@@ -1895,10 +1896,10 @@ router.get("/requests/pending", requireClawAdmin, async (req: Request, res: Resp
     log.error("[agents] list requests error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /agents/requests/:requestId/approve — admin approves
-router.post("/requests/:requestId/approve", requireClawAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/approve", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const request = await agentRequestRepository.findById(req.params.requestId);
@@ -1947,10 +1948,10 @@ router.post("/requests/:requestId/approve", requireClawAdmin, async (req: Reques
     log.error("[agents] approve request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /agents/requests/:requestId/reject — admin rejects
-router.post("/requests/:requestId/reject", requireClawAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/reject", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const { note } = req.body as { note?: string };
@@ -1975,7 +1976,7 @@ router.post("/requests/:requestId/reject", requireClawAdmin, async (req: Request
     log.error("[agents] reject request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Agent cloning ─────────────────────────────────────────────────────────────
 // Clone copies the source agent's prompt, config (tools/subagents/behaviour),
@@ -2083,7 +2084,7 @@ async function resolveCloneRelation(agent: { id: string; ownerUserId: string | n
 }
 
 // POST /agents/:slug/clone — clone now (privileged) or raise a clone request.
-router.post("/:slug/clone", async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/clone", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2157,11 +2158,11 @@ router.post("/:slug/clone", async (req: Request<{ slug: string }>, res: Response
     log.error("[agents] clone error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }
-});
+}));
 
 // GET /agents/clone-requests/incoming — clone requests awaiting MY approval
 // (agents I own). Admins see all pending clone requests.
-router.get("/clone-requests/incoming", async (req: Request, res: Response) => {
+router.get("/clone-requests/incoming", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2199,10 +2200,10 @@ router.get("/clone-requests/incoming", async (req: Request, res: Response) => {
     log.error("[agents] list incoming clone requests error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/clone-requests/outgoing — clone requests I raised (their status).
-router.get("/clone-requests/outgoing", async (req: Request, res: Response) => {
+router.get("/clone-requests/outgoing", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2212,7 +2213,7 @@ router.get("/clone-requests/outgoing", async (req: Request, res: Response) => {
     log.error("[agents] list outgoing clone requests error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // Shared approve/reject core — used by both the REST endpoints below and the
 // Spaces flow-action clone branch. Authorization: only the SOURCE agent's owner
@@ -2311,7 +2312,7 @@ export async function resolveCloneRequest(
 }
 
 // POST /agents/clone-requests/:requestId/approve — owner/admin approves.
-router.post("/clone-requests/:requestId/approve", async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/clone-requests/:requestId/approve", trackHttpHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2322,10 +2323,10 @@ router.post("/clone-requests/:requestId/approve", async (req: Request<{ requestI
     log.error("[agents] approve clone request error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }
-});
+}));
 
 // POST /agents/clone-requests/:requestId/reject — owner/admin rejects.
-router.post("/clone-requests/:requestId/reject", async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/clone-requests/:requestId/reject", trackHttpHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2337,12 +2338,12 @@ router.post("/clone-requests/:requestId/reject", async (req: Request<{ requestId
     log.error("[agents] reject clone request error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }
-});
+}));
 
 // ── Promote / Demote (Admin only) ─────────────────────────────────────────────
 
 // POST /agents/:slug/promote — move agent from personal → global
-router.post("/:slug/promote", requireClawAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/promote", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -2372,10 +2373,10 @@ router.post("/:slug/promote", requireClawAdmin, async (req: Request<{ slug: stri
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /agents/:slug/demote — move agent from global → personal (back to owner)
-router.post("/:slug/demote", requireClawAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/demote", trackHttpHandler(requireClawAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -2405,7 +2406,7 @@ router.post("/:slug/demote", requireClawAdmin, async (req: Request<{ slug: strin
     log.error("[agents] demote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Agent sharing (owner or admin can share a personal agent) ─────────────────
 
@@ -2417,7 +2418,7 @@ router.post("/:slug/demote", requireClawAdmin, async (req: Request<{ slug: strin
 //   - Global agent    → owner / admin / contributors. Contributors can
 //                       co-manage the team because everyone can see the
 //                       agent anyway; this is about granting EDIT rights.
-router.post("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/shares", trackHttpHandler(requireAgentOwnerContributorOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
@@ -2477,13 +2478,13 @@ router.post("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Re
     log.error("[agents] share error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // DELETE /agents/:slug/shares/:userId — remove share
 //
 // Same scope-aware ACL as POST: contributors can remove a share only on
 // global agents. On personal agents, owner/admin only.
-router.delete("/:slug/shares/:userId", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.delete("/:slug/shares/:userId", trackHttpHandler(requireAgentOwnerContributorOrAdmin), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
@@ -2517,12 +2518,12 @@ router.delete("/:slug/shares/:userId", requireAgentOwnerContributorOrAdmin, asyn
     log.error("[agents] unshare error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // GET /agents/:slug/shares — list who an agent is shared with.
 // Visible to owner, admin, and contributors so contributors can see who
 // else is on the team. Read-only — no privilege-escalation risk.
-router.get("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/shares", trackHttpHandler(requireAgentOwnerContributorOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
     const shares = await agentShareRepository.listByAgent(ctx.agent.id);
@@ -2531,7 +2532,7 @@ router.get("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Req
     log.error("[agents] list shares error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Ownership transfer ───────────────────────────────────────────────
 //
@@ -2562,7 +2563,7 @@ router.get("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Req
 // only durable trace — hence AGENT_OWNERSHIP_TRANSFERRED with both user ids.
 router.post(
   "/:slug/transfer-ownership",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
     const agent = ctx.agent;
@@ -2660,7 +2661,7 @@ router.post(
 
 // ── Tool attach/detach ───────────────────────────────────────────────
 
-router.post("/:slug/tools", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/tools", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -2689,9 +2690,9 @@ router.post("/:slug/tools", requireAgentOwnerOrAdmin, async (req: Request<{ slug
     log.error("[agents] attach tool error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.delete("/:slug/tools/:toolId", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string; toolId: string }>, res: Response) => {
+router.delete("/:slug/tools/:toolId", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string; toolId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -2711,7 +2712,7 @@ router.delete("/:slug/tools/:toolId", requireAgentOwnerOrAdmin, async (req: Requ
     log.error("[agents] detach tool error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── POST /:slug/register-app (manual) ────────────────────────────────
 
@@ -2882,7 +2883,7 @@ export function spacesUserAuthHeaders(
 
 // ── Step-by-step Spaces App registration (3 separate buttons) ────────
 
-router.post("/:slug/create-app", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/create-app", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userToken = extractUserToken(req);
     if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
@@ -2938,9 +2939,9 @@ router.post("/:slug/create-app", requireAgentOwnerOrAdmin, async (req: Request<{
     log.error("[agents] create-app error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.post("/:slug/install-app", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/install-app", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userToken = extractUserToken(req);
     if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
@@ -2995,9 +2996,9 @@ router.post("/:slug/install-app", requireAgentOwnerOrAdmin, async (req: Request<
     log.error("[agents] install-app error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.post("/:slug/configure-webhook", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/configure-webhook", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userToken = extractUserToken(req);
     if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
@@ -3045,7 +3046,7 @@ router.post("/:slug/configure-webhook", requireAgentOwnerOrAdmin, async (req: Re
     log.error("[agents] configure-webhook error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // Full app-permission set a Claw agent bot needs to operate against Spaces'
 // /api/apps/* routes (mirrors the `requirePermission(...)` gates: chat:write
@@ -3072,7 +3073,7 @@ const CLAW_APP_PERMISSIONS = [
 // THEN install (the existing-installation branch re-approves + re-issues the JWT).
 // Without this the bot 403s with `missing_permission required:chat:write granted:[]`
 // the moment it tries to post a result back to the thread.
-router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/grant-permissions", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userToken = extractUserToken(req);
     if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
@@ -3163,7 +3164,7 @@ router.post("/:slug/grant-permissions", requireAgentOwnerOrAdmin, async (req: Re
     log.error("[agents] grant-permissions error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Upload bot picture (proxies to spaces /api/app-management/upload-picture/:appId) ──────────
 const pictureUpload = multer({
@@ -3173,9 +3174,9 @@ const pictureUpload = multer({
 
 router.post(
   "/:slug/upload-picture",
-  requireAgentOwnerOrAdmin,
+  trackHttpHandler(requireAgentOwnerOrAdmin),
   pictureUpload.single("picture") as unknown as RequestHandler<{ slug: string }>,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const userToken = extractUserToken(req);
       if (!userToken) { res.status(401).json({ success: false, error: "User token required" }); return; }
@@ -3213,12 +3214,12 @@ router.post(
       log.error("[agents] upload-picture error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // ── User Agent Config (per-user provider override) ──────────────────
 
-router.get("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.get("/:slug/user-config/:userId", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/get-user-config", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3237,9 +3238,9 @@ router.get("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ s
     log.error("[agents] get user-config error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.put("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.put("/:slug/user-config/:userId", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const { provider } = req.body as { provider?: string };
     const allowedProviders = [
@@ -3263,11 +3264,11 @@ router.put("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ s
     log.error("[agents] upsert user-config error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── User Chain Config (per-user agent chaining) ──────────────────────
 
-router.get("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.get("/:slug/chain-config/:userId", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/get-chain-config", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3278,9 +3279,9 @@ router.get("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ 
     log.error("[agents] get chain-config error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.put("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.put("/:slug/chain-config/:userId", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const chainConfig = req.body.chainConfig ?? null;
 
@@ -3294,9 +3295,9 @@ router.put("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ 
     log.error("[agents] upsert chain-config error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.delete("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.delete("/:slug/user-config/:userId", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { res.json({ success: true }); return; }
@@ -3311,7 +3312,7 @@ router.delete("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<
     log.error("[agents] delete user-config error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── GitHub Copilot Device Code OAuth ────────────────────────────────
 
@@ -3366,7 +3367,7 @@ export async function fetchAnthropicModels(apiKey: string, baseUrl?: string, aut
     }));
 }
 
-router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.post("/:slug/user-config/:userId/github-login", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
       method: "POST",
@@ -3409,9 +3410,9 @@ router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (re
     log.error("[agents] github-login error:", err);
     res.status(500).json({ success: false, error: "Failed to initiate GitHub login" });
   }
-});
+}));
 
-router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.post("/:slug/user-config/:userId/github-poll", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const key = `${DEVICE_CODE_PREFIX}${req.params.userId}:${req.params.slug}`;
     const redis = redisService.getConnection();
@@ -3484,9 +3485,9 @@ router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req
     log.error("[agents] github-poll error:", err);
     res.status(500).json({ success: false, error: "Failed to poll GitHub" });
   }
-});
+}));
 
-router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.post("/:slug/user-config/:userId/claude-models", trackHttpHandler(pinUserIdParam), trackHttpHandler(async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const { apiKey, baseUrl, authType } = req.body as { apiKey?: string; baseUrl?: string; authType?: string };
     const cred = await resolveClaudeModelsCredential({
@@ -3510,11 +3511,11 @@ router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (r
     log.error("[agents] claude-models error:", err);
     res.status(400).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch Claude models" });
   }
-});
+}));
 
 // ── Agent Knowledge Base (mirrors skills pattern) ────────────────────
 
-router.get("/:slug/knowledge-base", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/knowledge-base", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3528,13 +3529,13 @@ router.get("/:slug/knowledge-base", async (req: Request<{ slug: string }>, res: 
     log.error("[agents] list knowledge-base error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Agent Skill attach/detach (mirrors tool pattern) ──────────────────
 
 // Regenerate the agent's routing card for answering without a mention. Writing it is an
 // LLM call that can outlast the gateway, so this only starts it; the page polls the agent.
-router.post("/:slug/proactivity/card", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/proactivity/card", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3554,9 +3555,9 @@ router.post("/:slug/proactivity/card", requireAgentOwnerOrAdmin, async (req: Req
     log.error("[agents] routing card error:", err);
     res.status(500).json({ success: false, error: "Could not start writing the routing card" });
   }
-});
+}));
 
-router.get("/:slug/skills", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/skills", trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3570,9 +3571,9 @@ router.get("/:slug/skills", async (req: Request<{ slug: string }>, res: Response
     log.error("[agents] list skills error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.post("/:slug/skills", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/skills", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3591,9 +3592,9 @@ router.post("/:slug/skills", requireAgentOwnerOrAdmin, async (req: Request<{ slu
     log.error("[agents] attach skill error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.delete("/:slug/skills/:skillId", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string; skillId: string }>, res: Response) => {
+router.delete("/:slug/skills/:skillId", trackHttpHandler(requireAgentOwnerOrAdmin), trackHttpHandler(async (req: Request<{ slug: string; skillId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3611,7 +3612,7 @@ router.delete("/:slug/skills/:skillId", requireAgentOwnerOrAdmin, async (req: Re
     log.error("[agents] detach skill error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // ── Agent-scoped MCP connections ─────────────────────────────────────
 //
@@ -3633,7 +3634,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const isValidSlug = (s: unknown): s is string =>
   typeof s === "string" && SLUG_RE.test(s);
 
-router.get("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/mcp/connections", trackHttpHandler(requireAgentOwnerContributorOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = req.agentContext!.agent;
     const connections = await prisma.agentMcpConnection.findMany({
@@ -3659,13 +3660,13 @@ router.get("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async 
     log.error("[agents] list mcp connections error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // Create a new agent-MCP instance OR update an existing one in place.
 // Identified by (agent, mcpServerType, slug). slug defaults to 'default'
 // (same key the backfill migration writes), so old single-instance callers
 // that didn't send a slug keep working — they always upsert the same row.
-router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/mcp/connections", trackHttpHandler(requireAgentOwnerContributorOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = req.agentContext!.agent;
     const requesterId = getRequesterId(req);
@@ -3764,12 +3765,12 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
     log.error("[agents] upsert mcp connection error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 router.delete(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug",
-  requireAgentOwnerContributorOrAdmin,
-  async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerContributorOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -3799,7 +3800,7 @@ router.delete(
       log.error("[agents] delete mcp connection error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // Health-check a single agent-pinned MCP instance. Mirrors the global
@@ -3815,8 +3816,8 @@ router.delete(
 // requesting user's own GLOBAL MCP session for the same server type.
 router.get(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug/health",
-  requireAgentOwnerContributorOrAdmin,
-  async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerContributorOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const { mcpServerType, instanceSlug } = req.params;
@@ -3903,7 +3904,7 @@ router.get(
       log.error("[agents] agent mcp health check error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // ── POST /:slug/fork-subagent ────────────────────────────────────────
@@ -3929,7 +3930,7 @@ router.get(
 // don't carry the builtin's tool surface into a custom row cleanly without
 // inventing a tool config. Caller should pick a CUSTOM source. Builtin
 // forking is a separate v1.5 follow-up.
-router.post("/:slug/fork-subagent", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/fork-subagent", trackHttpHandler(requireAgentOwnerContributorOrAdmin), trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = req.agentContext!.agent;
     const requesterId = getRequesterId(req);
@@ -4144,7 +4145,7 @@ router.post("/:slug/fork-subagent", requireAgentOwnerContributorOrAdmin, async (
     log.error("[agents] fork-subagent error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // `decrypt` is exported from crypto and used by other routes; keep the import
 // active here even if we don't decrypt in this slice — future "test connection"
@@ -4191,8 +4192,8 @@ function generateAgentCodexPkce(): { verifier: string; challenge: string } {
 
 router.post(
   "/:slug/provider-credentials/codex/oauth/start",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const { verifier, challenge } = generateAgentCodexPkce();
@@ -4218,13 +4219,13 @@ router.post(
       log.error("[agents] codex/oauth/start error:", err);
       res.status(500).json({ success: false, error: "Failed to start Codex login" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/provider-credentials/codex/oauth/exchange",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -4308,7 +4309,7 @@ router.post(
       log.error("[agents] codex/oauth/exchange error:", err);
       res.status(500).json({ success: false, error: "Codex login exchange failed" });
     }
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4329,8 +4330,8 @@ const AGENT_CLAUDE_PKCE_TTL = 600;
 
 router.post(
   "/:slug/provider-credentials/claude/oauth/start",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const { verifier, challenge } = generateAgentCodexPkce(); // generic S256 PKCE
@@ -4354,13 +4355,13 @@ router.post(
       log.error("[agents] claude/oauth/start error:", err);
       res.status(500).json({ success: false, error: "Failed to start Claude login" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/provider-credentials/claude/oauth/exchange",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -4440,7 +4441,7 @@ router.post(
       log.error("[agents] claude/oauth/exchange error:", err);
       res.status(500).json({ success: false, error: "Claude login exchange failed" });
     }
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4457,8 +4458,8 @@ const AGENT_COPILOT_DEVICE_PREFIX = "gh-device-agent:";
 
 router.post(
   "/:slug/provider-credentials/copilot/github-login",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const ghRes = await fetch(GITHUB_DEVICE_CODE_URL, {
@@ -4498,13 +4499,13 @@ router.post(
       log.error("[agents] copilot/github-login error:", err);
       res.status(500).json({ success: false, error: "Failed to initiate GitHub login" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/provider-credentials/copilot/github-poll",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -4563,7 +4564,7 @@ router.post(
       log.error("[agents] copilot/github-poll error:", err);
       res.status(500).json({ success: false, error: "GitHub login failed" });
     }
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4600,8 +4601,8 @@ function decodeAgentChatgptAccountId(jwt: string): string | undefined {
 
 router.get(
   "/:slug/provider-credentials/codex/models",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "codex");
@@ -4657,7 +4658,7 @@ router.get(
       log.error("[agents] codex/models error:", err);
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch models" });
     }
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4672,8 +4673,8 @@ router.get(
 // ─────────────────────────────────────────────────────────────────────────────
 router.post(
   "/:slug/provider-credentials/litellm/models",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const body = (req.body ?? {}) as { apiKey?: string; baseUrl?: string };
@@ -4716,7 +4717,7 @@ router.post(
       log.error("[agents] litellm/models error:", err);
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch models" });
     }
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4744,8 +4745,8 @@ const ALLOWED_PROVIDERS = new Set(["copilot", "claude", "codex", "openrouter", "
 
 router.get(
   "/:slug/provider-credentials",
-  requireAgentOwnerContributorOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerContributorOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const rows = await agentProviderCredentialsRepository.listByAgent(agent.id);
@@ -4783,7 +4784,7 @@ router.get(
       log.error("[agents] list provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // POST /:slug/provider-credentials/:provider/share — promote THIS agent's
@@ -4795,8 +4796,8 @@ router.get(
 // (or requester is CLAW_ADMIN).
 router.post(
   "/:slug/provider-credentials/:provider/share",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string; provider: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req)!;
@@ -4901,13 +4902,13 @@ router.post(
       log.error("[agents] share provider-credential error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/provider-credentials",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -5045,13 +5046,13 @@ router.post(
       log.error("[agents] set provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.post(
   "/:slug/provider-credentials/:provider/verify",
-  requireAgentOwnerContributorOrAdmin,
-  async (req: Request<{ slug: string; provider: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerContributorOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const provider = req.params.provider;
@@ -5102,13 +5103,13 @@ router.post(
       log.error("[agents] verify provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 router.delete(
   "/:slug/provider-credentials/:provider",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string; provider: string }>, res: Response) => {
+  trackHttpHandler(requireAgentOwnerOrAdmin),
+  trackHttpHandler(async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
@@ -5143,7 +5144,7 @@ router.delete(
       log.error("[agents] delete provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 export { router as agentsRouter };

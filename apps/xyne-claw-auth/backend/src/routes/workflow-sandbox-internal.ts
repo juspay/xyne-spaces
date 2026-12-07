@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Spaces → claw workflow code-execution proxy (workflow v2 CODE step, run_code).
  *
@@ -39,7 +40,7 @@ function exactPathOnly(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-workflowSandboxInternalRouter.post("/run", exactPathOnly, async (req: Request, res: Response) => {
+workflowSandboxInternalRouter.post("/run", trackHttpHandler(exactPathOnly), trackHttpHandler(async (req: Request, res: Response) => {
   // Reject a bad request here rather than spending a hop on it; claw checks it again.
   let timeoutMs: number;
   try {
@@ -76,4 +77,4 @@ workflowSandboxInternalRouter.post("/run", exactPathOnly, async (req: Request, r
     log.error("[workflow-sandbox] proxy error:", err);
     res.status(502).json({ success: false, error: "Failed to reach the sandbox runtime" });
   }
-});
+}));

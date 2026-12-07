@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { AWAKENING_SEND_TOOL } from "../awakening/send-tool.js";
 import { errMsg } from "../lib/errors.js";
@@ -1060,8 +1061,8 @@ const router = Router();
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
 // x-s2s-key + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireStrictS2S, requireSessionToken);
-router.use("/:sessionId/actions", requireStrictS2S, requireSessionToken);
+router.use("/:sessionId/mcp", trackHttpHandler(requireStrictS2S), trackHttpHandler(requireSessionToken));
+router.use("/:sessionId/actions", trackHttpHandler(requireStrictS2S), trackHttpHandler(requireSessionToken));
 
 /**
  * Every server this session has a credential path to, in resolution order —
@@ -1536,7 +1537,7 @@ export async function warmMcpToolLists(userId: string, agentSlug: string): Promi
   return data.length;
 }
 
-router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -1789,9 +1790,9 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
     log.error("[mcp/tools] error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/mcp/call", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2657,9 +2658,9 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       .status(500)
       .json({ success: false, error: err instanceof Error ? err.message : "Internal server error" });
   }
-});
+}));
 
-router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/actions/sign", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -2876,7 +2877,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
     log.error("[actions/sign] error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /**
  * GET /:sessionId/mcp/tools/search
@@ -2887,7 +2888,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
  * Must stay nested under `/mcp/`: `requireStrictS2S` + `requireSessionToken`
  * are registered on that prefix — a sibling path would be unauthenticated.
  */
-router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools/search", trackHttpHandler(async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId);
@@ -2983,6 +2984,6 @@ router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: stri
     log.error("[tools/search] error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 export { router as mcpRouter };

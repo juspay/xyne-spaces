@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * Slack Migration Interactive Handler
  * Handles modal submission
@@ -13,7 +14,7 @@ import { verifySlackRequest } from './middleware/verifySlackRequest';
 
 const router = Router();
 
-router.post('/interactive', verifySlackRequest, async (req: Request, res: Response) => {
+router.post('/interactive', trackHttpHandler(verifySlackRequest), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const payloadString = req.body.payload;
 
@@ -228,6 +229,6 @@ router.post('/interactive', verifySlackRequest, async (req: Request, res: Respon
     });
     return res.status(200).json({ response_action: 'clear' });
   }
-});
+}));
 
 export default router;

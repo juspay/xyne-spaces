@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 /**
  * BullMQ queue for entity-extraction type-discovery runs.
  *
@@ -34,7 +35,7 @@ let queue: Queue<EntityExtractionJobData> | undefined;
 
 export function getEntityExtractionQueue(): Queue<EntityExtractionJobData> {
   if (!queue) {
-    queue = new Queue<EntityExtractionJobData>(ENTITY_EXTRACTION_QUEUE_NAME, {
+    queue = registerProducer(new Queue<EntityExtractionJobData>(ENTITY_EXTRACTION_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // Extraction is expensive and mostly fails for transient reasons
@@ -45,7 +46,7 @@ export function getEntityExtractionQueue(): Queue<EntityExtractionJobData> {
         // Kept on failure so a dead run is inspectable.
         removeOnFail: 100,
       },
-    });
+    }));
   }
   return queue;
 }

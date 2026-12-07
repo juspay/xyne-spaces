@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Chat projects: folders that group a user's Xyne AI chats and carry shared
  * instructions.
@@ -264,7 +265,7 @@ function parseProjectBody(
 }
 
 // GET /agent-chat/chat/projects — the caller's projects, with chat counts
-chatProjectsRouter.get("/chat/projects", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.get("/chat/projects", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const caller = await requireProjectCaller(req, res);
     if (!caller) return;
@@ -282,10 +283,10 @@ chatProjectsRouter.get("/chat/projects", async (req: Request, res: Response): Pr
     log.error("[chat-projects] list error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // POST /agent-chat/chat/projects — create
-chatProjectsRouter.post("/chat/projects", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.post("/chat/projects", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const caller = await requireProjectCaller(req, res);
     if (!caller) return;
@@ -310,11 +311,11 @@ chatProjectsRouter.post("/chat/projects", async (req: Request, res: Response): P
     log.error("[chat-projects] create error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 // PUT /agent-chat/chat/projects/reorder
 // Declared before `/chat/projects/:projectId` so "reorder" is never read as an id.
-chatProjectsRouter.put("/chat/projects/reorder", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.put("/chat/projects/reorder", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   try {
     const caller = await requireProjectCaller(req, res);
     if (!caller) return;
@@ -342,7 +343,7 @@ chatProjectsRouter.put("/chat/projects/reorder", async (req: Request, res: Respo
     log.error("[chat-projects] reorder error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 const KNOWLEDGE_TITLE_MAX_CHARS = 200;
 const KNOWLEDGE_REF_MAX_CHARS = 256;
@@ -400,7 +401,7 @@ function parseKnowledgeBody(body: unknown): { value: ParsedKnowledge } | { error
 // GET /agent-chat/chat/projects/:projectId/knowledge
 chatProjectsRouter.get(
   "/chat/projects/:projectId/knowledge",
-  async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
       const caller = await requireProjectCaller(req, res);
       if (!caller) return;
@@ -421,13 +422,13 @@ chatProjectsRouter.get(
       log.error("[chat-projects] knowledge list error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // POST /agent-chat/chat/projects/:projectId/knowledge
 chatProjectsRouter.post(
   "/chat/projects/:projectId/knowledge",
-  async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
       const caller = await requireProjectCaller(req, res);
       if (!caller) return;
@@ -496,13 +497,13 @@ chatProjectsRouter.post(
       log.error("[chat-projects] knowledge create error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // DELETE /agent-chat/chat/projects/:projectId/knowledge/:knowledgeId
 chatProjectsRouter.delete(
   "/chat/projects/:projectId/knowledge/:knowledgeId",
-  async (
+  trackHttpHandler(async (
     req: Request<{ projectId: string; knowledgeId: string }>,
     res: Response,
   ): Promise<void> => {
@@ -534,13 +535,13 @@ chatProjectsRouter.delete(
       log.error("[chat-projects] knowledge delete error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // GET /agent-chat/chat/projects/:projectId — owner-only
 chatProjectsRouter.get(
   "/chat/projects/:projectId",
-  async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
       const caller = await requireProjectCaller(req, res);
       if (!caller) return;
@@ -567,13 +568,13 @@ chatProjectsRouter.get(
       log.error("[chat-projects] get error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // PATCH /agent-chat/chat/projects/:projectId — owner-only field updates
 chatProjectsRouter.patch(
   "/chat/projects/:projectId",
-  async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
       const caller = await requireProjectCaller(req, res);
       if (!caller) return;
@@ -604,14 +605,14 @@ chatProjectsRouter.patch(
       log.error("[chat-projects] update error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );
 
 // DELETE /agent-chat/chat/projects/:projectId — owner-only.
 // Cascades its membership rows; the chats themselves return to the main list.
 chatProjectsRouter.delete(
   "/chat/projects/:projectId",
-  async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
+  trackHttpHandler(async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
       const caller = await requireProjectCaller(req, res);
       if (!caller) return;
@@ -631,5 +632,5 @@ chatProjectsRouter.delete(
       log.error("[chat-projects] delete error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
-  },
+  }),
 );

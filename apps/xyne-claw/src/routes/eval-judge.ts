@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * S2S endpoints exposing the eval semantic judge to claw-auth.
  *
@@ -15,7 +16,7 @@ import { OPTIMIZATIONS, OPTIMIZATION_KEYS } from "../optimizations.js";
 
 const router = Router();
 
-router.post("/eval-judge", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/eval-judge", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = req.body as {
     expected?: unknown;
     generated?: unknown;
@@ -43,9 +44,9 @@ router.post("/eval-judge", validateS2SKey, async (req: Request, res: Response): 
   });
 
   res.json({ success: true, ...result });
-});
+}));
 
-router.get("/eval-models", validateS2SKey, async (_req: Request, res: Response): Promise<void> => {
+router.get("/eval-models", trackHttpHandler(validateS2SKey), trackHttpHandler(async (_req: Request, res: Response): Promise<void> => {
   const models = await listJudgeModels();
   const judgeBackends = xorEnabled() ? ["xor"] : [];
   const judgeBackendLabels: Record<string, string> = xorEnabled() ? { xor: "Xor (our Jev)" } : {};
@@ -56,6 +57,6 @@ router.get("/eval-models", validateS2SKey, async (_req: Request, res: Response):
     defaultOn: OPTIMIZATIONS[key].defaultOn,
   }));
   res.json({ success: true, models, defaultModel: LITELLM.fastModel, judgeBackends, judgeBackendLabels, optimizations });
-});
+}));
 
 export { router as evalJudgeRouter };

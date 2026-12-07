@@ -93,6 +93,11 @@ class RedisGlobalAdmission:
         self.capacity_provider = capacity_provider
         self._client = client
 
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
     async def acquire(
         self,
         *,

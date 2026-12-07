@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { isClawAdmin } from "../middleware/agent-acl.js";
 import { parseIntParam } from "../lib/metrics-core.js";
@@ -96,7 +97,7 @@ usageRouter.delete("/prices/:id", handle("/prices", async (req) => {
   return repriced === null ? null : { repriced };
 }));
 
-usageInternalRouter.post("/", async (req: Request, res: Response) => {
+usageInternalRouter.post("/", trackHttpHandler(async (req: Request, res: Response) => {
   const events = (req.body as { events?: unknown })?.events;
   if (!Array.isArray(events)) {
     res.status(400).json({ error: "events must be an array" });
@@ -108,4 +109,4 @@ usageInternalRouter.post("/", async (req: Request, res: Response) => {
     log.error("[usage/ingest] error:", err);
     res.status(500).json({ error: "ingest failed" });
   }
-});
+}));

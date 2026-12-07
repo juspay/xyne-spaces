@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { getBaseRedisOptions } from '@/services/redisFactory';
 import { QueueName } from './types';
@@ -121,12 +122,12 @@ export class MigrationQueues {
   private queue(name: string): Bull.Queue<JobRef> {
     let q = this.queues.get(name);
     if (!q) {
-      q = new Bull<JobRef>(name, {
+      q = registerShutdownQueue(new Bull<JobRef>(name, {
         redis: { ...getBaseRedisOptions('bullmq'), lazyConnect: false },
         defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
         // lockDuration covers the slowest single-conversation job so an in-progress one isn't treated as stalled.
         settings: { lockDuration: 30 * 60_000, stalledInterval: 30_000, maxStalledCount: 1 },
-      });
+      }));
       this.queues.set(name, q);
     }
     return q;

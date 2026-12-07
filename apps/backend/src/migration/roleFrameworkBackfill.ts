@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { AccessType } from '@xyne/shared';
 import { RoleFrameworkBackfillController } from '@/controllers/roleFrameworkBackfillController';
@@ -15,9 +16,9 @@ const roleFrameworkBackfillAdminAuth = authorize('TICKET-MIGRATION', AccessType.
  */
 router.get(
   '/stats',
-  authMiddleware.authenticate,
-  roleFrameworkBackfillAdminAuth,
-  RoleFrameworkBackfillController.getBackfillStats,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(roleFrameworkBackfillAdminAuth),
+  trackHttpHandler(RoleFrameworkBackfillController.getBackfillStats),
 );
 
 /**
@@ -34,9 +35,9 @@ router.get(
  */
 router.post(
   '/',
-  authMiddleware.authenticate,
-  roleFrameworkBackfillAdminAuth,
-  RoleFrameworkBackfillController.triggerBackfill,
+  trackHttpHandler(authMiddleware.authenticate),
+  trackHttpHandler(roleFrameworkBackfillAdminAuth),
+  trackHttpHandler(RoleFrameworkBackfillController.triggerBackfill),
 );
 
 export default router;

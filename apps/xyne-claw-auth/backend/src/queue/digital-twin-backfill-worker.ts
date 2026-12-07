@@ -1,3 +1,5 @@
+import { managedTimeout } from '../lib/shutdown-resources.js';
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * BullMQ worker for Digital Twin backfill jobs.
  *
@@ -175,7 +177,7 @@ async function recoverIncompleteBackfills(): Promise<number> {
  * Call from main.ts at startup.
  */
 export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
-  const worker = new Worker<BackfillJobData>(
+  const worker = registerWorker(new Worker<BackfillJobData>(
     DIGITAL_TWIN_BACKFILL_QUEUE_NAME,
     async (job: Job<BackfillJobData>) => {
       const { userId, source } = job.data;
@@ -293,7 +295,7 @@ export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
       // anything that still slips through.
       maxStalledCount: Number(process.env["DIGITAL_TWIN_BACKFILL_MAX_STALLED"] ?? 10),
     },
-  );
+  ));
 
   worker.on("completed", (job) => {
     logger.info("[backfill] job completed", { jobId: job.id, userId: job.data.userId, source: job.data.source });
@@ -310,8 +312,8 @@ export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
   // Self-heal any backfill that got wedged (a `failed` job with no re-enqueue)
   // before this process started — e.g. jobs killed by the old maxStalledCount=1.
   // Deferred so the queue connection + worker are fully ready first.
-  setTimeout(() => {
-    void recoverIncompleteBackfills();
+  managedTimeout(() => {
+    return recoverIncompleteBackfills();
   }, 10_000).unref?.();
 
   return worker;

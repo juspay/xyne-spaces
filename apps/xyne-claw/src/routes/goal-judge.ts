@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * S2S endpoint that exposes the goal-judge to claw-auth.
  *
@@ -11,7 +12,7 @@ import { judgeGoalProgress, type GoalJudgeInput } from "../goal-judge.js";
 
 const router = Router();
 
-router.post("/goal-judge", validateS2SKey, async (req: Request, res: Response): Promise<void> => {
+router.post("/goal-judge", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const body = req.body as Partial<GoalJudgeInput> | undefined;
   if (!body || typeof body.condition !== "string" || body.condition.trim().length === 0) {
     res.status(400).json({ success: false, error: "condition is required" });
@@ -57,6 +58,6 @@ router.post("/goal-judge", validateS2SKey, async (req: Request, res: Response): 
   });
 
   res.json({ success: true, ...decision });
-});
+}));
 
 export { router as goalJudgeRouter };

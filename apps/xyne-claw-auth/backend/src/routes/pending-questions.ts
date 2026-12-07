@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Pending questions — Redis-backed ephemeral store.
  *
@@ -54,7 +55,7 @@ export async function consumeQuestion(questionId: string): Promise<StoredQuestio
 }
 
 // POST / — store a pending question
-router.post("/", requireStrictS2S, asyncHandler(async (req: Request, res: Response) => {
+router.post("/", trackHttpHandler(requireStrictS2S), asyncHandler(async (req: Request, res: Response) => {
   const { questionId, userId, agentSlug, channelId, conversationId, questions } = req.body as {
     questionId?: string;
     userId?: string;
@@ -85,7 +86,7 @@ router.post("/", requireStrictS2S, asyncHandler(async (req: Request, res: Respon
 }));
 
 // GET /:id — retrieve a pending question
-router.get("/:id", requireStrictS2S, asyncHandler(async (req: Request, res: Response) => {
+router.get("/:id", trackHttpHandler(requireStrictS2S), asyncHandler(async (req: Request, res: Response) => {
   const questionId = (req.params as { id: string }).id;
   const data = await getQuestion(questionId);
   if (!data) {

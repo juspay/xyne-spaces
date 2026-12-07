@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { ActivityClassification, DelayedMessageStatus } from '@xyne/shared';
 import { logger } from '@/utils/logger';
@@ -28,7 +29,7 @@ class DelayedMessageWorker {
     this.queuePromise = (async () => {
       const redisConfig = { ...redisService.getRedisConfig(), lazyConnect: false };
 
-      const queue = new Bull<DelayedMessageJobData>(QUEUE_NAME, {
+      const queue = registerShutdownQueue(new Bull<DelayedMessageJobData>(QUEUE_NAME, {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -39,7 +40,7 @@ class DelayedMessageWorker {
           stalledInterval: 30 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.queue = queue;
       return queue;

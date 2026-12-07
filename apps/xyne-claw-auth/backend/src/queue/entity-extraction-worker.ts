@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * Consumer for the entity-extraction queue.
  *
@@ -29,7 +30,7 @@ const LOCK_DURATION_MS = 3 * 60 * 60 * 1000;
 let worker: Worker<EntityExtractionJobData> | undefined;
 
 export function initEntityExtractionWorker(): Worker<EntityExtractionJobData> {
-  worker = new Worker<EntityExtractionJobData>(
+  worker = registerWorker(new Worker<EntityExtractionJobData>(
     ENTITY_EXTRACTION_QUEUE_NAME,
     async (job: Job<EntityExtractionJobData>) => {
       const { runId, channelId } = job.data;
@@ -52,7 +53,7 @@ export function initEntityExtractionWorker(): Worker<EntityExtractionJobData> {
       stalledInterval: 60_000,
       maxStalledCount: 1,
     },
-  );
+  ));
 
   worker.on("failed", (job, err) => {
     logger.error("[entity-extraction] job failed", {

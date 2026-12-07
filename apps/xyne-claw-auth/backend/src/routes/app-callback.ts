@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Actionable URL handler for approve/decline callbacks.
  *
@@ -328,7 +329,7 @@ async function startWriteRetryRun(opts: {
   }
 }
 
-router.post("/callback", async (req: Request, res: Response) => {
+router.post("/callback", trackHttpHandler(async (req: Request, res: Response) => {
   const payload = req.body as {
     actionId?: string;
     context?: Record<string, unknown>;
@@ -832,6 +833,6 @@ router.post("/callback", async (req: Request, res: Response) => {
       log.error("[app-callback] Failed to post:", err);
     }
   }
-});
+}));
 
 export { router as appCallbackRouter };

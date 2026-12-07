@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 import { DelayedError, Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
@@ -278,10 +279,10 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
 export function initScheduledJobsWorker(): Worker<ScheduledJobData> {
   if (worker) return worker;
 
-  worker = new Worker<ScheduledJobData>("agent-scheduled-jobs", processJob, {
+  worker = registerWorker(new Worker<ScheduledJobData>("agent-scheduled-jobs", processJob, {
     connection: redisService.getConnection(),
     concurrency: 5,
-  });
+  }));
 
   worker.on("failed", (job, err) => {
     log.error(`[scheduler] Job ${job?.data.scheduledJobId ?? job?.id} failed:`, err.message);

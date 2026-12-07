@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
@@ -33,7 +34,7 @@ class AssignmentReactivationQueue {
         })
       };
 
-      this.queue = new Bull<AssignmentReactivationJobData>('assignment-reactivation', {
+      this.queue = registerShutdownQueue(new Bull<AssignmentReactivationJobData>('assignment-reactivation', {
         redis: redisConfig,
         defaultJobOptions: {
           attempts: 3,
@@ -49,7 +50,7 @@ class AssignmentReactivationQueue {
           stalledInterval: 30000,   // Check for stalled jobs every 30s
           maxStalledCount: 2,       // Mark as failed after 2 stalls
         },
-      });
+      }));
 
       this.setupProcessor();
       this.setupEventListeners();

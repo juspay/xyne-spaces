@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import express, { Router } from "express";
 import { uploadConfig } from "@/middleware/upload";
 import { SlackController } from "./controller";
@@ -15,9 +16,9 @@ const controller = new SlackController();
 router.post(
 	"/_upload/:fileId",
 	express.raw({ type: "*/*", limit: "50mb" }),
-	slackRawBodyAuthenticateApp,
+	trackHttpHandler(slackRawBodyAuthenticateApp),
 	requirePermission("files:write"),
-	controller.filesUploadV2Binary,
+	trackHttpHandler(controller.filesUploadV2Binary),
 );
 
 router.use(slackAuthenticateApp);
@@ -28,26 +29,26 @@ router.get(
 	"/conversations.history",
 	requirePermission("channels:read"),
 	slackChannelValidation("query"),
-	controller.conversationsHistory,
+	trackHttpHandler(controller.conversationsHistory),
 );
 router.post(
 	"/conversations.history",
 	requirePermission("channels:read"),
 	slackChannelValidation("body"),
-	controller.conversationsHistory,
+	trackHttpHandler(controller.conversationsHistory),
 );
 
 router.get(
 	"/conversations.replies",
 	requirePermission("channels:read"),
 	slackChannelValidation("query"),
-	controller.conversationsReplies,
+	trackHttpHandler(controller.conversationsReplies),
 );
 router.post(
 	"/conversations.replies",
 	requirePermission("channels:read"),
 	slackChannelValidation("body"),
-	controller.conversationsReplies,
+	trackHttpHandler(controller.conversationsReplies),
 );
 
 router.post(
@@ -57,19 +58,19 @@ router.post(
 		{ name: "file", maxCount: 1 },
 		{ name: "files", maxCount: 10 },
 	]),
-	controller.filesUpload,
+	trackHttpHandler(controller.filesUpload),
 );
 
 router.post(
 	"/files.getUploadURLExternal",
 	requirePermission("files:write"),
-	controller.filesGetUploadURLExternal,
+	trackHttpHandler(controller.filesGetUploadURLExternal),
 );
 
 router.post(
 	"/files.completeUploadExternal",
 	requirePermission("files:write"),
-	controller.filesCompleteUploadExternal,
+	trackHttpHandler(controller.filesCompleteUploadExternal),
 );
 
 export default router;

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Internal curator endpoint — called by claw-auth at batch-approval time.
  *
@@ -20,7 +21,7 @@ const log = createLogger("curator");
 
 export const curatorRouter = Router();
 
-curatorRouter.post("/internal/curator/classify-subsystem", validateS2SKey, async (req: Request, res: Response) => {
+curatorRouter.post("/internal/curator/classify-subsystem", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as {
       sessionId?: string;
@@ -53,9 +54,9 @@ curatorRouter.post("/internal/curator/classify-subsystem", validateS2SKey, async
     log.error(`[curator-route] classify-subsystem failed: ${err instanceof Error ? err.message : String(err)}`);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Internal error" });
   }
-});
+}));
 
-curatorRouter.post("/internal/curator/distill", validateS2SKey, async (req: Request, res: Response) => {
+curatorRouter.post("/internal/curator/distill", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Partial<SessionTranscriptForCurator> & { bankId?: string };
 
@@ -87,7 +88,7 @@ curatorRouter.post("/internal/curator/distill", validateS2SKey, async (req: Requ
       error: err instanceof Error ? err.message : "Internal error",
     });
   }
-});
+}));
 
 /**
  * Distill an uploaded session file (Claude, OpenCode, or Codex) into subsystem-update candidates.
@@ -103,7 +104,7 @@ curatorRouter.post("/internal/curator/distill", validateS2SKey, async (req: Requ
  * S2S-protected. This can be slow (N map calls) — callers must use a long
  * timeout and run it off the user's request path.
  */
-curatorRouter.post("/internal/curator/distill-session", validateS2SKey, async (req: Request, res: Response) => {
+curatorRouter.post("/internal/curator/distill-session", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as {
       sessionId?: string;
@@ -173,4 +174,4 @@ curatorRouter.post("/internal/curator/distill-session", validateS2SKey, async (r
       error: err instanceof Error ? err.message : "Internal error",
     });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 /**
  * Unified Bot Routes
  *
@@ -23,7 +24,7 @@ router.use(authMiddleware.authenticate);
  * Chat with a bot (streaming SSE response)
  * Body: { message: string }
  */
-router.post('/:botId/chat', chatWithBot);
+router.post('/:botId/chat', trackHttpHandler(chatWithBot));
 
 // POST /bots/:botId/execute is a typed route (api.bots.execute), served by the API router.
 

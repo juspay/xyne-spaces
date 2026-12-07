@@ -34,14 +34,27 @@ async function main(): Promise<void> {
   // /_edge/ready stays 503 until the first load has published a rule set.
   await store.start();
 
+  let stopping = false;
   const shutdown = (signal: string): void => {
+    if (stopping) return;
+    stopping = true;
+    const deadline = setTimeout(() => {
+      log.error('shutdown incomplete');
+      process.exit(1);
+    }, 25_000);
     log.info('shutting down', { signal });
-    store.stop();
+    const rulesStopped = store.stop();
     syslog.close();
     server.close(() => {
-      void shutdownOpenTelemetry().finally(() => process.exit(0));
+      void rulesStopped.then(() => shutdownOpenTelemetry()).then(() => {
+        clearTimeout(deadline);
+        process.exit(0);
+      }, err => {
+        log.error('shutdown failed', { err });
+        process.exit(1);
+      });
     });
-    setTimeout(() => process.exit(0), 10_000).unref();
+    server.closeIdleConnections();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));

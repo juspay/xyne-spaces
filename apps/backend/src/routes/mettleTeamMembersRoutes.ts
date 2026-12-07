@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router } from 'express';
 import { mettleTeamMembersController } from '@/controllers/mettleTeamMembersController';
 
@@ -9,6 +10,6 @@ const router = Router();
  */
 
 // GET /api/mettle/team-members?teamId=data-engineering
-router.get('/', mettleTeamMembersController.getTeamMembers);
+router.get('/', trackHttpHandler(mettleTeamMembersController.getTeamMembers));
 
 export default router;

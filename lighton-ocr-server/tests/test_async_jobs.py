@@ -241,5 +241,72 @@ class AsyncOcrJobRunnerTest(unittest.TestCase):
         asyncio.run(run())
 
 
+
+class ShutdownTest(unittest.IsolatedAsyncioTestCase):
+    async def test_drain_waits_for_publication_and_rejects_new_work(self):
+        publishing = asyncio.Event()
+        release = asyncio.Event()
+
+        class BlockedRedis(FakeRedis):
+            async def xadd(self, *args, **kwargs):
+                publishing.set()
+                await release.wait()
+                return await super().xadd(*args, **kwargs)
+
+        async def process_document(*_args, **_kwargs):
+            return {"metadata": {}, "chunks": []}
+
+        redis = BlockedRedis()
+        runner = AsyncOcrJobRunner(
+            publisher=RedisResultPublisher(client=redis),
+            tracker=JobTracker(), processor_func=process_document,
+            global_admission=FakeAdmission(),
+        )
+        await runner.submit_upload(
+            upload_file=make_upload(), job_id="drain-1", file_id="f", doc_id="d",
+            vespa_doc_id=None, app_state=SimpleNamespace(),
+        )
+        await publishing.wait()
+        drain = asyncio.create_task(runner.drain(1))
+        await asyncio.sleep(0)
+        self.assertFalse(drain.done())
+        refused = await runner.submit_upload(
+            upload_file=make_upload(), job_id="drain-2", file_id="f", doc_id="d",
+            vespa_doc_id=None, app_state=SimpleNamespace(),
+        )
+        self.assertTrue(refused.busy)
+        self.assertFalse(refused.accepted)
+        release.set()
+        await drain
+        self.assertEqual((await runner.get_job("drain-1"))["state"], "done")
+        self.assertEqual(len(redis.xadd_calls), 1)
+
+    async def test_timeout_publishes_failure_and_releases_permit_before_raising(self):
+        started = asyncio.Event()
+
+        async def process_document(*_args, **_kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        redis = FakeRedis()
+        admission = FakeAdmission()
+        runner = AsyncOcrJobRunner(
+            publisher=RedisResultPublisher(client=redis),
+            tracker=JobTracker(), processor_func=process_document,
+            global_admission=admission,
+        )
+        await runner.submit_upload(
+            upload_file=make_upload(), job_id="timeout-1", file_id="f", doc_id="d",
+            vespa_doc_id=None, app_state=SimpleNamespace(),
+        )
+        await started.wait()
+        with self.assertRaisesRegex(TimeoutError, "OCR drain incomplete"):
+            await runner.drain(0.001)
+        self.assertEqual((await runner.get_job("timeout-1"))["state"], "failed")
+        self.assertEqual(admission.release_calls, ["timeout-1"])
+        self.assertEqual(redis.xadd_calls[0][1]["status"], "failed")
+        self.assertIn("interrupted by shutdown", redis.xadd_calls[0][1]["error"])
+
+
 if __name__ == "__main__":
     unittest.main()

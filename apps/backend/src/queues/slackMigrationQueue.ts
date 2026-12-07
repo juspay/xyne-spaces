@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Slack Migration Nightly Queue
  *
@@ -41,7 +42,7 @@ class SlackMigrationQueue {
   get(): Bull.Queue<SlackMigrationJobData> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull<SlackMigrationJobData>(SLACK_MIGRATION_QUEUE_NAME, {
+    this.queue = registerShutdownQueue(new Bull<SlackMigrationJobData>(SLACK_MIGRATION_QUEUE_NAME, {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -58,7 +59,7 @@ class SlackMigrationQueue {
         stalledInterval: 60 * 1000,
         maxStalledCount: 1,
       },
-    });
+    }));
 
     this.queue.on('error', (err) => {
       logger.error(`[SLACK-MIGRATION-QUEUE] Error: ${err.message}`);

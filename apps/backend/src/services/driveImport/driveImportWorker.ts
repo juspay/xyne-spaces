@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -84,7 +85,7 @@ let queue: Bull.Queue<DriveImportJobData> | null = null;
 
 function getQueue(): Bull.Queue<DriveImportJobData> {
   if (!queue) {
-    queue = new Bull<DriveImportJobData>(QUEUE_NAME, {
+    queue = registerShutdownQueue(new Bull<DriveImportJobData>(QUEUE_NAME, {
       redis: {
         host: config.redis.host,
         port: config.redis.port,
@@ -92,7 +93,7 @@ function getQueue(): Bull.Queue<DriveImportJobData> {
         ...(config.redis.password && { password: config.redis.password }),
         ...(config.redis.tls && { tls: { rejectUnauthorized: false } }),
       },
-    });
+    }));
   }
   return queue;
 }

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { IngestionStatus } from '@xyne/shared';
 import vespaClient from '@/vespa/client';
@@ -42,7 +43,7 @@ export class VespaFileWorker {
 
 			// File worker connects to the file-specific queue
 			const queueName = config.vespa.fileQueueName;
-			this.queue = new Bull<VespaJob>(queueName, {
+			this.queue = registerShutdownQueue(new Bull<VespaJob>(queueName, {
 				redis: redisConfig,
 				defaultJobOptions: {
 					attempts: 3,
@@ -57,7 +58,7 @@ export class VespaFileWorker {
 					stalledInterval: 30 * 1000,
 					maxStalledCount: 1,
 				}
-			});
+			}));
 
 			logger.info(`[VESPA_FILE_WORKER] Connected to ${queueName} queue`);
 

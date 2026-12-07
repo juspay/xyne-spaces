@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Internal entity-extraction LLM endpoint — called by claw-auth's
  * entity-extraction pipeline.
@@ -21,7 +22,7 @@ const log = createLogger("entity-llm");
 
 export const entityLlmRouter = Router();
 
-entityLlmRouter.post("/internal/entity-llm/complete", validateS2SKey, async (req: Request, res: Response) => {
+entityLlmRouter.post("/internal/entity-llm/complete", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as { messages?: unknown; purpose?: unknown };
   const purpose = typeof body.purpose === "string" ? body.purpose.slice(0, 80) : undefined;
 
@@ -36,4 +37,4 @@ entityLlmRouter.post("/internal/entity-llm/complete", validateS2SKey, async (req
     if (status >= 500) log.error(`[entity-llm-route] complete failed purpose=${purpose ?? "-"}: ${message}`);
     res.status(status).json({ success: false, error: message });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { VespaJob } from '@/zero/vespa-injection/core/types';
@@ -85,7 +86,7 @@ class VespaQueue {
 			};
 			this.setupEventListeners();
 			for (const name of queueNames) {
-				const q = new Bull<VespaJob>(name, bullOptions);
+				const q = registerShutdownQueue(new Bull<VespaJob>(name, bullOptions));
 				this.queues.set(name, q);
 				VespaQueue.globalRegistry.set(name, q);   // expose for cross-instance monitoring
 			}

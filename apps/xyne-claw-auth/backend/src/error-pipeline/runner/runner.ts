@@ -47,6 +47,12 @@ const LEADER_TTL_MS = 90_000;
 
 class Runner {
   private stopped = false;
+  private readonly pending = new Set<Promise<void>>();
+
+  private track(task: Promise<void>): void {
+    this.pending.add(task);
+    void task.finally(() => this.pending.delete(task)).catch(error => log.error('[runner] background failure', error));
+  }
   private readonly workers = new Set<string>();
   private superviseTimer: ReturnType<typeof setInterval> | null = null;
   private leaderTimer: ReturnType<typeof setInterval> | null = null;
@@ -64,7 +70,7 @@ class Runner {
           this.isLeader = false;
           log.warn(`[runner] lost leadership to ${owner ?? "unknown"} — workers pausing`);
         }
-      } else {
+      } else if (!this.stopped) {
         const ok = await r.set(LEADER_KEY, this.holder, "PX", LEADER_TTL_MS, "NX");
         if (ok === "OK") {
           this.isLeader = true;
@@ -82,11 +88,16 @@ class Runner {
   start(): void {
     // Only ever called on the dedicated runner pod (main.ts gates the import
     // on ERROR_PIPELINE_RUNNER_POD).
-    void this.init();
+    this.track(this.init());
   }
 
   // Idle rather than drain: until the service user resolves we can't run the
   // agent, and we don't want workers consuming the streams.
+  private async idleSleep(ms: number): Promise<void> {
+    const deadline = Date.now() + ms;
+    while (!this.stopped && Date.now() < deadline) await sleep(Math.min(250, deadline - Date.now()));
+  }
+
   private async init(): Promise<void> {
     while (!this.stopped && !this.agentUserId) {
       try {
@@ -96,15 +107,16 @@ class Runner {
       } catch (err) {
         log.warn(`[runner] idle — agent lookup failed: ${errMsg(err)}`);
       }
-      await sleep(60_000);
+      await this.idleSleep(60_000);
     }
     if (this.stopped) return;
     log.info(`[runner] starting — one worker per stream, agent=${ERROR_PIPELINE.agentSlug}, user=${this.agentUserId}`);
     await this.leaderTick();
-    this.leaderTimer = setInterval(() => void this.leaderTick(), LEADER_TTL_MS / 3);
-    void this.supervise();
+    if (this.stopped) return;
+    this.leaderTimer = setInterval(() => this.track(this.leaderTick()), LEADER_TTL_MS / 3);
+    this.track(this.supervise());
     // Pick up buckets added later (a new lane created in admin).
-    this.superviseTimer = setInterval(() => void this.supervise(), 30_000);
+    this.superviseTimer = setInterval(() => this.track(this.supervise()), 30_000);
   }
 
   /**
@@ -133,13 +145,18 @@ class Runner {
     }
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
     if (this.superviseTimer) clearInterval(this.superviseTimer);
+    // Renewal stays alive while admitted process() calls persist/ack results.
+    while (this.pending.size > 0) await Promise.all([...this.pending]);
     if (this.leaderTimer) clearInterval(this.leaderTimer);
-    // Release the lock so a surviving replica takes over immediately.
     if (this.isLeader) {
-      redisService.getConnection().del(LEADER_KEY).catch(() => {});
+      await redisService.getConnection().eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+        1, LEADER_KEY, this.holder,
+      );
+      this.isLeader = false;
     }
   }
 
@@ -147,9 +164,9 @@ class Runner {
   private async supervise(): Promise<void> {
     if (this.stopped) return;
     for (const bucket of (await laneNames()).filter((n) => !EXCLUDE.has(n))) {
-      if (!this.workers.has(bucket)) {
+      if (!this.stopped && !this.workers.has(bucket)) {
         this.workers.add(bucket);
-        void this.streamWorker(bucket);
+        this.track(this.streamWorker(bucket));
       }
     }
   }
@@ -161,7 +178,7 @@ class Runner {
       let worked = false;
       try {
         if (!this.isLeader) {
-          await sleep(ERROR_PIPELINE.runnerPollMs);
+          await this.idleSleep(ERROR_PIPELINE.runnerPollMs);
           continue;
         }
         const claimed = await getQueue().claimNext(bucket, consumer);
@@ -172,7 +189,7 @@ class Runner {
       } catch (err) {
         log.error(`[runner] ${bucket}: ${errMsg(err)}`);
       }
-      if (!worked && !this.stopped) await sleep(ERROR_PIPELINE.runnerPollMs);
+      if (!worked && !this.stopped) await this.idleSleep(ERROR_PIPELINE.runnerPollMs);
     }
     this.workers.delete(bucket);
   }

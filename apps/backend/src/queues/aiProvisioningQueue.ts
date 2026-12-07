@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -20,7 +21,7 @@ class AIProvisioningQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<AIProvisioningJobData>(AI_PROVISIONING_QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<AIProvisioningJobData>(AI_PROVISIONING_QUEUE_NAME, {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -42,7 +43,7 @@ class AIProvisioningQueue {
           stalledInterval: 60 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

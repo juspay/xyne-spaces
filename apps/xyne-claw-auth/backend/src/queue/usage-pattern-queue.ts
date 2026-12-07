@@ -1,3 +1,4 @@
+import { registerProducer } from '../lib/shutdown-resources.js';
 /**
  * BullMQ queue for usage-pattern synthesis, one job per agent.
  *
@@ -35,7 +36,7 @@ let queue: Queue<UsagePatternJobData> | undefined;
 
 export function getUsagePatternQueue(): Queue<UsagePatternJobData> {
   if (!queue) {
-    queue = new Queue<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, {
+    queue = registerProducer(new Queue<UsagePatternJobData>(USAGE_PATTERN_QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         // Distilling fails transiently (claw rolling, LiteLLM refusing); the
@@ -48,7 +49,7 @@ export function getUsagePatternQueue(): Queue<UsagePatternJobData> {
         removeOnComplete: { age: 8 * 24 * 3600 },
         removeOnFail: 500,
       },
-    });
+    }));
   }
   return queue;
 }

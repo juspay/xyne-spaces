@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Webhook handler for Xyne Spaces app events.
  *
@@ -2942,7 +2943,7 @@ async function publishThreadArtifactShare(
 }
 
 const REVIEW_ROOM_MAX_HTML_BYTES = 10 * 1024 * 1024;
-router.post("/review-room", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/review-room", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   const body = req.body as {
     sessionId?: string;
     roomConversationId?: string;
@@ -3094,9 +3095,9 @@ router.post("/review-room", requireStrictS2S, async (req: Request, res: Response
     clog.warn(`[webhook/review-room] failed: ${errMsg(err)}`);
     res.status(500).json({ success: false, error: "Failed to publish review room" });
   }
-});
+}));
 
-router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), async (req: Request, res: Response) => {
+router.post("/result", trackHttpHandler(requireStrictS2S), requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), trackHttpHandler(async (req: Request, res: Response) => {
   const payload = req.body as {
     sessionId?: string;
     userId?: string;
@@ -5554,7 +5555,7 @@ router.post("/result", requireStrictS2S, requireResultToken((req) => (req.body a
     }
     scheduleAgentRunQueueDrain();
   }
-});
+}));
 
 // ── Plan card render (todo-write → ui-widget progress event) ────────────────
 // Post the live todo checklist once, then updateMessage it IN PLACE on every
@@ -6087,7 +6088,7 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
 
 const prEventQueue = new Map<string, Promise<unknown>>();
 
-router.post("/pr-event", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/pr-event", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
@@ -6115,7 +6116,7 @@ router.post("/pr-event", requireStrictS2S, async (req: Request, res: Response) =
   void next.finally(() => {
     if (prEventQueue.get(key) === next) prEventQueue.delete(key);
   });
-});
+}));
 
 // ── Unified tool-authored UI widgets ───────────────────────────────────────
 //
@@ -6420,7 +6421,7 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireStrictS2S, async (req: Request, res: Response) => {
+router.post("/progress", trackHttpHandler(requireStrictS2S), trackHttpHandler(async (req: Request, res: Response) => {
   const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId, conversationId, agentSlug } = req.body as {
     sessionId?: string;
     toolLabel?: string;
@@ -6750,7 +6751,7 @@ router.post("/progress", requireStrictS2S, async (req: Request, res: Response) =
   } catch (err) {
     log.warn("Failed to publish agent progress signal", { error: errMsg(err) });
   }
-});
+}));
 
 // Register the agent-specific webhook route (AFTER /result to avoid param catch).
 // `verifySpacesSignature` HMAC-checks the body using the agent's per-app
@@ -6791,7 +6792,7 @@ async function proxyFlowAction(req: Request, res: Response, headers: Record<stri
   res.status((proxyRes as unknown as { status: number }).status).type("application/json").send(text);
 }
 
-router.post("/app/:spacesAppId", async (req: Request, res: Response): Promise<void> => {
+router.post("/app/:spacesAppId", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const spacesAppId = req.params["spacesAppId"];
   if (typeof spacesAppId !== "string" || !spacesAppId) {
     res.status(400).json({ success: false, error: "spacesAppId is required" });
@@ -6827,9 +6828,9 @@ router.post("/app/:spacesAppId", async (req: Request, res: Response): Promise<vo
   }
 
   return handleWebhook(req, res);
-});
+}));
 
-router.post("/:agentSlug", async (req: Request, res: Response): Promise<void> => {
+router.post("/:agentSlug", trackHttpHandler(async (req: Request, res: Response): Promise<void> => {
   const agentSlug = req.params["agentSlug"];
   if (typeof agentSlug !== "string" || !agentSlug) {
     res.status(400).json({ success: false, error: "agentSlug is required" });
@@ -6860,6 +6861,6 @@ router.post("/:agentSlug", async (req: Request, res: Response): Promise<void> =>
     return;
   }
   return handleWebhook(req, res);
-});
+}));
 
 export { router as webhookRouter };

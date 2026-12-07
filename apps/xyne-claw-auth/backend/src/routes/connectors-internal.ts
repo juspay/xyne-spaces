@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { availableServerTypesSafe } from "../lib/connector-availability.js";
 import { prisma } from "../db.js";
@@ -9,7 +10,7 @@ const MAX_TYPES = 12;
 
 export const connectorsInternalRouter = Router();
 
-connectorsInternalRouter.post("/available", async (req: Request, res: Response) => {
+connectorsInternalRouter.post("/available", trackHttpHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as { userId?: unknown; serverTypes?: unknown; agentSlug?: unknown; agentOrgId?: unknown };
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const agentSlug = typeof body.agentSlug === "string" && body.agentSlug.trim() ? body.agentSlug.trim() : undefined;
@@ -59,4 +60,4 @@ connectorsInternalRouter.post("/available", async (req: Request, res: Response) 
     catalogKnown: true,
     known: true,
   });
-});
+}));

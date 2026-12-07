@@ -1,3 +1,4 @@
+import { managedTimeout } from '../../lib/shutdown-resources.js';
 /**
  * Four-hourly rotation of stored Slack app-configuration tokens.
  *
@@ -24,7 +25,7 @@ function scheduleNextRotation(): void {
   const next =
     Math.floor(now / CONFIG_TOKEN_ROTATION_INTERVAL_MS) * CONFIG_TOKEN_ROTATION_INTERVAL_MS +
     CONFIG_TOKEN_ROTATION_INTERVAL_MS;
-  const timer = setTimeout(async () => {
+  const timer = managedTimeout(async () => {
     try {
       const bucket = `slack-config-token-${currentFourHourBucket()}`;
       if (await acquireCronLeaderLock(bucket, CONFIG_TOKEN_ROTATION_INTERVAL_MS)) {

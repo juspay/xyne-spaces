@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * BullMQ worker for background scoring. Scores every (turn × selected-judge)
  * pair via claw's LLM judge, writes per-judge scores (and mirrors the first
@@ -150,10 +151,10 @@ let worker: Worker<EvalJudgeJobData> | undefined;
 
 export function initEvalJudgeWorker(): Worker<EvalJudgeJobData> {
   if (worker) return worker;
-  worker = new Worker<EvalJudgeJobData>(QUEUE_NAME, processJob, {
+  worker = registerWorker(new Worker<EvalJudgeJobData>(QUEUE_NAME, processJob, {
     connection: redisService.getConnection(),
     concurrency: 1, // one scoring job at a time → at most CONCURRENCY in-flight LLM calls
-  });
+  }));
   worker.on("failed", (job, err) => {
     log.error(`[eval-judge] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
   });

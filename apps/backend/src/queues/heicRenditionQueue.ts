@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { createHash } from 'crypto';
 import { logger } from '@/utils/logger';
@@ -44,14 +45,14 @@ class HeicRenditionQueue {
   async initialize(): Promise<void> {
     if (this.isInitialized) return;
     try {
-      this.queue = new Bull<HeicRenditionJob>(QUEUE_NAME, {
+      this.queue = registerShutdownQueue(new Bull<HeicRenditionJob>(QUEUE_NAME, {
         redis: { ...redisService.getRedisConfig(), lazyConnect: false },
         defaultJobOptions: {
           attempts: 1,
           removeOnComplete: true,
           removeOnFail: true,
         },
-      });
+      }));
       this.queue.on('error', err => logger.error('[HeicRenditionQueue] error:', err));
       this.isInitialized = true;
       logger.info('[HeicRenditionQueue] Initialized');

@@ -1,3 +1,4 @@
+import { managedInterval } from '../lib/shutdown-resources.js';
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
@@ -56,7 +57,7 @@ async function sweep(): Promise<void> {
 
 export function initFastDriftSweeper(): void {
   if (timer) return;
-  timer = setInterval(() => void sweep(), SWEEP_MS);
+  timer = managedInterval(() => sweep(), SWEEP_MS);
   timer.unref();
   log.info("[fast-drift] Worker started");
 }

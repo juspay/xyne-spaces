@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import express from 'express';
 import { CanvasController } from '../controllers/canvasController.js';
 import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository.js';
@@ -10,7 +11,7 @@ const router = express.Router();
 const messageAttachmentRepository = new MessageAttachmentRepository();
 const canvasController = new CanvasController(messageAttachmentRepository);
 
-router.post('/create', canvasController.createCanvas);
-router.post('/upload', uploadSingle(), canvasController.uploadFile);
+router.post('/create', trackHttpHandler(canvasController.createCanvas));
+router.post('/upload', uploadSingle(), trackHttpHandler(canvasController.uploadFile));
 
 export default router;

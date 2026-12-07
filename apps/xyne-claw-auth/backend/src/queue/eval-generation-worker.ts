@@ -1,3 +1,4 @@
+import { registerWorker } from '../lib/shutdown-resources.js';
 /**
  * BullMQ worker for background eval runs. Replays each conversation against the
  * chosen agent server-side (via evalRunReplay → the agent-chat SSE path),
@@ -205,12 +206,12 @@ let worker: Worker<EvalGenerationJobData> | undefined;
 
 export function initEvalGenerationWorker(): Worker<EvalGenerationJobData> {
   if (worker) return worker;
-  worker = new Worker<EvalGenerationJobData>(QUEUE_NAME, processJob, {
+  worker = registerWorker(new Worker<EvalGenerationJobData>(QUEUE_NAME, processJob, {
     connection: redisService.getConnection(),
     // Parallel runs are fine — per-provider stream budgets below keep any one
     // provider account from being hit by too many concurrent streams.
     concurrency: 2,
-  });
+  }));
   worker.on("failed", (job, err) => {
     log.error(`[eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
     if (job?.data?.runId) void evalRepository.updateRunStatus(job.data.runId, "failed").catch(() => {});

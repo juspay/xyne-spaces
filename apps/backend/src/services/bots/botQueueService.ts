@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
@@ -36,7 +37,7 @@ class BotQueueService {
         })
       };
 
-      this.queue = new Bull('bot-execution', {
+      this.queue = registerShutdownQueue(new Bull('bot-execution', {
         redis: redisConfig,
         defaultJobOptions: {
           removeOnComplete: 100, // Keep last 100 completed jobs
@@ -51,7 +52,7 @@ class BotQueueService {
           stalledInterval: 30 * 1000,    // 30 seconds
           maxStalledCount: 1,            // Max stalled jobs before failing
         }
-      });
+      }));
 
       // Set up event listeners
       this.queue.on('ready', () => {

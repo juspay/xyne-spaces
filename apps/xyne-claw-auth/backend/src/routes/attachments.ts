@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Spaces → claw attachment-ingestion proxy.
  *
@@ -23,7 +24,7 @@ export const attachmentsInternalRouter = Router();
 // generous headroom before we give up and let the caller fall back to text-only.
 const INGEST_TIMEOUT_MS = 120_000;
 
-attachmentsInternalRouter.post("/ingest", async (req: Request, res: Response) => {
+attachmentsInternalRouter.post("/ingest", trackHttpHandler(async (req: Request, res: Response) => {
   try {
     const clawRes = await fetch(`${CONFIG.xyneClawUrl}/internal/attachments/ingest`, {
       method: "POST",
@@ -43,4 +44,4 @@ attachmentsInternalRouter.post("/ingest", async (req: Request, res: Response) =>
     log.error("[attachments] ingest proxy error:", err);
     res.status(502).json({ success: false, error: "Failed to reach attachment ingest service" });
   }
-});
+}));

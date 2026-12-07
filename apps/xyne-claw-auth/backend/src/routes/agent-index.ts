@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { Router, type Request, type Response } from "express";
 import { getOrgId, getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
 import { errMsg } from "../lib/errors.js";
@@ -58,7 +59,7 @@ function fail(res: Response, err: unknown, what: string): void {
 }
 
 /** Coverage, staleness and the bank's resolved configuration. */
-agentIndexRouter.get("/overview", async (req, res) => {
+agentIndexRouter.get("/overview", trackHttpHandler(async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   try {
@@ -70,10 +71,10 @@ agentIndexRouter.get("/overview", async (req, res) => {
   } catch (err) {
     fail(res, err, "overview");
   }
-});
+}));
 
 /** Every stored entry, for the inventory table. */
-agentIndexRouter.get("/agents/:slug", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.get("/agents/:slug", trackHttpHandler(async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   try {
@@ -86,9 +87,9 @@ agentIndexRouter.get("/agents/:slug", async (req: Request<{ slug: string }>, res
   } catch (err) {
     fail(res, err, `detail ${req.params.slug}`);
   }
-});
+}));
 
-agentIndexRouter.post("/agents/:slug/sync", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.post("/agents/:slug/sync", trackHttpHandler(async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   if (!(await requireAdmin(req, res))) return;
@@ -102,9 +103,9 @@ agentIndexRouter.post("/agents/:slug/sync", async (req: Request<{ slug: string }
   } catch (err) {
     fail(res, err, `sync ${req.params.slug}`);
   }
-});
+}));
 
-agentIndexRouter.post("/rebuild", async (req, res) => {
+agentIndexRouter.post("/rebuild", trackHttpHandler(async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   if (!(await requireAdmin(req, res))) return;
@@ -113,10 +114,10 @@ agentIndexRouter.post("/rebuild", async (req, res) => {
   } catch (err) {
     fail(res, err, "rebuild");
   }
-});
+}));
 
 /** Recall tester — the debug loop for "why was my agent not found?". */
-agentIndexRouter.post("/search", async (req, res) => {
+agentIndexRouter.post("/search", trackHttpHandler(async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   const need = typeof req.body?.need === "string" ? req.body.need.trim() : "";
@@ -130,7 +131,7 @@ agentIndexRouter.post("/search", async (req, res) => {
   } catch (err) {
     fail(res, err, "search");
   }
-});
+}));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_WINDOW_DAYS = 30;
@@ -177,7 +178,7 @@ function parseWindow(body: unknown): { start: Date; end: Date } | string {
  * running this twice, or running it in a week the cron already covered, enqueues
  * nothing the second time. `force: true` overrides that.
  */
-agentIndexRouter.post("/usage-patterns/sync-all", async (req, res) => {
+agentIndexRouter.post("/usage-patterns/sync-all", trackHttpHandler(async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   if (!(await requireAdmin(req, res))) return;
@@ -298,14 +299,14 @@ agentIndexRouter.post("/usage-patterns/sync-all", async (req, res) => {
   } catch (err) {
     fail(res, err, "usage-patterns sync-all");
   }
-});
+}));
 
 /**
  * Progress for a bulk trigger. Queue depth is fleet-wide rather than per-org,
  * which is honest about what BullMQ knows: the counts are the drain rate, and
  * the per-agent GET below is where an individual result is read.
  */
-agentIndexRouter.get("/usage-patterns/sync-all", async (req, res) => {
+agentIndexRouter.get("/usage-patterns/sync-all", trackHttpHandler(async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   if (!(await requireAdmin(req, res))) return;
@@ -321,10 +322,10 @@ agentIndexRouter.get("/usage-patterns/sync-all", async (req, res) => {
   } catch (err) {
     fail(res, err, "usage-patterns queue stats");
   }
-});
+}));
 
 /** Manual synthesis trigger. Does LLM work, so it can take tens of seconds. */
-agentIndexRouter.post("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.post("/agents/:slug/usage-patterns", trackHttpHandler(async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   if (!(await requireAdmin(req, res))) return;
@@ -362,14 +363,14 @@ agentIndexRouter.post("/agents/:slug/usage-patterns", async (req: Request<{ slug
   } catch (err) {
     fail(res, err, `usage-patterns ${req.params.slug}`);
   }
-});
+}));
 
 /**
  * Hand-edit the shared file. Marks it as human-written, which permanently stops
  * the synthesizer from overwriting it — the UI advertises that protection, so
  * this is what makes the promise real.
  */
-agentIndexRouter.put("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.put("/agents/:slug/usage-patterns", trackHttpHandler(async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   if (!(await requireAdmin(req, res))) return;
@@ -390,10 +391,10 @@ agentIndexRouter.put("/agents/:slug/usage-patterns", async (req: Request<{ slug:
   } catch (err) {
     fail(res, err, `usage-patterns write ${req.params.slug}`);
   }
-});
+}));
 
 /** The stored shared memory file, which a human may have edited by hand. */
-agentIndexRouter.get("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.get("/agents/:slug/usage-patterns", trackHttpHandler(async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   try {
@@ -410,4 +411,4 @@ agentIndexRouter.get("/agents/:slug/usage-patterns", async (req: Request<{ slug:
   } catch (err) {
     fail(res, err, `usage-patterns file ${req.params.slug}`);
   }
-});
+}));

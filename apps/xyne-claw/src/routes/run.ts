@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { randomUUID } from "node:crypto";
@@ -552,7 +553,7 @@ function toWorkspaceContextPath(input: string): string {
   return cleaned.join("/");
 }
 
-router.post("/run", validateS2SKey, async (req, res: Response) => {
+router.post("/run", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   if (isDraining()) {
     res.status(503).json({ success: false, error: "xyne-claw is draining" });
     return;
@@ -1058,7 +1059,7 @@ router.post("/run", validateS2SKey, async (req, res: Response) => {
   res.json({ success: true, sessionId });
 
   void executeRunFromPayload({ ...(req.body as InternalRunPayload), sessionId }).finally(() => withdrawRunOwner(sessionId, runOwnerToken));
-});
+}));
 
 // ── SSE producer: in-process emitter that writes ClawStreamEvent frames into
 // a live HTTP response. Replaces N HTTP POSTs per chunk with N writes into
@@ -1221,7 +1222,7 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
 // types `/clear`. Idempotent — deleting a non-existent session is a no-op.
-router.post("/clear-session", validateS2SKey, async (req, res: Response) => {
+router.post("/clear-session", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { userId, conversationId, agentSlug } = (req.body ?? {}) as {
     userId?: string;
     conversationId?: string;
@@ -1244,9 +1245,9 @@ router.post("/clear-session", validateS2SKey, async (req, res: Response) => {
     clog.error(`[run] /clear-session failed for ${sessionKey}: ${err instanceof Error ? err.message : String(err)}`);
     res.status(500).json({ success: false, error: "failed to clear session" });
   }
-});
+}));
 
-router.post("/run/:sessionId/interrupt-with-reply", validateS2SKey, async (req, res: Response) => {
+router.post("/run/:sessionId/interrupt-with-reply", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { sessionId } = req.params as { sessionId?: string };
   if (!sessionId) {
     res.status(400).json({ success: false, error: "sessionId is required" });
@@ -1287,7 +1288,7 @@ router.post("/run/:sessionId/interrupt-with-reply", validateS2SKey, async (req, 
 
   applyGracefulInterrupt(sessionId, active);
   res.json({ success: true, sessionId, status: "interrupt_requested" });
-});
+}));
 
 // This is intentionally NOT userCancelled. /cancel suppresses output; a
 // follow-up in the thread wants the active turn to summarize/post what it has,
@@ -1317,7 +1318,7 @@ function applyGracefulInterrupt(sessionId: string, active: ActiveRunControl): vo
   });
 }
 
-router.post("/run/:sessionId/cancel", validateS2SKey, async (req, res: Response) => {
+router.post("/run/:sessionId/cancel", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { sessionId } = req.params as { sessionId?: string };
   if (!sessionId) {
     res.status(400).json({ success: false, error: "sessionId is required" });
@@ -1368,7 +1369,7 @@ router.post("/run/:sessionId/cancel", validateS2SKey, async (req, res: Response)
   active.userCancelled = true;
   active.abortController.abort();
   res.json({ success: true, sessionId, status: "cancelled" });
-});
+}));
 
 registerRunControlApplier((msg: RunControlMessage): boolean => {
   const active = activeRuns.get(msg.sessionId);
@@ -1402,7 +1403,7 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
 // Body: { sourceConversationId, targetConversationId, branchMode? }
 //   branchMode = "lastUser"       → regenerate (default)
 //   branchMode = "beforeLastUser" → edit-user
-router.post("/clone-session", validateS2SKey, async (req, res: Response) => {
+router.post("/clone-session", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { sourceConversationId, targetConversationId } = req.body as {
     sourceConversationId?: string;
     targetConversationId?: string;
@@ -1437,7 +1438,7 @@ router.post("/clone-session", validateS2SKey, async (req, res: Response) => {
     );
     res.status(500).json({ success: false, error: "Failed to clone session" });
   }
-});
+}));
 
 function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
   const trimmed = partialResult.trim();
@@ -5652,7 +5653,7 @@ export async function sendCallback(
 
 // ── Chain judge endpoint (called by xyne-claw-auth webhook) ──────────────
 
-router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
+router.post("/chain-judge", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const {
     agentResult,
     sourceAgent,
@@ -5691,7 +5692,7 @@ router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
     Array.isArray(toolInvocations) ? toolInvocations : undefined,
   );
   res.json({ success: true, data: decision });
-});
+}));
 
 // ── Provider availability penny-drop (called by claw-auth's retry poller) ──
 // A run that died on provider capacity can't be retried blindly — claw-auth
@@ -5700,7 +5701,7 @@ router.post("/chain-judge", validateS2SKey, async (req, res: Response) => {
 // body), so the probe must run claw-side. Returns state=available|capacity|
 // permanent; claw-auth re-dispatches on available, backs off on capacity, and
 // stops on permanent.
-router.post("/internal/provider-probe", validateS2SKey, async (req, res: Response) => {
+router.post("/internal/provider-probe", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { provider, model, providerConfig, automation } = req.body as {
     provider?: string;
     model?: string;
@@ -5719,11 +5720,11 @@ router.post("/internal/provider-probe", validateS2SKey, async (req, res: Respons
     ...(automation === true ? { automation: true } : {}),
   });
   res.json({ success: true, data: result });
-});
+}));
 
 // ── Generate agent prompt (called by xyne-claw-auth) ──────────────────────
 
-router.post("/generate-prompt", validateS2SKey, async (req, res: Response) => {
+router.post("/generate-prompt", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { intent, agentName, existingPrompt } = req.body as {
     intent?: string;
     agentName?: string;
@@ -5791,11 +5792,11 @@ router.post("/generate-prompt", validateS2SKey, async (req, res: Response) => {
       .status(500)
       .json({ success: false, error: "Failed to generate prompt" });
   }
-});
+}));
 
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
-router.post("/generate-routing-card", validateS2SKey, async (req, res: Response) => {
+router.post("/generate-routing-card", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { name, description, systemPrompt, tools, skills, asked } = req.body as Partial<RoutingCardInput>;
   if (typeof name !== "string" || typeof systemPrompt !== "string" || !systemPrompt.trim()) {
     res.status(400).json({ success: false, error: "name and systemPrompt are required" });
@@ -5821,7 +5822,7 @@ router.post("/generate-routing-card", validateS2SKey, async (req, res: Response)
     clog.error("[generate-routing-card] Failed:", err);
     res.status(502).json({ success: false, error: "Failed to generate routing card" });
   }
-});
+}));
 
 // ── Generate structured-output schema + template from a plain-text
 //    description (called by xyne-claw-auth's dashboard proxy) ──────────────
@@ -5917,8 +5918,8 @@ function templatePlaceholders(template: string): string[] {
 
 router.post(
   "/generate-output-format",
-  validateS2SKey,
-  async (req, res: Response) => {
+  trackHttpHandler(validateS2SKey),
+  trackHttpHandler(async (req, res: Response) => {
     const { description, format, existingSchema, existingTemplate, agentName } =
       req.body as {
         description?: string;
@@ -6081,7 +6082,7 @@ router.post(
         .status(500)
         .json({ success: false, error: "Failed to generate output format" });
     }
-  },
+  }),
 );
 
 // ── Suggest tools for an agent (called by xyne-claw-auth) ────────────────
@@ -6090,7 +6091,7 @@ router.post(
 // set. The endpoint is intentionally side-effect-free: it just returns a
 // proposal and the UI renders it as a diff for the user to accept.
 
-router.post("/suggest-tools", validateS2SKey, async (req, res: Response) => {
+router.post("/suggest-tools", trackHttpHandler(validateS2SKey), trackHttpHandler(async (req, res: Response) => {
   const { intent, catalog } = req.body as {
     intent?: string;
     catalog?: {
@@ -6238,6 +6239,6 @@ router.post("/suggest-tools", validateS2SKey, async (req, res: Response) => {
     clog.error("[suggest-tools] Failed:", err);
     res.status(500).json({ success: false, error: "Failed to suggest tools" });
   }
-});
+}));
 
 export { router as runRouter };

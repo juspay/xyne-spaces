@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Internal attachment-ingestion endpoint.
  *
@@ -175,8 +176,8 @@ export async function materializeIngestAttachments(raw: unknown): Promise<Attach
 
 attachmentsRouter.post(
   "/internal/attachments/ingest",
-  validateS2SKey,
-  async (req: Request, res: Response) => {
+  trackHttpHandler(validateS2SKey),
+  trackHttpHandler(async (req: Request, res: Response) => {
     try {
       const attachments = await materializeIngestAttachments(
         (req.body as { attachments?: unknown } | undefined)?.attachments,
@@ -194,5 +195,5 @@ attachmentsRouter.post(
       if (status >= 500) log.error(`[attachments-ingest] failed: ${message}`);
       res.status(status).json({ success: false, error: message });
     }
-  },
+  }),
 );

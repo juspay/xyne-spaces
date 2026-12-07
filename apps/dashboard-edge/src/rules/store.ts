@@ -52,6 +52,7 @@ export class RulesStore {
   private lastHealthCheck = 0;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private activeTick: Promise<void> | undefined;
   private stopped = false;
   private readonly existence = new Map<string, ExistenceEntry>();
   private readonly history = new Map<string, string[]>();
@@ -65,12 +66,13 @@ export class RulesStore {
     this.schedule();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    await this.activeTick;
   }
 
   current(): RuleSet | null {
@@ -167,7 +169,7 @@ export class RulesStore {
       return;
     }
     this.timer = setTimeout(() => {
-      void this.tick(false).finally(() => this.schedule());
+      this.activeTick = this.tick(false).finally(() => this.schedule());
     }, this.opts.reloadIntervalMs);
   }
 

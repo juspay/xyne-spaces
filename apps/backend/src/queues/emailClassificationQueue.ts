@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -24,7 +25,7 @@ class EmailClassificationQueue {
     this.isInitializing = true;
 
     try {
-      this.queue = new Bull<EmailClassificationJobData>('email-classification', {
+      this.queue = registerShutdownQueue(new Bull<EmailClassificationJobData>('email-classification', {
         redis: {
           ...redisService.getRedisConfig(),
           lazyConnect: false,
@@ -40,7 +41,7 @@ class EmailClassificationQueue {
           stalledInterval: 60 * 1000,
           maxStalledCount: 1,
         },
-      });
+      }));
 
       this.setupEventListeners();
       this.isInitialized = true;

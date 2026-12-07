@@ -1,3 +1,4 @@
+import { registerShutdownQueue } from '@/utils/shutdownQueues';
 /**
  * Call → Google Calendar Push Queue
  *
@@ -67,7 +68,7 @@ class CallCalendarPushQueue {
   private async ensureQueue(): Promise<Bull.Queue> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull('call-calendar-push', {
+    this.queue = registerShutdownQueue(new Bull('call-calendar-push', {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -78,7 +79,7 @@ class CallCalendarPushQueue {
         removeOnComplete: true,
         removeOnFail: false,
       },
-    });
+    }));
 
     return this.queue;
   }

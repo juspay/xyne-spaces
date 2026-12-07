@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '../http-work.js';
 /**
  * Brand-extraction attachment routes (XYNE-66818).
  *
@@ -56,7 +57,7 @@ async function resolveCallerOrgId(req: Request, requesterId: string): Promise<st
   return row?.orgId ?? null;
 }
 
-brandAttachmentsRouter.get("/attachments/:id/brand-summary", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+brandAttachmentsRouter.get("/attachments/:id/brand-summary", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
@@ -102,7 +103,7 @@ brandAttachmentsRouter.get("/attachments/:id/brand-summary", async (req: Request
     log.error("[agent-chat] brand summary error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 
 /**
  * Record which DesignSystem a brand.json was saved as.
@@ -116,7 +117,7 @@ brandAttachmentsRouter.get("/attachments/:id/brand-summary", async (req: Request
  * than overwriting it, so a double-click cannot silently repoint the card at a
  * duplicate.
  */
-brandAttachmentsRouter.post("/attachments/:id/brand-saved", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+brandAttachmentsRouter.post("/attachments/:id/brand-saved", trackHttpHandler(async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
@@ -165,5 +166,5 @@ brandAttachmentsRouter.post("/attachments/:id/brand-saved", async (req: Request<
     log.error("[agent-chat] brand saved error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}));
 

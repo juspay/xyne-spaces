@@ -1,3 +1,4 @@
+import { trackHttpHandler } from '@/utils/httpWork';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { AccessType } from '@xyne/shared';
 import { authorize } from '@/middleware/authorize';
@@ -32,7 +33,7 @@ function route(
  */
 router.post(
   '/multirepo-backfill',
-  adminAuth,
+  trackHttpHandler(adminAuth),
   route(async (req, res) => {
     const input = sdlcMultirepoBackfillSchema.parse(req.body ?? {});
     const result = await backfillSdlcMultirepo(input);

@@ -1,3 +1,4 @@
+import { managedInterval } from '../lib/shutdown-resources.js';
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import {
@@ -43,7 +44,7 @@ async function sweep(): Promise<void> {
 
 export function initEvalSweeper(): void {
   if (timer) return;
-  timer = setInterval(() => void sweep(), SWEEP_MS);
+  timer = managedInterval(() => sweep(), SWEEP_MS);
   timer.unref();
   log.info("[eval-sweeper] Worker started");
 }

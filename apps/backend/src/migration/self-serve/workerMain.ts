@@ -1,3 +1,7 @@
+import { closeQueues } from '@/utils/shutdownQueues';
+import { DatabaseClient } from '@/database/client';
+import { redisService } from '@/services/redisService';
+import { shutdownOpenTelemetry } from '@/services/otel';
 /**
  * Worker entry for the self-serve Slack migration — booted as a forked CHILD by the migration composition root
  * (`self-serve/index.ts`) when MIGRATION_WORKER_PROCESSES > 1, one child per process. It runs the migration WORKERS
@@ -28,17 +32,31 @@ process.on('unhandledRejection', (reason: unknown) => {
 process.on('uncaughtException', (error: Error) => {
   logger.error('[SlackMigration] UNCAUGHT EXCEPTION', { error });
 });
-// In-flight conversations cut off by a restart are recovered by the reconcile watchdog + per-conversation dedup, so an
-// immediate exit is safe. First release the leader lease (if this worker held it) so another takes over instantly; the
-// lease TTL is the backstop if this never completes. A hard cap guarantees we never hang on shutdown.
 let workers: MigrationWorkers | undefined;
+let stopping = false;
 const gracefulExit = (signal: string): void => {
-  logger.info(`[SlackMigration] worker received ${signal} — releasing leadership & exiting`);
+  if (stopping) return;
+  stopping = true;
+  logger.info(`[SlackMigration] worker received ${signal} — draining before releasing leadership`);
+  const deadline = setTimeout(() => {
+    logger.error('[SlackMigration] shutdown incomplete; recovery required');
+    process.exit(1);
+  }, 50_000);
   void (async () => {
-    try { await workers?.shutdown(); } catch { /* TTL reclaims the lease */ }
-    process.exit(0);
+    try {
+      await workers?.shutdown();
+      await closeQueues();
+      await superpositionClient.close();
+      await redisService.disconnect();
+      await DatabaseClient.disconnect();
+      await shutdownOpenTelemetry();
+      clearTimeout(deadline);
+      process.exit(0);
+    } catch (error) {
+      logger.error('[SlackMigration] shutdown failed', { error });
+      process.exit(1);
+    }
   })();
-  setTimeout(() => process.exit(0), 5000).unref?.();
 };
 process.on('SIGTERM', () => gracefulExit('SIGTERM'));
 process.on('SIGINT', () => gracefulExit('SIGINT'));
@@ -79,6 +97,7 @@ async function boot(): Promise<void> {
     if (paused) logger.warn('[SlackMigration] ingestion paused on boot — MIGRATION_INGEST_CONTROL is off');
   }
 
+  if (stopping) return;
   workers = new MigrationWorkers(queues, store, engine);
   workers.register();
   registerMigrationMetrics(queues, store, () => workers!.isLeader()); // dashboard gauges — leader reports, so counts aren't N×

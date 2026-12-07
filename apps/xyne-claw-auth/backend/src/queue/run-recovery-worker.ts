@@ -1,3 +1,4 @@
+import { registerProducer, registerWorker } from '../lib/shutdown-resources.js';
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
@@ -377,14 +378,14 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
 
 function getQueue(): Queue<RunRecoveryJobData> {
   if (!queue) {
-    queue = new Queue<RunRecoveryJobData>(QUEUE_NAME, {
+    queue = registerProducer(new Queue<RunRecoveryJobData>(QUEUE_NAME, {
       connection: redisService.getConnection(),
       defaultJobOptions: {
         attempts: 1,
         removeOnComplete: true,
         removeOnFail: true,
       },
-    });
+    }));
   }
   return queue;
 }
@@ -825,7 +826,7 @@ async function rearmRunningRecoveries(): Promise<void> {
 
 export function initRunRecoveryWorker(): void {
   if (worker) return;
-  worker = new Worker<RunRecoveryJobData>(QUEUE_NAME, processRecoveryJob, {
+  worker = registerWorker(new Worker<RunRecoveryJobData>(QUEUE_NAME, processRecoveryJob, {
     connection: redisService.getConnection(),
     concurrency: 3,
     // Tolerate transient stalls during deploy/restart churn before failing a
@@ -833,7 +834,7 @@ export function initRunRecoveryWorker(): void {
     // shouldn't dead-letter a watchdog. The startup re-arm scan below is the
     // durable backstop, but this avoids losing the job in the first place.
     maxStalledCount: 3,
-  });
+  }));
 
   worker.on("failed", (job, err) => {
     log.error(`[run-recovery] Job ${job?.id} failed:`, err.message);
