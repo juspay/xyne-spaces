@@ -184,8 +184,19 @@ export const LEAST_PRIVILEGE: ActorCapabilities = Object.freeze({
  */
 export function capabilitiesFor(value: unknown): ActorCapabilities {
   if (!isVerifiedActor(value)) return LEAST_PRIVILEGE;
-  const actor: VerifiedActor = value;
-  switch (actor.kind) {
+  return capabilitiesForKind(value.kind);
+}
+
+/**
+ * The policy itself: what each KIND of caller may do.
+ *
+ * Separated from `capabilitiesFor` so the table can be read and tested on its
+ * own. Exporting it grants nothing — it returns a description of permissions,
+ * not permission. The run layer never calls this; it calls `capabilitiesFor`,
+ * which will not reach here without a sealed actor.
+ */
+export function capabilitiesForKind(kind: SpacesActorKind): ActorCapabilities {
+  switch (kind) {
     case "user":
       return {
         runShaping: true,
