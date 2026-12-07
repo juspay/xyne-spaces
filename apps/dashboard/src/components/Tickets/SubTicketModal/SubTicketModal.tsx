@@ -81,20 +81,21 @@ export const SubTicketModal = ({
         const mappingId = uuidv4();
         const timestamp = Date.now();
 
-        void zero
-          .mutate(
-            mutators.subTicket.create({
-              title: createdTicket.xyneId || 'Subticket',
-              description: undefined,
-              ticketId: ticketId,
-              conversationId: conversationId,
-              subTicketId,
-              mappingId,
-              timestamp,
-              subTicketXyneId: createdTicket.xyneId,
-            }),
-          )
-          .server.then(result => {
+        const createMutation = zero.mutate(
+          mutators.subTicket.create({
+            title: createdTicket.xyneId || 'Subticket',
+            description: undefined,
+            ticketId: ticketId,
+            conversationId: conversationId,
+            subTicketId,
+            mappingId,
+            timestamp,
+            subTicketXyneId: createdTicket.xyneId,
+          }),
+        );
+
+        void createMutation.server
+          .then(result => {
             if (result.type === 'error') {
               toast.error(result.error.message || 'Failed to create sub-ticket');
             }
@@ -103,15 +104,30 @@ export const SubTicketModal = ({
             toast.error(error instanceof Error ? error.message : 'Failed to create sub-ticket');
           });
 
-        // Update subticket with mappedTicketId
-        void zero.mutate(
-          mutators.subTicket.update({
-            subTicketId,
-            mappedTicketId: createdTicket.id,
-            conversationId: createdTicket.conversationId,
-            timestamp,
-          }),
-        );
+        // Link the sub-ticket once the create has been handed to Zero
+        void createMutation.client
+          .then(() => {
+            return zero
+              .mutate(
+                mutators.subTicket.update({
+                  subTicketId,
+                  mappedTicketId: createdTicket.id,
+                  conversationId: createdTicket.conversationId,
+                  timestamp,
+                }),
+              )
+              .server.then(result => {
+                if (result.type === 'error') {
+                  toast.error(result.error.message || 'Failed to link sub-ticket');
+                }
+              })
+              .catch((error: unknown) => {
+                toast.error(error instanceof Error ? error.message : 'Failed to link sub-ticket');
+              });
+          })
+          .catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : 'Failed to create sub-ticket');
+          });
 
         onClose();
         onSuccess?.(createdTicket);
