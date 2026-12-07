@@ -7,19 +7,20 @@ import { DashboardController } from '@/controllers/dashboardController';
  * Every controller, in one place, so the routes file (and anything else) imports them from here.
  */
 export { createAlias, deleteAlias, listAliases, updateAlias } from '@/api/activity-aliases/activity-aliases.controller';
+export { generateTicketTitle, rewriteEmail } from '@/api/ai/ai.controller';
 export { logActivity, workspaceActivityCounts } from '@/api/activity/activity.controller';
 export { activeChannels, activeUsers, currentActiveUsers, filesShared, messagesExchanged, messagesToday, numberOfCalls, numberOfCanvases, numberOfTickets, topUsersByMessages, totalCallsDuration, usersOnboarded } from '@/api/analytics/analytics.controller';
-export { appSigningSecret, botChannels, configureAppWebhook, createApp, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt } from '@/api/apps/apps.controller';
+export { appSigningSecret, botChannels, configureAppWebhook, createApp, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt } from '@/api/app-management/app-management.controller';
 export { getCall, getSummaryTemplate, listSummaryTemplates } from '@/api/apps/calls/calls.controller';
 export { channelInfo, deskChannelConfig, listChannels, openDm, updateChannel } from '@/api/apps/channel/channel.controller';
-export { listChannelCommands } from '@/api/apps/channel/commands.controller';
+export { listChannelCommands } from '@/api/app-management/channel/commands.controller';
 export { agentProgress, deleteMessage, postEphemeral, postMessage, updateMessage } from '@/api/apps/chat/chat.controller';
-export { createAppCommand, deleteAppCommand, listAppCommands, updateAppCommand } from '@/api/apps/commands.controller';
+export { createAppCommand, deleteAppCommand, listAppCommands, updateAppCommand } from '@/api/app-management/commands.controller';
 export { fileInfo } from '@/api/apps/files/files.controller';
 export { appGuestToken, createAppGuest, listAppGuests, updateAppGuest } from '@/api/apps/guests/guests.controller';
-export { createIncomingWebhook, listIncomingWebhooks, revokeIncomingWebhook, updateIncomingWebhook } from '@/api/apps/incoming-webhooks/incoming-webhooks.controller';
-export { activateInstalledPermissions, deleteFetchConfig, getFetchConfig, getInstalledPermissions, listAttachedResources, listInstalledCommands, setAttachedResources, setInstalledPermissions, updateInstalledApp } from '@/api/apps/installed/installed.controller';
-export { getAppPermissions, listAvailablePermissions, setAppPermissions } from '@/api/apps/permissions/permissions.controller';
+export { createIncomingWebhook, listIncomingWebhooks, revokeIncomingWebhook, updateIncomingWebhook } from '@/api/app-management/incoming-webhooks/incoming-webhooks.controller';
+export { activateInstalledPermissions, deleteFetchConfig, getFetchConfig, getInstalledPermissions, listAttachedResources, listInstalledCommands, setAttachedResources, setInstalledPermissions, updateInstalledApp } from '@/api/app-management/installed/installed.controller';
+export { getAppPermissions, listAvailablePermissions, setAppPermissions } from '@/api/app-management/permissions/permissions.controller';
 export { slackAuthTestGet, slackAuthTestPost, slackChatDelete, slackChatPostEphemeral, slackChatPostMessage, slackChatUpdate, slackConversationsInfoGet, slackConversationsInfoPost, slackConversationsListGet, slackConversationsListPost, slackConversationsOpen, slackUsergroupsListGet, slackUsergroupsListPost, slackUsersConversationsGet, slackUsersConversationsPost, slackUsersInfoGet, slackUsersInfoPost, slackUsersLookupByEmailGet, slackUsersLookupByEmailPost } from '@/api/apps/slack/slack.controller';
 export { listBoards, listBoardStages, listBySender } from '@/api/apps/ticket/ticket.controller';
 export { userInfo } from '@/api/apps/user/user.controller';
@@ -36,12 +37,15 @@ export { disconnect, watchGoogle, watchMicrosoft, watchStatus } from '@/api/cale
 export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
 export { autoAssignUnassigned } from '@/api/channels/desk/desk.controller';
 export { deskMetrics } from '@/api/channels/metrics/metrics.controller';
-export { getChannelTagsConfig, updateChannelTagsConfig } from '@/api/channels/tags-config/tags-config.controller';
+export { channelConversationsByTags, channelGeneratedTagCategories, channelGeneratedTags, channelGeneratedTagsByConversation, getChannelTagsConfig, previewChannelTagGeneration, updateChannelTagsConfig } from '@/api/channels/tags-config/tags-config.controller';
 export { allHeaderOverrides, myHeaderOverrides, postClientEvent, removeHeaderOverrides } from '@/api/client-events/client-events.controller';
 export { latestDeployed, repos, testConnection } from '@/api/commits/commits.controller';
 export { labelDelete, labelDeleteImpact, labelUnreadCount, labelUnreadCounts } from '@/api/conversation-labels/conversation-labels.controller';
 export { byDate, dates, getConfig, getSettings, history, latest, regenerate, saveConfig, saveSettings, switched } from '@/api/daily-brief/daily-brief.controller';
+export { aiCategories, aiRetrigger, aiRetriggerStatus, overrideClassificationValues, patchClassificationRawField, previewClassification, previewPriorityClassification, updatePriorityClassificationConfig } from '@/api/channels/classification/classification.controller';
 export { aggregateMetrics } from '@/api/desk-metrics/desk-metrics.controller';
+export { summarizeEmailThread } from '@/api/summarize/summarize.controller';
+export { deskReportLatest, deskReportView, generateDeskReport } from '@/api/desk-report/desk-report.controller';
 export { googleCallback as googleCallback_drive, googleInit } from '@/api/drive/drive.controller';
 export { deleteEmoji, getEmoji, listEmojis } from '@/api/emojis/emojis.controller';
 export { createForm, getForm, globalFields, updateForm } from '@/api/forms/forms.controller';
@@ -121,7 +125,7 @@ export { TicketMigrationController } from '@/controllers/ticketMigrationControll
 export { listChannelSources, refetchChannelSources } from '@/integrations/routes/external-source-sync';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { approve, consent, status as status_sdk } from '@/routes/sdk-sso';
-export { createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
+export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 export const dashboards = new DashboardController();
 
 export const deskTags = new DeskTagsConfigController();

@@ -339,7 +339,17 @@ router.delete("/:slug", async (req: Request<{ slug: string }>, res: Response) =>
       }
     }
 
+    // Rows keep no FK to the skill, so close its share request or it lingers in the admin queue.
+    const closed = await agentRequestRepository.closePendingSkill(existing.id, "Skill deleted");
     await skillRepository.delete(req.params.slug, existing.orgId);
+    if (closed.count > 0) {
+      await writeAuditLog({
+        actorUserId: requesterId ?? existing.ownerUserId ?? "system",
+        eventType: "REQUEST_REJECTED",
+        targetId: existing.id,
+        description: `Closed pending share request for deleted skill "${existing.name}"`,
+      });
+    }
     res.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
@@ -393,6 +403,18 @@ router.post("/:slug/demote", requireClawAdmin, asyncHandler(async (req: Request<
   });
 
   ok(res, updated);
+}));
+
+// Latest share request for a skill (owner only); null when none
+router.get("/:slug/request", asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+  const requesterId = requireRequester(req, "x-user-id required");
+
+  const skill = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
+  if (!skill) throw notFound("Skill not found");
+  if (skill.ownerUserId !== requesterId) throw forbidden("Only the owner can view this");
+
+  const latest = await agentRequestRepository.findLatestSkill(skill.id);
+  ok(res, latest && { status: latest.status, note: latest.reviewNote, createdAt: latest.createdAt });
 }));
 
 // Request to push skill to global (owner only)

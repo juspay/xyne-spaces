@@ -8,7 +8,6 @@ import {
 } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import {
-  BuildingApartmentTwo,
   ChatPlus,
   ChevronBigDown,
   DeleteDustbin01,
@@ -18,6 +17,7 @@ import {
   Notebook,
   Piechart01,
   Settings01,
+  ThreeDotsMenuHorizontal,
   ThreeDotsMenuVertical,
   UserShield,
   UserTwo,
@@ -28,11 +28,9 @@ import {
   SidebarLeftClose,
   WalletDefault,
 } from '@xyne/icons';
-import { Download, Server, X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useClawAdminAccessQuery } from '../../hooks/useClawAdminAccess';
-import { useHasResourceAccess } from '../../hooks/usePermissions';
-import { useClawOrgManageAccess } from '../../hooks/useClawOrganization';
 import { useAuth } from '../../hooks/useAuth';
 import { useDailyBriefEnabled } from '../../hooks/useDailyBriefEnabled';
 import { toast } from 'sonner';
@@ -84,7 +82,7 @@ import { SidebarProjects } from './SidebarProjects/SidebarProjects';
 import { DEFAULT_PROJECT_ICON } from './SidebarProjects/SidebarProjects.utils';
 
 const NAV_ITEM_CLASS =
-  'flex items-center justify-start gap-3 w-full px-3 py-2 text-sm font-medium tracking-[-0.14px] rounded-[10px] border border-transparent transition-colors hover:bg-sidebar-accent';
+  'flex items-center justify-start gap-3 w-full px-3 py-1.5 text-sm font-medium tracking-[-0.14px] rounded-[10px] border border-transparent transition-colors hover:bg-sidebar-accent';
 
 const NAV_ITEM_IDLE_CLASS = 'text-sidebar-foreground hover:text-sidebar-accent-foreground';
 
@@ -113,24 +111,19 @@ export interface AINavItem {
   /** Analytics name; emitted as data-track-* on the nav link when set. */
   trackName?: string;
   adminOnly?: boolean;
-  /** Claw admins and SDLC admins. */
-  sdlcAdminOnly?: boolean;
-  orgManagerOnly?: boolean;
   /** Hidden unless the user has the scheduled morning brief switched on. */
   dailyBriefOnly?: boolean;
+  /** Listed under the sidebar's "Usage & settings" menu, so the chat history keeps its room. */
+  more?: boolean;
 }
 
 export function useVisibleAINavItems(onDailyBriefRoute = false): AINavItem[] {
   const { user } = useAuth();
   const { isAdmin } = useClawAdminAccessQuery(user?.id);
-  const { canManage: canManageOrg } = useClawOrgManageAccess();
-  const isSdlcAdmin = useHasResourceAccess('SDLC');
   const { enabled: dailyBriefEnabled } = useDailyBriefEnabled();
   return NAV_ITEMS.filter(
     item =>
       (!item.adminOnly || isAdmin) &&
-      (!item.sdlcAdminOnly || isAdmin || isSdlcAdmin) &&
-      (!item.orgManagerOnly || canManageOrg) &&
       (!item.dailyBriefOnly || dailyBriefEnabled === true || onDailyBriefRoute),
   );
 }
@@ -151,14 +144,6 @@ export const NAV_ITEMS: AINavItem[] = [
     to: '/ai/library',
   },
   {
-    key: 'environments',
-    label: 'Environments',
-    description: 'Sandbox setups for SDLC repositories',
-    icon: Server as NavIcon,
-    to: '/ai/environments',
-    sdlcAdminOnly: true,
-  },
-  {
     key: 'digital-twin',
     label: 'Digital twin',
     description: 'Your AI double and what it remembers',
@@ -166,15 +151,8 @@ export const NAV_ITEMS: AINavItem[] = [
     to: '/ai/digital-twin',
   },
   {
-    key: 'organization',
-    label: 'Organization',
-    description: 'AI setup for the whole organization',
-    icon: BuildingApartmentTwo as NavIcon,
-    to: '/ai/organization',
-    orgManagerOnly: true,
-  },
-  {
     key: 'metrics',
+    more: true,
     label: 'Metrics',
     description: 'AI usage metrics',
     icon: Piechart01 as NavIcon,
@@ -182,6 +160,7 @@ export const NAV_ITEMS: AINavItem[] = [
   },
   {
     key: 'control-panel',
+    more: true,
     label: 'Control panel',
     description: 'AI usage and cost',
     icon: WalletDefault as NavIcon,
@@ -189,13 +168,15 @@ export const NAV_ITEMS: AINavItem[] = [
   },
   {
     key: 'settings',
+    more: true,
     label: 'Settings',
-    description: 'AI preferences and custom instructions',
+    description: 'Your AI keys and this computer',
     icon: Settings01 as NavIcon,
     to: '/ai/settings',
   },
   {
     key: 'admin',
+    more: true,
     label: 'Admin',
     description: 'AI administration and access requests',
     icon: UserShield as NavIcon,
@@ -728,6 +709,9 @@ export function AISidebar({
   const routedActiveItem = NAV_ITEMS.find(item => pathname.includes(item.matchPath ?? item.to));
 
   const visibleNavItems = useVisibleAINavItems(pathname.includes('/ai/daily-brief'));
+  const primaryNavItems = visibleNavItems.filter(item => !item.more);
+  const moreNavItems = visibleNavItems.filter(item => item.more);
+  const moreActive = moreNavItems.some(item => item.key === routedActiveItem?.key);
   const isNewChatActive = !routedActiveItem && !activeSessionId;
 
   // One history across every agent, newest first, 50 at a time; the filter
@@ -853,7 +837,7 @@ export function AISidebar({
           )}
         </div>
 
-        <div className='flex min-h-0 flex-1 flex-col gap-6'>
+        <div className='flex min-h-0 flex-1 flex-col gap-4'>
           <nav className='flex shrink-0 flex-col gap-1'>
             <SidebarNavItem
               icon={ChatPlus as NavIcon}
@@ -861,7 +845,7 @@ export function AISidebar({
               active={isNewChatActive}
               onClick={onCreateChat}
             />
-            {visibleNavItems.map(({ key, label, description, icon: Icon, to, trackName }) => {
+            {primaryNavItems.map(({ key, label, description, icon: Icon, to, trackName }) => {
               const isActive = routedActiveItem?.key === key;
               return (
                 <Link
@@ -884,6 +868,60 @@ export function AISidebar({
                 </Link>
               );
             })}
+            {moreNavItems.length > 0 && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type='button'
+                    className={cn(
+                      NAV_ITEM_CLASS,
+                      moreActive ? NAV_ITEM_ACTIVE_CLASS : NAV_ITEM_IDLE_CLASS,
+                      'data-[state=open]:bg-sidebar-accent',
+                    )}
+                    data-track-category='XyneAI'
+                    data-track-name='SIDEBAR_USAGE_SETTINGS'
+                  >
+                    <span className='flex size-4 shrink-0 items-center justify-center'>
+                      <ThreeDotsMenuHorizontal className='size-4' aria-hidden />
+                    </span>
+                    <span className='block min-w-0 flex-1 truncate text-left'>
+                      Usage & settings
+                    </span>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='start' className='w-64 rounded-xl p-1.5'>
+                  {moreNavItems.map(item => {
+                    const isActive = routedActiveItem?.key === item.key;
+                    return (
+                      <DropdownMenuItem
+                        key={item.key}
+                        asChild
+                        className={cn(
+                          'items-start gap-2.5 rounded-lg px-2.5 py-2',
+                          isActive && 'bg-accent',
+                        )}
+                      >
+                        <Link
+                          to={prefixWs(item.to)}
+                          aria-current={isActive ? 'page' : undefined}
+                          data-track-category='XyneAI'
+                          data-track-name='SIDEBAR_NAV'
+                          data-track-metadata={JSON.stringify({ label: item.label })}
+                        >
+                          <item.icon className='mt-0.5 size-4 shrink-0' aria-hidden />
+                          <span className='flex min-w-0 flex-col gap-0.5'>
+                            <span className='text-sm leading-5 text-foreground'>{item.label}</span>
+                            <span className='text-xs leading-4 text-muted-foreground'>
+                              {item.description}
+                            </span>
+                          </span>
+                        </Link>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </nav>
 
           <div className='flex min-h-0 flex-1 flex-col'>

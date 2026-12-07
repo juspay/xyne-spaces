@@ -71,6 +71,12 @@ export interface RouteContract<
    * touches a cookie.
    */
   readonly cookies: readonly string[];
+  /**
+   * The answer goes to its caller exactly as stored: the framework's answer step neither
+   * re-encrypts nor refuses the storage ciphertext in it (framework/answerEncryption.ts). Only
+   * for a service caller that needs a stored value byte-for-byte (y-sweet's doc key).
+   */
+  readonly answerAsStored: boolean;
   readonly [routeBrand]: true;
 }
 
@@ -127,6 +133,8 @@ type RouteSpec<
   stream?: ST;
   /** The cookies the route may set or clear, by name; a trailing `*` matches a prefix. */
   cookies?: readonly string[];
+  /** The answer goes to its caller exactly as stored (no answer-step re-encryption or refusal). */
+  answerAsStored?: boolean;
 } & FactsSpec<Body, F>;
 
 /**
@@ -270,6 +278,7 @@ export function defineRoute<
     file: (spec.file ?? false) as FI,
     stream: (spec.stream ?? false) as ST,
     cookies: spec.cookies ?? [],
+    answerAsStored: spec.answerAsStored ?? false,
   } as RouteContract<M, P, Params, Query, Body, Res, F> & { readonly redirect: R; readonly html: H; readonly file: FI; readonly stream: ST };
 }
 
@@ -325,6 +334,7 @@ type InlineSpec = {
   readonly file?: boolean;
   readonly stream?: boolean;
   readonly cookies?: readonly string[];
+  readonly answerAsStored?: boolean;
 };
 
 /** What a `route()` table holds, by name: contracts (inline, or built by a helper) and nested routes. */

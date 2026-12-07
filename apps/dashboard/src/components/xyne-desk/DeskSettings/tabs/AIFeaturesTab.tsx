@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-// Disabled (LLM)
-// import { Pencil, CircleHelp, Sparkles, Loader2 } from 'lucide-react';
-import { CircleHelp, Sparkles, Loader2 } from 'lucide-react';
+import { Pencil, CircleHelp, Sparkles, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Switch } from '../../../ui/Switch';
 import Tooltip from '../../../ui/Tooltip';
@@ -51,21 +49,17 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
     setDeskReportAgentSlug,
     deskReportRangeDays,
     setDeskReportRangeDays,
-    // Disabled (LLM)
-    // classificationEnabledDraft,
+    classificationEnabledDraft,
     classificationEnabledSaved,
-    // Disabled (LLM)
-    // setClassificationEnabled,
-    // priorityEnabledDraft,
+    setClassificationEnabled,
+    priorityEnabledDraft,
     priorityEnabledSaved,
-    // Disabled (LLM)
-    // setPriorityEnabled,
+    setPriorityEnabled,
     clawAgents,
     aiFeatureConfig,
     setAiFeatureConfig,
-    // Disabled (LLM)
-    // openClassificationConfig,
-    // openPriorityConfig,
+    openClassificationConfig,
+    openPriorityConfig,
     // classification config (controlled)
     classificationPromptDraft,
     setClassificationPromptDraft,
@@ -346,8 +340,6 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
         title='Attribution'
         description='Automatically prioritize, classify, and tag incoming tickets with AI.'
       >
-        {/* Disabled (LLM) */}
-        {/*
         <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6'>
           <div className='min-w-0 flex-1'>
             <div className='flex items-center gap-[16px]'>
@@ -413,7 +405,6 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
             </button>
           </span>
         </div>
-        */}
 
         <TagGenerationConfig
           canManage={canManage}

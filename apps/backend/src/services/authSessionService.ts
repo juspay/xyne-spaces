@@ -314,6 +314,15 @@ export class AuthSessionService {
     return latest?.workspaceId ?? null;
   }
 
+  /** Whether this session has entered `workspaceId` (an ACTIVE access row from login, switch or create). */
+  async hasWorkspaceAccess(authSessionId: string, workspaceId: string): Promise<boolean> {
+    const access = await db.authSessionWorkspaceAccess.findFirst({
+      where: { authSessionId, workspaceId, status: AuthSessionStatus.ACTIVE },
+      select: { workspaceId: true },
+    });
+    return access !== null;
+  }
+
   /** Stamp a workspace on a known session (refresh/switch when the session id is already resolved). Never throws. */
   async recordWorkspaceAccessById(authSessionId: string, workspaceId: string): Promise<void> {
     try {

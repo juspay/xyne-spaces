@@ -54,6 +54,8 @@ export type CallerAnswer = { kind: 'as-is'; body: unknown } | { kind: 'converted
  */
 export async function answerForCaller(req: Request, body: unknown): Promise<CallerAnswer> {
   if (!answerEncryptionOn() || !body || typeof body !== 'object') return { kind: 'as-is', body };
+  // A route whose caller needs the stored value itself (contract `answerAsStored`).
+  if (req.apiContract?.answerAsStored) return { kind: 'as-is', body };
   const passthrough = isDekPassthrough();
   if (!passthrough && !containsDekCiphertext(body)) return { kind: 'as-is', body };
   const caller = transitCaller(req);

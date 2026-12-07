@@ -246,7 +246,7 @@ function extractGrantedFrom403(err: unknown): GrantedPermissionsResponse | null 
 
 export class AppsService {
   async createApp(data: CreateAppRequest): Promise<App> {
-    const response = await apiInstance.post<App>('/apps/create', data);
+    const response = await apiInstance.post<App>('/app-management/create', data);
     return response.data;
   }
 
@@ -270,37 +270,39 @@ export class AppsService {
   }
 
   async installApp(appId: string): Promise<InstallAppResponse> {
-    const response = await apiInstance.post<InstallAppResponse>(`/apps/install/${appId}`);
+    const response = await apiInstance.post<InstallAppResponse>(`/app-management/install/${appId}`);
     return response.data;
   }
 
   // Update = re-install into the current workspace (pulls the latest app snapshot + version).
   async updateApp(appId: string): Promise<InstallAppResponse> {
-    const response = await apiInstance.post<InstallAppResponse>(`/apps/install/${appId}`);
+    const response = await apiInstance.post<InstallAppResponse>(`/app-management/install/${appId}`);
     return response.data;
   }
 
   // Promote an ORG app to GLOBAL (marketplace). XYNE-APPS admin only (enforced server-side).
   async promoteApp(appId: string): Promise<App> {
-    const response = await apiInstance.post<App>(`/apps/promote/${appId}`);
+    const response = await apiInstance.post<App>(`/app-management/promote/${appId}`);
     return response.data;
   }
 
   async regenerateJwt(appId: string): Promise<InstallAppResponse> {
-    const response = await apiInstance.post<InstallAppResponse>(`/apps/regenerate-jwt/${appId}`);
+    const response = await apiInstance.post<InstallAppResponse>(
+      `/app-management/regenerate-jwt/${appId}`,
+    );
     return response.data;
   }
 
   async getBotChannels(appId: string): Promise<BotChannel[]> {
     const response = await apiInstance.get<{ channels: BotChannel[] }>(
-      `/apps/bot-channels/${appId}`,
+      `/app-management/bot-channels/${appId}`,
     );
     return response.data.channels;
   }
 
   async getProjectBoards(projectId: string): Promise<ProjectBoard[]> {
     const response = await apiInstance.get<{ boards: ProjectBoard[] }>(
-      `/apps/project-boards/${projectId}`,
+      `/app-management/project-boards/${projectId}`,
     );
     return response.data.boards;
   }
@@ -312,14 +314,17 @@ export class AppsService {
   async getOrgNames(orgIds: string[]): Promise<Record<string, string>> {
     if (orgIds.length === 0) return {};
     const response = await apiInstance.post<{ orgNames: Record<string, string> }>(
-      '/apps/org-names',
+      '/app-management/org-names',
       { orgIds },
     );
     return response.data.orgNames;
   }
 
   async createIncomingWebhook(data: CreateIncomingWebhookRequest): Promise<IncomingWebhook> {
-    const response = await apiInstance.post<IncomingWebhook>('/apps/incoming-webhooks', data);
+    const response = await apiInstance.post<IncomingWebhook>(
+      '/app-management/incoming-webhooks',
+      data,
+    );
     return response.data;
   }
 
@@ -332,21 +337,21 @@ export class AppsService {
       total: number;
       limit: number;
       offset: number;
-    }>(`/apps/incoming-webhooks/${installedAppId}`, { params });
+    }>(`/app-management/incoming-webhooks/${installedAppId}`, { params });
     return response.data;
   }
 
   async updateIncomingWebhook(webhookId: string, data: { name: string }): Promise<void> {
-    await apiInstance.patch(`/apps/incoming-webhooks/${webhookId}`, data);
+    await apiInstance.patch(`/app-management/incoming-webhooks/${webhookId}`, data);
   }
 
   async revokeIncomingWebhook(webhookId: string): Promise<void> {
-    await apiInstance.post(`/apps/incoming-webhooks/${webhookId}/revoke`);
+    await apiInstance.post(`/app-management/incoming-webhooks/${webhookId}/revoke`);
   }
 
   async getSigningSecret(appId: string): Promise<{ signingSecret: string }> {
     const response = await apiInstance.post<{ signingSecret: string }>(
-      `/apps/signing-secret/${appId}`,
+      `/app-management/signing-secret/${appId}`,
     );
     return response.data;
   }
@@ -355,7 +360,7 @@ export class AppsService {
     const formData = new FormData();
     formData.append('picture', file);
     const response = await apiInstance.post<{ picture: string }>(
-      `/apps/upload-picture/${appId}`,
+      `/app-management/upload-picture/${appId}`,
       formData,
       {
         headers: {
@@ -367,7 +372,7 @@ export class AppsService {
   }
 
   async getCommands(appId: string): Promise<AppCommand[]> {
-    const response = await apiInstance.get<AppCommand[]>(`/apps/${appId}/commands`, {
+    const response = await apiInstance.get<AppCommand[]>(`/app-management/${appId}/commands`, {
       params: { commandType: CommandType.COMMAND },
     });
     return response.data;
@@ -375,18 +380,18 @@ export class AppsService {
 
   /** Create a new command. POST → 409 if the name is already taken. */
   async createCommand(appId: string, data: UpsertCommandRequest): Promise<AppCommand> {
-    const response = await apiInstance.post<AppCommand>(`/apps/${appId}/commands`, data);
+    const response = await apiInstance.post<AppCommand>(`/app-management/${appId}/commands`, data);
     return response.data;
   }
 
   /** Update an existing command. PUT → 404 if it doesn't exist. */
   async updateCommand(appId: string, data: UpsertCommandRequest): Promise<AppCommand> {
-    const response = await apiInstance.put<AppCommand>(`/apps/${appId}/commands`, data);
+    const response = await apiInstance.put<AppCommand>(`/app-management/${appId}/commands`, data);
     return response.data;
   }
 
   async deleteCommand(appId: string, commandName: string): Promise<void> {
-    await apiInstance.delete(`/apps/${appId}/commands/${commandName}`, {
+    await apiInstance.delete(`/app-management/${appId}/commands/${commandName}`, {
       params: { commandType: CommandType.COMMAND },
     });
   }
@@ -397,9 +402,12 @@ export class AppsService {
   ): Promise<AppCommand[]> {
     const params: Record<string, string> = { commandType: CommandType.COMMAND };
     if (filter?.commandAccessibility) params['commandAccessibility'] = filter.commandAccessibility;
-    const response = await apiInstance.get<AppCommand[]>(`/apps/channel/${channelId}/commands`, {
-      params,
-    });
+    const response = await apiInstance.get<AppCommand[]>(
+      `/app-management/channel/${channelId}/commands`,
+      {
+        params,
+      },
+    );
     return response.data;
   }
 
@@ -409,7 +417,7 @@ export class AppsService {
     conversationId?: string | null,
     text?: string,
   ): Promise<void> {
-    await apiInstance.post(`/apps/channel/${channelId}/command`, {
+    await apiInstance.post(`/app-management/channel/${channelId}/command`, {
       commandName,
       commandType: CommandType.COMMAND,
       conversationId: conversationId ?? null,
@@ -422,7 +430,7 @@ export class AppsService {
   // Method signatures are kept identical so UI components require no changes.
 
   async getShortcuts(appId: string): Promise<AppShortcut[]> {
-    const response = await apiInstance.get<AppShortcut[]>(`/apps/${appId}/commands`, {
+    const response = await apiInstance.get<AppShortcut[]>(`/app-management/${appId}/commands`, {
       params: { commandType: CommandType.SHORTCUT },
     });
     return response.data;
@@ -447,7 +455,7 @@ export class AppsService {
   /** Create a new shortcut. POST → 409 if the name is already taken. */
   async createShortcut(appId: string, data: UpsertShortcutRequest): Promise<AppShortcut> {
     const response = await apiInstance.post<AppShortcut>(
-      `/apps/${appId}/commands`,
+      `/app-management/${appId}/commands`,
       this.toShortcutPayload(data),
     );
     return response.data;
@@ -456,14 +464,14 @@ export class AppsService {
   /** Update an existing shortcut. PUT → 404 if it doesn't exist. */
   async updateShortcut(appId: string, data: UpsertShortcutRequest): Promise<AppShortcut> {
     const response = await apiInstance.put<AppShortcut>(
-      `/apps/${appId}/commands`,
+      `/app-management/${appId}/commands`,
       this.toShortcutPayload(data),
     );
     return response.data;
   }
 
   async deleteShortcut(appId: string, callbackId: string): Promise<void> {
-    await apiInstance.delete(`/apps/${appId}/commands/${callbackId}`, {
+    await apiInstance.delete(`/app-management/${appId}/commands/${callbackId}`, {
       params: { commandType: CommandType.SHORTCUT },
     });
   }
@@ -475,7 +483,7 @@ export class AppsService {
     const params: Record<string, string> = { commandType: CommandType.SHORTCUT };
     if (filter?.type) params['commandAccessibility'] = filter.type; // GLOBAL | MESSAGE maps 1:1
     const response = await apiInstance.get<AppShortcutWithApp[]>(
-      `/apps/channel/${channelId}/commands`,
+      `/app-management/channel/${channelId}/commands`,
       { params },
     );
     return response.data;
@@ -488,7 +496,7 @@ export class AppsService {
     messageText?: string,
     messageId?: string,
   ): Promise<void> {
-    await apiInstance.post(`/apps/channel/${channelId}/command`, {
+    await apiInstance.post(`/app-management/channel/${channelId}/command`, {
       commandName: callbackId,
       commandType: CommandType.SHORTCUT,
       conversationId: conversationId ?? null,
@@ -501,7 +509,9 @@ export class AppsService {
 
   /** List every permission in the registry (for the selection UI). */
   async getAvailablePermissions(): Promise<AppPermission[]> {
-    const response = await apiInstance.get<{ permissions: AppPermission[] }>('/apps/permissions');
+    const response = await apiInstance.get<{ permissions: AppPermission[] }>(
+      '/app-management/permissions',
+    );
     return response.data.permissions;
   }
 
@@ -509,7 +519,7 @@ export class AppsService {
   async getGrantedPermissions(appId: string): Promise<GrantedPermissionsResponse> {
     try {
       const response = await apiInstance.get<GrantedPermissionsResponse>(
-        `/apps/permissions/${appId}`,
+        `/app-management/permissions/${appId}`,
       );
       return response.data;
     } catch (err: unknown) {
@@ -521,7 +531,7 @@ export class AppsService {
 
   /** Replace the TEMPLATE permissions for an app (Org/Marketplace edit, creator). */
   async setPermissions(appId: string, permissions: string[]): Promise<void> {
-    await apiInstance.post(`/apps/permissions/${appId}`, { permissions });
+    await apiInstance.post(`/app-management/permissions/${appId}`, { permissions });
   }
 
   // ─── Per-install edits (Installed screen, workspace admin) ───────────────────
@@ -532,7 +542,7 @@ export class AppsService {
     data: { webhookUrl?: string },
   ): Promise<{ webhookUrl: string | null }> {
     const response = await apiInstance.patch<{ webhookUrl: string | null }>(
-      `/apps/installed/${installedAppId}`,
+      `/app-management/installed/${installedAppId}`,
       data,
     );
     return response.data;
@@ -546,7 +556,7 @@ export class AppsService {
    */
   async getFetchConfig(installedAppId: string): Promise<FetchConfigResponse> {
     const response = await apiInstance.get<FetchConfigResponse>(
-      `/apps/installed/${installedAppId}/fetch-config`,
+      `/app-management/installed/${installedAppId}/fetch-config`,
     );
     return response.data;
   }
@@ -557,7 +567,7 @@ export class AppsService {
     config: AppFetchConfig,
   ): Promise<{ configured: true; config: AppFetchConfig }> {
     const response = await apiInstance.put<{ configured: true; config: AppFetchConfig }>(
-      `/apps/installed/${installedAppId}/fetch-config`,
+      `/app-management/installed/${installedAppId}/fetch-config`,
       config,
     );
     return response.data;
@@ -565,7 +575,7 @@ export class AppsService {
 
   /** Clear the config, disabling history pulls for this install. */
   async deleteFetchConfig(installedAppId: string): Promise<void> {
-    await apiInstance.delete(`/apps/installed/${installedAppId}/fetch-config`);
+    await apiInstance.delete(`/app-management/installed/${installedAppId}/fetch-config`);
   }
 
   /**
@@ -579,7 +589,7 @@ export class AppsService {
     options?: { config?: AppFetchConfig; channelId?: string },
   ): Promise<FetchConfigTestResult> {
     const response = await apiInstance.post<FetchConfigTestResult>(
-      `/apps/installed/${installedAppId}/fetch-config/test`,
+      `/app-management/installed/${installedAppId}/fetch-config/test`,
       options ?? {},
     );
     return response.data;
@@ -589,7 +599,7 @@ export class AppsService {
   async getInstalledPermissions(installedAppId: string): Promise<GrantedPermissionsResponse> {
     try {
       const response = await apiInstance.get<GrantedPermissionsResponse>(
-        `/apps/installed/${installedAppId}/permissions`,
+        `/app-management/installed/${installedAppId}/permissions`,
       );
       return response.data;
     } catch (err: unknown) {
@@ -601,7 +611,9 @@ export class AppsService {
 
   /** Replace the INSTALL's scoped permissions (installed_app_permissions). */
   async setInstalledPermissions(installedAppId: string, permissions: string[]): Promise<void> {
-    await apiInstance.post(`/apps/installed/${installedAppId}/permissions`, { permissions });
+    await apiInstance.post(`/app-management/installed/${installedAppId}/permissions`, {
+      permissions,
+    });
   }
 
   /**
@@ -609,7 +621,7 @@ export class AppsService {
    * PENDINGDELETE) without resetting to the app template. Backs "Apply & activate".
    */
   async activateInstalledPermissions(installedAppId: string): Promise<void> {
-    await apiInstance.post(`/apps/installed/${installedAppId}/permissions/activate`);
+    await apiInstance.post(`/app-management/installed/${installedAppId}/permissions/activate`);
   }
 
   /**
@@ -622,7 +634,7 @@ export class AppsService {
     resourceType: string,
   ): Promise<AttachedResource[]> {
     const response = await apiInstance.get<{ items: AttachedResource[] }>(
-      `/apps/installed/${installedAppId}/resources/${resourceType}`,
+      `/app-management/installed/${installedAppId}/resources/${resourceType}`,
     );
     return response.data.items;
   }
@@ -638,7 +650,7 @@ export class AppsService {
     changes: { added: string[]; removed: string[] },
   ): Promise<AttachedResource[]> {
     const response = await apiInstance.patch<{ items: AttachedResource[] }>(
-      `/apps/installed/${installedAppId}/resources/${resourceType}`,
+      `/app-management/installed/${installedAppId}/resources/${resourceType}`,
       changes,
     );
     return response.data.items;
@@ -650,7 +662,7 @@ export class AppsService {
     commandType: CommandType = CommandType.COMMAND,
   ): Promise<AppCommand[]> {
     const response = await apiInstance.get<AppCommand[]>(
-      `/apps/installed/${installedAppId}/commands`,
+      `/app-management/installed/${installedAppId}/commands`,
       { params: { commandType } },
     );
     return response.data;

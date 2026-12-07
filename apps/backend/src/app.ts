@@ -51,26 +51,14 @@ import vespaSearchRoutes from '@/routes/vespaSearch';
 // Disabled (LLM)
 // import assistantRouteRoutes from '@/routes/assistantRoute';
 import { dashboardClawRouter } from '@/routes/dashboardClaw';
-// Disabled (LLM)
-// import summarizeRoutes from '@/routes/summarize';
 import { registerPrivateBackfillRoutes } from '@/routes/privateBackfillRoutes';
 // Disabled (LLM)
-// import aiRoutes from '@/routes/aiRoutes';
 // import adminBackfillRoutes from '@/routes/adminBackfill';
 import canvasRoutes from '@/routes/canvas';
 import { dashboardRouter } from '@/routes/dashboard';
 import unifiedBotRoutes from '@/routes/unifiedBotRoutes';
-// Disabled (LLM)
-// import emailClassificationRoutes from '@/routes/emailClassification';
-// Disabled (LLM)
-// import priorityClassificationRoutes from '@/routes/priorityClassificationRoutes';
-// Disabled (LLM)
-// import deskReportPanelRoutes from '@/routes/deskReportPanelRoutes';
-// import aiRetriggerRoutes from '@/routes/aiRetriggerRoutes';
-// Disabled (LLM)
-// import { tagRoutes, registerDeskEmailTags } from '@/tags';
-// Disabled (LLM)
-// import { tagGenerationPipeline } from '@/tags/pipeline';
+import { registerDeskEmailTags } from '@/tags';
+import { tagGenerationPipeline } from '@/tags/pipeline';
 import { automationRoutes, initializeAutomations } from '@/automations';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
@@ -110,13 +98,13 @@ import { scheduledMessageQueue } from '@/queues/scheduledMessageQueue';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
+import { autoDraftQueue } from '@/queues/autoDraftQueue';
 // Disabled (LLM)
-// import { autoDraftQueue } from '@/queues/autoDraftQueue';
 // import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
 import { initStorage } from '@/services/storage';
 
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
-import { appRoutes } from '@/apps';
+import { appManagementRoutes, appRoutes } from '@/apps';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import { createApp } from '@/framework/createApp';
 import { mountApi, mountInternalApi } from '@/framework/api';
@@ -217,13 +205,6 @@ export class App {
 
     // Commit analysis routes (auth and ACL required)
 
-    // Disabled (LLM)
-    // this.app.use('/api/channels/:channelId/classification', authMiddleware.authenticate, emailClassificationRoutes);
-    // Disabled (LLM)
-    // this.app.use('/api/channels/:channelId/priority-classification', authMiddleware.authenticate, priorityClassificationRoutes);
-    // Disabled (LLM)
-    // this.app.use('/api/desk-report', authMiddleware.authenticate, deskReportPanelRoutes);
-    // this.app.use('/api/channels/:channelId/ai-retrigger', authMiddleware.authenticate, aiRetriggerRoutes);
 
     // Meet callback route (API key auth - called by SAM service)
 
@@ -311,6 +292,9 @@ export class App {
     // With the ingress transit proxy deployed, every /api/apps call must come through it.
     // (Typed /apps routes get the same check from the framework.)
     this.app.use('/api/apps', requireTransitProxyIngress, appRoutes);
+    // The dashboard side of Xyne Apps (a user's login): kept out of /api/apps, which goes through the ingress
+    // transit proxy (bot traffic only). The typed ones are under api.appManagement.
+    this.app.use('/api/app-management', appManagementRoutes);
     // /api/internal/transit-proxy is typed (api/internal/transitProxy.controller.ts).
 
     // Internal S2S endpoints (trusted service-to-service calls)
@@ -388,9 +372,6 @@ export class App {
     // Memory routes (auth handled internally by dualAuthenticate middleware)
     this.app.use('/api/memory', memoryRoutes);
 
-    // AI routes (auth required)
-    // Disabled (LLM)
-    // this.app.use('/api/ai', authMiddleware.authenticate, aiRoutes);
 
     // Generic query route (auth required)
 
@@ -401,8 +382,6 @@ export class App {
 
 
     // Summarization routes (auth required, uses JAF agent)
-    // Disabled (LLM)
-    // this.app.use('/api/summarize', authMiddleware.authenticate, summarizeRoutes);
 
 
 
@@ -627,9 +606,8 @@ export class App {
       // logger.info('Initializing entity extraction queue...');
       // await entityExtractionQueue.initialize();
 
-      // Disabled (LLM)
-      // logger.info('Initializing auto draft queue...');
-      // await autoDraftQueue.initialize();
+      logger.info('Initializing auto draft queue...');
+      await autoDraftQueue.initialize();
     }
 
     logger.info('Initializing automations module (registries + queue producers)...');
@@ -796,12 +774,11 @@ export class App {
     const { heicRenditionQueue } = await import('@/queues/heicRenditionQueue');
     await heicRenditionQueue.initialize();
 
-    // Disabled (LLM)
-    // if (config.enableTagGenerationPipeline) {
-    //   logger.info('Initializing tag generation pipeline queue (producer)...');
-    //   registerDeskEmailTags(tagGenerationPipeline);
-    //   await tagGenerationPipeline.connectQueue();
-    // }
+    if (config.enableTagGenerationPipeline) {
+      logger.info('Initializing tag generation pipeline queue (producer)...');
+      registerDeskEmailTags(tagGenerationPipeline);
+      await tagGenerationPipeline.connectQueue();
+    }
 
     // Nightly automated Slack migration cron (runs only on migration pod)
     // Disabled (all workers)
@@ -864,8 +841,7 @@ export class App {
       await emailClassificationQueue.close();
 
       // Close auto draft queue
-      // Disabled (LLM)
-      // await autoDraftQueue.close();
+      await autoDraftQueue.close();
 
       // Close call transcription queue
       await callTranscriptionQueue.close();
@@ -878,8 +854,7 @@ export class App {
       // await radarQueue.close();
 
       // Close tag generation pipeline queue
-      // Disabled (LLM)
-      // await tagGenerationPipeline.close();
+      await tagGenerationPipeline.close();
 
       const { shutdownWorkflows } = await import('@/workflowsV2/runtime');
       await shutdownWorkflows();

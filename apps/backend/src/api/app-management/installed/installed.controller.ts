@@ -1,4 +1,4 @@
-import { xyneApps } from '@/api/apps/xyne-apps.access';
+import { xyneApps } from '@/api/app-management/xyne-apps.access';
 import { AccessType, AppPermissionStatus, api } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { CommandType } from '@/database/repositories/appCommandRepository';
@@ -25,8 +25,8 @@ function requireWorkspaceId(user: AuthenticatedUser | undefined, message: string
   return workspaceId;
 }
 
-/** PATCH /apps/installed/:installedAppId: the outbound webhook URL of the caller's install. */
-export const updateInstalledApp = controller(api.apps.installed.update, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** PATCH /app-management/installed/:installedAppId: the outbound webhook URL of the caller's install. */
+export const updateInstalledApp = controller(api.appManagement.installed.update, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const { webhookUrl } = input.body;
@@ -49,8 +49,8 @@ export const updateInstalledApp = controller(api.apps.installed.update, { checks
   }
 });
 
-/** GET /apps/installed/:installedAppId/permissions: the INSTALL's permissions with approval statuses. */
-export const getInstalledPermissions = controller(api.apps.installed.permissions, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/installed/:installedAppId/permissions: the INSTALL's permissions with approval statuses. */
+export const getInstalledPermissions = controller(api.appManagement.installed.permissions, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
@@ -85,8 +85,8 @@ export const getInstalledPermissions = controller(api.apps.installed.permissions
   }
 });
 
-/** POST /apps/installed/:installedAppId/permissions: replace the INSTALL's permissions (no version bump). */
-export const setInstalledPermissions = controller(api.apps.installed.permissionsSet, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/installed/:installedAppId/permissions: replace the INSTALL's permissions (no version bump). */
+export const setInstalledPermissions = controller(api.appManagement.installed.permissionsSet, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
@@ -98,8 +98,8 @@ export const setInstalledPermissions = controller(api.apps.installed.permissions
   }
 });
 
-/** POST /apps/installed/:installedAppId/permissions/activate: pending edits to approved, deletions applied. */
-export const activateInstalledPermissions = controller(api.apps.installed.permissionsActivate, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** POST /app-management/installed/:installedAppId/permissions/activate: pending edits to approved, deletions applied. */
+export const activateInstalledPermissions = controller(api.appManagement.installed.permissionsActivate, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
@@ -112,8 +112,8 @@ export const activateInstalledPermissions = controller(api.apps.installed.permis
   }
 });
 
-/** GET /apps/installed/:installedAppId/commands?commandType=: the INSTALL's snapshot, scoped to the caller's workspace. */
-export const listInstalledCommands = controller(api.apps.installed.commands, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/installed/:installedAppId/commands?commandType=: the INSTALL's snapshot, scoped to the caller's workspace. */
+export const listInstalledCommands = controller(api.appManagement.installed.commands, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
@@ -143,8 +143,8 @@ async function currentAttachedItems(installedAppId: string, workspaceId: string,
   return ids.length ? resource.describe(ids, workspaceId) : [];
 }
 
-/** GET /apps/installed/:installedAppId/resources/:resourceType */
-export const listAttachedResources = controller(api.apps.installed.resources, { checks: xyneApps(AccessType.READ) }, async (input) => {
+/** GET /app-management/installed/:installedAppId/resources/:resourceType */
+export const listAttachedResources = controller(api.appManagement.installed.resources, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const { install, resource, workspaceId } = await resolveAttachable(input.params, input.user);
     return { resourceType: resource.kind, items: await currentAttachedItems(install.id, workspaceId, resource) };
@@ -154,11 +154,11 @@ export const listAttachedResources = controller(api.apps.installed.resources, { 
 });
 
 /**
- * PATCH /apps/installed/:installedAppId/resources/:resourceType: a delta (added / removed ids)
+ * PATCH /app-management/installed/:installedAppId/resources/:resourceType: a delta (added / removed ids)
  * rather than the whole set, effective at once. An id in both ends up attached (the repository
  * deletes before it creates).
  */
-export const setAttachedResources = controller(api.apps.installed.resourcesSet, { checks: xyneApps(AccessType.ADMIN) }, async (input) => {
+export const setAttachedResources = controller(api.appManagement.installed.resourcesSet, { checks: xyneApps(AccessType.ADMIN) }, async (input) => {
   try {
     const added = [...new Set(input.body.added ?? [])];
     const removed = [...new Set(input.body.removed ?? [])];
@@ -190,10 +190,10 @@ const installNotFound = () =>
   new ContractError(404, { error: 'Installed app not found in this workspace', code: 'INSTALLED_APP_NOT_FOUND' });
 
 /**
- * GET /apps/installed/:installedAppId/fetch-config: the stored config (secrets redacted), or a
+ * GET /app-management/installed/:installedAppId/fetch-config: the stored config (secrets redacted), or a
  * default derived from the install's webhook URL when none is stored; `configured` tells which.
  */
-export const getFetchConfig = controller(api.apps.installed.fetchConfig, { checks: xyneApps(AccessType.READ) }, async (input) => {
+export const getFetchConfig = controller(api.appManagement.installed.fetchConfig, { checks: xyneApps(AccessType.READ) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
@@ -223,8 +223,8 @@ export const getFetchConfig = controller(api.apps.installed.fetchConfig, { check
   }
 });
 
-/** DELETE /apps/installed/:installedAppId/fetch-config: turns history pulls off for this install. */
-export const deleteFetchConfig = controller(api.apps.installed.fetchConfigDelete, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
+/** DELETE /app-management/installed/:installedAppId/fetch-config: turns history pulls off for this install. */
+export const deleteFetchConfig = controller(api.appManagement.installed.fetchConfigDelete, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);

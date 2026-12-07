@@ -524,7 +524,7 @@ export class ConversationService {
     conversationId: string;
   }): Promise<void> {
     try {
-      await apiInstance.post('/apps/chat/action', data);
+      await apiInstance.post('/app-management/chat/action', data);
     } catch (error) {
       if (error instanceof AxiosError && error.response?.data) {
         const errorData = error.response.data as unknown;

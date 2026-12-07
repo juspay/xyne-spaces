@@ -4,11 +4,9 @@ import { TicketController } from '../controllers/ticketController';
 import { AnalyticsController } from '../controllers/analyticsController';
 import { KanbanTicketController } from '../controllers/kanbanTicketController';
 import { uploadMultiple } from '../middleware/upload';
-// Disabled (LLM)
-// import { validate } from '../middleware/validation';
-// Disabled (LLM)
-// import { ticketDuplicateCheckSchema } from '../validators/ticketDuplicateValidator';
-// import { ticketBoardSuggestionSchema, ticketFieldSuggestionsSchema } from '../validators/ticketBoardValidator';
+import { validate } from '../middleware/validation';
+import { ticketDuplicateCheckSchema } from '../validators/ticketDuplicateValidator';
+import { ticketBoardSuggestionSchema, ticketFieldSuggestionsSchema } from '../validators/ticketBoardValidator';
 import { ReleaseReportController } from '@/controllers/releaseReportController';
 import { DeskThreadCanvasController } from '@/controllers/deskThreadCanvasController';
 import { authorize } from '@/middleware/authorize';
@@ -56,11 +54,10 @@ router.patch('/:ticketId', ticketController.updateTicket);
 
 // Workflow metrics for tickets dashboard
 router.get('/workflow-metrics', analyticsAuthMiddleware.requireWorkspaceContext, analyticsController.getWorkflowMetrics);
-// Disabled (LLM)
-// router.post('/duplicates', validate(ticketDuplicateCheckSchema), ticketController.checkDuplicateTickets);
-// router.post('/:ticketId/duplicates/recheck', ticketController.recheckTicketDuplicates);
-// router.post('/suggest-board', validate(ticketBoardSuggestionSchema), ticketController.suggestBoard);
-// router.post('/suggest-fields', validate(ticketFieldSuggestionsSchema), ticketController.suggestFields);
+router.post('/duplicates', validate(ticketDuplicateCheckSchema), ticketController.checkDuplicateTickets);
+router.post('/:ticketId/duplicates/recheck', ticketController.recheckTicketDuplicates);
+router.post('/suggest-board', validate(ticketBoardSuggestionSchema), ticketController.suggestBoard);
+router.post('/suggest-fields', validate(ticketFieldSuggestionsSchema), ticketController.suggestFields);
 
 // Active tags for the ticket's latest reply, grouped by category with configured color
 router.get('/:ticketId/latest-email-tags', ticketController.getLatestEmailTags);
@@ -68,8 +65,7 @@ router.get('/:ticketId/latest-email-tags', ticketController.getLatestEmailTags);
 router.post('/:ticketId/attachments/from-conversation', ticketController.addAttachmentsFromConversation);
 
 // Ozonetel call recording → transcript attachment (manual trigger from the call thread)
-// Disabled (LLM)
-// router.post('/:ticketId/emails/:emailId/summarize', ticketController.summarizeCallTranscript);
+router.post('/:ticketId/emails/:emailId/summarize', ticketController.summarizeCallTranscript);
 
 router.post(
   '/:ticketId/release-report/publish',

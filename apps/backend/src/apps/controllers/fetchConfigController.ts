@@ -71,7 +71,7 @@ export class FetchConfigController {
   }
 
   /**
-   * PUT /apps/installed/:installedAppId/fetch-config
+   * PUT /app-management/installed/:installedAppId/fetch-config
    * Body is the config itself, validated by the shared schema. Secret header
    * values arrive redacted unless the admin retyped them — see
    * preserveRedactedSecrets.
@@ -141,7 +141,7 @@ export class FetchConfigController {
   };
 
   /**
-   * POST /apps/installed/:installedAppId/fetch-config/test
+   * POST /app-management/installed/:installedAppId/fetch-config/test
    *
    * One real, signed request over a recent 24-hour window, with nothing
    * ingested. Exists because the alternative is configuring blind and

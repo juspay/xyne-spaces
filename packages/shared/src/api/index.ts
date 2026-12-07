@@ -1,5 +1,6 @@
 import { defineAuth, route } from '../enc-contracts/api-route.js';
 import { apps } from './apps/index.js';
+import { appManagement } from './app-management/index.js';
 import { activityAliases } from './activity-aliases/index.js';
 import { clientEvents } from './client-events/index.js';
 import { emojis } from './emojis/index.js';
@@ -26,6 +27,9 @@ import { userAssignmentState } from './user-assignment-state/index.js';
 import { userGroups } from './user-groups/index.js';
 import { forms } from './forms/index.js';
 import { deskMetrics } from './desk-metrics/index.js';
+import { deskReport } from './desk-report/index.js';
+import { ai } from './ai/index.js';
+import { summarize } from './summarize/index.js';
 import { users } from './users/index.js';
 import { userManagement } from './user-management/index.js';
 import { calendar } from './calendar/index.js';
@@ -101,6 +105,7 @@ import { flow } from './flow/index.js';
  */
 export const api = route('', {
   apps,
+  appManagement,
   activityAliases,
   clientEvents,
   emojis,
@@ -127,6 +132,9 @@ export const api = route('', {
   userGroups,
   forms,
   deskMetrics,
+  deskReport,
+  ai,
+  summarize,
   users,
   userManagement,
   calendar,
@@ -202,40 +210,20 @@ export const api = route('', {
  * missing one is a type error); the backend reads each route's login from here.
  */
 export const auth = defineAuth(api, {
+  // The bot API: a bot token, through the ingress transit proxy (every /api/apps request goes through it).
   apps: {
-    botChannels: 'session',
     calls: 'app',
-    channel: {
-      commands: 'session',
-      deskChannelConfig: 'app',
-      info: 'app',
-      list: 'app',
-      openDm: 'app',
-      update: 'app',
-    },
+    channel: 'app',
     chat: 'app',
-    commands: 'session',
-    commandsCreate: 'session',
-    commandsDelete: 'session',
-    commandsUpdate: 'session',
-    configureWebhook: 'session',
-    create: 'session',
     files: 'app',
     guests: 'app',
-    incomingWebhooks: 'session',
-    install: 'session',
-    installed: 'session',
-    orgNames: 'session',
-    permissions: 'session',
-    projectBoards: 'session',
-    promote: 'session',
-    regenerateJwt: 'session',
-    signingSecret: 'session',
     slack: 'slack-app',
     ticket: 'app',
     user: 'app',
     usergroups: 'app',
   },
+  // The dashboard side of Xyne Apps: a user's login, never through the transit proxy.
+  appManagement: 'session',
   activityAliases: 'session',
   clientEvents: 'session',
   emojis: 'session',
@@ -277,6 +265,9 @@ export const auth = defineAuth(api, {
   userGroups: 'session',
   forms: 'session',
   deskMetrics: { claw: 'user-or-app', aggregate: 'session', desks: 'session' },
+  deskReport: 'session',
+  ai: 'session',
+  summarize: 'session',
   users: 'session',
   userManagement: 'session',
   calendar: {

@@ -64,8 +64,8 @@ export const series = route('/series', {
    * time changes cascade to all SCHEDULED instances; a new recurrence rule regenerates them.
    */
   update: {
-    method: 'PATCH',
-    path: '/:seriesId',
+    method: 'POST',
+    path: '/:seriesId/update',
     params: z.object({ seriesId: z.string().min(1) }),
     body: z
       .object({

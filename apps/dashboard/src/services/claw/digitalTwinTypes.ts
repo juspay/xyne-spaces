@@ -12,6 +12,18 @@ export interface DigitalTwinBackfillEntry {
   to: string;
   cursor: string;
   complete: boolean;
+  /** Set while the user has paused this (incomplete) source. */
+  pausedAt?: string;
+}
+
+export type DigitalTwinRespondPolicy = 'always' | 'learned';
+
+export interface DigitalTwinMemoryFile {
+  name: string;
+  content: string;
+  loadInPrompt: boolean;
+  updatedBy: string | null;
+  updatedAt: string;
 }
 
 export interface DigitalTwinStatus {
@@ -26,8 +38,12 @@ export interface DigitalTwinStatus {
   responseSuffix: string;
   /** "manual" (review queue) or "auto" (retain high-confidence candidates). */
   memoryApprovalMode: string;
+  /** "always" replies every time; "learned" follows the user's own reply behaviour. */
+  respondPolicy?: DigitalTwinRespondPolicy;
   /** Min curator confidence (0–1) required to auto-approve a candidate. */
   memoryAutoApproveMinScore: number;
+  /** True while a manual memory delete is running in the background. */
+  memoryDeleteInProgress?: boolean;
 }
 
 export interface DigitalTwinEstimate {

@@ -2,7 +2,6 @@ import { type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { PencilEditBox } from '@xyne/icons';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
-import { useClawOrgManageAccess } from '@/hooks/useClawOrganization';
 import { useAuth } from '@/hooks/useAuth';
 import { NAV_ITEMS } from '../AIScreen/AISidebar';
 import { QUICK_NAV_ROW_CLASS, QuickNavList } from './RailQuickNav';
@@ -18,11 +17,8 @@ export const XyneAIQuickMenu = ({
 }): ReactElement => {
   const { user } = useAuth();
   const { isAdmin } = useClawAdminAccessQuery(user?.id);
-  const { canManage: canManageOrg } = useClawOrgManageAccess();
 
-  const items = NAV_ITEMS.filter(
-    item => (!item.adminOnly || isAdmin) && (!item.orgManagerOnly || canManageOrg),
-  );
+  const items = NAV_ITEMS.filter(item => !item.adminOnly || isAdmin);
 
   const handleClick = (label: string): void => {
     onNavigate?.(label);
