@@ -220,7 +220,7 @@ const ChatView = (): ReactElement => {
     isExternalChatActive;
   const { isNarrower: isNarrowView, isMeasured: isSecondaryPanelMeasured } = useIsNarrowerThan(
     chatViewContainerRef,
-    700,
+    900,
     showSecondaryPanel,
   );
   const showMeasuredSecondaryPanel = showSecondaryPanel && isSecondaryPanelMeasured;
@@ -230,7 +230,7 @@ const ChatView = (): ReactElement => {
   // ConversationPanelV2, because the restructured render below always places
   // ConversationPanelV2 in the same PanelGroup > Panel position regardless of
   // shouldStack. The flag only controls how the *secondary* panel is shown
-  // (overlay vs side-by-side). Original 700 px threshold restored.
+  // (overlay vs side-by-side).
   const shouldStack = isNarrowView || shouldStackThreadFromParent;
 
   // Percentages — bare numbers are read as pixels by react-resizable-panels.
