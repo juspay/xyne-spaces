@@ -177,7 +177,7 @@ export class NotionApiCollector {
    * Who the token belongs to — checked before a long run. A personal access token's bot is owned by
    * the person who created it (`bot.owner.user`); an integration token's by the workspace.
    */
-  async whoAmI(): Promise<{ name: string; workspace?: string; personal: boolean; ownerId?: string; ownerEmail?: string }> {
+  async whoAmI(): Promise<{ name: string; workspace?: string; workspaceId?: string; personal: boolean; ownerId?: string; ownerEmail?: string }> {
     const me = await this.request('GET', '/users/me');
     const owner = me.bot?.owner;
     const personal = owner?.type === 'user' && Boolean(owner.user?.id);
@@ -185,7 +185,7 @@ export class NotionApiCollector {
     if (personal && !ownerEmail) {
       ownerEmail = (await this.request('GET', `/users/${owner.user.id}`).catch(() => undefined))?.person?.email;
     }
-    return { name: me.name ?? 'token', workspace: me.bot?.workspace_name, personal, ownerId: personal ? bare(owner.user.id) : undefined, ownerEmail: ownerEmail?.toLowerCase() };
+    return { name: me.name ?? 'token', workspace: me.bot?.workspace_name, workspaceId: me.bot?.workspace_id ? bare(me.bot.workspace_id) : undefined, personal, ownerId: personal ? bare(owner.user.id) : undefined, ownerEmail: ownerEmail?.toLowerCase() };
   }
 
   // -------------------------------------------------------------------------------------------

@@ -68,9 +68,16 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
 
     // The personal access token they pasted before going to Notion: every import uses both.
     const sealed = state.p ? await notionJobStore.takePersonalToken(state.p) : null;
-    const held = sealed ? (JSON.parse(decrypt(sealed)) as PersonalTokenPass & { u: string }) : null;
+    const held = sealed ? (JSON.parse(decrypt(sealed)) as PersonalTokenPass & { u: string; wid?: string; wname?: string }) : null;
     if (!held || held.u !== state.u) {
       return html(finishPage('Link expired', 'Your personal access token is no longer held (it waits 10 minutes). Go back to Spaces → Migrations → Notion, paste it and continue to Notion again.', false), { status: 400 });
+    }
+    // Content comes from the token and people/access from OAuth: both must be the same Notion workspace.
+    // Notion's consent page opens on the last-used workspace, so a wrong pick is easy.
+    const oauthWid = token.workspace_id ? token.workspace_id.replace(/-/g, '') : undefined;
+    const sameWorkspace = held.wid && oauthWid ? held.wid === oauthWid : !held.wname || held.wname === token.workspace_name;
+    if (!sameWorkspace) {
+      return html(finishPage('Different Notion workspace', `Your personal access token is for “${held.wname ?? 'another workspace'}”, but you connected “${token.workspace_name ?? 'another workspace'}”. Nothing was imported. Go back to Spaces, paste the token again and pick “${held.wname ?? 'the same workspace'}” in Notion's workspace menu.`, false), { status: 400 });
     }
     const personal: PersonalTokenPass = { token: held.token };
 
@@ -120,9 +127,9 @@ export const notionCombinedImport = controller(api.notionMigration.combinedImpor
   const oauth = oauthConfig();
   if (!oauth) throw new ContractError(503, { error: 'NOTION_OAUTH_NOT_CONFIGURED', message: 'Notion sign-in is not set up on this server.' });
   const user = input.user!;
-  const { token } = await checkPersonalToken(input.body.token, user);
+  const { token, me } = await checkPersonalToken(input.body.token, user);
   const held = crypto.randomBytes(16).toString('hex');
-  await notionJobStore.holdPersonalToken(held, encrypt(JSON.stringify({ token, u: user.id })), STATE_TTL_MS / 1000);
+  await notionJobStore.holdPersonalToken(held, encrypt(JSON.stringify({ token, u: user.id, wid: me.workspaceId, wname: me.workspace })), STATE_TTL_MS / 1000);
   const state = signState({ u: user.id, w: user.workspaceId!, e: user.email, x: Date.now() + STATE_TTL_MS, n: crypto.randomBytes(8).toString('hex'), p: held });
   return { url: `${NOTION_AUTHORIZE}?${new URLSearchParams({ client_id: oauth.clientId, response_type: 'code', owner: 'user', redirect_uri: oauth.redirectUri, state })}` };
 });
