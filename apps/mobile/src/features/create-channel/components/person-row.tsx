@@ -64,7 +64,7 @@ export const PersonRow = memo(function PersonRow({
          * badge, which draws its state at once instead of animating into it
          * at the list's edge.
          */}
-        <Checkbox.Mark
+        <Checkbox
           key={person.id}
           checked={checked}
           size={BADGE_SIZE}

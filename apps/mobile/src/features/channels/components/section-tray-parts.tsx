@@ -139,7 +139,7 @@ export function ChannelOption({ id, checked, onToggle }: ChannelOptionProps): Re
           <HashIcon size={CHANNEL_GLYPH_SIZE} color={muted} />
         )
       }
-      trailing={<Checkbox.Mark checked={checked} />}
+      trailing={<Checkbox checked={checked} />}
       onPress={() => onToggle(id)}
     />
   );

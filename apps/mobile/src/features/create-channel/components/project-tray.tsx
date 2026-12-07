@@ -96,7 +96,7 @@ function ProjectTrayView({
             label={project.name}
             highlighted={project.id === selectedId}
             leading={<Folder size={ICON_SIZE} color={muted} strokeWidth={1.8} />}
-            trailing={<Radio.Mark checked={project.id === selectedId} />}
+            trailing={<Radio checked={project.id === selectedId} />}
             onPress={() => {
               onSelect(project.id);
               close();

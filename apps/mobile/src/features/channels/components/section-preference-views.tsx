@@ -30,7 +30,7 @@ export function SectionFilterView(): ReactElement {
             label={option.label}
             {...(option.description !== undefined ? { description: option.description } : {})}
             highlighted={selected}
-            trailing={<Radio.Mark checked={selected} />}
+            trailing={<Radio checked={selected} />}
             onPress={() => {
               if (!selected) group?.setFilter(option.value);
               goBack();
@@ -63,7 +63,7 @@ export function SectionSortView(): ReactElement {
             key={option.label}
             label={option.label}
             highlighted={selected}
-            trailing={<Radio.Mark checked={selected} />}
+            trailing={<Radio checked={selected} />}
             onPress={() => {
               if (!selected) group?.setSort(option.value);
               goBack();

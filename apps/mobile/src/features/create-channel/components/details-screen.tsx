@@ -142,7 +142,7 @@ export function DetailsScreen(): ReactElement {
               subtitle='Only its members can see it'
               checked={visibility === 'PRIVATE'}
               onPress={() => chooseVisibility('PRIVATE')}
-              trailing={<Radio.Mark checked={visibility === 'PRIVATE'} />}
+              trailing={<Radio checked={visibility === 'PRIVATE'} />}
             />
             <SettingsRow
               leading={<SettingsIconTile icon={Globe} color='blue' />}
@@ -150,7 +150,7 @@ export function DetailsScreen(): ReactElement {
               subtitle='Anyone in the workspace can join'
               checked={visibility === 'PUBLIC'}
               onPress={() => chooseVisibility('PUBLIC')}
-              trailing={<Radio.Mark checked={visibility === 'PUBLIC'} />}
+              trailing={<Radio checked={visibility === 'PUBLIC'} />}
             />
           </SettingsCard>
         </View>

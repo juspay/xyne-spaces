@@ -21,7 +21,7 @@ const RING_WIDTH = 2;
 /** How far in the ring's centre line sits from the edge, at rest; it draws in one more as it fills. */
 const RING_INSET = 1;
 
-export type RadioMarkProps = {
+export type RadioProps = {
   checked: boolean;
   /** The ring's outer diameter. Default 20. */
   size?: number;
@@ -45,13 +45,13 @@ export type RadioMarkProps = {
  * Purely visual: the row around it carries the press and the accessibility
  * state.
  */
-function Mark({
+export function Radio({
   checked,
   size = DEFAULT_SIZE,
   color,
   checkedColor,
   style,
-}: RadioMarkProps): ReactElement {
+}: RadioProps): ReactElement {
   const { theme } = useUniwind();
   const accent = useCSSVariable('--color-spaces-accent') as string;
   const resting = color ?? RESTING_COLOR[theme === 'dark' ? 'dark' : 'light'];
@@ -114,5 +114,3 @@ function Mark({
     </View>
   );
 }
-
-export const Radio = { Mark };

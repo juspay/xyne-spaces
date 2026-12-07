@@ -40,7 +40,7 @@ const CUTOUT_SWEEP = 0.75;
 /** How much wider than its box a badge's view is, so its ring isn't clipped: 24 for 21. */
 const CUTOUT_VIEW_RATIO = 24 / 21;
 
-export type CheckboxMarkProps = {
+export type CheckboxProps = {
   checked: boolean;
   /** The box's side. Default 20. */
   size?: number;
@@ -72,7 +72,7 @@ export type CheckboxMarkProps = {
  * Purely visual: the row around it carries the press and the accessibility
  * state.
  */
-function Mark({
+export function Checkbox({
   checked,
   size = DEFAULT_SIZE,
   color,
@@ -80,7 +80,7 @@ function Mark({
   checkColor,
   cutoutColor,
   style,
-}: CheckboxMarkProps): ReactElement {
+}: CheckboxProps): ReactElement {
   const { theme } = useUniwind();
   const accent = useCSSVariable('--color-spaces-accent') as string;
   const onAccent =
@@ -202,5 +202,3 @@ function Mark({
     </View>
   );
 }
-
-export const Checkbox = { Mark };
