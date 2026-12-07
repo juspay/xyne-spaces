@@ -191,12 +191,16 @@ export function useZero(): Zero {
 
           const encryptsArgs =
             keyring && apiClientEncryptionEnabled && getClientManifest() && findMutatorRule(getClientManifest()!, mutationName);
+          // Exactly one place encrypts the args: the sync socket where it is installed (dashboard),
+          // this hook otherwise (mobile).
+          const socketEncryptsArgs = Boolean(encryptsArgs) && isSyncEncryptionInstalled();
+          const hookEncryptsArgs = Boolean(encryptsArgs) && !socketEncryptsArgs;
 
           // The sync socket encrypts the args of mutations that have a manifest rule as the frame
           // is sent, so the mutation goes to Zero at once with its plaintext args. A manifest
           // published since this tab fetched its own is rejected with ENC_MANIFEST_STALE (the
           // mutation is rolled back): refetch it and send once more, as the REST interceptor does for a 409.
-          if (encryptsArgs && isSyncEncryptionInstalled()) {
+          if (socketEncryptsArgs) {
             const request = mutationRequest as Parameters<Zero['mutate']>[0];
             const first = target.mutate(request);
             const server = first.server.then(async serverResult => {
@@ -211,10 +215,9 @@ export function useZero(): Zero {
             return result;
           }
 
-          // A client whose sync socket does not encrypt (mobile): encrypt the fields the rule has
-          // the client encrypt (clientEncryptsField) here; the local (optimistic) run of this
-          // mutation keeps its plaintext args.
-          if (encryptsArgs) {
+          // Encrypt the fields the rule has the client encrypt (clientEncryptsField) here; the local
+          // (optimistic) run of this mutation keeps its plaintext args.
+          if (hookEncryptsArgs && keyring) {
             const plainArgs = mutationRequest.args;
 
             // Encrypts with the manifest held right now and sends.
