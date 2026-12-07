@@ -5,11 +5,11 @@ import Animated from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar, tileGradient } from '@/src/design-system';
+import type { ShakeAnimatedStyle } from '@/src/features/people-picker';
 import { SettingsCard } from '@/src/features/settings/settings-list';
 import { HashIcon } from '@/src/ui/icons';
 
 import type { HandleStatus } from '../hooks/use-handle-check';
-import type { ShakeAnimatedStyle } from '../hooks/use-shake';
 import { CHANNEL_NAME_MIN_LENGTH } from '../model/channel-fields';
 
 const TILE_SIZE = 56;

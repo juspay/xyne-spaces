@@ -17,7 +17,7 @@ import { useUser } from '@/src/hooks/useUsers';
 import { AvatarFace } from '@/src/ui/avatar';
 import { haptics } from '@/src/utils/haptics';
 
-import { createChannelDraft$, tapPersonChip } from '../state/draft-store';
+import type { PeopleSelection } from '../state/people-selection';
 
 export const CHIP_HEIGHT = 32;
 /** The avatar fills the chip's height: a circle at its start. */
@@ -40,9 +40,15 @@ const ARM_TIMING = { duration: 120 } satisfies WithTimingConfig;
  * place. A second tap removes them. Tapping another chip moves the arming
  * there.
  */
-export function SelectedChip({ id }: { id: string }): ReactElement {
+export function SelectedChip({
+  id,
+  selection,
+}: {
+  id: string;
+  selection: PeopleSelection;
+}): ReactElement {
   const person = useUser(id);
-  const armed = useValue(() => createChannelDraft$.armedChipId.get() === id);
+  const armed = useValue(() => selection.state$.armedChipId.get() === id);
   const surface = useCSSVariable(cssVar('surface')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
@@ -68,7 +74,7 @@ export function SelectedChip({ id }: { id: string }): ReactElement {
         accessibilityHint={armed ? 'Removes them' : 'Tap again to remove them'}
         onPress={() => {
           void haptics.selection();
-          tapPersonChip(id);
+          selection.tapPersonChip(id);
         }}
       >
         <Animated.View style={[styles.chip, chipAnimatedStyle]}>

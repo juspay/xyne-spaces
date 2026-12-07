@@ -16,16 +16,22 @@ import { useUser } from '@/src/hooks/useUsers';
 import { Avatar } from '@/src/ui';
 import { haptics } from '@/src/utils/haptics';
 
-import { createChannelDraft$, removePerson } from '../state/draft-store';
+import type { PeopleSelection } from '../state/people-selection';
 
 const AVATAR_SIZE = 40;
 
 /**
- * Who the channel starts with, each removable, and a way back to add more.
+ * Who something starts with, each removable, and a way back to add more.
  * With nobody picked it is just that way back.
  */
-export function MembersCard({ onAddPeople }: { onAddPeople: () => void }): ReactElement {
-  const order = useValue(createChannelDraft$.order);
+type MembersCardProps = {
+  selection: PeopleSelection;
+  /** Back to the people list. */
+  onAddPeople: () => void;
+};
+
+export function MembersCard({ selection, onAddPeople }: MembersCardProps): ReactElement {
+  const order = useValue(selection.state$.order);
   const count = order.length;
 
   return (
@@ -36,7 +42,7 @@ export function MembersCard({ onAddPeople }: { onAddPeople: () => void }): React
         </SettingsSectionHeader>
       ) : null}
       {order.map(id => (
-        <MemberRow key={id} id={id} />
+        <MemberRow key={id} id={id} onRemove={selection.removePerson} />
       ))}
       <SettingsRow
         leading={<SettingsIconTile icon={UserPlus} color='blue' />}
@@ -47,7 +53,7 @@ export function MembersCard({ onAddPeople }: { onAddPeople: () => void }): React
   );
 }
 
-function MemberRow({ id }: { id: string }): ReactElement {
+function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => void }): ReactElement {
   const person = useUser(id);
   const muted = useCSSVariable(cssVar('muted')) as string;
   const userIds = useMemo(() => [id], [id]);
@@ -72,7 +78,7 @@ function MemberRow({ id }: { id: string }): ReactElement {
         hitSlop={10}
         onPress={() => {
           void haptics.selection();
-          removePerson(id);
+          onRemove(id);
         }}
         className='h-8 w-8 items-center justify-center rounded-full active:opacity-60'
       >

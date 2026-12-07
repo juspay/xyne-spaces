@@ -12,6 +12,12 @@ import {
   SettingsIconTile,
   SettingsRow,
 } from '@/src/features/settings/settings-list';
+import {
+  MembersCard,
+  STEP_BUTTON_CLEARANCE,
+  StepButton,
+  useShake,
+} from '@/src/features/people-picker';
 import { SettingsScreen } from '@/src/features/settings/settings-screen';
 import { ChannelService } from '@/src/services/ChannelService';
 import { Radio } from '@/src/ui/radio';
@@ -20,16 +26,13 @@ import { haptics } from '@/src/utils/haptics';
 import { useChannelProject } from '../hooks/use-channel-project';
 import { useCreateChannel } from '../hooks/use-create-channel';
 import { useHandleCheck } from '../hooks/use-handle-check';
-import { useShake } from '../hooks/use-shake';
 import {
   channelHandle,
   effectiveVisibility,
   type ChannelVisibility,
 } from '../model/channel-fields';
-import { createChannelDraft$ } from '../state/draft-store';
+import { channelPeople, createChannelDraft$ } from '../state/draft-store';
 import { AboutCard } from './about-card';
-import { STEP_BUTTON_CLEARANCE, StepButton } from './step-button';
-import { MembersCard } from './members-card';
 import { NameCard } from './name-card';
 import { ProjectTray } from './project-tray';
 
@@ -55,7 +58,7 @@ export function DetailsScreen(): ReactElement {
 
   const name = useValue(createChannelDraft$.name);
   const description = useValue(createChannelDraft$.description);
-  const memberCount = useValue(() => createChannelDraft$.order.get().length);
+  const memberCount = useValue(() => channelPeople.state$.order.get().length);
   const visibilityChoice = useValue(createChannelDraft$.visibility);
   const visibility = effectiveVisibility(visibilityChoice, memberCount);
   const chooseVisibility = (next: ChannelVisibility): void => {
@@ -159,7 +162,7 @@ export function DetailsScreen(): ReactElement {
         ) : null}
 
         <View style={styles.members}>
-          <MembersCard onAddPeople={() => router.back()} />
+          <MembersCard selection={channelPeople} onAddPeople={() => router.back()} />
         </View>
       </SettingsScreen>
 
