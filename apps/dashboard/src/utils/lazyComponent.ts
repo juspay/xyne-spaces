@@ -18,6 +18,7 @@ const isLoadFailure = (error: unknown): boolean =>
 interface LazyBoundaryProps {
   children?: ReactNode;
   fallback: ReactNode;
+  failedFallback: ReactNode;
 }
 
 interface LazyBoundaryState {
@@ -46,13 +47,19 @@ class LazyBoundary extends Component<LazyBoundaryProps, LazyBoundaryState> {
       return createElement(Suspense, { fallback: this.props.fallback }, this.props.children);
     }
     if (!isLoadFailure(this.state.error)) throw this.state.error;
-    return null;
+    return this.props.failedFallback;
   }
 }
 
+type Fallback<P> = ReactNode | ((props: P) => ReactNode);
+
+const renderFallback = <P extends object>(fallback: Fallback<P>, props: P): ReactNode =>
+  typeof fallback === 'function' ? fallback(props) : fallback;
+
 export function lazyComponent<P extends object>(
   load: () => Promise<{ default: ComponentType<P> }>,
-  fallback: ReactNode = null,
+  fallback: Fallback<P> = null,
+  failedFallback: Fallback<P> = null,
 ): ComponentType<P> {
   const create = (): LazyExoticComponent<ComponentType<P>> =>
     lazy(() =>
@@ -67,7 +74,14 @@ export function lazyComponent<P extends object>(
     Inner = create();
   }
   function LazyComponent(props: P): ReactElement {
-    return createElement(LazyBoundary, { fallback }, createElement(Inner, props));
+    return createElement(
+      LazyBoundary,
+      {
+        fallback: renderFallback(fallback, props),
+        failedFallback: renderFallback(failedFallback, props),
+      },
+      createElement(Inner, props),
+    );
   }
   return LazyComponent;
 }
