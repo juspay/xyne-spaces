@@ -614,7 +614,34 @@ import {
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
-import { actorFromResultCallback } from "../lib/run-actor.js";
+import { actorFromResultCallback, type VerifiedActor } from "../lib/run-actor.js";
+
+/**
+ * The actor for work that a finished run triggers.
+ *
+ * The result callback is bound to its session by the result token, so the
+ * AgentRun row for that session is what proves who the follow-on run acts for —
+ * the resolver reads it itself and is handed no identity.
+ *
+ * `kind` is chosen by the call site, never read from a request: it says what
+ * this piece of code does, which is a property of the code and not of its
+ * input. Everything that could come from outside is verified.
+ *
+ * Returns undefined when provenance cannot be established, and the run then
+ * goes with least privilege — which is what it does today, since the ownership
+ * backstop only engages for a verified actor.
+ */
+export async function resultCallbackActor(
+  sessionId: string,
+  kind: "continuation" | "agentTrigger",
+): Promise<VerifiedActor | undefined> {
+  const resolved = await actorFromResultCallback(sessionId, kind);
+  if (resolved.ok) return resolved.actor;
+  clog.warn(
+    `[webhook/result] no verified actor for session ${sessionId} (${resolved.status}); continuing with least privilege`,
+  );
+  return undefined;
+}
 import { BrowserRun } from "../lib/transit.js";
 
 /** Owner display name + id for an agent's card chin ("Created by @x"). */
@@ -3790,6 +3817,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           const failureTask = `The agent "${ctx.agentSlug}" failed with error: ${payload.error ?? "unknown"}. Original task was: ${ctx.task}. Please investigate and resolve.`;
           const failureAgentRow = await agentRepository.findBySlug(chain.onFailure.triggerAgent, ctx.agentOrgId);
           const failureOrgId = failureAgentRow?.orgId ?? ctx.agentOrgId;
+          const failureActor = await resultCallbackActor(sessionId, "agentTrigger");
           const run = await runFor({
             userId: ctx.senderId,
             task: failureTask,
@@ -3798,7 +3826,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             channelId: ctx.channelId,
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
             progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId });
+          }, { userId: ctx.senderId, ...(failureActor ? { actor: failureActor } : {}) });
           if (!run.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${run.status}`); return; }
           const failureBot: BotRef | undefined = failureAgentRow ? { clawAgentId: failureAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
           const failureBotUserId = failureBot ? await botUserIdFor(failureBot) : "";
@@ -4337,7 +4365,11 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             ...(pendingPlan.document ? { document: pendingPlan.document } : {}),
           }).catch(() => {});
         }
-        const run = await runFor(dispatchPayload, { userId: planRunOwnerId });
+        const planActor = await resultCallbackActor(sessionId, "continuation");
+        const run = await runFor(dispatchPayload, {
+          userId: planRunOwnerId,
+          ...(planActor ? { actor: planActor } : {}),
+        });
         if (run.ok) {
           // Register Turn 2's session so its /result resolves agent context and
           // its todo-write updates the SAME plan card (carry planMessageId). The
@@ -4856,6 +4888,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
           });
           const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
 
+          const handoffActor = await resultCallbackActor(sessionId, "agentTrigger");
           const run = await runFor({
             userId: ctx.senderId,
             task: interpolatedTask,
@@ -4868,7 +4901,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
             progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId });
+          }, { userId: ctx.senderId, ...(handoffActor ? { actor: handoffActor } : {}) });
 
           if (!run.ok) { log.error(`Chain trigger HTTP ${run.status}: ${run.error}`); return; }
 
