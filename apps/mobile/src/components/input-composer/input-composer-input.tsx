@@ -276,6 +276,13 @@ const InputComponent = ({
           color: mentionText,
           textDecorationLine: 'none',
         },
+        // Channel mentions read like user mentions, as they do in sent messages; without this
+        // the editor falls back to its default yellow, underlined chip.
+        ['#']: {
+          backgroundColor: mentionBg,
+          color: mentionText,
+          textDecorationLine: 'none',
+        },
         [SELF_MENTION_INDICATOR]: {
           backgroundColor: mentionYouBg,
           color: mentionYouText,
