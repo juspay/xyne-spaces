@@ -8,6 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
 import { entryHref, tabEntry } from '@/src/features/bottom-navigation';
+import { openCreateChannelScreen } from '@/src/features/create-channel/open-create-channel';
 import type { TabName } from '@/src/navigation/routes';
 
 import { quickActionsForTab, type QuickActionId } from '../model/actions';
@@ -105,7 +106,8 @@ export function QuickActionsFab({ tab }: QuickActionsFabProps): ReactElement | n
           openQuickActionSheet('create-dm');
           break;
         case 'create-channel':
-          openQuickActionSheet('create-channel');
+          // The full-screen flow when it is on in Beta, the sheet otherwise.
+          if (!openCreateChannelScreen(router)) openQuickActionSheet('create-channel');
           break;
         case 'create-section':
           // Not a shell sheet: the section tray belongs to the Channels screen,
