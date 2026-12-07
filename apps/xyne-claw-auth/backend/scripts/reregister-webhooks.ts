@@ -70,7 +70,7 @@ async function main(): Promise<void> {
     }
 
     try {
-      const res = await fetch(`${CONFIG.spacesInternalUrl}/api/apps/configureWebhook/${agent.spacesAppId}`, {
+      const res = await fetch(`${CONFIG.spacesInternalUrl}/api/app-management/configureWebhook/${agent.spacesAppId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders(userToken!, sessionId, workspaceId) },
         body: JSON.stringify({ webhookUrl }),
