@@ -26,7 +26,7 @@ import type { TicketStatusV2 } from '@xyne/shared';
 import type { TicketFilters } from '../../Tickets/TicketFilters/types';
 import { TopicsFilterBar } from './TopicsFilterBar';
 import { TopicsTreemap } from './TopicsTreemap';
-import { TopicsTrendPanel } from './TopicsTrendPanel';
+import { lazyComponent } from '../../../utils/lazyComponent';
 import {
   MAX_DEPTH,
   MAX_BOXES,
@@ -51,6 +51,10 @@ import {
   type TopicNode,
   type TopicsTicket,
 } from './TopicsExplorer.utils';
+
+const TopicsTrendPanel = lazyComponent(async () => ({
+  default: (await import('./TopicsTrendPanel')).TopicsTrendPanel,
+}));
 
 /**
  * Desk-scoped ticket volume grouped by any stack of columns: treemap left, one

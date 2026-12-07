@@ -1,8 +1,9 @@
-import React from 'react';
-import Lottie from 'lottie-react';
+import React, { Suspense, lazy } from 'react';
 import loadingAnimationData from './animation.json';
 import { useLoadingAnimationLog } from '../../../hooks/useLoadingAnimationLog';
 import { Event } from '../../../utils/logger';
+
+const Lottie = lazy(() => import('lottie-react'));
 
 interface LoadingAnimationProps {
   size?: number;
@@ -29,12 +30,14 @@ const LoadingAnimation: React.FC<LoadingAnimationProps> = ({
   return (
     <div className={`flex flex-col items-center justify-center ${className}`}>
       <div style={{ width: size, height: size }}>
-        <Lottie
-          animationData={loadingAnimationData}
-          loop={true}
-          autoplay={true}
-          style={{ width: '100%', height: '100%' }}
-        />
+        <Suspense fallback={null}>
+          <Lottie
+            animationData={loadingAnimationData}
+            loop={true}
+            autoplay={true}
+            style={{ width: '100%', height: '100%' }}
+          />
+        </Suspense>
       </div>
       {message && <p className='mt-1 text-foreground text-sm'>{message}</p>}
     </div>

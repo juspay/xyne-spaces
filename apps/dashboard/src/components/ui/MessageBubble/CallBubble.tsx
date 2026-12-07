@@ -8,7 +8,7 @@ import {
   // FileText,
 } from 'lucide-react';
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';
-import { CanvasPreview } from '../../Canvas/CanvasPreview/CanvasPreview';
+import { CanvasPreview } from '../../Canvas/CanvasPreview';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
 import { CallMessageOverlay } from '../../Chat/CallMessageOverlay/CallMessageOverlay';
 import { useGeneratePRD } from '../../../hooks/useGeneratePRD';
