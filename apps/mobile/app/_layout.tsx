@@ -22,7 +22,6 @@ import { AuthProvider, useAuth } from '@/src/contexts/AuthContext';
 import { EnrollmentProvider, useEnrollment } from '@/src/contexts/EnrollmentContext';
 import { DEFAULT_PORTAL_HOST, PortalHost } from '@/src/components/primitives/portal';
 import { NativeToastModalHost } from '@/src/utils/toast';
-import { ToastHost } from '@/src/ui/toast';
 import {
   AttachmentViewerProvider,
   useAttachmentViewer,
@@ -877,7 +876,6 @@ export default function RootLayout(): ReactElement {
                                   it mounted, every toast in the app is silent
                                   there. */}
                               <NativeToastModalHost />
-                              <ToastHost />
                             </BubbleAccentProvider>
                           </KeyboardProvider>
                         </SafeAreaProvider>
