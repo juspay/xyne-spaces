@@ -83,7 +83,8 @@ const RootComponent = ({
   attachments: externalAttachments,
   paintDraftOnMount = false,
 }: ChatInputRootProps): ReactElement => {
-  const zero = useZero();
+  // `useZero` returns a new proxy each render; through a ref, confirmSchedule keeps its identity.
+  const zeroRef = useLatestRef(useZero());
   const { isOffline } = useZeroOfflineState();
   const isOfflineRef = useLatestRef(isOffline);
   const draftId = threadId ? `${conversationId}:${threadId}` : conversationId;
@@ -247,6 +248,10 @@ const RootComponent = ({
   );
 
   const markComposerDraftDirtyRef = useRef(() => {});
+  // Stable, so the draft persister and every handler built on it keep their identity per keystroke.
+  const onUserEdit = useCallback((): void => {
+    markComposerDraftDirtyRef.current();
+  }, []);
 
   const { scheduleDraftPersist, flushDraftPersist, clearPersistedDraft } =
     useComposerDraftPersistence({
@@ -257,9 +262,7 @@ const RootComponent = ({
       textRef,
       htmlRef,
       attachmentsRef,
-      onUserEdit: () => {
-        markComposerDraftDirtyRef.current();
-      },
+      onUserEdit,
     });
 
   // --- Focus manager (deferred selection-then-focus after native setValue) ---
@@ -663,7 +666,7 @@ const RootComponent = ({
 
       const threadConversationId = threadId || undefined;
       try {
-        const result = await zero.mutate(
+        const result = await zeroRef.current.mutate(
           mutators.delayedMessages.create({
             id: uuidv4(),
             channelId: conversationId,
@@ -692,7 +695,7 @@ const RootComponent = ({
       restoreComposerSnapshot,
       suppressDraftSyncRef,
       threadId,
-      zero,
+      zeroRef,
     ],
   );
 
