@@ -3,9 +3,9 @@
  * personal access token (kind 'combined'). The token reads every page they can see (content);
  * OAuth tells which pages they fully control and who created each page (a personal access token
  * can't look anyone up but its own creator). Their role on others' pages: full access → owner,
- * can edit (optional test write) → editor, otherwise viewer.
+ * can edit (a write that changes nothing succeeds) → editor, otherwise viewer.
  *
- *   POST /combined-import { token, probe } → token checked, held 10 min (encrypted) → Notion consent URL
+ *   POST /combined-import { token }        → token checked, held 10 min (encrypted) → Notion consent URL
  *   GET /oauth/callback                    → email must match → both → collect → awaiting_review (Organise)
  *   GET /channels, GET /channels/:id/folders → where they can put pages
  *   POST /jobs/:id/approve { placements }  → ingest. Only a page's Notion creator chooses where it goes;
@@ -42,7 +42,6 @@ import {
 /** Combined import: the user's own personal access token, read alongside their OAuth connection. */
 export interface PersonalTokenPass {
   token: string;
-  probe: boolean; // test-write each page they can't fully control, to tell "can edit" from "can view"
 }
 
 /** A job while this process runs one of its phases; the local folder never leaves this process. */
@@ -236,7 +235,7 @@ async function collect(job: ImportJob, accessToken: string | NotionTokenSource, 
  * OAuth + personal access token. The token reads every page the user can see (content comes from it);
  * OAuth lists the pages they have full access to, and the workspace's people (a personal access token
  * can't look anyone up but its own creator, so page owners come from OAuth). Each page they didn't
- * create gets a level: full (in OAuth's list), edit (the optional probe's write went through) or view.
+ * create gets a level: full (in OAuth's list), edit (a write that changes nothing went through) or view.
  */
 async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource, personal: PersonalTokenPass, log: (m: string) => void): Promise<NotionCollectResult> {
   const viaOAuth = new NotionApiCollector(oauth);
@@ -258,11 +257,11 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
     if (item.createdById && item.createdById === me.ownerId) continue; // theirs: they own it
     // Notion's search can miss pages (e.g. a sub-page shared through its parent), so ask OAuth directly.
     if (full.has(item.id) || await viaOAuth.canRead(item.id, item.kind)) access[item.id] = 'full';
-    else if (personal.probe && await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
+    else if (await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
     else access[item.id] = 'view';
   }
   const counts = Object.values(access);
-  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'view').length} view only${personal.probe ? ' (edit checked with a test write)' : ''}`);
+  log(`Your access to others' pages: ${counts.filter(a => a === 'full').length} full, ${edit} can edit, ${counts.filter(a => a === 'view').length} view only (edit checked with a write that changes nothing)`);
   job.access = access;
   return collected;
 }

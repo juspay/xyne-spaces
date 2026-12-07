@@ -20,7 +20,7 @@ export interface NotionImportJob {
   notionWorkspaceId?: string; // OAuth imports: scopes the access check to pages from this Notion workspace
   log: string[];
   pages?: NotionPageItem[]; // waiting in Organise (token and OAuth)
-  /** Combined imports: the importer's access per page they didn't create — full (OAuth), edit (probe) or view. */
+  /** Combined imports: the importer's access per page they didn't create — full (OAuth), edit (a no-change write succeeded) or view. */
   access?: Record<string, NotionPageAccess>;
   summary?: NotionImportSummary;
   error?: string;

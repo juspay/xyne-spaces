@@ -7,7 +7,6 @@ import { NotionOrganisePage } from '../components/NotionOrganisePage/NotionOrgan
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
-import { Checkbox } from '../components/ui/Checkbox/Checkbox';
 import { cn } from '../utils/classNames';
 import { openLink } from '../utils/openLink';
 
@@ -67,10 +66,9 @@ const isRunning = (job: NotionImportJob): boolean =>
 function CombinedImportCard({
   onContinue,
 }: {
-  onContinue: (token: string, probe: boolean) => Promise<void>;
+  onContinue: (token: string) => Promise<void>;
 }): React.JSX.Element {
   const [token, setToken] = useState('');
-  const [probe, setProbe] = useState(true);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +77,7 @@ function CombinedImportCard({
     setError(null);
     setStarting(true);
     try {
-      await onContinue(token.trim(), probe);
+      await onContinue(token.trim());
       setToken('');
     } catch (e) {
       setError(errorMessage(e, 'Could not start the import'));
@@ -146,21 +144,6 @@ function CombinedImportCard({
           </Button>
         </div>
         {error && <div className='text-xs text-destructive'>{error}</div>}
-      </div>
-
-      <div className='flex flex-col gap-1.5 border-t border-border pt-3'>
-        <Checkbox
-          label='Keep my edit access from Notion'
-          checked={probe}
-          onChange={setProbe}
-          data-track-category='NOTION_MIGRATION'
-          data-track-name='TOGGLE_EDIT_PROBE'
-        />
-        <div className='pl-6 text-xs text-muted-foreground'>
-          {probe
-            ? 'Pages you can edit in Notion come in with you as editor. To find them, Spaces makes a write that changes nothing, so Notion shows those pages as edited by you, just now.'
-            : 'Off: pages you can edit (but don’t fully control) come in with you as viewer. Nothing is written to Notion.'}
-        </div>
       </div>
     </section>
   );
@@ -415,9 +398,9 @@ const NotionMigration = (): React.JSX.Element => {
   const [organisingId, setOrganisingId] = useState<string | null>(null);
 
   // The token is checked and held first; then Notion's consent opens in another window.
-  const connectCombined = async (token: string, probe: boolean): Promise<void> => {
+  const connectCombined = async (token: string): Promise<void> => {
     setError(null);
-    const url = await notionMigrationApi.combinedUrl(token, probe);
+    const url = await notionMigrationApi.combinedUrl(token);
     openLink(url, null, { force: 'external' });
     setWaitingForNotion({ since: Date.now(), url });
   };

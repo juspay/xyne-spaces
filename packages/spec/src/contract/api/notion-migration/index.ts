@@ -100,7 +100,7 @@ export const notionMigration = route('/notion-migration', {
   combinedImport: {
     method: 'POST',
     path: '/combined-import',
-    body: z.object({ token: z.unknown().optional(), probe: z.boolean().optional() }),
+    body: z.object({ token: z.unknown().optional() }),
     response: z.object({ url: z.string() }),
   },
   mine: {

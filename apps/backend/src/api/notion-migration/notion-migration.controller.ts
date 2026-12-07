@@ -72,12 +72,12 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
     if (!held || held.u !== state.u) {
       return html(finishPage('Link expired', 'Your personal access token is no longer held (it waits 10 minutes). Go back to Spaces → Migrations → Notion, paste it and continue to Notion again.', false), { status: 400 });
     }
-    const personal: PersonalTokenPass = { token: held.token, probe: held.probe };
+    const personal: PersonalTokenPass = { token: held.token };
 
     await startJob({
       kind: 'combined', userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
       ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
-      firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token${personal.probe ? ' (checking which pages you can edit)' : ''}`,
+      firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token`,
     }, oauthTokenSource(oauth, { ...token, access_token: accessToken }), personal);
     // The consent ran in a separate tab (web) or the system browser (desktop app), so don't send
     // that window to the dashboard — the app is still open and picks the new import up by itself.
@@ -122,7 +122,7 @@ export const notionCombinedImport = controller(api.notionMigration.combinedImpor
   const user = input.user!;
   const { token } = await checkPersonalToken(input.body.token, user);
   const held = crypto.randomBytes(16).toString('hex');
-  await notionJobStore.holdPersonalToken(held, encrypt(JSON.stringify({ token, probe: input.body.probe === true, u: user.id })), STATE_TTL_MS / 1000);
+  await notionJobStore.holdPersonalToken(held, encrypt(JSON.stringify({ token, u: user.id })), STATE_TTL_MS / 1000);
   const state = signState({ u: user.id, w: user.workspaceId!, e: user.email, x: Date.now() + STATE_TTL_MS, n: crypto.randomBytes(8).toString('hex'), p: held });
   return { url: `${NOTION_AUTHORIZE}?${new URLSearchParams({ client_id: oauth.clientId, response_type: 'code', owner: 'user', redirect_uri: oauth.redirectUri, state })}` };
 });

@@ -122,10 +122,10 @@ export interface NotionImportJob {
 export const notionMigrationApi = {
   /**
    * OAuth + personal access token: checks the token, then answers Notion's consent URL (the token
-   * waits 10 minutes for the consent). `probe`: test-write pages to tell "can edit" from "can view".
+   * waits 10 minutes for the consent).
    */
-  combinedUrl: async (token: string, probe: boolean): Promise<string> =>
-    (await apiInstance.post<{ url: string }>(`${BASE}/combined-import`, { token, probe })).data.url,
+  combinedUrl: async (token: string): Promise<string> =>
+    (await apiInstance.post<{ url: string }>(`${BASE}/combined-import`, { token })).data.url,
 
   listMine: async (): Promise<{ jobs: NotionImportJob[] }> =>
     (await apiInstance.get<{ jobs: NotionImportJob[] }>(`${BASE}/mine`)).data,
