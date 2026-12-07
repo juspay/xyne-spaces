@@ -183,8 +183,13 @@ class CleanupManager:
         """What transcript-ready says about this call's transcript: for a sealed call the object's
         path and stats, never its content. Nothing stored (sealing required, no key) = no transcript."""
         storage = self.storage
+        # This session's transcript could not be stored without overwriting what is there.
+        not_stored_reason = getattr(storage, "not_stored_reason", None)
+        not_stored = {"not_stored": {"reason": not_stored_reason}} if not_stored_reason else {}
         if getattr(storage, "require_sealed", False) and not getattr(storage, "sealed", False):
             return {"has_transcript": False}
+        if not_stored_reason and storage.last_stats is None:
+            return {"has_transcript": False, **not_stored}
         if not getattr(storage, "sealed", False):
             return {}
         if storage.last_stats is None:
@@ -197,7 +202,7 @@ class CleanupManager:
         for extra in self.additional_storages:
             if getattr(extra, "sealed", False) and extra.last_stats is not None:
                 sealed["identifiedPath"] = extra.storage_filename
-        return {"has_transcript": storage.last_stats.get("entryCount", 0) > 0, "sealed": sealed}
+        return {"has_transcript": storage.last_stats.get("entryCount", 0) > 0, "sealed": sealed, **not_stored}
 
     async def _cleanup_state(self):
         if not self.conversation_store:

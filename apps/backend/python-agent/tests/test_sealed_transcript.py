@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from infra.agent_transit import AgentTransit, AgentTransitError
-from infra.storage_base import StorageBucket
+from infra.storage_base import ANY_VERSION, ObjectChangedError, StorageBucket, VersionedObject
 from transcription import sealed as sealed_mod
 from transcription.sealed import (
     SealedTranscriptError,
@@ -198,9 +198,15 @@ def test_stats_empty():
 
 
 class FakeBucket(StorageBucket):
+    """In-memory bucket with versions and conditional writes, as GCS generations behave."""
+
     def __init__(self):
         self.objects = {}
+        self.versions = {}
         self.deleted = []
+        self.writes = 0
+        self.read_failures = 0  # how many reads to fail before reading normally (-1: always)
+        self._generation = 0
 
     @property
     def name(self):
@@ -212,8 +218,30 @@ class FakeBucket(StorageBucket):
     def download_as_bytes(self, filename):
         return self.objects[filename]
 
-    def upload_from_string(self, filename, content, content_type):
-        self.objects[filename] = content.encode()
+    def read_object(self, filename):
+        if self.read_failures:
+            self.read_failures -= 1 if self.read_failures > 0 else 0
+            raise ConnectionError("read failed")
+        if filename not in self.objects:
+            return None
+        return VersionedObject(data=self.objects[filename], version=self._version(filename))
+
+    def _version(self, filename):
+        # Objects a test placed directly count as version "0".
+        return self.versions.get(filename, "0") if filename in self.objects else None
+
+    def put(self, filename, data):
+        """An object written by someone else (another session of the call)."""
+        self._generation += 1
+        self.objects[filename] = data
+        self.versions[filename] = str(self._generation)
+
+    def upload_from_string(self, filename, content, content_type, if_version=ANY_VERSION):
+        if if_version is not ANY_VERSION and self._version(filename) != if_version:
+            raise ObjectChangedError(filename)
+        self.writes += 1
+        self.put(filename, content.encode())
+        return self.versions[filename]
 
     def delete_blob(self, filename):
         self.deleted.append(filename)
@@ -307,6 +335,93 @@ def test_sealed_object_that_does_not_open_is_never_overwritten():
     run(go())
     assert bucket.objects["transcriptions/room-abc.sealed.json"] == foreign.encode()
     assert not s.has_uploaded_entries()
+    assert s.not_stored_reason == "base_unreadable"
+
+
+SEALED = "transcriptions/room-abc.sealed.json"
+
+
+def _prior(bucket):
+    """An earlier session of the call stored ENTRIES[:2]."""
+    async def go():
+        s = storage(bucket, key())
+        for e in ENTRIES[:2]:
+            await s.write(e)
+        await s.flush()
+    run(go())
+
+
+def test_reads_that_keep_failing_never_overwrite_and_report_not_stored():
+    bucket = FakeBucket()
+    _prior(bucket)
+    before, writes = bucket.objects[SEALED], bucket.writes
+    bucket.read_failures = -1
+    s = TranscriptionStorage(call_id=CALL, safe_call_id=CALL, bucket=bucket, use_buffer=True, flush_every_n=1,
+                             transcript_key=key(), base_load_max_retries=2, base_load_backoff_cap_s=0)
+
+    async def go():
+        for e in ENTRIES[2:]:
+            await s.write(e)
+            await asyncio.gather(*list(s._flush_tasks))
+        await s.flush()
+
+    run(go())
+    assert bucket.objects[SEALED] == before and bucket.writes == writes
+    assert s.not_stored_reason == "base_load_failed" and not s.has_uploaded_entries()
+
+
+def test_a_read_that_recovers_at_a_later_flush_keeps_both_sessions():
+    bucket = FakeBucket()
+    _prior(bucket)
+    bucket.read_failures = 2  # the first flush's two tries fail
+    s = TranscriptionStorage(call_id=CALL, safe_call_id=CALL, bucket=bucket, use_buffer=True, flush_every_n=1,
+                             transcript_key=key(), base_load_max_retries=2, base_load_backoff_cap_s=0)
+
+    async def go():
+        await s.write(ENTRIES[2])
+        await asyncio.gather(*list(s._flush_tasks))
+        assert s.not_stored_reason == "base_load_failed"
+        await s.write(ENTRIES[3])
+        await s.flush()
+
+    run(go())
+    assert key().open_transcript(bucket.objects[SEALED]) == ENTRIES
+    assert s.not_stored_reason is None
+
+
+def test_another_sessions_write_is_never_overwritten():
+    bucket = FakeBucket()
+    s = storage(bucket, key())
+
+    async def go():
+        await s.write(ENTRIES[0])
+        await s._incremental_flush()
+        theirs, _ = key().seal_transcript(ENTRIES[1:2])
+        bucket.put(SEALED, theirs.encode())  # an overlapping session of the same call
+        await s.write(ENTRIES[2])
+        await s.flush()
+        return theirs
+
+    theirs = run(go())
+    assert bucket.objects[SEALED] == theirs.encode()
+    assert s.not_stored_reason == "write_conflict"
+
+
+def test_a_new_object_is_only_created_if_still_absent():
+    bucket = FakeBucket()
+    s = storage(bucket, key())
+
+    async def go():
+        await s.write(ENTRIES[0])
+        assert await s._ensure_base_loaded()  # nothing there yet
+        theirs, _ = key().seal_transcript(ENTRIES[1:2])
+        bucket.put(SEALED, theirs.encode())  # created meanwhile
+        await s.flush()
+        return theirs
+
+    theirs = run(go())
+    assert bucket.objects[SEALED] == theirs.encode()
+    assert s.not_stored_reason == "write_conflict"
 
 
 def test_required_without_key_stores_nothing(tmp_path, monkeypatch):
@@ -426,6 +541,17 @@ def test_transcript_report_for_sealed_call():
     }
     assert _report(storage(FakeBucket(), None, required=True)) == {"has_transcript": False}
     assert _report(storage(FakeBucket())) == {}
+
+
+def test_transcript_report_says_when_this_session_was_not_stored():
+    s = storage(FakeBucket(), key())
+    s.not_stored_reason = "base_load_failed"
+    assert _report(s) == {"has_transcript": False, "not_stored": {"reason": "base_load_failed"}}
+    # Stored earlier in the session, then another session took the object over.
+    s.last_stats = transcript_stats(ENTRIES)
+    s.not_stored_reason = "write_conflict"
+    report = _report(s)
+    assert report["not_stored"] == {"reason": "write_conflict"} and report["sealed"]["path"] == SEALED
 
 
 def _report(s):
