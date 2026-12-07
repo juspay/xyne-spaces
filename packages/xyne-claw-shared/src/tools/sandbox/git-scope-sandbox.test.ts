@@ -62,6 +62,9 @@ afterAll(async () => {
 beforeEach(() => {
   signer.mode = "sign";
   router.refuseFetch = null;
+  router.sharedRepoState = null;
+  router.jobStatus = null;
+  router.execute = null;
 });
 
 /** A fresh chat in a claw-auth run; `meta` adds to it. `authUrl` overrides claw-auth's address; `noRunSession` drops the run's session. */
@@ -85,6 +88,9 @@ function chat(meta: Record<string, string> = {}, authUrl?: string, noRunSession 
   };
 }
 
+/** The repository of the profiles proj-a and proj-b, as an entry of a shared sandbox's list. */
+const SHARED_APP = { name: "app", url: REPO_URL, defaultBranch: "main", workDir: "/workspace/app" };
+
 function claimsSince(n: number): ClaimBody[] {
   return k8s.claims().slice(n);
 }
@@ -95,7 +101,8 @@ function claimsSince(n: number): ClaimBody[] {
  * to the profiles in code, so this is also the case where no profile ships in code at all.
  */
 async function withSharedSandboxBuiltIn<T>(fn: () => Promise<T>): Promise<T> {
-  const { repoUrl: _none, ...shared } = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template, workDir: "/workspace" });
+  // it holds the repository of the profiles proj-a and proj-b: a run is only routed to a shared sandbox that has what it asked for
+  const { repoUrl: _none, ...shared } = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template, workDir: "/workspace", auxRepos: [SHARED_APP] });
   setRepoConfigLoader(async () => ({ ...PROFILES, [SHARED_SANDBOX_PROFILE_KEY]: shared }));
   try {
     return await fn();
@@ -439,8 +446,9 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
   const SHARED_KEYS = [SHARED_SANDBOX_PROFILE_KEY, "sbx-git-public"];
   /** The profiles as a deployment that has both shared lists gives them to the runtime: no workspace owner on either. */
   async function withBothSharedProfiles<T>(fn: () => Promise<T>): Promise<T> {
-    const { repoUrl: _none, ...shared } = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template, workDir: "/workspace" });
-    setRepoConfigLoader(async () => ({ ...PROFILES, "sbx-git": shared, "sbx-git-public": { ...shared, template: "sbx-git-public-template" } }));
+    const { repoUrl: _none, ...shared } = profile("sandbox-sbx-git-setup", { template: SBX_GIT.template, workDir: "/workspace", auxRepos: [SHARED_APP] });
+    const publicRepo = { name: "pub", url: "https://example.test/open/pub.git", defaultBranch: "main", workDir: "/workspace/pub" };
+    setRepoConfigLoader(async () => ({ ...PROFILES, "sbx-git": shared, "sbx-git-public": { ...shared, template: "sbx-git-public-template", auxRepos: [publicRepo] } }));
     try {
       return await fn();
     } finally {
