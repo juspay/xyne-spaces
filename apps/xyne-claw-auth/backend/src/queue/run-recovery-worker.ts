@@ -10,6 +10,7 @@ import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { agentRunRepository } from "../repositories/agentRunRepository.js";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
@@ -340,20 +341,51 @@ async function deferSandboxRetry(
   return true;
 }
 
+/**
+ * Who a recovered run acts for.
+ *
+ * Read from the AgentRun row of the run being recovered, never from the stored
+ * dispatch payload. The payload is a blob written when the run first started;
+ * taking identity out of it let whatever wrote it decide who the retry acts as,
+ * and the queue record it was copied into then looked like trusted identity to
+ * everything downstream.
+ *
+ * A lookup FAILURE and a MISSING row are different and both refuse: a database
+ * error is an unknown owner, not an absent one.
+ */
+export async function recoveryOwner(
+  state: RunRecoveryState,
+): Promise<{ ok: true; userId: string; orgId: string } | { ok: false; reason: string }> {
+  let run: Awaited<ReturnType<typeof agentRunRepository.findBySessionId>>;
+  try {
+    run = await agentRunRepository.findBySessionId(state.rootSessionId);
+  } catch (err) {
+    return { ok: false, reason: `owner lookup failed: ${errMsg(err)}` };
+  }
+  if (!run) return { ok: false, reason: "no run row for the recovered session" };
+  if (!run.userId || !run.orgId) return { ok: false, reason: "the recovered run has no owner" };
+  return { ok: true, userId: run.userId, orgId: run.orgId };
+}
+
 async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolean> {
   const { dispatchPayload, sessionContext } = state;
   if (sessionContext.responseMode !== "conversation") return false;
   if (!dispatchPayload.conversationId || !dispatchPayload.agentSlug || !dispatchPayload.task) return false;
+  const owner = await recoveryOwner(state);
+  if (!owner.ok) {
+    log.warn(`[run-recovery] lock contention not queued root=${state.rootSessionId}: ${owner.reason}`);
+    return false;
+  }
   const workspaceId = dispatchPayload.workspaceId ?? sessionContext.workspaceId;
   const queuedMsg: QueuedMessage = {
     eventId: `lock:${state.rootSessionId}`,
     conversationId: dispatchPayload.conversationId,
     channelId: dispatchPayload.channelId || sessionContext.channelId,
     ...(sessionContext.channelName ? { channelName: sessionContext.channelName } : {}),
-    userId: dispatchPayload.userId,
+    userId: owner.userId,
     ...(sessionContext.senderName ? { senderName: sessionContext.senderName } : {}),
     agentSlug: dispatchPayload.agentSlug,
-    orgId: dispatchPayload.orgId,
+    orgId: owner.orgId,
     ...(workspaceId ? { workspaceId } : {}),
     task: dispatchPayload.task,
     eventType: dispatchPayload.eventType,
@@ -592,8 +624,9 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
   await saveState(state);
 
   try {
-    if (typeof state.dispatchPayload.orgId !== "string" || !state.dispatchPayload.orgId) {
-      await markExhausted(state, "retry dispatch missing orgId");
+    const retryOwner = await recoveryOwner(state);
+    if (!retryOwner.ok) {
+      await markExhausted(state, `retry dispatch refused: ${retryOwner.reason}`);
       return;
     }
     // The original dispatch already persisted the user message. For an
@@ -601,11 +634,12 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     // retried tag doesn't duplicate the user's turn (and spawn a branch) in chat.
     const redispatchBody = {
       ...state.dispatchPayload,
+      // The payload's own copies are overwritten, not trusted.
+      userId: retryOwner.userId,
+      orgId: retryOwner.orgId,
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
-    const started = await runFor(redispatchBody, {
-      userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
-    });
+    const started = await runFor(redispatchBody, { userId: retryOwner.userId });
 
     if (!started.ok) {
       const err = started.error;
